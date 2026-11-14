@@ -575,10 +575,10 @@ fn zack_fair_activated_parses_counter_move_and_attach_sub_chain() {
     assert!(!has_unimplemented(&def));
 }
 
-/// CR 201.5a: Iron Fist, Living Weapon — the granted body names Iron Fist where the masker
-/// refuses the name, so the cast trigger lowers to the granter residual.
+/// CR 201.5a: Iron Fist, Living Weapon grants the ability to ITSELF, so the name inside the
+/// granted body names the host and the cast trigger installs the damage ability.
 #[test]
-fn iron_fist_living_weapon_grant_lowers_to_the_granter_residual() {
+fn iron_fist_living_weapon_self_grant_installs_the_damage_ability() {
     let p = parse_oracle_text(
         "Whenever you cast a spell that targets a creature you control, Iron Fist gains \
          \"{T}: Iron Fist deals damage equal to his power to any other target\" until end of turn.",
@@ -588,14 +588,10 @@ fn iron_fist_living_weapon_grant_lowers_to_the_granter_residual() {
         &[],
     );
 
-    assert!(p.triggers.is_empty(), "{p:#?}");
-    assert!(
-        p.abilities.iter().any(|def| matches!(
-            &*def.effect,
-            Effect::Unimplemented { name, .. } if name == "granter_reference_unreached"
-        )),
-        "{p:#?}"
-    );
+    assert_eq!(p.triggers.len(), 1, "{p:#?}");
+    let json = serde_json::to_string(&p).expect("ParsedAbilities serializes");
+    assert!(!json.contains("Unimplemented"), "{p:#?}");
+    assert!(json.contains("DealDamage"), "{p:#?}");
 }
 
 /// CR 707.2 + CR 608.2c + CR 109.4: Fractured Identity — exile target
@@ -733,4 +729,34 @@ fn red_hulk_enrage_reflex_damage_equal_to_counters_any_other_target() {
         "reflex must deal damage equal to source's +1/+1 counters to any other target, got {:?}",
         reflex.effect
     );
+}
+
+/// CR 601.2b + CR 707.10: Plumb the Forbidden — "you may sacrifice one or more creatures. When
+/// you do, copy this spell for each creature sacrificed this way" is a repeatable optional
+/// "sacrifice a creature" and a cast trigger that copies the spell once per payment.
+#[test]
+fn plumb_the_forbidden_repeatable_sacrifice_and_copy_trigger() {
+    let p = parse_oracle_text(
+        "As an additional cost to cast this spell, you may sacrifice one or more creatures. When \
+         you do, copy this spell for each creature sacrificed this way.\nYou draw a card and lose \
+         1 life.",
+        "Plumb the Forbidden",
+        &[],
+        &["Instant".into()],
+        &[],
+    );
+    assert!(
+        matches!(
+            &p.additional_cost,
+            Some(crate::types::ability::AdditionalCost::Optional {
+                cost: crate::types::ability::AbilityCost::Sacrifice(_),
+                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+            })
+        ),
+        "{p:#?}"
+    );
+    assert_eq!(p.triggers.len(), 1, "{p:#?}");
+    let json = serde_json::to_string(&p).expect("ParsedAbilities serializes");
+    assert!(json.contains("CopySpell"), "{p:#?}");
+    assert!(!json.contains("Unimplemented"), "{p:#?}");
 }

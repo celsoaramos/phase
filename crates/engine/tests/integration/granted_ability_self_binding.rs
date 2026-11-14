@@ -12,7 +12,7 @@ use std::sync::Arc;
 use engine::game::game_object::AttachTarget;
 use engine::game::game_object::ObjectIncarnationRefExt;
 use engine::game::layers::evaluate_layers;
-use engine::game::scenario::{GameScenario, P0, P1};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
 use engine::parser::oracle_util::{normalize_card_name_refs, normalize_card_name_refs_reporting};
 use engine::types::ability::{
@@ -916,35 +916,21 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: a self-granted body's refused name still names the granter once the granted
-/// ability is copied onto a new object, so the grant line is demoted.
+/// CR 201.5a: a granted body whose refused name does not name the host (Necromancy's
+/// "enchant creature put onto the battlefield with Necromancy") is demoted. A SELF-grant
+/// ("Iron Fist gains \"…Iron Fist…\"") names the host and is not.
 #[test]
 fn self_grant_refused_name_demotes_its_grant() {
-    for (oracle, name, types, residual) in [
-        (
-            IRON_FIST,
-            "Iron Fist, Living Weapon",
-            "Creature",
-            "Whenever you cast a spell that targets a creature you control, ~ gains \"{T}: ~ \
-             deals damage equal to his power to any other target\" until end of turn.",
-        ),
-        (
-            MS_MARVEL,
-            "Ms. Marvel, Kamala Khan",
-            "Creature",
-            "Whenever you cast a spell that targets a creature you control, draw a card. Until \
-             end of turn, ~ gains \"~'s base power is equal to the number of cards in your hand.\"",
-        ),
-        (
-            NECROMANCY,
-            "Necromancy",
-            "Enchantment",
-            "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
+    let (oracle, name, types, residual) = (
+        NECROMANCY,
+        "Necromancy",
+        "Enchantment",
+        "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
              creature put onto the battlefield with ~.\" Put target creature card from a graveyard \
              onto the battlefield under your control and attach ~ to it. When ~ leaves the \
              battlefield, that creature's controller sacrifices it.",
-        ),
-    ] {
+    );
+    {
         assert!(
             !normalize_card_name_refs_reporting(oracle, name)
                 .1
@@ -960,10 +946,71 @@ fn self_grant_refused_name_demotes_its_grant() {
     }
 }
 
-/// CR 201.5a: Quicksilver Elemental copying Iron Fist's granted ability must not deal damage
-/// from Quicksilver, so the refused self-grant installs no ability to copy.
+/// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
+/// sits in the body, so neither grant is demoted.
 #[test]
-fn quicksilver_copies_no_ability_from_a_refused_iron_fist_grant() {
+fn self_grant_names_the_host_and_is_not_demoted() {
+    for (oracle, name) in [
+        (IRON_FIST, "Iron Fist, Living Weapon"),
+        (MS_MARVEL, "Ms. Marvel, Kamala Khan"),
+    ] {
+        let parsed = parse_oracle_text(oracle, name, &[], &["Creature".to_string()], &[]);
+        assert!(granter_residuals(&parsed).is_empty(), "{name}: {parsed:#?}");
+    }
+}
+
+/// Iron Fist, Living Weapon (relato de 02/12/2026): a spell targeting a creature you
+/// control makes Iron Fist gain "{T}: Iron Fist deals damage equal to his power to any other
+/// target", and the gained ability deals damage from Iron Fist equal to his power.
+#[test]
+fn iron_fist_gains_and_uses_the_damage_ability() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let iron_fist = scenario
+        .add_creature_from_oracle(P0, "Iron Fist, Living Weapon", 2, 3, IRON_FIST)
+        .id();
+    let ally = scenario.add_creature(P0, "Speedball", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Untap Probe", true, "Untap target creature.")
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Blue, ObjectId(0), false, vec![])],
+    );
+    let mut runner = scenario.build();
+    let p1_life = runner.life(P1);
+    let damage_ability = |runner: &GameRunner| {
+        runner.state().objects[&iron_fist]
+            .abilities
+            .iter()
+            .position(|a| matches!(*a.effect, Effect::DealDamage { .. }))
+    };
+    assert_eq!(
+        damage_ability(&runner),
+        None,
+        "no damage ability before the trigger"
+    );
+
+    runner.cast(spell).target_object(ally).resolve();
+    runner.advance_until_stack_empty();
+    let index = damage_ability(&runner).expect("Iron Fist gained the damage ability");
+
+    runner
+        .activate(iron_fist, index)
+        .target_player(P1)
+        .resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.life(P1),
+        p1_life - 2,
+        "damage equal to Iron Fist's power"
+    );
+}
+
+/// Quicksilver Elemental copying Iron Fist's self-granted ability uses Quicksilver's name
+/// (its own reminder text), so the copy deals damage from Quicksilver equal to its power.
+#[test]
+fn quicksilver_copy_of_iron_fist_grant_deals_its_own_power() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let iron_fist = scenario
@@ -1034,11 +1081,14 @@ fn quicksilver_copies_no_ability_from_a_refused_iron_fist_grant() {
             .resolve();
         events.extend_from_slice(out.events());
     }
-    assert_eq!(runner.life(P1), p1_life);
-    assert!(!events.iter().any(
+    assert!(
+        copied_damage.is_some(),
+        "Quicksilver gained the damage ability"
+    );
+    assert_eq!(runner.life(P1), p1_life - 2);
+    assert!(events.iter().any(
         |e| matches!(e, GameEvent::DamageDealt { source_id, .. } if *source_id == quicksilver)
     ));
-    assert_eq!(copied_damage, None, "Quicksilver gained a damage ability");
 }
 
 const QUICKSILVER_ELEMENTAL: &str = "{U}: This creature gains all activated abilities of target \
