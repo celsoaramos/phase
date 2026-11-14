@@ -3497,6 +3497,13 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
             if let Some(filter) = parse_protection_mana_value_filter(&lower) {
                 return ProtectionTarget::Filter(TargetFilter::Typed(filter));
             }
+            // CR 702.16a + CR 205.3: a qualified type phrase ("non-Human
+            // creatures", "God creatures", "creatures your opponents control",
+            // "instant spells") — protection from every object the phrase
+            // describes.
+            if let Some(filter) = parse_protection_typed_phrase(&lower) {
+                return ProtectionTarget::Filter(TargetFilter::Typed(filter));
+            }
             ProtectionTarget::CardType(lower)
         }
     }
@@ -3539,6 +3546,79 @@ fn parse_protection_color_set(s: &str) -> Option<ProtectionColorSet> {
 /// CR 702.16a + CR 202.3: Parse "mana value N or less/greater" into a
 /// `TypedFilter` with a `Cmc` property. Uses nom combinators for structured
 /// extraction. Returns `None` if the input doesn't match.
+/// CR 702.16a + CR 205.3: "[non-<subtype>] [<subtype>…] <core type>[ spells][
+/// your opponents control]" — a protection quality that names a core type with at
+/// least one qualifier. A bare core type ("creatures") or a bare subtype
+/// ("Dragons") stays on the `CardType` catch-all, which already matches it.
+/// Every word must be consumed, so an unrecognized tail falls through untouched.
+fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
+    type E<'a> = nom::error::Error<&'a str>;
+
+    let mut type_filters: Vec<TypeFilter> = Vec::new();
+    let mut rest = s;
+    // "non-<subtype> " / "non<subtype> "
+    if let Ok((after, _)) = alt((tag::<_, _, E<'_>>("non-"), tag("non"))).parse(rest) {
+        let (subtype, consumed) = super::text_grammar::parse_subtype(after)?;
+        let after = after[consumed..].strip_prefix(' ')?;
+        type_filters.push(TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype))));
+        rest = after;
+    }
+    // Leading subtype adjectives ("God creatures").
+    while let Some((subtype, consumed)) = super::text_grammar::parse_subtype(rest) {
+        let Some(after) = rest[consumed..].strip_prefix(' ') else {
+            break;
+        };
+        type_filters.push(TypeFilter::Subtype(subtype));
+        rest = after;
+    }
+    let (after, core) = alt((
+        value(
+            TypeFilter::Creature,
+            alt((tag::<_, _, E<'_>>("creatures"), tag("creature"))),
+        ),
+        value(
+            TypeFilter::Artifact,
+            alt((tag("artifacts"), tag("artifact"))),
+        ),
+        value(
+            TypeFilter::Enchantment,
+            alt((tag("enchantments"), tag("enchantment"))),
+        ),
+        value(TypeFilter::Instant, tag("instant")),
+        value(TypeFilter::Sorcery, tag("sorcery")),
+    ))
+    .parse(rest)
+    .ok()?;
+    type_filters.push(core.clone());
+    rest = after;
+    let mut properties = Vec::new();
+    // CR 702.16a: "instant spells" — the quality names a spell, so the source
+    // must be on the stack.
+    let mut qualified = !matches!(type_filters.as_slice(), [_]);
+    if let Ok((after, _)) = tag::<_, _, E<'_>>(" spells").parse(rest) {
+        properties.push(FilterProp::InZone {
+            zone: super::zones::Zone::Stack,
+        });
+        rest = after;
+        qualified = true;
+    } else if matches!(core, TypeFilter::Instant | TypeFilter::Sorcery) {
+        return None;
+    }
+    let mut controller = None;
+    if let Ok((after, _)) = tag::<_, _, E<'_>>(" your opponents control").parse(rest) {
+        controller = Some(super::ability::ControllerRef::Opponent);
+        rest = after;
+        qualified = true;
+    }
+    if !rest.is_empty() || !qualified {
+        return None;
+    }
+    let mut filter = TypedFilter::default().properties(properties);
+    filter.type_filters = type_filters;
+    filter.controller = controller;
+    Some(filter)
+}
+
 fn parse_protection_mana_value_filter(s: &str) -> Option<TypedFilter> {
     type E<'a> = nom::error::Error<&'a str>;
 
@@ -4529,11 +4609,51 @@ mod tests {
             "non- enchantment",
             "non-Aura",
             "non-Wall creature if you control an artifact",
-            "Goblin",
         ] {
             assert!(
                 parse_enchant_target(phrase).is_none(),
                 "must decline: {phrase}"
+            );
+        }
+        // CR 303.4a: a bare creature subtype is a legal enchant restriction
+        // (Animate Wall's "Enchant Wall").
+        let Some(TargetFilter::Typed(wall)) = parse_enchant_target("Wall") else {
+            panic!("Enchant Wall must parse");
+        };
+        assert_eq!(wall.type_filters, vec![TypeFilter::Subtype("Wall".into())]);
+    }
+
+    /// CR 702.16a + CR 205.3: a qualified type phrase becomes a typed filter;
+    /// a bare core type or a bare subtype keeps the `CardType` catch-all.
+    #[test]
+    fn protection_qualified_type_phrase_is_a_filter() {
+        let typed = |s: &str| match parse_protection_target(s) {
+            ProtectionTarget::Filter(TargetFilter::Typed(f)) => f,
+            other => panic!("{s}: {other:?}"),
+        };
+        assert_eq!(
+            typed("non-human creatures").type_filters,
+            vec![
+                TypeFilter::Non(Box::new(TypeFilter::Subtype("Human".into()))),
+                TypeFilter::Creature
+            ]
+        );
+        assert_eq!(
+            typed("god creatures").type_filters,
+            vec![TypeFilter::Subtype("God".into()), TypeFilter::Creature]
+        );
+        assert_eq!(
+            typed("creatures your opponents control").controller,
+            Some(ControllerRef::Opponent)
+        );
+        assert_eq!(
+            typed("instant spells").type_filters,
+            vec![TypeFilter::Instant]
+        );
+        for bare in ["creatures", "dragons", "instants", "artifacts"] {
+            assert!(
+                matches!(parse_protection_target(bare), ProtectionTarget::CardType(_)),
+                "{bare} keeps the catch-all"
             );
         }
     }

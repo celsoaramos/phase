@@ -286,6 +286,20 @@ pub(crate) fn parse_quantity_ref_with_context(
                 });
             }
         }
+        // CR 122.1: the untyped form "the number of counters on <filter>" (Hydra
+        // Trainer: "counters on permanents you control") — every kind, summed.
+        if let Ok((after_filter, _)) = tag::<_, _, OracleError<'_>>("counters on ").parse(rest) {
+            let (filter, remainder) = parse_type_phrase_folding_with_ctx(after_filter, ctx);
+            if remainder.trim().is_empty()
+                && !matches!(filter, TargetFilter::Any)
+                && !is_empty_typed_filter(&filter)
+            {
+                return Some(QuantityRef::CountersOnObjects {
+                    counter_type: None,
+                    filter,
+                });
+            }
+        }
     }
 
     // CR 119.1 + CR 102.1: cross-player life extremum ("the highest/lowest life

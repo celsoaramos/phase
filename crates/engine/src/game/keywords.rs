@@ -781,7 +781,9 @@ fn protection_quality_matches(
         // it satisfies every FilterProp in the typed filter. Only supports
         // object-intrinsic properties (Cmc, HasColor, PowerLE/GE, etc.) that can
         // be evaluated from the source alone without game state.
-        ProtectionTarget::Filter(filter) => source_matches_protection_filter(source, filter),
+        ProtectionTarget::Filter(filter) => {
+            source_matches_protection_filter(source, filter, bearer.controller())
+        }
         // CR 702.16k: "Protection from [a player]" — the source matches if it is
         // controlled by the scoped player(s) relative to the protected side,
         // regardless of the source's characteristics. "Each of your opponents"
@@ -1018,12 +1020,32 @@ pub fn source_matches_quality(source: &GameObject, quality: &str) -> bool {
 fn source_matches_protection_filter(
     source: &GameObject,
     filter: &crate::types::ability::TargetFilter,
+    protected_controller: PlayerId,
 ) -> bool {
-    use crate::types::ability::{FilterProp, QuantityExpr, TargetFilter};
+    use crate::types::ability::{ControllerRef, FilterProp, QuantityExpr, TargetFilter};
 
     let TargetFilter::Typed(typed) = filter else {
         return false;
     };
+    // CR 205.3 + CR 205.2a: type-line constraints read off the source itself.
+    if !typed
+        .type_filters
+        .iter()
+        .all(|type_filter| source_matches_protection_type(source, type_filter))
+    {
+        return false;
+    }
+    // CR 702.16a: "creatures your opponents control" — relative to the
+    // protected permanent's controller.
+    let controller_ok = match &typed.controller {
+        None => true,
+        Some(ControllerRef::Opponent) => source.controller_or_owner() != protected_controller,
+        Some(ControllerRef::You) => source.controller_or_owner() == protected_controller,
+        Some(_) => false,
+    };
+    if !controller_ok {
+        return false;
+    }
     // All FilterProp predicates must match (conjunction).
     typed.properties.iter().all(|prop| match prop {
         // CR 202.3: Mana value comparison — only Fixed thresholds are valid
@@ -1035,10 +1057,39 @@ fn source_matches_protection_filter(
             // CR 202.3d + CR 709.4b: combined MV off the stack for a split source.
             comparator.evaluate(source.effective_mana_value() as i32, *threshold)
         }
+        // CR 702.16a: "instant spells" — the source must be a spell.
+        FilterProp::InZone { zone } => source.zone == *zone,
         // Future: other intrinsic properties (HasColor, PowerLE/GE, etc.)
         // can be added here as the class of filter-based protection grows.
         _ => false,
     })
+}
+
+/// CR 205.2a + CR 205.3: one type-line constraint of a filter-based protection
+/// quality, evaluated against the source's own types. Unknown shapes fail
+/// closed.
+fn source_matches_protection_type(
+    source: &GameObject,
+    type_filter: &crate::types::ability::TypeFilter,
+) -> bool {
+    use crate::types::ability::TypeFilter;
+    use crate::types::card_type::CoreType;
+
+    let has = |core: CoreType| source.card_types.core_types.contains(&core);
+    match type_filter {
+        TypeFilter::Creature => has(CoreType::Creature),
+        TypeFilter::Artifact => has(CoreType::Artifact),
+        TypeFilter::Enchantment => has(CoreType::Enchantment),
+        TypeFilter::Instant => has(CoreType::Instant),
+        TypeFilter::Sorcery => has(CoreType::Sorcery),
+        TypeFilter::Subtype(subtype) => source
+            .card_types
+            .subtypes
+            .iter()
+            .any(|st| st.eq_ignore_ascii_case(subtype)),
+        TypeFilter::Non(inner) => !source_matches_protection_type(source, inner),
+        _ => false,
+    }
 }
 
 /// Batch parse keyword strings into typed Keyword values.

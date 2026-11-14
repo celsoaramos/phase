@@ -6855,6 +6855,23 @@ fn parse_unless_sacrifice_filter(rest: &str) -> Option<AbilityCost> {
     if trimmed.is_empty() {
         return None;
     }
+    // CR 118.12 + CR 701.21: "unless you sacrifice this creature / it" — the
+    // ability's own source (Withercrown's and Town-Razer Tyrant's granted upkeep
+    // triggers, whose source is the permanent that has them).
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        tag("it"),
+        tag("this creature"),
+        tag("this permanent"),
+    )))
+    .parse(trimmed)
+    .is_ok()
+    {
+        return Some(AbilityCost::Sacrifice(SacrificeCost::count(
+            TargetFilter::SelfRef,
+            1,
+        )));
+    }
 
     // CR 118.12: "any number of [filter] with total power N or greater"
     if let Ok((power_tail, filter_text)) = preceded(
@@ -14917,6 +14934,17 @@ fn trigger_object_pronoun_ref_for_condition(
         return Some(TargetFilter::SelfRef);
     }
 
+    // CR 303.4e + CR 608.2k: "at the beginning of the upkeep of enchanted
+    // permanent's controller, that player sacrifices it" (Soul Tithe) — the only
+    // object the condition introduces is the enchanted permanent, so a bare "it"
+    // names it, not the Aura. `ParentTarget` is the binding "that creature" gets
+    // in the same frame (Slow Motion): for an Aura's phase trigger it resolves to
+    // the attached permanent.
+    if nom_primitives::scan_at_word_boundaries(&lower, parse_enchanted_controller_phrase).is_some()
+    {
+        return Some(TargetFilter::ParentTarget);
+    }
+
     // CR 509.3a + CR 608.2k + CR 603.7e: a self-subject block condition that names
     // no other object ("~ blocks" / "~ attacks or blocks") introduces only the
     // source, so a bare "it" in the body names it. Without the pin, `ParentTarget`
@@ -21867,6 +21895,27 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Countered, def));
     }
 
+    // CR 601.2 + CR 903.3: "When you cast your commander" (Skyfire Phoenix) — a
+    // spell you cast that is a commander you own.
+    if let Some((_, _, after)) = scan_preceded(lower, |i| {
+        tag::<_, _, OracleError<'_>>("you cast your commander").parse(i)
+    }) {
+        if after.trim().trim_end_matches(',').is_empty() {
+            let mut def = make_base();
+            def.mode = TriggerMode::SpellCast;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.valid_card = Some(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![
+                    FilterProp::IsCommander,
+                    FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    },
+                ],
+            )));
+            return Some((TriggerMode::SpellCast, def));
+        }
+    }
+
     // CR 601.2: "Whenever you cast a/an [type] spell [post-spell modifier]" — extract
     // the spell filter. Handles pre-spell type qualifier, post-spell modifier
     // (e.g. "with {X} in its mana cost", CR 107.3 + CR 202.1), or both.
@@ -25423,7 +25472,18 @@ fn try_parse_sacrifice_trigger(
         ))
         .parse(input)
     }
-    let (after_verb, actor) = parse_sacrifice_actor.parse(event).ok()?;
+    // CR 603.2c + CR 701.21: "one or more players sacrifice one or more
+    // <filter>" (Evin, Waterdeep Opportunist) — any player, batched.
+    let (after_verb, actor, batched) =
+        match tag::<_, _, OracleError<'_>>("one or more players sacrifice one or more ")
+            .parse(event)
+        {
+            Ok((rest, _)) => (rest, None, true),
+            Err(_) => {
+                let (rest, actor) = parse_sacrifice_actor.parse(event).ok()?;
+                (rest, actor, false)
+            }
+        };
 
     let (filter, remainder) = parse_trigger_subject(after_verb, &mut ParseContext::default());
 
@@ -25442,8 +25502,13 @@ fn try_parse_sacrifice_trigger(
         return None;
     }
 
+    let mode = if batched {
+        TriggerMode::SacrificedOnce
+    } else {
+        TriggerMode::Sacrificed
+    };
     let mut def = make_base();
-    def.mode = TriggerMode::Sacrificed;
+    def.mode = mode.clone();
     def.valid_card = Some(match actor {
         Some(cr) => add_controller(filter, cr),
         None => filter,
@@ -25451,7 +25516,7 @@ fn try_parse_sacrifice_trigger(
     if let Some(constraint) = turn_constraint {
         def.constraint = Some(constraint);
     }
-    Some((TriggerMode::Sacrificed, def))
+    Some((mode, def))
 }
 
 // ---------------------------------------------------------------------------

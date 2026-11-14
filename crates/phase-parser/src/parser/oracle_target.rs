@@ -4374,6 +4374,23 @@ fn parse_type_phrase_folding_unbound<'a>(
         pos += consumed;
     }
 
+    // CR 605.1a: "with a mana ability" (Raggadragga, Goreguts Boss: "Whenever a
+    // creature you control with a mana ability attacks") — the same runtime
+    // `HasManaAbility` prop the continuous-subject grammar already attaches.
+    {
+        let after_ws = lower[pos..].trim_start();
+        let ws = lower[pos..].len() - after_ws.len();
+        if let Ok((rest, _)) = terminated(
+            tag::<_, _, OracleError<'_>>("with a mana ability"),
+            not(satisfy(|c: char| c.is_alphanumeric())),
+        )
+        .parse(after_ws)
+        {
+            properties.push(FilterProp::HasManaAbility);
+            pos += ws + (after_ws.len() - rest.len());
+        }
+    }
+
     // CR 109.2 + CR 601.2c: BARE postnominal superlative ("with the lowest mana
     // value" — Culling Scales; "with the greatest power" — Triumph of Gerrard,
     // Szat's Will; "with the greatest mana value" — Favor of the Mighty). The
@@ -9381,6 +9398,20 @@ fn parse_ownership_or_controller_suffix(
             controller: ControllerRef::You,
         });
         return own_ctrl_offset + "you own and control".len();
+    }
+    // CR 108.3 + CR 110.2: "you own but don't control" (Jon Irenicus) — owned by
+    // you, controlled by someone else.
+    if let Ok((_, matched)) = nom::combinator::recognize((
+        tag::<_, _, OracleError<'_>>("you own but "),
+        alt((tag("don't control"), tag("do not control"))),
+    ))
+    .parse(own_ctrl)
+    {
+        *controller = Some(ControllerRef::Opponent);
+        properties.push(FilterProp::Owned {
+            controller: ControllerRef::You,
+        });
+        return own_ctrl_offset + matched.len();
     }
     if tag::<_, _, OracleError<'_>>("you own")
         .parse(own_ctrl)

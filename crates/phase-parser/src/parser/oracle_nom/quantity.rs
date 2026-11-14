@@ -7699,6 +7699,30 @@ fn parse_sacrificed_this_turn_filter(input: &str) -> OracleResult<'_, TargetFilt
     Ok((rest, filter))
 }
 
+/// CR 701.21a: the passive form, "[type] sacrificed this turn" (The Balrog,
+/// Durin's Bane: "for each permanent sacrificed this turn") — sacrificed by
+/// any player, so the count sums over every player.
+fn parse_any_player_sacrificed_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (filter, rest) = parse_type_phrase_folding(input);
+    if !quantity_filter_has_meaningful_content(&filter) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let (rest, _) = tag(" sacrificed this turn").parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::SacrificedThisTurn {
+            player: PlayerScope::AllPlayers {
+                aggregate: AggregateFunction::Sum,
+                exclude: None,
+            },
+            filter,
+        },
+    ))
+}
+
 /// CR 701.21a: "the number of [type] you['ve] sacrificed this turn" →
 /// `QuantityRef::SacrificedThisTurn`. Wired into the nested inner alt of
 /// `parse_number_of_inner` alongside `parse_entered_this_turn_ref` and
@@ -7971,6 +7995,9 @@ fn parse_number_of_times_you_chose_a_mode(input: &str) -> OracleResult<'_, Quant
 /// Structurally identical to `parse_number_of_sacrificed_this_turn` by convention.
 /// If opponent/any-player sacrifice forms are ever added, diverge the logic here.
 fn parse_for_each_sacrificed_this_turn(input: &str) -> OracleResult<'_, QuantityRef> {
+    if let Ok(found) = parse_any_player_sacrificed_this_turn(input) {
+        return Ok(found);
+    }
     let (rest, filter) = parse_sacrificed_this_turn_filter(input)?;
     Ok((
         rest,
