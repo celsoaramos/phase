@@ -5994,6 +5994,35 @@ pub fn matches_target_filter_on_battlefield_entry(
                     filter,
                     ctx,
                 )
+            } else if let Some(live) = state
+                .objects
+                .get(object_id)
+                .filter(|live| controller_override.unwrap_or(live.owner) != live.controller)
+            {
+                // CR 614.12 + CR 110.2: the entrant is matched as it would exist on
+                // the battlefield, under the player it enters under — an Angel the
+                // opponent's Gisa, Glorious Resurrector returns is not an "Angel you
+                // control" for its owner's Giada, Font of Hope.
+                let mut projected = live.clone();
+                projected.controller = controller_override.unwrap_or(live.owner);
+                filter_inner_for_object(
+                    state,
+                    &projected,
+                    *object_id,
+                    filter,
+                    ctx.source_id,
+                    ctx.source_controller,
+                    ctx.ability,
+                    ctx.trigger_source,
+                    ctx.recipient_id,
+                    ctx.scoped_iteration_player,
+                    ctx.triggering_object,
+                    ctx.declared_slot_view,
+                    ctx.granting_object,
+                    ControllerLookup::LiveOrLki,
+                    ctx.ability_targets,
+                    HeldObject::Detached,
+                )
             } else {
                 matches_target_filter(state, *object_id, filter, ctx)
             }

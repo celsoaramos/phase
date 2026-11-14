@@ -4379,7 +4379,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         Effect::Goad { target } | Effect::GoadAll { target } => {
             d.push(("target".into(), fmt_target(target)));
         }
-        Effect::Detain { target } => {
+        Effect::Detain { target, .. } => {
             d.push(("target".into(), fmt_target(target)));
         }
         Effect::SetRoomDoorLock { op, target } => {

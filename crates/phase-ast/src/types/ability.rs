@@ -26347,6 +26347,12 @@ pub enum Effect {
     Detain {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        /// CR 701.35a: `Single` = "detain target permanent" (an announced target);
+        /// `All` = "detain each nonland permanent your opponents control with mana
+        /// value 4 or less" (Lavinia of the Tenth) — a non-targeting population
+        /// enumerated at resolution.
+        #[serde(default = "default_effect_scope_single")]
+        scope: EffectScope,
     },
     /// CR 709.5f-g + CR 709.5j: Lock or unlock a door (half) of the targeted
     /// Room permanent. `op` fixes the direction (or `LockOrUnlock` lets the
@@ -31950,7 +31956,6 @@ impl Effect {
             | Effect::PutAtLibraryPosition { target, .. }
             | Effect::PutOnTopOrBottom { target, .. }
             | Effect::Goad { target, .. }
-            | Effect::Detain { target, .. }
             // CR 708.2a: "Turn target creature face down" (Cyber Conversion)
             // declares a real target as the spell is cast; surface it so the
             // cast-time target slot is built and CR 608.2b re-validates it at
@@ -32257,6 +32262,16 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 701.35a: single-scope detain names an announced target; the `All`
+            // scope (Lavinia of the Tenth's "detain each …") is a population.
+            Effect::Detain {
+                scope: EffectScope::Single,
+                target,
+            } => Some(target),
+            Effect::Detain {
                 scope: EffectScope::All,
                 ..
             } => None,
@@ -32612,7 +32627,6 @@ impl Effect {
             | Effect::PutAtLibraryPosition { target, .. }
             | Effect::PutOnTopOrBottom { target, .. }
             | Effect::Goad { target, .. }
-            | Effect::Detain { target, .. }
             | Effect::TurnFaceDown { target, .. }
             | Effect::SetRoomDoorLock { target, .. }
             | Effect::ExtraTurn { target, .. }
@@ -32783,6 +32797,16 @@ impl Effect {
                 ..
             }
             | Effect::Unsuspect {
+                scope: EffectScope::All,
+                ..
+            } => None,
+            // CR 701.35a: single-scope detain names an announced target; the `All`
+            // scope (Lavinia of the Tenth's "detain each …") is a population.
+            Effect::Detain {
+                scope: EffectScope::Single,
+                target,
+            } => Some(target),
+            Effect::Detain {
                 scope: EffectScope::All,
                 ..
             } => None,

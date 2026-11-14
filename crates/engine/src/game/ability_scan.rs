@@ -2057,7 +2057,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Detain { target } => {
+        Effect::Detain { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -7500,6 +7500,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         // two scopes are exhaustive for Suspect/Unsuspect (EffectScope = {Single, All}).
         // Fail-CLOSED: over-vetoes the Absolving Lammasu mass-unsuspect shortcut OFFER
         // (missed offer, never a false certificate).
+        // CR 701.35a: "detain each …" (Lavinia of the Tenth) enumerates the population.
+        | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::Suspect { scope: EffectScope::All, .. }
         | Effect::Unsuspect { scope: EffectScope::All, .. }
         // CR 722.3a/b + CR 115.10a: BecomePrepared/BecomeUnprepared scope:All ("each
@@ -7777,7 +7779,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { scope: EffectScope::Single, .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -7898,6 +7900,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::PutCounterAll { .. }
         | Effect::DoublePTAll { .. }
         | Effect::GoadAll { .. }
+        | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::ChangeZoneAll { .. }
         | Effect::EachPlayerCopyChosen { .. }
         | Effect::ChooseAndSacrificeRest { .. }
@@ -8179,7 +8182,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::LoseAllPlayerCounters { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { scope: EffectScope::Single, .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -9889,6 +9892,9 @@ mod tests {
             "CounterAll",
             "DamageAll",
             "DamageEachPlayer",
+            // CR 701.35a: Detain scope:All ("detain each …", Lavinia of the Tenth)
+            // enumerates the battlefield population; scope:Single relaxes.
+            "Detain",
             "DestroyAll",
             "DoublePTAll",
             "EachDealsDamageEqualToPower",
@@ -9939,7 +9945,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 34, "exactly 34 mass-population census tags");
+        assert_eq!(got.len(), 35, "exactly 35 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
@@ -10135,7 +10141,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 34, "exactly 34 census members");
+        assert_eq!(ecr_census.len(), 35, "exactly 35 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
