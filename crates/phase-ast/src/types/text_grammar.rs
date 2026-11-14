@@ -1085,6 +1085,20 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
         }
     }
 
+    // CR 702.87a: Level up is a parameterized keyword (`LevelUp(ManaCost)`);
+    // "each creature you control with level up" (Venerated Teacher) names the
+    // keyword class regardless of cost.
+    if let Ok((rest, kind)) = value(
+        KeywordKind::LevelUp,
+        tag::<_, _, OracleError<'_>>("level up"),
+    )
+    .parse(text)
+    {
+        if rest.is_empty() {
+            return Some(KeywordMatch::Kind(kind));
+        }
+    }
+
     // CR 702.140: Mutate is a parameterized keyword (`Mutate(ManaCost)`), so the
     // `Keyword::from_str` fallback below would yield `Concrete(Keyword::Mutate(cost))`
     // and force an exact-cost match. Text like "creature card with mutate" refers to the

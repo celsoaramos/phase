@@ -36,11 +36,12 @@ use crate::parser::oracle_target::{
 use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::{
     AggregateFunction, AttachmentReferent, CardTypeSetSource, CastManaObjectScope,
-    CastManaSpentMetric, Comparator, ControllerRef, CountBinding, CountScope, DamageChannel,
-    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
+    CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator, ControllerRef,
+    CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors, FilterProp,
+    LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
+    PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -6597,7 +6598,9 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
 /// that phrase so a trailing clause is never dropped.
 fn parse_for_each_counters_on_objects(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, counter_type) = parse_typed_counter_type_for_each_source(input)?;
-    let (rest, _) = tag(" on ").parse(rest)?;
+    // "among" reads the same total across the population (Ascendant Acolyte:
+    // "for each +1/+1 counter among other creatures you control").
+    let (rest, _) = alt((tag(" on "), tag(" among "))).parse(rest)?;
     let type_text = rest.trim_end_matches('.').trim_end_matches(',');
     let (filter, remainder) = parse_type_phrase_folding(type_text);
     let population = matches!(&filter, TargetFilter::Typed(tf) if !tf.type_filters.is_empty());
@@ -8247,7 +8250,24 @@ fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, Qua
 
 fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, tf) = parse_type_filter_word(input)?;
-    let (rest, prop) = parse_blocking_source_referent(rest)?;
+    let (rest, prop) = alt((
+        parse_blocking_source_referent,
+        // CR 509.1g: "for each creature it's blocking" — the attackers the
+        // SOURCE is blocking (Guardian of the Gateless), the orientation where
+        // the source is the blocker.
+        value(
+            FilterProp::CombatRelation {
+                relation: CombatRelation::BlockedBySubject { scope: None },
+                subject: CombatRelationSubject::Source,
+            },
+            alt((
+                tag(" it's blocking"),
+                tag(" it is blocking"),
+                tag(" ~ is blocking"),
+            )),
+        ),
+    ))
+    .parse(rest)?;
     Ok((
         rest,
         QuantityRef::ObjectCount {
