@@ -5304,6 +5304,14 @@ fn fmt_trigger_constraint(c: &crate::types::ability::TriggerConstraint) -> Strin
         },
         TC::OnlyDuringOpponentsTurn => "only during opponent's turn".into(),
         TC::OnlyDuringYourMainPhase => "only during your main phase".into(),
+        TC::NthSpellOfTurn { n, filter } => match filter {
+            Some(f) => format!(
+                "on the {} {} spell of the turn",
+                fmt_ordinal(*n),
+                fmt_target(f)
+            ),
+            None => format!("on the {} spell of the turn", fmt_ordinal(*n)),
+        },
         TC::AtClassLevel { level } => format!("at class level {level}"),
         TC::MaxTimesPerTurn { max } => format!("first {max} times each turn"),
         TC::OncePerOpponentPerTurn => "once per opponent per turn".into(),
