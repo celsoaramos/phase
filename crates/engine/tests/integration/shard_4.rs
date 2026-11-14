@@ -353,6 +353,8 @@ mod memory_vessel_std_s25;
 mod menace_requires_two_blockers;
 mod mercenaries_any_player_activate_prevention_scope;
 mod merieke_ri_berit_cant_regenerate;
+mod mf_cheering_crowd_scoped_may;
+mod mf_fireweaver_tapped_artifact_tokens;
 mod mf_hostility_spell_source;
 mod mf_relatos_20261118_19;
 mod metamorphic_alteration;
