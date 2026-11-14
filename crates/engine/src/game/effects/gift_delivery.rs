@@ -26,10 +26,23 @@ pub fn resolve(
         }
     };
 
-    // Gift delivery only fires when the gift was promised (additional cost paid).
-    // When not promised, this is a no-op — the sub_ability chain continues to the
-    // spell's normal effects.
-    if !ability.context.additional_cost_paid {
+    // CR 702.174a: Gift delivery only fires when the gift was promised. The
+    // promise is the Gift-origin additional-cost instance, not any additional
+    // cost: a spell with Gift AND a mandatory cost (Sazacap's Brew discards a
+    // card) must not deliver the gift because the discard was paid. When not
+    // promised, this is a no-op — the sub_ability chain continues to the spell's
+    // normal effects.
+    // A context that carries no per-instance payment record (a resolution
+    // built without the cast-time queue) falls back to the legacy flag.
+    let promised = if ability.context.additional_cost_payments.is_empty() {
+        ability.context.additional_cost_paid
+    } else {
+        ability
+            .context
+            .instance_payment_count(crate::types::ability::AdditionalCostOrigin::Gift)
+            > 0
+    };
+    if !promised {
         return Ok(());
     }
 
