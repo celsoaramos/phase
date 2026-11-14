@@ -2488,17 +2488,34 @@ pub(super) fn strip_milled_shared_quality_conditional(
             map(nom_primitives::parse_number, |n| n as i32),
         ))
         .parse(i)?;
+        // "Two nonland cards that share a color" (Sphinx's
+        // Tutelage) narrows the milled population before grouping; the bare
+        // form (Grindstone) counts every milled card.
+        let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
         let (i, _) = tag(" cards that share a ").parse(i)?;
         let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
         let (i, _) = tag(" were milled this way").parse(i)?;
         let (i, _) = opt(alt((tag(","), tag(", ")))).parse(i)?;
-        Ok((i, (n, quality)))
+        Ok((i, (n, nonland, quality)))
     }) {
-        Some(((n, quality), remainder)) => {
+        Some(((n, nonland, quality), remainder)) => {
+            let filter = if nonland {
+                TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::LastZoneChanged,
+                        TargetFilter::Typed(
+                            TypedFilter::card()
+                                .with_type(TypeFilter::Non(Box::new(TypeFilter::Land))),
+                        ),
+                    ],
+                }
+            } else {
+                TargetFilter::LastZoneChanged
+            };
             let condition = AbilityCondition::QuantityCheck {
                 lhs: QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCountBySharedQuality {
-                        filter: TargetFilter::LastZoneChanged,
+                        filter,
                         quality,
                         aggregate: AggregateFunction::Max,
                     },
@@ -11119,6 +11136,33 @@ mod tests {
             ),
             "got {cond:?}"
         );
+    }
+
+    #[test]
+    fn strip_milled_shared_quality_conditional_narrows_to_nonland_cards() {
+        let (cond, rest) = strip_milled_shared_quality_conditional(
+            "if two nonland cards that share a color were milled this way, repeat this process",
+        );
+        assert_eq!(rest, "repeat this process");
+        let Some(AbilityCondition::QuantityCheck {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCountBySharedQuality { filter, .. },
+                },
+            ..
+        }) = cond
+        else {
+            panic!("expected shared-quality count, got {cond:?}");
+        };
+        let TargetFilter::And { filters } = filter else {
+            panic!("expected LastZoneChanged narrowed to nonland, got {filter:?}");
+        };
+        assert_eq!(filters[0], TargetFilter::LastZoneChanged);
+        assert!(matches!(
+            &filters[1],
+            TargetFilter::Typed(TypedFilter { type_filters, .. })
+                if type_filters.contains(&TypeFilter::Non(Box::new(TypeFilter::Land)))
+        ));
     }
 
     /// CR 400.7 + CR 608.2c: S07 Batch 1 — the leading-"if" active-voice
