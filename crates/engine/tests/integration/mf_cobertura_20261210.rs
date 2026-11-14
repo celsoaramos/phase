@@ -1683,6 +1683,17 @@ fn creative_technique_exiles_the_first_nonland_card() {
 
 /// `lote8_gaps` with the card's printed keywords (Gift a card).
 fn gaps_with_keywords(name: &str, keywords: &[&str], types: &[&str], oracle: &str) -> Vec<String> {
+    engine::game::coverage::card_face_gaps(&face_with_keywords(name, keywords, types, oracle))
+}
+
+/// A card face built the way the card database builds it, for the coverage
+/// checks above.
+fn face_with_keywords(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    oracle: &str,
+) -> engine::types::card::CardFace {
     let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
     let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
     let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &[]);
@@ -1691,9 +1702,10 @@ fn gaps_with_keywords(name: &str, keywords: &[&str], types: &[&str], oracle: &st
     let mut face_keywords: Vec<Keyword> = keywords
         .iter()
         .filter_map(|k| k.parse::<Keyword>().ok())
+        .filter(|k| !matches!(k, Keyword::Unknown(_)))
         .collect();
     face_keywords.extend(parsed.extracted_keywords.iter().cloned());
-    let face = engine::types::card::CardFace {
+    engine::types::card::CardFace {
         name: name.to_string(),
         oracle_text: Some(oracle.to_string()),
         keywords: face_keywords,
@@ -1704,8 +1716,7 @@ fn gaps_with_keywords(name: &str, keywords: &[&str], types: &[&str], oracle: &st
         modal: parsed.modal,
         parse_warnings: parsed.parse_warnings,
         ..Default::default()
-    };
-    engine::game::coverage::card_face_gaps(&face)
+    }
 }
 
 /// The lotes 9-10 cards no longer carry a coverage gap.
@@ -1738,6 +1749,302 @@ fn lote9_cards_have_no_coverage_gaps() {
     ] {
         assert_eq!(
             lote8_gaps(name, types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Lotes 11 a 13 (11/12/2026)
+// ---------------------------------------------------------------------------
+
+/// Pass priority and answer prompts (accepting every "you may") until the
+/// end step or until a player is out of the game.
+fn drive_accepting(runner: &mut engine::game::scenario::GameRunner) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..120 {
+        let state = runner.state();
+        if state.players.iter().any(|p| p.is_eliminated) || state.phase == Phase::End {
+            break;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => match engine::ai_support::legal_actions(state).into_iter().next() {
+                Some(action) => action,
+                None => break,
+            },
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+}
+
+const ATEMSIS_TRIGGER: &str = "Whenever Atemsis deals damage to an opponent, you may reveal \
+your hand. If cards with at least six different mana values are revealed this way, that player \
+loses the game.";
+
+/// Does the opponent lose after Atemsis connects with `values` in hand?
+fn atemsis_opponent_loses(values: &[u32]) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaCost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let atemsis = scenario
+        .add_creature_from_oracle(P0, "Atemsis", 4, 4, ATEMSIS_TRIGGER)
+        .id();
+    for (k, mv) in values.iter().enumerate() {
+        scenario
+            .add_spell_to_hand(P0, &format!("Card {k}"), false)
+            .with_mana_cost(ManaCost::generic(*mv));
+    }
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(atemsis, AttackTarget::Player(P1))])
+        .expect("declare the attacker");
+    drive_accepting(&mut runner);
+    runner.state().players[P1.0 as usize].is_eliminated
+}
+
+/// CR 202.3: Atemsis takes the game only when the revealed hand shows six
+/// different mana values (it used to end the game on any reveal).
+#[test]
+fn atemsis_needs_six_different_mana_values() {
+    assert!(
+        !atemsis_opponent_loses(&[0, 1, 2, 3, 4, 4]),
+        "control: five different mana values do not end the game"
+    );
+    assert!(
+        atemsis_opponent_loses(&[0, 1, 2, 3, 4, 5]),
+        "six different mana values end the game"
+    );
+}
+
+const AETHER_REVOLT_LINE: &str = "Revolt — As long as a permanent left the battlefield under \
+your control this turn, if a source you control would deal noncombat damage to an opponent or a \
+permanent an opponent controls, it deals that much damage plus 2 instead.";
+
+/// P1's life after a 2-damage Shock, with or without a permanent having left
+/// P0's battlefield first.
+fn aether_revolt_shock(revolt: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // The real name: a stand-in named "Revolt …" would read the ability word
+    // "Revolt —" as a reference to the card's own name.
+    scenario.add_creature_from_oracle(P0, "Aether Revolt", 0, 1, AETHER_REVOLT_LINE);
+    let fodder = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Fodder",
+            1,
+            1,
+            "Sacrifice this creature: You gain 1 life.",
+        )
+        .id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    let mut runner = scenario.build();
+    if revolt {
+        let _ = runner.activate(fodder, 0).resolve();
+    }
+    let _ = runner.cast(shock).free_cast().target_player(P1).resolve();
+    runner.state().players[P1.0 as usize].life
+}
+
+/// CR 614.1a + CR 700.4: the +2 applies only with revolt on.
+#[test]
+fn aether_revolt_adds_two_only_with_revolt() {
+    assert_eq!(
+        aether_revolt_shock(false),
+        18,
+        "control: no revolt, 2 damage"
+    );
+    assert_eq!(aether_revolt_shock(true), 16, "revolt: 2 plus 2");
+}
+
+const TRISKAIDEKAPHOBIA_MODE: &str =
+    "Each player with exactly 13 life loses the game, then each player gains 1 life.";
+
+/// (P1 eliminated, P0 life) after the mode resolves with P1 at `p1_life`.
+fn triskaidekaphobia_with(p1_life: i32) -> (bool, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_life(P1, p1_life);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Phobia", false, TRISKAIDEKAPHOBIA_MODE)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).free_cast().resolve();
+    let state = runner.state();
+    (
+        state.players[P1.0 as usize].is_eliminated,
+        state.players[P0.0 as usize].life,
+    )
+}
+
+/// CR 119.1: only a player at exactly 13 life loses.
+#[test]
+fn triskaidekaphobia_takes_only_the_player_at_thirteen() {
+    assert_eq!(
+        triskaidekaphobia_with(14),
+        (false, 21),
+        "control: 14 life is safe and everyone gains 1"
+    );
+    assert!(triskaidekaphobia_with(13).0, "13 life loses the game");
+}
+
+const KOTHOPHED_TRIGGER: &str = "Whenever a permanent owned by another player is put into a \
+graveyard from the battlefield, you draw a card and you lose 1 life.";
+
+/// (P0 hand size change, P0 life) after `owner`'s creature is destroyed.
+fn kothophed_after_destroying(owner: engine::types::player::PlayerId) -> (usize, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Kothophed", 7, 7, KOTHOPHED_TRIGGER);
+    let victim = scenario.add_creature(owner, "Victim", 2, 2).id();
+    let doom = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom", true, "Destroy target creature.")
+        .id();
+    scenario.with_library_top(P0, &["Drawn"]);
+    let mut runner = scenario.build();
+    let before = runner.state().players[P0.0 as usize].hand.len();
+    let _ = runner
+        .cast(doom)
+        .free_cast()
+        .target_object(victim)
+        .resolve();
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        state.players[P0.0 as usize].hand.len() + 1 - before,
+        state.players[P0.0 as usize].life,
+    )
+}
+
+/// CR 108.3: Kothophed draws for a permanent another player owns, not for
+/// its controller's own.
+#[test]
+fn kothophed_draws_only_for_permanents_owned_by_another_player() {
+    assert_eq!(
+        kothophed_after_destroying(P0),
+        (0, 20),
+        "control: your own creature dying does nothing"
+    );
+    assert_eq!(
+        kothophed_after_destroying(P1),
+        (1, 19),
+        "the opponent's creature: draw a card and lose 1 life"
+    );
+}
+
+const ROBE_OF_THE_ARCHMAGI: &str = "Equip Shaman, Warlock, or Wizard {1}";
+
+/// CR 702.6a: the typed equip costs {1}; the type list is not cost text.
+#[test]
+fn robe_of_the_archmagi_typed_equip_costs_one() {
+    use engine::types::ability::AbilityCost;
+    let face = face_with_keywords(
+        "Robe of the Archmagi",
+        &[],
+        &["Artifact"],
+        ROBE_OF_THE_ARCHMAGI,
+    );
+    let equip = face
+        .abilities
+        .iter()
+        .find(|ability| ability.description.as_deref() == Some(ROBE_OF_THE_ARCHMAGI))
+        .expect("the typed equip ability");
+    assert!(
+        matches!(
+            &equip.cost,
+            Some(AbilityCost::Mana { cost }) if cost.mana_value() == 1
+        ),
+        "{:?}",
+        equip.cost
+    );
+}
+
+const CRAWLING_INFESTATION_TRIGGER: &str = "Whenever one or more creature cards are put into \
+your graveyard from anywhere during your turn, create a 1/1 green Insect creature token. This \
+ability triggers only once each turn.";
+
+/// Insects P0 has after sacrificing a creature on its own turn or on P1's.
+fn crawling_infestation_insects(own_turn: bool) -> usize {
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Infestation", 0, 1, CRAWLING_INFESTATION_TRIGGER);
+    let fodder = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Fodder",
+            1,
+            1,
+            "Sacrifice this creature: You gain 1 life.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    if !own_turn {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    let _ = runner.activate(fodder, 0).resolve();
+    runner.advance_until_stack_empty();
+    runner
+        .battlefield_names()
+        .iter()
+        .filter(|name| name.contains("Insect"))
+        .count()
+}
+
+/// CR 603.2 + CR 603.4: the Insect comes only during its controller's turn.
+#[test]
+fn crawling_infestation_triggers_only_during_your_turn() {
+    assert_eq!(
+        crawling_infestation_insects(false),
+        0,
+        "control: on the opponent's turn nothing happens"
+    );
+    assert_eq!(
+        crawling_infestation_insects(true),
+        1,
+        "on your turn: an Insect"
+    );
+}
+
+/// The lotes 11-13 cards no longer carry a coverage gap.
+#[test]
+fn lote11_cards_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        ("Atemsis, All-Seeing", &["Creature"][..], ATEMSIS_TRIGGER),
+        ("Aether Revolt", &["Enchantment"][..], AETHER_REVOLT_LINE),
+        (
+            "Kothophed, Soul Hoarder",
+            &["Creature"][..],
+            KOTHOPHED_TRIGGER,
+        ),
+        (
+            "Robe of the Archmagi",
+            &["Artifact"][..],
+            ROBE_OF_THE_ARCHMAGI,
+        ),
+        (
+            "Crawling Infestation",
+            &["Enchantment"][..],
+            CRAWLING_INFESTATION_TRIGGER,
+        ),
+    ] {
+        assert_eq!(
+            gaps_with_keywords(name, &[], types, oracle),
             Vec::<String>::new(),
             "{name}"
         );
