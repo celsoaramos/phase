@@ -368,6 +368,7 @@ mod mf_cobertura_20261213_madrugada;
 mod mf_cobertura_20261213_noite;
 mod mf_cobertura_20261213_noite2;
 mod mf_cobertura_20261213_tarde;
+mod mf_cobertura_20261214_11;
 mod mf_cobertura_20261214_madrugada;
 mod mf_fireweaver_tapped_artifact_tokens;
 mod mf_hostility_spell_source;

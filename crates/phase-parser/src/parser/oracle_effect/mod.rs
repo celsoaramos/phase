@@ -54471,14 +54471,16 @@ fn parse_effect_chain_ir_body(
                     .and_then(|prev| chunks[prev].boundary_after),
                 Some(ClauseBoundary::Then | ClauseBoundary::Comma)
             );
-        if continues_seeded_subject || leading_subject_application.as_ref().is_some_and(|app| {
-            app.affected == TargetFilter::ParentTargetController
-                && (app.is_optional
-                    || matches!(
-                        app.player_anaphor,
-                        Some(nom_target::PlayerAnaphor::ItsController)
-                    ))
-        }) {
+        if continues_seeded_subject
+            || leading_subject_application.as_ref().is_some_and(|app| {
+                app.affected == TargetFilter::ParentTargetController
+                    && (app.is_optional
+                        || matches!(
+                            app.player_anaphor,
+                            Some(nom_target::PlayerAnaphor::ItsController)
+                        ))
+            })
+        {
             chain_parent_target_controller_scope = Some(ControllerRef::ParentTargetController);
         }
         if matches!(
