@@ -12051,11 +12051,46 @@ pub(super) fn parse_pump_modifier_phrase(input: &str) -> OracleResult<'_, (PtVal
         tag("additional "),
     )))
     .parse(input)?;
+    // CR 613.4c: "twice -X/-X" (Nuclear Fallout) — the modification applied
+    // with its value doubled.
+    let (rest, twice) = opt(tag::<_, _, OracleError<'_>>("twice ")).parse(rest)?;
     let (rest, token) =
         take_till1(|c: char| c.is_whitespace() || c == ',' || c == '.').parse(rest)?;
     let (power, toughness) = parse_pt_modifier(token)
         .ok_or_else(|| nom::Err::Error(OracleError::new(token, nom::error::ErrorKind::Verify)))?;
-    Ok((rest, (power, toughness)))
+    if twice.is_none() {
+        return Ok((rest, (power, toughness)));
+    }
+    let doubled = |value: PtValue| -> Option<PtValue> {
+        let x = || QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        };
+        match value {
+            PtValue::Fixed(n) => Some(PtValue::Fixed(n * 2)),
+            PtValue::Variable(name) if name == "X" => {
+                Some(PtValue::Quantity(QuantityExpr::Multiply {
+                    factor: 2,
+                    inner: Box::new(x()),
+                }))
+            }
+            PtValue::Variable(name) if name == "-X" => {
+                Some(PtValue::Quantity(QuantityExpr::Multiply {
+                    factor: -2,
+                    inner: Box::new(x()),
+                }))
+            }
+            _ => None,
+        }
+    };
+    match (doubled(power), doubled(toughness)) {
+        (Some(power), Some(toughness)) => Ok((rest, (power, toughness))),
+        _ => Err(nom::Err::Error(OracleError::new(
+            token,
+            nom::error::ErrorKind::Verify,
+        ))),
+    }
 }
 
 pub(crate) fn try_parse_pump(lower: &str, _text: &str) -> Option<Effect> {

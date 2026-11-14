@@ -4584,6 +4584,31 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
             },
             tag("total amount of noncombat damage dealt to your opponents this turn"),
         ),
+        // CR 120.1: "the damage dealt to your opponents this turn" (Notorious
+        // Throng) — every kind of damage. "this turn" may already be stripped
+        // as a duration by the caller.
+        value(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::Player,
+                        TargetFilter::Typed(
+                            TypedFilter::default().controller(ControllerRef::Opponent),
+                        ),
+                    ],
+                }),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+
+                channel: DamageChannel::Total,
+            },
+            (
+                tag("damage dealt to your opponents"),
+                opt(tag(" this turn")),
+            ),
+        ),
         value(
             QuantityRef::DamageDealtThisTurn {
                 source: Box::new(TargetFilter::Any),
@@ -4660,15 +4685,24 @@ fn parse_life_lost_ref(input: &str) -> OracleResult<'_, QuantityRef> {
                     aggregate: AggregateFunction::Sum,
                 },
             },
-            tag("the total life lost by your opponents this turn"),
+            preceded(
+                opt(tag("the ")),
+                tag("total life lost by your opponents this turn"),
+            ),
         ),
+        // CR 119.3: "the total life lost by all players this turn" (Tainted
+        // Sigil) — every player's loss, summed.
         value(
             QuantityRef::LifeLostThisTurn {
-                player: PlayerScope::Opponent {
+                player: PlayerScope::AllPlayers {
                     aggregate: AggregateFunction::Sum,
+                    exclude: None,
                 },
             },
-            tag("total life lost by your opponents this turn"),
+            preceded(
+                opt(tag("the ")),
+                tag("total life lost by all players this turn"),
+            ),
         ),
         value(
             QuantityRef::LifeLostThisTurn {
@@ -8608,6 +8642,10 @@ fn parse_player_counter_possessor(input: &str) -> OracleResult<'_, CountScope> {
     alt((
         value(CountScope::Controller, tag("you have")),
         value(CountScope::ScopedPlayer, tag("that player has")),
+        // CR 608.2c: "they have" — the player the instruction names ("that
+        // player discards a card for each poison counter they have",
+        // Whispering Specter).
+        value(CountScope::ScopedPlayer, tag("they have")),
         // CR 608.2h: "for each poison counter its controller has" — the
         // controller of the creature the instruction is applying to.
         value(CountScope::RecipientController, tag("its controller has")),

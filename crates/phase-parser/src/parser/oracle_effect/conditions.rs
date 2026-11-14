@@ -2328,6 +2328,21 @@ fn parse_its_a_card_type_gate_body<'a>(
             ));
         }
     }
+    // CR 205.4: a bare supertype word ("If it's a snow card" — Frost Augur)
+    // gates on the supertype, any card type.
+    if let Ok((_, supertype)) = all_consuming(parse_supertype_word).parse(type_str) {
+        return Some((
+            maybe_negate(
+                AbilityCondition::RevealedHasCardType {
+                    card_types: vec![],
+                    additional_filter: Some(FilterProp::HasSupertype { value: supertype }),
+                    subtype_filter: None,
+                },
+                negated,
+            ),
+            after_type,
+        ));
+    }
     let card_type = CoreType::from_str(&capitalized).ok()?;
     let (after_type, additional_filter) = parse_revealed_card_gate_suffix(after_type, ctx);
     Some((
@@ -3282,6 +3297,9 @@ fn parse_reflexive_object_property(input: &str) -> OracleResult<'_, FilterProp> 
         value(FilterProp::Attacking { defender: None }, tag("attacking")),
         // CR 509.1a: combat status (blocking sibling).
         value(FilterProp::Blocking, tag("blocking")),
+        // CR 702.112b: the renowned designation (Enshrouding Mist: "If it's
+        // renowned, untap it").
+        value(FilterProp::Renowned, tag("renowned")),
         // CR 202.3: "mana value N or less/greater" (Consuming Ashes).
         map(
             preceded(tag("mana value "), parse_or_threshold),
@@ -4882,6 +4900,29 @@ pub(super) fn strip_target_supertype_conditional(text: &str) -> (Option<AbilityC
         let body_start = text.len() - rest.len();
         return (
             Some(nonbasic_land_lki_condition()),
+            text[body_start..].to_string(),
+        );
+    }
+
+    // CR 205.4 + CR 400.7: "if that land was a snow land" / "was legendary"
+    // (Thermokarst, Icequake) — the destroyed land's supertype, read from LKI.
+    if let Ok((rest, supertype)) = delimited(
+        tag::<_, _, OracleError<'_>>("if that land was "),
+        preceded(opt(tag("a ")), parse_supertype_word),
+        (opt(tag(" land")), tag(", ")),
+    )
+    .parse(lower.as_str())
+    {
+        let body_start = text.len() - rest.len();
+        return (
+            Some(AbilityCondition::TargetMatchesFilter {
+                filter: TargetFilter::Typed(
+                    TypedFilter::land()
+                        .properties(vec![FilterProp::HasSupertype { value: supertype }]),
+                ),
+                use_lki: true,
+                subject_slot: None,
+            }),
             text[body_start..].to_string(),
         );
     }
@@ -8876,8 +8917,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     // exactly that effect's zone changes; `Not { ZoneChangedThisWay { Any } }` is
     // true iff that effect moved nothing — i.e. "you can't".
     // The instruction's actor may be named in the third person ("if they can't,
-    // you draw a card" — Brain Pry); that reads the same outcome. The third-person
-    // form must be the whole condition so "they can't block" is not swallowed.
+    // you draw a card" — Brain Pry; "If the player can't, you draw a card" —
+    // Urgoros, Wasitora, Woebringer Demon); that reads the same outcome. The
+    // third-person form must be the whole condition so "they can't block" is
+    // not swallowed.
     if alt((
         value(
             (),
@@ -8886,7 +8929,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         value(
             (),
             all_consuming(terminated(
-                alt((tag("they can't"), tag("they cannot"))),
+                (
+                    alt((tag("they"), tag("the player"), tag("that player"))),
+                    alt((tag(" can't"), tag(" cannot"))),
+                ),
                 (multispace0, opt(char('.'))),
             )),
         ),

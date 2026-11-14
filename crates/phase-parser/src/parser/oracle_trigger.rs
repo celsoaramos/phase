@@ -2933,6 +2933,11 @@ pub(crate) fn lower_trigger_ir(ir: &TriggerIr) -> TriggerDefinition {
         None => head_condition,
     };
 
+    // CR 603.4 + CR 303.4: "if enchanted creature has toxic, that creature
+    // gains …" (Maze's Mantle) — "that creature" is the attached creature the
+    // intervening-if named, not the Aura whose ETB triggered.
+    rebind_attached_condition_subject(&mut def);
+
     // CR 603.4 + CR 608.2c + CR 122.1: a source-counter intervening-if
     // establishes the source as the antecedent for its immediate counter
     // instruction. In "if this artifact has fewer than three charge counters
@@ -3775,6 +3780,69 @@ fn rebind_source_counter_condition_recipient(def: &mut TriggerDefinition) {
     };
     if matches!(target, TargetFilter::TriggeringSource) {
         *target = TargetFilter::SelfRef;
+    }
+}
+
+/// The attached-subject population ("enchanted creature" / "equipped
+/// creature") an intervening-if presence gate names, without the predicate
+/// that gate tests.
+fn attached_condition_subject(condition: &TriggerCondition) -> Option<TargetFilter> {
+    match condition {
+        TriggerCondition::ControlsType {
+            filter: TargetFilter::Typed(typed),
+        } => {
+            let attachment = typed
+                .properties
+                .iter()
+                .find(|prop| matches!(prop, FilterProp::EnchantedBy | FilterProp::EquippedBy))?;
+            Some(TargetFilter::Typed(TypedFilter {
+                type_filters: typed.type_filters.clone(),
+                properties: vec![attachment.clone()],
+                ..TypedFilter::default()
+            }))
+        }
+        TriggerCondition::And { conditions } => {
+            conditions.iter().find_map(attached_condition_subject)
+        }
+        _ => None,
+    }
+}
+
+/// CR 603.4 + CR 303.4 + CR 301.5: on an attachment's own trigger, a bare
+/// "that creature" in a grant whose intervening-if names "enchanted/equipped
+/// creature" is that attached creature. The effect parser resolves it to the
+/// triggering object (the Aura or Equipment itself, never a creature), so the
+/// grant landed on the attachment and the creature got nothing.
+fn rebind_attached_condition_subject(def: &mut TriggerDefinition) {
+    if !matches!(def.valid_card, Some(TargetFilter::SelfRef)) {
+        return;
+    }
+    let Some(subject) = def.condition.as_ref().and_then(attached_condition_subject) else {
+        return;
+    };
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let Effect::GenericEffect {
+        static_abilities,
+        target,
+        ..
+    } = execute.effect.as_mut()
+    else {
+        return;
+    };
+    if !matches!(target, Some(TargetFilter::TriggeringSource)) {
+        return;
+    }
+    if !static_abilities
+        .iter()
+        .all(|stat| matches!(stat.affected, Some(TargetFilter::ParentTarget)))
+    {
+        return;
+    }
+    *target = None;
+    for stat in static_abilities.iter_mut() {
+        stat.affected = Some(subject.clone());
     }
 }
 
@@ -8908,6 +8976,13 @@ fn extract_if_condition_with_card_name(
             // CR 603.4: past-turn life loss.
             (
                 "if an opponent lost life during their last turn",
+                TriggerCondition::LostLifeLastTurn,
+            ),
+            // CR 500.1: "last turn" is the previous turn of the game, which is
+            // exactly what `life_lost_last_turn` snapshots at each turn start
+            // (Feast on the Fallen).
+            (
+                "if an opponent lost life last turn",
                 TriggerCondition::LostLifeLastTurn,
             ),
             // CR 702.104b: Tribute mechanic — "if tribute wasn't paid"
