@@ -43,13 +43,14 @@
 
 use engine::game::effects::counters::{preview_counter_addition, CounterAdditionPreview};
 use engine::game::effects::draw::{preview_draw_delivery, DrawDeliveryPreview};
-use engine::game::filter::{matches_target_filter, FilterContext};
+use engine::game::filter::{matches_target_filter, type_filter_matches, FilterContext};
 use engine::game::game_object::GameObject;
 use engine::game::game_object::ObjectIncarnationRefExt;
 use engine::game::players;
 use engine::game::quantity::resolve_quantity;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, CostCategory, Effect, QuantityExpr, TargetFilter,
+    AbilityCost, AbilityDefinition, CostCategory, Effect, PtValue, QuantityExpr, QuantityRef,
+    TargetFilter,
 };
 use engine::types::card_type::CoreType;
 use engine::types::counter::{CounterMatch, CounterType};
@@ -974,6 +975,17 @@ fn effect_triviality(
         } else {
             false
         }),
+        // CR 613.4c + CR 608.2h: a P/T modifier whose size counts objects that
+        // no player controls right now (Dark Salvation's "-1/-1 for each Zombie
+        // that player controls" at X = 0, when the X Zombies never get made) is
+        // +0/+0 — no board impact. Any other pump stays unmodeled.
+        Effect::Pump {
+            power, toughness, ..
+        } if pump_value_is_zero_on_board(state, power)
+            && pump_value_is_zero_on_board(state, toughness) =>
+        {
+            EffectTriviality::Trivial
+        }
         // Mana production is ramp — never trivial (Ashnod's/Phyrexian Altar).
         Effect::Mana { .. } => EffectTriviality::NonTrivial,
         // A library search for a land is ramp/fixing (sacrifice-a-land fetch
@@ -1061,6 +1073,40 @@ fn damage_kills_creature(
             && matches_target_filter(state, id, target, &filter_ctx)
             && lethal_to_creature(state, id, &[&damage]) == Some(true)
     })
+}
+
+/// `true` when a pump component is +0 against the current battlefield: a
+/// fixed 0, or a count of permanents of a type line that nobody controls (any
+/// controller, so the binding of "that player" cannot change the answer).
+/// Conservative — any other shape answers `false`.
+fn pump_value_is_zero_on_board(state: &GameState, value: &PtValue) -> bool {
+    match value {
+        PtValue::Fixed(n) => *n == 0,
+        PtValue::Quantity(expr) => quantity_is_zero_on_board(state, expr),
+        PtValue::Variable(_) => false,
+    }
+}
+
+fn quantity_is_zero_on_board(state: &GameState, expr: &QuantityExpr) -> bool {
+    match expr {
+        QuantityExpr::Fixed { value } => *value == 0,
+        QuantityExpr::Multiply { inner, .. } => quantity_is_zero_on_board(state, inner),
+        QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(typed),
+            },
+        } if typed.properties.is_empty() && !typed.type_filters.is_empty() => {
+            !state.battlefield.iter().any(|id| {
+                state.objects.get(id).is_some_and(|obj| {
+                    typed
+                        .type_filters
+                        .iter()
+                        .all(|tf| type_filter_matches(tf, obj, &state.all_creature_types))
+                })
+            })
+        }
+        _ => false,
+    }
 }
 
 fn removal_is_trivial(
