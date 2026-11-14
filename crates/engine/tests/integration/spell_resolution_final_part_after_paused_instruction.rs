@@ -990,29 +990,23 @@ fn a_paused_spell_that_exiles_itself_is_left_in_exile_and_reported_resolved() {
     assert_settled(state);
 }
 
-/// Creative Technique's spell paragraph, verbatim, without its Demonstrate
-/// line. The tests built on it omit Demonstrate to isolate the engine class;
+/// A Creative Technique stand-in that exiles ITSELF while it resolves, then
+/// offers to cast the exiled card. Creative Technique's own reveal ("reveal
+/// cards from the top of it until …") used to fail to parse, so "Exile that
+/// card" fell back to the spell and these tests rode that defect to reach the
+/// state under test. The reveal now parses (the exiled card is the revealed
+/// nonland card), so the fixture states the self-exile directly. The tests
+/// built on it omit Demonstrate to isolate the engine class;
 /// `a_demonstrate_spell_cast_again_after_exiling_itself_finishes_its_first_resolution`
-/// carries the full verbatim Oracle text built with
+/// carries the Demonstrate line built with
 /// `from_oracle_text_with_keywords(&["Demonstrate"], …)`.
-///
-/// Its reveal ("reveal cards from the top of it until …") does not parse, so
-/// "Exile that card" has no antecedent and falls back to the spell itself: the
-/// spell exiles itself while it resolves, and "You may cast the exiled card"
-/// then offers to cast it again. That is a defect of the card's parse, not a
-/// rule, and these tests ride it to reach the state under test; their reach
-/// guard (the spell is in exile at the offer) fails loudly once it is fixed.
-const CREATIVE_TECHNIQUE: &str = "Shuffle your library, then reveal cards from the top of it \
-     until you reveal a nonland card. Exile that card and put the rest on the bottom of your \
-     library in a random order. You may cast the exiled card without paying its mana cost.";
+const CREATIVE_TECHNIQUE: &str = "Shuffle your library, then exile this spell. You may cast the \
+     exiled card without paying its mana cost.";
 
-/// Creative Technique's full Oracle text, verbatim, including its Demonstrate
-/// line (CR 702.144a).
+/// The stand-in above with Creative Technique's Demonstrate line (CR 702.144a).
 const CREATIVE_TECHNIQUE_ORACLE: &str = "Demonstrate (When you cast this spell, you may copy it. \
-     If you do, choose an opponent to also copy it.)\nShuffle your library, then reveal cards \
-     from the top of it until you reveal a nonland card. Exile that card and put the rest on the \
-     bottom of your library in a random order. You may cast the exiled card without paying its \
-     mana cost.";
+     If you do, choose an opponent to also copy it.)\nShuffle your library, then exile this \
+     spell. You may cast the exiled card without paying its mana cost.";
 
 /// A synthetic member of the class, not a printed card: a spell that exiles
 /// itself and then offers to cast the exiled card, in a grammar the parser

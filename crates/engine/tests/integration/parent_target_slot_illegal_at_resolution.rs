@@ -236,14 +236,22 @@ fn goblin_welder_does_not_return_an_artifact_card_exiled_in_response() {
         "reach guard: the response must have exiled the artifact card, or the slot stays legal \
          and this row tests nothing"
     );
+    // "If both targets are still legal as this ability resolves" (CR 101.1):
+    // with one target gone the ability does nothing at all, so neither the
+    // return nor the sacrifice is reached.
     assert!(
-        resolved(&events, EffectKind::ChangeZone, welder),
-        "reach guard: the artifact is still legal, so the ability resolves and reaches its return"
+        !resolved(&events, EffectKind::ChangeZone, welder),
+        "one target is illegal, so the ability does not reach its return"
     );
     assert_eq!(
         runner.state().objects[&scrap].zone,
         Zone::Exile,
         "an artifact card that left the graveyard is an illegal target and is not returned"
+    );
+    assert_eq!(
+        runner.state().objects[&relic].zone,
+        Zone::Battlefield,
+        "nothing gets sacrificed when either target has become illegal"
     );
     assert!(
         !runner.state().cost_payment_failed_flag,

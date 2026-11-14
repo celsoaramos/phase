@@ -527,6 +527,9 @@ pub(crate) enum AbilityRootTransform {
     PrependCondition(AbilityCondition),
     /// CR 608.2c: append a condition extracted from a line-level `instead`.
     AppendCondition(AbilityCondition),
+    /// CR 101.1 + CR 608.2b: the printed target-legality override of the whole
+    /// ability ("If both targets are still legal as this ability resolves").
+    SetIllegalTargetsDisposition(crate::types::ability::IllegalTargetsDisposition),
 }
 
 /// Whether an honest unbindable override floor retains the condition the legacy
