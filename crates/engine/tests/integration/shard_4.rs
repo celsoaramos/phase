@@ -356,6 +356,7 @@ mod mercenaries_any_player_activate_prevention_scope;
 mod merieke_ri_berit_cant_regenerate;
 mod mf_cheering_crowd_scoped_may;
 mod mf_cobertura_20261210;
+mod mf_cobertura_20261211;
 mod mf_fireweaver_tapped_artifact_tokens;
 mod mf_hostility_spell_source;
 mod mf_offspring_copy_restore;

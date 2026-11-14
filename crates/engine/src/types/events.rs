@@ -850,6 +850,7 @@ impl EventObjectSnapshot {
             | FilterProp::NameMatchesAnyPermanent { .. }
             | FilterProp::SharesQuality { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenCardType => Supported,
 
             // ---- composites ----
