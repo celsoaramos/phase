@@ -2877,3 +2877,80 @@ fn erros_calados_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+const LILIANA_OF_THE_VEIL: &str = "[+1]: Each player discards a card.\n[\u{2212}2]: Target player \
+sacrifices a creature.\n[\u{2212}6]: Separate all permanents target player controls into two piles. \
+That player sacrifices all permanents in the pile of their choice.";
+
+/// CR 700.3 + CR 115.1: Liliana of the Veil's −6 — YOU separate the target
+/// player's permanents, THAT player chooses, and the chosen pile is sacrificed.
+/// The ability used to do nothing.
+#[test]
+fn liliana_of_the_veil_ultimate_separates_the_targets_permanents() {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{PileSide, WaitingFor};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let liliana = scenario
+        .add_planeswalker_from_oracle(P0, "Liliana of the Veil", "Liliana", 7, LILIANA_OF_THE_VEIL)
+        .id();
+    let kept = scenario.add_creature(P1, "Kept Bear", 2, 2).id();
+    let lost_a = scenario.add_creature(P1, "Lost Wolf", 3, 3).id();
+    let lost_b = scenario.add_creature(P1, "Lost Elk", 3, 3).id();
+    let mine = scenario.add_creature(P0, "My Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let outcome = runner.activate(liliana, 2).target_players(&[P1]).resolve();
+    match outcome.final_waiting_for() {
+        WaitingFor::SeparatePilesPartition {
+            player, eligible, ..
+        } => {
+            assert_eq!(*player, P0, "the controller separates");
+            assert_eq!(eligible.len(), 3, "only the target player's permanents");
+            assert!(
+                !eligible.contains(&mine),
+                "control: your own permanents stay out"
+            );
+        }
+        other => panic!("expected SeparatePilesPartition, got {other:?}"),
+    }
+    runner
+        .act(GameAction::SubmitPilePartition { pile_a: vec![kept] })
+        .expect("partition accepted");
+    match &runner.state().waiting_for {
+        WaitingFor::SeparatePilesChoice { player, .. } => {
+            assert_eq!(*player, P1, "the target player chooses");
+        }
+        other => panic!("expected SeparatePilesChoice, got {other:?}"),
+    }
+    runner
+        .act(GameAction::ChoosePile { pile: PileSide::B })
+        .expect("pile choice accepted");
+    let battlefield = &runner.state().battlefield;
+    assert!(battlefield.contains(&kept), "the other pile stays");
+    assert!(
+        !battlefield.contains(&lost_a) && !battlefield.contains(&lost_b),
+        "the chosen pile is sacrificed"
+    );
+    assert!(
+        battlefield.contains(&mine),
+        "control: your bear is untouched"
+    );
+}
+
+/// Florian, Voldaren Scion: "the total amount of life your opponents lost this
+/// turn" (no "have") is the look-at count.
+#[test]
+fn florian_reads_life_your_opponents_lost_this_turn() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Florian, Voldaren Scion",
+            &["First strike"],
+            &["Creature"],
+            "First strike\nAt the beginning of each of your postcombat main phases, look at the top X \
+cards of your library, where X is the total amount of life your opponents lost this turn. Exile one \
+of those cards and put the rest on the bottom of your library in a random order. You may play the \
+exiled card this turn."
+        ),
+        Vec::<String>::new()
+    );
+}
