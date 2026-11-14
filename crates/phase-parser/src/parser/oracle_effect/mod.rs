@@ -22422,6 +22422,22 @@ fn lower_imperative_clause(
         return parsed_clause(effect);
     }
 
+    if let Some(clause) = try_parse_return_one_put_into_graveyard_this_way(text, ctx) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_spells_you_cast_this_turn_cant_be_countered(text) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_temporary_spell_cost_change(text) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_temporary_legend_rule_exemption(text) {
+        return clause;
+    }
+
     if let Some(clause) = try_parse_put_one_exiled_card_into_hand(text, ctx) {
         return clause;
     }
@@ -22871,6 +22887,162 @@ fn try_parse_put_one_exiled_card_into_hand(
             library_shuffle: Default::default(),
             enter_transformed: false,
             enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            up_to: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            enters_modified_if: None,
+        },
+    )));
+    Some(clause)
+}
+
+/// CR 601.2f + CR 611.2a: "Noncreature spells your opponents cast cost {2}
+/// more to cast until your next turn" (Elspeth Conquers Death chapter II) — the
+/// cost-change static line, installed for the clause's duration (stripped by
+/// the caller and carried on the clause).
+fn try_parse_temporary_spell_cost_change(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let body = lower.trim().trim_end_matches('.');
+    if !(body.contains(" spells ")
+        && (body.ends_with(" more to cast") || body.ends_with(" less to cast")))
+    {
+        return None;
+    }
+    let static_def = super::oracle_static::parse_static_line(text.trim().trim_end_matches('.'))?;
+    if !matches!(
+        static_def.mode,
+        crate::types::statics::StaticMode::ModifyCost { .. }
+    ) {
+        return None;
+    }
+    // CR 611.2 + CR 601.2f: a player-wide grant on the controller — the shape
+    // the spell-cost collector reads off a transient effect. The granted
+    // static's own `affected` ("your opponents") keeps the caster scope.
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Controller)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(static_def),
+            }])],
+        duration: None,
+        target: None,
+        end_cost: None,
+    }))
+}
+
+/// CR 704.5j + CR 611.2a: "The \"legend rule\" doesn't apply to permanents you
+/// control this turn" (Hall of Echoes) — the `LegendRuleDoesntApply` static,
+/// installed for the clause's duration (stripped by the caller and carried on
+/// the clause).
+fn try_parse_temporary_legend_rule_exemption(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    tag::<_, _, OracleError<'_>>("the \"legend rule\" doesn't apply")
+        .parse(lower.trim())
+        .ok()?;
+    let static_def = super::oracle_static::parse_static_line(text.trim().trim_end_matches('.'))?;
+    if static_def.mode != crate::types::statics::StaticMode::LegendRuleDoesntApply {
+        return None;
+    }
+    // CR 611.2a: a resolution-made continuous effect carries the mode as a
+    // granted static on the affected permanents (`AddStaticMode`), each one
+    // exempting itself — the shape the layer pass installs.
+    let grant = StaticDefinition::continuous()
+        .affected(static_def.affected.clone().unwrap_or(TargetFilter::Typed(
+            TypedFilter::permanent().controller(ControllerRef::You),
+        )))
+        .modifications(vec![ContinuousModification::AddStaticMode {
+            mode: crate::types::statics::StaticMode::LegendRuleDoesntApply,
+        }]);
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![grant],
+        duration: None,
+        target: None,
+        end_cost: None,
+    }))
+}
+
+/// CR 101.2 + CR 611.2a: "<type> spells you cast this turn can't be countered"
+/// (Domri, Anarch of Bolas) is "<type> spells you control can't be countered
+/// this turn" in another word order: a `CantBeCountered` static that lasts
+/// until end of turn.
+fn try_parse_spells_you_cast_this_turn_cant_be_countered(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (_, (prefix, _)) = all_consuming((
+        take_until::<_, _, OracleError<'_>>("spells you cast this turn can't be countered"),
+        (
+            tag("spells you cast this turn can't be countered"),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let rewritten = format!("{prefix}spells you control can't be countered");
+    let static_def = super::oracle_static::parse_static_line(&rewritten)?;
+    if static_def.mode != crate::types::statics::StaticMode::CantBeCountered {
+        return None;
+    }
+    let mut clause = parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![static_def],
+        duration: Some(Duration::UntilEndOfTurn),
+        target: None,
+        end_cost: None,
+    });
+    clause.duration = Some(Duration::UntilEndOfTurn);
+    Some(clause)
+}
+
+/// CR 608.2c + CR 608.2d + CR 400.7: "Return a creature card put into a
+/// graveyard this way to the battlefield under your control" (Necromantic
+/// Selection) — ONE card chosen on resolution among the cards the preceding
+/// destroy published as the chain's tracked set, then moved from the graveyard.
+///
+/// Gated on a same-chain mass producer ("Destroy all creatures"): a standalone
+/// row — Danse Macabre's die-roll table, whose rows do not see the sacrifice's
+/// set — keeps its honest refusal.
+fn try_parse_return_one_put_into_graveyard_this_way(
+    text: &str,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    ctx.chain_prior_mass_population.as_ref()?;
+    let lower = text.to_lowercase();
+    let (_, (_, card)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("return "),
+        alt((tag("a creature card"), tag("a card"))),
+        tag(" put into a graveyard this way to the battlefield under your control"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .map(|(rest, (r, card, _, _))| (rest, (r, card)))
+    .ok()?;
+    let filter = (card == "a creature card").then(|| TargetFilter::Typed(TypedFilter::creature()));
+    let mut clause = parsed_clause(Effect::ChooseFromZone {
+        count: 1,
+        zone: Zone::Graveyard,
+        additional_zones: Vec::new(),
+        zone_owner: ZoneOwner::Controller,
+        filter,
+        chooser: crate::types::ability::Chooser::Controller.into(),
+        candidate_source: ZoneChoiceCandidateSource::Tracked,
+        reciprocal_role: None,
+        gather_role: None,
+        up_to: false,
+        selection: crate::types::ability::CardSelectionMode::Chosen,
+        constraint: None,
+    });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Battlefield,
+            target: TargetFilter::Any,
+            owner_library: false,
+            library_shuffle: Default::default(),
+            enter_transformed: false,
+            enters_under: Some(ControllerRef::You),
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             up_to: false,
