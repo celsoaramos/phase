@@ -303,6 +303,7 @@ mod lost_mine_fungi_cavern_duration_runtime;
 mod lost_mine_storeroom_targeting_runtime;
 mod louisoix_sacrifice_counter;
 mod loyalty_ability_activated_trigger;
+mod loyalty_activation_count_survives_restore;
 mod loyalty_replacement_order_resume;
 mod lurking_predators_1604_repro;
 mod luxior_ignited_zero_target_attach;
