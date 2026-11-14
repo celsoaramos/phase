@@ -9653,6 +9653,26 @@ pub(crate) fn parent_target_name(
     state.lki_cache.get(&id).map(|lki| lki.name.clone())
 }
 
+/// CR 201.2 + CR 613.4c: The name a `SameNameAsParentTarget` predicate
+/// compares against. A resolving ability names its first object target; a
+/// layer evaluation has no selected target, so a recipient-relative quantity
+/// ("+1/+1 for each other creature you control with the same name as that
+/// creature" — Mirror Box) binds "that creature" to the affected object, the
+/// same ladder `parent_target_shared_quality_values` uses for `SharesQuality`.
+fn parent_target_name_or_recipient(
+    state: &GameState,
+    source: &SourceContext<'_>,
+) -> Option<String> {
+    parent_target_name(state, source.ability).or_else(|| {
+        let id = source.recipient_id?;
+        state
+            .objects
+            .get(&id)
+            .map(|obj| obj.name.clone())
+            .or_else(|| state.lki_cache.get(&id).map(|lki| lki.name.clone()))
+    })
+}
+
 fn first_object_target(ability: &ResolvedAbility) -> Option<ObjectId> {
     ability.targets.iter().find_map(|target| match target {
         TargetRef::Object(id) => Some(*id),
@@ -10682,7 +10702,7 @@ fn matches_filter_prop(
         // (Maelstrom Pulse, Deputy of Detention) from sweeping every nameless
         // permanent. Names are compared through `names_shared`, the single
         // CR 201.2a name-equality rule.
-        FilterProp::SameNameAsParentTarget => parent_target_name(state, source.ability)
+        FilterProp::SameNameAsParentTarget => parent_target_name_or_recipient(state, source)
             .is_some_and(|name| names_shared(&obj.name, &name)),
         FilterProp::SameNameAsExiledBySource => {
             crate::game::exile_links::live_links_for_source(state, source.id).any(|link| {
@@ -11656,7 +11676,7 @@ fn zone_change_record_matches_property(
         // first object target (parent target). Mirrors the live-object evaluator,
         // including its CR 201.2a reading: a nameless record (a face-down
         // permanent that departed, CR 708.2a) shares no name with anything.
-        FilterProp::SameNameAsParentTarget => parent_target_name(state, source.ability)
+        FilterProp::SameNameAsParentTarget => parent_target_name_or_recipient(state, source)
             .is_some_and(|name| names_shared(&record.name, &name)),
         // CR 608.2c + CR 400.7j + CR 608.2h: a departed member judged
         // against the resolving ability's selected target reads the same
