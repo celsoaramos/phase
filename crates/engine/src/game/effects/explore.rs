@@ -287,6 +287,10 @@ pub(crate) fn resolve_explore_effect(
         // CR 701.44a: Explore with empty library — just put a +1/+1 counter.
         add_explore_counter(state, explorer_id, events);
 
+        events.push(GameEvent::Explored {
+            explorer_id,
+            revealed: None,
+        });
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
             source_id: explorer_id,
@@ -331,7 +335,10 @@ pub(crate) fn resolve_explore_effect(
             .actors(crate::game::zone_pipeline::MoveActors::performer_and_owner(
                 controller,
             ))],
-            Some(BatchCompletion::ExploreLandDeliveryComplete { explorer_id }),
+            Some(BatchCompletion::ExploreLandDeliveryComplete {
+                explorer_id,
+                revealed: Some(top_card_id),
+            }),
             events,
         );
         if matches!(result, BatchMoveResult::NeedsChoice) {
@@ -370,6 +377,10 @@ pub(crate) fn resolve_explore_effect(
             enters_attacking: false,
         };
 
+        events.push(GameEvent::Explored {
+            explorer_id,
+            revealed: Some(top_card_id),
+        });
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
             source_id: explorer_id,
@@ -386,8 +397,13 @@ pub(crate) fn resolve_explore_effect(
 /// the replacement-resume boundary then drains any already-parked continuation.
 pub(crate) fn complete_land_delivery(
     explorer_id: ObjectId,
+    revealed: Option<ObjectId>,
     events: &mut Vec<GameEvent>,
 ) -> BatchMoveResult {
+    events.push(GameEvent::Explored {
+        explorer_id,
+        revealed,
+    });
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::Explore,
         source_id: explorer_id,

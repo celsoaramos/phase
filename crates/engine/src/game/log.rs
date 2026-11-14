@@ -420,6 +420,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         // CR 701.17a + CR 701.17c: never narrated, because the paired `ZoneChanged`
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. }
+        | GameEvent::Explored { .. }
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::ExtraTurnCreated { .. }
         | GameEvent::PriorityPassed { .. }
@@ -585,6 +586,7 @@ fn tone(event: &GameEvent) -> LogTone {
         // CR 701.17a + CR 701.17c: never narrated, because the paired `ZoneChanged`
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. }
+        | GameEvent::Explored { .. }
         | GameEvent::LifeChanged { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
@@ -712,6 +714,8 @@ fn should_exclude_event(event: &GameEvent) -> bool {
         // card; this event exists for mill triggers, so narrating it would duplicate
         // that line.
         GameEvent::Milled { .. } => true,
+        // CR 701.44b: the paired `CardsRevealed`/counter lines already narrate it.
+        GameEvent::Explored { .. } => true,
         GameEvent::ZoneChanged {
             from: Some(from),
             to,
@@ -907,6 +911,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         // CR 701.17a + CR 701.17c: never narrated, because the paired `ZoneChanged`
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. }
+        | GameEvent::Explored { .. }
         | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::GameOver { .. }
@@ -1099,6 +1104,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
         // CR 701.17a + CR 701.17c: never narrated, because the paired `ZoneChanged`
         // already names the milled card and this event exists for mill triggers.
         GameEvent::Milled { .. } => vec![],
+        GameEvent::Explored { .. } => vec![],
 
         GameEvent::TurnStarted {
             player_id,

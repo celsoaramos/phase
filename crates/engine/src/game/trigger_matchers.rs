@@ -1119,6 +1119,8 @@ fn count_matching_trigger_event_subjects(
         GameEvent::AttackersDeclared { attacker_ids, .. } => count_slice(attacker_ids),
         GameEvent::CreatureExerted { object_id, .. } => count_one(*object_id),
         GameEvent::CreatureEnlisted { attacker, .. } => count_one(*attacker),
+        // CR 701.44b: the exploring permanent is the event's subject.
+        GameEvent::Explored { explorer_id, .. } => count_one(*explorer_id),
         GameEvent::ArmyAmassed { object_id, .. } => count_one(*object_id),
         // Un-card events carry no object subject.
         GameEvent::UnTellPerformed { .. }
@@ -4093,26 +4095,32 @@ pub(super) fn match_always(
 
 /// CR 701.44b: Explored — fires when a creature explores.
 /// When `valid_card` is set (e.g. "whenever a creature you control explores"),
-/// the filter is checked against the event's source_id (the exploring creature).
+/// the filter is checked against the exploring creature. When `valid_target` is
+/// set ("explores a land card" / "explores a nonland card", CR 701.44a), it is
+/// checked against the card the explore revealed; an explore that revealed no
+/// card (empty library) never matches a revealed-card filter.
 pub(super) fn match_explored(
     event: &GameEvent,
     trigger: &TriggerDefinition,
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::EffectResolved {
-        kind: EffectKind::Explore,
-        source_id: explorer_id,
-        ..
+    let GameEvent::Explored {
+        explorer_id,
+        revealed,
     } = event
-    {
-        if trigger.valid_card.is_some() {
-            valid_card_matches(trigger, state, *explorer_id, source_context)
-        } else {
-            true
+    else {
+        return false;
+    };
+    if !valid_card_matches(trigger, state, *explorer_id, source_context) {
+        return false;
+    }
+    match (&trigger.valid_target, revealed) {
+        (None, _) => true,
+        (Some(_), None) => false,
+        (Some(filter), Some(card)) => {
+            target_filter_matches_object(state, *card, filter, source_context)
         }
-    } else {
-        false
     }
 }
 
@@ -17606,10 +17614,9 @@ mod tests {
             "Wildgrowth Walker",
         );
 
-        let controlled_event = GameEvent::EffectResolved {
-            kind: EffectKind::Explore,
-            source_id: controlled_explorer,
-            subject: None,
+        let controlled_event = GameEvent::Explored {
+            explorer_id: controlled_explorer,
+            revealed: None,
         };
         assert!(match_explored(
             &controlled_event,
@@ -17618,10 +17625,9 @@ mod tests {
             &state
         ));
 
-        let opponent_event = GameEvent::EffectResolved {
-            kind: EffectKind::Explore,
-            source_id: opponent_explorer,
-            subject: None,
+        let opponent_event = GameEvent::Explored {
+            explorer_id: opponent_explorer,
+            revealed: None,
         };
         assert!(!match_explored(
             &opponent_event,

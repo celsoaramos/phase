@@ -763,6 +763,8 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
         | GameEvent::PlayerCounterChanged { .. } => push(TriggerEventKey::PlayerCounterChanged),
         GameEvent::ManaExpended { .. } => push(TriggerEventKey::ManaSpent),
         GameEvent::Clash { .. } => push(TriggerEventKey::Clashed),
+        // CR 701.44b: the explore completion carries the revealed card.
+        GameEvent::Explored { .. } => push(TriggerEventKey::Explored),
         GameEvent::VoteCast { .. } | GameEvent::VoteResolved { .. } => {
             push(TriggerEventKey::Voted);
         }
@@ -797,7 +799,8 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
             push(TriggerEventKey::ChangesController)
         }
         EffectKind::Fight => push(TriggerEventKey::Fight),
-        EffectKind::Explore => push(TriggerEventKey::Explored),
+        // CR 701.44b: explore triggers dispatch on `GameEvent::Explored`.
+        EffectKind::Explore => {}
         EffectKind::Discover => push(TriggerEventKey::DiscoverResolved),
         EffectKind::Adapt => push(TriggerEventKey::AdaptResolved),
         EffectKind::Connive => push(TriggerEventKey::ConniveResolved),

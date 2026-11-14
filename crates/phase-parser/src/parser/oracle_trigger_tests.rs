@@ -7621,16 +7621,26 @@ fn trigger_self_explores() {
 }
 
 #[test]
-fn trigger_explores_card_quality_remains_unknown() {
-    let def = parse_trigger_line(
-            "Whenever a creature you control explores a land card, you may put a land card from your hand onto the battlefield tapped.",
-            "Nicanzil, Current Conductor",
-        );
-    assert!(
-        matches!(def.mode, TriggerMode::Unknown(_)),
-        "explore-card-quality trigger needs event payload support, got {:?}",
-        def.mode
-    );
+fn trigger_explores_card_quality_scopes_revealed_card() {
+    // CR 701.44a + CR 701.44b: "explores a land card" scopes the card the explore
+    // revealed (`valid_target`), the explorer stays in `valid_card`.
+    for (text, land) in [
+        ("Whenever a creature you control explores a land card, you may put a land card from your hand onto the battlefield tapped.", true),
+        ("Whenever a creature you control explores a nonland card, put a +1/+1 counter on ~.", false),
+    ] {
+        let def = parse_trigger_line(text, "Nicanzil, Current Conductor");
+        assert_eq!(def.mode, TriggerMode::Explored, "{text}");
+        assert!(def.valid_card.is_some(), "{text}");
+        let Some(TargetFilter::Typed(filter)) = &def.valid_target else {
+            panic!("revealed-card filter expected, got {:?}", def.valid_target);
+        };
+        let expected = if land {
+            TypeFilter::Land
+        } else {
+            TypeFilter::Non(Box::new(TypeFilter::Land))
+        };
+        assert!(filter.type_filters.contains(&expected), "{text}: {filter:?}");
+    }
 }
 
 #[test]

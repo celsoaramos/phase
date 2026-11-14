@@ -7403,7 +7403,12 @@ pub enum BatchCompletion {
     /// CR 701.44a + CR 701.44b + CR 614.1 + CR 616.1: A revealed explore land's
     /// proposed Library→Hand delivery settled. The explore completion event is
     /// deferred so its trigger boundary cannot precede a replacement choice.
-    ExploreLandDeliveryComplete { explorer_id: ObjectId },
+    ExploreLandDeliveryComplete {
+        explorer_id: ObjectId,
+        /// CR 701.44b: the land card the explore revealed (for "explores a land card").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revealed: Option<ObjectId>,
+    },
     /// CR 701.58a + CR 603.10a + CR 614.1 + CR 616.1: A tracked cloak pile's
     /// Battlefield→Exile batch settled. Keep its pre-departure attachment
     /// snapshots so the tail can detach every actual departure and manifest
@@ -37391,6 +37396,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
                 | GameEvent::GotchaSaid { .. }
@@ -37757,6 +37763,7 @@ impl GameState {
                 | GameEvent::SagaChapterAbilityResolved { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
                 | GameEvent::GotchaSaid { .. }
@@ -37935,6 +37942,7 @@ impl GameState {
                 | GameEvent::CounterAdded { .. }
                 | GameEvent::ObjectIntensified { .. }
                 | GameEvent::Evolved { .. }
+                | GameEvent::Explored { .. }
                 | GameEvent::UnTellPerformed { .. }
                 | GameEvent::PhraseSaid { .. }
                 | GameEvent::GotchaSaid { .. }

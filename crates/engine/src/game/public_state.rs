@@ -503,6 +503,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             // the paired `ZoneChanged` in the same batch, and no player-level
             // display field depends on the mill itself.
             | GameEvent::Milled { .. }
+            | GameEvent::Explored { .. }
             | GameEvent::PhaseChanged { .. }
             | GameEvent::PriorityPassed { .. }
             | GameEvent::SpellCast { .. }
