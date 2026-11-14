@@ -110,3 +110,136 @@ fn combat_celebrant_exert_gate_is_not_a_swallowed_duration() {
         .collect();
     assert!(swallowed.is_empty(), "{swallowed:#?}");
 }
+
+/// Second batch (same sweep): the printed clause is represented by a typed
+/// field the swallow detector did not read.
+fn assert_no_swallowed_clause(parsed: &crate::parser::oracle::ParsedAbilities) {
+    let swallowed: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("SwallowedClause"))
+        .collect();
+    assert!(swallowed.is_empty(), "{swallowed:#?}");
+}
+
+#[test]
+fn vraska_betrayal_s_sting_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Compleated ({B/P} can be paid with {B} or 2 life. If life was paid, this planeswalker enters with two fewer loyalty counters.)\n[0]: You draw a card and lose 1 life. Proliferate.\n[−2]: Target creature becomes a Treasure artifact with \"{T}, Sacrifice this artifact: Add one mana of any color\" and loses all other card types and abilities.\n[−9]: If target player has fewer than nine poison counters, they get a number of poison counters equal to the difference.",
+        "Vraska, Betrayal's Sting",
+        &[],
+        &["Planeswalker"],
+        &["Vraska"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mizzix_s_mastery_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Exile target card that's an instant or sorcery from your graveyard. For each card exiled this way, copy it, and you may cast the copy without paying its mana cost. Exile Mizzix's Mastery.\nOverload {5}{R}{R}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
+        "Mizzix's Mastery",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn twinflame_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Strive — This spell costs {2}{R} more to cast for each target beyond the first.\nChoose any number of target creatures you control. For each of them, create a token that's a copy of that creature, except it has haste. Exile those tokens at the beginning of the next end step.",
+        "Twinflame",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mockingbird_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Flying\nYou may have this creature enter as a copy of any creature on the battlefield with mana value less than or equal to the amount of mana spent to cast this creature, except it's a Bird in addition to its other types and it has flying.",
+        "Mockingbird",
+        &[],
+        &["Creature"],
+        &["Bird","Bard"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mana_reflection_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "If you tap a permanent for mana, it produces twice as much of that mana instead.",
+        "Mana Reflection",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+/// CR 404.1 + CR 202.3: Drown in the Loch bounds each mode's target by the
+/// number of cards in the TARGET's controller's graveyard.
+#[test]
+fn drown_in_the_loch_bounds_targets_by_their_controllers_graveyard() {
+    let parsed = parse(
+        "Choose one —\n• Counter target spell with mana value less than or equal to the number of cards in its controller's graveyard.\n• Destroy target creature with mana value less than or equal to the number of cards in its controller's graveyard.",
+        "Drown in the Loch",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let debug = format!("{:?}", parsed.abilities);
+    assert_eq!(
+        debug
+            .matches(r#""GraveyardSize","player":{"type":"RecipientController"}"#)
+            .count(),
+        2,
+        "both modes carry the bound: {debug}"
+    );
+}
+
+/// CR 122.1 + CR 202.3: Dimension X Pizzasaur's reflexive destroy is bounded by
+/// the counters among permanents you control.
+#[test]
+fn dimension_x_pizzasaur_bounds_destroy_by_counters_among_your_permanents() {
+    let parsed = parse(
+        "When this creature enters, put two +1/+1 counters on target creature. When you do, destroy up to one target creature with mana value less than or equal to the number of counters among permanents you control.\n{2}, {T}, Sacrifice this creature: You gain 3 life and each opponent loses 3 life.",
+        "Dimension X Pizzasaur",
+        &[],
+        &["Creature"],
+        &["Dinosaur", "Mutant"],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(
+            r#""Cmc","comparator":"LE","value":{"type":"Ref","qty":{"type":"CountersOnObjects""#
+        ),
+        "{json}"
+    );
+}
+
+/// CR 506.1 + CR 500.8: Great Train Heist's extra combat only happens during
+/// your combat phase.
+#[test]
+fn great_train_heist_extra_combat_is_gated_on_your_combat_phase() {
+    let parsed = parse(
+        "Spree (Choose one or more additional costs.)\n+ {2}{R} — Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase.\n+ {2} — Creatures you control get +1/+0 and gain first strike until end of turn.\n+ {R} — Choose target opponent. Whenever a creature you control deals combat damage to that player this turn, create a tapped Treasure token.",
+        "Great Train Heist",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert_no_swallowed_clause(&parsed);
+    assert!(
+        json.contains(r#""CurrentPhaseIs","phases":["BeginCombat""#),
+        "{json}"
+    );
+}

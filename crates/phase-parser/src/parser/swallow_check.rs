@@ -3378,6 +3378,74 @@ fn detect_dynamic_qty(
     }) {
         return;
     }
+    // Carriers whose quantity is intrinsic to a typed field, each gated on the
+    // exact printed phrase it represents so it cannot discharge a sibling clause.
+    //   CR 106.12b + CR 614.1a  "it produces twice as much of that mana instead"
+    //              (Mana Reflection) — `ManaModification::Multiply { factor: 2 }`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("twice as much of that mana")
+        && evidence.any_at::<crate::types::ability::ManaModification>(&["mana_modification"], |m| {
+            matches!(
+                m,
+                crate::types::ability::ManaModification::Multiply { factor: 2 }
+            )
+        })
+    {
+        return;
+    }
+    //   CR 707.2 + CR 601.2h  "with mana value less than or equal to the amount of
+    //              mana spent to cast this creature" (Mockingbird) — the copy's
+    //              `mana_value_limit: AmountSpentToCastSource`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("the amount of mana spent to cast")
+        && evidence.any_at::<crate::types::ability::CopyManaValueLimit>(
+            &["mana_value_limit"],
+            |l| {
+                matches!(
+                    l,
+                    crate::types::ability::CopyManaValueLimit::AmountSpentToCastSource
+                )
+            },
+        )
+    {
+        return;
+    }
+    //   CR 707.12 + CR 608.2c  "For each card exiled this way, copy it" (Mizzix's
+    //              Mastery) — `CastCopyOfCard` over the exile's tracked set, which
+    //              the resolver iterates card by card.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("for each card exiled this way")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CastCopyOfCard {
+                    target: TargetFilter::TrackedSet { .. },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    //   CR 115.1d + CR 707.2  "Choose any number of target creatures … For each of
+    //              them, create a token that's a copy of that creature" (Twinflame)
+    //              — a multi-target spec whose `CopyTokenOf { ParentTarget }` runs
+    //              once per chosen target.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("for each of them, create a token that's a copy of")
+        && evidence.has_slot("multi_target")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::CopyTokenOf {
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     //   CR 702.143d AddKeywordWithDerivedCost — foretell cost "equal to its mana cost
     //              reduced by {N}", computed per recipient by `CostDerivation`.
     //   CR 702.20a  AssignDamageFromToughness / AssignDamageAsThoughUnblocked —
@@ -5082,6 +5150,24 @@ fn detect_condition_if(
     // excess damage is dealt to that creature's controller instead" (Ram
     // Through) — the "if" is the `source_keyword` gate on the excess recipient.
     if any_ability_has_keyword_gated_excess(parsed) {
+        return;
+    }
+    // CR 122.1 + CR 107.1b: "If target player has fewer than nine poison counters,
+    // they get a number of poison counters equal to the difference" (Vraska,
+    // Betrayal's Sting) — the guard is the floor of the clamped difference
+    // `max(0, 9 − poison)`: at nine or more the player gets none.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("poison counters equal to the difference")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::GivePlayerCounter {
+                    count: QuantityExpr::ClampMin { .. },
+                    ..
+                }
+            )
+        })
+    {
         return;
     }
     if any_ability_has_conditional_mana_spell_grant(parsed) {
@@ -9749,9 +9835,9 @@ If you sang a song the whole time you were searching and shuffling, you may unta
         let parsed = parse_named(
             "Choose one \u{2014}\n\
              \u{2022} Counter target spell with mana value less than or equal to the number of \
-             cards in its controller's graveyard.\n\
+             moons in its controller's sky.\n\
              \u{2022} Destroy target creature with mana value less than or equal to the number of \
-             cards in its controller's graveyard.",
+             moons in its controller's sky.",
             "Drown in the Loch",
             &["Instant"],
         );
@@ -12206,13 +12292,14 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         // Detector-liveness control, same run: a fixture whose dynamic quantity
         // is genuinely dropped still warns, so the two greens below cannot be
         // produced by a detector that never fires. (Drown in the Loch's modal
-        // bullets are the suite's pinned DynamicQty positive.)
+        // bullets, with an unreadable count standing in, are the suite's pinned
+        // DynamicQty positive; the printed count now parses.)
         let dropped = parse_named(
             "Choose one \u{2014}\n\
              \u{2022} Counter target spell with mana value less than or equal to the number of \
-             cards in its controller's graveyard.\n\
+             moons in its controller's sky.\n\
              \u{2022} Destroy target creature with mana value less than or equal to the number of \
-             cards in its controller's graveyard.",
+             moons in its controller's sky.",
             "Drown in the Loch",
             &["Instant"],
         );
