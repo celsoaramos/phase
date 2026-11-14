@@ -1620,6 +1620,20 @@ fn collect_player_zone_cards(
     additional_zones: &[Zone],
     filter: Option<&TargetFilter>,
 ) -> Vec<ObjectId> {
+    // CR 608.2c: "that player" in a per-player choice ("choose a creature with
+    // the greatest power among creatures that player controls" — Highcliff
+    // Felidar) is the player being iterated. Bind `ControllerRef::ScopedPlayer`
+    // to this owner while the pool is filtered, unless an enclosing per-player
+    // fan-out already bound it.
+    let scoped;
+    let ability = if ability.scoped_player.is_none() {
+        let mut rebound = ability.clone();
+        rebound.scoped_player = Some(owner);
+        scoped = rebound;
+        &scoped
+    } else {
+        ability
+    };
     let filter_ctx = FilterContext::from_ability(ability);
     let mut zones = Vec::with_capacity(1 + additional_zones.len());
     zones.push(zone);
