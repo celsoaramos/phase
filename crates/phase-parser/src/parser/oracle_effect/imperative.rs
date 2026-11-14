@@ -13229,12 +13229,13 @@ pub(super) fn parse_counter_ast(
         .parse(rest)
         .map(|(after, _)| after)
         .unwrap_or(rest);
-    if let Ok((_, stack_target)) =
+    if let Ok((stack_rest, stack_target)) =
         crate::parser::oracle_nom::target::parse_stack_object_target(stack_phrase)
     {
         let unless_pay = parse_counter_unless_pay(rest)?;
         return Some(ZoneCounterImperativeAst::Counter {
-            target: stack_target,
+            // CR 115.9b: "… that targets <X>" narrows every leg.
+            target: super::with_stack_object_that_clause(stack_target, stack_rest),
             source_rider: None,
             unless_pay,
             all: mass_consumed,
@@ -20094,17 +20095,10 @@ fn try_parse_subjectless_cant(lower: &str) -> Option<ImperativeFamilyAst> {
     // (Hexproof leaves the controller able to target), reusing the enforced keyword
     // path rather than a scope-less rule static.
     if let Some(scope) = crate::parser::oracle_keyword::classify_cant_be_targeted(clean) {
-        let keyword = match scope {
-            crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
-                crate::types::keywords::Keyword::Shroud
-            }
-            crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                crate::types::keywords::Keyword::Hexproof
-            }
-        };
         return Some(ImperativeFamilyAst::GainKeyword(Effect::GenericEffect {
-            static_abilities: vec![StaticDefinition::continuous()
-                .modifications(vec![ContinuousModification::AddKeyword { keyword }])],
+            static_abilities: vec![
+                StaticDefinition::continuous().modifications(vec![scope.modification()])
+            ],
             duration: Some(duration),
             target: None,
             end_cost: None,

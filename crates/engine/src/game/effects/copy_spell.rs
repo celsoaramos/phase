@@ -447,6 +447,22 @@ fn drain_spell_copied_observer_triggers(
 /// a `TargetRef::Player` in scope unambiguously identifies the copy's
 /// controller.
 fn copy_controller(ability: &ResolvedAbility) -> PlayerId {
+    // CR 707.10 + CR 707.10c: an inherited player target names the copier only
+    // for the OPTIONAL "that player may copy this spell" (the Chain cycle). A
+    // mandatory subjectless "copy that spell" is the controller's instruction,
+    // even after an earlier clause targeted a player (Alania, Divergent Storm:
+    // "you may have target opponent draw a card. If you do, copy that spell").
+    let optional_copy = ability.optional
+        || matches!(
+            &ability.effect,
+            Effect::CopySpell {
+                copier: Some(ControllerRef::TargetPlayer),
+                ..
+            }
+        );
+    if !optional_copy {
+        return ability.controller;
+    }
     ability
         .targets
         .iter()
@@ -2186,6 +2202,10 @@ mod tests {
             ObjectId(20),
             PlayerId(0),
         );
+        // The Chain cycle's copy is "that player MAY copy" — the parsed shape is
+        // optional (CR 707.10c); a mandatory subjectless copy is the controller's.
+        let mut copy_ability = copy_ability;
+        copy_ability.optional = true;
         let mut events = Vec::new();
         resolve(&mut state, &copy_ability, &mut events).unwrap();
         let copy_id = state.stack[1].id;
@@ -2912,6 +2932,9 @@ mod tests {
             ObjectId(10),
             PlayerId(0),
         );
+        // "That player may copy this spell" parses as an optional copy (CR 707.10c).
+        let mut copy_ability = copy_ability;
+        copy_ability.optional = true;
         let mut events = Vec::new();
 
         resolve(&mut state, &copy_ability, &mut events).unwrap();

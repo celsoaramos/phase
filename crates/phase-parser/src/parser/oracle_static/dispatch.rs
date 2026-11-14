@@ -2901,18 +2901,12 @@ pub(crate) fn parse_static_line_inner(
         // Equipment itself. Without this the subject was dropped and the Aura
         // got the protection while the creature stayed targetable.
         if let Some(affected) = attached_cant_be_targeted_subject(tp.lower) {
-            let keyword = match scope {
-                crate::parser::oracle_keyword::CantBeTargetedScope::OpponentsOnly => {
-                    Keyword::Hexproof
-                }
-                // CR 702.18a: blanket "can't be the target of spells or abilities"
-                // IS Shroud, granted through the layer system to the host.
-                crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => Keyword::Shroud,
-            };
+            // CR 702.18a / 702.11a / 115.4: the host gets Shroud, Hexproof or the
+            // color-qualified restriction, granted through the layer system.
             return Some(
                 StaticDefinition::continuous()
                     .affected(affected)
-                    .modifications(vec![ContinuousModification::AddKeyword { keyword }])
+                    .modifications(vec![scope.modification()])
                     .description(text.to_string()),
             );
         }
@@ -2931,6 +2925,12 @@ pub(crate) fn parse_static_line_inner(
             // `targeting.rs::can_target` via the object's active static definitions.
             crate::parser::oracle_keyword::CantBeTargetedScope::AnyPlayer => {
                 StaticDefinition::new(StaticMode::CantBeTargeted)
+                    .affected(TargetFilter::SelfRef)
+                    .description(text.to_string())
+            } // CR 115.4: color-qualified ("black or red spells your opponents
+            // control") — narrower than both keywords, checked by its own mode.
+            crate::parser::oracle_keyword::CantBeTargetedScope::Restricted(restriction) => {
+                StaticDefinition::new(StaticMode::CantBeTargetedBy { restriction })
                     .affected(TargetFilter::SelfRef)
                     .description(text.to_string())
             }
