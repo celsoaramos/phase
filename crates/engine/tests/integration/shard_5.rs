@@ -18,6 +18,7 @@ mod regenerate_card_shields_creature;
 mod rejoin_the_fight_choose_pool;
 mod relatos_mesa_20261121_14;
 mod relatos_mesa_20261121_19;
+mod relatos_mesa_20261122_14;
 mod relic_of_progenitus_6446;
 mod remembered_may_repeat_process;
 mod remove_all_counters_transform;
