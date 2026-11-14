@@ -720,7 +720,7 @@ fn v9_o2_is_an_ancestor_test_so_the_second_rider_survives() {
 // ---------------------------------------------------------------------------
 
 /// V12. Hallowed Moonlight's rider is the chain's *head*, so it has no parent effect to
-/// be owned by. Any fall-through keeps it.
+/// be owned by. It is read as a turn-scoped replacement of its own, never as a guard.
 #[test]
 fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
     let parsed = parse(HALLOWED_MOONLIGHT, "Hallowed Moonlight", &[], &["Instant"]);
@@ -732,10 +732,19 @@ fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
             .any(|effect| matches!(effect, Effect::Draw { .. })),
         "V12 reach-guard: the printed \"Draw a card.\" must still be present and lowered"
     );
+    // The head rider is now read as its own turn-scoped replacement (CR 614.1a +
+    // CR 611.2a: "until end of turn, if a creature would enter and it wasn't cast,
+    // exile it instead"), installed by the spell — not a guard on a parent.
     assert!(
-        gap_names(&parsed).contains(&"unparsed_replacement".to_string()),
-        "V12: the EVENT-guarded rider must gap, got {:?}",
+        gaps(&parsed).is_empty(),
+        "V12: the turn-scoped rider is read, got {:?}",
         gaps(&parsed)
+    );
+    assert!(
+        all_effects(&parsed)
+            .iter()
+            .any(|effect| matches!(effect, Effect::AddTargetReplacement { .. })),
+        "V12: the rider installs a turn-scoped replacement"
     );
     assert!(
         !has_exile_parent_target_rider(&parsed),

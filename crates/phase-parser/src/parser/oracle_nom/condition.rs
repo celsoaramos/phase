@@ -447,6 +447,7 @@ fn parse_control_presence_conditions(input: &str) -> OracleResult<'_, StaticCond
     alt((
         // CR 107.1 + CR 603.4: MUST precede every production below that reads the type phrase with the infallible parse_type_phrase_folding (compound/named/you-control-a): those accept "a prime number of lands" as an empty-filter presence with an unconsumed tail, and alt stops at the first Ok.
         parse_control_count_quality,
+        parse_source_counter_count_quality,
         // CR 201.2: Named-control clauses MUST precede the generic compound
         // control combinator so " and " between named cards binds to the
         // names list, not interpreted as a second `you control` clause.
@@ -1939,6 +1940,9 @@ fn parse_monarch_identity_subject(input: &str) -> OracleResult<'_, PlayerScope> 
             PlayerScope::ScopedPlayer,
             alt((tag("that player is "), tag("that opponent is "))),
         ),
+        // CR 508.5: "unless defending player is the monarch" (Crown-Hunter
+        // Hireling).
+        value(PlayerScope::DefendingPlayer, tag("defending player is ")),
     ))
     .parse(input)
 }
@@ -2568,6 +2572,25 @@ fn parse_source_is_modified(input: &str) -> OracleResult<'_, StaticCondition> {
     .parse(rest)
 }
 
+/// CR 702.1 + CR 702.3b: "<explicit self> has <keyword>" ("if ~ has defender" —
+/// Guardian of the Ages) → `SourceMatchesFilter` over a `WithKeyword` property
+/// filter. Explicit-self subjects only: a bare "it" can name an enchanted or
+/// equipped host, whose keyword is not the source's.
+fn parse_source_has_keyword(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = tag("has ").parse(rest)?;
+    let (rest, name) = super::primitives::parse_keyword_name(rest)?;
+    let keyword: Keyword = name.parse().map_err(|_| oracle_err(input))?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::WithKeyword { value: keyword }]),
+            ),
+        },
+    ))
+}
+
 /// CR 701.37: Parse "<subject> is monstrous" → SourceIsMonstrous.
 fn parse_source_is_monstrous(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_source_subject(input)?;
@@ -2754,6 +2777,8 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         parse_source_is_equipped,
         // CR 701.37: "~ is monstrous" / "this creature is monstrous" / etc.
         parse_source_is_monstrous,
+        // CR 702.3b: "~ has defender" (Guardian of the Ages) — source keyword.
+        parse_source_has_keyword,
         // CR 702.171b: "~ is saddled" / "this creature isn't saddled" / etc.
         // (negation composes Not { SourceIsSaddled }).
         parse_source_is_saddled,
@@ -2933,7 +2958,8 @@ fn parse_there_are_counters_on<'a>(
     input: &'a str,
     source_subject: impl Parser<&'a str, Output = &'a str, Error = OracleError<'a>>,
 ) -> OracleResult<'a, StaticCondition> {
-    let (rest, _) = tag("there are ").parse(input)?;
+    // "there is exactly one tide counter on ~" (Homarid) is the singular form.
+    let (rest, _) = alt((tag("there are "), tag("there is "))).parse(input)?;
     let (rest, (minimum, maximum)) = parse_has_counters_quantity(rest)?;
     let (rest, counters) = parse_counter_noun_match(rest)?;
     let (rest, _) = tag(" on ").parse(rest)?;
@@ -3029,10 +3055,24 @@ fn parse_has_counters_axes(
     input: &str,
 ) -> OracleResult<'_, (CounterConditionSubject, CounterMatch, u32, Option<u32>)> {
     let (rest, subject) = parse_counter_condition_subject(input)?;
-    let (rest, _) = tag("has ").parse(rest)?;
+    // CR 122.1: "doesn't have a [type] counter on it" (Shatterskull Charger) is
+    // the "has no [type] counters" bound spelled as a negated verb.
+    let (rest, negated) = alt((
+        value(false, tag("has ")),
+        value(true, alt((tag("doesn't have "), tag("does not have ")))),
+    ))
+    .parse(rest)?;
 
     // Quantity axis: produces (minimum, maximum).
-    let (rest, (minimum, maximum)) = parse_has_counters_quantity(rest)?;
+    let (rest, (minimum, maximum)) = if negated {
+        value(
+            (0u32, Some(0u32)),
+            alt((tag("a "), tag("any "), tag("an "))),
+        )
+        .parse(rest)?
+    } else {
+        parse_has_counters_quantity(rest)?
+    };
 
     // Counter type axis: typed first for robustness — a typed token like
     // "loyalty counter" shares no prefix with bare "counter", so branch
@@ -3156,6 +3196,17 @@ fn parse_has_counters_quantity(input: &str) -> OracleResult<'_, (u32, Option<u32
         value(
             (1u32, None),
             nom::combinator::peek(alt((tag("counters"), tag("counter")))),
+        ),
+        // CR 122.1: the same unquantified plural with a counter type — "if ~ has
+        // loyalty counters on it" (Gatewatch Beacon) means at least one. Gated on
+        // the plural noun followed by " on " so a count word never lands here.
+        value(
+            (1u32, None),
+            nom::combinator::peek((
+                nom::combinator::not(parse_number),
+                parse_counter_type_typed,
+                tag(" counters on "),
+            )),
         ),
     ))
     .parse(input)
@@ -5903,6 +5954,33 @@ fn parse_control_count_quality(input: &str) -> OracleResult<'_, StaticCondition>
     ))
 }
 
+/// CR 107.1 + CR 122.1: "<it | ~> has an <even | odd | prime> number of counters on
+/// it" (Sab-Sunen, Luxa Embodied) → `QuantityQuality` over every counter on the
+/// source. The bare "an " article of the counter-presence grammar refuses this
+/// phrase (it is no counter named "even number of"), so it has its own arm.
+fn parse_source_counter_count_quality(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (_, _, (), quality, _)) = (
+        parse_self_source_subject,
+        tag("has "),
+        parse_article,
+        parse_number_quality,
+        tag(" number of counters on it"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityQuality {
+            quantity: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::Source,
+                    counter_type: None,
+                },
+            },
+            quality,
+        },
+    ))
+}
+
 /// Canonical combinator: "you control / your opponents control / defending
 /// player controls N or more [type]" → QuantityComparison.
 ///
@@ -8207,9 +8285,17 @@ fn parse_object_put_into_graveyard_from_battlefield_this_turn(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_article(input)?;
+    // CR 404.1: "into your graveyard" (Kami of Transience) — a card goes to its
+    // owner's graveyard, so the possessive is an ownership filter.
     let suffix = " was put into a graveyard from the battlefield this turn";
-    let (rest, type_text) = take_until(suffix).parse(rest)?;
-    let (rest, _) = tag(suffix).parse(rest)?;
+    let your_suffix = " was put into your graveyard from the battlefield this turn";
+    let (rest, (type_text, yours)) = alt((
+        map(terminated(take_until(suffix), tag(suffix)), |t| (t, false)),
+        map(terminated(take_until(your_suffix), tag(your_suffix)), |t| {
+            (t, true)
+        }),
+    ))
+    .parse(rest)?;
     let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
     if !leftover.trim().is_empty() || filter == TargetFilter::Any {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -8217,6 +8303,11 @@ fn parse_object_put_into_graveyard_from_battlefield_this_turn(
             nom::error::ErrorKind::Fail,
         )));
     }
+    let filter = if yours {
+        add_owned_with_props(filter, ControllerRef::You, &[])
+    } else {
+        filter
+    };
 
     Ok((
         rest,
@@ -8901,6 +8992,11 @@ fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, Sta
     alt((
         parse_creatures_died_this_turn_threshold,
         parse_died_under_control_this_turn,
+        // CR 700.4: "no creatures died this turn" (Titan Hunter) → count == 0.
+        value(
+            make_quantity_comparison(creatures_died_this_turn_ref(), Comparator::EQ, 0),
+            tag("no creatures died this turn"),
+        ),
         // "a creature died this turn" (Morbid) → zone-change count >= 1
         value(
             make_quantity_ge(creatures_died_this_turn_ref(), 1),
@@ -11831,6 +11927,38 @@ fn parse_opponent_comparison_conditions(input: &str) -> OracleResult<'_, StaticC
         ));
     }
 
+    // CR 402.1: "an opponent has at least N more cards in hand than you"
+    // (Teachings of the Archaics) — the hand-size twin of the life form above.
+    if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("has at least ").parse(rest) {
+        if let Ok((rest2, n)) = parse_number(rest2) {
+            if let Ok((rest2, _)) =
+                tag::<_, _, OracleError<'_>>(" more cards in hand than you").parse(rest2)
+            {
+                return Ok((
+                    rest2,
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::HandSize {
+                                player: PlayerScope::Opponent {
+                                    aggregate: AggregateFunction::Max,
+                                },
+                            },
+                        },
+                        comparator: Comparator::GE,
+                        rhs: QuantityExpr::Offset {
+                            inner: Box::new(QuantityExpr::Ref {
+                                qty: QuantityRef::HandSize {
+                                    player: PlayerScope::Controller,
+                                },
+                            }),
+                            offset: n as i32,
+                        },
+                    },
+                ));
+            }
+        }
+    }
+
     // "an opponent has at least N more life than you"
     if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("has at least ").parse(rest) {
         let (rest2, n) = parse_number(rest2)?;
@@ -12434,6 +12562,12 @@ pub fn parse_zone_changed_this_way_head_scoped(
             value(
                 (Some(crate::types::zones::Zone::Graveyard), ThisWayVerb::Die),
                 tag("put into a graveyard"),
+            ),
+            // CR 406.1 + CR 608.2c: "if a card is put into exile this way"
+            // (Corpse Appraiser, Mysterious Limousine) names the exile arrival.
+            value(
+                (Some(crate::types::zones::Zone::Exile), ThisWayVerb::Exile),
+                tag("put into exile"),
             ),
         ))
         .parse(rest)?,
@@ -13220,6 +13354,12 @@ pub(crate) fn parse_affirmative_reflexive_connector(
 ) -> OracleResult<'_, AbilityCondition> {
     alt((
         value(AbilityCondition::WhenYouDo, tag("when you do, ")),
+        // CR 603.12 + CR 701.50a: "When it connives this way, …" (Obscura
+        // Interceptor) — the reflexive trigger of the connive just performed.
+        value(
+            AbilityCondition::WhenYouDo,
+            tag("when it connives this way, "),
+        ),
         value(
             AbilityCondition::effect_performed(),
             tag("if a player does, "),
@@ -24988,9 +25128,14 @@ mod tests {
             "it has an even number of counters on it",
             "~ has an odd number of counters on it",
         ] {
+            // The parity phrase is owned by `parse_source_counter_count_quality`,
+            // never typed as a counter named "even number of".
             assert!(
-                parse_inner_condition(text).is_err(),
-                "{text} must stay grammar-ERR, got {:?}",
+                matches!(
+                    parse_inner_condition(text),
+                    Ok(("", StaticCondition::QuantityQuality { .. }))
+                ),
+                "{text}: {:?}",
                 parse_inner_condition(text)
             );
         }

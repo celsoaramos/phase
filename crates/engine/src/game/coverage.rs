@@ -333,8 +333,6 @@ pub enum ItemGap {
     /// CR 608.2e + CR 603.10d: the node's effect is handled, but its fan-out
     /// control boundary is unobservable (`PLAYER_SCOPE_CONTROL_BOUNDARY_GAP`).
     FanOutControlBoundary,
-    /// CR 601.2c / CR 608.2d: the GiveControl player recipient is never bound (`GIVE_CONTROL_UNBOUND_RECIPIENT_GAP`).
-    UnboundControlRecipient,
 }
 
 impl ItemGap {
@@ -342,7 +340,6 @@ impl ItemGap {
     fn handler(self) -> &'static str {
         match self {
             ItemGap::FanOutControlBoundary => PLAYER_SCOPE_CONTROL_BOUNDARY_GAP,
-            ItemGap::UnboundControlRecipient => GIVE_CONTROL_UNBOUND_RECIPIENT_GAP,
         }
     }
 }
@@ -5098,6 +5095,7 @@ fn fmt_trigger_condition(
         TC::SolveConditionMet => "solve condition met".into(),
         TC::ClassLevelGE { level } => format!("class level ≥ {level}"),
         TC::SourceIsHarnessed => "source is harnessed".into(),
+        TC::SourceIsMonstrous => "source is monstrous".into(),
         TC::AttractionVisitRoll { min, max } => format!("attraction roll {min}-{max}"),
         TC::WasCast { zone, .. } => match zone {
             Some(z) => format!("cast from {}", fmt_zone(z)),
@@ -5182,6 +5180,7 @@ fn fmt_trigger_condition(
         TC::SourceInZone { zone } => format!("source is in {}", fmt_zone(zone)),
         TC::CounterAddedThisTurn => "added a counter this turn".into(),
         TC::LostLifeLastTurn => "lost life last turn".into(),
+        TC::ControllerLostLifeLastTurn => "you lost life last turn".into(),
         TC::DefendingPlayerControlsNone { filter } => {
             format!("defending player controls no {}", fmt_target(filter))
         }
@@ -5201,6 +5200,7 @@ fn fmt_trigger_condition(
         TC::ManaSpentCondition { .. } => "mana spent condition".into(),
         TC::HadCounters { .. } => "had counters".into(),
         TC::ControlsCommander { ownership } => fmt_commander_ownership(ownership).into(),
+        TC::ControlsNoRingBearer => "you don't control a Ring-bearer".into(),
         TC::IsRenowned { .. } => "is renowned".into(),
         TC::HasCounters {
             minimum, maximum, ..
@@ -6147,10 +6147,6 @@ fn build_ability_item(
                 supported = false;
                 gap = Some(ItemGap::FanOutControlBoundary);
             }
-            AbilityNodeGap::UnboundControlRecipient => {
-                supported = false;
-                gap = Some(ItemGap::UnboundControlRecipient);
-            }
         }
     }
     if unimplemented_effect {
@@ -6914,9 +6910,6 @@ pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
                         AbilityNodeGap::UnimplementedCost(_) => "Cost: unimplemented".to_string(),
                         AbilityNodeGap::UnobservableFanOutControl => {
                             "Effect: fan_out_control_boundary".to_string()
-                        }
-                        AbilityNodeGap::UnboundControlRecipient => {
-                            "Effect: give_control_unbound_recipient".to_string()
                         }
                     };
                     if !missing.contains(&label) {
@@ -7951,26 +7944,6 @@ enum AbilityNodeGap<'a> {
     /// CR 608.2e + CR 603.10d: a fan-out control boundary the runtime can't
     /// observe (`fan_out_control_boundary_is_unobservable`).
     UnobservableFanOutControl,
-    /// CR 601.2c / CR 608.2d: a player-population GiveControl recipient (`give_control_recipient_is_unbound`).
-    UnboundControlRecipient,
-}
-
-/// The coverage label for a GiveControl whose player recipient ("target player", "target
-/// opponent", "an opponent") is never announced or chosen: `resolve_give` binds it only when
-/// exactly one player qualifies, so it fails with two or more qualifying players (every game for
-/// "target player").
-pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
-
-/// CR 601.2c / CR 608.2d: a "target player/opponent" or "an opponent" recipient that no target
-/// slot or choice binds, so `unique_recipient_from_filter` resolves it only when one player
-/// qualifies.
-fn give_control_recipient_is_unbound(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::GiveControl { recipient, .. }
-            if matches!(recipient, TargetFilter::Player)
-                || crate::types::ability::payer_is_declared_target(recipient)
-    )
 }
 
 /// The strict failures on `def` itself (not its children).
@@ -7981,18 +7954,12 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
     };
     let boundary = fan_out_control_boundary_is_unobservable(def)
         .then_some(AbilityNodeGap::UnobservableFanOutControl);
-    let recipient = give_control_recipient_is_unbound(&def.effect)
-        .then_some(AbilityNodeGap::UnboundControlRecipient);
     let cost = def
         .cost
         .as_ref()
         .filter(|cost| cost.contains_unimplemented())
         .map(AbilityNodeGap::UnimplementedCost);
-    effect
-        .into_iter()
-        .chain(boundary)
-        .chain(recipient)
-        .chain(cost)
+    effect.into_iter().chain(boundary).chain(cost)
 }
 
 /// Every ability node the coverage walks judge under `def`: `def` itself, its
@@ -9021,9 +8988,6 @@ fn collect_ability_missing_parts(
             AbilityNodeGap::UnimplementedEffect(name) => format!("Effect:{name}"),
             AbilityNodeGap::UnobservableFanOutControl => {
                 PLAYER_SCOPE_CONTROL_BOUNDARY_GAP.to_string()
-            }
-            AbilityNodeGap::UnboundControlRecipient => {
-                GIVE_CONTROL_UNBOUND_RECIPIENT_GAP.to_string()
             }
             // Labelled per cost node below, after the delayed-trigger modes.
             AbilityNodeGap::UnimplementedCost(cost) => {
@@ -10857,6 +10821,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SolveConditionMet
         | TriggerCondition::ClassLevelGE { .. }
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::AttractionVisitRoll { .. }
         | TriggerCondition::WasCast { .. }
         | TriggerCondition::WasPlayed
@@ -10894,6 +10859,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::ControllerLostLifeLastTurn
         | TriggerCondition::DefendingPlayerControlsNone { .. }
         | TriggerCondition::TributeNotPaid
         | TriggerCondition::CastDuringPhase { .. }
@@ -10903,6 +10869,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::ManaSpentCondition { .. }
         | TriggerCondition::HadCounters { .. }
         | TriggerCondition::ControlsCommander { .. }
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::IsRenowned { .. }
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::ZoneChangeObjectMatchesFilter { .. }
@@ -11699,11 +11666,15 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::SourceIsBlocking => ("SourceIsBlocking", Handled),
         StaticCondition::SourceIsBlocked => ("SourceIsBlocked", Handled),
         // CR 725.1: Controller binds at every mode; RecipientController binds
-        // at CantUntap (CR 502.3 + CR 303.4m). A mode that cannot bind this
+        // at CantUntap (CR 502.3 + CR 303.4m); DefendingPlayer binds at
+        // CantAttack (CR 508.1c + CR 508.5). A mode that cannot bind this
         // subject is replaced by `gate_static_condition`'s gap marker before
         // reaching coverage, and export integrity checks that gate again.
         StaticCondition::IsMonarch {
-            player: PlayerScope::Controller | PlayerScope::RecipientController,
+            player:
+                PlayerScope::Controller
+                | PlayerScope::RecipientController
+                | PlayerScope::DefendingPlayer,
         } => ("IsMonarch", Handled),
         StaticCondition::IsMonarch { .. } => ("IsMonarch", Unhandled),
         // Digital-only Alchemy (no CR entry): same scope rule as the monarch
@@ -25891,9 +25862,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             let mode = StaticMode::CantUntap;
             assert!(mode.binds_designation_scope(&scope));
         }
+        // CR 508.1c + CR 508.5: the defending player binds at attack
+        // declaration (Crown-Hunter Hireling).
+        assert_eq!(
+            static_condition_feature(&StaticCondition::IsMonarch {
+                player: PlayerScope::DefendingPlayer,
+            })
+            .1,
+            FeatureSupport::Handled,
+        );
+        assert!(StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer));
+        assert!(!StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer));
         for scope in [
             PlayerScope::ScopedPlayer,
-            PlayerScope::DefendingPlayer,
             PlayerScope::Target,
             PlayerScope::Opponent {
                 aggregate: AggregateFunction::Max,
@@ -27072,10 +27053,12 @@ mod unpublished_event_source_tests {
         assert_eq!(audit_semantic(&db).total_supported_audited, 1);
     }
 
-    /// CR 601.2c / CR 608.2d: a `TargetFilter::Player` or declared-target player
-    /// recipient of GiveControl is a coverage gap; a context recipient is not.
+    /// CR 115.1 + CR 601.2c: a `TargetFilter::Player` or declared-target player
+    /// recipient of GiveControl is a paired target slot (`paired_subject_filters`),
+    /// so it is bound at announcement and is no coverage gap; nor is a context
+    /// recipient.
     #[test]
-    fn give_control_player_recipient_is_an_unbound_recipient_gap() {
+    fn give_control_player_recipient_is_bound() {
         for (name, type_line, types, oracle) in [
             (
                 "Donate",
@@ -27098,9 +27081,9 @@ mod unpublished_event_source_tests {
         ] {
             let face = parsed_face(name, type_line, types, oracle);
             assert!(
-                card_face_gaps(&face)
+                !card_face_gaps(&face)
                     .iter()
-                    .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                    .any(|gap| gap.contains("give_control")),
                 "{name}: {:?}",
                 card_face_gaps(&face)
             );
@@ -27132,7 +27115,7 @@ mod unpublished_event_source_tests {
         assert!(
             !card_face_gaps(&kain)
                 .iter()
-                .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                .any(|gap| gap.contains("give_control")),
             "{:?}",
             card_face_gaps(&kain)
         );

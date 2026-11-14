@@ -42151,11 +42151,11 @@ fn bite_down_on_crime_cost_gate_is_preserved() {
     );
 }
 
-/// CR 122.1: Sab-Sunen's counter-count parity gate has no typed carrier, so its
-/// restriction keeps an `Unrecognized` gap marker (the `an ` article must not
-/// type a counter named "even number of").
+/// CR 122.1: Sab-Sunen's counter-count parity gate is a `QuantityQuality` on the
+/// counters on the source (the `an ` article must not type a counter named
+/// "even number of").
 #[test]
-fn sab_sunen_parity_gate_stays_unrecognized() {
+fn sab_sunen_parity_gate_is_a_counter_quality() {
     let parsed = parse_card(
         "Reach, trample, indestructible\nSab-Sunen can't attack or block unless it has an even number of counters on it. (Zero is even.)\nAt the beginning of your first main phase, put a +1/+1 counter on Sab-Sunen. Then if it has an odd number of counters on it, draw two cards.",
         "Sab-Sunen, Luxa Embodied",
@@ -42170,10 +42170,9 @@ fn sab_sunen_parity_gate_stays_unrecognized() {
         .collect();
     assert_eq!(restrictions.len(), 1, "{:?}", parsed.statics);
     assert!(
-        restrictions[0]
-            .condition
-            .as_ref()
-            .is_some_and(|c| c.contains_unrecognized()),
+        restrictions[0].condition.as_ref().is_some_and(
+            |c| !c.contains_unrecognized() && format!("{c:?}").contains("QuantityQuality")
+        ),
         "{:?}",
         restrictions[0].condition
     );

@@ -4516,6 +4516,7 @@ fn ability_word_to_trigger_condition(
         // CR 702.186b: the ∞ ability word gates its triggered ability on the
         // harnessed designation.
         StaticCondition::SourceIsHarnessed => Some(TriggerCondition::SourceIsHarnessed),
+        StaticCondition::SourceIsMonstrous => Some(TriggerCondition::SourceIsMonstrous),
         _ => None,
     }
 }
@@ -6727,7 +6728,19 @@ fn parse_normalized_oracle_ir(
             let mut next_i = next_i;
             match lower_oracle_block_ir(block, card_name, ctx.host_self_reference.clone(), &mut ctx)
             {
-                OracleBlockIr::Activated(ability) => {
+                OracleBlockIr::Activated(mut ability) => {
+                    // CR 107.3 + CR 700.2: "X can't be 0." printed on the mode
+                    // lines of a modal activated ability (Marath, Will of the
+                    // Wild) constrains the ability's X; the mode parser drops
+                    // the annotation from each mode body.
+                    let mode_floor = lines
+                        .get(i + 1..next_i)
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|raw| x_annotation_min_value(&strip_reminder_text(raw.trim())))
+                        .max()
+                        .unwrap_or(0);
+                    ability.shell.min_x_value = ability.shell.min_x_value.max(mode_floor);
                     emitter.ability_ir_at_route(item_line, ability, OuterRoute::Modal);
                 }
                 OracleBlockIr::Modal { choice, modes } => {
@@ -14115,7 +14128,7 @@ fn parse_activation_cadence(i: &str) -> OracleResult<'_, ActivationRestriction> 
 /// Strip trailing "X can't be 0." / "This ability can't be copied and X can't
 /// be 0." constraint annotations from Oracle text. These are activation/casting
 /// restrictions that annotate X-cost abilities but are not themselves effects.
-fn strip_x_cant_be_zero_suffix(line: &str) -> String {
+pub(crate) fn strip_x_cant_be_zero_suffix(line: &str) -> String {
     let lower = line.to_lowercase();
     let trimmed = lower.trim_end_matches('.');
     // Standalone cases: entire line is only an activation/casting annotation.

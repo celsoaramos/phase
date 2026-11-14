@@ -236,7 +236,9 @@ pub(crate) fn collect_mode_asts(lines: &[&str], start: usize) -> Vec<ModeAst> {
     let mut modes = Vec::new();
 
     for (line_index, raw) in lines.iter().enumerate().skip(start) {
-        let line = strip_reminder_text(raw.trim());
+        // CR 107.3: "X can't be 0." on a mode line is an activation constraint
+        // the activated-ability router lifts onto the ability (Marath).
+        let line = super::oracle::strip_x_cant_be_zero_suffix(&strip_reminder_text(raw.trim()));
         if let Some(stripped) = line.strip_prefix('•') {
             modes.push(parse_mode_ast(
                 stripped.trim(),

@@ -330,6 +330,16 @@ fn singular_controller_subject(input: &str) -> OracleResult<'_, ControllerSubjec
             ControllerSubject::Anaphoric(PlayerAnaphor::ItsController),
             terminated(alt((tag("its"), tag("their"))), tag(" controller")),
         ),
+        // CR 608.2c: "that creature's controller" (Weight of Spires) names the
+        // same object anaphor as "its controller".
+        value(
+            ControllerSubject::Anaphoric(PlayerAnaphor::ItsController),
+            (
+                tag("that "),
+                alt((tag("creature"), tag("permanent"))),
+                tag("'s controller"),
+            ),
+        ),
     ))
     .parse(input)
 }

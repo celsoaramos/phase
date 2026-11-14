@@ -4626,7 +4626,37 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            tag("damage dealt to target opponent this turn"),
+            alt((
+                tag("damage dealt to target opponent this turn"),
+                // CR 120.1 + CR 608.2c: "the damage already dealt to that player
+                // this turn" (Final Punishment) — "that player" is the spell's
+                // target player.
+                nom::combinator::recognize((
+                    tag("damage "),
+                    opt(tag("already ")),
+                    tag("dealt to that player this turn"),
+                )),
+            )),
+        ),
+        // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
+        // (Tangled Colony's dies trigger) — all damage the source itself was dealt
+        // this turn, read from the turn's damage records.
+        value(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::SelfRef),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+
+                channel: DamageChannel::Total,
+            },
+            (
+                opt(tag("amount of ")),
+                tag("damage dealt to "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                opt(tag(" this turn")),
+            ),
         ),
     ))
     .parse(input)
@@ -5415,8 +5445,58 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // reference to a card selected by an earlier instruction in the same
         // resolution sequence.
         parse_anaphoric_target_card_property_ref,
+        parse_returned_card_property_ref,
+        parse_tapped_creature_property_ref,
     ))
     .parse(input)
+}
+
+/// CR 117.1 + CR 608.2k: "the power of the creature tapped this way" (Impelled
+/// Giant, Keldon Battlewagon) — the single creature tapped to pay the
+/// ability's cost, its cost-paid object.
+fn parse_tapped_creature_property_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = opt(tag("the ")).parse(input)?;
+    let (rest, qty) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::CostPaidObject,
+            },
+            tag("power"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::CostPaidObject,
+            },
+            tag("toughness"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" of the creature tapped this way").parse(rest)?;
+    Ok((rest, qty))
+}
+
+/// CR 608.2c: "the power/toughness of the card returned this way" (Morgue
+/// Burst, Foul Renewal) — the card the spell's own "return target creature
+/// card" moved, read like the demonstrative "that card's power".
+fn parse_returned_card_property_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = opt(tag("the ")).parse(input)?;
+    let (rest, qty) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::Demonstrative,
+            },
+            tag("power"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::Demonstrative,
+            },
+            tag("toughness"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" of the card returned this way").parse(rest)?;
+    Ok((rest, qty))
 }
 
 /// CR 608.2k + CR 700.4: Parse the of-genitive form of a dies-trigger's dead

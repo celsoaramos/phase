@@ -4346,6 +4346,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes {
         TriggerCondition::SolveConditionMet => Axes::NONE,
         TriggerCondition::ClassLevelGE { level: _ } => Axes::NONE,
         TriggerCondition::SourceIsHarnessed => Axes::NONE,
+        TriggerCondition::SourceIsMonstrous => Axes::NONE,
         TriggerCondition::AttractionVisitRoll { min: _, max: _ } => Axes::NONE,
         TriggerCondition::WasCast {
             controller, owner, ..
@@ -4527,7 +4528,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes {
             projected: true,
             history: HistoryReads::NONE,
         },
-        TriggerCondition::LostLifeLastTurn => Axes {
+        TriggerCondition::LostLifeLastTurn | TriggerCondition::ControllerLostLifeLastTurn => Axes {
             event: false,
             sibling: false,
             projected: true,
@@ -4571,7 +4572,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes {
         },
         // CR 903.3d: live battlefield census — same self-asserted board read as the
         // `AbilityCondition` / `StaticCondition` mirrors of this printed clause.
-        TriggerCondition::ControlsCommander { ownership: _ } => Axes {
+        TriggerCondition::ControlsCommander { ownership: _ }
+        | TriggerCondition::ControlsNoRingBearer => Axes {
             event: false,
             sibling: true,
             projected: false,

@@ -1155,9 +1155,10 @@ fn iroh_declined_creates_no_ally() {
     let c1 = scenario.add_creature(P0, "c1", 2, 2).id();
     let mut runner = scenario.build();
     runner.advance_to_phase(Phase::BeginCombat);
+    // CR 601.2c: "target opponent" is announced first, in printed order.
     let events = drive(
         &mut runner,
-        &[TargetRef::Object(c1), TargetRef::Player(P1)],
+        &[TargetRef::Player(P1), TargetRef::Object(c1)],
         false,
         vec![],
     );

@@ -17493,14 +17493,17 @@ impl StaticMode {
     /// Which designation subject this mode's enforcement point can bind.
     /// Controller is supplied by every source (CR 109.5). CantUntap supplies
     /// the affected permanent (CR 502.3 + CR 303.4m + CR 611.3a); attack
-    /// declaration can supply a defender (CR 508.1c + CR 508.5), but no
-    /// designation resolver binds it here yet. A new mode must be paired with
+    /// declaration supplies a defender (CR 508.1c + CR 508.5) to `CantAttack`.
+    /// A new mode must be paired with
     /// a printed card and an enforcement-path test before joining a row.
     pub fn binds_designation_scope(&self, scope: &PlayerScope) -> bool {
         match scope {
             PlayerScope::Controller => true,
             PlayerScope::RecipientController => matches!(self, StaticMode::CantUntap),
-            PlayerScope::DefendingPlayer => false,
+            // CR 508.1c + CR 508.5: attack declaration binds the defending
+            // player of the proposed attack (`layers::designation_player`).
+            // Crown-Hunter Hireling is the printed card.
+            PlayerScope::DefendingPlayer => matches!(self, StaticMode::CantAttack),
             // Engine limitation, not CR-mandated: these scopes have no binding
             // authority in this static enforcement context.
             PlayerScope::ScopedPlayer
@@ -18377,6 +18380,12 @@ impl StaticCondition {
                     | StaticCondition::AnyPlayerAttackedYouLastTurn {
                         scope: AttackedYouScope::AttackedPlayer
                     }
+                    // CR 508.5 + CR 725.1: "unless defending player is the
+                    // monarch" (Crown-Hunter Hireling) reads the proposed
+                    // attack's defending player.
+                    | StaticCondition::IsMonarch {
+                        player: PlayerScope::DefendingPlayer
+                    }
             )
         })
     }
@@ -18857,6 +18866,9 @@ pub enum ParsedCondition {
         filter: PlayerFilter,
         minimum: usize,
     },
+    /// CR 725.1: True when the activating player is the monarch ("This ability
+    /// costs {3} less to activate if you're the monarch" — Crown of Gondor).
+    IsMonarch,
     /// CR 702.131a: True when the activating player has the city's blessing.
     HasCityBlessing,
     /// CR 702.195b: True when the activating player has the enduring story designation.
@@ -27838,6 +27850,16 @@ pub fn effect_stack_target_declaration_matching(
 pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilter> {
     match effect {
         Effect::BecomeCopy { recipient, .. } => recipient.announced_filter(),
+        // CR 115.1 + CR 601.2c: "Target player gains control of target permanent
+        // you control" (Donate), "Target opponent gains control of this creature"
+        // (Humble Defector): the player recipient is announced first, as its own
+        // slot, ahead of the object target (whose `multi_target` count — "up to
+        // three target nonattacking creatures", Domineering Will — is untouched).
+        // Without it `gain_control::resolve_give` could only guess the player from
+        // the filter, which fails whenever two or more players qualify.
+        Effect::GiveControl { recipient, .. } if give_control_recipient_is_declared(recipient) => {
+            Some(recipient)
+        }
         _ => None,
     }
 }
@@ -28710,6 +28732,14 @@ pub fn paired_subject_filters(effect: &Effect) -> Option<[&TargetFilter; 2]> {
         Effect::ExchangeLifeTotals { player_a, player_b } => Some([player_a, player_b]),
         _ => None,
     }
+}
+
+/// CR 115.1 + CR 601.2c: a `GiveControl` recipient that names a declared player
+/// target — "target player" (`TargetFilter::Player`) or "target opponent" (the
+/// contentless opponent filter, `payer_is_declared_target`). Such a recipient is
+/// announced as its own target slot (`become_copy_recipient_slot_filter`).
+pub fn give_control_recipient_is_declared(recipient: &TargetFilter) -> bool {
+    matches!(recipient, TargetFilter::Player) || payer_is_declared_target(recipient)
 }
 
 /// CR 608.2k + CR 601.2c: the subset of `paired_subject_filters` that actually
@@ -39913,6 +39943,9 @@ pub enum TriggerCondition {
     /// permanent is harnessed. Mirrors `ClassLevelGE`'s "active only past a
     /// per-object designation" gating.
     SourceIsHarnessed,
+    /// CR 701.37b: True when the source permanent is monstrous ("Whenever ~
+    /// deals combat damage to a player, if ~ is monstrous" — Polis Crusher).
+    SourceIsMonstrous,
     /// CR 701.52a + CR 702.159a: Visit ability on a numbered attraction line —
     /// the roll from `AttractionVisited` must fall within the printed range.
     AttractionVisitRoll { min: u8, max: u8 },
@@ -40153,6 +40186,13 @@ pub enum TriggerCondition {
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
     LostLifeLastTurn,
+    /// CR 603.4 + CR 500.1: "if you lost life last turn" (First Response,
+    /// Paladin of Atonement) — the controller lost life during the previous turn.
+    ControllerLostLifeLastTurn,
+    /// CR 701.54a + CR 603.4: "if you don't control a Ring-bearer" (Dúnedain
+    /// Rangers) — the controller has no creature currently chosen as their
+    /// Ring-bearer on the battlefield.
+    ControlsNoRingBearer,
 
     /// CR 509.1a + CR 603.4: "if defending player controls no [type]" — true when the
     /// defending player in the current combat controls no permanents matching the filter.
@@ -40438,6 +40478,7 @@ impl TriggerCondition {
             | TriggerCondition::SolveConditionMet
             | TriggerCondition::ClassLevelGE { .. }
             | TriggerCondition::SourceIsHarnessed
+            | TriggerCondition::SourceIsMonstrous
             | TriggerCondition::AttractionVisitRoll { .. }
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed
@@ -40479,6 +40520,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
             | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::ControllerLostLifeLastTurn
             | TriggerCondition::DefendingPlayerControlsNone { .. }
             | TriggerCondition::TributeNotPaid
             | TriggerCondition::CastDuringPhase { .. }
@@ -40488,6 +40530,7 @@ impl TriggerCondition {
             | TriggerCondition::ManaSpentCondition { .. }
             | TriggerCondition::HadCounters { .. }
             | TriggerCondition::ControlsCommander { .. }
+            | TriggerCondition::ControlsNoRingBearer
             | TriggerCondition::IsRenowned { .. }
             | TriggerCondition::HasCounters { .. }
             | TriggerCondition::ZoneChangeObjectMatchesFilter { .. }

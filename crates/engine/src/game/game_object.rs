@@ -3074,6 +3074,7 @@ impl GameObject {
                 is_saddled: self.is_saddled,
                 echo_due: self.echo_due,
                 harnessed: self.harnessed,
+                monstrous: self.monstrous,
                 saddled_by: self.saddled_by.clone(),
                 convoked_creatures: self.convoked_creatures.clone(),
                 case_state: self.case_state.clone(),

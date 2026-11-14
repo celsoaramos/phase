@@ -2009,6 +2009,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         TriggerCondition::GainedLife { .. }
         | TriggerCondition::LostLife
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::ControllerLostLifeLastTurn
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
         | TriggerCondition::LifeTotalGE { .. }
@@ -2029,6 +2030,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::SourceAttackedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::SourceIsAttacking
         | TriggerCondition::SourceIsTransformed
         | TriggerCondition::SourceIsFaceUp
@@ -2088,6 +2090,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CurrentPhaseIs { .. }
         | TriggerCondition::CastTimingPermission { .. }
         | TriggerCondition::ControlsCommander { .. }
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::ChosenLabelIs { .. }
         | TriggerCondition::ExceptFirstDrawInDrawStep
         | TriggerCondition::PlacedByAbilitySource
@@ -7380,7 +7383,8 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::HasBoon { player } => rw_player_scope(player),
         TriggerCondition::GainedLife { minimum: _ }
         | TriggerCondition::LostLife
-        | TriggerCondition::LostLifeLastTurn => reads_player_of(StateKind::JournalLife),
+        | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::ControllerLostLifeLastTurn => reads_player_of(StateKind::JournalLife),
         // CR 120.3e + CR 603.3b: "dealt damage this turn" is combat/marked-damage
         // history (CR 120), NOT a life-total change (CR 119) — a frozen per-turn
         // fact about the damaged object, settled at damage time. A sibling
@@ -7441,6 +7445,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::SourceAttackedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::SourceIsAttacking
         | TriggerCondition::SourceIsTransformed
         | TriggerCondition::SourceIsFaceUp
@@ -7514,6 +7519,10 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         // same printed clause.
         // M3 binding mandate: precise RHS, so bind every payload field.
         TriggerCondition::ControlsCommander { ownership: _ } => commander_control_read(),
+        // CR 701.54a: the Ring-bearer is one of the controller's creatures.
+        TriggerCondition::ControlsNoRingBearer => board_membership_read(&TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::You),
+        )),
         // CR 701.54a + CR 701.54d: consumes the triggering event's snapshotted
         // bearer — an event-live read, so the profile mirrors the other
         // event-consuming intervening-ifs.

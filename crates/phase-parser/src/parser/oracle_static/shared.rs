@@ -3743,6 +3743,21 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         }
     }
 
+    // CR 611.3a + CR 613.1f: the self-subject twin of the attached-subject
+    // "<grant> as long as <cond>. Otherwise, it <grant>" pair (Evolved
+    // Spinoderm: "~ has trample as long as it has two or fewer oil counters on
+    // it. Otherwise, it has hexproof."). Only the complete pair is taken.
+    if let Some(rest) = nom_tag_tp(&tp, "~ ") {
+        if super::super::oracle_nom::primitives::split_once_on(rest.lower, ". otherwise, ").is_ok()
+        {
+            let defs =
+                parse_enchanted_equipped_predicate(rest.original, TargetFilter::SelfRef, &stripped);
+            if defs.len() == 2 {
+                return defs;
+            }
+        }
+    }
+
     // Fall back to the single-return parser.
     let mut defs: Vec<StaticDefinition> = parse_static_line(text).into_iter().collect();
     append_cant_have_keyword_denials(text, &mut defs);
@@ -3903,6 +3918,31 @@ pub(crate) fn try_split_compound_and(text: &str) -> Option<StaticCondition> {
     None
 }
 
+/// CR 608.2c: the " or " twin of [`try_split_compound_and`]. Needed when the left
+/// condition's own grammar would swallow the connector as a noun union — "you
+/// control a land creature or a land entered the battlefield under your control
+/// this turn" (Earth Rumble Wrestlers) reads "a land creature or a land" as one
+/// type list and strands the rest. Splits only where BOTH halves parse whole.
+pub(crate) fn try_split_compound_or(text: &str) -> Option<StaticCondition> {
+    let lower = text.to_lowercase();
+    let mut search_from = 0;
+    // allow-noncombinator: mirrors `try_split_compound_and`; both halves must parse whole.
+    while let Some(pos) = lower[search_from..].find(" or ") {
+        let abs_pos = search_from + pos;
+        let left = &text[..abs_pos];
+        let right = &text[abs_pos + 4..]; // " or " is 4 bytes
+        if let (Some(lhs), Some(rhs)) =
+            (parse_static_condition(left), parse_static_condition(right))
+        {
+            return Some(StaticCondition::Or {
+                conditions: vec![lhs, rhs],
+            });
+        }
+        search_from = abs_pos + 4;
+    }
+    None
+}
+
 /// Supported patterns:
 /// - "you have at least N life more than your starting life total" → LifeMoreThanStartingBy
 /// - "your devotion to [colors] is less than N" → DevotionGE (with inverted threshold)
@@ -3952,6 +3992,9 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
     // Only succeeds if BOTH halves parse independently — avoids false splits on
     // noun phrases like "artifacts and creatures".
     if let Some(condition) = try_split_compound_and(text) {
+        return Some(condition);
+    }
+    if let Some(condition) = try_split_compound_or(text) {
         return Some(condition);
     }
 

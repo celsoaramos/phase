@@ -5087,7 +5087,10 @@ pub(crate) fn node_has_stack_target_declaration_matching(
 /// slot 0 via [`become_copy_recipient_slot_filter`]. Derived from that same
 /// function so the resolver's index mapping cannot drift from the slot builder.
 pub(crate) fn become_copy_copy_source_target_index(effect: &Effect) -> usize {
-    usize::from(become_copy_recipient_slot_filter(effect).is_some())
+    usize::from(
+        matches!(effect, Effect::BecomeCopy { .. })
+            && become_copy_recipient_slot_filter(effect).is_some(),
+    )
 }
 
 /// Legal targets for the companion `TargetFilter::Player` slot — the player

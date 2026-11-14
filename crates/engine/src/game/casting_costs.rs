@@ -6350,6 +6350,16 @@ pub(crate) fn handle_tap_creatures_for_spell_cost(
     chosen: &[ObjectId],
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    // CR 117.1 + CR 608.2k: a single creature tapped to pay the cost is the
+    // ability's cost-paid object ("the power of the creature tapped this way",
+    // Impelled Giant). Captured before the tap; an earlier cost-paid object
+    // (sacrifice, exile) keeps priority.
+    let tapped_snapshot = (matches!(mode, TapCreaturesSelectionMode::Fixed)
+        && chosen.len() == 1
+        && pending.ability.cost_paid_object.is_none())
+    .then(|| state.objects.get(&chosen[0]))
+    .flatten()
+    .map(|obj| CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()));
     pay_tap_creatures_selection(
         state,
         min_count,
@@ -6359,6 +6369,9 @@ pub(crate) fn handle_tap_creatures_for_spell_cost(
         chosen,
         events,
     )?;
+    if let Some(snapshot) = tapped_snapshot {
+        pending.ability.set_cost_paid_object_recursive(snapshot);
+    }
     // CR 107.3a: the selected payment count defines X for this activation while
     // its ability is on the stack — but *only* for the X-sentinel shape. The
     // mode is the single authority here: `min_count == 0` is not a usable X

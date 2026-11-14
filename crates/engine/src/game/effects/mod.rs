@@ -10407,10 +10407,12 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::ChoseOtherRingBearer
         | TriggerCondition::ChoseRingBearer
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::EchoDue
         | TriggerCondition::SolveConditionMet
         | TriggerCondition::ClassLevelGE { .. }
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::AttractionVisitRoll { .. }
         | TriggerCondition::WasCast { .. }
         | TriggerCondition::WasPlayed
@@ -10444,6 +10446,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::ControllerLostLifeLastTurn
         | TriggerCondition::TributeNotPaid
         | TriggerCondition::CastDuringPhase { .. }
         | TriggerCondition::CurrentPhaseIs { .. }
@@ -11205,6 +11208,7 @@ fn parsed_condition_reads_filter_population(
         | ParsedCondition::YouHadArtifactEnterThisTurn
         | ParsedCondition::CardsLeftYourGraveyardThisTurnAtLeast { .. }
         | ParsedCondition::HasCityBlessing
+        | ParsedCondition::IsMonarch
         | ParsedCondition::HasEnduringStory
         | ParsedCondition::CompletedDungeon { .. }
         | ParsedCondition::HasMaxSpeed

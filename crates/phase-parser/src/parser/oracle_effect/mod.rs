@@ -6224,6 +6224,54 @@ fn try_parse_temporary_attack_only_neighbor(tp: TextPair<'_>) -> Option<ParsedEf
     })
 }
 
+/// CR 601.2f + CR 611.2a: "Until your next turn, spells your opponents cast cost
+/// {1} more to cast." (Tax Collector's Tax mode). The shared static authority
+/// reads the cost modifier; the effect is installed as a PLAYER-scoped grant
+/// (`affected: Controller`, no object target) so it outlives the source — a
+/// continuous effect from a resolved ability lasts its stated duration whether
+/// or not the source is still around (CR 611.2a). That is the only grant shape
+/// the spell-cost collector reads off the transient list.
+fn try_parse_temporary_player_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    let (_, rest_orig) = nom_on_lower(tp.original, tp.lower, |input| {
+        value((), tag::<_, _, OracleError<'_>>("until your next turn, ")).parse(input)
+    })?;
+    // Only a cost tax on the OPPONENTS' spells: a self-scoped discount ("spells
+    // you cast") is the turn-scoped Rowan/Will form handled above.
+    let rest_lower = rest_orig.to_lowercase();
+    if !rest_lower.starts_with("spells your opponents cast ") {
+        return None;
+    }
+    let static_def = super::oracle_static::parse_static_line(rest_orig.trim_end_matches('.'))?;
+    if !matches!(static_def.mode, StaticMode::ModifyCost { .. }) {
+        return None;
+    }
+    let duration = Duration::UntilNextTurnOf {
+        player: PlayerScope::Controller,
+    };
+    Some(ParsedEffectClause {
+        optional_targeting: false,
+        unlowered_guard: None,
+        effect: Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::Controller)
+                .modifications(vec![ContinuousModification::GrantStaticAbility {
+                    definition: Box::new(static_def),
+                }])],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        },
+        distribute: None,
+        multi_target: None,
+        duration: Some(duration),
+        sub_ability: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 611.2a + CR 611.2c + CR 701.26a + CR 508.1f: "Until your next turn, those
 /// creatures can't become tapped unless they're being declared as attackers."
 /// (Ood Sphere's Red-Eye chaos trigger, second sentence.) A duration-bound
@@ -12811,6 +12859,12 @@ fn parse_effect_clause_inner_with_damage_context(
         return clause;
     }
 
+    // CR 601.2f + CR 611.2a: "Until your next turn, spells your opponents cast
+    // cost {1} more to cast." (Tax Collector) — a player-wide cost tax.
+    if let Some(clause) = try_parse_temporary_player_cost_modification(tp) {
+        return clause;
+    }
+
     // CR 614.16: "Damage can't be prevented [this turn]" → Effect::AddRestriction
     if let Some(clause) = try_parse_damage_prevention_disabled(tp) {
         return clause;
@@ -18107,6 +18161,36 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
 }
 
 /// CR 400.7i: Parse "you may play/cast that card [this turn]" — impulse draw permission.
+/// CR 601.2a: the type gate of "you may cast it if it's a[n] <type> spell".
+/// Only a fully read, meaningful type phrase is taken.
+fn cast_it_if_its_spell_type(lower: &str) -> Option<TargetFilter> {
+    let (_, (head, tail)) = nom_primitives::split_once_on(lower, " if it's ").ok()?;
+    alt((
+        tag::<_, _, OracleError<'_>>("you may cast it"),
+        tag("cast it"),
+    ))
+    .parse(head)
+    .ok()
+    .filter(|(rest, _)| rest.is_empty())?;
+    let tail = tail.trim_end_matches('.');
+    let (tail, _) = opt(alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))))
+        .parse(tail)
+        .ok()?;
+    let (_, (type_phrase, _)) = (
+        take_until::<_, _, OracleError<'_>>(" spell"),
+        (tag(" spell"), nom::combinator::eof),
+    )
+        .parse(tail)
+        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(type_phrase);
+    let meaningful = match &filter {
+        TargetFilter::Typed(tf) => tf.has_meaningful_type_constraint(),
+        TargetFilter::Or { .. } => true,
+        _ => false,
+    };
+    (rest.trim().is_empty() && meaningful).then_some(filter)
+}
+
 fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEffectClause> {
     let tp = tp.trim_end_matches('.');
 
@@ -18334,6 +18418,9 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             .unwrap_or(Duration::UntilEndOfTurn)
     };
     let has_source_invalidation = invalidation.is_some();
+    // CR 601.2a: "you may cast it if it's an instant or sorcery spell" (Nivix,
+    // Aerie of the Firemind) — the trailing type gate scopes the grant.
+    let card_filter = cast_it_if_its_spell_type(tp.lower);
 
     let clause = parsed_clause(Effect::GrantCastingPermission {
         permission: CastingPermission::PlayFromExile {
@@ -18347,7 +18434,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             source_id: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
-            card_filter: None,
+            card_filter,
             single_use_group: None,
             single_use: false,
             cast_cost_modifier: None,
@@ -26375,6 +26462,23 @@ fn try_split_damage_compound_with_damage_context(
     if !scan_contains_phrase(&lower, "and") {
         return None;
     }
+    if let Some(rewritten) = shared_amount_mass_damage_rewrite(&lower) {
+        let mut clause =
+            try_split_damage_compound_with_damage_context(&rewritten, ctx, damage_context)?;
+        // CR 115.1 + CR 608.2c: "that player or that planeswalker's controller"
+        // is the controller of whichever kind of target was announced — the
+        // player itself, or the planeswalker's controller.
+        if nom_primitives::scan_contains(&lower, "that planeswalker's controller controls") {
+            if let Some(Effect::DamageAll {
+                target: TargetFilter::Typed(typed),
+                ..
+            }) = clause.sub_ability.as_deref_mut().map(|d| &mut *d.effect)
+            {
+                typed.controller = Some(ControllerRef::ParentTargetController);
+            }
+        }
+        return Some(clause);
+    }
 
     // CR 608.2f: Compound player+object damage — "each opponent and each [type] they control"
     // must be detected before the general compound splitter, because the "and" here connects
@@ -26544,6 +26648,35 @@ fn try_split_damage_compound_with_damage_context(
 /// preceding damage instruction. This deliberately runs only from
 /// `try_split_damage_compound`, after the leading damage clause has proved the
 /// omitted verb; a standalone "X damage to …" never becomes an effect by itself.
+/// CR 120.2b + CR 608.2c: "deals X damage to target player or planeswalker
+/// and each creature that player [or that planeswalker's controller] controls"
+/// (Bonfire of the Damned, Chandra Nalaar −8, Lavalanche) — the second
+/// recipient shares the first one's amount with no "N damage to" of its own.
+/// Rewrites it as "… and X damage to each creature that player controls", the
+/// two-amount form (Radiating Lightning) whose continuation binds "that player"
+/// to the declared target (its controller, for a planeswalker). Only a plain
+/// count amount (a number or X) is carried.
+fn shared_amount_mass_damage_rewrite(lower: &str) -> Option<String> {
+    let (_, (before, after)) = nom_primitives::split_once_on(lower, " damage to ").ok()?;
+    let amount = before.rsplit(' ').next()?;
+    let plain = amount == "x" || (!amount.is_empty() && amount.bytes().all(|b| b.is_ascii_digit()));
+    if !plain {
+        return None;
+    }
+    let (_, (target, rest)) = nom_primitives::split_once_on(after, " and each creature ").ok()?;
+    if !target.starts_with("target ") || scan_contains_phrase(target, "and") {
+        return None;
+    }
+    let rest = rest.replacen(
+        "that player or that planeswalker's controller controls",
+        "that player controls",
+        1,
+    );
+    Some(format!(
+        "{before} damage to {target} and {amount} damage to each creature {rest}"
+    ))
+}
+
 fn is_elided_damage_continuation(text: &str) -> bool {
     let lower = text.to_lowercase();
     let Some((_, remainder)) = parse_count_expr(&lower) else {

@@ -1023,7 +1023,7 @@ pub(crate) fn parse_trigger_lines_at_index_ir(
     ctx: &mut ParseContext,
 ) -> Vec<TriggerIr> {
     let stripped = strip_reminder_text(text);
-    let normalized = normalize_self_refs(&stripped, card_name);
+    let normalized = normalize_kick_a_spell(&normalize_self_refs(&stripped, card_name));
     let lower = normalized.to_lowercase();
 
     // Detect compound trigger patterns in the condition portion.
@@ -1906,6 +1906,30 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
 /// External callers (and the test API at `parse_trigger_line(text, card_name)`)
 /// pass `None`, in which case any "has this ability" clause inside the trigger
 /// body declines gracefully.
+/// CR 702.33d: "Whenever a player kicks a spell" (Saproling Infestation) is
+/// the cast trigger of a kicked spell — the kicker is declared as the spell is
+/// cast (CR 601.2b) — so it reads as "casts a kicked spell".
+///
+/// CR 109.1: "a source you control other than ~" (Talon of Pain) is
+/// "another source you control".
+fn normalize_kick_a_spell(text: &str) -> String {
+    text.replacen(
+        "Whenever a player kicks a spell",
+        "Whenever a player casts a kicked spell",
+        1,
+    )
+    .replacen(
+        "Whenever you kick a spell",
+        "Whenever you cast a kicked spell",
+        1,
+    )
+    .replacen(
+        "Whenever a source you control other than ~ ",
+        "Whenever another source you control ",
+        1,
+    )
+}
+
 pub fn parse_trigger_line(text: &str, card_name: &str) -> TriggerDefinition {
     parse_trigger_line_with_index(text, card_name, None, &mut ParseContext::default())
 }
@@ -1924,7 +1948,7 @@ pub(crate) fn parse_trigger_line_with_index_ir(
 ) -> TriggerIr {
     let text = strip_reminder_text(text);
     // Replace self-references: "this creature", "this enchantment", card name → ~
-    let normalized = normalize_self_refs(&text, card_name);
+    let normalized = normalize_kick_a_spell(&normalize_self_refs(&text, card_name));
     let lower = normalized.to_lowercase();
     let tp = TextPair::new(&normalized, &lower);
 
@@ -7510,6 +7534,8 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         // (static-only), this bridges so the ∞ ability-word gate reaches the
         // trigger's `condition`.
         StaticCondition::SourceIsHarnessed => Some(TriggerCondition::SourceIsHarnessed),
+        // CR 701.37b: "if ~ is monstrous" (Polis Crusher) — 1:1 bridge.
+        StaticCondition::SourceIsMonstrous => Some(TriggerCondition::SourceIsMonstrous),
 
         // CR 103.1: Starting-player status — 1:1 bridge. Radiant Smite's
         // Cycling trigger reads "if you weren't the starting player".
@@ -7746,7 +7772,6 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::SourceIsPaired
-        | StaticCondition::SourceIsMonstrous
         // CR 110.5b + CR 611.2b: `IsTapped { scope }` is a duration-only
         // target-relative tap condition (Zygon Infiltrator's copy duration). It
         // is never produced as an intervening-if, so there is no
@@ -8594,6 +8619,29 @@ fn extract_if_condition_with_card_name(
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
     }
 
+    // CR 207.2c: Addendum on a permanent — "When this Aura enters, if you cast
+    // it during your main phase, …" (Sentinel's Mark). A spell resolves in the
+    // step it was cast (the stack must be empty for a step to end, CR 500.2),
+    // so the enters trigger sees the phase the spell was cast in.
+    const CAST_IN_MAIN_PHASE: &str = "if you cast it during your main phase";
+    if let Some(pos) = tp.find(CAST_IN_MAIN_PHASE) {
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, pos, CAST_IN_MAIN_PHASE.len()),
+            TriggerCondition::And {
+                conditions: vec![
+                    TriggerCondition::WasCast {
+                        zone: None,
+                        controller: None,
+                        owner: None,
+                    },
+                    TriggerCondition::CastDuringPhase {
+                        phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
+                    },
+                ],
+            },
+        );
+    }
+
     // CR 603.4 + CR 601.2: simple positive zone-specific cast check. Keep this
     // after the conjunction scanner so an `and <condition>` tail cannot be lost.
     if let Some((before, condition, rest)) =
@@ -8984,6 +9032,17 @@ fn extract_if_condition_with_card_name(
             (
                 "if an opponent lost life last turn",
                 TriggerCondition::LostLifeLastTurn,
+            ),
+            // CR 500.1: the controller's own previous-turn life loss (First
+            // Response, Paladin of Atonement).
+            (
+                "if you lost life last turn",
+                TriggerCondition::ControllerLostLifeLastTurn,
+            ),
+            // CR 701.54a: Dúnedain Rangers.
+            (
+                "if you don't control a ring-bearer",
+                TriggerCondition::ControlsNoRingBearer,
             ),
             // CR 702.104b: Tribute mechanic — "if tribute wasn't paid"
             ("if tribute wasn't paid", TriggerCondition::TributeNotPaid),
@@ -9447,6 +9506,21 @@ fn extract_if_condition_with_card_name(
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
     }
 
+    // CR 603.4 + CR 702.3b: "if ~ has defender, it loses defender and gains
+    // trample" (Guardian of the Ages). The "it" after a source-subject guard is
+    // that source (its nearest antecedent), not the trigger's event object.
+    if let Some(extraction) = try_extract_source_keyword_guard(text, &lower) {
+        return extraction;
+    }
+    // CR 301.5 + CR 303.4: "Whenever this creature becomes tapped, if it's
+    // enchanted or equipped, …" (Warchanter Skald). Only on a self trigger,
+    // where "it" is the source.
+    if source_is_self {
+        if let Some(extraction) = try_extract_source_attachment_guard(text, &lower) {
+            return extraction;
+        }
+    }
+
     match try_extract_intervening(
         &tp,
         &lower,
@@ -9485,6 +9559,60 @@ fn extract_if_condition_with_card_name(
     }
 
     IfExtraction::absent(text)
+}
+
+/// Leading "if it's enchanted [or equipped], <effect>" guard on a self trigger.
+fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtraction> {
+    let (rest, condition) = preceded(
+        tag::<_, _, OracleError<'_>>("if it's "),
+        alt((
+            value(
+                StaticCondition::Or {
+                    conditions: vec![
+                        StaticCondition::SourceIsEnchanted,
+                        StaticCondition::SourceIsEquipped,
+                    ],
+                },
+                alt((tag("enchanted or equipped"), tag("equipped or enchanted"))),
+            ),
+            value(StaticCondition::SourceIsEquipped, tag("equipped")),
+            value(StaticCondition::SourceIsEnchanted, tag("enchanted")),
+        )),
+    )
+    .parse(lower)
+    .ok()?;
+    let rest = rest.strip_prefix(", ")?;
+    let condition = static_condition_to_trigger_condition(&condition)?;
+    Some(IfExtraction::hoisted(
+        text[text.len() - rest.len()..].to_string(),
+        condition,
+    ))
+}
+
+/// Leading "if ~ has <keyword>, <effect>" guard; a following bare "it" is the
+/// source and is rewritten to `~` so the effect binds the source.
+fn try_extract_source_keyword_guard(text: &str, lower: &str) -> Option<IfExtraction> {
+    let (rest, keyword) = preceded(
+        tag::<_, _, OracleError<'_>>("if ~ has "),
+        nom_primitives::parse_keyword_name,
+    )
+    .parse(lower)
+    .ok()?;
+    let rest = rest.strip_prefix(", ")?;
+    let keyword: Keyword = keyword.parse().ok()?;
+    let body = &text[text.len() - rest.len()..];
+    let body = match body.strip_prefix("it ") {
+        Some(after) => format!("~ {after}"),
+        None => body.to_string(),
+    };
+    Some(IfExtraction::hoisted(
+        body,
+        TriggerCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::WithKeyword { value: keyword }]),
+            ),
+        },
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9852,6 +9980,29 @@ fn parse_event_object_subtype_intervening_if(
     ))
     .parse(rest)?;
     let (rest, _) = alt((tag("an "), tag("a "))).parse(rest)?;
+    // CR 205.2a: a permanent card type ("Whenever a permanent you control is
+    // turned face up, if it's a creature, …" — Salt Road Ambushers, Trail of
+    // Mystery). Only with the clause comma right after it: "if it's a creature
+    // card" is a reveal gate, not this event-object check.
+    let type_word: Result<_, nom::Err<OracleError<'_>>> = terminated(
+        alt((
+            value(TypeFilter::Creature, tag("creature")),
+            value(TypeFilter::Artifact, tag("artifact")),
+            value(TypeFilter::Enchantment, tag("enchantment")),
+            value(TypeFilter::Land, tag("land")),
+            value(TypeFilter::Planeswalker, tag("planeswalker")),
+        )),
+        nom::combinator::peek(tag(",")),
+    )
+    .parse(rest);
+    if let Ok((after, type_filter)) = type_word {
+        let filter = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![type_filter],
+            controller: None,
+            properties: vec![],
+        });
+        return Ok((after, (filter, negated)));
+    }
     let (subtype, consumed) = parse_subtype(rest).ok_or_else(|| oracle_err(rest))?;
     let rest = &rest[consumed..];
     let filter = TargetFilter::Typed(typed_filter_for_subtype(&subtype));
@@ -21944,6 +22095,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                     filter
                 };
                 def.valid_card = Some(filter);
+                return Some((TriggerMode::SpellCast, def));
+            }
+            // CR 702.33d: "a player casts a kicked spell" (Saproling
+            // Infestation) — the same kicker-paid qualifier the "you cast"
+            // branch reads through `type_only_filter`. The type-phrase fold
+            // below treats "kicked" as no type constraint and would drop it.
+            if all_consuming(tag::<_, _, OracleError<'_>>("kicked spell"))
+                .parse(spell_clause.trim())
+                .is_ok()
+            {
+                def.valid_card = Some(TargetFilter::Typed(
+                    TypedFilter::card().properties(vec![FilterProp::WasKicked]),
+                ));
                 return Some((TriggerMode::SpellCast, def));
             }
             // Handle "multicolored" as a spell property (not a type phrase)

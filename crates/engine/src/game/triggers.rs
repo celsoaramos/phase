@@ -17647,6 +17647,10 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::SourceIsHarnessed => {
             source_context.is_some_and(|source| source.source_read(state).harnessed())
         }
+        // CR 701.37b: the monstrous designation, read like harnessed.
+        TriggerCondition::SourceIsMonstrous => {
+            source_context.is_some_and(|source| source.source_read(state).monstrous())
+        }
         TriggerCondition::AttractionVisitRoll { min, max } => trigger_event
             .and_then(|e| match e {
                 GameEvent::AttractionVisited { roll, .. } => Some(*roll),
@@ -18309,6 +18313,11 @@ fn evaluate_trigger_condition_with_source(
             .any(|record| record.actor == controller),
         // CR 603.4: "if an opponent lost life during their last turn" — check the opponent's
         // snapshotted life_lost_last_turn. True if any opponent lost life during the previous turn.
+        // CR 500.1: the controller's own snapshot of the previous turn.
+        TriggerCondition::ControllerLostLifeLastTurn => state
+            .players
+            .iter()
+            .any(|p| p.id == controller && p.life_lost_last_turn > 0),
         TriggerCondition::LostLifeLastTurn => state
             .players
             .iter()
@@ -18646,6 +18655,10 @@ fn evaluate_trigger_condition_with_source(
         // ("haven't completed Tomb of Annihilation") wraps via `Not`.
         TriggerCondition::CompletedDungeon { specific } => {
             crate::game::dungeon::has_completed_dungeon(state, controller, specific)
+        }
+        // CR 701.54a: no live Ring-bearer among the controller's creatures.
+        TriggerCondition::ControlsNoRingBearer => {
+            crate::game::effects::ring::ring_bearer_for(state, controller).is_none()
         }
         // CR 903.3 / CR 903.3d: Lieutenant ("your commander") requires ownership;
         // generic ("a commander") is controller-only.
