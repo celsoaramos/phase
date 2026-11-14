@@ -19804,12 +19804,18 @@ fn target_choice_positions_read_created_referent(
                         condition: ModalSelectionCondition::Static { condition },
                         max_choices: _,
                         otherwise_max_choices: _,
+                    }
+                    | ModalSelectionConstraint::ConditionalChosenSelection {
+                        condition: ModalSelectionCondition::Static { condition },
                     } => static_condition_reads_filter_population(condition, leaf),
                     // Its additional-cost reading carries no filter.
                     ModalSelectionConstraint::ConditionalMaxChoices {
                         condition: ModalSelectionCondition::AdditionalCostPaid { .. },
                         max_choices: _,
                         otherwise_max_choices: _,
+                    }
+                    | ModalSelectionConstraint::ConditionalChosenSelection {
+                        condition: ModalSelectionCondition::AdditionalCostPaid { .. },
                     }
                     | ModalSelectionConstraint::DifferentTargetPlayers
                     | ModalSelectionConstraint::NoRepeatThisTurn

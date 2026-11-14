@@ -732,3 +732,126 @@ fn proft_eidetic_memory_combat_trigger_parses() {
     let text = "When Proft's Eidetic Memory enters, draw a card.\nYou have no maximum hand size.\nAt the beginning of combat on your turn, if you've drawn more than one card this turn, put X +1/+1 counters on target creature you control, where X is the number of cards you've drawn this turn minus one.";
     assert_fully_parsed(text, "Proft's Eidetic Memory", &["Enchantment"], &[]);
 }
+
+/// CR 202.3: Kozilek's Unsealing — "a creature spell with mana value 4, 5, or
+/// 6" keeps the whole number list (the trigger used to stop at the first comma
+/// and read only "mana value 4").
+#[test]
+fn kozilek_unsealing_reads_the_mana_value_list() {
+    use crate::types::ability::{Comparator, FilterProp, QuantityExpr};
+    let parsed = parse(
+        "Whenever you cast a creature spell with mana value 4, 5, or 6, create two 0/1 colorless Eldrazi Spawn creature tokens with \"Sacrifice this token: Add {C}.\"",
+        "Kozilek's Unsealing",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert!(
+        matches!(
+            &*trigger.execute.as_ref().unwrap().effect,
+            Effect::Token { .. }
+        ),
+        "{trigger:#?}"
+    );
+    let json = serde_json::to_string(&trigger.valid_card).unwrap();
+    for value in [4, 5, 6] {
+        let cmc = FilterProp::Cmc {
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed { value },
+        };
+        assert!(
+            json.contains(&serde_json::to_string(&cmc).unwrap()),
+            "mana value {value} missing: {json}"
+        );
+    }
+}
+
+/// CR 106.6 + CR 702.114a: Corrupted Crossroads — "Spend this mana only to
+/// cast a spell with devoid."
+#[test]
+fn corrupted_crossroads_mana_is_only_for_devoid_spells() {
+    use crate::types::ability::ManaSpendRestriction;
+    use crate::types::keywords::KeywordKind;
+    let parsed = parse(
+        "{T}, Pay 1 life: Add one mana of any color. Spend this mana only to cast a spell with devoid.",
+        "Corrupted Crossroads",
+        &[],
+        &["Land"],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    let Effect::Mana { restrictions, .. } = &*ability.effect else {
+        panic!("expected mana, got {:?}", ability.effect);
+    };
+    assert_eq!(
+        restrictions,
+        &vec![ManaSpendRestriction::SpellWithKeywordKind(
+            KeywordKind::Devoid
+        )]
+    );
+    assert!(ability.sub_ability.is_none(), "{ability:#?}");
+}
+
+/// CR 608.2i + CR 111.1: Gyome, Master Chef — "the number of nontoken
+/// creatures you had enter the battlefield under your control this turn" is the
+/// entry-ledger tally, and its "this turn" is not a duration on the Food.
+#[test]
+fn gyome_counts_nontoken_creatures_that_entered() {
+    use crate::types::ability::{FilterProp, PlayerScope, QuantityExpr, QuantityRef};
+    let parsed = parse(
+        "At the beginning of your end step, create a number of Food tokens equal to the number of nontoken creatures you had enter the battlefield under your control this turn.",
+        "Gyome, Master Chef",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("execute");
+    assert!(execute.duration.is_none(), "{execute:#?}");
+    let Effect::Token { count, .. } = &*execute.effect else {
+        panic!("expected Food tokens, got {:?}", execute.effect);
+    };
+    let QuantityExpr::Ref {
+        qty: QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+    } = count
+    else {
+        panic!("expected the entry tally, got {count:?}");
+    };
+    assert_eq!(player, &PlayerScope::Controller);
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("{filter:?}");
+    };
+    assert!(
+        typed.properties.contains(&FilterProp::NonToken),
+        "{typed:?}"
+    );
+}
+
+/// CR 700.2: Typhoid Mary, Fractured — "choose one at random. If you discarded
+/// a card this turn, you choose one instead."
+#[test]
+fn typhoid_mary_discard_turns_the_random_mode_into_a_choice() {
+    use crate::types::ability::{ModalSelectionConstraint, TargetSelectionMode};
+    let parsed = parse(
+        "Whenever Typhoid Mary attacks, choose one at random. If you discarded a card this turn, you choose one instead.\n• Mary — Create a Treasure token.\n• Typhoid Mary — Draw a card.\n• Bloody Mary — Each opponent loses 2 life and you gain 2 life.",
+        "Typhoid Mary, Fractured",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let modal = parsed.triggers[0]
+        .execute
+        .as_ref()
+        .expect("execute")
+        .modal
+        .as_ref()
+        .expect("modal trigger");
+    assert_eq!(modal.selection, TargetSelectionMode::Random);
+    assert!(
+        modal.constraints.iter().any(|c| matches!(
+            c,
+            ModalSelectionConstraint::ConditionalChosenSelection { .. }
+        )),
+        "{modal:#?}"
+    );
+}

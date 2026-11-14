@@ -96,9 +96,9 @@ const OWN_SURFACE_SYNTHETIC: &str = "{T}: This creature deals damage equal to th
 creatures that entered the battlefield under your control this turn to any target.";
 
 /// Synthetic T20 fixture: the same shape whose subject noun carries a
-/// `FilterProp` the entry-record matcher cannot answer (`NonToken`).
+/// `FilterProp` the entry-record matcher cannot answer (`HasSupertype`).
 const NONEVALUABLE_PROP_SYNTHETIC: &str = "{T}: This creature deals damage equal to the number of \
-nontoken creatures that entered the battlefield under your control this turn to any target.";
+legendary creatures that entered the battlefield under your control this turn to any target.";
 
 /// Synthetic T20 prop-discrimination reach-guard: same shape, a prop the matcher
 /// DOES answer (`HasColor`). Proves the guard screens *which* prop rather than
@@ -1039,11 +1039,13 @@ fn bbfu10_lilypad_village_activation_unlocked_by_composite_fix() {
 ///
 /// REVERT-PROBE: delete the `if !ledger_filter_is_evaluable(..)` block in
 /// `parse_entered_this_turn_ref` → (a) lowers to
-/// `DealDamage{amount: Ref(BattlefieldEntriesThisTurn{…[NonToken]})}` and FAILS.
+/// `DealDamage{amount: Ref(BattlefieldEntriesThisTurn{…[HasSupertype]})}` and FAILS.
 /// (b) and (c) pass in both builds and are the vacuity controls.
 #[test]
 fn bbfu10_nonevaluable_entry_filter_stays_unimplemented() {
-    // (a) THE DISCRIMINATOR — `NonToken` is not answerable from the entry record.
+    // (a) THE DISCRIMINATOR — `HasSupertype` is not answerable from the entry
+    // record. (`NonToken` was the example here until the record snapshotted
+    // `is_token`; it is answerable now.)
     let refused = parse_card(
         NONEVALUABLE_PROP_SYNTHETIC,
         "Bbfu10 Nonevaluable Prop Probe",
@@ -1111,8 +1113,8 @@ fn bbfu10_nonevaluable_entry_filter_stays_unimplemented() {
 
 /// T21. The MOTIVATING MEASUREMENT for Step 7, not a discriminator: it asserts
 /// existing runtime behaviour. A single own nontoken legendary tapped creature is
-/// stamped into the production ledger; every `FilterProp` outside the matcher's
-/// four reads a constant 0 even though the live object genuinely satisfies it.
+/// stamped into the production ledger; every `FilterProp` the matcher does not
+/// answer reads a constant 0 even though the live object genuinely satisfies it.
 ///
 /// It flips only when `battlefield_entry_matches_filter` gains those props, at
 /// which point `ledger_guard_agrees_with_matcher` (game/restrictions.rs) must be
@@ -1141,8 +1143,14 @@ fn bbfu10_nonevaluable_ledger_prop_reads_constant_zero() {
 
     // Positive reach-guard: the fixture really pushed a record.
     assert_eq!(read(vec![]), 1, "the bare ledger read sees the entry");
-    // The live object IS nontoken, legendary and tapped — the SNAPSHOT is not.
-    assert_eq!(read(vec![FilterProp::NonToken]), 0, "NonToken fails closed");
+    // The live object IS legendary and tapped — the SNAPSHOT is not. Token-ness
+    // IS snapshotted (`is_token`, CR 111.1), so `NonToken` reads the entry.
+    assert_eq!(
+        read(vec![FilterProp::NonToken]),
+        1,
+        "NonToken reads the snapshot"
+    );
+    assert_eq!(read(vec![FilterProp::Token]), 0, "the entrant is no token");
     assert_eq!(
         read(vec![FilterProp::HasSupertype {
             value: Supertype::Legendary

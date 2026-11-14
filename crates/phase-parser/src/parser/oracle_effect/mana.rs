@@ -2315,6 +2315,10 @@ fn parse_spell_with_keyword(rest: &str) -> Option<(KeywordKind, Option<Zone>)> {
         alt((
             value(KeywordKind::Flashback, tag("flashback")),
             value(KeywordKind::Freerunning, tag("freerunning")),
+            // CR 702.114a: devoid is a characteristic of the spell itself, so
+            // the spend check reads it like any other printed keyword
+            // (Corrupted Crossroads).
+            value(KeywordKind::Devoid, tag("devoid")),
         ))
         .parse(i)
     })?;

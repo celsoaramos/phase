@@ -520,6 +520,7 @@ pub(crate) fn battlefield_entry_record_for(
         // for an attached token). See the field doc on `BattlefieldEntryRecord.keywords`.
         keywords: obj.keywords.clone(),
         controller: obj.controller,
+        is_token: obj.is_token,
     }
 }
 
@@ -648,6 +649,9 @@ pub(crate) fn battlefield_entry_matches_filter(
                 // source context the predicate cannot exclude self, so it stays
                 // false (the prior behavior for this prop on these paths).
                 FilterProp::Another => source_id.is_some_and(|s| record.object_id != s),
+                // CR 111.1: token-ness is fixed at entry (Gyome, Master Chef).
+                FilterProp::Token => record.is_token,
+                FilterProp::NonToken => !record.is_token,
                 _ => false,
             })
         }
@@ -3397,6 +3401,7 @@ mod tests {
             colors: vec![],
             keywords: vec![],
             controller: PlayerId(0),
+            is_token: false,
         };
 
         assert!(
@@ -3669,6 +3674,7 @@ mod tests {
                 colors: vec![ManaColor::Green],
                 keywords: vec![],
                 controller: PlayerId(1),
+                is_token: false,
             });
         let mut filter = crate::types::ability::TypedFilter::creature();
         filter.controller = Some(ControllerRef::Opponent);
@@ -3738,6 +3744,7 @@ mod tests {
                             colors: vec![],
                             keywords: vec![],
                             controller: *controller,
+                            is_token: false,
                         });
                     next_id += 1;
                 }
@@ -5687,7 +5694,7 @@ mod tests {
         let source_id = ObjectId(99);
         // Positively satisfies all four answerable props: green, on the
         // battlefield, flying, and not the ability source. Also legendary and
-        // nontoken/untapped-in-fact, none of which the SNAPSHOT can express.
+        // untapped-in-fact, neither of which the SNAPSHOT can express.
         let record = BattlefieldEntryRecord {
             object_id: ObjectId(10),
             name: "Bbfu10 Binder Entrant".to_string(),
@@ -5697,6 +5704,7 @@ mod tests {
             colors: vec![ManaColor::Green],
             keywords: vec![Keyword::Flying],
             controller: player,
+            is_token: false,
         };
         let typed = |properties: Vec<FilterProp>, controller: Option<ControllerRef>| {
             TargetFilter::Typed(crate::types::ability::TypedFilter {
@@ -5718,6 +5726,8 @@ mod tests {
                 value: Keyword::Flying,
             },
             FilterProp::Another,
+            // CR 111.1: token-ness is snapshotted at entry (`is_token`).
+            FilterProp::NonToken,
         ] {
             let filter = typed(vec![prop.clone()], None);
             assert!(
@@ -5732,11 +5742,21 @@ mod tests {
         }
 
         // NOT ALLOWED — unanswerable from the entry snapshot, so the guard must
-        // refuse. (The record IS legendary and nontoken, so the matcher's `false`
-        // for those is the fail-closed arm, not a genuine mismatch.)
+        // refuse. (The record IS legendary, so the matcher's `false` for that is
+        // the fail-closed arm, not a genuine mismatch.)
+        // CR 111.1: `Token` is answerable too — and answers `false` for this
+        // nontoken record, a genuine mismatch rather than the fail-closed arm.
+        let token = typed(vec![FilterProp::Token], None);
+        assert!(ledger_filter_is_evaluable(&token));
+        assert!(!battlefield_entry_matches_filter(
+            &record,
+            &token,
+            player,
+            &[],
+            Some(source_id)
+        ));
+
         for prop in [
-            FilterProp::NonToken,
-            FilterProp::Token,
             FilterProp::Tapped,
             FilterProp::FaceDown,
             FilterProp::HasSupertype {
@@ -5757,14 +5777,14 @@ mod tests {
             }],
             None,
         );
-        let nontoken = typed(vec![FilterProp::NonToken], None);
+        let face_down = typed(vec![FilterProp::FaceDown], None);
         let tapped = typed(vec![FilterProp::Tapped], None);
         assert!(ledger_filter_is_evaluable(&TargetFilter::Any));
         assert!(ledger_filter_is_evaluable(&TargetFilter::Or {
             filters: vec![bare.clone(), green]
         }));
         assert!(!ledger_filter_is_evaluable(&TargetFilter::Or {
-            filters: vec![bare.clone(), nontoken]
+            filters: vec![bare.clone(), face_down]
         }));
         assert!(!ledger_filter_is_evaluable(&TargetFilter::And {
             filters: vec![bare.clone(), tapped]
