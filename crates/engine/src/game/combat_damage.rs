@@ -198,6 +198,7 @@ pub fn resolve_combat_damage(
                     &damage_events,
                     events,
                 ) {
+                    claim_ordered_combat_batch_events(state, &wf, events, batch_event_start);
                     return Some(wf);
                 }
             }
@@ -235,12 +236,35 @@ pub fn resolve_combat_damage(
             );
             Some(*waiting_for)
         }
-        CombatDamageBatch::Complete(damage_events) => finish_combat_damage_sub_step(
-            state,
-            CombatDamageSubStep::Regular,
-            &damage_events,
-            events,
-        ),
+        CombatDamageBatch::Complete(damage_events) => {
+            let waiting = finish_combat_damage_sub_step(
+                state,
+                CombatDamageSubStep::Regular,
+                &damage_events,
+                events,
+            );
+            if let Some(wf) = &waiting {
+                claim_ordered_combat_batch_events(state, wf, events, batch_event_start);
+            }
+            waiting
+        }
+    }
+}
+
+/// CR 603.3b + CR 510.3a: a combat-damage batch that surfaced its own trigger-ordering
+/// prompt has already collected every trigger its damage and SBA events produced. The
+/// generic post-action collector must not scan those same occurrences again: a second
+/// scan rebuilt the prompt from a fresh batch and silently dropped every
+/// once-each-turn trigger the first scan had already spent (Joel, Resolute Survivor
+/// beside Blood Artist and Pitiless Plunderer when a token died in combat).
+fn claim_ordered_combat_batch_events(
+    state: &mut GameState,
+    waiting: &WaitingFor,
+    events: &[GameEvent],
+    batch_event_start: usize,
+) {
+    if matches!(waiting, WaitingFor::OrderTriggers { .. }) {
+        triggers::claim_events_for_ordinary_collection(state, events, batch_event_start);
     }
 }
 
