@@ -11803,6 +11803,28 @@ enum CommuteClass {
     /// last-applied wins) stay `NonCommuting`.
     EnterTapped,
     EnterUntapped,
+    /// CR 615.1a: a riderless, non-depleting "prevent all damage" shield. Two
+    /// of them commute: the first zeroes the event, the second has nothing left
+    /// to prevent, in either order.
+    PreventAll,
+}
+
+/// CR 615.1a: true for a `Prevention { All }` shield that only prevents —
+/// mandatory, never consumed on use, with no `execute`, rider, damage
+/// modification or redirect recipient.
+fn is_pure_prevent_all_shield(state: &GameState, def: &ReplacementDefinition) -> bool {
+    matches!(
+        def.shield_kind,
+        ShieldKind::Prevention {
+            amount: PreventionAmount::All
+        }
+    ) && matches!(def.mode, ReplacementMode::Mandatory)
+        && !def.consume_on_apply
+        && def.execute.is_none()
+        && def.runtime_execute.is_none()
+        && def.damage_modification.is_none()
+        && def.redirect_target.is_none()
+        && state.replacement_rider(def).is_none()
 }
 
 impl CommuteClass {
@@ -12071,6 +12093,25 @@ fn candidate_materiality(
         return CandidateMateriality::Unconditional;
     }
 
+    // CR 615.1a + CR 616.1 + CR 611.2a: a resolution-created shield (Fog,
+    // Arachnogenesis) floats in `pending_damage_replacements` under the
+    // `ObjectId(0)` sentinel, which the object lookup below never finds, so it
+    // fell to the conservative `Unconditional` default. A riderless,
+    // non-depleting "prevent all" shield commutes with another one: the first
+    // zeroes the event and the second finds nothing, in either order. Two of
+    // them (two Arachnogenesis, two Fogs) asked the order on every prevented
+    // event. Anything else keeps the conservative default; printed
+    // object-hosted shields keep their classification below.
+    if rid.source == ObjectId(0) {
+        if let Some(def) = state.pending_damage_replacements.get(rid.index) {
+            if is_pure_prevent_all_shield(state, def) {
+                return CandidateMateriality::Writes {
+                    field: EventField::Damage,
+                    commute: CommuteClass::PreventAll,
+                };
+            }
+        }
+    }
     // CR 614.12: honour any liminal projection (a transformed entry's back
     // face, or a meld result) so ordering-material classification reads the
     // definition the pipeline will actually apply, not a stale stored one.
