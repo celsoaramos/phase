@@ -2592,10 +2592,16 @@ fn guard_unsupported_mode_qualifiers_ir(
     let has_unsupported_qualifier = ability.body.clauses.iter().any(|clause| {
         let dig_with_total_mv = matches!(&clause.parsed.effect, Effect::Dig { .. })
             && nom_primitives::scan_contains(&lower, "with total mana value");
-        let put_counter_with_thats_a = matches!(
-            &clause.parsed.effect,
-            Effect::PutCounterAll { .. } | Effect::PutCounter { .. }
-        ) && nom_primitives::scan_contains(&lower, "that's a ");
+        // CR 205.3: a "that's a X or Y" clause the target grammar lowered (a
+        // relative type leg AND-merged onto the base type, or an `Or` per leg)
+        // is represented; only a target that kept just its base type dropped it.
+        let put_counter_with_thats_a = match &clause.parsed.effect {
+            Effect::PutCounterAll { target, .. } | Effect::PutCounter { target, .. } => {
+                nom_primitives::scan_contains(&lower, "that's a ")
+                    && !relative_type_clause_lowered(target)
+            }
+            _ => false,
+        };
         dig_with_total_mv || put_counter_with_thats_a
     });
 
@@ -2615,6 +2621,18 @@ fn guard_unsupported_mode_qualifiers_ir(
         ctx.actor.clone(),
         ctx.in_trigger,
     );
+}
+
+/// Whether a counter target carries the restriction of a "that's a …"
+/// relative clause: one `Or` leg per listed type, or a typed filter holding a
+/// type beyond its base noun ("permanent … that's a creature" →
+/// `[Permanent, Creature]`).
+fn relative_type_clause_lowered(target: &TargetFilter) -> bool {
+    match target {
+        TargetFilter::Or { filters } => filters.len() > 1,
+        TargetFilter::Typed(typed) => typed.type_filters.len() > 1,
+        _ => false,
+    }
 }
 
 /// Parse the "choose N" count from the modal header line.
@@ -4518,27 +4536,46 @@ mod tests {
 
     #[test]
     fn ao_mode_bodies_guarded_as_unimplemented() {
-        // Both modes carry filter qualifiers the parser silently drops:
-        //   - mode 1: "with total mana value 4 or less" (no budgeted-selection
-        //     primitive yet; Dig would otherwise admit unlimited-MV cards).
-        //   - mode 2: "that's a creature or Vehicle" (relative clause dropped;
-        //     PutCounterAll would otherwise apply to every permanent you
-        //     control, not just creatures/Vehicles).
-        // CR 700.2 requires the mode effect to faithfully match printed text;
-        // the guard replaces each mode with Effect::Unimplemented preserving
-        // the original body for coverage reporting.
+        // Mode 1 carries "with total mana value 4 or less", which the Dig has no
+        // budgeted-selection primitive for: it stays guarded as Unimplemented
+        // (CR 700.2: the mode must not admit unlimited-MV cards).
+        // Mode 2's "that's a creature or Vehicle" is now lowered by the target
+        // grammar (a core-type leg and a subtype leg); it must keep BOTH legs,
+        // never fall back to every permanent you control.
         let parsed = parse_oracle_text(AO_ORACLE, "Ao, the Dawn Sky", &[], &[], &[]);
         let execute = parsed.triggers[0]
             .execute
             .as_deref()
             .expect("trigger execute");
-        for mode in &execute.mode_abilities {
-            assert!(
-                matches!(*mode.effect, Effect::Unimplemented { .. }),
-                "mode should be guarded as Unimplemented: {:?}",
-                mode.effect
+        assert!(
+            matches!(
+                *execute.mode_abilities[0].effect,
+                Effect::Unimplemented { .. }
+            ),
+            "mode 1 should be guarded as Unimplemented: {:?}",
+            execute.mode_abilities[0].effect
+        );
+        let Effect::PutCounterAll { target, .. } = &*execute.mode_abilities[1].effect else {
+            panic!(
+                "mode 2 should lower to PutCounterAll: {:?}",
+                execute.mode_abilities[1].effect
             );
-        }
+        };
+        let TargetFilter::Or { filters } = target else {
+            panic!("mode 2 target should be one Or leg per type: {target:?}");
+        };
+        let has_leg = |leg: crate::types::ability::TypeFilter| {
+            filters.iter().any(|filter| {
+                matches!(filter, TargetFilter::Typed(typed)
+                    if typed.type_filters.contains(&crate::types::ability::TypeFilter::Permanent)
+                        && typed.type_filters.contains(&leg)
+                        && typed.controller == Some(crate::types::ability::ControllerRef::You))
+            })
+        };
+        assert!(has_leg(crate::types::ability::TypeFilter::Creature));
+        assert!(has_leg(crate::types::ability::TypeFilter::Subtype(
+            "Vehicle".to_string()
+        )));
     }
 
     const RUINOUS_ORACLE: &str = "The Ruinous Wrecking Crew enters with X +1/+1 counters on it.\n\
