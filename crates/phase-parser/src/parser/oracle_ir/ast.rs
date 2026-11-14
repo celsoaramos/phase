@@ -940,6 +940,11 @@ pub(crate) enum ImperativeFamilyAst {
         /// The card the keyword action moves — "target creature card from an
         /// opponent's graveyard" (CR 115.2: a non-battlefield-zone target).
         target: TargetFilter,
+        /// CR 608.2c + CR 608.2d: "assimilate one of the <filter> cards revealed
+        /// this way" (Gift of Perfection) — the card is CHOSEN at resolution
+        /// from the cards a preceding reveal-until left in the library. `Some`
+        /// carries the type filter; `target` is then unused (`Any`).
+        choose_revealed: Option<TargetFilter>,
     },
     /// CR 509.1c: Block this turn/combat if able.
     ForceBlock {

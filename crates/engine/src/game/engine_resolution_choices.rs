@@ -6550,10 +6550,24 @@ pub(super) fn handle_resolution_choice(
                         // otherwise re-derive and cast the whole exiled set. The
                         // chosen copies still reach it by inheriting the head's
                         // `targets` (set to `chosen` above) down the chain.
+                        //
+                        // CR 608.2c: nor is a continuous effect on "it" — a
+                        // `GenericEffect` whose subject is the parent's object is
+                        // a further step of the instruction that moved the CHOSEN
+                        // card (assimilate's "It's a Borg artifact creature",
+                        // Gift of Perfection), never "the rest".
+                        let sub_affects_chosen_card = matches!(
+                            &next_sub.effect,
+                            crate::types::ability::Effect::GenericEffect {
+                                target: Some(crate::types::ability::TargetFilter::ParentTarget),
+                                ..
+                            }
+                        );
                         if !matches!(
                             next_sub.effect,
                             crate::types::ability::Effect::CastCopyOfCard { .. }
-                        ) {
+                        ) && !sub_affects_chosen_card
+                        {
                             next_sub.set_unpinned_targets(
                                 unchosen.iter().map(|&id| TargetRef::Object(id)).collect(),
                             );

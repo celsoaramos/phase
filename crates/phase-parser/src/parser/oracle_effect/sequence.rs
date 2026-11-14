@@ -1115,6 +1115,83 @@ pub(super) fn patch_reveal_until_for_library_category_exile(def: &mut AbilityDef
     }
 }
 
+/// CR 701.20b + CR 608.2c + CR 608.2d: "Each opponent reveals cards from the top
+/// of their library until they reveal a creature card. Assimilate one of the
+/// creature cards revealed this way. Then each opponent puts the other cards
+/// they revealed this way on the bottom of their library in a random order."
+/// (Gift of Perfection). The reveal moves nothing: the choice reads the revealed
+/// cards still in the libraries (the chain's tracked set, one reveal per
+/// opponent), and only after it do the OTHER revealed cards go to the bottom.
+/// The reveal is therefore reveal-only, and the "put the other cards" step is a
+/// single move of the revealed cards still in a library — each to the bottom of
+/// its owner's library (CR 400.3), once, after the choice.
+pub(super) fn patch_reveal_until_for_revealed_choice(def: &mut AbilityDefinition) {
+    let mut random = false;
+    let mut node: Option<&mut AbilityDefinition> = Some(def);
+    let mut armed = false;
+    while let Some(current) = node {
+        let next_is_revealed_choice = current.sub_ability.as_deref().is_some_and(|sub| {
+            matches!(
+                &*sub.effect,
+                Effect::ChooseFromZone {
+                    zone: Zone::Library,
+                    candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+                    ..
+                }
+            )
+        });
+        if next_is_revealed_choice {
+            if let Effect::RevealUntil {
+                matched_disposition,
+                kept_destination,
+                rest_destination,
+                rest_order,
+                kept_optional_to: None,
+                ..
+            } = &mut *current.effect
+            {
+                // CR 401.4: the sentence's "in a random order" was read onto the
+                // reveal's rest pile; it belongs to the later bottom placement.
+                random = matches!(rest_order, DigRestOrder::Random);
+                *matched_disposition = RevealUntilDisposition::RevealOnly;
+                *kept_destination = Zone::Library;
+                *rest_destination = Zone::Library;
+                armed = true;
+            }
+        } else if armed {
+            if let Effect::PutAtLibraryPosition {
+                target: TargetFilter::TrackedSet { .. },
+                position: LibraryPosition::Bottom,
+                arranger: None,
+                ..
+            } = &*current.effect
+            {
+                // The cards revealed this way still in a library: the chosen
+                // card has left, and the choice re-binds the chain's tracked set
+                // to the chosen card, so the placement reads the revealed cards.
+                let target = TargetFilter::LastRevealed;
+                *current.effect = Effect::ChangeZoneAll {
+                    actor: crate::types::ability::LibraryInstructionActor::Controller,
+                    origin: Some(Zone::Library),
+                    destination: Zone::Library,
+                    target,
+                    enters_under: None,
+                    enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                    enters_attacking: false,
+                    enter_with_counters: vec![],
+                    face_down_profile: None,
+                    library_position: Some(LibraryPosition::Bottom),
+                    library_shuffle: Default::default(),
+                    random_order: random,
+                };
+                current.player_scope = None;
+                armed = false;
+            }
+        }
+        node = current.sub_ability.as_deref_mut();
+    }
+}
+
 /// CR 608.2c + CR 205.2a: A bare "choose land or nonland" is an opaque
 /// labeled choice. It becomes a library-card-kind choice only when a later
 /// clause consumes "the chosen kind" through `MatchesLastChosenCardPredicate`.
