@@ -7674,12 +7674,25 @@ fn parse_attacking_alone_suffix_status(input: &str) -> OracleResult<'_, FilterPr
 /// Mardu Siegebreaker, ...), never as an object-filter suffix, so accepting it
 /// here would add zero coverage.
 fn parse_attacking_defender_anaphor(input: &str) -> OracleResult<'_, FilterProp> {
-    let (rest, _) = (tag("attacking"), space1, tag("that player")).parse(input)?;
+    // CR 109.5 + CR 508.1b: "attacking them" inside an "each opponent …"
+    // instruction (Within Range: "each opponent loses life equal to the number
+    // of creatures attacking them") names the player the instruction is
+    // iterating, not the defending-player anaphor.
+    let (rest, defender) = (
+        tag("attacking"),
+        space1,
+        alt((
+            value(ControllerRef::DefendingPlayer, tag("that player")),
+            value(ControllerRef::ScopedPlayer, tag("them")),
+        )),
+    )
+        .parse(input)
+        .map(|(rest, (_, _, defender))| (rest, defender))?;
     let (_, _) = parse_attacking_status_clause_boundary(rest)?;
     Ok((
         rest,
         FilterProp::Attacking {
-            defender: Some(ControllerRef::DefendingPlayer),
+            defender: Some(defender),
         },
     ))
 }

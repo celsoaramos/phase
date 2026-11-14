@@ -30095,13 +30095,23 @@ fn suffix_power_equality_condition_preserves_pump_duration() {
         crate::types::ability::AbilityKind::Spell,
     );
     assert_eq!(def.duration, Some(Duration::UntilEndOfTurn));
+    // CR 115.1 + CR 608.2b: "its" is the instruction's own target, so the
+    // gate reads that target's power.
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &def.condition
+    else {
+        panic!("expected a target gate, got {:?}", def.condition);
+    };
     assert!(matches!(
-        def.condition,
-        Some(AbilityCondition::QuantityCheck {
+        typed.properties.as_slice(),
+        [FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
             comparator: Comparator::EQ,
-            rhs: QuantityExpr::Fixed { value: 2 },
+            value: QuantityExpr::Fixed { value: 2 },
             ..
-        })
+        }]
     ));
 }
 
@@ -66400,13 +66410,13 @@ fn tribute_world_tree_keeps_cost_paid_object_scope() {
     );
 }
 
-/// Non-regression (issue #735): Ent's Fury keeps `ObjectScope::CostPaidObject`
-/// for "if its power is 4 or greater". It is an instant with no trigger subject
-/// (None), so Edit B's `_ => CostPaidObject` fall-through binds "its" to the
-/// clause-local target — unchanged by the fix.
+/// Ent's Fury: "if its power is 4 or greater" sits on an instruction that
+/// names its own target, so "its" is that target (CR 115.1 + CR 608.2b) and the
+/// gate reads it through `TargetMatchesFilter` — the old `CostPaidObject`
+/// reading was never bound to a target and the counter never landed.
 #[test]
-fn ents_fury_keeps_cost_paid_object_scope() {
-    use crate::types::ability::{ObjectScope, QuantityRef};
+fn ents_fury_gates_on_the_target_power() {
+    use crate::types::ability::{FilterProp, PtStat};
 
     let parsed = parse_oracle_text(
         "Put a +1/+1 counter on target creature you control if its power is 4 or greater. \
@@ -66423,20 +66433,24 @@ fn ents_fury_keeps_cost_paid_object_scope() {
         .find_map(|a| a.condition.clone())
         .expect("Ent's Fury must carry a QuantityCheck condition");
 
+    let AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    } = &condition
+    else {
+        panic!("Ent's Fury must gate on its target, got {condition:?}");
+    };
     assert!(
         matches!(
-            condition,
-            AbilityCondition::QuantityCheck {
-                lhs: QuantityExpr::Ref {
-                    qty: QuantityRef::Power {
-                        scope: ObjectScope::CostPaidObject
-                    }
-                },
+            typed.properties.as_slice(),
+            [FilterProp::PtComparison {
+                stat: PtStat::Power,
                 comparator: Comparator::GE,
-                rhs: QuantityExpr::Fixed { value: 4 },
-            }
+                value: QuantityExpr::Fixed { value: 4 },
+                ..
+            }]
         ),
-        "Ent's Fury must keep Power{{CostPaidObject}} GE 4, got {condition:?}"
+        "Ent's Fury must compare the target's power with 4, got {condition:?}"
     );
 }
 
