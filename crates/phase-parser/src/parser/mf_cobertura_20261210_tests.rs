@@ -595,7 +595,11 @@ fn assert_fully_parsed(oracle: &str, name: &str, types: &[&str], subtypes: &[&st
     let parsed = parse(oracle, name, &[], types, subtypes);
     let dbg = format!("{parsed:?}");
     assert!(!dbg.contains("Unimplemented"), "{name}: {parsed:#?}");
-    assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+    assert!(
+        parsed.parse_warnings.is_empty(),
+        "{name}: {:?}",
+        parsed.parse_warnings
+    );
 }
 
 /// CR 704.5j + CR 611.2a: Hall of Echoes — the legend-rule exemption rides as a
@@ -615,11 +619,11 @@ fn hall_of_echoes_legend_rule_line_is_a_granted_exemption() {
     else {
         panic!("{sub:#?}");
     };
-    assert!(static_abilities[0].modifications.contains(
-        &ContinuousModification::AddStaticMode {
+    assert!(static_abilities[0]
+        .modifications
+        .contains(&ContinuousModification::AddStaticMode {
             mode: StaticMode::LegendRuleDoesntApply
-        }
-    ));
+        }));
 }
 
 /// CR 608.2d: Necromantic Selection chooses ONE card among the destroyed.
@@ -628,7 +632,10 @@ fn necromantic_selection_chooses_one_destroyed_card() {
     use crate::types::ability::ZoneChoiceCandidateSource;
     let text = "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types. Exile Necromantic Selection.";
     assert_fully_parsed(text, "Necromantic Selection", &["Sorcery"], &[]);
-    let dbg = format!("{:?}", parse(text, "Necromantic Selection", &[], &["Sorcery"], &[]));
+    let dbg = format!(
+        "{:?}",
+        parse(text, "Necromantic Selection", &[], &["Sorcery"], &[])
+    );
     assert!(dbg.contains("ChooseFromZone"), "{dbg}");
     assert!(
         dbg.contains(&format!("{:?}", ZoneChoiceCandidateSource::Tracked)),
@@ -646,7 +653,12 @@ fn forge_anew_instant_equip_is_your_turn_only() {
     let timing = parsed
         .statics
         .iter()
-        .find(|d| matches!(d.mode, crate::types::statics::StaticMode::ActivateAsInstant { .. }))
+        .find(|d| {
+            matches!(
+                d.mode,
+                crate::types::statics::StaticMode::ActivateAsInstant { .. }
+            )
+        })
         .expect("timing permission");
     assert_eq!(timing.condition, Some(StaticCondition::DuringYourTurn));
 }
@@ -668,4 +680,55 @@ fn winding_constrictor_player_line_is_player_scoped() {
         parsed.replacements[0].counter_replacement_subject,
         CounterReplacementSubject::Recipient
     );
+}
+
+/// CR 603.7 + CR 614.1c: Teferi's Time Twist's "+1/+1 counter if it enters as
+/// a creature" rides on the delayed return.
+#[test]
+fn teferis_time_twist_counter_rides_on_the_delayed_return() {
+    let text = "Exile target permanent you control. Return that card to the battlefield under its owner's control at the beginning of the next end step. If it enters as a creature, it enters with an additional +1/+1 counter on it.";
+    assert_fully_parsed(text, "Teferi's Time Twist", &["Instant"], &[]);
+    let parsed = parse(text, "Teferi's Time Twist", &[], &["Instant"], &[]);
+    let delayed = parsed.abilities[0]
+        .sub_ability
+        .as_ref()
+        .expect("delayed return");
+    assert!(delayed.sub_ability.is_none(), "{delayed:#?}");
+    let Effect::CreateDelayedTrigger { effect, .. } = &*delayed.effect else {
+        panic!("expected the delayed return, got {:?}", delayed.effect);
+    };
+    let Effect::ChangeZone {
+        conditional_enter_with_counters,
+        ..
+    } = &*effect.effect
+    else {
+        panic!("expected the return, got {:?}", effect.effect);
+    };
+    assert_eq!(conditional_enter_with_counters.len(), 1, "{effect:#?}");
+}
+
+/// Season of Gathering's {P}{P} mode reads "of the chosen type" as the chosen
+/// CARD type.
+#[test]
+fn season_of_gathering_destroys_the_chosen_card_type() {
+    use crate::types::ability::FilterProp;
+    let text = "Choose up to five {P} worth of modes. You may choose the same mode more than once.\n{P} — Put a +1/+1 counter on a creature you control. It gains vigilance and trample until end of turn.\n{P}{P} — Choose artifact or enchantment. Destroy all permanents of the chosen type.\n{P}{P}{P} — Draw cards equal to the greatest power among creatures you control.";
+    let parsed = parse(text, "Season of Gathering", &[], &["Sorcery"], &[]);
+    let dbg = format!("{parsed:?}");
+    assert!(
+        dbg.contains(&format!("{:?}", FilterProp::IsChosenCardType)),
+        "{dbg}"
+    );
+    assert!(
+        !dbg.contains(&format!("{:?}", FilterProp::IsChosenCreatureType)),
+        "{dbg}"
+    );
+}
+
+/// Proft's Eidetic Memory's combat trigger is fully parsed ("more than one
+/// card this turn").
+#[test]
+fn proft_eidetic_memory_combat_trigger_parses() {
+    let text = "When Proft's Eidetic Memory enters, draw a card.\nYou have no maximum hand size.\nAt the beginning of combat on your turn, if you've drawn more than one card this turn, put X +1/+1 counters on target creature you control, where X is the number of cards you've drawn this turn minus one.";
+    assert_fully_parsed(text, "Proft's Eidetic Memory", &["Enchantment"], &[]);
 }
