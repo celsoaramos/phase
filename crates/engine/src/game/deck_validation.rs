@@ -11314,11 +11314,12 @@ mod tests {
     }
 
     /// Deck coverage reads the database subtype lexicon, the same one the report
-    /// builds. Mishra's Factory "becomes a 2/2 Assembly-Worker artifact creature";
-    /// Assembly-Worker is a creature type (CR 205.3m) printed on no face of a
-    /// database holding only the Factory, so both the report and the deck flag
-    /// the animation. Loading Cogwork Assembler, an Assembly-Worker, clears the
-    /// gap in both (issue #9972).
+    /// builds, plus the official subtype vocabulary (CR 205.3m). Mishra's Factory
+    /// "becomes a 2/2 Assembly-Worker artifact creature"; Assembly-Worker is a
+    /// creature type printed on no face of a database holding only the Factory,
+    /// and it is still a real subtype — neither the report nor the deck flags it
+    /// (Inkmoth Nexus' Blinkmoth is printed on no card at all). Report and deck
+    /// stay in agreement (issue #9972).
     #[test]
     fn deck_coverage_uses_database_subtype_lexicon() {
         const FACTORY: &str = "Mishra's Factory";
@@ -11365,12 +11366,14 @@ mod tests {
                 .collect()
         };
 
-        // Reach guard: the default Oracle vocabulary lists Assembly-Worker, so a
-        // deck verdict built on it would pass the Factory alone.
+        // Reach guard: the default Oracle vocabulary lists Assembly-Worker.
         assert!(crate::game::coverage::default_valid_subtypes().contains("Assembly-Worker"));
 
         let factory_only = database(&[FACTORY]);
-        assert_eq!(report_gaps(&factory_only), vec![INVALID.to_string()]);
+        assert!(
+            !report_gaps(&factory_only).contains(&INVALID.to_string()),
+            "a CR 205.3m subtype is valid even when no loaded face prints it"
+        );
         assert_eq!(deck_gaps(&factory_only), report_gaps(&factory_only));
 
         let with_worker = database(&[FACTORY, "Cogwork Assembler"]);

@@ -6,7 +6,7 @@ use crate::types::counter::CounterType;
 use crate::types::events::{GameEvent, ManaTapState};
 use crate::types::game_state::{GameState, PendingCounterAddition, PendingEffectResolved};
 use crate::types::mana::{ManaColor, ManaType, ManaUnit};
-use crate::types::player::PlayerId;
+use crate::types::player::{PlayerCounterKind, PlayerId};
 
 /// CR 701.10d-f: Double counters on a permanent, a player's life total, or mana pool.
 /// Dispatches on `DoubleTarget` variant.
@@ -42,6 +42,11 @@ fn resolve_double_counters(
     target: &TargetFilter,
     counter_type: Option<&CounterType>,
 ) -> Result<(), EffectError> {
+    // CR 122.1 + CR 701.10e: "Double the number of each kind of counter you
+    // have" (Aetheric Amplifier) — the counters are on a PLAYER, not a permanent.
+    if counter_type.is_none() && matches!(target, TargetFilter::Controller) {
+        return resolve_double_player_counters(state, ability, events, target);
+    }
     // CR 608.2c + CR 603.7c: the ordinary dispatch first — SelfRef,
     // context anaphors and chosen targets all bind here, through
     // `targeting::resolved_targets`' unified 3-tier dispatch, so a chained
@@ -139,6 +144,100 @@ fn resolve_double_counters(
         subject: None,
     });
 
+    Ok(())
+}
+
+/// CR 122.1 + CR 701.10e: double each kind of counter a player has — poison
+/// (CR 104.3d), energy (CR 107.14) and every other player counter kind. Each
+/// doubling is a "put counters" event routed through the replacement pipeline,
+/// the same way the permanent path above routes its additions.
+fn resolve_double_player_counters(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+    target: &TargetFilter,
+) -> Result<(), EffectError> {
+    let Some(player_id) = resolve_player_target(state, ability, target) else {
+        return Ok(());
+    };
+    let player = state
+        .players
+        .iter()
+        .find(|p| p.id == player_id)
+        .ok_or(EffectError::PlayerNotFound)?;
+    let actor = ability.controller;
+    let mut additions = Vec::new();
+    if player.poison_counters > 0 {
+        additions.push(PendingCounterAddition::Player {
+            actor,
+            player_id,
+            counter_kind: PlayerCounterKind::Poison,
+            count: player.poison_counters,
+        });
+    }
+    let mut kinds: Vec<(PlayerCounterKind, u32)> = player
+        .player_counters
+        .iter()
+        .filter(|(kind, count)| **count > 0 && **kind != PlayerCounterKind::Poison)
+        .map(|(kind, count)| (*kind, *count))
+        .collect();
+    kinds.sort_by_key(|(kind, _)| *kind);
+    for (counter_kind, count) in kinds {
+        additions.push(PendingCounterAddition::Player {
+            actor,
+            player_id,
+            counter_kind,
+            count,
+        });
+    }
+    if player.energy > 0 {
+        additions.push(PendingCounterAddition::Energy {
+            actor,
+            player_id,
+            count: player.energy,
+        });
+    }
+
+    let completion = PendingEffectResolved::new(EffectKind::Double, ability.source_id);
+    for (index, addition) in additions.iter().cloned().enumerate() {
+        let completed = match addition {
+            PendingCounterAddition::Player {
+                actor,
+                player_id,
+                counter_kind,
+                count,
+            } => {
+                super::player_counter::add_player_counter_with_replacement(
+                    state,
+                    actor,
+                    player_id,
+                    counter_kind,
+                    count,
+                    events,
+                ) != super::player_counter::PlayerCounterAdditionOutcome::NeedsChoice
+            }
+            PendingCounterAddition::Energy {
+                actor,
+                player_id,
+                count,
+            } => super::energy::add_energy_with_replacement(state, actor, player_id, count, events),
+            PendingCounterAddition::Object { .. } => true,
+        };
+        if !completed {
+            super::counters::stash_pending_counter_additions(
+                state,
+                additions[index + 1..].to_vec(),
+                completion,
+            );
+            return Ok(());
+        }
+    }
+
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::Double,
+        source_id: ability.source_id,
+        subject: None,
+    });
     Ok(())
 }
 
@@ -1072,6 +1171,37 @@ mod tests {
             12,
             "doubling must route adds through the AddCounter replacement pipeline"
         );
+    }
+
+    #[test]
+    fn double_each_kind_of_counter_you_have_doubles_player_counters() {
+        // CR 122.1 + CR 701.10e: Aetheric Amplifier's second mode doubles the
+        // counters a PLAYER has — poison, energy and every other kind — and
+        // leaves the opponent's untouched.
+        let mut state = GameState::default();
+        state.players[0].poison_counters = 2;
+        state.players[0].energy = 3;
+        state.players[0]
+            .player_counters
+            .insert(PlayerCounterKind::Experience, 1);
+        state.players[1].energy = 5;
+
+        let mut events = Vec::new();
+        let ability = make_double_ability(
+            DoubleTarget::Counters { counter_type: None },
+            TargetFilter::Controller,
+            PlayerId(0),
+            vec![],
+        );
+        resolve(&mut state, &ability, &mut events).unwrap();
+
+        assert_eq!(state.players[0].poison_counters, 4);
+        assert_eq!(state.players[0].energy, 6);
+        assert_eq!(
+            state.players[0].player_counter(&PlayerCounterKind::Experience),
+            2
+        );
+        assert_eq!(state.players[1].energy, 5, "the opponent's counters stay");
     }
 
     #[test]
