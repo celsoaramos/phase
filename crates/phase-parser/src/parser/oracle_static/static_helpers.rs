@@ -895,6 +895,10 @@ pub(crate) fn try_parse_cost_modification(
         if let Some(expression) = where_x_text {
             if let Some(QuantityExpr::Ref { qty }) = parse_cda_quantity(&expression) {
                 dynamic_count = Some(qty);
+            } else if is_life_below_starting_difference(original_text, &expression) {
+                // CR 103.4: "If your life total is less than your starting life
+                // total, … where X is the difference" (Shadow of Mortality).
+                dynamic_count = Some(QuantityRef::LifeBelowStarting);
             }
         }
     }
@@ -1068,6 +1072,25 @@ pub(crate) fn try_parse_cost_modification(
     }
 
     Some(definition)
+}
+
+/// CR 103.4: "the difference" in a cost line gated by "If your life total is
+/// less than your starting life total" names how far below the starting life
+/// total the controller is. Only that exact gate binds the anaphor.
+fn is_life_below_starting_difference(line: &str, where_x: &str) -> bool {
+    let line_lower = line.to_lowercase();
+    let gate =
+        tag::<_, _, OracleError<'_>>("if your life total is less than your starting life total, ")
+            .parse(line_lower.trim_start())
+            .is_ok();
+    let where_x_lower = where_x.trim().to_lowercase();
+    let anaphor = all_consuming((
+        tag::<_, _, OracleError<'_>>("the difference"),
+        opt(tag(".")),
+    ))
+    .parse(where_x_lower.as_str())
+    .is_ok();
+    gate && anaphor
 }
 
 /// CR 601.2f: the leading "If <condition>, …" / turn-scope gate of a cost line.

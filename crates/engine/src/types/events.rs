@@ -794,6 +794,7 @@ impl EventObjectSnapshot {
             FilterProp::PtComparison { .. }
             | FilterProp::PowerGTSource
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase => Supported,
 
             // ---- embedded counters; threshold may be resolved externally ----

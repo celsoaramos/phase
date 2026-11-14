@@ -1198,6 +1198,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push("that shares a creature type with your commander".into())
             }
             FilterProp::ToughnessGTPower => parts.push("toughness > power".into()),
+            FilterProp::PowerEqualsToughness => parts.push("power = toughness".into()),
             FilterProp::PowerExceedsBase => parts.push("power > base power".into()),
             FilterProp::DifferentNameFrom { .. } => parts.push("different name".into()),
             FilterProp::DistinctFrom { .. } => parts.push("other than target".into()),
@@ -1648,6 +1649,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             format!("cards in graveyard ({})", fmt_player_scope(player))
         }
         QuantityRef::LifeAboveStarting => "life above starting".into(),
+        QuantityRef::LifeBelowStarting => "life below starting".into(),
         QuantityRef::StartingLifeTotal { .. } => "starting life total".into(),
         QuantityRef::TriggeringDiscoverValue => "the triggering discover's value".into(),
         QuantityRef::TriggeringScryLookCount => {
@@ -2231,6 +2233,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 "mana spent to cast ({scope:?}, {} mana)",
                 fmt_mana_color_full(color)
             ),
+            crate::types::ability::CastManaSpentMetric::Colorless => {
+                format!("mana spent to cast ({scope:?}, colorless mana)")
+            }
             crate::types::ability::CastManaSpentMetric::Total
             | crate::types::ability::CastManaSpentMetric::DistinctColors
             | crate::types::ability::CastManaSpentMetric::FromSource { .. } => {
@@ -11168,6 +11173,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::UnspentMana { .. } => ("UnspentMana", Handled),
         QuantityRef::GraveyardSize { .. } => ("GraveyardSize", Handled),
         QuantityRef::LifeAboveStarting => ("LifeAboveStarting", Handled),
+        QuantityRef::LifeBelowStarting => ("LifeBelowStarting", Handled),
         QuantityRef::StartingLifeTotal { .. } => ("StartingLifeTotal", Handled),
         QuantityRef::TriggeringDiscoverValue => ("TriggeringDiscoverValue", Handled),
         QuantityRef::TriggeringScryLookCount => ("TriggeringScryLookCount", Handled),

@@ -12981,6 +12981,7 @@ fn latched_property_kind(
         | FilterProp::NotColor { .. }
         | FilterProp::ColorCount { .. }
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::WithKeyword { .. }
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::HasKeywordKind { .. }
@@ -14442,7 +14443,8 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef) -> bool {
                     }
                     CastManaSpentMetric::Total
                     | CastManaSpentMetric::DistinctColors
-                    | CastManaSpentMetric::OfColor { .. } => false,
+                    | CastManaSpentMetric::OfColor { .. }
+                    | CastManaSpentMetric::Colorless => false,
                 }
         }
         // ---- RESOLUTION-SCOPED, payload-free or target-bound: always diverges ----
@@ -14511,6 +14513,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef) -> bool {
         // (`ctx.source`, the same object `ObjectScope::Source` is adjudicated
         // non-divergent for above).
         QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::PlayerCount { .. }
         | QuantityRef::PlayerCounter { .. }
@@ -15052,6 +15055,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp) -> bool {
         | FilterProp::EnchantedBy
         | FilterProp::EquippedBy
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander

@@ -450,6 +450,7 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
         | QuantityRef::EventContextPlayerCount { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount

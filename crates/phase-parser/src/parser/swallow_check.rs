@@ -2948,12 +2948,26 @@ fn twice_is_activation_limit(cleaned: &str, evidence: &UnitEvidence) -> bool {
 /// disagree about which occurrences count: a " twice " that
 /// [`twice_is_activation_limit`] classifies as a fixed-count activation limit
 /// raises no dynamic expectation and must not appear in either view.
+/// CR 208.1: "power equal to its/their toughness" is the self-referential
+/// P/T comparison `FilterProp::PowerEqualsToughness` (Symmetry Matrix), a
+/// per-object filter, not a quantity. The " equal to " marker is dropped only
+/// when every occurrence is that comparison.
+fn equal_to_is_only_self_pt_comparison(cleaned: &str) -> bool {
+    // allow-noncombinator: swallow detector marker scan on classified text
+    let total = cleaned.matches(" equal to ").count();
+    // allow-noncombinator: swallow detector marker scan on classified text
+    let comparisons = cleaned.matches("power equal to its toughness").count()
+        + cleaned.matches("power equal to their toughness").count();
+    total > 0 && total == comparisons
+}
+
 fn active_dynamic_markers(cleaned: &str, evidence: &UnitEvidence) -> Vec<&'static str> {
     let mut markers: Vec<&'static str> = OTHER_DYNAMIC_MARKERS
         .iter()
         .copied()
         // allow-noncombinator: swallow detector marker scan on classified text
         .filter(|m| cleaned.contains(m))
+        .filter(|m| *m != " equal to " || !equal_to_is_only_self_pt_comparison(cleaned))
         .collect();
     // CR 702.142a + CR 602.5b: "Activate ... twice each turn" / "can [keyword]
     // twice ... rather than once" is a fixed-count activation limit (handled by
@@ -6024,6 +6038,7 @@ fn target_filter_has_per_object_condition_property(filter: &TargetFilter) -> boo
             matches!(
                 prop,
                 crate::types::ability::FilterProp::ToughnessGTPower
+                    | crate::types::ability::FilterProp::PowerEqualsToughness
                     | crate::types::ability::FilterProp::PowerExceedsBase
                     | crate::types::ability::FilterProp::WithKeyword { .. }
                     | crate::types::ability::FilterProp::CanEnchant { .. }

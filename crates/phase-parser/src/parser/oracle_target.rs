@@ -6217,6 +6217,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::PowerGTSource
         // CR 208.1: same-object toughness-vs-power comparison.
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         // CR 208.1 + CR 613.4a: current power vs. base power.
         | FilterProp::PowerExceedsBase => true,
         // "power or toughness N or less" decomposes to an `AnyOf` of two

@@ -3002,6 +3002,9 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         tag("when "),
         tag("whenever "),
         tag("for each "),
+        // CR 601.2c: "for any number of opponents, <verb> target …" (Windgrace's
+        // Judgment) is the per-opponent fan-out prefix in its optional form.
+        tag("for any number of opponents"),
         tag("then if "),
         // "then, if ..." (with comma after "then") — same scoping as "then if".
         // Regression: A Good Thing ("Then, if you have 1,000 or more life, you

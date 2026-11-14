@@ -31,7 +31,7 @@ use crate::types::card::DraftEffect;
 use crate::types::card_type::CoreType;
 use crate::types::format::DeckCopyLimit;
 use crate::types::keywords::{EscapeCost, FlashbackCost, Keyword, KeywordKind};
-use crate::types::mana::{ManaCost, ManaSpellGrant};
+use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaSpellGrant};
 use crate::types::phase::Phase;
 use crate::types::player::PlayerId;
 use crate::types::replacements::ReplacementEvent;
@@ -2003,7 +2003,8 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
             }
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => false,
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => false,
         },
         // CR 109.2: the three distinct-characteristic counts embed their filters
         // through the shared population enum; recurse over it so a union member
@@ -2024,6 +2025,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -9636,6 +9638,11 @@ fn parse_activated_ability_ir(
 ) -> (AbilityIr, String) {
     let (effect_text, activation_mana_payment_restriction) =
         strip_activated_mana_payment_restriction(effect_text);
+    let (effect_text, activation_mana_payment_restriction) =
+        match activation_mana_payment_restriction {
+            Some(restriction) => (effect_text, Some(restriction)),
+            None => strip_activated_x_color_restriction(effect_text, cost_text),
+        };
     let (effect_text, constraints) = strip_activated_constraints(effect_text);
     // CR 207.2c / CR 207.2d: drop a leading ability-/flavor-word label so the cost
     // after the em-dash parses (covers 5–6-word Universes-Beyond flavor names that
@@ -9753,6 +9760,67 @@ fn strip_activated_mana_payment_restriction(
         Some((prefix_len, _)) => (
             text[..prefix_len].trim_end(),
             Some(ActivationManaPaymentRestriction::OnlySourceChosenColor),
+        ),
+        None => (text, None),
+    }
+}
+
+/// CR 107.3 + CR 601.2b/h: Strip the terminal rider "Spend only <color> mana
+/// on X." from an activated ability whose whole mana cost is `{X}` (Crypt
+/// Rats). With a pure-`{X}` mana cost every unit pays X, so the rider is the
+/// activation-wide color gate. Any other cost shape (`{X}{B}`, `{2}{X}`) keeps
+/// the rider in the effect text as an explicit parse gap: there only the X
+/// part is restricted, which this gate cannot express.
+fn strip_activated_x_color_restriction<'a>(
+    text: &'a str,
+    cost_text: &str,
+) -> (&'a str, Option<ActivationManaPaymentRestriction>) {
+    let cost_text = strip_activated_cost_label(cost_text).unwrap_or(cost_text);
+    let pure_x = |cost: &AbilityCost| {
+        matches!(
+            cost,
+            AbilityCost::Mana {
+                cost: ManaCost::Cost { shards, generic: 0 }
+            } if shards.as_slice() == [ManaCostShard::X]
+        )
+    };
+    let cost_is_pure_x = match parse_oracle_cost(cost_text) {
+        AbilityCost::Composite { costs } => {
+            costs.iter().filter(|c| pure_x(c)).count() == 1
+                && costs.iter().all(|c| {
+                    pure_x(c)
+                        || !matches!(
+                            c,
+                            AbilityCost::Mana { .. } | AbilityCost::ManaDynamic { .. }
+                        )
+                })
+        }
+        single => pure_x(&single),
+    };
+    if !cost_is_pure_x {
+        return (text, None);
+    }
+    let lower = text.to_lowercase();
+    let parsed = nom_on_lower(text, &lower, |input| {
+        let (input, prefix) = take_until(". spend only ").parse(input)?;
+        let (input, _) = tag(". spend only ").parse(input)?;
+        let (input, color) = alt((
+            value(ManaColor::White, tag("white")),
+            value(ManaColor::Blue, tag("blue")),
+            value(ManaColor::Black, tag("black")),
+            value(ManaColor::Red, tag("red")),
+            value(ManaColor::Green, tag("green")),
+        ))
+        .parse(input)?;
+        let (input, _) = tag(" mana on x").parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = all_consuming(multispace0).parse(input)?;
+        Ok((input, (prefix.len(), color)))
+    });
+    match parsed {
+        Some(((prefix_len, color), _)) => (
+            text[..prefix_len].trim_end(),
+            Some(ActivationManaPaymentRestriction::OnlyColorOnX(color)),
         ),
         None => (text, None),
     }

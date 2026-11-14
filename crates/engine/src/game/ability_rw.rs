@@ -2316,6 +2316,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -2731,6 +2732,7 @@ fn legacy_filter_prop(p: &FilterProp) -> bool {
         // event-context or per-source member-bound referent.
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -3063,6 +3065,7 @@ fn member_bound_filter_prop(p: &FilterProp) -> bool {
         // event-context or per-source member-bound referent.
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -6875,7 +6878,9 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
             p.reads_player_span = player_span_of_scope(player);
             p
         }
-        QuantityRef::LifeTotal { player: _ } | QuantityRef::LifeAboveStarting => {
+        QuantityRef::LifeTotal { player: _ }
+        | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting => {
             reads_player_of(StateKind::PlayerLife)
         }
         QuantityRef::StartingLifeTotal { player } => rw_player_scope(player),

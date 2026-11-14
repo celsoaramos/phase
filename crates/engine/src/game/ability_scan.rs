@@ -2485,7 +2485,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::LifeAboveStarting => Axes {
+        QuantityRef::LifeAboveStarting | QuantityRef::LifeBelowStarting => Axes {
             event: false,
             sibling: false,
             projected: true,
@@ -5126,6 +5126,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes {
         // board/object axis.
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified

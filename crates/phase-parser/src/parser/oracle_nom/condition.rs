@@ -9246,7 +9246,11 @@ fn parse_colors_of_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticC
 fn parse_color_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, (n, comparator)) = parse_amount_threshold(input)?;
     let (rest, _) = tag(" ").parse(rest)?;
-    let (rest, color) = parse_color(rest)?;
+    let (rest, metric) = alt((
+        map(parse_color, |color| CastManaSpentMetric::OfColor { color }),
+        value(CastManaSpentMetric::Colorless, tag("colorless")),
+    ))
+    .parse(rest)?;
     let (rest, _) = tag(" mana ").parse(rest)?;
     let (rest, _) = alt((tag("was "), tag("were "))).parse(rest)?;
     let (rest, _) = tag("spent to cast ").parse(rest)?;
@@ -9255,10 +9259,7 @@ fn parse_color_mana_spent_threshold(input: &str) -> OracleResult<'_, StaticCondi
         rest,
         StaticCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
-                qty: QuantityRef::ManaSpentToCast {
-                    scope,
-                    metric: CastManaSpentMetric::OfColor { color },
-                },
+                qty: QuantityRef::ManaSpentToCast { scope, metric },
             },
             comparator,
             rhs: QuantityExpr::Fixed { value: n as i32 },

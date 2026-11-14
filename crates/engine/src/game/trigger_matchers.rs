@@ -110,7 +110,8 @@ fn trigger_route(mode: &TriggerMode) -> Option<TriggerRoute> {
         TriggerMode::Adapt => silent(match_adapt),
         TriggerMode::Connives => silent(match_connives),
         TriggerMode::Foretell => silent(match_foretell),
-        TriggerMode::DamagePreventedOnce => silent(match_unimplemented),
+        // CR 615: "whenever damage that would be dealt to <player> is prevented".
+        TriggerMode::DamagePreventedOnce => silent(match_damage_prevented),
         TriggerMode::AttackersDeclared | TriggerMode::AttackersDeclaredOneTarget => {
             silent(match_attackers_declared)
         }
@@ -570,6 +571,7 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
     r.insert(TriggerMode::Adapt, match_adapt);
     r.insert(TriggerMode::Connives, match_connives);
     r.insert(TriggerMode::Foretell, match_foretell);
+    r.insert(TriggerMode::DamagePreventedOnce, match_damage_prevented);
     r.insert(TriggerMode::Enlisted, match_enlisted);
     // CR 702.26b: Phasing triggers fire when a permanent phases out.
     r.insert(TriggerMode::PhaseOut, match_phase_out);
@@ -582,7 +584,6 @@ pub fn build_trigger_registry() -> HashMap<TriggerMode, TriggerMatcher> {
 
     // Remaining trigger modes: recognized but not yet matched against events.
     let unimplemented_modes = [
-        TriggerMode::DamagePreventedOnce,
         TriggerMode::AbilityCast,
         TriggerMode::AbilityResolves,
         TriggerMode::AbilityTriggered,
@@ -5439,6 +5440,28 @@ pub(super) fn match_abandoned(
 /// loss event is recorded. The `valid_target` filter (if set) restricts
 /// which player's loss triggers the ability. Cards: Withengar Unbound,
 /// Ramses Assassin Lord, Blood Tyrant.
+/// CR 615 (Selfless Squire): "Whenever damage that would be dealt to you is
+/// prevented" — a `DamagePrevented` event whose recipient is a player matching
+/// `valid_target`. Object recipients are not modeled here (no parser arm
+/// emits one), so they never match.
+pub(super) fn match_damage_prevented(
+    event: &GameEvent,
+    trigger: &TriggerDefinition,
+    source_context: &TriggerSourceContext,
+    state: &GameState,
+) -> bool {
+    match event {
+        GameEvent::DamagePrevented {
+            target: crate::types::ability::TargetRef::Player(player_id),
+            ..
+        } => {
+            trigger.valid_target.is_some()
+                && valid_player_matches(trigger, state, *player_id, source_context)
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn match_loses_game(
     event: &GameEvent,
     trigger: &TriggerDefinition,

@@ -7587,6 +7587,9 @@ pub enum FilterProp {
     Prepared,
     /// CR 510.1c: Matches creatures whose toughness is greater than their power.
     ToughnessGTPower,
+    /// CR 208.1: Matches creatures whose power is equal to their toughness
+    /// (Symmetry Matrix).
+    PowerEqualsToughness,
     /// CR 208.1 + CR 613.4a + CR 613.4b: Matches a creature whose current
     /// (post-layer) power exceeds its base power. Base power is established by
     /// layer 7a CDAs (CR 613.4a) and layer 7b set effects (CR 613.4b), before
@@ -8028,6 +8031,7 @@ impl FilterProp {
             | FilterProp::Goaded
             | FilterProp::Prepared
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase
             | FilterProp::Modified
             | FilterProp::Historic
@@ -9235,6 +9239,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -9496,6 +9501,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -9793,6 +9799,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::Goaded
             | FilterProp::Prepared
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase
             | FilterProp::InTrackedSet { .. }
             | FilterProp::Modified
@@ -9953,12 +9960,14 @@ pub fn quantity_ref_grammar_any(
             }
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => false,
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => false,
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -10456,6 +10465,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -10817,12 +10827,14 @@ fn rewrite_quantity_ref_filter_props<C>(
             ),
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => {}
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => {}
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -12813,6 +12825,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -12989,7 +13002,8 @@ fn cast_mana_spent_metric_has_unsupported_selected_ref(metric: &CastManaSpentMet
         }
         CastManaSpentMetric::Total
         | CastManaSpentMetric::DistinctColors
-        | CastManaSpentMetric::OfColor { .. } => false,
+        | CastManaSpentMetric::OfColor { .. }
+        | CastManaSpentMetric::Colorless => false,
     }
 }
 
@@ -13119,6 +13133,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         // State, ledger, event, counter, tally, and data leaves evaluate
         // without an ability in scope either way.
         QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
@@ -13605,6 +13620,10 @@ pub enum CastManaSpentMetric {
     /// cast this spell"). A leaf parameterization of the same payment record
     /// `Total` and `DistinctColors` aggregate differently.
     OfColor { color: ManaColor },
+    /// CR 106.3 + CR 601.2h: Amount of colorless mana spent to pay the cost —
+    /// "if at least three colorless mana was spent to cast this spell"
+    /// (Desecrate Reality). The total spent minus the per-color tally.
+    Colorless,
     /// Amount of mana whose source matched the filter at payment time.
     FromSource { source_filter: TargetFilter },
 }
@@ -13928,6 +13947,10 @@ pub enum QuantityRef {
     /// Controller's life total minus the format's starting life total.
     /// Used for "N or more life more than your starting life total" conditions.
     LifeAboveStarting,
+    /// CR 103.4: The format's starting life total minus the controller's life
+    /// total, never below zero — "if your life total is less than your
+    /// starting life total, … where X is the difference" (Shadow of Mortality).
+    LifeBelowStarting,
     /// CR 103.4: The format's starting life total for `player` (20 for Standard,
     /// 40 for Commander or Archenemy, etc.). Legacy serialized unit values
     /// default to `Controller`.
@@ -14969,6 +14992,7 @@ impl QuantityRef {
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
+            | QuantityRef::LifeBelowStarting
             | QuantityRef::TriggeringDiscoverValue
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
@@ -15134,7 +15158,8 @@ impl QuantityRef {
                 }
                 CastManaSpentMetric::Total
                 | CastManaSpentMetric::DistinctColors
-                | CastManaSpentMetric::OfColor { .. } => false,
+                | CastManaSpentMetric::OfColor { .. }
+                | CastManaSpentMetric::Colorless => false,
             },
 
             // Non-object, non-filter refs never read the cost-paid object. Listed
@@ -15146,6 +15171,7 @@ impl QuantityRef {
             | QuantityRef::LifeTotal { .. }
             | QuantityRef::GraveyardSize { .. }
             | QuantityRef::LifeAboveStarting
+            | QuantityRef::LifeBelowStarting
             | QuantityRef::StartingLifeTotal { .. }
             | QuantityRef::TriggeringDiscoverValue
             | QuantityRef::TriggeringScryLookCount
@@ -15243,6 +15269,7 @@ impl QuantityRef {
             | QuantityRef::TokensCreatedThisTurn { player, .. }
             | QuantityRef::PlayerActionsThisTurn { player, .. } => Some(player),
             QuantityRef::LifeAboveStarting
+            | QuantityRef::LifeBelowStarting
             | QuantityRef::TriggeringDiscoverValue
             | QuantityRef::TriggeringScryLookCount
             | QuantityRef::TriggeringScryBottomCount
@@ -16176,7 +16203,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::TargetZoneCardCount { .. } | QuantityRef::Devotion { .. }
         | QuantityRef::BasicLandTypeCount { .. } | QuantityRef::CardsExiledBySource | QuantityRef::DeployedBossCount
         // Numbers, counters on players, and resolution/turn records.
-        | QuantityRef::LifeAboveStarting | QuantityRef::TriggeringDiscoverValue
+        | QuantityRef::LifeAboveStarting | QuantityRef::LifeBelowStarting | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount | QuantityRef::TriggeringScryBottomCount
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
@@ -28595,7 +28622,8 @@ pub fn quantity_ref_target_slot_spec(qty: &QuantityRef) -> Option<QuantitySlotDe
             }
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => None,
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => None,
         },
         QuantityRef::PlayerCount {
             filter: crate::types::ability::PlayerFilter::ControlsCount { filter, .. },
@@ -28921,6 +28949,7 @@ pub fn quantity_ref_recipient_read(qty: &QuantityRef) -> RecipientRead {
         // Remaining leaves have no recipient-bearing payload.
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
@@ -29211,6 +29240,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -36664,6 +36694,12 @@ pub enum ActivationManaPaymentRestriction {
     /// "Spend only mana of the chosen color to activate this ability." The
     /// source's live chosen color is resolved at payment time.
     OnlySourceChosenColor,
+    /// CR 107.3 + CR 601.2b/h: "Spend only [color] mana on X." on an activated
+    /// ability whose whole mana cost is `{X}` (Crypt Rats). Every mana unit
+    /// that pays the cost pays X, so the rider is exactly "only this color".
+    /// The parser emits it only for a pure-`{X}` mana cost; a cost with other
+    /// mana symbols keeps the rider as a parse gap.
+    OnlyColorOnX(ManaColor),
 }
 
 /// Structured spell-casting restrictions parsed from Oracle text.
