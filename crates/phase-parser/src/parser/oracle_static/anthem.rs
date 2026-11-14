@@ -121,6 +121,16 @@ pub(crate) fn parse_typed_you_control(
                 } else if descriptor_is_negation(descriptor) || descriptor_is_supertype(descriptor)
                 {
                     return None;
+                // CR 700.6: "Historic creatures you control" (On the Shoulders of
+                // Giants) — "historic" is the legendary/artifact/Saga property,
+                // not a creature subtype. Without this arm the capitalized word
+                // fell through to `typed_filter_for_subtype` and matched nothing.
+                } else if descriptor.eq_ignore_ascii_case("historic") {
+                    TargetFilter::Typed(
+                        TypedFilter::creature()
+                            .controller(ControllerRef::You)
+                            .properties(vec![FilterProp::Historic]),
+                    )
                 } else if is_capitalized_words(descriptor) {
                     TargetFilter::Typed(
                         typed_filter_for_subtype(descriptor).controller(ControllerRef::You),
