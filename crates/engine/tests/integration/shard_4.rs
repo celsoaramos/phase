@@ -400,6 +400,7 @@ mod mf_relatos_20261201_19;
 mod mf_relatos_20261202_14;
 mod mf_relatos_20261202_19;
 mod mf_relatos_20261203_00;
+mod mf_relatos_20261203_19;
 mod mf_temporada_case_uneaten_feast;
 mod mf_temporada_jace_multiverse_architect;
 mod mf_temporada_nethergoyf;
