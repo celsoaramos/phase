@@ -1917,6 +1917,7 @@ fn rebind_scoped_designation_anaphor(condition: &mut StaticCondition, antecedent
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsFaceUp
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted

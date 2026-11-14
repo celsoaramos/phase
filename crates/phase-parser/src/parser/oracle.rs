@@ -7108,6 +7108,38 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+            // CR 719.3c: "Solved — <static ability>" functions only while the Case is
+            // solved (Case of the Locked Hothouse, Case of the Gateway Express — relato
+            // 33589f22). The ability word used to be stripped and the static applied
+            // from the moment the Case entered.
+            let defs = parse_static_line_multi(rest);
+            if !defs.is_empty() {
+                for mut def in defs {
+                    def.condition = Some(match def.condition.take() {
+                        Some(existing) => StaticCondition::And {
+                            conditions: vec![StaticCondition::SourceCaseSolved, existing],
+                        },
+                        None => StaticCondition::SourceCaseSolved,
+                    });
+                    emitter.static_ir_at(item_line, StaticIr::from_definition(&line, def));
+                }
+                i += 1;
+                continue;
+            }
+        }
+
+        // CR 702.151a + CR 118.3: "Reconfigure—Pay {M} or {E}{E}{E}." (Razorfield Ripper,
+        // relato eb004a91). Either cost pays for both reconfigure abilities: the keyword
+        // carries the mana cost (synthesis builds that pair) and the energy pair is built
+        // here with the same effects. Without it the whole line was unimplemented and the
+        // Equipment could never attach.
+        if let Some((mana, energy)) = parse_reconfigure_mana_or_energy(&lower) {
+            emitter.keyword_at(item_line, Keyword::Reconfigure(mana));
+            for def in reconfigure_energy_abilities(energy, &line) {
+                emitter.ability_at(item_line, def);
+            }
+            i += 1;
+            continue;
         }
 
         // Priority 3c: Channel — "Channel — {cost}, Discard this card: {effect}" (CR 207.2c + CR 602.1)
@@ -13347,6 +13379,78 @@ fn require_restriction_condition(condition_text: &str) -> Option<ActivationRestr
 /// dropping the condition — the pre-`SharedRestrictionParse` behavior — produced an
 /// ability that was rate-limited but otherwise activatable at will, which is not what
 /// any of these cards say.
+/// CR 702.151a: "reconfigure—pay {M} or {e}{e}…{e}" → (mana cost, energy amount).
+fn parse_reconfigure_mana_or_energy(lower: &str) -> Option<(ManaCost, u32)> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("reconfigure"),
+        alt((tag("\u{2014}"), tag(" \u{2014} "), tag("--"))),
+        tag("pay "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, mana_text) = take_until::<_, _, OracleError<'_>>(" or {e}")
+        .parse(rest)
+        .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" or ").parse(rest).ok()?;
+    let (rest, energy) = many1(tag::<_, _, OracleError<'_>>("{e}"))
+        .parse(rest)
+        .ok()?;
+    let tail = rest.trim();
+    if !(tail.is_empty() || tail == ".") {
+        return None;
+    }
+    let mana = crate::types::mana::parse_mtgjson_mana_cost(&mana_text.trim().to_uppercase());
+    if mana == ManaCost::zero() {
+        return None;
+    }
+    Some((mana, u32::try_from(energy.len()).ok()?))
+}
+
+/// CR 702.151a + CR 701.3d: the energy-cost twin of the synthesized reconfigure pair —
+/// attach to another target creature you control, and unattach while attached, both
+/// sorcery speed (mirrors `synthesize_reconfigure`).
+fn reconfigure_energy_abilities(energy: u32, line: &str) -> Vec<AbilityDefinition> {
+    use crate::types::ability::{AttachCardinality, AttachSelection};
+    let cost = AbilityCost::PayEnergy {
+        amount: QuantityExpr::Fixed {
+            value: i32::try_from(energy).unwrap_or(i32::MAX),
+        },
+    };
+    let attach = AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::Typed(
+                TypedFilter::creature()
+                    .controller(ControllerRef::You)
+                    .properties(vec![FilterProp::Another]),
+            ),
+            selection: AttachSelection::AtResolution {
+                count: AttachCardinality::One,
+            },
+        },
+    )
+    .cost(cost.clone())
+    .sorcery_speed()
+    .description(line.to_string());
+    let unattach = AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::UnattachAll {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::Any,
+        },
+    )
+    .cost(cost)
+    .activation_restrictions(vec![ActivationRestriction::RequiresCondition {
+        condition: Some(ParsedCondition::SourceAttachedTo {
+            required_type: CoreType::Creature,
+        }),
+    }])
+    .sorcery_speed()
+    .description(line.to_string());
+    vec![attach, unattach]
+}
+
 fn commit_requires_condition(
     condition_text: &str,
     restrictions: &mut Vec<ActivationRestriction>,

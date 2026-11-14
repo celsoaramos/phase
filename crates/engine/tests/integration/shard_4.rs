@@ -422,6 +422,7 @@ mod mf_relatos_20261208_00;
 mod mf_relatos_20261208_19;
 mod mf_relatos_20261210_14;
 mod mf_relatos_20261211;
+mod mf_relatos_20261212;
 mod mf_temporada_case_uneaten_feast;
 mod mf_temporada_jace_multiverse_architect;
 mod mf_temporada_nethergoyf;

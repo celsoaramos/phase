@@ -17925,6 +17925,9 @@ pub enum StaticCondition {
     SourceIsFaceUp,
     /// CR 702.171b: True when the source permanent is saddled. Negation via Not { SourceIsSaddled }.
     SourceIsSaddled,
+    /// CR 719.3c: True when the source Case is solved. Gates a Case's "Solved —"
+    /// static abilities, which only function once the Case is solved.
+    SourceCaseSolved,
     /// CR 702.62a + CR 611.2b: True when the source object's current controller
     /// equals the stored player. General-purpose "while you control this"
     /// predicate; the runtime-installed Suspend haste static uses
@@ -18131,6 +18134,7 @@ impl StaticCondition {
             | StaticCondition::IsTapped { .. }
             | StaticCondition::SourceIsFaceUp
             | StaticCondition::SourceIsSaddled
+            | StaticCondition::SourceCaseSolved
             | StaticCondition::SourceControllerEquals { .. }
             | StaticCondition::SourceIsEquipped
             | StaticCondition::SourceIsEnchanted
@@ -18247,6 +18251,7 @@ impl StaticCondition {
             | StaticCondition::IsTapped { .. }
             | StaticCondition::SourceIsFaceUp
             | StaticCondition::SourceIsSaddled
+            | StaticCondition::SourceCaseSolved
             | StaticCondition::SourceControllerEquals { .. }
             | StaticCondition::SourceIsEquipped
             | StaticCondition::SourceIsEnchanted
@@ -18492,6 +18497,7 @@ impl StaticCondition {
             | StaticCondition::IsTapped { .. }
             | StaticCondition::SourceIsFaceUp
             | StaticCondition::SourceIsSaddled
+            | StaticCondition::SourceCaseSolved
             | StaticCondition::SourceControllerEquals { .. }
             | StaticCondition::SourceIsEquipped
             | StaticCondition::SourceIsEnchanted
@@ -18616,6 +18622,7 @@ impl StaticCondition {
             | StaticCondition::IsTapped { .. }
             | StaticCondition::SourceIsFaceUp
             | StaticCondition::SourceIsSaddled
+            | StaticCondition::SourceCaseSolved
             | StaticCondition::SourceControllerEquals { .. }
             | StaticCondition::SourceIsEquipped
             | StaticCondition::SourceIsEnchanted
