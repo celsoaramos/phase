@@ -12,12 +12,14 @@
 //! value on the way in or out.
 
 use engine::game::max_x_value;
-use engine::types::ability::{Effect, QuantityExpr, QuantityRef};
+use engine::types::ability::{Effect, ObjectScope, QuantityExpr, QuantityRef, TriggerDefinition};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaCost, ManaCostShard};
 use engine::types::replacements::ReplacementEvent;
+use engine::types::triggers::TriggerMode;
 use engine::types::zones::Zone;
 
 use super::GateDecision;
@@ -50,13 +52,16 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
     }
     // Anything that could raise the toughness or give value on the way in or out
     // (statics, keywords, enters/dies triggers, other replacements) fails open.
-    if !object.keywords.is_empty()
+    // Combat and evasion keywords never matter to a creature that dies on
+    // entering (04/12: Goldvein Hydra has vigilance, trample and haste).
+    if !object.keywords.iter().all(keyword_is_inert_at_zero_toughness)
         || object.static_definitions.iter_unchecked().next().is_some()
         || object.trigger_definitions.iter_unchecked().any(|entry| {
+            let definition = entry.definition();
             matches!(
-                entry.definition().valid_card,
+                definition.valid_card,
                 Some(engine::types::ability::TargetFilter::SelfRef)
-            )
+            ) && !dies_trigger_scales_with_own_power(definition)
         })
     {
         return None;
@@ -121,4 +126,65 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
         );
     }
     Some(GateDecision::Reject)
+}
+
+/// Keywords that only act in combat, on targeting or on timing. A creature that
+/// enters as a 0/0 is put into the graveyard before any of them can matter
+/// (CR 704.5f); anything else (undying, persist, afterlife, graft…) fails open.
+fn keyword_is_inert_at_zero_toughness(keyword: &Keyword) -> bool {
+    matches!(
+        keyword,
+        Keyword::Flying
+            | Keyword::FirstStrike
+            | Keyword::DoubleStrike
+            | Keyword::Trample
+            | Keyword::TrampleOverPlaneswalkers
+            | Keyword::Deathtouch
+            | Keyword::Lifelink
+            | Keyword::Vigilance
+            | Keyword::Haste
+            | Keyword::Reach
+            | Keyword::Defender
+            | Keyword::Menace
+            | Keyword::Indestructible
+            | Keyword::Hexproof
+            | Keyword::HexproofFrom(_)
+            | Keyword::Shroud
+            | Keyword::Fear
+            | Keyword::Intimidate
+            | Keyword::Skulk
+            | Keyword::Shadow
+            | Keyword::Horsemanship
+    )
+}
+
+/// "When ~ dies, create a number of … tokens equal to its power" (Goldvein
+/// Hydra). The dies trigger reads the last known power (CR 603.10a), which is 0
+/// when it entered with no counters and nothing on the battlefield helps (the
+/// caller already fails open on statics there), so it creates nothing.
+fn dies_trigger_scales_with_own_power(definition: &TriggerDefinition) -> bool {
+    if definition.mode != TriggerMode::ChangesZone
+        || definition.origin != Some(Zone::Battlefield)
+        || definition.destination != Some(Zone::Graveyard)
+        || definition.condition.is_some()
+    {
+        return false;
+    }
+    let Some(execute) = definition.execute.as_deref() else {
+        return false;
+    };
+    if execute.sub_ability.is_some() || execute.condition.is_some() {
+        return false;
+    }
+    matches!(
+        execute.effect.as_ref(),
+        Effect::Token {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::Power {
+                    scope: ObjectScope::Source
+                }
+            },
+            ..
+        }
+    )
 }

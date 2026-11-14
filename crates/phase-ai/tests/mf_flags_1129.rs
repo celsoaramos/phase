@@ -4,6 +4,10 @@
 //!   +1/+1 counters on it.") cast on turn 1 with a single Forest: the only
 //!   affordable X is 0, so it entered as a 0/0 and died (CR 704.5f). Robot =
 //!   seat 1.
+//! - e0ce9caf (04/12): Goldvein Hydra ({X}{G}, 0/0, vigilance, trample, haste;
+//!   "When this creature dies, create … Treasure tokens equal to its power")
+//!   cast on turn 1 with a single land. The combat keywords and the dies
+//!   trigger (power 0 → no Treasure) made the gate fail open.
 
 use engine::types::actions::GameAction;
 use engine::types::game_state::GameState;
@@ -18,10 +22,12 @@ use std::io::Read;
 const ROBOT: PlayerId = PlayerId(1);
 
 fn load() -> GameState {
+    inflate(&include_bytes!("fixtures/scenarios/mf-flag-046ddbaf-wildwood-scourge.json.gz")[..])
+}
+
+fn inflate(bytes: &[u8]) -> GameState {
     let mut raw = String::new();
-    flate2::read::GzDecoder::new(
-        &include_bytes!("fixtures/scenarios/mf-flag-046ddbaf-wildwood-scourge.json.gz")[..],
-    )
+    flate2::read::GzDecoder::new(bytes)
     .read_to_string(&mut raw)
     .expect("fixture inflates");
     load_saved_game_state(&raw).expect("position restores")
@@ -77,5 +83,25 @@ fn flag_046ddbaf_reach_guard_x_one_affordable_still_casts() {
     assert!(
         scored.iter().any(|a| casts(&state, a, "Wildwood Scourge")),
         "com X = 1 ela entra 1/1 e o gate não segura: {scored:?}"
+    );
+}
+
+#[test]
+fn flag_e0ce9caf_goldvein_hydra_x_zero_is_held() {
+    let state =
+        inflate(&include_bytes!("fixtures/scenarios/mf-flag-e0ce9caf-goldvein-hydra.json.gz")[..]);
+    let offered = engine::ai_support::build_decision_context(&state)
+        .candidates
+        .iter()
+        .any(|c| casts(&state, &c.action, "Goldvein Hydra"));
+    assert!(offered, "o motor oferece conjurar a Goldvein Hydra");
+    let config = create_config(AiDifficulty::VeryHard, Platform::Native);
+    let scored: Vec<GameAction> = score_candidates(&state, ROBOT, &config)
+        .into_iter()
+        .map(|(a, _)| a)
+        .collect();
+    assert!(
+        !scored.iter().any(|a| casts(&state, a, "Goldvein Hydra")),
+        "com X = 0 ela entra 0/0, morre e não cria Tesouro: {scored:?}"
     );
 }
