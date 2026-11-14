@@ -243,3 +243,244 @@ fn great_train_heist_extra_combat_is_gated_on_your_combat_phase() {
         "{json}"
     );
 }
+
+/// CR 608.2c: Howlpack Piper's untap is gated on the PUT card being a Wolf or
+/// Werewolf, and untaps the Piper (the injected source), not the put card.
+#[test]
+fn howlpack_piper_untap_is_gated_on_the_moved_card() {
+    let parsed = parse(
+        "This spell can't be countered.\n{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only as a sorcery.\nDaybound",
+        "Howlpack Piper",
+        &[],
+        &["Creature"],
+        &["Human", "Werewolf"],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"SetTapState","target":{"type":"SelfRef"}"#)
+            && json.contains(r#""condition":{"type":"ZoneChangedThisWay","filter":{"type":"Or""#),
+        "{json}"
+    );
+}
+
+#[test]
+fn boseiju_spend_grant_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Boseiju enters tapped.\n{T}, Pay 2 life: Add {C}. If that mana is spent on an instant or sorcery spell, that spell can't be countered.",
+        "Boseiju, Who Shelters All",
+        &[],
+        &["Legendary", "Land"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn the_chain_veil_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "At the beginning of your end step, if you didn't activate a loyalty ability of a planeswalker this turn, you lose 2 life.\n{4}, {T}: For each planeswalker you control, you may activate one of its loyalty abilities once this turn as though none of its loyalty abilities have been activated this turn.",
+        "The Chain Veil",
+        &[],
+        &["Legendary", "Artifact"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn goblin_traprunner_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Whenever this creature attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking.",
+        "Goblin Traprunner",
+        &[],
+        &["Creature"],
+        &["Goblin"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mirror_march_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Whenever a nontoken creature you control enters, flip a coin until you lose a flip. For each flip you won, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.",
+        "Mirror March",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn ral_zarek_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "[+1]: Tap target permanent, then untap another target permanent.\n[−2]: Ral Zarek deals 3 damage to any target.\n[−7]: Flip five coins. Take an extra turn after this one for each coin that comes up heads.",
+        "Ral Zarek",
+        &[],
+        &["Legendary","Planeswalker"],
+        &["Ral"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn ral_zarek_guest_lecturer_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "[+1]: Surveil 2.\n[−1]: Any number of target players each discard a card.\n[−2]: Return target creature card with mana value 3 or less from your graveyard to the battlefield.\n[−7]: Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads.",
+        "Ral Zarek, Guest Lecturer",
+        &[],
+        &["Legendary","Planeswalker"],
+        &["Ral"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn plea_for_power_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for time or knowledge. If time gets more votes, take an extra turn after this one. If knowledge gets more votes or the vote is tied, draw three cards.",
+        "Plea for Power",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn tyrant_s_choice_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.",
+        "Tyrant's Choice",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn sail_into_the_west_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.",
+        "Sail into the West",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn path_of_the_pyromancer_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Discard all the cards in your hand. Add {R} for each card discarded this way, then draw that many cards plus one.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        "Path of the Pyromancer",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn expropriate_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Council's dilemma — Starting with you, each player votes for time or money. For each time vote, take an extra turn after this one. For each money vote, choose a permanent owned by the voter and gain control of it. Exile Expropriate.",
+        "Expropriate",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+/// CR 700.6 + CR 603.10: "if it was historic" gates Curator's Ward's draw on the
+/// object that left.
+#[test]
+fn curators_ward_historic_gate_parses() {
+    let parsed = parse(
+        "Enchant permanent\nEnchanted permanent has hexproof.\nWhen enchanted permanent leaves the battlefield, if it was historic, draw two cards. (Artifacts, legendaries, and Sagas are historic.)",
+        "Curator's Ward",
+        &[],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""condition":{"type":"EventObjectMatchesFilter","filter":{"type":"Typed","type_filters":[],"controller":null,"properties":[{"type":"Historic"}]}}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}
+
+/// CR 707.10: Storm of Forms copies itself once per kind of counter among
+/// permanents you control.
+#[test]
+fn storm_of_forms_copies_per_counter_kind() {
+    let parsed = parse(
+        "When you cast this spell, copy it for each kind of counter among permanents you control. You may choose new targets for the copies.\nReturn target nonland permanent to its owner's hand.",
+        "Storm of Forms",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains("DistinctCounterKindsAmong"), "{json}");
+}
+
+/// CR 707.10 + CR 603.2: Show of Confidence copies itself once per other
+/// instant and sorcery spell cast this turn.
+#[test]
+fn show_of_confidence_copies_per_other_spell_this_turn() {
+    let parsed = parse(
+        "When you cast this spell, copy it for each other instant and sorcery spell you've cast this turn. You may choose new targets for the copies.\nPut a +1/+1 counter on target creature. It gains vigilance until end of turn.",
+        "Show of Confidence",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains("SpellsCastBeforeTriggeringSpell"), "{json}");
+}
+
+/// CR 701.66a: "draw a card and blight 1" is two instructions (Sinister Gnarlbark).
+#[test]
+fn sinister_gnarlbark_draws_and_blights() {
+    let parsed = parse(
+        "At the beginning of your end step, draw a card and blight 1. (Put a -1/-1 counter on a creature you control.)",
+        "Sinister Gnarlbark",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"Draw""#)
+            && json.contains(r#""effect":{"type":"BlightEffect","count":1}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}
+
+/// CR 608.2c: Sorin, Lord of Innistrad's −6 returns the cards its destroy put
+/// into graveyards (the chain's tracked set).
+#[test]
+fn sorin_ultimate_returns_the_tracked_set() {
+    let parsed = parse(
+        "[+1]: Create a 1/1 black Vampire creature token with lifelink.\n[−2]: You get an emblem with \"Creatures you control get +1/+0.\"\n[−6]: Destroy up to three target creatures and/or other planeswalkers. Return each card put into a graveyard this way to the battlefield under your control.",
+        "Sorin, Lord of Innistrad",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Sorin"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"ChangeZoneAll","origin":"Graveyard","destination":"Battlefield","target":{"type":"TrackedSet","id":0},"enters_under":"You"}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}

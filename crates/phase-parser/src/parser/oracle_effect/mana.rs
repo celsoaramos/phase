@@ -102,6 +102,20 @@ pub(super) fn try_parse_choose_color_of_permanent_mana(text: &str) -> Option<Eff
     if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
         return None;
     }
+    // CR 110.1: the production reads permanents on the battlefield. "A card in
+    // your graveyard" (Corrupted Grafstone) names another zone, which this
+    // production does not read, so it stays unrecognized.
+    if let TargetFilter::Typed(typed) = &filter {
+        if typed.properties.iter().any(|prop| {
+            matches!(
+                prop,
+                crate::types::ability::FilterProp::InZone { .. }
+                    | crate::types::ability::FilterProp::InAnyZone { .. }
+            )
+        }) {
+            return None;
+        }
+    }
     Some(Effect::Mana {
         produced: ManaProduction::AnyOneColorAmongPermanents {
             count: QuantityExpr::Fixed { value: 1 },

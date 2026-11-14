@@ -3410,6 +3410,61 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    //   CR 705.2  "For each flip you win/won" and "for each coin that comes up
+    //              heads" (Goblin Traprunner, Mirror March, both Ral Zareks) —
+    //              `FlipCoins { win_effect }` runs once per won flip.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if (cleaned.contains("for each flip you win")
+        || cleaned.contains("for each flip you won")
+        || cleaned.contains("for each coin that comes up heads")
+        || cleaned.contains("the number of coins that came up heads"))
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::FlipCoins {
+                    win_effect: Some(_),
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    //   CR 701.38a  "For each <choice> vote" (Council's dilemma, Expropriate) —
+    //              `Vote { tally_mode: PerVote }` fans each choice's effect out
+    //              per vote.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" vote, ")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::Vote {
+                    tally_mode: crate::types::ability::VoteTally::PerVote,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    //   CR 606.3 + CR 101.1  "For each planeswalker you control, you may activate
+    //              one of its loyalty abilities once this turn" (The Chain Veil) —
+    //              `GrantExtraLoyaltyActivations { target: Controller }` raises the
+    //              cap of every planeswalker the controller controls.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(
+        "for each planeswalker you control, you may activate one of its loyalty abilities",
+    ) && evidence.any_effect(|e| {
+        matches!(
+            e,
+            Effect::GrantExtraLoyaltyActivations {
+                target: TargetFilter::Controller,
+                ..
+            }
+        )
+    }) {
+        return;
+    }
     //   CR 707.12 + CR 608.2c  "For each card exiled this way, copy it" (Mizzix's
     //              Mastery) — `CastCopyOfCard` over the exile's tracked set, which
     //              the resolver iterates card by card.
@@ -5150,6 +5205,31 @@ fn detect_condition_if(
     // excess damage is dealt to that creature's controller instead" (Ram
     // Through) — the "if" is the `source_keyword` gate on the excess recipient.
     if any_ability_has_keyword_gated_excess(parsed) {
+        return;
+    }
+    // CR 106.6 + CR 101.6: "If that mana is spent on <spell>, that spell can't be
+    // countered" (Boseiju, Who Shelters All) — the gate is the mana's spend
+    // grant, carried on `Effect::Mana { grants }`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("if that mana is spent on")
+        && evidence.any_effect(|e| matches!(e, Effect::Mana { grants, .. } if !grants.is_empty()))
+    {
+        return;
+    }
+    // CR 701.38a: "If <choice> gets more votes" (Will of the council) — the
+    // winner selection is `Vote { tally_mode: TopVotes }`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(" gets more votes")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::Vote {
+                    tally_mode: crate::types::ability::VoteTally::TopVotes { .. },
+                    ..
+                }
+            )
+        })
+    {
         return;
     }
     // CR 122.1 + CR 107.1b: "If target player has fewer than nine poison counters,
