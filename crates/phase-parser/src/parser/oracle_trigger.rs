@@ -17129,7 +17129,19 @@ fn try_parse_event(
     // (bare), High-Rise Sawjack (filtered). CR 509.3b: capture the
     // "a <filter> creature" attacker-side qualifier so a filtered "blocks"
     // trigger fires only against a matching attacker.
-    if let Ok((after_blocks, _)) = tag::<_, _, OracleError<'_>>("blocks").parse(rest) {
+    // "block" is the plural verb of a multi-name subject ("Whenever Bebop &
+    // Rocksteady attack or block"), matching the plural "attack" arm.
+    if let Ok((after_blocks, _)) = alt((
+        tag::<_, _, OracleError<'_>>("blocks"),
+        terminated(
+            tag("block"),
+            peek(not(nom::character::complete::satisfy(|c: char| {
+                c.is_ascii_alphabetic()
+            }))),
+        ),
+    ))
+    .parse(rest)
+    {
         // CR 509.3e: a minimum blocked-creature count is part of the event,
         // not the source's permission to block additional creatures.
         // Keep recognized but unrepresentable counts terminally unsupported.
@@ -22275,6 +22287,24 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         def.mode = TriggerMode::DamageReceived;
         def.damage_kind = DamageKindFilter::CombatOnly;
         def.valid_target = Some(TargetFilter::Controller);
+        return Some((TriggerMode::DamageReceived, def));
+    }
+
+    // CR 120.2a + CR 120.3: "combat damage is dealt to you or a planeswalker
+    // you control" (Vengeful Pharaoh) — the player recipient is `valid_target`,
+    // the planeswalker recipient `valid_card`.
+    if matches!(
+        lower,
+        "whenever combat damage is dealt to you or a planeswalker you control"
+            | "when combat damage is dealt to you or a planeswalker you control"
+    ) {
+        let mut def = make_base();
+        def.mode = TriggerMode::DamageReceived;
+        def.damage_kind = DamageKindFilter::CombatOnly;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Planeswalker).controller(ControllerRef::You),
+        ));
         return Some((TriggerMode::DamageReceived, def));
     }
 

@@ -6246,8 +6246,20 @@ pub(crate) fn parse_cards_named_like_cost_modified_spell(
 /// an Adventure"). Each card is counted once whichever listed zone holds it.
 fn parse_for_each_owned_cards_in_zones(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = alt((tag("cards"), tag("card"))).parse(input)?;
-    let (rest, _) = tag(" you own ").parse(rest)?;
+    // CR 108.3: "your opponents own" (Umbris, Fear Manifest) is the same count
+    // over cards an opponent owns; only exile is a shared zone they can be in.
+    let (rest, owner) = alt((
+        value(ControllerRef::You, tag(" you own ")),
+        value(
+            ControllerRef::Opponent,
+            alt((tag(" your opponents own "), tag(" an opponent owns "))),
+        ),
+    ))
+    .parse(rest)?;
     let (rest, zones) = separated_list1(tag(" and "), parse_owned_zone_phrase).parse(rest)?;
+    if owner == ControllerRef::Opponent && zones != [Zone::Exile] {
+        return Err(oracle_err(input));
+    }
     let (rest, description) = opt(preceded(
         alt((tag(" that's "), tag(" that is "))),
         separated_list1(
@@ -6260,12 +6272,9 @@ fn parse_for_each_owned_cards_in_zones(input: &str) -> OracleResult<'_, Quantity
         [zone] => FilterProp::InZone { zone: *zone },
         _ => FilterProp::InAnyZone { zones },
     };
-    let population = TargetFilter::Typed(TypedFilter::card().properties(vec![
-        FilterProp::Owned {
-            controller: ControllerRef::You,
-        },
-        zone_prop,
-    ]));
+    let population = TargetFilter::Typed(
+        TypedFilter::card().properties(vec![FilterProp::Owned { controller: owner }, zone_prop]),
+    );
     let filter = match description {
         None => population,
         Some(mut descriptions) => {

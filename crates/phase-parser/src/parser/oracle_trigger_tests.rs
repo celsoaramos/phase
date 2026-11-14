@@ -28134,15 +28134,24 @@ fn trigger_combat_damage_dealt_to_you_passive_when() {
 }
 
 #[test]
-fn trigger_combat_damage_dealt_to_you_compound_unsupported() {
-    // GUARD: the compound "to you or a planeswalker you control" form
-    // (Vengeful Pharaoh) is not the bare literal; it stays Unknown — an
-    // honest gap, since the compound splitter is out of scope here.
+fn trigger_combat_damage_dealt_to_you_or_your_planeswalker() {
+    // CR 120.2a + CR 120.3: the compound "to you or a planeswalker you control"
+    // form (Vengeful Pharaoh) reads both recipients: the player half on
+    // `valid_target`, the planeswalker half on `valid_card`.
     let def = parse_trigger_line(
-            "Whenever combat damage is dealt to you or a planeswalker you control, return ~ from your graveyard to the battlefield.",
-            "Vengeful Pharaoh",
-        );
-    assert!(matches!(def.mode, TriggerMode::Unknown(_)));
+        "Whenever combat damage is dealt to you or a planeswalker you control, return ~ from your graveyard to the battlefield.",
+        "Vengeful Pharaoh",
+    );
+    assert_eq!(def.mode, TriggerMode::DamageReceived);
+    assert_eq!(def.damage_kind, DamageKindFilter::CombatOnly);
+    assert_eq!(def.valid_target, Some(TargetFilter::Controller));
+    assert!(matches!(def.valid_card, Some(TargetFilter::Typed(_))));
+    // Any other compound recipient is still an honest gap.
+    let other = parse_trigger_line(
+        "Whenever combat damage is dealt to you or a creature you control, draw a card.",
+        "Synthetic Compound",
+    );
+    assert!(matches!(other.mode, TriggerMode::Unknown(_)));
 }
 
 #[test]
@@ -42862,10 +42871,20 @@ fn granted_casting_permission_indicated_action_strict_fails() {
         "{:?}",
         plain.mode
     );
+    // The body is an optional lingering `CastFromZone` of the card itself from
+    // the graveyard (it was a `GrantCastingPermission` on the exile set, which
+    // never reached a graveyard card).
     let execute = plain.execute.as_deref().expect("grant body");
     assert!(execute.optional);
     assert!(
-        matches!(&*execute.effect, Effect::GrantCastingPermission { .. }),
+        matches!(
+            &*execute.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::SelfRef,
+                driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+                ..
+            }
+        ),
         "{:?}",
         execute.effect
     );

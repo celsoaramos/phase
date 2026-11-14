@@ -5783,6 +5783,10 @@ pub(super) fn parse_quantity_comparison(text: &str) -> Option<(Comparator, Quant
     let mut comparator_prefixes = alt((
         value(Comparator::GE, tag::<_, _, E>("greater than or equal to ")),
         value(Comparator::LE, tag("less than or equal to ")),
+        // CR 107.1: "equal to or less/greater than" is the same comparison
+        // (Clowning Around, Commander Spock).
+        value(Comparator::LE, tag("equal to or less than ")),
+        value(Comparator::GE, tag("equal to or greater than ")),
         value(Comparator::GT, tag("greater than ")),
         value(Comparator::LT, tag("less than ")),
         value(Comparator::EQ, tag("equal to ")),
@@ -10219,10 +10223,14 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
         .parse(lower)
         .ok()
         .map(|(rest, _)| rest)?;
-    let (comparator, value) = parse_comparison_suffix(rest)?;
+    // CR 706.2: the threshold is a number ("6 or higher") or a quantity ("equal
+    // to or less than the number of Robots you control" — Clowning Around).
+    let (comparator, rhs) = parse_comparison_suffix(rest)
+        .map(|(comparator, value)| (comparator, QuantityExpr::Fixed { value }))
+        .or_else(|| parse_quantity_comparison(rest))?;
     Some(AbilityCondition::PreviousEffectAmount {
         comparator,
-        rhs: QuantityExpr::Fixed { value },
+        rhs,
         // CR 120.6: die-result comparison reads the total channel.
         channel: DamageChannel::Total,
     })

@@ -350,11 +350,12 @@ fn bebop_attack_sibling_preserves_single_printed_trigger() {
         .as_slice()
         .iter()
         .any(|entry| entry.definition.mode == TriggerMode::Attacks));
+    // The plural "block" half is read too (it was an `Unknown` sibling).
     assert!(object
         .trigger_definitions
         .as_slice()
         .iter()
-        .any(|entry| matches!(entry.definition.mode, TriggerMode::Unknown(_))));
+        .any(|entry| entry.definition.mode == TriggerMode::Blocks));
     priority_to(&mut runner, false);
     runner
         .act(GameAction::DeclareAttackers {
@@ -363,9 +364,7 @@ fn bebop_attack_sibling_preserves_single_printed_trigger() {
         })
         .unwrap();
     let observed = count(&runner, source);
-    eprintln!(
-        "MEASURED Bebop & Rocksteady attack sibling triggers={observed}; block remains Unknown"
-    );
+    eprintln!("MEASURED Bebop & Rocksteady attack sibling triggers={observed}");
     // CR 603.2c: the single declared attacking source triggers its attack ability once.
     assert_eq!(observed, 1);
 }

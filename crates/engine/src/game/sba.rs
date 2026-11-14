@@ -2683,6 +2683,9 @@ fn check_dungeon_completion(
                 dungeon: dungeon_id,
             });
             *any_performed = true;
+            // CR 309.7 + CR 613: "as long as you've completed a dungeon"
+            // statics (Nadaar, Cloister Gargoyle) read this set in the layers.
+            state.layers_dirty.mark_full();
         }
     }
 }
