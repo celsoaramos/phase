@@ -92,6 +92,7 @@ mod mf_flags_1125c;
 mod mf_flags_1126;
 mod mf_flags_1126b;
 mod mf_flags_1126c;
+mod mf_flags_1128;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -1330,6 +1331,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // already has is lost to the legend rule (CR 704.5j) while another target
     // is not.
     if mf_flags_1126::reject_legend_copy_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 28/11/2026 (flag aff87b62): burn that leaves the opponent's creature
+    // alive while the opponent's face is a legal target of the same selection.
+    if mf_flags_1128::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
