@@ -93,6 +93,7 @@ mod mf_flags_1126;
 mod mf_flags_1126b;
 mod mf_flags_1126c;
 mod mf_flags_1128;
+mod mf_flags_1129;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -403,6 +404,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // opponent with no nonland permanent. Its only ability is an enters trigger
     // with no legal target (CR 603.3d), so the card does nothing.
     if let Some(decision) = mf_flags_1126b::assess_targetless_enters_permanent(ctx) {
+        return decision;
+    }
+
+    // 29/11/2026 ("jogada ruim do robô" 046ddbaf): Wildwood Scourge ({X}{G}, 0/0)
+    // cast with X = 0 the only affordable value — it entered as a 0/0 and died
+    // (CR 704.5f). Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1129::assess_zero_toughness_x_creature(ctx) {
         return decision;
     }
 
