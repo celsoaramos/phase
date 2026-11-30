@@ -94,6 +94,7 @@ mod mf_flags_1126b;
 mod mf_flags_1126c;
 mod mf_flags_1128;
 mod mf_flags_1129;
+mod mf_flags_1130;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -411,6 +412,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // cast with X = 0 the only affordable value — it entered as a 0/0 and died
     // (CR 704.5f). Proof-backed; fails open.
     if let Some(decision) = mf_flags_1129::assess_zero_toughness_x_creature(ctx) {
+        return decision;
+    }
+
+    // 30/11/2026 ("jogada ruim do robô" 508dfe7c): Dramatic Reversal cast with no
+    // nonland permanent of the robot's at all — a mass untap with nothing tapped
+    // to untap does nothing. Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1130::assess_futile_untap_spell(ctx) {
         return decision;
     }
 
