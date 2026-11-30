@@ -7,7 +7,7 @@ use crate::types::ability::{
     ChoiceValue, Effect, EffectError, EffectKind, LinkedExileScope, ManaProduction,
     ManaSpendRestriction, ManaTargetRole, ManaTargetSlot, ObjectScope, ResolvedAbility, TargetRef,
 };
-use crate::types::ability::{DevotionColors, QuantityRef};
+use crate::types::ability::{DevotionColors, QuantityExpr, QuantityRef};
 use crate::types::events::{GameEvent, ManaAbilityTriggerState};
 use crate::types::game_state::{
     GameState, ManaChoice, ManaChoiceContext, ManaChoicePrompt, MayTriggerOrigin, WaitingFor,
@@ -190,6 +190,88 @@ fn mana_effect_recipient(
     })
 }
 
+/// CR 603.2c + CR 608.2c: "add that much mana of any one color" (Photon,
+/// Mighty Marvel) reads the triggering event's amount. The colour prompt pauses
+/// the resolution, and the stack clears the trigger-event context before the
+/// answer comes back, so a live `EventContextAmount` in the paused production
+/// would resolve to 0 on completion. Freeze it to the amount the resolution
+/// determined before pausing.
+fn with_event_context_count_frozen(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    count_ability: &ResolvedAbility,
+) -> ResolvedAbility {
+    let mut paused = ability.clone();
+    let Effect::Mana { produced, .. } = &mut paused.effect else {
+        return paused;
+    };
+    let count = match produced {
+        ManaProduction::Colorless { count }
+        | ManaProduction::AnyOneColor { count, .. }
+        | ManaProduction::AnyCombination { count, .. }
+        | ManaProduction::AnyCombinationOfObjectColors { count, .. }
+        | ManaProduction::ChosenColor { count, .. } => count,
+        _ => return paused,
+    };
+    if !quantity_reads_event_context(count) {
+        return paused;
+    }
+    let value = resolve_quantity_with_targets(
+        state,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::EventContextAmount,
+        },
+        count_ability,
+    );
+    freeze_event_context_amount(count, value);
+    paused
+}
+
+fn quantity_reads_event_context(expr: &QuantityExpr) -> bool {
+    match expr {
+        QuantityExpr::Ref { qty } => matches!(qty, QuantityRef::EventContextAmount),
+        QuantityExpr::Offset { inner, .. }
+        | QuantityExpr::ClampMin { inner, .. }
+        | QuantityExpr::Multiply { inner, .. }
+        | QuantityExpr::DivideRounded { inner, .. } => quantity_reads_event_context(inner),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            exprs.iter().any(quantity_reads_event_context)
+        }
+        QuantityExpr::Difference { left, right } => {
+            quantity_reads_event_context(left) || quantity_reads_event_context(right)
+        }
+        QuantityExpr::UpTo { max } => quantity_reads_event_context(max),
+        QuantityExpr::Power { exponent, .. } => quantity_reads_event_context(exponent),
+        QuantityExpr::Fixed { .. } => false,
+    }
+}
+
+fn freeze_event_context_amount(expr: &mut QuantityExpr, value: i32) {
+    match expr {
+        QuantityExpr::Ref { qty } => {
+            if matches!(qty, QuantityRef::EventContextAmount) {
+                *expr = QuantityExpr::Fixed { value };
+            }
+        }
+        QuantityExpr::Offset { inner, .. }
+        | QuantityExpr::ClampMin { inner, .. }
+        | QuantityExpr::Multiply { inner, .. }
+        | QuantityExpr::DivideRounded { inner, .. } => freeze_event_context_amount(inner, value),
+        QuantityExpr::Sum { exprs } | QuantityExpr::Max { exprs } => {
+            for e in exprs.iter_mut() {
+                freeze_event_context_amount(e, value);
+            }
+        }
+        QuantityExpr::Difference { left, right } => {
+            freeze_event_context_amount(left, value);
+            freeze_event_context_amount(right, value);
+        }
+        QuantityExpr::UpTo { max } => freeze_event_context_amount(max, value),
+        QuantityExpr::Power { exponent, .. } => freeze_event_context_amount(exponent, value),
+        QuantityExpr::Fixed { .. } => {}
+    }
+}
+
 /// Mana effect: adds mana to the recipient's mana pool (CR 106.4).
 pub fn resolve(
     state: &mut GameState,
@@ -282,11 +364,14 @@ pub fn resolve(
         let Some(prompt_player) = prompt_recipient else {
             return Ok(());
         };
-        state.waiting_for = WaitingFor::ChooseManaColor {
-            player: prompt_player,
-            choice,
-            context: ManaChoiceContext::ResolvingEffect(Box::new(ability.clone())),
-        };
+        state.waiting_for =
+            WaitingFor::ChooseManaColor {
+                player: prompt_player,
+                choice,
+                context: ManaChoiceContext::ResolvingEffect(Box::new(
+                    with_event_context_count_frozen(state, ability, count_ability),
+                )),
+            };
         return Ok(());
     }
 
