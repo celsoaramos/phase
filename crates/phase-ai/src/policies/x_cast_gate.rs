@@ -1604,6 +1604,75 @@ mod tests {
         )
     }
 
+    /// Dark Salvation (`{X}{X}{B}`): "Target player creates X 2/2 black Zombie
+    /// creature tokens, then up to one target creature gets -1/-1 until end of
+    /// turn for each Zombie that player controls." Field report (30/11/2026):
+    /// the robot cast it on turn 2 with one Swamp — X = 0, no Zombie anywhere,
+    /// so the -1/-1 rider is -0/-0 and the whole spell is a no-op. The ability
+    /// is the parser's own output for the card, copied from card-data.json.
+    const DARK_SALVATION_SPELL: &str = r#"{"kind":"Spell","effect":{"type":"Token","name":"Zombie","power":{"type":"Fixed","value":2},"toughness":{"type":"Fixed","value":2},"types":["Creature","Zombie"],"colors":["Black"],"keywords":[],"tapped":false,"count":{"type":"Ref","qty":{"type":"Variable","name":"X"}},"owner":{"type":"Player"},"enters_attacking":false},"declares_chosen_group":2147483648,"cost":null,"sub_ability":{"kind":"Spell","effect":{"type":"Pump","power":{"type":"Quantity","value":{"type":"Multiply","factor":-1,"inner":{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":[{"Subtype":"Zombie"}],"controller":{"DeclaredPlayer":{"group":2147483648}},"properties":[]}}}}},"toughness":{"type":"Quantity","value":{"type":"Multiply","factor":-1,"inner":{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":[{"Subtype":"Zombie"}],"controller":{"DeclaredPlayer":{"group":2147483648}},"properties":[]}}}}},"target":{"type":"Typed","type_filters":["Creature"],"controller":null,"properties":[]}},"cost":null,"sub_ability":null,"duration":"UntilEndOfTurn","description":null,"target_prompt":null,"condition":null,"optional_targeting":false,"optional":false,"multi_target":{"min":0,"max":{"type":"Fixed","value":1}},"forward_result":false},"duration":null,"description":"Target player creates X 2/2 black Zombie creature tokens, then up to one target creature gets -1/-1 until end of turn for each Zombie that player controls.","target_prompt":null,"condition":null,"optional_targeting":false,"optional":false,"forward_result":false}"#;
+
+    fn dark_salvation(state: &mut GameState) -> (ObjectId, CardId) {
+        let ability: AbilityDefinition =
+            serde_json::from_str(DARK_SALVATION_SPELL).expect("Dark Salvation ability");
+        let (id, card) = spell_source(
+            state,
+            "Dark Salvation",
+            ability,
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::X, ManaCostShard::X, ManaCostShard::Black],
+                generic: 0,
+            },
+        );
+        state
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Sorcery);
+        (id, card)
+    }
+
+    fn add_zombie(state: &mut GameState, owner: PlayerId) {
+        let id = create_object(
+            state,
+            CardId(next_id()),
+            owner,
+            "Zombie".to_string(),
+            Zone::Battlefield,
+        );
+        let obj = state.objects.get_mut(&id).unwrap();
+        obj.card_types.core_types.push(CoreType::Creature);
+        obj.card_types.subtypes.push("Zombie".to_string());
+    }
+
+    #[test]
+    fn dark_salvation_max_x_zero_without_zombies_rejected() {
+        let mut state = base_state();
+        let (obj, card) = dark_salvation(&mut state);
+        let mut black = colorless_unit();
+        black.color = ManaType::Black;
+        state.players[AI.0 as usize].mana_pool.add(black);
+        assert_reject(
+            &verdict_for_cast_with_facts(&state, obj, card),
+            "x_cast_zero_no_op",
+        );
+    }
+
+    /// With a Zombie on the battlefield the rider shrinks a creature even at
+    /// X = 0 (target the player who controls it), so the cast stays open.
+    #[test]
+    fn dark_salvation_max_x_zero_with_a_zombie_not_rejected() {
+        let mut state = base_state();
+        let (obj, card) = dark_salvation(&mut state);
+        let mut black = colorless_unit();
+        black.color = ManaType::Black;
+        state.players[AI.0 as usize].mana_pool.add(black);
+        add_zombie(&mut state, OPP);
+        assert_not_reject(&verdict_for_cast_with_facts(&state, obj, card));
+    }
+
     fn fractal_summoning_cost() -> ManaCost {
         ManaCost::Cost {
             shards: vec![
