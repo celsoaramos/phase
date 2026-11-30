@@ -8951,6 +8951,37 @@ fn event_source_mana_value_override(state: &GameState) -> Option<i32> {
     }
 }
 
+/// CR 608.2c + CR 608.2h + CR 202.3: a non-triggered spell whose chain reads
+/// "that spell's mana value" after countering it (Spell Swindle, Access Denied,
+/// Mystic Genesis: "Counter target spell. Create X …, where X is that spell's
+/// mana value"). The parser binds the phrase to `EventSource`, which only a
+/// trigger has; with no look-back event at all, "that spell" is the spell the
+/// chain targeted — by then in the graveyard (or exile), so live object first,
+/// then its last known information.
+fn countered_spell_mana_value_without_event(
+    state: &GameState,
+    targets: &[TargetRef],
+    ability: Option<&ResolvedAbility>,
+) -> Option<i32> {
+    if object_lookback_event(state, ability).is_some() {
+        return None;
+    }
+    let id = targets.iter().find_map(|t| match t {
+        TargetRef::Object(id) => Some(*id),
+        _ => None,
+    })?;
+    state
+        .objects
+        .get(&id)
+        .map(|obj| u32_to_i32_saturating(obj.effective_mana_value()))
+        .or_else(|| {
+            state
+                .lki_cache
+                .get(&id)
+                .map(|lki| u32_to_i32_saturating(lki.mana_value))
+        })
+}
+
 fn resolve_object_mana_value(
     state: &GameState,
     scope: ObjectScope,
@@ -9018,7 +9049,9 @@ fn resolve_object_mana_value(
             if let Some(mana_value) = event_source_mana_value_override(state) {
                 return mana_value;
             }
-            event_source_mana_value().unwrap_or(0)
+            event_source_mana_value()
+                .or_else(|| countered_spell_mana_value_without_event(state, targets, ability))
+                .unwrap_or(0)
         }
         // CR 603.2 + CR 202.3: mana value of the object that received the
         // triggering damage. Same live-then-LKI resolution as `EventSource`.
