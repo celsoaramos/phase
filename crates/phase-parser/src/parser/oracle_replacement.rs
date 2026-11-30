@@ -10839,6 +10839,21 @@ pub(crate) fn parse_damage_source_subject_filter(subject: &str) -> Option<Target
     // counter/property grammar.
     let (filter, rest) = parse_type_phrase_folding(subject);
     if rest.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
+        // CR 109.2: an untyped "spell" head noun ("a spell you control",
+        // Hostility) is an object on the stack. Folded as a bare type phrase it
+        // read as "a card you control" and matched every permanent of the
+        // controller, so Hostility prevented its own combat damage. Typed spell
+        // subjects ("instant or sorcery spell") already exclude permanents.
+        let untyped_card = matches!(
+            &filter,
+            TargetFilter::Typed(tf)
+                if tf.type_filters.iter().all(|ty| matches!(ty, TypeFilter::Card))
+        );
+        if untyped_card {
+            return Some(super::oracle_target::scope_target_spell_phrase(
+                filter, subject,
+            ));
+        }
         return Some(filter);
     }
 
