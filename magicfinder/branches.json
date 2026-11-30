@@ -615,6 +615,9 @@
     "branch": "ai/mf-flags-1129"
   },
   {
+    "branch": "ai/mf-flags-1130"
+  },
+  {
     "branch": "card/mf-relatos-20261127-14"
   },
   {
@@ -625,5 +628,8 @@
   },
   {
     "branch": "card/mf-relatos-20261130-14"
+  },
+  {
+    "branch": "card/mf-relatos-20261130-19"
   }
 ]
