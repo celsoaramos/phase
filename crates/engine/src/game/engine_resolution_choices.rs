@@ -7280,11 +7280,20 @@ pub(super) fn handle_resolution_choice(
                             }
                             set_priority(state, player);
                             resume_with_error_propagation(state, events)?;
+                            // CR 603.2 + CR 603.3b: the "If you do, …" continuation this
+                            // sacrifice gated resolved INSIDE this action (Tenured
+                            // Tethermage's two Heartwood tokens). The action reports
+                            // its triggers as processed inline, so the post-action scan
+                            // never sees those events — collect them here with the
+                            // sacrifice's own, or an artifact-enters observer (Reckless
+                            // Fireweaver) misses the tokens. Events the continuation
+                            // already handed to a batch are filtered as consumed.
+                            let continuation_end = events.len().max(events_after_sacrifice);
                             if let Some(outcome) = batch_or_drain_observer_triggers(
                                 state,
                                 events,
                                 events_before_sacrifice,
-                                events_after_sacrifice,
+                                continuation_end,
                                 false,
                             ) {
                                 return Ok(outcome);
@@ -7585,11 +7594,20 @@ pub(super) fn handle_resolution_choice(
                             // ladder changes (issue #5925).
                             set_priority(state, player);
                             resume_with_error_propagation(state, events)?;
+                            // CR 603.2 + CR 603.3b: the "If you do, …" continuation this
+                            // sacrifice gated resolved INSIDE this action (Tenured
+                            // Tethermage's two Heartwood tokens). The action reports
+                            // its triggers as processed inline, so the post-action scan
+                            // never sees those events — collect them here with the
+                            // sacrifice's own, or an artifact-enters observer (Reckless
+                            // Fireweaver) misses the tokens. Events the continuation
+                            // already handed to a batch are filtered as consumed.
+                            let continuation_end = events.len().max(events_after_sacrifice);
                             if let Some(outcome) = batch_or_drain_observer_triggers(
                                 state,
                                 events,
                                 events_before_sacrifice,
-                                events_after_sacrifice,
+                                continuation_end,
                                 false,
                             ) {
                                 return Ok(outcome);

@@ -349,6 +349,7 @@ mod mercenaries_any_player_activate_prevention_scope;
 mod merieke_ri_berit_cant_regenerate;
 mod metamorphic_alteration;
 mod mf_cheering_crowd_scoped_may;
+mod mf_fireweaver_tapped_artifact_tokens;
 mod militant_angel_attacked_opponents;
 mod mill_double_redirect_choice_continuation;
 mod mill_rest_in_peace_redirect;
