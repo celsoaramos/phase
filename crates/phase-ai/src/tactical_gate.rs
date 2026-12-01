@@ -95,6 +95,7 @@ mod mf_flags_1126c;
 mod mf_flags_1128;
 mod mf_flags_1129;
 mod mf_flags_1130;
+mod mf_flags_1201;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -362,6 +363,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // with no tapped permanent of the robot's to reach does nothing for it.
     // Proof-backed; fails open.
     if let Some(decision) = mf_flags_1125::assess_futile_untap(ctx) {
+        return decision;
+    }
+
+    // 01/12/2026 ("jogada ruim do robô" 2d05afc8): Bullseye, Death Dealer
+    // discarding a card each upkeep to ping a player at 32 life. Proof-backed;
+    // fails open.
+    if let Some(decision) = mf_flags_1201::assess_discard_face_burn(ctx) {
         return decision;
     }
 
