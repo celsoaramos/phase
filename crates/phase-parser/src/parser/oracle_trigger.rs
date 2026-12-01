@@ -341,6 +341,22 @@ fn effect_adds_mana_to_triggering_player(effect_lower: &str) -> bool {
 /// names the player recorded by that trigger event, rather than the ability's
 /// controller. Call after stripping an intervening-if wrapper so the actor is
 /// retained for both direct and conditional root modals.
+/// CR 608.2d + CR 503.1a: "At the beginning of each player's <step>, that player may
+/// <action>" — the may belongs to the player whose step it is, even when the action's own
+/// slot names no player ("that player may put a +1/+1 counter on ~", Cheering Crowd; Ley
+/// Line; Lavabrink Floodgates). Without the stamp the optional routes to the source's
+/// controller, who then answers for every other player's step.
+fn scoped_phase_that_player_may(cond_lower: &str, effect_text: &str) -> Option<TargetFilter> {
+    if !condition_introduces_scoped_phase_player(cond_lower) {
+        return None;
+    }
+    let lower = effect_text.to_lowercase();
+    let asks_that_player = tag::<_, _, OracleError<'_>>("that player may ")
+        .parse(lower.trim_start())
+        .is_ok();
+    asks_that_player.then_some(TargetFilter::ScopedPlayer)
+}
+
 fn optional_player_from_effect_body(effect_text: &str) -> Option<TargetFilter> {
     let lower = effect_text.to_lowercase();
     let parsed = tag::<_, _, OracleError<'_>>("they may ").parse(lower.trim_start());
@@ -1930,7 +1946,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
             }
         };
     let optional_player = optional_player_from_effect_body(&effect_without_if)
-        .or_else(|| after_structural_if.and_then(optional_player_from_effect_body));
+        .or_else(|| after_structural_if.and_then(optional_player_from_effect_body))
+        .or_else(|| scoped_phase_that_player_may(&cond_lower, &effect_without_if))
+        .or_else(|| {
+            after_structural_if.and_then(|body| scoped_phase_that_player_may(&cond_lower, body))
+        });
 
     // CR 608.2c (resolution-order instructions): "You may" at the start of
     // the effect text makes the triggered effect optional at resolution.
