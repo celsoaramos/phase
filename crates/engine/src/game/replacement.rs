@@ -11713,6 +11713,28 @@ enum CommuteClass {
     /// last-applied wins) stay `NonCommuting`.
     EnterTapped,
     EnterUntapped,
+    /// CR 615.1a: a riderless, non-depleting "prevent all damage" shield. Two
+    /// of them commute: the first zeroes the event, the second has nothing left
+    /// to prevent, in either order.
+    PreventAll,
+}
+
+/// CR 615.1a: true for a `Prevention { All }` shield that only prevents —
+/// mandatory, never consumed on use, with no `execute`, rider, damage
+/// modification or redirect recipient.
+fn is_pure_prevent_all_shield(state: &GameState, def: &ReplacementDefinition) -> bool {
+    matches!(
+        def.shield_kind,
+        ShieldKind::Prevention {
+            amount: PreventionAmount::All
+        }
+    ) && matches!(def.mode, ReplacementMode::Mandatory)
+        && !def.consume_on_apply
+        && def.execute.is_none()
+        && def.runtime_execute.is_none()
+        && def.damage_modification.is_none()
+        && def.redirect_target.is_none()
+        && state.replacement_rider(def).is_none()
 }
 
 impl CommuteClass {
@@ -11984,6 +12006,20 @@ fn candidate_materiality(
     // CR 614.12: honour any liminal projection (a transformed entry's back
     // face, or a meld result) so ordering-material classification reads the
     // definition the pipeline will actually apply, not a stale stored one.
+    // CR 615.1a + CR 611.2a: a resolution-created shield (Fog, Arachnogenesis)
+    // floats in `pending_damage_replacements` under the `ObjectId(0)` sentinel,
+    // which the object lookup below never finds. Classify the pure "prevent all"
+    // shape from there; anything else keeps the conservative default.
+    if rid.source == ObjectId(0) {
+        if let Some(def) = state.pending_damage_replacements.get(rid.index) {
+            if is_pure_prevent_all_shield(state, def) {
+                return CandidateMateriality::Writes {
+                    field: EventField::Damage,
+                    commute: CommuteClass::PreventAll,
+                };
+            }
+        }
+    }
     let repl_def = replacement_definition_for_id(state, rid);
     let Some(repl_def) = repl_def else {
         // Unknown definition — be conservative.
@@ -12021,6 +12057,18 @@ fn candidate_materiality(
     // this it fell through to `Disjoint` and the CR 616.1 order choice was
     // silently skipped. CR 615.3: the one-shot `PreventionOneShot` shield (Awe
     // Strike) writes the same `Damage` field and is equally order-material.
+    // CR 615.1a + CR 616.1: "prevent all" with no rider, no redirect and no
+    // depletion zeroes the damage whichever applies first; the next one finds
+    // nothing to prevent. Two such shields (two Arachnogenesis, two Fogs) yield
+    // the same event in either order, so the order prompt is degenerate. A
+    // depleting shield (`Next(n)`) or one with a rider keeps the choice: the
+    // order decides which shield is spent or whose rider fires.
+    if is_pure_prevent_all_shield(state, repl_def) {
+        return CandidateMateriality::Writes {
+            field: EventField::Damage,
+            commute: CommuteClass::PreventAll,
+        };
+    }
     if matches!(
         repl_def.shield_kind,
         ShieldKind::Prevention { .. } | ShieldKind::PreventionOneShot
