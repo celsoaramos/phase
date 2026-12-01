@@ -1673,6 +1673,87 @@ mod tests {
         assert_not_reject(&verdict_for_cast_with_facts(&state, obj, card));
     }
 
+    /// Terisiare's Devastation (`{X}{2}{B}{B}`): "You lose X life and create X
+    /// tapped Powerstone tokens. Then all creatures get -1/-1 until end of turn for
+    /// each artifact you control." Field report (01/12/2026, jogada ruim 1a513964):
+    /// the robot cast it with exactly four lands — X = 0, no artifact of its own, so
+    /// nothing at all happened. The opponent's artifacts do not count ("you
+    /// control"). The ability is the parser's own output, copied from card-data.json.
+    const TERISIARES_DEVASTATION_SPELL: &str = r#"{"kind":"Spell","effect":{"type":"LoseLife","amount":{"type":"Ref","qty":{"type":"Variable","name":"X"}},"target":{"type":"Controller"}},"cost":null,"sub_ability":{"kind":"Spell","effect":{"type":"Token","name":"Powerstone","power":{"type":"Fixed","value":0},"toughness":{"type":"Fixed","value":0},"types":["Artifact","Powerstone"],"colors":[],"keywords":[],"tapped":true,"count":{"type":"Ref","qty":{"type":"Variable","name":"X"}},"owner":{"type":"Controller"},"enters_attacking":false},"cost":null,"sub_ability":{"kind":"Spell","effect":{"type":"PumpAll","power":{"type":"Quantity","value":{"type":"Multiply","factor":-1,"inner":{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Artifact"],"controller":"You","properties":[]}}}}},"toughness":{"type":"Quantity","value":{"type":"Multiply","factor":-1,"inner":{"type":"Ref","qty":{"type":"ObjectCount","filter":{"type":"Typed","type_filters":["Artifact"],"controller":"You","properties":[]}}}}},"target":{"type":"Typed","type_filters":["Creature"],"controller":null,"properties":[]}},"cost":null,"sub_ability":null,"duration":"UntilEndOfTurn","description":null,"target_prompt":null,"condition":null,"optional_targeting":false,"optional":false,"forward_result":false,"sub_link":"SequentialSibling"},"duration":null,"description":null,"target_prompt":null,"condition":null,"optional_targeting":false,"optional":false,"forward_result":false},"duration":null,"description":"You lose X life and create X tapped Powerstone tokens. Then all creatures get -1/-1 until end of turn for each artifact you control.","target_prompt":null,"condition":null,"optional_targeting":false,"optional":false,"forward_result":false}"#;
+
+    fn terisiares_devastation(state: &mut GameState) -> (ObjectId, CardId) {
+        let ability: AbilityDefinition = serde_json::from_str(TERISIARES_DEVASTATION_SPELL)
+            .expect("Terisiare's Devastation ability");
+        let (id, card) = spell_source(
+            state,
+            "Terisiare's Devastation",
+            ability,
+            ManaCost::Cost {
+                shards: vec![ManaCostShard::X, ManaCostShard::Black, ManaCostShard::Black],
+                generic: 2,
+            },
+        );
+        state
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Sorcery);
+        (id, card)
+    }
+
+    fn add_artifact(state: &mut GameState, owner: PlayerId) {
+        let id = create_object(
+            state,
+            CardId(next_id()),
+            owner,
+            "Sol Ring".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Artifact);
+    }
+
+    fn four_mana(state: &mut GameState) {
+        for i in 0..4 {
+            let mut unit = colorless_unit();
+            if i < 2 {
+                unit.color = ManaType::Black;
+            }
+            state.players[AI.0 as usize].mana_pool.add(unit);
+        }
+    }
+
+    #[test]
+    fn terisiares_devastation_x_zero_without_own_artifact_rejected() {
+        let mut state = base_state();
+        let (obj, card) = terisiares_devastation(&mut state);
+        four_mana(&mut state);
+        add_artifact(&mut state, OPP);
+        add_zombie(&mut state, OPP);
+        assert_reject(
+            &verdict_for_cast_with_facts(&state, obj, card),
+            "x_cast_zero_no_op",
+        );
+    }
+
+    /// With an artifact of its own the sweep is -1/-1 even at X = 0.
+    #[test]
+    fn terisiares_devastation_x_zero_with_own_artifact_not_rejected() {
+        let mut state = base_state();
+        let (obj, card) = terisiares_devastation(&mut state);
+        four_mana(&mut state);
+        add_artifact(&mut state, AI);
+        add_zombie(&mut state, OPP);
+        assert_not_reject(&verdict_for_cast_with_facts(&state, obj, card));
+    }
+
     fn fractal_summoning_cost() -> ManaCost {
         ManaCost::Cost {
             shards: vec![

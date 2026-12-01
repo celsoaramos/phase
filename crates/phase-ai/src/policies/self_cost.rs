@@ -49,8 +49,8 @@ use engine::game::game_object::ObjectIncarnationRefExt;
 use engine::game::players;
 use engine::game::quantity::resolve_quantity;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, CostCategory, Effect, PtValue, QuantityExpr, QuantityRef,
-    TargetFilter,
+    AbilityCost, AbilityDefinition, ControllerRef, CostCategory, Effect, PtValue, QuantityExpr,
+    QuantityRef, TargetFilter,
 };
 use engine::types::card_type::CoreType;
 use engine::types::counter::{CounterMatch, CounterType};
@@ -979,10 +979,16 @@ fn effect_triviality(
         // no player controls right now (Dark Salvation's "-1/-1 for each Zombie
         // that player controls" at X = 0, when the X Zombies never get made) is
         // +0/+0 — no board impact. Any other pump stays unmodeled.
+        // Terisiare's Devastation's "all creatures get -1/-1 for each artifact you
+        // control" at X = 0 with no artifact of the caster's: the mass form is the
+        // same +0/+0.
         Effect::Pump {
             power, toughness, ..
-        } if pump_value_is_zero_on_board(state, power)
-            && pump_value_is_zero_on_board(state, toughness) =>
+        }
+        | Effect::PumpAll {
+            power, toughness, ..
+        } if pump_value_is_zero_on_board(state, ai_player, power)
+            && pump_value_is_zero_on_board(state, ai_player, toughness) =>
         {
             EffectTriviality::Trivial
         }
@@ -1079,29 +1085,35 @@ fn damage_kills_creature(
 /// fixed 0, or a count of permanents of a type line that nobody controls (any
 /// controller, so the binding of "that player" cannot change the answer).
 /// Conservative — any other shape answers `false`.
-fn pump_value_is_zero_on_board(state: &GameState, value: &PtValue) -> bool {
+fn pump_value_is_zero_on_board(state: &GameState, ai_player: PlayerId, value: &PtValue) -> bool {
     match value {
         PtValue::Fixed(n) => *n == 0,
-        PtValue::Quantity(expr) => quantity_is_zero_on_board(state, expr),
+        PtValue::Quantity(expr) => quantity_is_zero_on_board(state, ai_player, expr),
         PtValue::Variable(_) => false,
     }
 }
 
-fn quantity_is_zero_on_board(state: &GameState, expr: &QuantityExpr) -> bool {
+fn quantity_is_zero_on_board(state: &GameState, ai_player: PlayerId, expr: &QuantityExpr) -> bool {
     match expr {
         QuantityExpr::Fixed { value } => *value == 0,
-        QuantityExpr::Multiply { inner, .. } => quantity_is_zero_on_board(state, inner),
+        QuantityExpr::Multiply { inner, .. } => quantity_is_zero_on_board(state, ai_player, inner),
         QuantityExpr::Ref {
-            qty: QuantityRef::ObjectCount {
-                filter: TargetFilter::Typed(typed),
-            },
+            qty:
+                QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed),
+                },
         } if typed.properties.is_empty() && !typed.type_filters.is_empty() => {
+            // CR 109.4: "you control" counts only the caster's objects (the AI is the
+            // caster); any other controller reference keeps the conservative
+            // any-controller reading.
+            let only_ai = matches!(typed.controller, Some(ControllerRef::You));
             !state.battlefield.iter().any(|id| {
                 state.objects.get(id).is_some_and(|obj| {
-                    typed
-                        .type_filters
-                        .iter()
-                        .all(|tf| type_filter_matches(tf, obj, &state.all_creature_types))
+                    (!only_ai || obj.controller == ai_player)
+                        && typed
+                            .type_filters
+                            .iter()
+                            .all(|tf| type_filter_matches(tf, obj, &state.all_creature_types))
                 })
             })
         }
