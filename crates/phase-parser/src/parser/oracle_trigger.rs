@@ -2855,6 +2855,13 @@ pub(crate) fn lower_trigger_ir(ir: &TriggerIr) -> TriggerDefinition {
     // not the spell that caused a SpellCast trigger.
     rebind_source_counter_condition_recipient(&mut def);
 
+    // CR 120.3 + CR 608.2c + CR 603.2: "~ deals 2 damage to it. If a Dinosaur is
+    // dealt damage this way, …" — the damage recipient is the triggering object,
+    // not a chosen target, so the rider's object-target guard must not suppress it.
+    if let Some(execute) = def.execute.as_deref_mut() {
+        drop_object_target_guard_after_event_source_damage(execute);
+    }
+
     // CR 601.2h + CR 400.7d: On a spell-cast-family trigger, an intervening-if
     // anaphor "mana spent to cast it"/"...this spell" denotes the *triggering
     // spell*, not the ability's source permanent. The bare anaphor parses to
@@ -3606,6 +3613,45 @@ fn valid_target_blocks_event_source_lift(
 /// [`TriggerCondition`], so a SpellCast head initially resolves a bare `it` to
 /// its event object. The typed condition is the authority that disambiguates
 /// this source-referential grammar class.
+/// CR 120.3 + CR 608.2c + CR 603.2: A typed "dealt damage this way" rider lowers to
+/// `And[PreviousEffectAmount, HasObjectTarget, TargetMatchesFilter]`. The
+/// `HasObjectTarget` guard keeps `TargetMatchesFilter`'s `TriggeringSource`
+/// fallback from binding the ability's source when damage went to a player. When
+/// the preceding instruction dealt its damage to the triggering object itself
+/// (Marauding Raptor: "deals 2 damage to it. If a Dinosaur is dealt damage this
+/// way, ~ gets +2/+0") there is no chosen target, and the fallback IS the damaged
+/// object — so the guard is dropped for that rider only.
+fn drop_object_target_guard_after_event_source_damage(ability: &mut AbilityDefinition) {
+    let parent_hits_event_source = matches!(
+        ability.effect.as_ref(),
+        Effect::DealDamage {
+            target: TargetFilter::TriggeringSource,
+            ..
+        }
+    );
+    if let Some(sub) = ability.sub_ability.as_deref_mut() {
+        if parent_hits_event_source {
+            if let Some(AbilityCondition::And { conditions }) = sub.condition.as_mut() {
+                let is_typed_damage_rider = conditions.iter().any(|c| {
+                    matches!(c, AbilityCondition::PreviousEffectAmount { .. })
+                }) && conditions.iter().any(|c| {
+                    matches!(
+                        c,
+                        AbilityCondition::TargetMatchesFilter {
+                            subject_slot: None,
+                            ..
+                        }
+                    )
+                });
+                if is_typed_damage_rider {
+                    conditions.retain(|c| !matches!(c, AbilityCondition::HasObjectTarget));
+                }
+            }
+        }
+        drop_object_target_guard_after_event_source_damage(sub);
+    }
+}
+
 fn rebind_source_counter_condition_recipient(def: &mut TriggerDefinition) {
     if !def
         .condition
