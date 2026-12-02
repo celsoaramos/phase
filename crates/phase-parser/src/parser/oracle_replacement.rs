@@ -13189,12 +13189,21 @@ fn parse_xorn_subtype_token_replacement(
     // Capitalize the subtype to match the parser's existing convention
     // (TokenSpec.subtypes uses title-case: "Treasure", not "treasure").
     let canonical_subtype = canonicalize_subtype(subtype_phrase);
+    // CR 111.1 + CR 205.2a: "one or more artifact tokens" names a CARD TYPE, not
+    // a subtype (Worldwalker Helm). Gating on subtypes would never match: the
+    // created token carries "Artifact" in its core types.
+    let condition = match crate::types::card_type::CoreType::from_str(&canonical_subtype) {
+        Ok(core_type) => ReplacementCondition::TokenCoreTypeMatches {
+            core_types: vec![core_type],
+        },
+        Err(()) => ReplacementCondition::TokenSubtypeMatches {
+            subtypes: vec![canonical_subtype],
+        },
+    };
 
     Some(
         ReplacementDefinition::new(ReplacementEvent::CreateToken)
-            .condition(ReplacementCondition::TokenSubtypeMatches {
-                subtypes: vec![canonical_subtype],
-            })
+            .condition(condition)
             // CR 614.1a + CR 109.5: "If *you* would create..." scopes the
             // replacement to the source's controller — it must not fire for
             // tokens created by other players (issue #1967).

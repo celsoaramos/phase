@@ -8,6 +8,9 @@
 //!   2 damage to it. If a Dinosaur is dealt damage this way, this creature gets +2/+0 until
 //!   end of turn." O dano vai ao objeto que disparou o gatilho, não a um alvo, e o guarda
 //!   `HasObjectTarget` da condição "dealt damage this way" barrava o +2/+0 (CR 120.3).
+//! - Worldwalker Helm: "If you would create one or more artifact tokens, instead create
+//!   those tokens plus an additional Map token." "artifact" era lido como SUBTIPO e o
+//!   gatilho nunca casava (CR 111.1: é tipo de carta).
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -90,4 +93,49 @@ fn marauding_raptor_does_not_pump_for_a_non_dinosaur() {
     let (power, damage) = raptor_power_after_entering(vec!["Bear"]);
     assert_eq!(damage, 2);
     assert_eq!(power, 2, "não é Dinossauro: sem bônus");
+}
+
+const HELM: &str = "If you would create one or more artifact tokens, instead create those tokens plus an additional Map token.";
+
+fn tokens_named(runner: &GameRunner, name: &str) -> usize {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[*id];
+            obj.controller == P0 && obj.name == name
+        })
+        .count()
+}
+
+fn helm_after(spell_text: &str) -> GameRunner {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_artifact_from_oracle(P0, "Worldwalker Helm", HELM);
+    let spell = {
+        let mut b = scenario.add_spell_to_hand_from_oracle(P0, "Maker", false, spell_text);
+        b.with_mana_cost(ManaCost::zero());
+        b.id()
+    };
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    runner
+}
+
+/// Ficha de artefato criada: vem junto um Mapa.
+#[test]
+fn worldwalker_helm_adds_a_map_to_artifact_tokens() {
+    let runner = helm_after("Create a 1/1 colorless Thopter artifact creature token with flying.");
+    assert_eq!(tokens_named(&runner, "Thopter"), 1);
+    assert_eq!(tokens_named(&runner, "Map"), 1, "a Helm acrescenta um Mapa");
+}
+
+/// Ficha que não é artefato: nada de Mapa.
+#[test]
+fn worldwalker_helm_ignores_non_artifact_tokens() {
+    let runner = helm_after("Create a 1/1 white Soldier creature token.");
+    assert_eq!(tokens_named(&runner, "Soldier"), 1);
+    assert_eq!(tokens_named(&runner, "Map"), 0);
 }
