@@ -32,11 +32,17 @@ pub fn resolve(
     // card) must not deliver the gift because the discard was paid. When not
     // promised, this is a no-op — the sub_ability chain continues to the spell's
     // normal effects.
-    if ability
-        .context
-        .instance_payment_count(crate::types::ability::AdditionalCostOrigin::Gift)
-        == 0
-    {
+    // A context that carries no per-instance payment record (a resolution
+    // built without the cast-time queue) falls back to the legacy flag.
+    let promised = if ability.context.additional_cost_payments.is_empty() {
+        ability.context.additional_cost_paid
+    } else {
+        ability
+            .context
+            .instance_payment_count(crate::types::ability::AdditionalCostOrigin::Gift)
+            > 0
+    };
+    if !promised {
         return Ok(());
     }
 
