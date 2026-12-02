@@ -8851,6 +8851,32 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
             ))
 }
 
+/// CR 601.2b + CR 601.2c: whether `sub` is gated on a specific additional-cost
+/// origin (Gift, Teamwork) that the cast declared unpaid. Only origin-keyed
+/// gates are read: their payment is recorded per instance at declaration, so an
+/// unrelated paid cost (a mandatory discard) cannot satisfy them.
+fn unpaid_origin_cost_gate(sub: &ResolvedAbility) -> bool {
+    match &sub.condition {
+        Some(AbilityCondition::AdditionalCostPaid {
+            subject: crate::types::ability::ObjectScope::Source,
+            origin: Some(origin),
+            origin_ordinal,
+            min_count,
+            ..
+        }) => {
+            let count = origin_ordinal.map_or_else(
+                || sub.context.instance_payment_count(*origin),
+                |ordinal| {
+                    sub.context
+                        .instance_payment_count_for_ordinal(*origin, ordinal)
+                },
+            );
+            count < (*min_count).max(1)
+        }
+        _ => false,
+    }
+}
+
 fn defers_sub_ability_target_selection(effect: &Effect) -> bool {
     matches!(
         effect,
@@ -8907,6 +8933,12 @@ fn announcement_child_disposition(
         ChainStep::SubAbility => {
             if defers_sub_ability_target_selection(&parent.effect) {
                 after_deferred_disposition(child)
+            } else if unpaid_origin_cost_gate(child) {
+                // CR 601.2b + CR 601.2c + CR 702.174a: a rider gated on a specific
+                // additional cost ("if the gift was promised, target creature you
+                // control gets +2/+0") has no target when that cost was declared
+                // unpaid — the declaration precedes target choice.
+                None
             } else if defers_conditional_target_selection(child) {
                 None
             } else if rider_entries_are_inherited(parent, child) {

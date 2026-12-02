@@ -792,17 +792,22 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
 
     let mut alternative_mana_cost_conditional = false;
 
-    let body = if let Some(((), rest)) = nom_on_lower(text, &lower, |input| {
-        value(
-            (),
-            alt((
-                tag("if this spell's additional cost was paid, "),
-                tag("if evidence was collected, "),
+    // CR 702.174a: "if the gift was promised" reads the Gift promise itself, not
+    // any additional cost — a spell with Gift AND a mandatory additional cost
+    // (Sazacap's Brew: "discard a card") must not read the discard as the promise.
+    let mut paid_origin: Option<AdditionalCostOrigin> = None;
+    let body = if let Some((origin, rest)) = nom_on_lower(text, &lower, |input| {
+        alt((
+            value(None, tag("if this spell's additional cost was paid, ")),
+            value(None, tag("if evidence was collected, ")),
+            value(
+                Some(AdditionalCostOrigin::Gift),
                 tag("if the gift was promised, "),
-            )),
-        )
+            ),
+        ))
         .parse(input)
     }) {
+        paid_origin = origin;
         Some(rest.to_string())
     } else if let Some(rest) = strip_alternative_mana_cost_conditional(text, &lower) {
         alternative_mana_cost_conditional = true;
@@ -985,7 +990,11 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
                 } else if alternative_mana_cost_conditional {
                     (body, AbilityCondition::AlternativeManaCostPaid)
                 } else {
-                    (body, AbilityCondition::additional_cost_paid_any())
+                    let condition = paid_origin.map_or_else(
+                        AbilityCondition::additional_cost_paid_any,
+                        AbilityCondition::additional_cost_paid_origin,
+                    );
+                    (body, condition)
                 }
             };
             (Some(condition), body)
@@ -5342,25 +5351,33 @@ fn parse_additional_cost_paid_gate_condition_text(text: &str) -> Option<AbilityC
 
 /// CR 601.2b + CR 702.33b (kicker) + CR 702.174b (gift): A plain conditional
 /// gate ("[effect] if <additional cost was paid>") — as opposed to the
-/// replacement "instead" fold — that all resolve to the shared
-/// `additional_cost_paid_any()` runtime check. Covers kicked, the gift-promised
-/// phrasing (Longstalk Brawl / Coiling Rebirth), and the generic
+/// replacement "instead" fold. Kicked and the generic wording resolve to the
+/// shared `additional_cost_paid_any()` check; the gift-promised phrasing
+/// (Longstalk Brawl / Coiling Rebirth) reads the Gift origin only. Also the generic
 /// "additional cost was paid" wording (used inside `And` gates).
 fn parse_additional_cost_paid_gate_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
-    let (rest, _) = alt((
+    alt((
         value(
-            (),
+            AbilityCondition::additional_cost_paid_any(),
             (
                 alt((tag("it"), tag("that spell"), tag("this spell"))),
                 tag(" was kicked"),
             ),
         ),
-        value((), tag("the gift was promised")),
-        value((), tag("this spell's additional cost was paid")),
-        value((), tag("its additional cost was paid")),
+        // CR 702.174a: the Gift promise specifically, not any additional cost.
+        value(
+            AbilityCondition::additional_cost_paid_origin(AdditionalCostOrigin::Gift),
+            tag("the gift was promised"),
+        ),
+        value(
+            AbilityCondition::additional_cost_paid_any(),
+            alt((
+                tag("this spell's additional cost was paid"),
+                tag("its additional cost was paid"),
+            )),
+        ),
     ))
-    .parse(input)?;
-    Ok((rest, AbilityCondition::additional_cost_paid_any()))
+    .parse(input)
 }
 
 /// CR 601.2f + CR 608.2c: "<effect> if (this spell was | it was | it's) cast

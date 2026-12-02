@@ -1539,7 +1539,12 @@ pub(crate) fn gift_additional_cost() -> AdditionalCost {
 /// resolution time — if the gift wasn't promised, it's a no-op and the spell resolves
 /// normally. If promised, the opponent receives the gift before the spell's other effects.
 pub fn synthesize_gift(face: &mut CardFace) {
-    if face.additional_cost.is_some() {
+    // Idempotency: the delivery wrapper is installed once.
+    if face
+        .abilities
+        .first()
+        .is_some_and(|ability| matches!(&*ability.effect, Effect::GiftDelivery { .. }))
+    {
         return;
     }
     // Use rfind (last match) because the MTGJSON bare "Gift" keyword defaults to
@@ -1554,7 +1559,12 @@ pub fn synthesize_gift(face: &mut CardFace) {
     };
 
     // Gift uses a zero-cost optional additional cost — the "cost" is just a decision.
-    face.additional_cost = Some(gift_additional_cost());
+    // CR 601.2b + CR 702.174a: a printed additional cost (Sazacap's Brew: "discard
+    // a card") keeps the face slot; the promise still composes through the
+    // Gift-origin queue instance (`effective_gift_additional_cost_instances`).
+    if face.additional_cost.is_none() {
+        face.additional_cost = Some(gift_additional_cost());
+    }
 
     // Inject GiftDelivery as a wrapper around the first spell ability.
     // The delivery effect is a no-op when the gift wasn't promised, so the
