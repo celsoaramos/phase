@@ -10023,6 +10023,13 @@ fn try_parse_that_many_counters(lower: &str, ctx: &mut ParseContext) -> Option<E
         {
             // CR 608.2k: Bare pronoun — context-dependent
             resolve_it_pronoun(ctx)
+        } else if super::super::oracle_target::resolve_demonstrative_target(on_rest, ctx).is_some()
+        {
+            // CR 608.2k + CR 301.5a: trigger-context "that creature" (Aveline de
+            // Grandpré: "Whenever a creature you control with deathtouch deals combat
+            // damage to a player, put that many +1/+1 counters on that creature") is
+            // the triggering source, as in the fixed-count put-counter path.
+            TargetFilter::TriggeringSource
         } else {
             let (t, _) =
                 ctx.with_player_antecedents(|scoped| parse_target_with_ctx(on_rest, scoped));
