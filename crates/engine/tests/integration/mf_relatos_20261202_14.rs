@@ -8,7 +8,6 @@
 //! podia ser conjurada (CR 702.174a — o alvo só existe com o presente prometido).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;

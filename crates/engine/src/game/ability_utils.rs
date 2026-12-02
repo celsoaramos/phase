@@ -8864,6 +8864,11 @@ fn unpaid_origin_cost_gate(sub: &ResolvedAbility) -> bool {
             min_count,
             ..
         }) => {
+            // A context built without the cast-time queue carries no
+            // per-instance record: read the legacy single flag.
+            if sub.context.additional_cost_payments.is_empty() {
+                return !sub.context.additional_cost_paid;
+            }
             let count = origin_ordinal.map_or_else(
                 || sub.context.instance_payment_count(*origin),
                 |ordinal| {

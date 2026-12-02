@@ -27925,6 +27925,11 @@ pub(crate) fn evaluate_condition(
             | crate::types::ability::ObjectScope::Anaphoric
             | crate::types::ability::ObjectScope::Demonstrative => {
                 if let Some(origin) = origin {
+                    // A context built without the cast-time queue carries no
+                    // per-instance record: read the legacy single flag.
+                    if ability.context.additional_cost_payments.is_empty() {
+                        return ability.context.additional_cost_paid;
+                    }
                     let count = origin_ordinal.map_or_else(
                         || ability.context.instance_payment_count(*origin),
                         |ordinal| {
