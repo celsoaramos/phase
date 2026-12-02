@@ -198,13 +198,21 @@ fn beneficial_creature_spell_has_no_friendly_recipient(ctx: &PolicyContext<'_>) 
         return false;
     }
 
-    let has_friendly_creature = ctx.state.battlefield.iter().any(|&id| {
-        ctx.state.objects.get(&id).is_some_and(|object| {
-            object.controller == ctx.ai_player
-                && object.card_types.core_types.contains(&CoreType::Creature)
+    let friendly_creatures = ctx
+        .state
+        .battlefield
+        .iter()
+        .filter(|&&id| {
+            ctx.state.objects.get(&id).is_some_and(|object| {
+                object.controller == ctx.ai_player
+                    && object.card_types.core_types.contains(&CoreType::Creature)
+            })
         })
-    });
-    if has_friendly_creature {
+        .count();
+    // CR 601.2h: a mandatory "sacrifice a creature" additional cost is paid before
+    // the spell resolves, so the sacrificed creature never receives the upside
+    // (Duty Beyond Death with the AI's only creature).
+    if friendly_creatures > required_creature_sacrifices(ctx) {
         return false;
     }
 
@@ -217,6 +225,32 @@ fn beneficial_creature_spell_has_no_friendly_recipient(ctx: &PolicyContext<'_>) 
     }) && !effects
         .iter()
         .any(|effect| untargeted_effect_confirms_ai_payoff(ctx, effect))
+}
+
+/// Number of creatures a hand cast's mandatory additional cost sacrifices
+/// ("As an additional cost to cast this spell, sacrifice a creature"). Any other
+/// cost shape — optional, a choice between legs, an aggregate requirement, or a
+/// sacrifice filter that is not creature-only — counts zero (fail-open).
+fn required_creature_sacrifices(ctx: &PolicyContext<'_>) -> usize {
+    use engine::types::ability::{AdditionalCost, SacrificeRequirement, TypeFilter};
+    let Some(source) = ctx.source_object() else {
+        return 0;
+    };
+    let Some(AdditionalCost::Required(AbilityCost::Sacrifice(sacrifice))) =
+        source.additional_cost.as_ref()
+    else {
+        return 0;
+    };
+    let SacrificeRequirement::Count { count } = sacrifice.requirement else {
+        return 0;
+    };
+    let TargetFilter::Typed(typed) = &sacrifice.target else {
+        return 0;
+    };
+    if typed.type_filters.as_slice() != [TypeFilter::Creature] {
+        return 0;
+    }
+    count as usize
 }
 
 fn cast_has_unpayable_self_etb_may_cost(ctx: &PolicyContext<'_>) -> bool {
@@ -9332,5 +9366,62 @@ mod tests {
             let score = pre_cast_score_for_spell(&state, id);
             assert!(score <= -8.0, "expected the ETB whiff, got {score}");
         }
+    }
+
+    /// Duty Beyond Death: sacrificing the AI's only creature as the additional
+    /// cost leaves no creature to gain indestructible or the counter.
+    #[test]
+    fn duty_beyond_death_rejected_when_the_sacrifice_takes_the_only_creature() {
+        let mut state = make_state();
+        state.phase = Phase::PreCombatMain;
+        state.active_player = PlayerId(0);
+        state.priority_player = PlayerId(0);
+        state.waiting_for = WaitingFor::Priority {
+            player: PlayerId(0),
+        };
+        add_creature(&mut state, PlayerId(0), "Only Creature", 3, 3);
+        add_creature(&mut state, PlayerId(1), "Opponent Creature", 1, 2);
+
+        let spell_id = create_object(
+            &mut state,
+            CardId(90_011),
+            PlayerId(0),
+            "Duty Beyond Death".to_string(),
+            Zone::Hand,
+        );
+        let spell = state.objects.get_mut(&spell_id).unwrap();
+        spell.card_types.core_types.push(CoreType::Instant);
+        spell.mana_cost = ManaCost::zero();
+        *Arc::make_mut(&mut spell.abilities) = parsed_abilities(
+            "Duty Beyond Death",
+            "Creatures you control gain indestructible until end of turn. Put a +1/+1 counter \
+             on each creature you control.",
+            &[],
+            &["Instant"],
+        );
+        spell.additional_cost = Some(AdditionalCost::Required(AbilityCost::Sacrifice(
+            SacrificeCost::count(TargetFilter::Typed(TypedFilter::creature()), 1),
+        )));
+
+        let candidate = engine::ai_support::candidate_actions(&state)
+            .into_iter()
+            .find(|candidate| {
+                matches!(candidate.action, GameAction::CastSpell { object_id, .. } if object_id == spell_id)
+            })
+            .expect("the engine must offer the cast before the policy rejects it");
+        let verdict = |state: &GameState| {
+            shared_registry_verdicts_for(state, &candidate)
+                .into_iter()
+                .find(|(id, _)| *id == PolicyId::AntiSelfHarm)
+                .map(|(_, verdict)| verdict)
+        };
+        assert!(matches!(
+            verdict(&state),
+            Some(PolicyVerdict::Reject { reason })
+                if reason.kind == "anti_self_harm_beneficial_creature_spell_no_friendly_recipient"
+        ));
+
+        add_creature(&mut state, PlayerId(0), "Second Creature", 2, 2);
+        assert!(matches!(verdict(&state), Some(PolicyVerdict::Score { .. })));
     }
 }
