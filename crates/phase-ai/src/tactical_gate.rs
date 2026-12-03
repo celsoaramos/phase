@@ -96,6 +96,7 @@ mod mf_flags_1128;
 mod mf_flags_1129;
 mod mf_flags_1130;
 mod mf_flags_1201;
+mod mf_flags_1203;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -370,6 +371,13 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // discarding a card each upkeep to ping a player at 32 life. Proof-backed;
     // fails open.
     if let Some(decision) = mf_flags_1201::assess_discard_face_burn(ctx) {
+        return decision;
+    }
+
+    // 03/12/2026 ("jogada ruim do robô" a026d40a, 991b00fa): Evolution Witness
+    // ("{1}{G}: Adapt 2.") activated over and over while it already had +1/+1
+    // counters — adapt does nothing then (CR 701.46a). Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1203::assess_adapt_already_adapted(ctx) {
         return decision;
     }
 
