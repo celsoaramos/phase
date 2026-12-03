@@ -634,8 +634,43 @@ fn strip_spell_casting_copiable_characteristics(obj: &mut GameObject) {
     obj.base_keywords.retain(|kw| !kw.is_spell_casting_only());
     obj.trigger_definitions
         .retain(|entry| !is_cast_payment_gated_trigger(entry.definition()));
-    Arc::make_mut(&mut obj.base_trigger_definitions)
-        .retain(|trig| !is_cast_payment_gated_trigger(trig));
+    if !obj
+        .base_trigger_definitions
+        .iter()
+        .any(is_cast_payment_gated_trigger)
+    {
+        return;
+    }
+    // The copiable base set carries one printed origin per slot (CR 707.2);
+    // strip both in lockstep and reinstall, so the printed slots are
+    // re-materialized against the shorter set. Retaining only the definitions
+    // left the origins at the old length, and every later save/undo refused the
+    // state ("copiable trigger origins do not align with the active base set").
+    let origins = std::mem::take(&mut obj.base_trigger_printed_origins);
+    let keep: Vec<bool> = obj
+        .base_trigger_definitions
+        .iter()
+        .map(|trig| !is_cast_payment_gated_trigger(trig))
+        .collect();
+    let definitions: Vec<_> = obj
+        .base_trigger_definitions
+        .iter()
+        .zip(&keep)
+        .filter(|(_, keep)| **keep)
+        .map(|(trig, _)| trig.clone())
+        .collect();
+    let origins: Vec<_> = if origins.len() == keep.len() {
+        origins
+            .into_iter()
+            .zip(&keep)
+            .filter(|(_, keep)| **keep)
+            .map(|(origin, _)| origin)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    obj.install_copiable_trigger_base_definitions(Arc::new(definitions), Arc::new(origins))
+        .expect("trigger base-set generation must not overflow");
 }
 
 /// CR 111.10 + CR 702.175a: When a card-related token preset exists (Offspring,
