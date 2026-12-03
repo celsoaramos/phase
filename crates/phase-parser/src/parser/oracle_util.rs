@@ -2759,6 +2759,7 @@ fn mask_granting_self_reference_in_quotes(
     let mut result = String::with_capacity(text.len());
     let mut line = 0;
     let mut linked: &[&str] = &[];
+    let mut self_grant = false;
     for (seg_idx, segment) in text.split('"').enumerate() {
         if seg_idx > 0 {
             result.push('"');
@@ -2768,7 +2769,9 @@ fn mask_granting_self_reference_in_quotes(
             for (name, case_sensitive) in &variants {
                 let (next, refused) =
                     mask_name_occurrences_in_segment(&masked, name, *case_sensitive, linked);
-                if refused {
+                // CR 201.5a: in a SELF-grant ("<name> gains \"…<name>…\"") the granter is
+                // the host, so a name the masker refuses still names the right object as `~`.
+                if refused && !self_grant {
                     refused_lines.insert(line);
                 }
                 masked = next;
@@ -2776,15 +2779,36 @@ fn mask_granting_self_reference_in_quotes(
             result.push_str(&masked);
         } else {
             result.push_str(segment);
-            linked = if ends_in_position(&segment.to_ascii_lowercase(), &["emblem with "]) {
+            let lower = segment.to_ascii_lowercase();
+            linked = if ends_in_position(&lower, &["emblem with "]) {
                 EMBLEM_LINKED_PREFIXES
             } else {
                 &[]
             };
+            self_grant = names_self_grant(&lower, &variants);
         }
         line += segment.matches('\n').count();
     }
     (result, refused_lines)
+}
+
+/// CR 201.5a: whether the unquoted text before a quoted body ends in "<card name> gains " —
+/// the card granting the quoted ability to ITSELF (Iron Fist, Living Weapon; Ms. Marvel,
+/// Kamala Khan), where every by-name reference in the body names the host.
+fn names_self_grant(lower_prefix: &str, variants: &[(String, bool)]) -> bool {
+    let Some(head) = lower_prefix.strip_suffix("gains ") else {
+        return false;
+    };
+    let head = head.trim_end();
+    variants.iter().any(|(name, _)| {
+        head.strip_suffix(name.to_ascii_lowercase().as_str())
+            .is_some_and(|before| {
+                !before
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric)
+            })
+    })
 }
 
 /// Word-boundary-aware, case-insensitive replacement of `name` occurrences with

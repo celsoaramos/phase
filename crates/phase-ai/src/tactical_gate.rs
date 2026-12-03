@@ -287,8 +287,105 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // `search::fallback_action`, which emits CancelCast when the scored
         // pool is empty.
         GameAction::CancelCast => GateDecision::Reject,
+        GameAction::ChooseReplacement { index: 0 } if dredge_strands_library(ctx) => {
+            GateDecision::Reject
+        }
         _ => GateDecision::Allow,
     }
+}
+
+/// CR 701.21a + CR 122.1: an activation that sacrifices a creature and only puts a counter
+/// on its own source (Spawning Pit: "Sacrifice a creature: Put a charge counter on this
+/// artifact") trades a creature for a counter. It is worth it only when that creature dies
+/// anyway — an opponent's stack entry targets a creature the AI controls, or combat damage
+/// is about to be dealt — so outside those windows it is refused (the robot sacrificed its
+/// commander and every creature at the opponent's upkeep, 02/12/2026).
+fn sacrifice_outlet_only_grows_itself(ctx: &PolicyContext<'_>) -> bool {
+    let GameAction::ActivateAbility {
+        source_id,
+        ability_index,
+        ..
+    } = &ctx.candidate.action
+    else {
+        return false;
+    };
+    let Some(def) = ctx
+        .state
+        .objects
+        .get(source_id)
+        .and_then(|object| object.abilities.get(*ability_index))
+    else {
+        return false;
+    };
+    if def.sub_ability.is_some() || def.condition.is_some() {
+        return false;
+    }
+    if !matches!(
+        &*def.effect,
+        Effect::PutCounter {
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    ) {
+        return false;
+    }
+    let Some(AbilityCost::Sacrifice(sacrifice)) = def.cost.as_ref() else {
+        return false;
+    };
+    !matches!(sacrifice.target, TargetFilter::SelfRef)
+        && !ai_creature_dies_anyway(ctx.state, ctx.ai_player)
+}
+
+/// Whether a creature the AI controls is about to die regardless of the AI's choice: an
+/// opponent's stack entry targets it, or the combat damage step is near.
+fn ai_creature_dies_anyway(state: &GameState, ai_player: PlayerId) -> bool {
+    if matches!(state.phase, Phase::DeclareBlockers | Phase::CombatDamage) {
+        return true;
+    }
+    let ai_creature = |id: &ObjectId| {
+        state.objects.get(id).is_some_and(|object| {
+            object.controller == ai_player
+                && object.zone == Zone::Battlefield
+                && object.card_types.core_types.contains(&CoreType::Creature)
+        })
+    };
+    state
+        .stack
+        .iter()
+        .filter(|entry| entry.controller != ai_player)
+        .filter_map(|entry| entry.ability())
+        .any(|ability| {
+            ability
+                .targets
+                .iter()
+                .any(|target| matches!(target, TargetRef::Object(id) if ai_creature(id)))
+        })
+}
+
+/// Cards the AI keeps in its library before it accepts a dredge: below this, each dredge
+/// mills toward an empty library (The Gitrog Monster + The Necrobloom milled the AI out).
+const DREDGE_LIBRARY_RESERVE: usize = 10;
+
+/// CR 702.52a + CR 704.5b: accepting the parked optional dredge ("you may instead mill N
+/// cards") would leave the AI's library below [`DREDGE_LIBRARY_RESERVE`]. Declining draws
+/// the card normally, so the decline branch is always there.
+fn dredge_strands_library(ctx: &PolicyContext<'_>) -> bool {
+    let WaitingFor::ReplacementChoice { player, .. } = &ctx.decision.waiting_for else {
+        return false;
+    };
+    if *player != ctx.ai_player {
+        return false;
+    }
+    let Some(n) = engine::game::replacement::pending_optional_dredge_value(ctx.state) else {
+        return false;
+    };
+    let library = ctx
+        .state
+        .players
+        .iter()
+        .find(|p| p.id == ctx.ai_player)
+        .map_or(0, |p| p.library.len());
+    library < n as usize + DREDGE_LIBRARY_RESERVE
 }
 
 fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
@@ -333,6 +430,10 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
                 }
             }
         }
+    }
+
+    if sacrifice_outlet_only_grows_itself(ctx) {
+        return GateDecision::Reject;
     }
 
     // When a lethal attack is available (opponent has no untapped blockers and AI has

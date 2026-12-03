@@ -53,6 +53,7 @@ use super::oracle_attraction::parse_attraction_visit_triggers;
 use super::oracle_casting::{
     additional_cost_line_text, extract_spend_only_on_x_prefix, is_cast_this_spell_only_line,
     parse_additional_cost_line, parse_casting_restriction_line, parse_spell_casting_option_line,
+    repeatable_sacrifice_cost, split_additional_cost_copy_per_sacrifice,
     split_additional_cost_trailing_spell_reduction,
 };
 use super::oracle_class::parse_class_oracle_text;
@@ -6482,10 +6483,45 @@ fn parse_normalized_oracle_ir(
             .map(|text| (text, text.to_lowercase()))
             .filter(|(_, text_lower)| !is_defiler_cost_pattern(text_lower))
         {
+            let (cost_text, copy_per_sacrifice) =
+                split_additional_cost_copy_per_sacrifice(cost_text, &cost_text_lower);
+            let cost_text_lower = cost_text.to_lowercase();
             let (cost_line, trailing_reduction) =
                 split_additional_cost_trailing_spell_reduction(cost_text, &cost_text_lower);
             let cost_lower = cost_line.to_lowercase();
             result.additional_cost = parse_additional_cost_line(&cost_lower, cost_line);
+            if copy_per_sacrifice {
+                // CR 601.2b + CR 707.10: "you may sacrifice one or more <type>. When you do,
+                // copy this spell for each <type> sacrificed this way" (Plumb the Forbidden).
+                match result
+                    .additional_cost
+                    .take()
+                    .and_then(repeatable_sacrifice_cost)
+                {
+                    Some(cost) => {
+                        result.additional_cost = Some(cost);
+                        emitter.trigger_ir_at(
+                            item_line,
+                            TriggerNodeIr::from_definition(
+                                &line,
+                                copy_per_sacrifice_trigger(&line),
+                            ),
+                        );
+                    }
+                    None => {
+                        result.additional_cost = parse_additional_cost_line(&cost_lower, cost_line);
+                        emitter.unsupported_ir_at(
+                            item_line,
+                            UnsupportedAbilityIr::new(
+                                UnsupportedAbilityCategory::StaticStructure,
+                                &line,
+                                &line,
+                            ),
+                            min_x_value,
+                        );
+                    }
+                }
+            }
             if result.additional_cost.is_some() {
                 additional_cost_line.get_or_insert(item_line);
             }
@@ -13841,6 +13877,41 @@ pub(crate) fn normalize_activated_mana_instead_delta(def: &mut AbilityDefinition
     }
     *replacement_count = delta;
     sub.condition = Some(*inner);
+}
+
+/// CR 707.10 + CR 601.2b: the reflexive "When you do, copy this spell for each <type>
+/// sacrificed this way" of a repeatable sacrifice additional cost. Each payment sacrificed
+/// one object, so the copies are the cast-time payment count (the Replicate model).
+fn copy_per_sacrifice_trigger(description: &str) -> TriggerDefinition {
+    let mut def = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::CopySpell {
+            target: TargetFilter::SelfRef,
+            retarget: crate::types::ability::CopyRetargetPermission::MayChooseNewTargets,
+            copier: None,
+            additional_modifications: Vec::new(),
+            starting_loyalty_from_casualty_sacrifice: false,
+        },
+    )
+    .condition(
+        crate::types::ability::AbilityCondition::AdditionalCostPaid {
+            subject: crate::types::ability::ObjectScope::Source,
+            source: crate::types::ability::AdditionalCostPaymentSource::NonKicker,
+            origin: None,
+            origin_ordinal: None,
+            variant: None,
+            kicker_cost: None,
+            min_count: 1,
+        },
+    );
+    def.repeat_for = Some(QuantityExpr::Ref {
+        qty: QuantityRef::AdditionalCostPaymentCount,
+    });
+    TriggerDefinition::new(TriggerMode::SpellCast)
+        .valid_card(TargetFilter::SelfRef)
+        .trigger_zones(vec![Zone::Stack])
+        .execute(def)
+        .description(description.to_string())
 }
 
 #[cfg(test)]
