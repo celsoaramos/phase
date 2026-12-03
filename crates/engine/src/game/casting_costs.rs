@@ -16202,14 +16202,7 @@ fn auto_tap_mana_sources_inner(
         .iter()
         .find(|p| p.id == player)
         .is_some_and(|p| p.mana_pool.total() > 0);
-    let (
-        AutoTapPlan {
-            mut to_tap,
-            used_sources,
-            ..
-        },
-        nested_row_policy,
-    ) = choose_auto_tap_plan(
+    let (plan, nested_row_policy) = choose_auto_tap_plan(
         state,
         available,
         &needs,
@@ -16218,6 +16211,39 @@ fn auto_tap_mana_sources_inner(
         row_policy,
         floating_mana,
     );
+    // CR 118.10 + CR 106.4: With every row, a selected row's mana sub-cost
+    // that the sources this plan leaves unused can fund (against an empty pool,
+    // `planned_mana_sub_costs_fundable`) is paid FIRST, before this plan's
+    // other rows float mana. Otherwise the nested payment reduces its generic
+    // pips against that floating mana and takes a unit the outer cost needs
+    // (Golgari Signet beside a `{T}: Add {C}` land: the `{C}` floated, paid the
+    // Signet's `{1}`, and the outer `{1}` was left unpaid). When unused sources
+    // cannot fund it, the sub-cost still relies on the plan's surplus (Sol Ring
+    // beside a Signet), so the float-first order stays.
+    let all_rows_sub_cost_first = nested_row_policy == AutoTapRowPolicy::AllRows
+        && plan.to_tap.iter().any(|option| {
+            option.ability_index.is_some_and(|ability_index| {
+                state
+                    .objects
+                    .get(&option.object_id)
+                    .and_then(|object| object.abilities.get(ability_index))
+                    .is_some_and(|ability| {
+                        mana_abilities::mana_sub_cost_of(&ability.cost).is_some()
+                    })
+            })
+        })
+        && planned_mana_sub_costs_fundable(
+            state,
+            available,
+            &plan,
+            &mut plan.used_sources.clone(),
+            floating_mana,
+        );
+    let AutoTapPlan {
+        mut to_tap,
+        used_sources,
+        ..
+    } = plan;
 
     // Phase 3: activate each selected mana source.
     //
@@ -16231,7 +16257,8 @@ fn auto_tap_mana_sources_inner(
     // sub-cost is planned against the same empty pool and unused sources the
     // check planned it against, before any of this plan's mana floats.
     // This preserves the plan and `used_sources` reservation; it changes only order.
-    let sub_cost_rows_first = nested_row_policy == AutoTapRowPolicy::WithoutAvoidableDrawbacks;
+    let sub_cost_rows_first =
+        nested_row_policy == AutoTapRowPolicy::WithoutAvoidableDrawbacks || all_rows_sub_cost_first;
     to_tap.sort_by_key(|option| {
         let has_sub_cost = option.ability_index.is_some_and(|ability_index| {
             state
