@@ -218,6 +218,9 @@ pub(crate) fn gate_prepared_candidates(
 
 fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
     match &ctx.candidate.action {
+        GameAction::ChooseReplacement { index: 0 } if dredge_strands_library(ctx) => {
+            GateDecision::Reject
+        }
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => assess_pre_cast(ctx),
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
             assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
@@ -287,9 +290,6 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         // `search::fallback_action`, which emits CancelCast when the scored
         // pool is empty.
         GameAction::CancelCast => GateDecision::Reject,
-        GameAction::ChooseReplacement { index: 0 } if dredge_strands_library(ctx) => {
-            GateDecision::Reject
-        }
         _ => GateDecision::Allow,
     }
 }
