@@ -15,6 +15,11 @@
 //! - a search was silently dropped.
 //!
 //! Field report: Dragon's Approach against two Rest in Peace, AI x AI.
+//!
+//! CR 608.2d + CR 701.13a: the optional is "exile this spell AND four cards
+//! named Dragon's Approach"; with fewer than four copies it is an impossible
+//! option and is not asked, so every test that needs the question puts the
+//! four copies in the graveyard.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
@@ -115,7 +120,7 @@ fn assert_settled(t: &mut Table) {
 
 #[test]
 fn two_rest_in_peace_still_ask_the_optional_and_exile_the_spell_last() {
-    let mut t = table(2, 0, DRAGONS_APPROACH);
+    let mut t = table(2, 4, DRAGONS_APPROACH);
     cast_and_resolve(&mut t);
 
     // CR 608.2d: the "you may" is asked while the spell is still resolving.
@@ -140,6 +145,9 @@ fn two_rest_in_peace_still_ask_the_optional_and_exile_the_spell_last() {
 
     assert_eq!(zone(&t.runner, t.spell), Zone::Exile);
     assert_eq!(zone(&t.runner, t.dragon), Zone::Library);
+    for copy in &t.copies {
+        assert_eq!(zone(&t.runner, *copy), Zone::Graveyard);
+    }
     assert_settled(&mut t);
 }
 
@@ -156,8 +164,19 @@ fn two_rest_in_peace_with_the_four_copies_pay_the_optional() {
     t.runner
         .act(GameAction::DecideOptionalEffect { accept: true })
         .unwrap();
-    for _ in 0..4 {
+    let mut chose_copies = false;
+    for _ in 0..6 {
         match &t.runner.state().waiting_for {
+            // CR 701.13a: the player chooses which four copies to exile.
+            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+                assert_eq!(*count, 4);
+                assert!(t.copies.iter().all(|copy| cards.contains(copy)));
+                let copies = t.copies.clone();
+                t.runner
+                    .act(GameAction::SelectCards { cards: copies })
+                    .unwrap();
+                chose_copies = true;
+            }
             WaitingFor::SearchChoice { cards, .. } => {
                 assert!(cards.contains(&t.dragon));
                 let dragon = t.dragon;
@@ -175,16 +194,20 @@ fn two_rest_in_peace_with_the_four_copies_pay_the_optional() {
     assert_eq!(zone(&t.runner, t.dragon), Zone::Battlefield);
     // The spell exiled itself from the stack, so it had no graveyard move left.
     assert_eq!(zone(&t.runner, t.spell), Zone::Exile);
-    // The "four cards named …" half of the cost is not parsed yet (it reaches
-    // the engine as an unrecognized clause), so the copies are not checked here.
-    assert_eq!(t.copies.len(), 4);
+    // When the engine reads the "four cards named …" half, the chosen copies
+    // are exiled with the spell.
+    if chose_copies {
+        for copy in &t.copies {
+            assert_eq!(zone(&t.runner, *copy), Zone::Exile);
+        }
+    }
     assert_settled(&mut t);
 }
 
 #[test]
 fn one_rest_in_peace_still_asks_the_optional() {
     // No ordering question: the single replacement applies by itself.
-    let mut t = table(1, 0, DRAGONS_APPROACH);
+    let mut t = table(1, 4, DRAGONS_APPROACH);
     cast_and_resolve(&mut t);
     assert!(matches!(
         t.runner.state().waiting_for,
