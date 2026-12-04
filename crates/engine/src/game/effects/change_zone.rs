@@ -555,6 +555,54 @@ fn object_derived_performer(
     })
 }
 
+/// CR 608.2d + CR 701.13a: an optional exact-count graveyard exile chosen on
+/// resolution ("you may exile four cards named Sphinx's Approach from your
+/// graveyard. If you do, …"; Aegis Sculptor's "you may exile two cards from your
+/// graveyard. If you do, …") is an impossible option when fewer legal cards than
+/// the required count are there — the player can't choose to do it, so its "if
+/// you do" never happens.
+pub(crate) fn optional_exact_graveyard_exile_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    let Effect::ChangeZone {
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Exile,
+        target: target_filter @ TargetFilter::Typed(_),
+        up_to: false,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    let Some(spec) = ability.multi_target.as_ref() else {
+        return false;
+    };
+    // An "any player may" offer keeps its per-player prompt authority
+    // (`exact_scoped_graveyard_exile_is_infeasible`).
+    if ability.optional_for.is_some()
+        || ability.target_choice_timing != TargetChoiceTiming::Resolution
+        || ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
+    {
+        return false;
+    }
+    let filter_controller =
+        crate::game::effects::controller_for_relative_filter(state, ability, target_filter);
+    let candidates = resolution_zone_candidates(
+        state,
+        ability,
+        target_filter,
+        filter_controller,
+        &[Zone::Graveyard],
+        Zone::Exile,
+    );
+    crate::game::ability_utils::resolve_multi_target_bounds(state, ability, spec, candidates.len())
+        .is_err()
+}
+
 /// CR 608.2d + CR 701.13a: report whether this exact optional-for-any-player
 /// graveyard-exile instruction lacks enough legal cards for its exact
 /// resolution-time selection. Adjacent ChangeZone shapes return `None` so the

@@ -12503,6 +12503,27 @@ pub(super) fn parse_exile_ast(
     // this branch from swallowing adjacent exile classes.
     if let Some((count, target_text)) = parse_exile_count_prefix(rest_text, rest_lower) {
         let (target, remainder) = parse_target_with_ctx(target_text, ctx);
+        // CR 107.1 + CR 404.1: a named-card class ("four cards named Sphinx's
+        // Approach from your graveyard") ends its target phrase at the card
+        // name, leaving the graveyard source as remainder. Attach that source
+        // through the shared graveyard composer so the exact count survives.
+        let (target, remainder) = if target.extract_in_zone().is_none() {
+            let (_, composed) = super::compose_exile_graveyard_origin_and_target(
+                super::infer_origin_zone(rest_lower),
+                target,
+                target_text,
+                remainder,
+                ctx,
+                EffectScope::Single,
+            );
+            if composed.extract_in_zone() == Some(Zone::Graveyard) {
+                (composed, "")
+            } else {
+                (composed, remainder)
+            }
+        } else {
+            (target, remainder)
+        };
         let is_card_filter = matches!(
             &target,
             TargetFilter::Typed(filter) if filter.type_filters == vec![TypeFilter::Card]

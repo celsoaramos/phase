@@ -1428,6 +1428,9 @@ fn parse_exile_n_of_them_face_down(lower: &str) -> Option<(u32, Vec<(CounterType
 }
 
 pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
+    if let Some(reordered) = reorder_self_and_named_graveyard_exile(text) {
+        return split_clause_sequence(&reordered);
+    }
     let mut chunks = Vec::new();
     let mut current = String::new();
     let mut chars = text.chars().peekable();
@@ -1960,6 +1963,56 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
 
     push_clause_chunk(&mut chunks, &current, None);
     chunks
+}
+
+/// CR 608.2c + CR 608.2d: "you may exile ~ and N [other] cards named X from your
+/// graveyard. If you do, …" (Sphinx's Approach, Dragon's Approach) is ONE
+/// optional instruction: the player can choose to do it only when all N named
+/// cards are there, and "if you do" means the whole exile happened. Split at the
+/// " and ", the self-exile alone satisfied the "if you do" even with an empty
+/// graveyard while the named cards fell into an `Unimplemented` gap.
+///
+/// The named-card exile is the part that can fail, so it becomes the optional
+/// instruction itself ("[you may] exile N cards named X from your graveyard" —
+/// the "you may" frame is often stripped before the chunker sees the body), and
+/// the self-exile follows it gated on that instruction ("If you do, exile ~"); the
+/// card's own "If you do" sentence keeps reading the same performed signal.
+fn reorder_self_and_named_graveyard_exile(text: &str) -> Option<String> {
+    type E<'a> = OracleError<'a>;
+    let lower = text.to_ascii_lowercase();
+    let (after_head, head) = take_until::<_, _, E>("exile ").parse(lower.as_str()).ok()?;
+    let (after_and, _) = (
+        tag::<_, _, E>("exile "),
+        alt((tag::<_, _, E>("~"), tag("this spell"), tag("this card"))),
+        tag::<_, _, E>(" and "),
+    )
+        .parse(after_head)
+        .ok()?;
+    let (after_quantity, _) = (
+        nom_primitives::parse_number,
+        tag::<_, _, E>(" "),
+        opt(tag::<_, _, E>("other ")),
+    )
+        .parse(after_and)
+        .ok()?;
+    let (after_count, _) = tag::<_, _, E>("cards named ").parse(after_quantity).ok()?;
+    let (after_name, _) = take_until::<_, _, E>(" from your graveyard")
+        .parse(after_count)
+        .ok()?;
+    let (tail, _) = (
+        tag::<_, _, E>(" from your graveyard"),
+        peek(alt((tag::<_, _, E>("."), eof))),
+    )
+        .parse(after_name)
+        .ok()?;
+    let offset = |rest: &str| lower.len() - rest.len();
+    let head_text = &text[..head.len()];
+    let count_text = &text[offset(after_and)..offset(after_quantity)];
+    let name_text = &text[offset(after_count)..offset(after_name)];
+    let tail_text = &text[offset(tail)..];
+    Some(format!(
+        "{head_text}exile {count_text}cards named {name_text} from your graveyard. If you do, exile ~{tail_text}"
+    ))
 }
 
 /// CR 608.2c: split a subject-elided "… and gains control of …" continuation
@@ -3148,7 +3201,13 @@ fn starts_clause_text_lower(s: &str) -> bool {
         value((), tag("this ")),
         value((), tag("those ")),
     )))
-    .or(value((), tag("open ")))
+    .or(alt((
+        value((), tag("open ")),
+        // CR 701.47a: "amass <Type> N" is an imperative keyword action, so it can
+        // start a chained clause ("Draw two cards, then amass Zombies X, where X
+        // is the number of cards in your hand." — Commence the Endgame).
+        value((), tag("amass ")),
+    )))
     .or(alt((
         value((), tag("conjure ")),
         value((), tag("target ")),

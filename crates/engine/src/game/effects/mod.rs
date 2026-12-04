@@ -17048,6 +17048,13 @@ fn optional_effect_is_infeasible(state: &GameState, ability: &ResolvedAbility) -
             target: TargetFilter::ParentTarget,
             ..
         } => ability.parent_target_missing_reason.is_some(),
+        // CR 608.2d + CR 701.13a: an exact-count graveyard exile with fewer
+        // legal cards than the count is an impossible option (Sphinx's
+        // Approach, Aegis Sculptor).
+        Effect::ChangeZone {
+            target: TargetFilter::Typed(_),
+            ..
+        } if change_zone::optional_exact_graveyard_exile_is_infeasible(state, ability) => true,
         // CR 608.2d + CR 400.7: "you may return this card from your graveyard to
         // the battlefield" is impossible once the source can no longer move.
         // Hydrate event-context targets first, exactly as resolution does.
@@ -23203,7 +23210,23 @@ fn resolve_chain_body(
     // choice. This must run after player_scope binding so scoped abilities test
     // conditions relative to the scoped player.
     if let Some(ref condition) = ability.condition {
-        if !evaluate_condition(condition, state, ability) {
+        // CR 603.12: a reflexive body resumed from a parked parent (Dream Eater's
+        // "surveil 4. When you do, you may return …" after the `SurveilChoice`)
+        // carries its own "you may" on `ability.optional`. The `WhenYouDo` gate
+        // asks whether the PARENT's optional action was declined — the inline
+        // path evaluates it against the parent — so the reflexive's own,
+        // not-yet-asked "may" must not read as a declined parent here. That
+        // choice is made when the reflexive ability resolves.
+        let reflexive_gate_ability;
+        let condition_ability = if ability.optional && condition.has_when_you_do_marker() {
+            let mut gate = ability.clone();
+            gate.optional = false;
+            reflexive_gate_ability = gate;
+            &reflexive_gate_ability
+        } else {
+            ability
+        };
+        if !evaluate_condition(condition, state, condition_ability) {
             // CR 608.2c: A skipped return instruction has a settled empty
             // result. Publish before an independent following instruction can
             // read it. An alternative branch declaring this SAME instruction
