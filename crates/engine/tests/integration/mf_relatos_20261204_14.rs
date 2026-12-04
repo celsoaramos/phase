@@ -16,6 +16,9 @@ use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
+const REST_IN_PEACE: &str =
+    "If a card or token would be put into a graveyard from anywhere, exile it instead.";
+
 const SPHINXS_APPROACH: &str = "Draw two cards. Then you may exile this spell and four cards named Sphinx's Approach from your graveyard. If you do, search your library for a Sphinx creature card, put it onto the battlefield, then shuffle.";
 
 fn approach_board(
@@ -26,8 +29,23 @@ fn approach_board(
     engine::types::identifiers::ObjectId,
     Vec<engine::types::identifiers::ObjectId>,
 ) {
+    approach_board_with(in_graveyard, 0)
+}
+
+fn approach_board_with(
+    in_graveyard: usize,
+    rest_in_peace: usize,
+) -> (
+    engine::game::scenario::GameRunner,
+    engine::types::identifiers::ObjectId,
+    engine::types::identifiers::ObjectId,
+    Vec<engine::types::identifiers::ObjectId>,
+) {
     let mut scenario = GameScenario::new_n_player(2, 7);
     scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..rest_in_peace {
+        scenario.add_enchantment_from_oracle(P1, "Rest in Peace", REST_IN_PEACE);
+    }
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Sphinx's Approach", true, SPHINXS_APPROACH)
         .with_mana_cost(ManaCost::zero())
@@ -293,4 +311,16 @@ fn dream_eater_reflexive_bounce_after_surveil() {
             "the reflexive bounce must be offered (surveil to graveyard: {to_graveyard})"
         );
     }
+}
+
+#[test]
+fn approach_without_the_copies_under_two_rest_in_peace_settles() {
+    // CR 608.2d + CR 701.13a: with too few copies the optional is not asked;
+    // the spell's own move still asks the CR 616.1 ordering of the two
+    // Rest in Peace, and the resolution finishes with the spell exiled.
+    let (mut runner, spell, sphinx, _) = approach_board_with(0, 2);
+    cast_and_drive(&mut runner, spell);
+    assert_ne!(zone(&runner, sphinx), Zone::Battlefield);
+    assert_eq!(zone(&runner, spell), Zone::Exile);
+    assert!(runner.state().resolution_stack.is_empty());
 }
