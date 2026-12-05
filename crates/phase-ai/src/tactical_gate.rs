@@ -97,6 +97,7 @@ mod mf_flags_1129;
 mod mf_flags_1130;
 mod mf_flags_1201;
 mod mf_flags_1203;
+mod mf_flags_1205;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -378,6 +379,14 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // ("{1}{G}: Adapt 2.") activated over and over while it already had +1/+1
     // counters — adapt does nothing then (CR 701.46a). Proof-backed; fails open.
     if let Some(decision) = mf_flags_1203::assess_adapt_already_adapted(ctx) {
+        return decision;
+    }
+
+    // 05/12/2026 ("jogada ruim do robô" ab5bbb83): Lightning Greaves re-equipped
+    // from a 3/3 token to a vanilla 3/3 that was not summoning sick. A keyword-only
+    // Equipment gains nothing on a creature its current host dominates.
+    // Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1205::assess_futile_reequip(ctx) {
         return decision;
     }
 
@@ -1368,6 +1377,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 28/11/2026 (flag aff87b62): burn that leaves the opponent's creature
     // alive while the opponent's face is a legal target of the same selection.
     if mf_flags_1128::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 05/12/2026 (flag ab5bbb83): Equip moving a keyword-only Equipment onto a
+    // creature its current host dominates, while another target gains.
+    if mf_flags_1205::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
