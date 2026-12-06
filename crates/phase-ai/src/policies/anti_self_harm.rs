@@ -937,11 +937,12 @@ fn opponent_permanent_with_own_alternative(
     let all_beneficial = effects
         .iter()
         .all(|effect| matches!(effect_polarity(effect), EffectPolarity::Beneficial));
-    if !has_creature_pump || !all_beneficial {
+    let pure_pump = has_creature_pump && all_beneficial;
+    if !pure_pump && !is_counter_gift(&effects) {
         return None;
     }
 
-    current_target_selection_targets(ctx.state)?
+    let own_alternative = current_target_selection_targets(ctx.state)?
         .iter()
         .any(|target| match target {
             TargetRef::Object(id) => ctx
@@ -950,10 +951,54 @@ fn opponent_permanent_with_own_alternative(
                 .get(id)
                 .is_some_and(|object| object.controller == ctx.ai_player),
             TargetRef::Player(_) => false,
-        })
-        .then(|| {
-            PolicyReason::new("anti_self_harm_beneficial_opponent_target_with_own_alternative")
-        })
+        });
+    // CR 601.2c + CR 603.3d: an "up to one target" slot may be announced with zero targets, so
+    // declining the slot is itself an alternative to handing the opponent the
+    // benefit (Inspirit, Flagship Vessel: "up to one other target artifact").
+    let may_choose_none = ctx
+        .decision
+        .candidates
+        .iter()
+        .any(|candidate| matches!(candidate.action, GameAction::ChooseTarget { target: None }));
+    (own_alternative || may_choose_none).then(|| {
+        PolicyReason::new("anti_self_harm_beneficial_opponent_target_with_own_alternative")
+    })
+}
+
+/// A pure counter placement on the target: every effect puts counters (a
+/// `ChooseOneOf` counts by its branches), none of them harmful, and at least
+/// one beneficial. "Your choice of a +1/+1 counter or two charge counters"
+/// (Inspirit, Flagship Vessel) is a gift to whoever controls the target.
+fn is_counter_gift(effects: &[&Effect]) -> bool {
+    fn placements<'e>(effect: &'e Effect, out: &mut Vec<&'e Effect>) -> bool {
+        match effect {
+            Effect::PutCounter { .. } => {
+                out.push(effect);
+                true
+            }
+            Effect::ChooseOneOf { branches, .. } => branches.iter().all(|branch| {
+                collect_definition_effects(branch)
+                    .into_iter()
+                    .all(|inner| placements(inner, out))
+            }),
+            _ => false,
+        }
+    }
+    let mut counters = Vec::new();
+    if effects.is_empty()
+        || !effects
+            .iter()
+            .all(|effect| placements(effect, &mut counters))
+    {
+        return false;
+    }
+    !counters.is_empty()
+        && counters
+            .iter()
+            .all(|effect| !matches!(effect_polarity(effect), EffectPolarity::Harmful))
+        && counters
+            .iter()
+            .any(|effect| matches!(effect_polarity(effect), EffectPolarity::Beneficial))
 }
 
 /// Refuse an ACTIVATION whose every legal target is a permanent the AI itself
@@ -3578,6 +3623,109 @@ mod tests {
     /// With a friendly creature available, a pure pump's target step must not
     /// pick the opponent's creature: the soft score alone lost ~1 in 20
     /// samples to the human's creature.
+    /// Inspirit, Flagship Vessel: "put your choice of a +1/+1 counter or two
+    /// charge counters on up to one other target artifact". With only the
+    /// human's Ashnod's Altar legal, the AI put the counter on it (marked bad
+    /// play, 06/12/2026): an "up to one" slot may stay empty, and that beats
+    /// growing the opponent's artifact.
+    #[test]
+    fn counter_gift_rejects_opponent_target_when_slot_may_stay_empty() {
+        let mut state = make_state();
+        let altar = create_object(
+            &mut state,
+            CardId(91_001),
+            PlayerId(1),
+            "Ashnod's Altar".to_string(),
+            Zone::Battlefield,
+        );
+        state
+            .objects
+            .get_mut(&altar)
+            .unwrap()
+            .card_types
+            .core_types
+            .push(CoreType::Artifact);
+        let config = AiConfig::default();
+        let branch = |counter_type: CounterType, value: i32| {
+            AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::PutCounter {
+                    counter_type,
+                    count: QuantityExpr::Fixed { value },
+                    target: TargetFilter::Any,
+                },
+            )
+        };
+        let effect = Effect::ChooseOneOf {
+            chooser: engine::types::ability::PlayerFilter::Controller,
+            branches: vec![
+                branch(CounterType::Plus1Plus1, 1),
+                branch(CounterType::Generic("charge".to_string()), 2),
+            ],
+            kind: Default::default(),
+        };
+        let legal = vec![TargetRef::Object(altar)];
+
+        let verdict_with = |state: &mut GameState, none_offered: bool| {
+            let (mut decision, candidate) = make_target_selection_ctx(
+                state,
+                effect.clone(),
+                legal.clone(),
+                Some(TargetRef::Object(altar)),
+            );
+            if none_offered {
+                decision.candidates.push(CandidateAction {
+                    action: GameAction::ChooseTarget { target: None },
+                    metadata: ActionMetadata::for_actor(Some(PlayerId(0)), TacticalClass::Target),
+                });
+            }
+            let ctx = PolicyContext {
+                state,
+                decision: &decision,
+                candidate: &candidate,
+                ai_player: PlayerId(0),
+                config: &config,
+                context: &crate::context::AiContext::empty(&config.weights),
+                cast_facts: None,
+                search_depth: crate::policies::context::SearchDepth::Root,
+            };
+            AntiSelfHarmPolicy.verdict(&ctx)
+        };
+
+        assert!(matches!(
+            verdict_with(&mut state, true),
+            PolicyVerdict::Reject { reason }
+                if reason.kind == "anti_self_harm_beneficial_opponent_target_with_own_alternative"
+        ));
+        // A required slot with no artifact of the AI's: nothing better to do here.
+        assert!(!matches!(
+            verdict_with(&mut state, false),
+            PolicyVerdict::Reject { reason }
+                if reason.kind == "anti_self_harm_beneficial_opponent_target_with_own_alternative"
+        ));
+    }
+
+    #[test]
+    fn counter_gift_needs_a_beneficial_counter_and_no_harmful_one() {
+        let put = |counter_type: CounterType| Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Any,
+        };
+        let plus = put(CounterType::Plus1Plus1);
+        let charge = put(CounterType::Generic("charge".to_string()));
+        let minus = put(CounterType::Minus1Minus1);
+        assert!(is_counter_gift(&[&plus]));
+        assert!(is_counter_gift(&[&plus, &charge]));
+        assert!(!is_counter_gift(&[&charge]));
+        assert!(!is_counter_gift(&[&plus, &minus]));
+        let draw = Effect::Draw {
+            count: QuantityExpr::Fixed { value: 1 },
+            target: TargetFilter::Controller,
+        };
+        assert!(!is_counter_gift(&[&plus, &draw]));
+    }
+
     #[test]
     fn beneficial_pump_rejects_opponent_target_with_own_alternative() {
         let mut state = make_state();
