@@ -896,21 +896,26 @@ fn chaos_defiler_random_consumer_stays_unsupported() {
 }
 
 /// Highcliff Felidar's "greatest power among creatures that player controls" is
-/// a per-opponent comparison the search filter cannot express; the choice stays
-/// unparsed rather than comparing across every creature.
+/// a per-opponent comparison: the choice measures the iterated player's
+/// creatures (`ControllerRef::ScopedPlayer`), never every creature in the game.
+/// Resolution is covered in `highcliff_felidar_greatest_power_per_opponent`.
 #[test]
-fn highcliff_felidar_relative_superlative_stays_unsupported() {
+fn highcliff_felidar_relative_superlative_measures_the_iterated_player() {
     let text = "Vigilance\nWhen this creature enters, for each opponent, choose a creature with the greatest power among creatures that player controls. Destroy those creatures.";
     let parsed = parse(text, "Highcliff Felidar", &["Vigilance"], &["Creature"]);
-    let defs = all_defs(&parsed);
+    assert!(!has_unimplemented(&parsed), "{:#?}", parsed.triggers);
+    let rendered = format!("{:?}", all_defs(&parsed));
     assert!(
-        !defs
-            .iter()
-            .any(|d| matches!(&*d.effect, Effect::ChooseFromZone { .. })),
-        "{:#?}",
-        parsed.triggers
+        all_defs(&parsed).iter().any(|d| matches!(
+            &*d.effect,
+            Effect::ChooseFromZone {
+                zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
+                ..
+            }
+        )),
+        "{rendered}"
     );
-    assert!(has_unimplemented(&parsed));
+    assert!(rendered.contains("ScopedPlayer"), "{rendered}");
 }
 
 #[test]
