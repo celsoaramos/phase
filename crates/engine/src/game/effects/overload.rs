@@ -34,13 +34,43 @@
 
 #[cfg(test)]
 use crate::types::ability::TapStateChange;
-use crate::types::ability::{AbilityDefinition, Effect, EffectScope};
+use crate::types::ability::{AbilityDefinition, Effect, EffectScope, TargetFilter};
 
 /// Transform an ability definition tree in place: rewrite every target-bearing
 /// effect into its all-matching counterpart and recurse into `sub_ability`,
 /// `else_ability`, and `mode_abilities`.
 pub fn transform_ability_def(def: &mut AbilityDefinition) {
+    let animates_parent_target = matches!(
+        def.effect.as_ref(),
+        Effect::GenericEffect { target: Some(_), static_abilities, .. }
+            if static_abilities
+                .iter()
+                .any(|s| matches!(s.affected, Some(TargetFilter::ParentTarget)))
+    );
     transform_effect_in_place(def.effect.as_mut());
+    // CR 702.96b + CR 608.2c: once the targeted grant broadcasts, a following
+    // "put … counters on each <permanent> that became a creature this way"
+    // (Rise and Shine — `PutCounter { ParentTarget }`) has no target left to
+    // read; it names the population the grant froze, i.e. the chain's tracked
+    // set.
+    if animates_parent_target {
+        if let Some(sub) = def.sub_ability.as_mut() {
+            if let Effect::PutCounter {
+                counter_type,
+                count,
+                target: TargetFilter::ParentTarget,
+            } = sub.effect.as_ref()
+            {
+                *sub.effect = Effect::PutCounterAll {
+                    counter_type: counter_type.clone(),
+                    count: count.clone(),
+                    target: TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                };
+            }
+        }
+    }
     if let Some(sub) = def.sub_ability.as_mut() {
         transform_ability_def(sub);
     }
@@ -178,6 +208,34 @@ fn transform_effect_in_place(effect: &mut Effect) {
             library_shuffle,
             random_order: false,
         },
+        // CR 702.96b: a targeted continuous grant ("Target noncreature artifact
+        // you control becomes a 0/0 artifact creature" — Rise and Shine) becomes
+        // the broadcast grant over every object its target filter names. The
+        // statics that named the target (`affected: ParentTarget`) name that
+        // filter instead; `effect.rs` binds each matching object at resolution
+        // (CR 611.2c), and the frozen population is what a following "each
+        // artifact that became a creature this way" reads.
+        Effect::GenericEffect {
+            mut static_abilities,
+            duration,
+            target: Some(target),
+            end_cost,
+        } if static_abilities
+            .iter()
+            .any(|def| matches!(def.affected, Some(TargetFilter::ParentTarget))) =>
+        {
+            for def in static_abilities.iter_mut() {
+                if matches!(def.affected, Some(TargetFilter::ParentTarget)) {
+                    def.affected = Some(target.clone());
+                }
+            }
+            Effect::GenericEffect {
+                static_abilities,
+                duration,
+                target: None,
+                end_cost,
+            }
+        }
         // Effects without an all-matching counterpart (e.g. `Counter` for
         // Counterflux) are preserved as-is. No overload corpus card has a
         // meaningful transformation for these today.

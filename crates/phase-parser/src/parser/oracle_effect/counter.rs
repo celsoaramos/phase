@@ -323,6 +323,18 @@ fn resolve_counter_placement_target<'a>(
     // player" clause in the same chain) reaches the "they control" suffix
     // parser, routing the controller filter to `ControllerRef::ScopedPlayer`
     // instead of the legacy `You` fallback.
+    // CR 608.2c: "each <type> that became a creature this way" (Rise and Shine)
+    // names the permanents the preceding "becomes a … creature" instruction
+    // animated — that instruction's target, the parent target.
+    if let Some(((), rest)) = nom_on_lower(on_rest, on_rest, |i| {
+        let (i, _) = tag::<_, _, OracleError<'_>>("each ").parse(i)?;
+        let (i, _) = take_until(" that became a creature this way").parse(i)?;
+        let (i, _) = tag(" that became a creature this way").parse(i)?;
+        Ok((i, ()))
+    }) {
+        let offset = text.len() - rest.len();
+        return (TargetFilter::ParentTarget, &text[offset..], None);
+    }
     let (parsed_target, parsed_remainder) = parse_target_with_ctx(on_text, ctx);
     if matches!(parsed_target, TargetFilter::SelfRef) {
         return (TargetFilter::SelfRef, parsed_remainder, None);
