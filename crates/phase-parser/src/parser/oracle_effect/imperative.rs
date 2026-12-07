@@ -6120,14 +6120,15 @@ fn parse_controlled_battlefield_body(
     // CR 608.2c: when the head noun carries an "among <noun>" superlative ("a
     // creature with the greatest power among creatures that player controls" —
     // Highcliff Felidar), the "that player controls" clause restricts the
-    // embedded noun, not the head. The comparison population is per iterated
-    // player, which the search filter cannot express, so decline rather than
-    // compare against every creature in the game.
-    if nom_primitives::scan_contains(type_phrase, "among ") {
-        return None;
-    }
-
-    let mut filter = super::search::parse_search_filter(type_phrase, ctx);
+    // embedded noun, not the head. The comparison population is the iterated
+    // player's, so the superlative must measure `ControllerRef::ScopedPlayer`
+    // (the per-player choice binds it to the player being iterated); any other
+    // population declines rather than compare against the wrong creatures.
+    let mut filter = if nom_primitives::scan_contains(type_phrase, "among ") {
+        parse_per_player_superlative_body(after_other, ctx)?
+    } else {
+        super::search::parse_search_filter(type_phrase, ctx)
+    };
     if matches!(filter, TargetFilter::Any) {
         return None;
     }
@@ -6135,6 +6136,68 @@ fn parse_controlled_battlefield_body(
         filter = add_filter_prop(filter, FilterProp::Another);
     }
     Some((up_to, filter))
+}
+
+/// CR 608.2c: the head of a per-player battlefield choice carrying an "among
+/// <noun> that player controls" superlative ("creature with the greatest power
+/// among creatures that player controls" — Highcliff Felidar). The whole body
+/// must be consumed and every superlative on the head must measure the iterated
+/// player's objects (`ControllerRef::ScopedPlayer`). The head itself carries no
+/// controller: the per-player pool already scans that player's battlefield, as
+/// for the non-superlative body.
+fn parse_per_player_superlative_body(body: &str, ctx: &mut ParseContext) -> Option<TargetFilter> {
+    // CR 109.4 + CR 608.2c: "that player" names the player the choice iterates,
+    // so the embedded "creatures that player controls" binds to the scoped
+    // player — on a throwaway context, never leaking the scope to later clauses.
+    let mut scoped_ctx = ParseContext {
+        relative_player_scope: Some(ControllerRef::ScopedPlayer),
+        ..ctx.clone()
+    };
+    let (filter, rest) = parse_target_with_ctx(body.trim_end(), &mut scoped_ctx);
+    if !terminal_punctuation_only(rest) {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    let superlatives: Vec<&QuantityExpr> = typed
+        .properties
+        .iter()
+        .filter_map(|prop| match prop {
+            FilterProp::PtComparison { value, .. } | FilterProp::Cmc { value, .. } => Some(value),
+            _ => None,
+        })
+        .collect();
+    if superlatives.is_empty()
+        || !superlatives
+            .iter()
+            .all(|value| reads_scoped_player_population(value))
+    {
+        return None;
+    }
+    typed.controller = None;
+    Some(TargetFilter::Typed(typed))
+}
+
+/// Does this quantity aggregate over objects controlled by the scoped
+/// (iterated) player?
+fn reads_scoped_player_population(value: &QuantityExpr) -> bool {
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = value
+    else {
+        return false;
+    };
+    let crate::types::ability::CardTypeSetSource::Objects { filter } = aggregate.source() else {
+        return false;
+    };
+    matches!(
+        filter,
+        TargetFilter::Typed(TypedFilter {
+            controller: Some(ControllerRef::ScopedPlayer),
+            ..
+        })
+    )
 }
 
 /// CR 406.2 + CR 608.2c + CR 608.2d: Parse the per-player exile-pool body
@@ -19815,6 +19878,50 @@ mod tests {
         for declined in NOT_THAT_PLAYER_CONTROLS {
             assert_eq!(parse(declined), None, "{declined:?}");
         }
+    }
+
+    /// Highcliff Felidar: the "among creatures that player controls"
+    /// superlative measures the iterated player's creatures.
+    #[test]
+    fn for_each_opponent_choose_greatest_power_among_that_players_creatures() {
+        use crate::types::ability::Comparator;
+        let clause = parse_for_each_opponent_choose_controlled(
+            "for each opponent, choose a creature with the greatest power among creatures that player controls.",
+            &mut ParseContext::default(),
+        )
+        .expect("per-opponent superlative choice");
+        let Effect::ChooseFromZone {
+            zone: Zone::Battlefield,
+            zone_owner: ZoneOwner::Each(PerPlayerScope::Opponents),
+            up_to: false,
+            filter: Some(TargetFilter::Typed(typed)),
+            ..
+        } = &clause.effect
+        else {
+            panic!(
+                "expected per-opponent battlefield choice, got {:?}",
+                clause.effect
+            );
+        };
+        assert_eq!(typed.controller, None, "{typed:?}");
+        assert!(
+            typed.type_filters.contains(&TypeFilter::Creature),
+            "{typed:?}"
+        );
+        assert!(
+            typed.properties.iter().any(|prop| matches!(
+                prop,
+                FilterProp::PtComparison { value, comparator: Comparator::EQ, .. }
+                    if reads_scoped_player_population(value)
+            )),
+            "{typed:?}"
+        );
+        // A population that is not the iterated player's still declines.
+        assert!(parse_for_each_opponent_choose_controlled(
+            "for each opponent, choose a creature with the greatest power among creatures you control.",
+            &mut ParseContext::default(),
+        )
+        .is_none());
     }
 
     #[test]

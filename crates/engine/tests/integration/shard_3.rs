@@ -315,6 +315,7 @@ mod heist_production_path_handoff;
 mod heralds_horn_changeling_chosen_type;
 mod heroic_defiance_recipient_color_4590;
 mod heroic_return_enters_this_way;
+mod highcliff_felidar_greatest_power_per_opponent;
 mod hit_the_mother_lode;
 mod hogaak_cant_spend_mana_1095;
 mod hollow_one_cost_reduction;
