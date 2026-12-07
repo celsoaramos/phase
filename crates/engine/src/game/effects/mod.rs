@@ -13898,6 +13898,17 @@ fn is_sole_chain_producer(state: &GameState, ability: &ResolvedAbility) -> bool 
 /// both recursions uniformly.
 fn later_node_is_publisher_position(ability: &ResolvedAbility) -> bool {
     ability.child_links().any(|(edge, child)| match edge {
+        // CR 608.2c: nearest antecedent. When the very next step itself READS
+        // the tracked set ("Creatures you control gain indestructible …. Put a
+        // +1/+1 counter on each of those creatures and they gain vigilance" —
+        // Unbreakable Formation), this head is that step's antecedent, so a
+        // publisher position further down (the counter placement publishing for
+        // the "they gain vigilance" grant) must not decline it.
+        crate::types::game_state::ChainStep::SubAbility
+            if effect_references_tracked_set(&child.effect) =>
+        {
+            false
+        }
         crate::types::game_state::ChainStep::SubAbility
         | crate::types::game_state::ChainStep::CoinFlipBranch { .. } => {
             node_or_later_is_publisher_position(child)
