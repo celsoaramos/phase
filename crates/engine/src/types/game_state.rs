@@ -16542,6 +16542,10 @@ fn reject_viewer_projection_as_authority(state: &GameState) -> Result<(), String
     }
 }
 
+/// Trusted-save key for the per-object rule state the object decoder skips
+/// (`GameObject::undecoded_rules`): `[[object id, rules], …]`, only non-default.
+const TRUSTED_OBJECT_RULES_KEY: &str = "object_rules";
+
 impl Serialize for TrustedGameStateEnvelope {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -16558,6 +16562,24 @@ impl Serialize for TrustedGameStateEnvelope {
             serde_json::to_value(&self.precast_shortcut_runtime)
                 .map_err(serde::ser::Error::custom)?,
         );
+        // CR 606.3: the per-object loyalty activation count is skipped by the object
+        // decoder, so a trusted save carries it beside the state (as the cast undo does,
+        // `CAST_UNDO_OBJECT_RULES`). Without it, a restored planeswalker that already
+        // activated a loyalty ability this turn could activate another.
+        let mut object_rules: Vec<(ObjectId, crate::game::game_object::UndecodedObjectRules)> =
+            self.state
+                .objects
+                .iter()
+                .map(|(id, object)| (*id, object.undecoded_rules()))
+                .filter(|(_, rules)| *rules != Default::default())
+                .collect();
+        if !object_rules.is_empty() {
+            object_rules.sort_by_key(|(id, _)| *id);
+            value.insert(
+                TRUSTED_OBJECT_RULES_KEY.to_string(),
+                serde_json::to_value(&object_rules).map_err(serde::ser::Error::custom)?,
+            );
+        }
         serde_json::Value::Object(value).serialize(serializer)
     }
 }
@@ -16578,11 +16600,23 @@ impl<'de> Deserialize<'de> for TrustedGameStateEnvelope {
             Some(runtime) => serde_json::from_value(runtime).map_err(serde::de::Error::custom)?,
             None => PrecastShortcutRuntime::default(),
         };
-        let state = GameStateDecode::decode_persisted_resolution_state(
+        let object_rules: Vec<(ObjectId, crate::game::game_object::UndecodedObjectRules)> =
+            match object.remove(TRUSTED_OBJECT_RULES_KEY) {
+                Some(rules) => serde_json::from_value(rules).map_err(serde::de::Error::custom)?,
+                None => Vec::new(),
+            };
+        let mut state = GameStateDecode::decode_persisted_resolution_state(
             state,
             GameStateDecodeMode::TrustedEnvelope,
         )
         .map_err(serde::de::Error::custom)?;
+        // CR 606.3: put back the per-object rules the object decoder skips. An id the
+        // state no longer holds is ignored (nothing to carry the count on).
+        for (id, rules) in object_rules {
+            if let Some(object) = state.objects.get_mut(&id) {
+                object.restore_undecoded_rules(rules);
+            }
+        }
         Ok(Self {
             state,
             precast_shortcut_runtime,
