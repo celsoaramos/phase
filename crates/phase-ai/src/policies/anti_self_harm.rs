@@ -1017,14 +1017,16 @@ fn doubles_counters_for_holder(effects: &[&Effect], target: &GameObject) -> bool
             Effect::Double {
                 target_kind: DoubleTarget::Counters { counter_type },
                 ..
-            } if !matches!(counter_type, Some(CounterType::Minus1Minus1))
+            } if !matches!(counter_type, Some(engine::types::counter::CounterType::Minus1Minus1))
         )
     };
     effects.iter().any(doubles)
         && effects
             .iter()
             .all(|effect| doubles(effect) || matches!(effect, Effect::TargetOnly { .. }))
-        && !target.counters.contains_key(&CounterType::Minus1Minus1)
+        && !target
+            .counters
+            .contains_key(&engine::types::counter::CounterType::Minus1Minus1)
 }
 
 /// A pure counter placement on the target: every effect puts counters (a
