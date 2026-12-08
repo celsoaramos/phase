@@ -7,6 +7,7 @@ use engine::game::combat;
 use engine::game::cost_payability::AbilityCostPayability;
 use engine::game::effects::draw::can_draw_at_least_one;
 use engine::game::filter::{matches_target_filter, FilterContext};
+use engine::game::game_object::GameObject;
 use engine::game::keywords;
 use engine::game::life_safety::{preview_candidate_life_safety, CandidateLifeSafety};
 use engine::game::mana_abilities;
@@ -23,8 +24,8 @@ use engine::types::ability::AbilityCondition;
 use engine::types::ability::DelayedTriggerPlayerBinding;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, AbilityKind, ContinuousModification, DelayedTriggerCondition,
-    Effect, EffectScope, QuantityExpr, ReplacementMode, SubAbilityLink, TapStateChange,
-    TargetFilter, TargetRef,
+    DoubleTarget, Effect, EffectScope, QuantityExpr, ReplacementMode, SubAbilityLink,
+    TapStateChange, TargetFilter, TargetRef,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -970,7 +971,10 @@ fn opponent_permanent_with_own_alternative(
             || matches!(effect, Effect::TargetOnly { .. } | Effect::Amass { .. })
     });
     let pure_creature_boon = creature_slot && has_creature_benefit && pure;
-    if !pure_creature_boon && !is_counter_gift(&effects) {
+    if !pure_creature_boon
+        && !is_counter_gift(&effects)
+        && !doubles_counters_for_holder(&effects, target)
+    {
         return None;
     }
 
@@ -995,6 +999,32 @@ fn opponent_permanent_with_own_alternative(
     (own_alternative || may_choose_none).then(|| {
         PolicyReason::new("anti_self_harm_beneficial_opponent_target_with_own_alternative")
     })
+}
+
+/// A pure counter DOUBLING on the target ("double the number of each kind of
+/// counter on any number of target permanents" — Deepglow Skate, Vorel of the
+/// Hull Clade) whose target holds no -1/-1 counter: every counter it would
+/// double helps its controller. Marked bad play 07/12/2026: the AI's Deepglow
+/// Skate doubled the +1/+1 counters on the human's Rhovanion Rampager while its
+/// own Crystalline Crawler with four counters was legal. A target with no
+/// counter at all is a no-op that the same veto also drops.
+///
+/// CR 701.10e: doubling a kind of counter puts that many more of it.
+fn doubles_counters_for_holder(effects: &[&Effect], target: &GameObject) -> bool {
+    let doubles = |effect: &&Effect| {
+        matches!(
+            effect,
+            Effect::Double {
+                target_kind: DoubleTarget::Counters { counter_type },
+                ..
+            } if !matches!(counter_type, Some(CounterType::Minus1Minus1))
+        )
+    };
+    effects.iter().any(doubles)
+        && effects
+            .iter()
+            .all(|effect| doubles(effect) || matches!(effect, Effect::TargetOnly { .. }))
+        && !target.counters.contains_key(&CounterType::Minus1Minus1)
 }
 
 /// A pure counter placement on the target: every effect puts counters (a
@@ -3739,6 +3769,73 @@ mod tests {
             PolicyVerdict::Reject { reason }
                 if reason.kind == "anti_self_harm_beneficial_opponent_target_with_own_alternative"
         ));
+    }
+
+    /// Deepglow Skate: "double the number of each kind of counter on any
+    /// number of target permanents". Marked bad play 07/12/2026: the AI
+    /// doubled the +1/+1 counters on the human's creature. The opponent's
+    /// creature with +1/+1 counters is refused, the one with -1/-1 counters is
+    /// not, and the AI's own creature stays legal.
+    #[test]
+    fn counter_doubling_rejects_opponent_target_with_beneficial_counters() {
+        let mut state = make_state();
+        let own = add_creature(&mut state, PlayerId(0), "Crawler", 4, 4);
+        let grown = add_creature(&mut state, PlayerId(1), "Rampager", 3, 3);
+        let shrunk = add_creature(&mut state, PlayerId(1), "Wilted", 3, 3);
+        state
+            .objects
+            .get_mut(&own)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, 4);
+        state
+            .objects
+            .get_mut(&grown)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, 3);
+        state
+            .objects
+            .get_mut(&shrunk)
+            .unwrap()
+            .counters
+            .insert(CounterType::Minus1Minus1, 2);
+        let config = AiConfig::default();
+        let effect = Effect::Double {
+            target_kind: DoubleTarget::Counters { counter_type: None },
+            target: TargetFilter::Any,
+        };
+        let legal = vec![
+            TargetRef::Object(own),
+            TargetRef::Object(grown),
+            TargetRef::Object(shrunk),
+        ];
+        let rejected = |state: &mut GameState, chosen: ObjectId| {
+            let (decision, candidate) = make_target_selection_ctx(
+                state,
+                effect.clone(),
+                legal.clone(),
+                Some(TargetRef::Object(chosen)),
+            );
+            let ctx = PolicyContext {
+                state,
+                decision: &decision,
+                candidate: &candidate,
+                ai_player: PlayerId(0),
+                config: &config,
+                context: &crate::context::AiContext::empty(&config.weights),
+                cast_facts: None,
+                search_depth: crate::policies::context::SearchDepth::Root,
+            };
+            matches!(
+                AntiSelfHarmPolicy.verdict(&ctx),
+                PolicyVerdict::Reject { reason }
+                    if reason.kind == "anti_self_harm_beneficial_opponent_target_with_own_alternative"
+            )
+        };
+        assert!(rejected(&mut state, grown));
+        assert!(!rejected(&mut state, shrunk));
+        assert!(!rejected(&mut state, own));
     }
 
     #[test]
