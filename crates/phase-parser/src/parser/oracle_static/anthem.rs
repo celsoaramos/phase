@@ -1182,8 +1182,24 @@ pub(crate) fn parse_dynamic_for_each_pt_modifications(
         .parse(for_each_with_marker)
         .ok()?;
     let pt_text = pt_text.trim();
+    // CR 613.4c: a keyword grant may lead the P/T grant on the same subject —
+    // "gains trample and gets +1/+0 for each card you've drawn this turn"
+    // (Fists of Flame). The keyword half is read by the keyword-grant parser;
+    // the pump half still scales by the for-each count. Without this the
+    // leading "gains … and " made the dynamic reading decline and the fixed
+    // fallback granted a flat +1/+0.
     let pt_source = nom_tag_lower(pt_text, pt_text, "gets ")
-        .or_else(|| nom_tag_lower(pt_text, pt_text, "get "))?;
+        .or_else(|| nom_tag_lower(pt_text, pt_text, "get "))
+        .or_else(|| {
+            let (rest, _gain) = alt((
+                take_until::<_, _, OracleError<'_>>(" and gets "),
+                take_until::<_, _, OracleError<'_>>(" and get "),
+            ))
+            .parse(pt_text)
+            .ok()?;
+            nom_tag_lower(rest, rest, " and gets ")
+                .or_else(|| nom_tag_lower(rest, rest, " and get "))
+        })?;
     let (power, toughness) = parse_pt_mod(pt_source)?;
     let quantity = super::oracle_quantity::parse_for_each_clause_expr_deferred(
         strip_trailing_keyword_clause(for_each_clause.trim_end_matches('.')),
