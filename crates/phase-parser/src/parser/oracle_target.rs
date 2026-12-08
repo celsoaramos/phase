@@ -1412,9 +1412,34 @@ pub fn parse_target_with_syntax<'a>(
         // exile, has suspend, and bears ≥1 time counter. Matched before the bare
         // "permanent" type phrase (longest-match-first) so the "or suspended card"
         // half is not dropped.
-        if let Ok((rest, _)) =
-            tag::<_, _, OracleError<'_>>("permanent or suspended card").parse(after_target)
+        // The legs may carry their own possessive qualifiers: "target permanent
+        // you control or suspended card you own" (Jhoira's Timebug, CR 108.3 +
+        // CR 110.2) — control for the permanent, ownership for the exiled card.
+        if let Ok((rest, (permanent_yours, card_yours))) = (
+            preceded(
+                tag::<_, _, OracleError<'_>>("permanent"),
+                opt(tag(" you control")),
+            ),
+            preceded(tag(" or suspended card"), opt(tag(" you own"))),
+        )
+            .parse(after_target)
         {
+            let mut card_props = vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::HasKeywordKind {
+                    value: KeywordKind::Suspend,
+                },
+                FilterProp::Counters {
+                    counters: CounterMatch::OfType(CounterType::Time),
+                    comparator: Comparator::GE,
+                    count: QuantityExpr::Fixed { value: 1 },
+                },
+            ];
+            if card_yours.is_some() {
+                card_props.push(FilterProp::Owned {
+                    controller: ControllerRef::You,
+                });
+            }
             return (
                 TargetFilter::Or {
                     filters: vec![
@@ -1422,26 +1447,15 @@ pub fn parse_target_with_syntax<'a>(
                         // is required so `targeting::extract_explicit_zones` unions
                         // Battlefield with Exile across this `Or` (otherwise only
                         // Exile would be searched for legal targets).
-                        typed(
-                            TypeFilter::Permanent,
-                            None,
-                            vec![FilterProp::InZone {
+                        TargetFilter::Typed(TypedFilter {
+                            type_filters: vec![TypeFilter::Permanent],
+                            controller: permanent_yours.map(|_| ControllerRef::You),
+                            properties: vec![FilterProp::InZone {
                                 zone: Zone::Battlefield,
                             }],
-                            vec![],
-                        ),
+                        }),
                         // CR 702.62b: a suspended card.
-                        TargetFilter::Typed(TypedFilter::card().properties(vec![
-                            FilterProp::InZone { zone: Zone::Exile },
-                            FilterProp::HasKeywordKind {
-                                value: KeywordKind::Suspend,
-                            },
-                            FilterProp::Counters {
-                                counters: CounterMatch::OfType(CounterType::Time),
-                                comparator: Comparator::GE,
-                                count: QuantityExpr::Fixed { value: 1 },
-                            },
-                        ])),
+                        TargetFilter::Typed(TypedFilter::card().properties(card_props)),
                     ],
                 },
                 &text[lower.len() - rest.len()..],
