@@ -144,3 +144,8 @@ relatos (`docs/rotina-relatos.md` do magic, seção 2) antes de reproduzir um re
 - 2026-12-08 · Visto, motor certo: Ajani's Pridemate ganhou +1/+1 ao lado do Arahbo (relato 9e4b4e33) — veio dos 2 de vida do Adventurer's Inn
 - 2026-12-08 · Visto, tela: prévia do bloqueio sem proteção de cor (relato 3f3ab133) — corrigida no magic #641; o motor já prevenia o dano
 - 2026-12-08 · Jogada ruim 9f1a7576 (Joel bloqueou Abby, troca de comandantes a 40 de vida): exported, sem gate
+- 2026-12-08 · Jhoira's Timebug (relato 29a29763; todo "target permanent you control or suspended card you own") · só oferecia permanentes: as cartas suspensas pela Jhoira of the Ghitu não eram alvo. O alvo "permanent or suspended card" passa a ler o "you control"/"you own" de cada lado (CR 702.62b, CR 108.3). A condição "if that permanent or card has a time counter on it" segue sem leitura (ficou de fora) · `card/mf-relatos-20261208-19`
+- 2026-12-08 · Visto, motor certo: Blitzball sem sacrificar (relato c9f973ad) — o dano de combate da lendária foi no turno 15 e a tentativa no turno 17 antes do combate ("this turn")
+- 2026-12-08 · Visto, motor certo: Viv Vision comprou ao atacar com força 6 no turno 13 (relato af89ba61)
+- 2026-12-08 · Visto, motor certo: Astrologian's Planisphere reequipado — os 5 marcadores +1/+1 ficam no Hero (relato 07bff7d3)
+- 2026-12-08 · Visto, tela: Archangel of Tithes sem frase, ataque dividido entre batalhas e verso da carta transformada (relatos 2326dd8c, a3cc217a, f3420886) — magic #645
