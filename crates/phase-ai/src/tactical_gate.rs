@@ -319,8 +319,117 @@ fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
         GameAction::ActivateStation { .. } => {
             mf_flags_1126c::assess_station(ctx).unwrap_or(GateDecision::Allow)
         }
+        GameAction::PassPriority => {
+            if pass_strands_engine_permanent(ctx) {
+                GateDecision::Reject
+            } else {
+                GateDecision::Allow
+            }
+        }
         _ => GateDecision::Allow,
     }
+}
+
+/// MagicFinder (08/12/2026): passing the AI's own main phase while a non-creature,
+/// non-land permanent spell sits castable in hand and nothing at instant speed needs the
+/// mana. Measured against people (3,611 games, rounds 4–6): the AI ended 1,203 turns with
+/// an Equipment / Enchantment / Artifact engine uncast (Lightning Greaves, Skullclamp,
+/// Herald's Horn, Phyrexian Arena…), and with the board even those turns came from games
+/// it won 10 points less often. The evaluator trades a card in hand against a
+/// non-creature permanent almost one-for-one, so `PassPriority` kept edging the cast by
+/// ~1 point (median) and the weighted tactical term (×0.1 at an ordinary root) could not
+/// move it. CR 307.1 / CR 117.1a: the permanent can only be cast now or in a later main
+/// phase, so passing gains nothing but the mana it wastes.
+///
+/// Only proven-safe shapes force the cast: sorcery-speed (no flash), no X, not an Aura
+/// (needs a target), not a legendary already controlled (CR 704.5j), the cast itself not
+/// rejected by this gate, and no instant-speed card in hand that the remaining mana could
+/// no longer pay for (holding mana up stays the search's call).
+fn pass_strands_engine_permanent(ctx: &PolicyContext<'_>) -> bool {
+    let state = ctx.state;
+    let me = ctx.ai_player;
+    if !matches!(state.waiting_for, WaitingFor::Priority { player } if player == me)
+        || engine::game::turn_control::turn_decision_maker(state) != me
+        || !state.stack.is_empty()
+        || !matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
+    {
+        return false;
+    }
+    let available = crate::zone_eval::available_mana(state, me);
+    let hand = &state.players[me.0 as usize].hand;
+    let instant_need = hand
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|obj| {
+            obj.card_types.core_types.contains(&CoreType::Instant)
+                || engine::game::keywords::has_flash(obj)
+        })
+        .map(|obj| obj.mana_cost.mana_value())
+        .max()
+        .unwrap_or(0);
+    ctx.decision.candidates.iter().any(|candidate| {
+        let GameAction::CastSpell { object_id, .. } = &candidate.action else {
+            return false;
+        };
+        let Some(obj) = state.objects.get(object_id) else {
+            return false;
+        };
+        if obj.zone != Zone::Hand
+            || obj.controller != me
+            || !is_engine_permanent_spell(state, me, obj)
+        {
+            return false;
+        }
+        let mv = obj.mana_cost.mana_value();
+        if instant_need > 0 && available.saturating_sub(mv) < instant_need {
+            return false;
+        }
+        let cast_ctx = PolicyContext {
+            state,
+            decision: ctx.decision,
+            candidate,
+            ai_player: me,
+            config: ctx.config,
+            context: ctx.context,
+            cast_facts: None,
+            search_depth: ctx.search_depth,
+        };
+        !matches!(assess_pre_cast(&cast_ctx), GateDecision::Reject)
+    })
+}
+
+fn is_engine_permanent_spell(
+    state: &GameState,
+    me: PlayerId,
+    obj: &engine::game::game_object::GameObject,
+) -> bool {
+    let types = &obj.card_types;
+    let permanent = [
+        CoreType::Artifact,
+        CoreType::Enchantment,
+        CoreType::Planeswalker,
+    ]
+    .iter()
+    .any(|t| types.core_types.contains(t));
+    if !permanent
+        || types.core_types.contains(&CoreType::Creature)
+        || types.core_types.contains(&CoreType::Land)
+        || types.subtypes.iter().any(|s| s == "Aura")
+        || engine::game::keywords::has_flash(obj)
+        || mana_cost_has_x(&obj.mana_cost)
+    {
+        return false;
+    }
+    let legendary = types
+        .supertypes
+        .contains(&engine::types::card_type::Supertype::Legendary);
+    !(legendary
+        && state.battlefield.iter().any(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|o| o.controller == me && o.name == obj.name)
+        }))
 }
 
 fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
