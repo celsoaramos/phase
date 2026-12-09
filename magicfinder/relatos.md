@@ -156,3 +156,4 @@ relatos (`docs/rotina-relatos.md` do magic, seção 2) antes de reproduzir um re
 - 2026-12-09 · Robô: Chrome Mox recusava a impressão com Lightning Bolt na mão (relato 6fb69b35) · a nota de recusar (guardar a carta) vencia; tactical_gate recusa o "não" quando toda habilidade de mana da fonte lê as cores da carta exilada e nada está ligado · `card/mf-relatos-20261209-14`
 - 2026-12-09 · Visto, tela: Tesouro com Goldspan Dragon mostrava "Ativar habilidade 1" para a de 1 mana (relato d05d84e3) — magic #651
 - 2026-12-09 · Visto, motor certo: Rogue's Passage mirou o Ezio do robô, não a criatura do jogador (relato 0aa531c9)
+- 2026-12-09 · Robô: Sapling Nursery exilada (indestrutível) só para salvar uma Floresta 2/2 bloqueada por um 4/4 (flag d20f82f0) · tactical_gate recusa gastar permanente de motor em proteção que salva no máximo uma criatura menor · `ai/mf-flags-1209b`
