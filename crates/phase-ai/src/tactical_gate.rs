@@ -99,6 +99,7 @@ mod mf_flags_1201;
 mod mf_flags_1203;
 mod mf_flags_1205;
 mod mf_flags_1209;
+mod mf_flags_1209b;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -542,6 +543,14 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
     // already covered the cost. A sacrifice-for-mana the payment does not need
     // throws a permanent away. Proof-backed; fails open.
     if let Some(decision) = mf_flags_1125c::assess_needless_sacrifice_for_mana(ctx) {
+        return decision;
+    }
+
+    // 09/12/2026 ("jogada ruim do robô" d20f82f0): Sapling Nursery exiled for
+    // indestructible only to keep an animated 2/2 Forest alive in a block. An
+    // engine permanent spent on protection that saves at most one minor creature.
+    // Proof-backed; fails open.
+    if let Some(decision) = mf_flags_1209b::assess_engine_spent_on_minor_save(ctx) {
         return decision;
     }
 

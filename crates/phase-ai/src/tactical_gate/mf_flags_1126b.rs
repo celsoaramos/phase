@@ -131,7 +131,7 @@ fn combat_damage_still_ahead(ctx: &PolicyContext<'_>) -> bool {
 }
 
 /// Until-end-of-turn grant of hexproof/shroud/indestructible and nothing else.
-fn is_protection_only(effect: &Effect) -> bool {
+pub(super) fn is_protection_only(effect: &Effect) -> bool {
     let Effect::GenericEffect {
         static_abilities,
         duration: Some(Duration::UntilEndOfTurn),
