@@ -98,6 +98,7 @@ mod mf_flags_1130;
 mod mf_flags_1201;
 mod mf_flags_1203;
 mod mf_flags_1205;
+mod mf_flags_1209;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum GateDecision {
@@ -1520,6 +1521,11 @@ fn reject_futile_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> Option<G
     // 05/12/2026 (flag ab5bbb83): Equip moving a keyword-only Equipment onto a
     // creature its current host dominates, while another target gains.
     if mf_flags_1205::reject_target(ctx, target) {
+        return Some(GateDecision::Reject);
+    }
+    // 09/12/2026 (flag 2e46b33e): a copied pure creature boon retargeted onto
+    // the opponent's creature while the robot's own stays a legal target.
+    if mf_flags_1209::reject_target(ctx, target) {
         return Some(GateDecision::Reject);
     }
     None
