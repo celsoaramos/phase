@@ -239,6 +239,9 @@ pub(crate) fn gate_prepared_candidates(
 
 fn assess_candidate(ctx: &PolicyContext<'_>) -> GateDecision {
     match &ctx.candidate.action {
+        GameAction::ChooseReplacement { index: 0 } if dredge_strands_library(ctx) => {
+            GateDecision::Reject
+        }
         GameAction::CastSpell { .. } | GameAction::ActivateAbility { .. } => assess_pre_cast(ctx),
         GameAction::ChooseX { .. } | GameAction::SelectModes { .. } => {
             assess_counter_announcement(ctx).unwrap_or(GateDecision::Allow)
@@ -430,6 +433,32 @@ fn is_engine_permanent_spell(
                 .get(id)
                 .is_some_and(|o| o.controller == me && o.name == obj.name)
         }))
+}
+
+/// Cards the AI keeps in its library before it accepts a dredge: below this, each dredge
+/// mills toward an empty library (The Gitrog Monster + The Necrobloom milled the AI out).
+const DREDGE_LIBRARY_RESERVE: usize = 10;
+
+/// CR 702.52a + CR 704.5b: accepting the parked optional dredge ("you may instead mill N
+/// cards") would leave the AI's library below [`DREDGE_LIBRARY_RESERVE`]. Declining draws
+/// the card normally, so the decline branch is always there.
+fn dredge_strands_library(ctx: &PolicyContext<'_>) -> bool {
+    let WaitingFor::ReplacementChoice { player, .. } = &ctx.decision.waiting_for else {
+        return false;
+    };
+    if *player != ctx.ai_player {
+        return false;
+    }
+    let Some(n) = engine::game::replacement::pending_optional_dredge_value(ctx.state) else {
+        return false;
+    };
+    let library = ctx
+        .state
+        .players
+        .iter()
+        .find(|p| p.id == ctx.ai_player)
+        .map_or(0, |p| p.library.len());
+    library < n as usize + DREDGE_LIBRARY_RESERVE
 }
 
 fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {

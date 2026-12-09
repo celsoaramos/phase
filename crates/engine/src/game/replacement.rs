@@ -1960,6 +1960,24 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     }
 }
 
+/// CR 702.52a + CR 616.1: the N of the dredge whose accept/decline ("you may instead mill
+/// N cards …") is the parked optional replacement prompt, or `None` when the prompt is not a
+/// dredge. Lets a decision maker weigh milling against the library it would empty.
+pub fn pending_optional_dredge_value(state: &GameState) -> Option<u32> {
+    let pending = state.pending_replacement.as_ref()?;
+    if !pending.is_optional {
+        return None;
+    }
+    let rid = *pending.candidates.first()?;
+    if is_granted_dredge_replacement(rid) {
+        return granted_dredge_value(state, rid.source);
+    }
+    let n = crate::game::keywords::effective_dredge_value(state, rid.source)?;
+    let repl = replacement_definition_for_id(state, rid)?;
+    (repl.execute == crate::database::synthesis::dredge_replacement_definition(n).execute)
+        .then_some(n)
+}
+
 pub(crate) fn replacement_mode_is_optional(mode: &ReplacementMode) -> bool {
     matches!(
         mode,

@@ -67,6 +67,56 @@ pub(crate) fn split_additional_cost_trailing_spell_reduction<'a>(
     (line[..activation_len].trim(), Some(reduction_text))
 }
 
+/// The reflexive copy tail of a "sacrifice one or more <type>" additional cost
+/// (Plumb the Forbidden: "...you may sacrifice one or more creatures. When you do,
+/// copy this spell for each creature sacrificed this way."). Returns the cost line
+/// without the tail and whether the tail was there.
+pub(crate) fn split_additional_cost_copy_per_sacrifice<'a>(
+    line: &'a str,
+    lower: &'a str,
+) -> (&'a str, bool) {
+    const TAIL: &str = ". when you do, copy this spell for each ";
+    let Some(((), rest)) = nom_on_lower(line, lower, |input| {
+        value((), (take_until(TAIL), tag(TAIL))).parse(input)
+    }) else {
+        return (line, false);
+    };
+    fn noun_then_tail(input: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            all_consuming((
+                nom::character::complete::alpha1,
+                tag(" sacrificed this way"),
+                opt(tag(".")),
+            )),
+        )
+        .parse(input)
+    }
+    let rest_lower = rest.to_lowercase();
+    if noun_then_tail(rest_lower.trim_end()).is_err() {
+        return (line, false);
+    }
+    (line[..line.len() - TAIL.len() - rest.len()].trim(), true)
+}
+
+/// CR 601.2b + CR 601.2h: "you may sacrifice one or more <type>" whose copy tail counts
+/// the sacrificed objects is read as a repeatable optional "sacrifice a <type>" — each
+/// payment is one sacrificed object, so the payment count is the number sacrificed.
+pub(crate) fn repeatable_sacrifice_cost(cost: AdditionalCost) -> Option<AdditionalCost> {
+    match cost {
+        AdditionalCost::Optional {
+            cost: AbilityCost::Sacrifice(sac),
+            ..
+        } => Some(AdditionalCost::Optional {
+            cost: AbilityCost::Sacrifice(crate::types::ability::SacrificeCost::count(
+                sac.target, 1,
+            )),
+            repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+        }),
+        _ => None,
+    }
+}
+
 /// Parse "As an additional cost to cast this spell, ..." into an `AdditionalCost`.
 ///
 /// Recognized patterns:
