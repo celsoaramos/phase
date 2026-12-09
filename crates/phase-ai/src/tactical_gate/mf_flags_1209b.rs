@@ -56,9 +56,8 @@ pub(super) fn assess_engine_spent_on_minor_save(ctx: &PolicyContext<'_>) -> Opti
     {
         return None;
     }
-    if source.trigger_definitions.iter_unchecked().next().is_none() {
-        return None;
-    }
+    // An engine: something it would keep doing later.
+    source.trigger_definitions.iter_unchecked().next()?;
     let ability = source.abilities.get(*ability_index)?;
     if !spends_source(ability.cost.as_ref()?) || ability.sub_ability.is_some() {
         return None;
