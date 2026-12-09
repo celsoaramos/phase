@@ -149,3 +149,7 @@ relatos (`docs/rotina-relatos.md` do magic, seção 2) antes de reproduzir um re
 - 2026-12-08 · Visto, motor certo: Viv Vision comprou ao atacar com força 6 no turno 13 (relato af89ba61)
 - 2026-12-08 · Visto, motor certo: Astrologian's Planisphere reequipado — os 5 marcadores +1/+1 ficam no Hero (relato 07bff7d3)
 - 2026-12-08 · Visto, tela: Archangel of Tithes sem frase, ataque dividido entre batalhas e verso da carta transformada (relatos 2326dd8c, a3cc217a, f3420886) — magic #645
+- 2026-12-09 · Build vermelho (run 333): `ai/engine-permanent-cast-mf` conflitava com `card/mf-relatos-20261203-00` em `tactical_gate.rs` (as duas acrescentam uma função no mesmo ponto); mesclada a segunda na primeira, ficam as duas
+- 2026-12-09 · Robô: cópia do Wild Ride redirecionada para a criatura do jogador (flag 2e46b33e) · no CopyRetarget a cadeia da cópia não passava pelo veto de boon no oponente · `ai/mf-flags-1209`
+- 2026-12-09 · Visto, motor certo: The Reaper, King No More não pegou o Herald of War (relato 25ac2879) — +1/+1 e -1/-1 se anulam, ele morreu sem -1/-1
+- 2026-12-09 · Pendente (motor): Burn Together ("any other target") aceita terreno como alvo — o filtro vira Typed sem tipo (flag 20fbcdf7)
