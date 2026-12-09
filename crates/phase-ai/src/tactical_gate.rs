@@ -173,6 +173,67 @@ pub fn gate_candidates(
     gate_prepared_candidates(state, decision, prepared, ai_player, config, context)
 }
 
+/// CR 607.2a + CR 106.5: Chrome Mox's only mana ability ("one mana of any of
+/// the exiled card's colors") is linked to its imprint trigger. Declining the
+/// "you may exile" prompt while nothing is linked to the source leaves a
+/// permanent whose every mana ability produces no mana — the cast is wasted.
+/// Accepting with no qualifying card in hand is a no-op, so the decline is
+/// never better. Applies to any source whose mana abilities all read
+/// `ChoiceAmongExiledColors { ThisObject }` (relato de 09/12/2026).
+fn declining_strands_linked_exile_mana(ctx: &PolicyContext<'_>) -> bool {
+    if !matches!(
+        ctx.candidate.action,
+        GameAction::DecideOptionalEffect { accept: false }
+    ) {
+        return false;
+    }
+    let WaitingFor::OptionalEffectChoice {
+        player, source_id, ..
+    } = &ctx.state.waiting_for
+    else {
+        return false;
+    };
+    if *player != ctx.ai_player {
+        return false;
+    }
+    let Some(source) = ctx.state.objects.get(source_id) else {
+        return false;
+    };
+    if source.zone != Zone::Battlefield || source.controller != ctx.ai_player {
+        return false;
+    }
+    let mut mana_abilities =
+        source
+            .abilities
+            .iter()
+            .filter_map(|ability| match ability.effect.as_ref() {
+                Effect::Mana { produced, .. } => Some(produced),
+                _ => None,
+            });
+    let mut any = false;
+    let all_linked = mana_abilities.all(|produced| {
+        any = true;
+        matches!(
+            produced,
+            engine::types::ability::ManaProduction::ChoiceAmongExiledColors {
+                source: engine::types::ability::LinkedExileScope::ThisObject,
+            }
+        )
+    });
+    if !any || !all_linked {
+        return false;
+    }
+    let already_linked = ctx.state.exile_links.iter().any(|link| {
+        link.source_id == *source_id
+            && ctx
+                .state
+                .objects
+                .get(&link.exiled_id)
+                .is_some_and(|exiled| exiled.zone == Zone::Exile)
+    });
+    !already_linked
+}
+
 pub(crate) fn gate_prepared_candidates(
     state: &GameState,
     decision: &AiDecisionContext,
@@ -197,7 +258,11 @@ pub(crate) fn gate_prepared_candidates(
                     cast_facts: None,
                     search_depth: crate::policies::context::SearchDepth::Root,
                 };
-                assess_candidate(&policy_ctx)
+                if declining_strands_linked_exile_mana(&policy_ctx) {
+                    GateDecision::Reject
+                } else {
+                    assess_candidate(&policy_ctx)
+                }
             };
             match decision_result {
                 GateDecision::Reject => None,
