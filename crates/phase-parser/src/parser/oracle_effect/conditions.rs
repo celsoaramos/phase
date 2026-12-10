@@ -6073,6 +6073,18 @@ pub(crate) fn parse_phase_name_set(
             alt((tag("upkeep step"), tag("upkeep"))),
         ),
         value(vec![Phase::Draw], tag("draw step")),
+        // CR 506.1: the combat phase is its five steps (Great Train Heist: "If
+        // it's your combat phase, there is an additional combat phase").
+        value(
+            vec![
+                Phase::BeginCombat,
+                Phase::DeclareAttackers,
+                Phase::DeclareBlockers,
+                Phase::CombatDamage,
+                Phase::EndCombat,
+            ],
+            tag("combat phase"),
+        ),
         value(vec![Phase::BeginCombat], tag("beginning of combat step")),
         value(vec![Phase::DeclareAttackers], tag("declare attackers step")),
         value(vec![Phase::DeclareBlockers], tag("declare blockers step")),

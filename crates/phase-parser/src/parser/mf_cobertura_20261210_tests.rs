@@ -224,3 +224,22 @@ fn dimension_x_pizzasaur_bounds_destroy_by_counters_among_your_permanents() {
         "{json}"
     );
 }
+
+/// CR 506.1 + CR 500.8: Great Train Heist's extra combat only happens during
+/// your combat phase.
+#[test]
+fn great_train_heist_extra_combat_is_gated_on_your_combat_phase() {
+    let parsed = parse(
+        "Spree (Choose one or more additional costs.)\n+ {2}{R} — Untap all creatures you control. If it's your combat phase, there is an additional combat phase after this phase.\n+ {2} — Creatures you control get +1/+0 and gain first strike until end of turn.\n+ {R} — Choose target opponent. Whenever a creature you control deals combat damage to that player this turn, create a tapped Treasure token.",
+        "Great Train Heist",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert_no_swallowed_clause(&parsed);
+    assert!(
+        json.contains(r#""CurrentPhaseIs","phases":["BeginCombat""#),
+        "{json}"
+    );
+}
