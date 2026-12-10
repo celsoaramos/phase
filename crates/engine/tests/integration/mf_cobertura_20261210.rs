@@ -163,3 +163,62 @@ fn howlpack_piper_untaps_only_for_a_wolf_or_werewolf() {
         "Bear: Piper stays tapped"
     );
 }
+
+const CURATORS_WARD: &str = "Enchant permanent\nEnchanted permanent has hexproof.\nWhen enchanted permanent leaves the battlefield, if it was historic, draw two cards.";
+
+/// Hand size after the enchanted permanent dies.
+fn curators_ward_hand_after_death(legendary_host: bool) -> usize {
+    use engine::game::effects::attach;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut host = scenario.add_creature(P0, "Ward Host", 2, 2);
+    if legendary_host {
+        host.as_legendary();
+    }
+    let host = host.id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "Curator's Ward", CURATORS_WARD)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    for i in 0..4 {
+        scenario.add_card_to_library_top(P0, &format!("Library Card {i}"));
+    }
+    let mut runner = scenario.build();
+    attach::attach_to(runner.state_mut(), aura, host);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&host)
+        .expect("host")
+        .damage_marked = 99;
+    runner.pass_both_players();
+    runner.advance_until_stack_empty();
+    assert_ne!(
+        runner.state().objects.get(&host).map(|o| o.zone),
+        Some(Zone::Battlefield)
+    );
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.owner == P0 && o.zone == Zone::Hand)
+        .count()
+}
+
+/// CR 700.6 + CR 603.10: Curator's Ward draws two only when the permanent that
+/// left was historic.
+#[test]
+fn curators_ward_draws_only_for_a_historic_permanent() {
+    assert_eq!(
+        curators_ward_hand_after_death(true),
+        2,
+        "legendary host: draw two"
+    );
+    assert_eq!(
+        curators_ward_hand_after_death(false),
+        0,
+        "nonhistoric host: no draw"
+    );
+}

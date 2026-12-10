@@ -395,3 +395,22 @@ fn expropriate_is_not_a_swallowed_clause() {
     );
     assert_no_swallowed_clause(&parsed);
 }
+
+/// CR 700.6 + CR 603.10: "if it was historic" gates Curator's Ward's draw on the
+/// object that left.
+#[test]
+fn curators_ward_historic_gate_parses() {
+    let parsed = parse(
+        "Enchant permanent\nEnchanted permanent has hexproof.\nWhen enchanted permanent leaves the battlefield, if it was historic, draw two cards. (Artifacts, legendaries, and Sagas are historic.)",
+        "Curator's Ward",
+        &[],
+        &["Enchantment"],
+        &["Aura"],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""condition":{"type":"EventObjectMatchesFilter","filter":{"type":"Typed","type_filters":[],"controller":null,"properties":[{"type":"Historic"}]}}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}

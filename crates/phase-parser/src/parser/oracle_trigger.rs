@@ -8890,6 +8890,37 @@ fn extract_if_condition_with_card_name(
         }
     }
 
+    // CR 400.7 + CR 603.10 + CR 700.6: "if it was historic" / "if it was
+    // legendary" (Curator's Ward) — the leaving object, read live-first with the
+    // LKI fallback of `EventObjectMatchesFilter`.
+    {
+        fn was_quality_combinator(i: &str) -> nom::IResult<&str, FilterProp, OracleError<'_>> {
+            let (i, _) = tag("if it was ").parse(i)?;
+            alt((
+                value(FilterProp::Historic, tag("historic")),
+                value(
+                    FilterProp::HasSupertype {
+                        value: crate::types::card_type::Supertype::Legendary,
+                    },
+                    tag("legendary"),
+                ),
+            ))
+            .parse(i)
+        }
+        if let Some((before, prop, rest)) = scan_preceded(&lower, was_quality_combinator) {
+            if rest.starts_with(',') {
+                let pos = before.len();
+                let clause_len = lower.len() - before.len() - rest.len();
+                return IfExtraction::hoisted(
+                    strip_condition_clause(text, pos, clause_len),
+                    TriggerCondition::EventObjectMatchesFilter {
+                        filter: TargetFilter::Typed(TypedFilter::default().properties(vec![prop])),
+                    },
+                );
+            }
+        }
+    }
+
     // CR 603.4 + CR 700.4 + CR 120.1: dies-trigger "if ... dealt damage to it
     // this turn" intervening-if (Hawkeye, Avenging Archer) — the intervening-if
     // sibling of the event-embedded "a creature dealt damage by ~ this turn
