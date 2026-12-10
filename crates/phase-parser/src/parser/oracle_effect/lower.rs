@@ -6098,8 +6098,40 @@ pub(super) fn strip_for_each_repeat_suffix(text: &str) -> (Option<QuantityExpr>,
                 );
             }
         }
+        if let Some(qty) = copy_self_cast_for_each_ref(&tail) {
+            return (
+                Some(QuantityExpr::Ref { qty }),
+                text[..base_len].trim_end().to_string(),
+            );
+        }
     }
     (None, text)
+}
+
+/// CR 707.10 + CR 603.2: two more "copy it for each …" multipliers on a
+/// self-cast copy trigger.
+/// - "each kind of counter among <filter>" (Storm of Forms) — the census of
+///   distinct counter kinds, the same quantity as "different kinds of counters
+///   among <filter>" (CR 122.1).
+/// - "each other <type> spell you've cast this turn" on a "When you cast this
+///   spell" copy (Show of Confidence) — the spells cast before the triggering
+///   spell, the Thousand-Year Storm history boundary (the trigger fires as the
+///   spell is cast, so every OTHER spell cast this turn came before it).
+fn copy_self_cast_for_each_ref(tail: &str) -> Option<QuantityRef> {
+    let tail = tail.trim().trim_end_matches('.');
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("kind of counter among ").parse(tail) {
+        let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(rest);
+        if !matches!(filter, TargetFilter::Any) && remainder.trim().is_empty() {
+            return Some(QuantityRef::DistinctCounterKindsAmong { filter });
+        }
+        return None;
+    }
+    let head = tail.strip_suffix(" you've cast this turn")?;
+    let rewritten = format!("{head} you've cast before it this turn");
+    let (_, qty) = all_consuming(nom_quantity::parse_for_each_clause_ref)
+        .parse(rewritten.as_str())
+        .ok()?;
+    matches!(qty, QuantityRef::SpellsCastBeforeTriggeringSpell { .. }).then_some(qty)
 }
 
 /// CR 701.16a + CR 608.2c: Lift a trailing "[once] for each ⟨set⟩" multiplier off a

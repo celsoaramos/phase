@@ -414,3 +414,35 @@ fn curators_ward_historic_gate_parses() {
         "{json}"
     );
 }
+
+/// CR 707.10: Storm of Forms copies itself once per kind of counter among
+/// permanents you control.
+#[test]
+fn storm_of_forms_copies_per_counter_kind() {
+    let parsed = parse(
+        "When you cast this spell, copy it for each kind of counter among permanents you control. You may choose new targets for the copies.\nReturn target nonland permanent to its owner's hand.",
+        "Storm of Forms",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains("DistinctCounterKindsAmong"), "{json}");
+}
+
+/// CR 707.10 + CR 603.2: Show of Confidence copies itself once per other
+/// instant and sorcery spell cast this turn.
+#[test]
+fn show_of_confidence_copies_per_other_spell_this_turn() {
+    let parsed = parse(
+        "When you cast this spell, copy it for each other instant and sorcery spell you've cast this turn. You may choose new targets for the copies.\nPut a +1/+1 counter on target creature. It gains vigilance until end of turn.",
+        "Show of Confidence",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(json.contains("SpellsCastBeforeTriggeringSpell"), "{json}");
+}
