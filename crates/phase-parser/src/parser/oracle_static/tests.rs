@@ -28400,6 +28400,31 @@ fn static_spells_from_hand_with_dynamic_mana_value_have_cascade() {
     }
 }
 
+/// CR 700.6: On the Shoulders of Giants (relato e3f2cec4) — "Historic
+/// creatures you control" is the historic property on creatures you control,
+/// not a creature subtype named "Historic".
+#[test]
+fn static_historic_creatures_you_control_is_historic_property() {
+    let def = parse_static_line("Historic creatures you control have flying.").unwrap();
+    let Some(TargetFilter::Typed(tf)) = &def.affected else {
+        panic!("expected Typed affected, got {:?}", def.affected);
+    };
+    assert_eq!(tf.controller, Some(ControllerRef::You));
+    assert!(tf.type_filters.contains(&TypeFilter::Creature));
+    assert!(
+        tf.properties.contains(&FilterProp::Historic),
+        "expected Historic property, got {:?}",
+        tf.properties
+    );
+    assert!(
+        !tf.type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Subtype(_))),
+        "Historic is not a subtype: {:?}",
+        tf.type_filters
+    );
+}
+
 #[test]
 fn static_creature_spells_with_mana_value_ge_have_keyword() {
     // Type-prefixed + MV qualifier: confirms the type filter and the
@@ -42626,29 +42651,4 @@ fn repaired_grammar_neighbours_parse_to_their_meaning_or_an_explicit_gap() {
             "{name} must stay an explicit gap: {json}"
         );
     }
-}
-
-/// CR 700.6: On the Shoulders of Giants (relato e3f2cec4) — "Historic
-/// creatures you control" is the historic property on creatures you control,
-/// not a creature subtype named "Historic".
-#[test]
-fn static_historic_creatures_you_control_is_historic_property() {
-    let def = parse_static_line("Historic creatures you control have flying.").unwrap();
-    let Some(TargetFilter::Typed(tf)) = &def.affected else {
-        panic!("expected Typed affected, got {:?}", def.affected);
-    };
-    assert_eq!(tf.controller, Some(ControllerRef::You));
-    assert!(tf.type_filters.contains(&TypeFilter::Creature));
-    assert!(
-        tf.properties.contains(&FilterProp::Historic),
-        "expected Historic property, got {:?}",
-        tf.properties
-    );
-    assert!(
-        !tf.type_filters
-            .iter()
-            .any(|t| matches!(t, TypeFilter::Subtype(_))),
-        "Historic is not a subtype: {:?}",
-        tf.type_filters
-    );
 }
