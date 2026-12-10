@@ -275,3 +275,15 @@ fn boseiju_spend_grant_is_not_a_swallowed_clause() {
     );
     assert_no_swallowed_clause(&parsed);
 }
+
+#[test]
+fn the_chain_veil_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "At the beginning of your end step, if you didn't activate a loyalty ability of a planeswalker this turn, you lose 2 life.\n{4}, {T}: For each planeswalker you control, you may activate one of its loyalty abilities once this turn as though none of its loyalty abilities have been activated this turn.",
+        "The Chain Veil",
+        &[],
+        &["Legendary", "Artifact"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}

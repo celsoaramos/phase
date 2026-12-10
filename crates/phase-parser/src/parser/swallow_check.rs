@@ -3317,6 +3317,24 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    //   CR 606.3 + CR 101.1  "For each planeswalker you control, you may activate
+    //              one of its loyalty abilities once this turn" (The Chain Veil) —
+    //              `GrantExtraLoyaltyActivations { target: Controller }` raises the
+    //              cap of every planeswalker the controller controls.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains(
+        "for each planeswalker you control, you may activate one of its loyalty abilities",
+    ) && evidence.any_effect(|e| {
+        matches!(
+            e,
+            Effect::GrantExtraLoyaltyActivations {
+                target: TargetFilter::Controller,
+                ..
+            }
+        )
+    }) {
+        return;
+    }
     //   CR 707.12 + CR 608.2c  "For each card exiled this way, copy it" (Mizzix's
     //              Mastery) — `CastCopyOfCard` over the exile's tracked set, which
     //              the resolver iterates card by card.
