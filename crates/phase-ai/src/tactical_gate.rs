@@ -335,6 +335,12 @@ fn assess_pre_cast(ctx: &PolicyContext<'_>) -> GateDecision {
         }
     }
 
+    // CR 701.34a: a proliferate-only activation with nothing worth a counter
+    // is a no-op that still pays its cost (relato de 10/12/2026).
+    if proliferate_activation_finds_nothing(ctx) {
+        return GateDecision::Reject;
+    }
+
     // When a lethal attack is available (opponent has no untapped blockers and AI has
     // enough power to kill them), reject pre-combat main spells. Attacking first is
     // almost always correct — spending mana dorks or convoke creatures before attacking
@@ -12139,4 +12145,77 @@ mod tests {
             );
         }
     }
+}
+
+/// CR 701.34a: Proliferate only adds a counter of each kind ALREADY on the
+/// chosen permanents and players. An activated ability whose whole effect is
+/// Proliferate, activated when no permanent or player gives the AI anything
+/// worth another counter, changes nothing — yet it still pays its cost (High
+/// Perfect Morcant tapped three Elves before combat, leaving no blockers,
+/// with counters only on the opponent's +1/+1 creatures; flag f22f2a62,
+/// 09/12/2026). Fail-open on every shape this does not prove: loyalty
+/// abilities (the cost itself adds loyalty), any counter on the AI's own
+/// permanents, any non-+1/+1 counter on an opponent's permanent, poison on an
+/// opponent, any counter on the AI itself, and "whenever you proliferate"
+/// payoffs.
+fn proliferate_activation_finds_nothing(ctx: &PolicyContext<'_>) -> bool {
+    let GameAction::ActivateAbility {
+        source_id,
+        ability_index,
+        ..
+    } = &ctx.candidate.action
+    else {
+        return false;
+    };
+    let Some(source) = ctx.state.objects.get(source_id) else {
+        return false;
+    };
+    if source
+        .card_types
+        .core_types
+        .contains(&CoreType::Planeswalker)
+    {
+        return false;
+    }
+    let Some(ability) = source.abilities.get(*ability_index) else {
+        return false;
+    };
+    if !matches!(ability.effect.as_ref(), Effect::Proliferate) || ability.sub_ability.is_some() {
+        return false;
+    }
+    let ai = ctx.ai_player;
+    let state = ctx.state;
+    let permanent_worth_it = state.battlefield.iter().any(|id| {
+        let Some(obj) = state.objects.get(id) else {
+            return false;
+        };
+        if obj.controller == ai {
+            if obj
+                .trigger_definitions
+                .iter_unchecked()
+                .any(|entry| entry.definition.mode == TriggerMode::Proliferate)
+            {
+                return true;
+            }
+            return obj.counters.values().any(|n| *n > 0);
+        }
+        obj.counters.iter().any(|(kind, n)| {
+            *n > 0
+                && !matches!(
+                    kind,
+                    engine::types::CounterType::Plus1Plus1 | engine::types::CounterType::Loyalty
+                )
+        })
+    });
+    if permanent_worth_it {
+        return false;
+    }
+    let player_worth_it = state.players.iter().any(|p| {
+        if p.id == ai {
+            p.energy > 0 || p.player_counters.values().any(|n| *n > 0)
+        } else {
+            p.poison_counters > 0
+        }
+    });
+    !player_worth_it
 }
