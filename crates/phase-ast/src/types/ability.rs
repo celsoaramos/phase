@@ -42438,6 +42438,10 @@ pub enum CounterReplacementSubject {
     Recipient,
     /// `valid_player` matches `CounterPlacement::actor` (who puts the counters).
     Actor,
+    /// CR 122.1 + CR 614.1a: only counters a PLAYER gets ("If you would get one
+    /// or more counters" — Winding Constrictor, Izzet Generatorium); `valid_player`
+    /// matches that player, and counters put on a permanent are not affected.
+    PlayerRecipient,
 }
 
 impl CounterReplacementSubject {

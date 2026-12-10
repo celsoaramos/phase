@@ -8341,7 +8341,8 @@ fn object_replacement_candidate_applies(
             };
             let scope_player = match repl_def.counter_replacement_subject {
                 CounterReplacementSubject::Actor => placement.actor(),
-                CounterReplacementSubject::Recipient => placement
+                CounterReplacementSubject::Recipient
+                | CounterReplacementSubject::PlayerRecipient => placement
                     .player_id()
                     .expect("CounterPlacement::player_id is Some for player counter events"),
             };
@@ -8379,6 +8380,9 @@ fn object_replacement_candidate_applies(
                 return false;
             };
             let scope_player = match repl_def.counter_replacement_subject {
+                // CR 122.1: counters put on a permanent are not counters a
+                // player gets.
+                CounterReplacementSubject::PlayerRecipient => return false,
                 CounterReplacementSubject::Actor => placement.actor(),
                 CounterReplacementSubject::Recipient => {
                     match state.objects.get(&object_id).map(|o| o.controller) {

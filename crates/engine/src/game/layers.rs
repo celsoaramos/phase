@@ -9481,6 +9481,7 @@ fn gather_transient_continuous_effects_with(
                     mode: StaticMode::MayLookAtFaceDown
                         | StaticMode::ReduceAbilityCost { .. }
                         | StaticMode::CastFromHandFree { .. }
+                        | StaticMode::CantBeCountered
                         | StaticMode::Goaded,
                 }
             ) {

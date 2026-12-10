@@ -456,3 +456,287 @@ fn elspeth_conquers_death_chapter_two_taxes_opponent_noncreature_spells() {
         "your own spells are untouched"
     );
 }
+
+/// Answer every pending prompt with the first legal action until priority.
+fn answer_prompts(runner: &mut engine::game::scenario::GameRunner) {
+    for _ in 0..12 {
+        let waiting = format!("{:?}", runner.state().waiting_for);
+        if waiting.starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let Some(action) = actions.into_iter().next() else {
+            break;
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+}
+
+const HALL_OF_ECHOES_LINE: &str =
+    "The \"legend rule\" doesn't apply to permanents you control this turn.";
+
+/// Two copies of one legend after `line` resolves: how many stay?
+fn twin_legends_after(line: &str) -> usize {
+    use engine::types::card_type::Supertype;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Hall of Echoes", false, line)
+        .id();
+    let first = scenario.add_creature(P0, "Twin Legend", 2, 2).id();
+    let second = scenario.add_creature(P0, "Twin Legend", 2, 2).id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).resolve();
+    for id in [first, second] {
+        let object = runner.state_mut().objects.get_mut(&id).unwrap();
+        object.card_types.supertypes.push(Supertype::Legendary);
+        object.base_card_types = object.card_types.clone();
+    }
+    // CR 704.3: the state-based actions, as any priority pass runs them.
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+    answer_prompts(&mut runner);
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Twin Legend")
+        .count()
+}
+
+/// CR 704.5j + CR 611.2a: Hall of Echoes turns the legend rule off for the
+/// controller's permanents for the rest of the turn.
+#[test]
+fn hall_of_echoes_turns_the_legend_rule_off_this_turn() {
+    assert_eq!(
+        twin_legends_after("You gain 2 life."),
+        1,
+        "control: the legend rule keeps one"
+    );
+    assert_eq!(twin_legends_after(HALL_OF_ECHOES_LINE), 2, "both copies stay");
+}
+
+const NECROMANTIC_SELECTION: &str = "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types. Exile Necromantic Selection.";
+
+/// CR 608.2d + CR 400.7: Necromantic Selection returns ONE of the destroyed
+/// creatures, under the caster's control.
+#[test]
+fn necromantic_selection_returns_one_destroyed_creature() {
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P0, "Mine", 2, 2);
+    scenario.add_creature(P1, "Theirs A", 4, 4);
+    scenario.add_creature(P1, "Theirs B", 3, 3);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Necromantic Selection", false, NECROMANTIC_SELECTION)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).resolve();
+    answer_prompts(&mut runner);
+
+    let back: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield)
+        .map(|o| (o.name.clone(), o.controller))
+        .collect();
+    assert_eq!(back.len(), 1, "exactly one creature returns: {back:?}");
+    assert_eq!(back[0].1, P0, "under your control: {back:?}");
+}
+
+const DOMRI_PLUS_ONE_LINE: &str = "Creature spells you cast this turn can't be countered.";
+
+/// CR 101.2: after Domri's +1, the controller's creature spell can't be
+/// countered this turn.
+fn domri_creature_survives_a_counterspell(with_domri: bool) -> bool {
+    domri_like_survives(with_domri, DOMRI_PLUS_ONE_LINE)
+}
+
+fn domri_like_survives(with_domri: bool, line: &str) -> bool {
+    use engine::types::game_state::WaitingFor;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let domri = scenario
+        .add_spell_to_hand_from_oracle(P0, "Domri Line", false, line)
+        .id();
+    let bear = scenario
+        .add_creature_to_hand_from_oracle(P0, "Domri Bear", 2, 2, "")
+        .id();
+    let counter = scenario
+        .add_spell_to_hand_from_oracle(P1, "Counter Spell", true, "Counter target spell.")
+        .id();
+    let mut runner = scenario.build();
+    if with_domri {
+        let _ = runner.cast(domri).resolve();
+    }
+    runner.cast(bear).commit();
+    {
+        let state = runner.state_mut();
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.cast(counter).target_objects(&[bear]).commit();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().objects[&bear].zone == Zone::Battlefield
+}
+
+#[test]
+fn domri_plus_one_makes_creature_spells_uncounterable_this_turn() {
+    assert!(
+        !domri_creature_survives_a_counterspell(false),
+        "control: without Domri the counterspell works"
+    );
+    assert!(
+        domri_creature_survives_a_counterspell(true),
+        "after Domri's +1 the creature spell can't be countered"
+    );
+}
+
+/// CR 101.2 + CR 611.2c: Veil of Summer's "Spells you control can't be
+/// countered this turn" covers a spell cast after it resolved.
+#[test]
+fn veil_of_summer_spells_cant_be_countered_this_turn() {
+    assert!(domri_like_survives(
+        true,
+        "Spells you control can't be countered this turn."
+    ));
+}
+
+/// The Domri effect is for CREATURE spells: an instant is still countered.
+#[test]
+fn domri_plus_one_leaves_noncreature_spells_counterable() {
+    use engine::types::game_state::WaitingFor;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let domri = scenario
+        .add_spell_to_hand_from_oracle(P0, "Domri Line", false, DOMRI_PLUS_ONE_LINE)
+        .id();
+    let instant = scenario
+        .add_spell_to_hand_from_oracle(P0, "My Instant", true, "You gain 1 life.")
+        .id();
+    let counter = scenario
+        .add_spell_to_hand_from_oracle(P1, "Counter Spell", true, "Counter target spell.")
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(domri).resolve();
+    runner.cast(instant).commit();
+    {
+        let state = runner.state_mut();
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    runner.cast(counter).target_objects(&[instant]).commit();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&instant].zone,
+        Zone::Graveyard,
+        "the instant was countered"
+    );
+    assert_eq!(runner.state().players[P0.0 as usize].life, 20, "no life gained");
+}
+
+const FORGE_ANEW_TIMING: &str =
+    "During your turn, you may activate equip abilities any time you could cast an instant.";
+
+/// Can P0 equip during combat (not a main phase) on `active`'s turn?
+fn equip_offered_in_combat(with_forge: bool, active: engine::types::player::PlayerId) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::BeginCombat);
+    if with_forge {
+        scenario.add_enchantment_from_oracle(P0, "Forge Anew", FORGE_ANEW_TIMING);
+    }
+    let blade = scenario
+        .add_artifact_from_oracle(P0, "Test Blade", "Equip {0}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    scenario.add_creature(P0, "Bear", 2, 2);
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = active;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == blade))
+}
+
+/// CR 702.6a + CR 505.1: Forge Anew lets its controller equip at instant speed
+/// during their own turn only.
+#[test]
+fn forge_anew_equips_at_instant_speed_on_your_turn() {
+    assert!(
+        !equip_offered_in_combat(false, P0),
+        "control: equip is sorcery-speed"
+    );
+    assert!(equip_offered_in_combat(true, P0), "your turn: equip in combat");
+    assert!(
+        !equip_offered_in_combat(true, P1),
+        "not during an opponent's turn"
+    );
+}
+
+const WINDING_CONSTRICTOR_PLAYER: &str = "If you would get one or more counters, you get that many plus one of each of those kinds of counters instead.";
+
+/// CR 122.1 + CR 614.1a: Winding Constrictor's second ability adds one more of
+/// each kind of counter YOU get; counters on your creatures and the
+/// opponent's counters are untouched by it.
+#[test]
+fn winding_constrictor_gives_you_one_more_counter() {
+    use engine::types::counter::CounterType;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Winding Constrictor", WINDING_CONSTRICTOR_PLAYER);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let energy = scenario
+        .add_spell_to_hand_from_oracle(P0, "Energy", true, "You get {E}{E}.")
+        .id();
+    let poison = scenario
+        .add_spell_to_hand_from_oracle(P0, "Poison", true, "Each opponent gets a poison counter.")
+        .id();
+    let grow = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Grow",
+            true,
+            "Put a +1/+1 counter on target creature you control.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(energy).resolve();
+    let _ = runner.cast(poison).resolve();
+    runner.cast(grow).target_objects(&[bear]).commit();
+    runner.advance_until_stack_empty();
+
+    assert_eq!(runner.state().players[P0.0 as usize].energy, 3, "two plus one");
+    assert_eq!(
+        runner.state().players[P1.0 as usize].poison_counters,
+        1,
+        "the opponent's counters are not yours"
+    );
+    assert_eq!(
+        runner.state().objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        1,
+        "counters on a permanent are the first ability's, not this one's"
+    );
+}

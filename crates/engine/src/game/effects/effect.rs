@@ -332,7 +332,18 @@ fn register_transient_effect(
     duration: &Duration,
     end_permission: Option<&EndEffectPermission>,
 ) {
-    let modifications = snapshot_transient_modifications(state, ability, &static_def.modifications);
+    let mut modifications =
+        snapshot_transient_modifications(state, ability, &static_def.modifications);
+    // CR 101.2 + CR 611.2c: a resolution-made "<spells> can't be countered"
+    // carries no modification of its own; it rides as the granted mode, read
+    // directly off the effect by `counter::transient_cant_be_countered`.
+    if modifications.is_empty()
+        && static_def.mode == crate::types::statics::StaticMode::CantBeCountered
+    {
+        modifications.push(ContinuousModification::AddStaticMode {
+            mode: crate::types::statics::StaticMode::CantBeCountered,
+        });
+    }
     let modifications = latch_chosen_text_words(state, modifications);
     bind_transient_effect(
         state,
@@ -440,7 +451,8 @@ fn bind_transient_effect(
         matches!(
             m,
             ContinuousModification::AddStaticMode {
-                mode: crate::types::statics::StaticMode::ReduceAbilityCost { .. },
+                mode: crate::types::statics::StaticMode::ReduceAbilityCost { .. }
+                    | crate::types::statics::StaticMode::CantBeCountered,
             }
         )
     }) {

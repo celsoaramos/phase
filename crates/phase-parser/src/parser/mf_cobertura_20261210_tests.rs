@@ -589,3 +589,83 @@ fn jhoira_loses_life_equal_to_the_mana_value() {
     );
     assert_no_swallowed_clause(&parsed);
 }
+
+/// The printed card, end to end: nothing left unimplemented.
+fn assert_fully_parsed(oracle: &str, name: &str, types: &[&str], subtypes: &[&str]) {
+    let parsed = parse(oracle, name, &[], types, subtypes);
+    let dbg = format!("{parsed:?}");
+    assert!(!dbg.contains("Unimplemented"), "{name}: {parsed:#?}");
+    assert!(parsed.parse_warnings.is_empty(), "{name}: {:?}", parsed.parse_warnings);
+}
+
+/// CR 704.5j + CR 611.2a: Hall of Echoes — the legend-rule exemption rides as a
+/// granted `LegendRuleDoesntApply` on the permanents you control.
+#[test]
+fn hall_of_echoes_legend_rule_line_is_a_granted_exemption() {
+    use crate::types::ability::ContinuousModification;
+    use crate::types::statics::StaticMode;
+    let text = "{T}: Add {C}.\n{5}: This land becomes a copy of target creature you control until end of turn. The \"legend rule\" doesn't apply to permanents you control this turn.";
+    assert_fully_parsed(text, "Hall of Echoes", &["Land"], &[]);
+    let parsed = parse(text, "Hall of Echoes", &[], &["Land"], &[]);
+    let copy = &parsed.abilities[1];
+    let sub = copy.sub_ability.as_ref().expect("legend line");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*sub.effect
+    else {
+        panic!("{sub:#?}");
+    };
+    assert!(static_abilities[0].modifications.contains(
+        &ContinuousModification::AddStaticMode {
+            mode: StaticMode::LegendRuleDoesntApply
+        }
+    ));
+}
+
+/// CR 608.2d: Necromantic Selection chooses ONE card among the destroyed.
+#[test]
+fn necromantic_selection_chooses_one_destroyed_card() {
+    use crate::types::ability::ZoneChoiceCandidateSource;
+    let text = "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types. Exile Necromantic Selection.";
+    assert_fully_parsed(text, "Necromantic Selection", &["Sorcery"], &[]);
+    let dbg = format!("{:?}", parse(text, "Necromantic Selection", &[], &["Sorcery"], &[]));
+    assert!(dbg.contains("ChooseFromZone"), "{dbg}");
+    assert!(
+        dbg.contains(&format!("{:?}", ZoneChoiceCandidateSource::Tracked)),
+        "{dbg}"
+    );
+}
+
+/// CR 505.1: Forge Anew's instant-speed equip is limited to your turn.
+#[test]
+fn forge_anew_instant_equip_is_your_turn_only() {
+    use crate::types::ability::StaticCondition;
+    let text = "When this enchantment enters, return target Equipment card from your graveyard to the battlefield.\nDuring your turn, you may activate equip abilities any time you could cast an instant.\nYou may pay {0} rather than pay the equip cost of the first equip ability you activate during each of your turns.";
+    assert_fully_parsed(text, "Forge Anew", &["Enchantment"], &[]);
+    let parsed = parse(text, "Forge Anew", &[], &["Enchantment"], &[]);
+    let timing = parsed
+        .statics
+        .iter()
+        .find(|d| matches!(d.mode, crate::types::statics::StaticMode::ActivateAsInstant { .. }))
+        .expect("timing permission");
+    assert_eq!(timing.condition, Some(StaticCondition::DuringYourTurn));
+}
+
+/// CR 122.1 + CR 614.1a: Winding Constrictor's second line is about the
+/// counters a PLAYER gets.
+#[test]
+fn winding_constrictor_player_line_is_player_scoped() {
+    use crate::types::ability::CounterReplacementSubject;
+    let text = "If one or more counters would be put on an artifact or creature you control, that many plus one of each of those kinds of counters are put on that permanent instead.\nIf you would get one or more counters, you get that many plus one of each of those kinds of counters instead.";
+    assert_fully_parsed(text, "Winding Constrictor", &["Creature"], &["Snake"]);
+    let parsed = parse(text, "Winding Constrictor", &[], &["Creature"], &["Snake"]);
+    assert_eq!(parsed.replacements.len(), 2, "{parsed:#?}");
+    assert_eq!(
+        parsed.replacements[1].counter_replacement_subject,
+        CounterReplacementSubject::PlayerRecipient
+    );
+    assert_eq!(
+        parsed.replacements[0].counter_replacement_subject,
+        CounterReplacementSubject::Recipient
+    );
+}

@@ -13498,13 +13498,25 @@ fn token_description_to_spec(
 /// -1/-1-specific P/T semantics live in CR 122.1a / CR 613.4c.
 /// CR 107.14 + CR 614.1a: Izzet Generatorium — additional {E} on would-get events.
 fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
-    all_consuming(value(
-        (),
-        (
-            tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
-            tag("you get an additional {e} instead."),
+    // CR 122.1 + CR 614.1a: also the any-kind form, "If you would get one or
+    // more counters, you get that many plus one of each of those kinds of
+    // counters instead." (Winding Constrictor's second ability).
+    all_consuming(alt((
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
+                tag("you get an additional {e} instead."),
+            ),
         ),
-    ))
+        value(
+            (),
+            (
+                tag::<_, _, OracleError<'_>>("if you would get one or more counters, "),
+                tag("you get that many plus one of each of those kinds of counters instead."),
+            ),
+        ),
+    )))
     .parse(lower)
     .ok()?;
 
@@ -13512,6 +13524,7 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
         .quantity_modification(QuantityModification::Plus { value: 1 })
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
     Some(def)
 }
 fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {

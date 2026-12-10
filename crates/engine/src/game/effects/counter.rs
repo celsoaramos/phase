@@ -87,6 +87,11 @@ pub fn resolve(
             if check_static_ability(state, StaticMode::CantBeCountered, &ctx) {
                 continue;
             }
+            // CR 101.2 + CR 611.2c: a resolution-made "spells you control can't be
+            // countered this turn" (Veil of Summer, Domri, Anarch of Bolas).
+            if transient_cant_be_countered(state, obj_id) {
+                continue;
+            }
 
             // CR 702.26b + CR 114.4 + CR 604.1: route through the single-authority
             // helper so stack-resident spells (and any edge case that later
@@ -462,6 +467,9 @@ pub fn resolve_all(
         if check_static_ability(state, StaticMode::CantBeCountered, &s_ctx) {
             continue;
         }
+        if transient_cant_be_countered(state, obj_id) {
+            continue;
+        }
         let has_cant_be_countered = state
             .objects
             .get(&obj_id)
@@ -597,6 +605,33 @@ fn apply_source_static(
         static_def.modifications.clone(),
         static_def.condition.clone(),
     );
+}
+
+/// CR 101.2 + CR 611.2c: Is `spell_id` covered by a resolution-made
+/// "<spells> can't be countered" continuous effect (Veil of Summer's "Spells you
+/// control can't be countered this turn", Domri, Anarch of Bolas's "Creature
+/// spells you cast this turn can't be countered")? Such an effect modifies the
+/// rules of the game, so its affected set is the live filter, read here when a
+/// counter resolves: a spell cast after the effect began is covered too.
+pub(crate) fn transient_cant_be_countered(state: &GameState, spell_id: ObjectId) -> bool {
+    state.transient_continuous_effects.iter().any(|tce| {
+        tce.modifications.iter().any(|m| {
+            matches!(
+                m,
+                crate::types::ability::ContinuousModification::AddStaticMode {
+                    mode: StaticMode::CantBeCountered,
+                }
+            )
+        }) && crate::game::filter::matches_target_filter(
+            state,
+            spell_id,
+            &tce.affected,
+            &crate::game::filter::FilterContext::from_source_with_controller(
+                tce.source_id,
+                tce.controller,
+            ),
+        )
+    })
 }
 
 #[cfg(test)]

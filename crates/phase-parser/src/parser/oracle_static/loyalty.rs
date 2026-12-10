@@ -149,24 +149,30 @@ pub(crate) fn parse_tagged_ability_activation_timing_permission(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<StaticDefinition> {
-    let tag_value = nom_on_lower(tp.original, tp.lower, |i| {
+    let (your_turn_only, tag_value) = nom_on_lower(tp.original, tp.lower, |i| {
+        // CR 505.1 + CR 102.1: "During your turn, …" (Forge Anew) limits the
+        // permission to its controller's turn.
+        let (i, your_turn_only) = opt(tag("during your turn, ")).parse(i)?;
         let (i, _) = tag("you may activate ").parse(i)?;
         let (i, tag_value) = parse_taggable_ability_tag(i)?;
         let (i, _) = tag(" abilities any time you could cast an instant").parse(i)?;
         let (i, _) = opt(tag(".")).parse(i)?;
         let (i, _) = all_consuming(value((), tag(""))).parse(i)?;
-        Ok((i, tag_value))
+        Ok((i, (your_turn_only.is_some(), tag_value)))
     })
-    .map(|(tag_value, _)| tag_value)?;
+    .map(|(parsed, _)| parsed)?;
 
-    Some(
-        StaticDefinition::new(StaticMode::ActivateAsInstant {
-            cost_category: CostCategory::ManaOnly,
-            keyword: Some(tag_value),
-        })
-        .affected(TargetFilter::Typed(TypedFilter::permanent()))
-        .description(text.to_string()),
-    )
+    let def = StaticDefinition::new(StaticMode::ActivateAsInstant {
+        cost_category: CostCategory::ManaOnly,
+        keyword: Some(tag_value),
+    })
+    .affected(TargetFilter::Typed(TypedFilter::permanent()))
+    .description(text.to_string());
+    Some(if your_turn_only {
+        def.condition(StaticCondition::DuringYourTurn)
+    } else {
+        def
+    })
 }
 
 /// CR 606.3: "You may activate [the] loyalty abilities of \<subject\> \<count\>
