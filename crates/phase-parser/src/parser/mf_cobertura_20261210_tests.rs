@@ -110,3 +110,74 @@ fn combat_celebrant_exert_gate_is_not_a_swallowed_duration() {
         .collect();
     assert!(swallowed.is_empty(), "{swallowed:#?}");
 }
+
+/// Second batch (same sweep): the printed clause is represented by a typed
+/// field the swallow detector did not read.
+fn assert_no_swallowed_clause(parsed: &crate::parser::oracle::ParsedAbilities) {
+    let swallowed: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("SwallowedClause"))
+        .collect();
+    assert!(swallowed.is_empty(), "{swallowed:#?}");
+}
+
+#[test]
+fn vraska_betrayal_s_sting_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Compleated ({B/P} can be paid with {B} or 2 life. If life was paid, this planeswalker enters with two fewer loyalty counters.)\n[0]: You draw a card and lose 1 life. Proliferate.\n[−2]: Target creature becomes a Treasure artifact with \"{T}, Sacrifice this artifact: Add one mana of any color\" and loses all other card types and abilities.\n[−9]: If target player has fewer than nine poison counters, they get a number of poison counters equal to the difference.",
+        "Vraska, Betrayal's Sting",
+        &[],
+        &["Planeswalker"],
+        &["Vraska"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mizzix_s_mastery_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Exile target card that's an instant or sorcery from your graveyard. For each card exiled this way, copy it, and you may cast the copy without paying its mana cost. Exile Mizzix's Mastery.\nOverload {5}{R}{R}{R} (You may cast this spell for its overload cost. If you do, change \"target\" in its text to \"each.\")",
+        "Mizzix's Mastery",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn twinflame_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Strive — This spell costs {2}{R} more to cast for each target beyond the first.\nChoose any number of target creatures you control. For each of them, create a token that's a copy of that creature, except it has haste. Exile those tokens at the beginning of the next end step.",
+        "Twinflame",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mockingbird_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Flying\nYou may have this creature enter as a copy of any creature on the battlefield with mana value less than or equal to the amount of mana spent to cast this creature, except it's a Bird in addition to its other types and it has flying.",
+        "Mockingbird",
+        &[],
+        &["Creature"],
+        &["Bird","Bard"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mana_reflection_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "If you tap a permanent for mana, it produces twice as much of that mana instead.",
+        "Mana Reflection",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
