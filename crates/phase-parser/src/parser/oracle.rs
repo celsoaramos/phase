@@ -13874,6 +13874,10 @@ mod pipeline_snapshot_tests;
 #[path = "scheme_tests.rs"]
 mod scheme_tests;
 
+#[cfg(test)]
+#[path = "mf_cobertura_20261210_tests.rs"]
+mod mf_cobertura_20261210_tests;
+
 /// Row 1.J — the continuation gate's failure-recursion helper must see a parse
 /// failure nested inside a WRAPPER EFFECT, not only inside a `sub_ability` chain.
 ///

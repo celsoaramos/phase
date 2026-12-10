@@ -1798,6 +1798,19 @@ fn def_tree_has_graveyard_cast_from_zone(def: &AbilityDefinition) -> bool {
             return true;
         }
     }
+    // CR 614.1a + CR 608.2g: `FreeCastFromZones { graveyard_replacement: Some }`
+    // carries "If those spells would be put into your graveyard, exile them
+    // instead" as a field the free-cast window hands to every cast (Invoke
+    // Calamity) — the "if" is that rider's event, not a swallowed condition.
+    if matches!(
+        &*def.effect,
+        Effect::FreeCastFromZones {
+            graveyard_replacement: Some(_),
+            ..
+        }
+    ) {
+        return true;
+    }
     if let Effect::CreateDelayedTrigger { effect, .. } = &*def.effect {
         if def_tree_has_graveyard_cast_from_zone(effect) {
             return true;
@@ -1823,6 +1836,42 @@ fn def_tree_has_graveyard_cast_from_zone(def: &AbilityDefinition) -> bool {
     def.mode_abilities
         .iter()
         .any(def_tree_has_graveyard_cast_from_zone)
+}
+
+fn def_tree_has_keyword_gated_excess(def: &AbilityDefinition) -> bool {
+    if let Effect::DealDamage {
+        excess:
+            Some(crate::types::ability::ExcessRecipient::TargetController {
+                source_keyword: Some(_),
+            }),
+        ..
+    } = &*def.effect
+    {
+        return true;
+    }
+    def.sub_ability
+        .as_deref()
+        .is_some_and(def_tree_has_keyword_gated_excess)
+        || def
+            .else_ability
+            .as_deref()
+            .is_some_and(def_tree_has_keyword_gated_excess)
+        || def
+            .mode_abilities
+            .iter()
+            .any(def_tree_has_keyword_gated_excess)
+}
+
+fn any_ability_has_keyword_gated_excess(parsed: &ParsedAbilities) -> bool {
+    parsed
+        .abilities
+        .iter()
+        .any(def_tree_has_keyword_gated_excess)
+        || parsed.triggers.iter().any(|t| {
+            t.execute
+                .as_deref()
+                .is_some_and(def_tree_has_keyword_gated_excess)
+        })
 }
 
 fn any_ability_has_graveyard_cast_from_zone(parsed: &ParsedAbilities) -> bool {
@@ -1935,6 +1984,20 @@ fn effect_is_replacement_carrier(effect: &Effect) -> bool {
         // Feather return / Lilah plot parameterization is a second consequence
         // folded into the same carrier, so it stays exempt either way).
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. } => true,
+        // CR 614.1a + CR 608.2g: the free-cast window's graveyard redirect
+        // ("If those spells would be put into your graveyard, exile them
+        // instead" — Invoke Calamity) is a field every cast of the window
+        // receives. `None` means the printing has no rider.
+        Effect::FreeCastFromZones {
+            graveyard_replacement: Some(_),
+            ..
+        } => true,
+        // CR 120.4a + CR 614.1a: "excess damage is dealt to that creature's
+        // controller instead" (Ram Through) rides the damage effect's `excess`
+        // recipient — the redirect IS the replacement.
+        Effect::DealDamage {
+            excess: Some(_), ..
+        } => true,
         // CR 614.1a: a resolution-created permission whose granted static carries
         // the replacement ("If a spell cast this way would be put into a
         // graveyard, exile it instead" folded into a graveyard cast permission —
@@ -4836,6 +4899,12 @@ fn detect_condition_if(
     // your graveyard, exile it instead" riders on Dreadhorde Arcanist-class
     // triggers, even though it is not a separate ReplacementDefinition.
     if any_ability_has_graveyard_cast_from_zone(parsed) {
+        return;
+    }
+    // CR 120.4a + CR 608.2c + CR 702: "If the creature you control has trample,
+    // excess damage is dealt to that creature's controller instead" (Ram
+    // Through) — the "if" is the `source_keyword` gate on the excess recipient.
+    if any_ability_has_keyword_gated_excess(parsed) {
         return;
     }
     if any_ability_has_conditional_mana_spell_grant(parsed) {
@@ -11176,8 +11245,8 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// controller declines — every cast is optional, so the printed "you may"
     /// needs no def-level flag. Both cards in the class are pinned together:
     /// Plargg and Nassari's window is its "you may cast up to two spells", and
-    /// Invoke Calamity's window clears while its two genuine residual gaps
-    /// (`Replacement_Instead`, `Condition_If`) stay red-honest.
+    /// Invoke Calamity's window clears, and so does its graveyard redirect
+    /// (`graveyard_replacement` on the same effect).
     ///
     /// Every negative is preceded by the positive reach guard on the same
     /// fixture: zero `Effect::Unimplemented` in the unit and the named
@@ -11234,10 +11303,13 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "Invoke Calamity's cast window accounts for its 'you may'; warnings: {:?}",
             invoke.parse_warnings
         );
+        // CR 614.1a: the "If those spells would be put into your graveyard, exile
+        // them instead" rider rides `graveyard_replacement: Some(Exile)`, which
+        // the free-cast window hands to each cast — represented, not swallowed.
         assert!(
-            has_swallowed_detector(&invoke, "Replacement_Instead")
-                && has_swallowed_detector(&invoke, "Condition_If"),
-            "Invoke Calamity's residual 'instead'/'if' gaps must stay red-honest; warnings: {:?}",
+            !has_swallowed_detector(&invoke, "Replacement_Instead")
+                && !has_swallowed_detector(&invoke, "Condition_If"),
+            "Invoke Calamity's graveyard redirect is the FreeCastFromZones field; warnings: {:?}",
             invoke.parse_warnings
         );
     }

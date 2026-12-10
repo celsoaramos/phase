@@ -33842,6 +33842,19 @@ impl GameState {
                 player.speed = *new;
             }
         }
+        // CR 613.1 + CR 702.183b (corrupted): statics gated on a player's
+        // poison count ("as long as an opponent has three or more poison
+        // counters" — Skrelv's Hive) read it in the layer pass, so a poison
+        // change must re-run the layers like a zone change does.
+        if matches!(
+            &command.edit,
+            ResolvedPlayerEdit::Counter {
+                kind: PlayerCounterKind::Poison,
+                ..
+            }
+        ) {
+            self.layers_dirty.mark_full();
+        }
         Ok(())
     }
 

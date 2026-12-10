@@ -1666,6 +1666,27 @@ pub(super) fn try_parse_double_effect(lower: &str, ctx: &mut ParseContext) -> Op
     // The honest-red gate is now keyed on the FILTER VALUE, not on the
     // targeted/descriptor syntax split: a descriptor that names a real
     // population is supported, one the parser could not classify is not.
+    // CR 122.1 + CR 701.10e: "double the number of each kind of counter you
+    // have" (Aetheric Amplifier) — the counters a player has (poison, energy,
+    // experience …), not counters on a permanent.
+    if nom_on_lower(lower, lower, |i| {
+        value(
+            (),
+            (
+                tag("double the number of each kind of counter you have"),
+                opt(tag(".")),
+                eof,
+            ),
+        )
+        .parse(i)
+    })
+    .is_some()
+    {
+        return Some(Effect::Double {
+            target_kind: DoubleTarget::Counters { counter_type: None },
+            target: TargetFilter::Controller,
+        });
+    }
     if let Some(((), rest)) = nom_on_lower(lower, lower, |i| {
         value((), tag("double the number of each kind of counter on ")).parse(i)
     }) {

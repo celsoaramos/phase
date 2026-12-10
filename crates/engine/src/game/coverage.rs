@@ -8646,7 +8646,13 @@ fn visit_effect_static_carrier_modifications(
 fn check_subtype_lexicon(face: &CardFace, valid: &HashSet<String>, missing: &mut Vec<String>) {
     visit_face_modifications(face, &mut |m| {
         if let ContinuousModification::AddSubtype { subtype } = m {
-            if !valid.contains(subtype) && !face.card_type.subtypes.contains(subtype) {
+            // CR 205.3m: the official subtype vocabulary is valid even when no
+            // printed face carries it (Blinkmoth, Llama, Balloon only appear as
+            // "becomes a … creature" animations, e.g. Inkmoth Nexus).
+            if !valid.contains(subtype)
+                && !default_valid_subtypes().contains(subtype)
+                && !face.card_type.subtypes.contains(subtype)
+            {
                 let label = format!(
                     "ParserMisfire:InvalidSubtype({})",
                     truncate_label(subtype, 40)
@@ -11575,8 +11581,8 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `combat.attackers` set. Every static-condition consumer (layers, combat's
         // `evaluate_condition_with_recipient` callers, `functioning_abilities`)
         // routes through that evaluator, and combat membership edits mark layers
-        // dirty. `OpponentPoisonAtLeast` / `CompletedADungeon` stay `Unhandled`:
-        // poison and dungeon-completion writes do not mark layers dirty.
+        // dirty. `CompletedADungeon` stays `Unhandled`: dungeon-completion
+        // writes do not mark layers dirty (poison writes do — see below).
         StaticCondition::SourceAttackingAlone => ("SourceAttackingAlone", Handled),
         // CR 508.1k / 509.1g / 509.1h: runtime-evaluated against the live combat
         // attacker/blocker sets (conditions.rs:81 / layers.rs:1118 / layers.rs:1123).
@@ -11624,7 +11630,10 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::AnyPlayerAttackedYouLastTurn { .. } => {
             ("AnyPlayerAttackedYouLastTurn", Handled)
         }
-        StaticCondition::OpponentPoisonAtLeast { .. } => ("OpponentPoisonAtLeast", Unhandled),
+        // CR 702.183b: poison writes mark layers dirty
+        // (`GameState::apply_resolved_player_edit`), so the layer evaluator's
+        // `OpponentPoisonAtLeast` arm sees every change.
+        StaticCondition::OpponentPoisonAtLeast { .. } => ("OpponentPoisonAtLeast", Handled),
         StaticCondition::UnlessPay { .. } => ("UnlessPay", Handled),
         // CR 903.3 / CR 903.3d: resolved by the `ControlsCommander` arm of
         // `layers::evaluate_condition_inner` (both ownership scopes).
@@ -26709,11 +26718,9 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 .collect()
         };
         assert!(report_gaps("Uses Printed").is_empty());
-        assert_eq!(
-            report_gaps("Uses Default Only"),
-            vec!["ParserMisfire:InvalidSubtype(Blinkmoth)".to_string()],
-            "the report's corpus lexicon is not seeded with the default vocabulary"
-        );
+        // CR 205.3m: a subtype in the official vocabulary is valid even when no
+        // printed face carries it (Inkmoth Nexus becomes a Blinkmoth).
+        assert!(report_gaps("Uses Default Only").is_empty());
 
         // Deck verdicts with the database lexicon agree with the report.
         let lexicon = collect_valid_subtypes(&db);

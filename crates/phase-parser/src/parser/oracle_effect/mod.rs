@@ -45074,6 +45074,42 @@ fn parse_ability_ir_with_damage_context(
             modal: None,
         };
     }
+    // CR 106.1 + CR 109.1: "Choose a color of a permanent you control. Add one
+    // mana of that color." (Meteor Crater). Two sentences, one production: the
+    // choice is the color-among-permanents read of the Mox Amber class, so it is
+    // recognized on the whole body before the sentence split strands the choice.
+    if let Some(effect) = mana::try_parse_choose_color_of_permanent_mana(text) {
+        let mut builder = ClauseIrBuilder::new(text);
+        builder
+            .clause(
+                text,
+                parsed_clause(effect),
+                None,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                },
+            )
+            .push();
+        return AbilityIr {
+            source_text: text.to_string(),
+            body: EffectChainIr {
+                clauses: builder.finish(),
+                kind,
+                continuation_kind: Some(kind),
+                player_scope_rewrite: PlayerScopeRewrite::Apply,
+                chain_rounding: None,
+                actor: ctx.actor.clone(),
+                in_trigger: ctx.in_trigger,
+                repeat_until: None,
+                injected_color_choice: InjectedColorChoice::Permitted,
+            },
+            shell: AbilityShellIr::default(),
+            die_results: vec![],
+            root_transforms: vec![],
+            modal: None,
+        };
+    }
     if let Some(body) = parse_for_each_attacker_copy_blocker_ir(text, kind, ctx) {
         return AbilityIr {
             source_text: text.to_string(),

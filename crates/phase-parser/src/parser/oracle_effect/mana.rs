@@ -75,6 +75,46 @@ fn try_parse_any_color_among_permanents_filter(
     Some(filter)
 }
 
+/// CR 106.1 + CR 109.1: "Choose a color of a [type-phrase]. Add one mana of
+/// that color." (Meteor Crater). The chosen color is one a matching permanent
+/// has, so this is the Mox Amber production — one mana of any color among the
+/// matching permanents, none when no matching permanent is colored (CR 106.5).
+pub(super) fn try_parse_choose_color_of_permanent_mana(text: &str) -> Option<Effect> {
+    let lower = text.to_lowercase();
+    let lower_trimmed = lower.trim().trim_end_matches('.').trim();
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("choose a color of "),
+        alt((tag("a "), tag("an "))),
+    )
+        .parse(lower_trimmed)
+        .ok()?;
+    let (_, type_text_lower) = take_until::<_, _, OracleError<'_>>(". add one mana of that color")
+        .parse(rest)
+        .ok()?;
+    let tail_start = lower_trimmed.len() - rest.len() + type_text_lower.len();
+    if lower_trimmed.get(tail_start..)? != ". add one mana of that color" {
+        return None;
+    }
+    let offset = lower_trimmed.len() - rest.len();
+    let original_trimmed = text.trim().trim_end_matches('.').trim();
+    let type_text = original_trimmed.get(offset..offset + type_text_lower.len())?;
+    let (filter, remainder) = parse_type_phrase_folding(type_text);
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(Effect::Mana {
+        produced: ManaProduction::AnyOneColorAmongPermanents {
+            count: QuantityExpr::Fixed { value: 1 },
+            filter,
+            contribution: ManaContribution::Base,
+        },
+        restrictions: vec![],
+        grants: vec![],
+        expiry: None,
+        target: None,
+    })
+}
+
 /// CR 106.1 + CR 109.1: Recognize "For each color among [type-phrase], add one
 /// mana of that color" — the Faeburrow Elder class. Emits
 /// `ManaProduction::DistinctColorsAmongPermanents { filter }`, which resolves
