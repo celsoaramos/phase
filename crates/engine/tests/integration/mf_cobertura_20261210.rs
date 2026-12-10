@@ -82,3 +82,84 @@ fn drown_in_the_loch_reads_the_targets_controllers_graveyard() {
         "mana value 3 exceeds the two cards in its controller's graveyard"
     );
 }
+
+const HOWLPACK_PIPER: &str = "This spell can't be countered.\n{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only as a sorcery.\nDaybound";
+
+fn run_howlpack_piper(subtype: &str) -> (bool, bool) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaType, ManaUnit};
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let piper = scenario
+        .add_creature_from_oracle(P0, "Howlpack Piper", 2, 2, HOWLPACK_PIPER)
+        .id();
+    let put = scenario
+        .add_creature_to_hand(P0, "Hand Creature", 2, 2)
+        .with_subtypes(vec![subtype])
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::Green, engine::types::ObjectId(0), false, vec![]),
+            ManaUnit::new(ManaType::Green, engine::types::ObjectId(0), false, vec![]),
+        ],
+    );
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: piper,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Howlpack Piper");
+    for _ in 0..20 {
+        let waiting = runner.state().waiting_for.clone();
+        match waiting {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => {
+                let legal = engine::ai_support::legal_actions(runner.state());
+                let pick = legal
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{}", put.0)))
+                    .cloned()
+                    .unwrap_or_else(|| panic!("no pick for {other:?}: {legal:?}"));
+                runner.act(pick).expect("pick the hand creature");
+            }
+        }
+    }
+    (
+        runner.state().objects[&put].zone == Zone::Battlefield,
+        runner.state().objects[&piper].tapped,
+    )
+}
+
+/// CR 608.2c: Howlpack Piper untaps only when the card it put is a Wolf or Werewolf.
+#[test]
+fn howlpack_piper_untaps_only_for_a_wolf_or_werewolf() {
+    assert_eq!(
+        run_howlpack_piper("Wolf"),
+        (true, false),
+        "Wolf: Piper untaps"
+    );
+    assert_eq!(
+        run_howlpack_piper("Werewolf"),
+        (true, false),
+        "Werewolf: Piper untaps"
+    );
+    assert_eq!(
+        run_howlpack_piper("Bear"),
+        (true, true),
+        "Bear: Piper stays tapped"
+    );
+}

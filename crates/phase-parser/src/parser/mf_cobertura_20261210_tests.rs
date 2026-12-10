@@ -243,3 +243,23 @@ fn great_train_heist_extra_combat_is_gated_on_your_combat_phase() {
         "{json}"
     );
 }
+
+/// CR 608.2c: Howlpack Piper's untap is gated on the PUT card being a Wolf or
+/// Werewolf, and untaps the Piper (the injected source), not the put card.
+#[test]
+fn howlpack_piper_untap_is_gated_on_the_moved_card() {
+    let parsed = parse(
+        "This spell can't be countered.\n{1}{G}, {T}: You may put a creature card from your hand onto the battlefield. If it's a Wolf or Werewolf, untap this creature. Activate only as a sorcery.\nDaybound",
+        "Howlpack Piper",
+        &[],
+        &["Creature"],
+        &["Human", "Werewolf"],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"SetTapState","target":{"type":"SelfRef"}"#)
+            && json.contains(r#""condition":{"type":"ZoneChangedThisWay","filter":{"type":"Or""#),
+        "{json}"
+    );
+}

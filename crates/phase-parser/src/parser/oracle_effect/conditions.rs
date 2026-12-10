@@ -2137,14 +2137,17 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
     if !leftover.trim().is_empty() {
         return None;
     }
-    let TargetFilter::Typed(typed) = &filter else {
-        return None;
+    // A subtype disjunction ("Wolf or Werewolf", Howlpack Piper) folds to `Or`
+    // of typed legs; every leg must name a CR 205.3 subtype.
+    let names_subtype = |leg: &TargetFilter| {
+        matches!(leg, TargetFilter::Typed(typed)
+            if typed.type_filters.iter().any(type_filter_references_subtype))
     };
-    if !typed
-        .type_filters
-        .iter()
-        .any(type_filter_references_subtype)
-    {
+    let pure_subtype_gate = match &filter {
+        TargetFilter::Or { filters } => filters.iter().all(names_subtype),
+        other => names_subtype(other),
+    };
+    if !pure_subtype_gate {
         return None;
     }
     // Body: "[you may ]attach it to ~[.]" — only the source host ("~") is in scope.
@@ -2152,6 +2155,31 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
         .parse(body)
         .map(|(rest, matched)| (rest, matched.is_some()))
         .unwrap_or((body, false));
+    // CR 701.26b + CR 608.2c: "untap ~" (Howlpack Piper: "If it's a Wolf or
+    // Werewolf, untap this creature") — the source is `SelfRef` (the put does
+    // not forward its result to this node), the gate reads the moved card.
+    if let Ok((after_untap, _)) = (
+        tag::<_, _, OracleError<'_>>("untap "),
+        alt((tag("~"), tag("this creature"))),
+        opt(tag(".")),
+    )
+        .parse(after_may)
+    {
+        if after_untap.trim().is_empty() && !is_optional {
+            return Some((
+                AbilityCondition::ZoneChangedThisWay {
+                    filter,
+                    destination: None,
+                },
+                Effect::SetTapState {
+                    target: TargetFilter::SelfRef,
+                    scope: crate::types::ability::EffectScope::Single,
+                    state: crate::types::ability::TapStateChange::Untap,
+                },
+                false,
+            ));
+        }
+    }
     let (after_attach, _) = tag::<_, _, OracleError<'_>>("attach it to ")
         .parse(after_may)
         .ok()?;
