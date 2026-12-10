@@ -312,7 +312,7 @@ pub fn known_token_body_by_name_for_source(
     let name = name.trim();
     if let Some(source_name) = source_name.map(str::trim).filter(|name| !name.is_empty()) {
         let mut source_matches = known_token_presets().iter().filter(|preset| {
-            preset.body.display_name.eq_ignore_ascii_case(name)
+            display_name_matches(&preset.body.display_name, name)
                 && preset
                     .source_card_names
                     .iter()
@@ -329,10 +329,30 @@ pub fn known_token_body_by_name_for_source(
     unique_token_body_by_name(name)
 }
 
+/// CR 111.4: a token's name is its card name ("Gingerbrute"). A few catalog
+/// rows carry the word "Token" in `display_name` ("Gingerbrute Token"); the
+/// card text never names it that way, so the trailing word is not part of
+/// the match.
+fn display_name_matches(display_name: &str, name: &str) -> bool {
+    if display_name.eq_ignore_ascii_case(name) {
+        return true;
+    }
+    display_name
+        .len()
+        .checked_sub(" token".len())
+        .and_then(|cut| {
+            display_name
+                .get(cut..)
+                .filter(|tail| tail.eq_ignore_ascii_case(" token"))
+                .map(|_| &display_name[..cut])
+        })
+        .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+}
+
 fn unique_token_body_by_name(name: &str) -> Option<&'static TokenCharacteristics> {
     let mut matches = known_token_presets()
         .iter()
-        .filter(|preset| preset.body.display_name.eq_ignore_ascii_case(name));
+        .filter(|preset| display_name_matches(&preset.body.display_name, name));
     let first = matches.next()?;
     let first_body = &first.body;
     matches

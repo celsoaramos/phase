@@ -233,7 +233,7 @@ pub(crate) fn check_swallowed_clauses(
         detect_combat_pairing_relation(&cleaned, fragment, &evidence, &mut found);
         detect_cast_mana_source_qualifier(&cleaned, fragment, &evidence, &mut found);
         detect_duration_next_turn(&cleaned, fragment, &evidence, &mut found);
-        detect_optional_may_have(&cleaned, fragment, &evidence, &mut found);
+        detect_optional_may_have(&cleaned, fragment, &scoped, &evidence, &mut found);
         detect_apnap(&cleaned, fragment, &scoped, &mut found);
         detect_modal_dynamic_max_dropped(&cleaned, fragment, &evidence, &mut found);
         detect_damage_subject_conjunction(&cleaned, fragment, &scoped, &mut found);
@@ -3567,6 +3567,35 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    // CR 101.4 + CR 608.2c: "For each player, choose a <card> in that player's
+    // graveyard" (Breach the Multiverse) — `ChooseFromZone { zone_owner: Each }`
+    // raises one choice per player.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if (cleaned.contains("for each player, choose ")
+        || cleaned.contains("for each opponent, choose "))
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::ChooseFromZone {
+                    zone_owner: crate::types::ability::ZoneOwner::Each(_),
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
+    // CR 614.1a: "that source deals damage equal to ~'s power instead" (Ojer
+    // Axonil, Deepest Might) — `DamageModification::SetToSourcePower` reads the
+    // replacement source's power.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("'s power instead")
+        && evidence.any_at::<DamageModification>(&["damage_modification"], |m| {
+            matches!(m, DamageModification::SetToSourcePower)
+        })
+    {
+        return;
+    }
     // CR 608.2e + CR 109.5: "For each opponent who doesn't, <body>" is a
     // per-opponent decline iteration, NOT a dynamic quantity — its carrier is a
     // `player_scope: Opponent` node with a `Not{IfYouDo}`-conditioned
@@ -6310,11 +6339,21 @@ fn detect_duration_next_turn(
 fn detect_optional_may_have(
     cleaned: &str,
     original: &str,
+    parsed: &ParsedAbilities,
     evidence: &UnitEvidence,
     diagnostics: &mut Vec<OracleDiagnostic>,
 ) {
     let has_marker = cleaned.contains("may have ") || cleaned.contains("you may have "); // allow-noncombinator: swallow detector marker scan on classified text
     if !has_marker {
+        return;
+    }
+    // CR 118.9: "rather than pay this spell's mana cost, you may have <effect>"
+    // (Invigorate) — the choice is the alternative cost itself, a
+    // `SpellCastingOption` whose cost is the effect.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("rather than pay this spell's mana cost, you may have ")
+        && parsed.casting_options.iter().any(|o| o.cost.is_some())
+    {
         return;
     }
     // The "have causative" parser produces effects that recursively contain
@@ -15010,8 +15049,11 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 1);
     }
 
-    /// Breach the Multiverse's "For each player, choose …" has no co-scoped
-    /// referent consumer; it still raises exactly one `DynamicQty`.
+    /// CR 101.4 + CR 608.2c: Breach the Multiverse's "For each player, choose …"
+    /// is its `ChooseFromZone { zone_owner: Each(AllPlayers) }` — one choice per
+    /// player, accumulated into the set the next step puts onto the
+    /// battlefield (engine test `breach_the_multiverse_takes_one_creature_from_
+    /// each_graveyard`), so it raises no `DynamicQty`.
     #[test]
     fn breach_the_multiverse_verbatim_still_raises_one_dynamic_qty() {
         let parsed = parse_named(
@@ -15019,7 +15061,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             "Breach the Multiverse",
             &["Sorcery"],
         );
-        assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 1);
+        assert!(swallows_for(&parsed, "DynamicQty").is_empty());
     }
 
     /// CR 102.2 + CR 608.2c: Ultimate Magic: Meteor's "for each opponent,

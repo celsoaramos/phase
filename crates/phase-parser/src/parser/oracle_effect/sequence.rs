@@ -3673,6 +3673,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // CR 701.66a (blight): "draw a card and blight 1" (Sinister Gnarlbark) is
     // two independent instructions; blight always takes a count.
     .or(value((), tag("blight ")))
+    // CR 119.3 + CR 608.2c: "you put that card onto the battlefield under your
+    // control and lose life equal to that permanent's mana value" (Jhoira,
+    // Weatherlight Corsair) — the life loss is its own instruction.
+    .or(value((), tag("lose life equal to ")))
     // CR 701.20a (issue #516): "reveal " as an imperative clause starter so
     // chains like "choose land or nonland and reveal cards from the top of
     // your library ..." split at the bare " and " and each half reaches its

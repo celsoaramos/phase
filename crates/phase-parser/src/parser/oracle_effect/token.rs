@@ -1765,7 +1765,14 @@ fn known_registry_token_identity(
     for subtype in &body.subtypes {
         push_unique_string(&mut types, subtype);
     }
-    Some((body.display_name.clone(), types))
+    // CR 111.4: the token's name is the one the card text gives, not a catalog
+    // label that carries the word "Token" ("Gingerbrute Token").
+    let name = body
+        .display_name
+        .strip_suffix(" Token")
+        .unwrap_or(&body.display_name)
+        .to_string();
+    Some((name, types))
 }
 
 /// CR 303.7: Role tokens are predefined Enchantment -- Aura Role tokens with

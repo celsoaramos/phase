@@ -484,3 +484,108 @@ fn sorin_ultimate_returns_the_tracked_set() {
         "{json}"
     );
 }
+
+/// CR 614.1a: Ojer Axonil's "deals damage equal to ~'s power instead" is the
+/// `SetToSourcePower` replacement, not a swallowed quantity.
+#[test]
+fn ojer_axonil_power_replacement_is_not_swallowed() {
+    let parsed = parse(
+        "Trample\nIf a red source you control would deal an amount of noncombat damage less than Ojer Axonil's power to an opponent, that source deals damage equal to Ojer Axonil's power instead.\nWhen Ojer Axonil dies, return it to the battlefield tapped and transformed under its owner's control.",
+        "Ojer Axonil, Deepest Might",
+        &[crate::types::keywords::Keyword::Trample],
+        &["Creature"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+/// CR 101.4: Breach the Multiverse's "for each player, choose" is the
+/// per-player `ChooseFromZone`.
+#[test]
+fn breach_the_multiverse_per_player_choice_is_not_swallowed() {
+    let parsed = parse(
+        "Each player mills ten cards. For each player, choose a creature or planeswalker card in that player's graveyard. Put those cards onto the battlefield under your control. Then each creature you control becomes a Phyrexian in addition to its other types.",
+        "Breach the Multiverse",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+/// CR 111.4: "create a Gingerbrute token" reads the catalog row named
+/// "Gingerbrute Token".
+#[test]
+fn ginger_creates_a_gingerbrute() {
+    let parsed = parse(
+        "When Ginger enters, you become the monarch.\n{2}, {T}, Sacrifice Ginger: You gain 6 life.\nAt the beginning of each upkeep, if you're the monarch, create a Gingerbrute token. (It's a {1} 1/1 Food Golem artifact creature with haste, \"{1}: This token can't be blocked this turn except by creatures with haste,\" and \"{2}, {T}, Sacrifice this token: You gain 3 life.\")",
+        "Ginger, Queen of Sweets",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""type":"Token","name":"Gingerbrute""#) && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}
+
+/// CR 101.2: Domri's "Creature spells you cast this turn can't be countered".
+#[test]
+fn domri_creature_spells_cant_be_countered_this_turn() {
+    let parsed = parse(
+        "Creatures you control get +1/+0.\n[+1]: Add {R} or {G}. Creature spells you cast this turn can't be countered.\n[−2]: Target creature you control fights target creature you don't control.",
+        "Domri, Anarch of Bolas",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Domri"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains(r#""mode":"CantBeCountered","affected":{"type":"Typed","type_filters":["Creature"],"controller":"You""#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}
+
+/// CR 601.2f: Elspeth Conquers Death chapter II raises the opponents'
+/// noncreature spells until your next turn.
+#[test]
+fn elspeth_conquers_death_chapter_two_is_a_cost_raise() {
+    let parsed = parse(
+        "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Exile target permanent an opponent controls with mana value 3 or greater.\nII — Noncreature spells your opponents cast cost {2} more to cast until your next turn.\nIII — Return target creature or planeswalker card from your graveyard to the battlefield. Put a +1/+1 counter or a loyalty counter on it.",
+        "Elspeth Conquers Death",
+        &[],
+        &["Enchantment"],
+        &["Saga"],
+    );
+    let json = serde_json::to_string(&parsed.triggers[1]).unwrap();
+    assert!(
+        json.contains(r#""ModifyCost":{"mode":"Raise""#)
+            && json.contains("UntilNextTurnOf")
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}
+
+/// CR 119.3: Jhoira's controller loses life equal to the taken permanent's
+/// mana value.
+#[test]
+fn jhoira_loses_life_equal_to_the_mana_value() {
+    let parsed = parse(
+        "Whenever Jhoira enters or attacks, target opponent reveals cards from the top of their library until they reveal a historic permanent card. You put that card onto the battlefield under your control and lose life equal to that permanent's mana value. That player puts the rest of the revealed cards on the bottom of their library in a random order. (Artifacts, legendaries, and Sagas are historic.)",
+        "Jhoira, Weatherlight Corsair",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(
+            r#""type":"LoseLife","amount":{"type":"Ref","qty":{"type":"ObjectManaValue""#
+        ),
+        "{json}"
+    );
+    assert_no_swallowed_clause(&parsed);
+}

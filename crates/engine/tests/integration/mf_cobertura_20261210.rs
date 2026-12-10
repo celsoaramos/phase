@@ -277,3 +277,182 @@ fn sorin_ultimate_returns_the_destroyed_cards_under_your_control() {
         "under your control: {back:?}"
     );
 }
+
+const BREACH_THE_MULTIVERSE: &str = "Each player mills ten cards. For each player, choose a creature or planeswalker card in that player's graveyard. Put those cards onto the battlefield under your control. Then each creature you control becomes a Phyrexian in addition to its other types.";
+
+/// CR 608.2c: Breach the Multiverse takes ONE creature from EACH player's
+/// graveyard, both under the caster's control.
+#[test]
+fn breach_the_multiverse_takes_one_creature_from_each_graveyard() {
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_to_graveyard(P0, "Mine A", 2, 2);
+    scenario.add_creature_to_graveyard(P0, "Mine B", 3, 3);
+    scenario.add_creature_to_graveyard(P1, "Theirs A", 4, 4);
+    scenario.add_creature_to_graveyard(P1, "Theirs B", 5, 5);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Breach the Multiverse", false, BREACH_THE_MULTIVERSE)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).resolve();
+    for _ in 0..12 {
+        let waiting = format!("{:?}", runner.state().waiting_for);
+        if waiting.starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let Some(action) = actions.into_iter().next() else {
+            break;
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+
+    let back: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield)
+        .map(|o| (o.name.clone(), o.owner, o.controller))
+        .collect();
+    let mine = back.iter().filter(|(_, o, _)| *o == P0).count();
+    let theirs = back.iter().filter(|(_, o, _)| *o == P1).count();
+    assert_eq!((mine, theirs), (1, 1), "one from each graveyard: {back:?}");
+    assert!(
+        back.iter().all(|(_, _, c)| *c == P0),
+        "under your control: {back:?}"
+    );
+}
+
+const JHOIRA_WEATHERLIGHT_CORSAIR: &str = "Whenever Jhoira enters or attacks, target opponent reveals cards from the top of their library until they reveal a historic permanent card. You put that card onto the battlefield under your control and lose life equal to that permanent's mana value. That player puts the rest of the revealed cards on the bottom of their library in a random order. (Artifacts, legendaries, and Sagas are historic.)";
+
+/// CR 119.3: Jhoira's controller takes the historic permanent and loses life
+/// equal to its mana value; the opponent who revealed it loses nothing.
+#[test]
+fn jhoira_controller_loses_life_equal_to_the_taken_permanent() {
+    use engine::game::ability_utils::build_resolved_from_def_with_targets;
+    use engine::game::effects::resolve_ability_chain;
+    use engine::types::ability::TargetRef;
+    use engine::types::card_type::CoreType;
+    use engine::types::mana::ManaCost;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let jhoira = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Jhoira, Weatherlight Corsair",
+            3,
+            3,
+            JHOIRA_WEATHERLIGHT_CORSAIR,
+        )
+        .id();
+    scenario.with_library_top(P1, &["Plain Card"]);
+    let relic = scenario.add_card_to_library_top(P1, "Three Relic");
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&relic).unwrap();
+        obj.card_types.core_types.push(CoreType::Artifact);
+        obj.base_card_types = obj.card_types.clone();
+        obj.mana_cost = ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        };
+    }
+    let life = |r: &engine::game::scenario::GameRunner, p: usize| r.state().players[p].life;
+    let (mine, theirs) = (life(&runner, 0), life(&runner, 1));
+
+    let trigger = runner.state().objects[&jhoira].trigger_definitions[0]
+        .definition
+        .execute
+        .as_deref()
+        .cloned()
+        .expect("trigger body");
+    let ability =
+        build_resolved_from_def_with_targets(&trigger, jhoira, P0, vec![TargetRef::Player(P1)]);
+    let mut events = Vec::new();
+    resolve_ability_chain(runner.state_mut(), &ability, &mut events, 0).expect("resolve trigger");
+
+    let relic_obj = &runner.state().objects[&relic];
+    assert_eq!(
+        (relic_obj.zone, relic_obj.controller),
+        (Zone::Battlefield, P0)
+    );
+    assert_eq!(life(&runner, 0), mine - 3, "Jhoira's controller loses 3");
+    assert_eq!(life(&runner, 1), theirs, "the opponent loses nothing");
+}
+
+const ELSPETH_CHAPTER_TWO: &str =
+    "Noncreature spells your opponents cast cost {2} more to cast until your next turn.";
+
+/// CR 601.2f: Elspeth Conquers Death chapter II raises the cost of the
+/// opponents' noncreature spells by {2}; their creature spells and the
+/// controller's own spells are untouched.
+#[test]
+fn elspeth_conquers_death_chapter_two_taxes_opponent_noncreature_spells() {
+    use engine::game::ability_utils::build_resolved_from_def_with_targets;
+    use engine::game::casting::display_spell_cost;
+    use engine::game::effects::resolve_ability_chain;
+    use engine::types::mana::ManaCost;
+
+    let one = || ManaCost::Cost {
+        shards: vec![],
+        generic: 1,
+    };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    // The chapter II line, read as the body of a spell (the Saga shell is
+    // the chapter trigger; the clause under test is the same).
+    let saga = scenario
+        .add_spell_to_hand_from_oracle(P0, "Elspeth Conquers Death", false, ELSPETH_CHAPTER_TWO)
+        .id();
+    let their_instant = scenario
+        .add_spell_to_hand_from_oracle(P1, "Their Instant", true, "Draw a card.")
+        .with_mana_cost(one())
+        .id();
+    let their_creature = scenario
+        .add_creature_to_hand_from_oracle(P1, "Their Bear", 2, 2, "")
+        .with_mana_cost(one())
+        .id();
+    let my_instant = scenario
+        .add_spell_to_hand_from_oracle(P0, "My Instant", true, "Draw a card.")
+        .with_mana_cost(one())
+        .id();
+    let mut runner = scenario.build();
+
+    let chapter = runner.state().objects[&saga]
+        .abilities
+        .first()
+        .cloned()
+        .expect("chapter II");
+    let ability = build_resolved_from_def_with_targets(&chapter, saga, P0, vec![]);
+    let mut events = Vec::new();
+    resolve_ability_chain(runner.state_mut(), &ability, &mut events, 0)
+        .expect("resolve chapter II");
+
+    let generic = |r: &engine::game::scenario::GameRunner, p, id| match display_spell_cost(
+        r.state(),
+        p,
+        id,
+    ) {
+        Some(ManaCost::Cost { generic, .. }) => generic,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        generic(&runner, P1, their_instant),
+        3,
+        "opponent's instant costs {{2}} more"
+    );
+    assert_eq!(
+        generic(&runner, P1, their_creature),
+        1,
+        "creature spells are untouched"
+    );
+    assert_eq!(
+        generic(&runner, P0, my_instant),
+        1,
+        "your own spells are untouched"
+    );
+}

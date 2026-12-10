@@ -21912,6 +21912,14 @@ fn lower_imperative_clause(
         return parsed_clause(effect);
     }
 
+    if let Some(clause) = try_parse_spells_you_cast_this_turn_cant_be_countered(text) {
+        return clause;
+    }
+
+    if let Some(clause) = try_parse_temporary_spell_cost_change(text) {
+        return clause;
+    }
+
     if let Some(clause) = try_parse_put_one_exiled_card_into_hand(text, ctx) {
         return clause;
     }
@@ -22312,6 +22320,70 @@ fn try_parse_put_one_exiled_card_into_hand(
             enters_modified_if: None,
         },
     )));
+    Some(clause)
+}
+
+/// CR 601.2f + CR 611.2a: "Noncreature spells your opponents cast cost {2}
+/// more to cast until your next turn" (Elspeth Conquers Death chapter II) — the
+/// cost-change static line, installed for the clause's duration (stripped by
+/// the caller and carried on the clause).
+fn try_parse_temporary_spell_cost_change(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let body = lower.trim().trim_end_matches('.');
+    if !(body.contains(" spells ")
+        && (body.ends_with(" more to cast") || body.ends_with(" less to cast")))
+    {
+        return None;
+    }
+    let static_def = super::oracle_static::parse_static_line(text.trim().trim_end_matches('.'))?;
+    if !matches!(
+        static_def.mode,
+        crate::types::statics::StaticMode::ModifyCost { .. }
+    ) {
+        return None;
+    }
+    // CR 611.2 + CR 601.2f: a player-wide grant on the controller — the shape
+    // the spell-cost collector reads off a transient effect. The granted
+    // static's own `affected` ("your opponents") keeps the caster scope.
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::Controller)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(static_def),
+            }])],
+        duration: None,
+        target: None,
+        end_cost: None,
+    }))
+}
+
+/// CR 101.2 + CR 611.2a: "<type> spells you cast this turn can't be countered"
+/// (Domri, Anarch of Bolas) is "<type> spells you control can't be countered
+/// this turn" in another word order: a `CantBeCountered` static that lasts
+/// until end of turn.
+fn try_parse_spells_you_cast_this_turn_cant_be_countered(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (_, (prefix, _)) = all_consuming((
+        take_until::<_, _, OracleError<'_>>("spells you cast this turn can't be countered"),
+        (
+            tag("spells you cast this turn can't be countered"),
+            opt(tag(".")),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let rewritten = format!("{prefix}spells you control can't be countered");
+    let static_def = super::oracle_static::parse_static_line(&rewritten)?;
+    if static_def.mode != crate::types::statics::StaticMode::CantBeCountered {
+        return None;
+    }
+    let mut clause = parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![static_def],
+        duration: Some(Duration::UntilEndOfTurn),
+        target: None,
+        end_cost: None,
+    });
+    clause.duration = Some(Duration::UntilEndOfTurn);
     Some(clause)
 }
 
