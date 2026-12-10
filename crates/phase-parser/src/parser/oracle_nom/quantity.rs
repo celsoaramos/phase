@@ -2341,6 +2341,11 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // Must precede generic type-filter arm. Used for patterns like
             // "equal to the number of charge counters on it".
             parse_number_of_counters_on_object,
+            // CR 122.1: "[kind] counters among <filter>" — the summed census
+            // (Dimension X Pizzasaur: "the number of counters among permanents
+            // you control"). Same combinator as the bare "there are N counters
+            // among …" suffix.
+            parse_counters_among_ref,
         )),
         // CR 700.8: "creatures in your party" must precede the generic
         // "<type> you control" arm — the trailing "in your party" is what

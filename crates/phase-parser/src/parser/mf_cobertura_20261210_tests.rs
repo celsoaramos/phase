@@ -203,3 +203,24 @@ fn drown_in_the_loch_bounds_targets_by_their_controllers_graveyard() {
         "both modes carry the bound: {debug}"
     );
 }
+
+/// CR 122.1 + CR 202.3: Dimension X Pizzasaur's reflexive destroy is bounded by
+/// the counters among permanents you control.
+#[test]
+fn dimension_x_pizzasaur_bounds_destroy_by_counters_among_your_permanents() {
+    let parsed = parse(
+        "When this creature enters, put two +1/+1 counters on target creature. When you do, destroy up to one target creature with mana value less than or equal to the number of counters among permanents you control.\n{2}, {T}, Sacrifice this creature: You gain 3 life and each opponent loses 3 life.",
+        "Dimension X Pizzasaur",
+        &[],
+        &["Creature"],
+        &["Dinosaur", "Mutant"],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(
+            r#""Cmc","comparator":"LE","value":{"type":"Ref","qty":{"type":"CountersOnObjects""#
+        ),
+        "{json}"
+    );
+}
