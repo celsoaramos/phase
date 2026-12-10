@@ -116,7 +116,7 @@ fn drakuseth_may_choose_no_other_targets() {
         .declare_attackers(&[(drakuseth, AttackTarget::Player(P1))])
         .expect("Drakuseth must be a legal attacker");
     let first = TargetRef::Object(a);
-    choose_targets(&mut runner, &[first.clone()], first);
+    choose_targets(&mut runner, std::slice::from_ref(&first), first.clone());
     runner.advance_until_stack_empty();
 
     assert_eq!(dmg(&runner, a), 4);
