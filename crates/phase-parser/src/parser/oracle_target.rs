@@ -8798,9 +8798,19 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
         consumed += keyword_len;
         remaining = &remaining[keyword_len..];
 
-        // Try keyword list separators in longest-match-first order.
+        // Try keyword list separators in longest-match-first order. "and/or"
+        // (Henrika, Infernal Seer: "with flying, deathtouch, and/or lifelink")
+        // is satisfied by ANY one keyword, so it joins the disjunctive list.
         let mut found_sep = false;
-        for sep in &[", and ", ", or ", " and ", " or ", ", "] {
+        for sep in &[
+            ", and/or ",
+            " and/or ",
+            ", and ",
+            ", or ",
+            " and ",
+            " or ",
+            ", ",
+        ] {
             if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>(*sep).parse(remaining) {
                 // A separator followed by a type word rather than a keyword
                 // belongs to the enclosing type list ("creature with disturb,
@@ -8808,7 +8818,7 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
                 if separator_continues_enclosing_list(rest) {
                     break;
                 }
-                if matches!(*sep, ", or " | " or ") {
+                if matches!(*sep, ", or " | " or " | ", and/or " | " and/or ") {
                     disjunctive = true;
                 }
                 consumed += sep.len();
@@ -20921,6 +20931,41 @@ mod tests {
             .properties
             .contains(&FilterProp::Attacking { defender: None }));
         assert!(second.properties.contains(&FilterProp::Blocking));
+    }
+
+    /// Henrika, Infernal Seer (relato 707cfde8): "with flying, deathtouch,
+    /// and/or lifelink" — "and/or" is a disjunctive keyword list separator, so
+    /// every keyword survives and any one of them qualifies the object.
+    #[test]
+    fn parse_type_phrase_keyword_list_with_and_or_is_disjunctive() {
+        let (filter, remainder) = parse_type_phrase_folding(
+            "creature you control with flying, deathtouch, and/or lifelink",
+        );
+        assert!(remainder.trim().is_empty(), "remainder: '{remainder}'");
+        let TargetFilter::Or { filters } = &filter else {
+            panic!("expected Or filter, got {filter:?}");
+        };
+        assert_eq!(filters.len(), 3);
+        for (leg, keyword) in
+            filters
+                .iter()
+                .zip([Keyword::Flying, Keyword::Deathtouch, Keyword::Lifelink])
+        {
+            let typed = typed_leg(leg).expect("branch should be typed");
+            assert_eq!(typed.controller, Some(ControllerRef::You));
+            assert!(
+                typed.properties.contains(&FilterProp::WithKeyword {
+                    value: keyword.clone()
+                }),
+                "missing {keyword:?} in {typed:?}"
+            );
+        }
+
+        let (filter, _) = parse_type_phrase_folding("creature with flying and/or reach");
+        let TargetFilter::Or { filters } = &filter else {
+            panic!("expected Or filter, got {filter:?}");
+        };
+        assert_eq!(filters.len(), 2);
     }
 
     #[test]
