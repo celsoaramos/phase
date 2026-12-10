@@ -42627,3 +42627,28 @@ fn repaired_grammar_neighbours_parse_to_their_meaning_or_an_explicit_gap() {
         );
     }
 }
+
+/// CR 700.6: On the Shoulders of Giants (relato e3f2cec4) — "Historic
+/// creatures you control" is the historic property on creatures you control,
+/// not a creature subtype named "Historic".
+#[test]
+fn static_historic_creatures_you_control_is_historic_property() {
+    let def = parse_static_line("Historic creatures you control have flying.").unwrap();
+    let Some(TargetFilter::Typed(tf)) = &def.affected else {
+        panic!("expected Typed affected, got {:?}", def.affected);
+    };
+    assert_eq!(tf.controller, Some(ControllerRef::You));
+    assert!(tf.type_filters.contains(&TypeFilter::Creature));
+    assert!(
+        tf.properties.contains(&FilterProp::Historic),
+        "expected Historic property, got {:?}",
+        tf.properties
+    );
+    assert!(
+        !tf.type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Subtype(_))),
+        "Historic is not a subtype: {:?}",
+        tf.type_filters
+    );
+}
