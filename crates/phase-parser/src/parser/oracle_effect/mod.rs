@@ -21908,6 +21908,10 @@ fn lower_imperative_clause(
         return clause;
     }
 
+    if let Some(effect) = try_parse_return_each_put_into_graveyard_this_way(text) {
+        return parsed_clause(effect);
+    }
+
     if let Some(clause) = try_parse_put_one_exiled_card_into_hand(text, ctx) {
         return clause;
     }
@@ -22309,6 +22313,54 @@ fn try_parse_put_one_exiled_card_into_hand(
         },
     )));
     Some(clause)
+}
+
+/// CR 608.2c + CR 400.7: "Return each card put into a graveyard this way to the
+/// battlefield under your control" (Sorin, Lord of Innistrad −6) — the cards the
+/// preceding destroy published as the chain's tracked set, moved together from
+/// the graveyard (a card that went elsewhere, or a token, is not returned).
+fn try_parse_return_each_put_into_graveyard_this_way(text: &str) -> Option<Effect> {
+    let lower = text.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("return "),
+        alt((
+            tag("each card"),
+            tag("all cards"),
+            tag("each creature card"),
+        )),
+        tag(" put into a graveyard this way to the battlefield under your control"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let filter = if lower.contains("each creature card") {
+        TargetFilter::And {
+            filters: vec![
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                TargetFilter::Typed(TypedFilter::creature()),
+            ],
+        }
+    } else {
+        TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0),
+        }
+    };
+    Some(Effect::ChangeZoneAll {
+        actor: crate::types::ability::LibraryInstructionActor::Controller,
+        origin: Some(Zone::Graveyard),
+        destination: Zone::Battlefield,
+        target: filter,
+        enters_under: Some(ControllerRef::You),
+        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: None,
+        library_shuffle: Default::default(),
+        random_order: false,
+    })
 }
 
 fn try_parse_return_opponent_choice_from_graveyard(text: &str) -> Option<ParsedEffectClause> {

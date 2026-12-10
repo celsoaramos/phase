@@ -465,3 +465,22 @@ fn sinister_gnarlbark_draws_and_blights() {
         "{json}"
     );
 }
+
+/// CR 608.2c: Sorin, Lord of Innistrad's −6 returns the cards its destroy put
+/// into graveyards (the chain's tracked set).
+#[test]
+fn sorin_ultimate_returns_the_tracked_set() {
+    let parsed = parse(
+        "[+1]: Create a 1/1 black Vampire creature token with lifelink.\n[−2]: You get an emblem with \"Creatures you control get +1/+0.\"\n[−6]: Destroy up to three target creatures and/or other planeswalkers. Return each card put into a graveyard this way to the battlefield under your control.",
+        "Sorin, Lord of Innistrad",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Sorin"],
+    );
+    let json = serde_json::to_string(&parsed.abilities).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"ChangeZoneAll","origin":"Graveyard","destination":"Battlefield","target":{"type":"TrackedSet","id":0},"enters_under":"You"}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}

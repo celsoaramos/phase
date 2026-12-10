@@ -222,3 +222,58 @@ fn curators_ward_draws_only_for_a_historic_permanent() {
         "nonhistoric host: no draw"
     );
 }
+
+const SORIN_LORD_OF_INNISTRAD: &str = "[+1]: Create a 1/1 black Vampire creature token with lifelink.\n[−2]: You get an emblem with \"Creatures you control get +1/+0.\"\n[−6]: Destroy up to three target creatures and/or other planeswalkers. Return each card put into a graveyard this way to the battlefield under your control.";
+
+/// CR 608.2c + CR 400.7: Sorin's −6 returns the destroyed cards under your
+/// control.
+#[test]
+fn sorin_ultimate_returns_the_destroyed_cards_under_your_control() {
+    use engine::game::ability_utils::build_resolved_from_def_with_targets;
+    use engine::game::effects::resolve_ability_chain;
+    use engine::types::ability::TargetRef;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let sorin = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Sorin, Lord of Innistrad",
+            0,
+            3,
+            SORIN_LORD_OF_INNISTRAD,
+        )
+        .id();
+    let first = scenario.add_creature(P1, "First Victim", 3, 3).id();
+    let second = scenario.add_creature(P1, "Second Victim", 2, 2).id();
+    let mut runner = scenario.build();
+
+    let def = runner.state().objects[&sorin]
+        .abilities
+        .iter()
+        .find(|a| format!("{:?}", a.cost).contains("-6"))
+        .cloned()
+        .expect("−6 ability");
+    let ability = build_resolved_from_def_with_targets(
+        &def,
+        sorin,
+        P0,
+        vec![TargetRef::Object(first), TargetRef::Object(second)],
+    );
+    let mut events = Vec::new();
+    resolve_ability_chain(runner.state_mut(), &ability, &mut events, 0).expect("resolve −6");
+
+    let back: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name.ends_with("Victim"))
+        .map(|o| (o.name.clone(), o.controller))
+        .collect();
+    assert_eq!(back.len(), 2, "both destroyed creatures return: {back:?}");
+    assert!(
+        back.iter().all(|(_, c)| *c == P0),
+        "under your control: {back:?}"
+    );
+}
