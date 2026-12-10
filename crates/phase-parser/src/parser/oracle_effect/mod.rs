@@ -21912,7 +21912,7 @@ fn lower_imperative_clause(
         return parsed_clause(effect);
     }
 
-    if let Some(clause) = try_parse_return_one_put_into_graveyard_this_way(text) {
+    if let Some(clause) = try_parse_return_one_put_into_graveyard_this_way(text, ctx) {
         return clause;
     }
 
@@ -22430,7 +22430,15 @@ fn try_parse_spells_you_cast_this_turn_cant_be_countered(text: &str) -> Option<P
 /// graveyard this way to the battlefield under your control" (Necromantic
 /// Selection) — ONE card chosen on resolution among the cards the preceding
 /// destroy published as the chain's tracked set, then moved from the graveyard.
-fn try_parse_return_one_put_into_graveyard_this_way(text: &str) -> Option<ParsedEffectClause> {
+///
+/// Gated on a same-chain mass producer ("Destroy all creatures"): a standalone
+/// row — Danse Macabre's die-roll table, whose rows do not see the sacrifice's
+/// set — keeps its honest refusal.
+fn try_parse_return_one_put_into_graveyard_this_way(
+    text: &str,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    ctx.chain_prior_mass_population.as_ref()?;
     let lower = text.to_lowercase();
     let (_, (_, card)) = all_consuming((
         tag::<_, _, OracleError<'_>>("return "),
