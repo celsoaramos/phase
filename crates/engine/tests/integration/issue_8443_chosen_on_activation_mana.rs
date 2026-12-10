@@ -1898,16 +1898,17 @@ fn fixed_color_sources_still_pay() {
     }
 }
 
-/// CR 105.1 + CR 106.5: "Choose a color of a permanent you control / of a card
-/// in your graveyard" restricts the color domain to game state the engine does
-/// not model. The clause stays unsupported, so neither card is a mana source
-/// that could pay any color. The unrestricted "Choose a color. Add one mana of
-/// that color." on the same board is the control: it pays the {R} spell.
+/// CR 105.1 + CR 106.5: "Choose a color of a permanent you control" is the Mox
+/// Amber production (`AnyOneColorAmongPermanents`), so Meteor Crater pays the
+/// {R} spell with a red permanent on the board. "Of a card in your graveyard"
+/// (Corrupted Grafstone) restricts the domain to a zone the production does not
+/// read and stays unsupported. The unrestricted "Choose a color. Add one mana of
+/// that color." on the same board is the control.
 #[test]
 fn color_of_a_game_object_choice_stays_unsupported() {
     const PLAIN_CHOOSER: &str = "{T}: Choose a color. Add one mana of that color.";
     for (name, oracle, supported) in [
-        ("Meteor Crater", METEOR_CRATER, false),
+        ("Meteor Crater", METEOR_CRATER, true),
         ("Corrupted Grafstone", CORRUPTED_GRAFSTONE, false),
         ("Plain Color Chooser", PLAIN_CHOOSER, true),
     ] {
