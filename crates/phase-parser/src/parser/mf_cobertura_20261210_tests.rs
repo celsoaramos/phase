@@ -287,3 +287,111 @@ fn the_chain_veil_is_not_a_swallowed_clause() {
     );
     assert_no_swallowed_clause(&parsed);
 }
+
+#[test]
+fn goblin_traprunner_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Whenever this creature attacks, flip three coins. For each flip you win, create a 1/1 red Goblin creature token that's tapped and attacking.",
+        "Goblin Traprunner",
+        &[],
+        &["Creature"],
+        &["Goblin"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn mirror_march_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Whenever a nontoken creature you control enters, flip a coin until you lose a flip. For each flip you won, create a token that's a copy of that creature. Those tokens gain haste. Exile them at the beginning of the next end step.",
+        "Mirror March",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn ral_zarek_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "[+1]: Tap target permanent, then untap another target permanent.\n[−2]: Ral Zarek deals 3 damage to any target.\n[−7]: Flip five coins. Take an extra turn after this one for each coin that comes up heads.",
+        "Ral Zarek",
+        &[],
+        &["Legendary","Planeswalker"],
+        &["Ral"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn ral_zarek_guest_lecturer_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "[+1]: Surveil 2.\n[−1]: Any number of target players each discard a card.\n[−2]: Return target creature card with mana value 3 or less from your graveyard to the battlefield.\n[−7]: Flip five coins. Target opponent skips their next X turns, where X is the number of coins that came up heads.",
+        "Ral Zarek, Guest Lecturer",
+        &[],
+        &["Legendary","Planeswalker"],
+        &["Ral"],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn plea_for_power_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for time or knowledge. If time gets more votes, take an extra turn after this one. If knowledge gets more votes or the vote is tied, draw three cards.",
+        "Plea for Power",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn tyrant_s_choice_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for death or torture. If death gets more votes, each opponent sacrifices a creature of their choice. If torture gets more votes or the vote is tied, each opponent loses 4 life.",
+        "Tyrant's Choice",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn sail_into_the_west_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Will of the council — Starting with you, each player votes for return or embark. If return gets more votes, each player returns up to two cards from their graveyard to their hand, then you exile Sail into the West. If embark gets more votes or the vote is tied, each player may discard their hand and draw seven cards.",
+        "Sail into the West",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn path_of_the_pyromancer_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Discard all the cards in your hand. Add {R} for each card discarded this way, then draw that many cards plus one.\nWill of the Planeswalkers — Starting with you, each player votes for planeswalk or chaos. If planeswalk gets more votes, planeswalk. If chaos gets more votes or the vote is tied, chaos ensues.",
+        "Path of the Pyromancer",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
+
+#[test]
+fn expropriate_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Council's dilemma — Starting with you, each player votes for time or money. For each time vote, take an extra turn after this one. For each money vote, choose a permanent owned by the voter and gain control of it. Exile Expropriate.",
+        "Expropriate",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
