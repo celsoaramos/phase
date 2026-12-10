@@ -91,3 +91,22 @@ fn invoke_calamity_graveyard_redirect_is_not_a_swallowed_clause() {
         .collect();
     assert!(swallowed.is_empty(), "{swallowed:#?}");
 }
+
+/// CR 701.43a: Combat Celebrant's "hasn't been exerted this turn" is the exert
+/// gate on its attack trigger, not a swallowed duration.
+#[test]
+fn combat_celebrant_exert_gate_is_not_a_swallowed_duration() {
+    let parsed = parse(
+        "If this creature hasn't been exerted this turn, you may exert it as it attacks. When you do, untap all other creatures you control and after this phase, there is an additional combat phase. (An exerted creature won't untap during your next untap step.)",
+        "Combat Celebrant",
+        &[],
+        &["Creature"],
+        &["Human", "Warrior"],
+    );
+    let swallowed: Vec<_> = parsed
+        .parse_warnings
+        .iter()
+        .filter(|w| format!("{w:?}").contains("SwallowedClause"))
+        .collect();
+    assert!(swallowed.is_empty(), "{swallowed:#?}");
+}

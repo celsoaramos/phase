@@ -5670,6 +5670,19 @@ fn detect_duration_this_turn(
     if total_this_turn > 0 && total_this_turn == case_solve_this_turn {
         return;
     }
+    // CR 701.43a + CR 508.1g: "If ~ hasn't been exerted this turn, you may exert
+    // it as it attacks" (Combat Celebrant) — "this turn" is the exert-history
+    // gate the trigger carries as `attack_cost_condition:
+    // Not(SourceExertedThisTurn)`, not an effect duration. Exempt only when
+    // every "this turn" is that phrase and the AST carries the condition.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    let exerted_this_turn = cleaned.matches("been exerted this turn").count();
+    if total_this_turn > 0
+        && total_this_turn == exerted_this_turn
+        && evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::SourceExertedThisTurn))
+    {
+        return;
+    }
     // CR 603.4 / CR 307.5: "Activate only if ... this turn" routes the clause
     // to an `ActivationRestriction::RequiresCondition`; "this turn" there
     // scopes the activation condition, never an effect duration. Exempt ONLY
