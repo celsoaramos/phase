@@ -9842,6 +9842,21 @@ fn aura_can_enchant_referenced_target(
 /// When the filter evaluation has an ability in scope (e.g. SearchLibrary resolving
 /// off the stack), delegate to `resolve_quantity_with_targets` so `chosen_x` and
 /// targets are available. Otherwise fall back to the bare resolver (X → 0 per CR 107.2).
+/// Whether a filter threshold counts the candidate's controller's graveyard
+/// (`GraveyardSize { RecipientController }`, optionally offset).
+fn quantity_reads_recipient_controller(expr: &QuantityExpr) -> bool {
+    match expr {
+        QuantityExpr::Ref {
+            qty:
+                crate::types::ability::QuantityRef::GraveyardSize {
+                    player: crate::types::ability::PlayerScope::RecipientController,
+                },
+        } => true,
+        QuantityExpr::Offset { inner, .. } => quantity_reads_recipient_controller(inner),
+        _ => false,
+    }
+}
+
 fn resolve_filter_threshold(
     state: &GameState,
     expr: &QuantityExpr,
@@ -10264,7 +10279,22 @@ fn matches_filter_prop(
             // combined mana value; on the stack it matches the chosen half (X
             // included per CR 202.3e). `effective_mana_value` no-ops single-face.
             let cmc = obj.effective_mana_value() as i32;
-            comparator.evaluate(cmc, resolve_filter_threshold(state, value, source))
+            // CR 404.1 + CR 202.3: a threshold read from the CANDIDATE's
+            // controller ("the number of cards in its controller's graveyard",
+            // Drown in the Loch) resolves per candidate object.
+            let threshold = if quantity_reads_recipient_controller(value) {
+                let controller = source
+                    .ability
+                    .map(|ability| ability.controller)
+                    .or(source.controller)
+                    .unwrap_or(obj.controller);
+                crate::game::quantity::resolve_quantity_with_recipient(
+                    state, value, controller, source.id, obj.id,
+                )
+            } else {
+                resolve_filter_threshold(state, value, source)
+            };
+            comparator.evaluate(cmc, threshold)
         }
         FilterProp::ManaValueParity { parity } => {
             // CR 202.3d + CR 709.4b: combined mana value off the stack (a split

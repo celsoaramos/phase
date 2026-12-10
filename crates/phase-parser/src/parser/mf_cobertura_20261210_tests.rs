@@ -181,3 +181,25 @@ fn mana_reflection_is_not_a_swallowed_clause() {
     );
     assert_no_swallowed_clause(&parsed);
 }
+
+/// CR 404.1 + CR 202.3: Drown in the Loch bounds each mode's target by the
+/// number of cards in the TARGET's controller's graveyard.
+#[test]
+fn drown_in_the_loch_bounds_targets_by_their_controllers_graveyard() {
+    let parsed = parse(
+        "Choose one —\n• Counter target spell with mana value less than or equal to the number of cards in its controller's graveyard.\n• Destroy target creature with mana value less than or equal to the number of cards in its controller's graveyard.",
+        "Drown in the Loch",
+        &[],
+        &["Instant"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+    let debug = format!("{:?}", parsed.abilities);
+    assert_eq!(
+        debug
+            .matches(r#""GraveyardSize","player":{"type":"RecipientController"}"#)
+            .count(),
+        2,
+        "both modes carry the bound: {debug}"
+    );
+}

@@ -7937,6 +7937,19 @@ pub(crate) fn parse_mana_value_suffix(
                     after,
                 )
             }
+        } else if let Ok((a2, _)) =
+            tag::<_, _, Vbe>("the number of cards in its controller's graveyard").parse(a)
+        {
+            // CR 404.1 + CR 202.3: "its" is the object being filtered (Drown in
+            // the Loch: "target spell with mana value less than or equal to the
+            // number of cards in its controller's graveyard") — the count reads
+            // the candidate's controller, resolved per candidate by the filter.
+            (
+                QuantityRef::GraveyardSize {
+                    player: crate::types::ability::PlayerScope::RecipientController,
+                },
+                a2,
+            )
         } else if let Some((rest, qty)) =
             nom_quantity::parse_quantity_ref
                 .parse(a)

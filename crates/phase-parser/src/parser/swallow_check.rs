@@ -9355,9 +9355,9 @@ If you sang a song the whole time you were searching and shuffling, you may unta
         let parsed = parse_named(
             "Choose one \u{2014}\n\
              \u{2022} Counter target spell with mana value less than or equal to the number of \
-             cards in its controller's graveyard.\n\
+             moons in its controller's sky.\n\
              \u{2022} Destroy target creature with mana value less than or equal to the number of \
-             cards in its controller's graveyard.",
+             moons in its controller's sky.",
             "Drown in the Loch",
             &["Instant"],
         );
@@ -11812,13 +11812,14 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         // Detector-liveness control, same run: a fixture whose dynamic quantity
         // is genuinely dropped still warns, so the two greens below cannot be
         // produced by a detector that never fires. (Drown in the Loch's modal
-        // bullets are the suite's pinned DynamicQty positive.)
+        // bullets, with an unreadable count standing in, are the suite's pinned
+        // DynamicQty positive; the printed count now parses.)
         let dropped = parse_named(
             "Choose one \u{2014}\n\
              \u{2022} Counter target spell with mana value less than or equal to the number of \
-             cards in its controller's graveyard.\n\
+             moons in its controller's sky.\n\
              \u{2022} Destroy target creature with mana value less than or equal to the number of \
-             cards in its controller's graveyard.",
+             moons in its controller's sky.",
             "Drown in the Loch",
             &["Instant"],
         );
