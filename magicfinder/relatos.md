@@ -157,3 +157,8 @@ relatos (`docs/rotina-relatos.md` do magic, seção 2) antes de reproduzir um re
 - 2026-12-09 · Visto, tela: Tesouro com Goldspan Dragon mostrava "Ativar habilidade 1" para a de 1 mana (relato d05d84e3) — magic #651
 - 2026-12-09 · Visto, motor certo: Rogue's Passage mirou o Ezio do robô, não a criatura do jogador (relato 0aa531c9)
 - 2026-12-09 · Robô: Sapling Nursery exilada (indestrutível) só para salvar uma Floresta 2/2 bloqueada por um 4/4 (flag d20f82f0) · tactical_gate recusa gastar permanente de motor em proteção que salva no máximo uma criatura menor · `ai/mf-flags-1209b`
+- 2026-12-10 · Drakuseth, Maw of Flames (relato e1b9d958) · "3 damage to each of up to two other targets" virava DamageAll com filtro vazio: 3 de dano em todas as criaturas. O substantivo "other targets" do each-of passa a gerar até dois alvos no formato "any other target" (CR 115.4) · `card/mf-relatos-20261210-00`
+- 2026-12-10 · Robô: High Perfect Morcant proliferava sem nada que valesse outro marcador, virando três Elfos antes do combate (flag f22f2a62) · tactical_gate recusa ativação só-Proliferate sem marcador útil na mesa · `card/mf-relatos-20261210-00`
+- 2026-12-10 · Visto, motor certo: dois Galadhrim Brigade do robô — Esquadrão pago uma vez com 5 manas (relato c1d45eaa)
+- 2026-12-10 · Pendente (motor): Ganax + Draconic Visitor é laço obrigatório infinito (Tesouro vira Dragão, Dragão dispara o Ganax); CR 104.4b pede empate e o motor segue criando fichas — falta detectar laço obrigatório que cresce (relato b7722b40)
+- 2026-12-10 · Jogada ruim d1582d0b (Wirewood Symbiote devolveu o Morcant e mirou o próprio Morcant): exported, a posição gravada é a escolha de zona, não a ativação
