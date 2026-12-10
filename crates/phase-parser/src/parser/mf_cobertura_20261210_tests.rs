@@ -446,3 +446,22 @@ fn show_of_confidence_copies_per_other_spell_this_turn() {
     let json = serde_json::to_string(&parsed.triggers).unwrap();
     assert!(json.contains("SpellsCastBeforeTriggeringSpell"), "{json}");
 }
+
+/// CR 701.66a: "draw a card and blight 1" is two instructions (Sinister Gnarlbark).
+#[test]
+fn sinister_gnarlbark_draws_and_blights() {
+    let parsed = parse(
+        "At the beginning of your end step, draw a card and blight 1. (Put a -1/-1 counter on a creature you control.)",
+        "Sinister Gnarlbark",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed.triggers).unwrap();
+    assert!(
+        json.contains(r#""effect":{"type":"Draw""#)
+            && json.contains(r#""effect":{"type":"BlightEffect","count":1}"#)
+            && !json.contains("Unimplemented"),
+        "{json}"
+    );
+}

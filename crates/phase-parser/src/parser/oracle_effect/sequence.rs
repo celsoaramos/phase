@@ -3670,6 +3670,9 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // Trailing space mirrors other transitive keyword actions (`create `,
     // `sacrifice `): amass always takes a subtype + count.
     .or(value((), tag("amass ")))
+    // CR 701.66a (blight): "draw a card and blight 1" (Sinister Gnarlbark) is
+    // two independent instructions; blight always takes a count.
+    .or(value((), tag("blight ")))
     // CR 701.20a (issue #516): "reveal " as an imperative clause starter so
     // chains like "choose land or nonland and reveal cards from the top of
     // your library ..." split at the bare " and " and each half reaches its
