@@ -69734,8 +69734,8 @@ fn batroc_the_leaper_each_of_up_to_x_targets_pinned_shape() {
 }
 
 /// Claim 3 — Drakuseth non-regression. Its second clause ("and 3 damage to each
-/// of up to two other targets") is dropped by the compound-damage splitter
-/// BEFORE this seam (root cause #27, out of scope). The primary
+/// of up to two other targets") carries its own `up_to(2)` on the sub-ability
+/// (see `drakuseth_second_leg_is_up_to_two_other_targets`). The primary
 /// `DealDamage { 4, Any }` must therefore keep `multi_target: None` — no
 /// `up_to(2)` may leak onto it from the ctx side channel.
 #[test]
@@ -100767,5 +100767,53 @@ fn each_player_search_then_shuffle_anchors_the_scoped_players_library() {
     assert_eq!(
         shuffle.player_scope, None,
         "the shuffle runs inside the search's own iteration"
+    );
+}
+
+/// CR 115.4 + CR 601.2c: Drakuseth, Maw of Flames — "3 damage to each of up to
+/// two other targets" is a TARGETED leg (up to two announced targets, each
+/// different from the first "any target"), never mass damage to every object.
+#[test]
+fn drakuseth_second_leg_is_up_to_two_other_targets() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever Drakuseth attacks, Drakuseth deals 4 damage to any target and 3 damage \
+         to each of up to two other targets.",
+        "Drakuseth, Maw of Flames",
+        &["Flying".to_string()],
+        &["Legendary".to_string(), "Creature".to_string()],
+        &[],
+    );
+    let execute = parsed
+        .triggers
+        .iter()
+        .find_map(|t| t.execute.as_deref())
+        .expect("Drakuseth's attack trigger must carry an execute body");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::DealDamage {
+            target: TargetFilter::Any,
+            ..
+        }
+    ));
+    assert_eq!(execute.multi_target, None);
+    let second = execute
+        .sub_ability
+        .as_deref()
+        .expect("the 3-damage leg must be represented");
+    assert!(
+        matches!(
+            &*second.effect,
+            Effect::DealDamage {
+                amount: QuantityExpr::Fixed { value: 3 },
+                target: TargetFilter::Typed(TypedFilter { type_filters, controller: None, properties }),
+                ..
+            } if type_filters.is_empty() && properties.as_slice() == [FilterProp::Another]
+        ),
+        "second leg must be a targeted 'any other target' DealDamage, got {:?}",
+        second.effect
+    );
+    assert_eq!(
+        second.multi_target,
+        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 })),
     );
 }

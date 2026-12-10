@@ -8929,6 +8929,12 @@ enum EachOfTargetNoun {
     /// `[other |another ]target ⟨type⟩` — NOT consumed; `parse_target_with_ctx`
     /// needs the full phrase including the `target ` article.
     Typed,
+    /// Bare plural `other targets` / `another targets` — CONSUMED. CR 115.4:
+    /// "any other target" — any target, distinct from the targets already
+    /// announced for this spell/ability (Drakuseth, Maw of Flames). The caller
+    /// supplies the engine's "any other target" shape (`Typed` with no type and
+    /// `FilterProp::Another`), the same one "any other target" lowers to.
+    AnyOtherTargets,
 }
 
 /// CR 601.2c: Bounded announced count ("one or two", "one, two, or three").
@@ -8973,14 +8979,21 @@ fn parse_exact_target_cardinality(input: &str) -> OracleResult<'_, MultiTargetSp
 /// `target `/`other target `/`another target ` article. `other`/`another` is a
 /// lexical modifier here, and `FilterProp::Another` is applied downstream by
 /// `parse_target_with_ctx` — the same grandfathered handling as
-/// `strip_optional_target_prefix`. Note the asymmetry: the bare-plural arm does
-/// NOT accept "other targets" (Drakuseth's "up to two other targets"), matching
-/// the pre-existing behaviour exactly rather than adding new leniency.
+/// `strip_optional_target_prefix`. The bare-plural "other targets" (Drakuseth's
+/// "up to two other targets") is its own noun, lowered to the "any other
+/// target" shape by the caller.
 fn parse_each_of_target_noun(input: &str) -> OracleResult<'_, EachOfTargetNoun> {
     alt((
         value(
             EachOfTargetNoun::AnyTargets,
             terminated(tag("targets"), not(satisfy(char::is_alphanumeric))),
+        ),
+        value(
+            EachOfTargetNoun::AnyOtherTargets,
+            terminated(
+                alt((tag("other targets"), tag("another targets"))),
+                not(satisfy(char::is_alphanumeric)),
+            ),
         ),
         value(
             EachOfTargetNoun::Typed,
@@ -8999,14 +9012,10 @@ fn parse_each_of_target_noun(input: &str) -> OracleResult<'_, EachOfTargetNoun> 
 /// optional / exact × bare-plural / typed) that two single-leaf strippers
 /// previously covered one cell each.
 ///
-/// One printed cell is deliberately excluded: `other`/`another` on the
-/// BARE-PLURAL arm ("each of up to two other targets", Drakuseth, Maw of
-/// Flames). On the typed arm the modifier survives into `parse_target_with_ctx`
-/// as `FilterProp::Another`, but the bare-plural arm consumes the noun and
-/// synthesizes `TargetFilter::Any`, so there is nowhere for the CR 115.3
-/// cross-slot distinctness to land — accepting it would silently drop the
-/// constraint. Drakuseth's clause is dropped upstream today anyway, so this
-/// changes nothing for it; the cell is left to whoever threads that constraint.
+/// `other`/`another` on the BARE-PLURAL arm ("each of up to two other
+/// targets", Drakuseth, Maw of Flames) is the `AnyOtherTargets` noun: it
+/// lowers to the "any other target" shape (`FilterProp::Another`), which
+/// carries the CR 115.4 cross-slot distinctness the bare `Any` cannot.
 ///
 /// Each `alt` arm is a COMPLETE `(cardinality, multispace1, noun)` tuple so a
 /// noun failure backtracks the whole arm: `"one or two targets"` would
@@ -9072,6 +9081,10 @@ pub(super) fn parse_each_of_up_to_damage_target<'a>(
     ctx.pending_damage_multi_target = Some(spec);
     Some(match noun {
         EachOfTargetNoun::AnyTargets => (TargetFilter::Any, remainder),
+        EachOfTargetNoun::AnyOtherTargets => (
+            TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::Another])),
+            remainder,
+        ),
         EachOfTargetNoun::Typed => {
             // Only this arm trims: `parse_target_with_ctx` must see a phrase
             // starting at `target `/`other target `/`another target `.
@@ -18438,14 +18451,16 @@ mod dq_d_player_set_lift_tests {
         // A bare count with no noun at all.
         assert_eq!(parse_each_of_target_distribution("two"), None);
 
-        // ASYMMETRY (deliberate, matches pre-existing behaviour): the
-        // bare-plural arm does NOT accept "other targets". Drakuseth's
-        // "up to two other targets" clause is dropped upstream by the
-        // compound-damage splitter, so this returns None exactly as before.
+        // CR 115.4: the bare-plural "other targets" (Drakuseth) is its own
+        // noun — the caller lowers it to the "any other target" shape so the
+        // cross-slot distinctness survives.
         assert_eq!(
             parse_each_of_target_distribution("up to two other targets"),
-            None,
-            "bare-plural `other targets` is intentionally NOT accepted"
+            Some((
+                MultiTargetSpec::up_to(fixed(2)),
+                EachOfTargetNoun::AnyOtherTargets,
+                ""
+            )),
         );
     }
 
