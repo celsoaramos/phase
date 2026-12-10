@@ -4975,6 +4975,15 @@ fn detect_condition_if(
     if any_ability_has_keyword_gated_excess(parsed) {
         return;
     }
+    // CR 106.6 + CR 101.6: "If that mana is spent on <spell>, that spell can't be
+    // countered" (Boseiju, Who Shelters All) — the gate is the mana's spend
+    // grant, carried on `Effect::Mana { grants }`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("if that mana is spent on")
+        && evidence.any_effect(|e| matches!(e, Effect::Mana { grants, .. } if !grants.is_empty()))
+    {
+        return;
+    }
     // CR 122.1 + CR 107.1b: "If target player has fewer than nine poison counters,
     // they get a number of poison counters equal to the difference" (Vraska,
     // Betrayal's Sting) — the guard is the floor of the clamped difference

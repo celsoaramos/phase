@@ -263,3 +263,15 @@ fn howlpack_piper_untap_is_gated_on_the_moved_card() {
         "{json}"
     );
 }
+
+#[test]
+fn boseiju_spend_grant_is_not_a_swallowed_clause() {
+    let parsed = parse(
+        "Boseiju enters tapped.\n{T}, Pay 2 life: Add {C}. If that mana is spent on an instant or sorcery spell, that spell can't be countered.",
+        "Boseiju, Who Shelters All",
+        &[],
+        &["Legendary", "Land"],
+        &[],
+    );
+    assert_no_swallowed_clause(&parsed);
+}
