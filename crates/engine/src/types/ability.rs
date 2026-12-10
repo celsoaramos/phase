@@ -5252,9 +5252,16 @@ impl ResolvedAbility {
         source: &TriggerSourceContext,
     ) -> bool {
         let captured = source.identity.reference.incarnation;
-        let current = state.objects.get(&self.source_id).and_then(|object| {
-            (object.zone == source.identity.expected_zone).then_some(object.incarnation)
-        });
+        // CR 614.1c + CR 614.12: an entrant's own as-enters replacement (a token
+        // copy of Banner of Kinship: "enters with a fellowship counter on it for
+        // each creature you control of the chosen type") resolves while the
+        // entrant is still staged in `liminal_entries`. Its staged projection is
+        // that same object, so "it" binds to it.
+        let current = state
+            .entering_or_live_object(self.source_id)
+            .and_then(|object| {
+                (object.zone == source.identity.expected_zone).then_some(object.incarnation)
+            });
         current == Some(captured)
     }
 
