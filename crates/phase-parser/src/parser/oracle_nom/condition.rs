@@ -9437,6 +9437,11 @@ fn parse_drawn_cards_in_window(input: &str) -> OracleResult<'_, StaticCondition>
         let (rest, window) = parse_history_window(rest)?;
         return draw_window_condition(input, rest, window, n);
     }
+    // "more than one card this turn" (Proft's Eidetic Memory) = two or more.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("more than one card ").parse(input) {
+        let (rest, window) = parse_history_window(rest)?;
+        return draw_window_condition(input, rest, window, 2);
+    }
     let (rest, _) = parse_article(input)?;
     let (rest, _) = tag("card ").parse(rest)?;
     let (rest, window) = parse_history_window(rest)?;

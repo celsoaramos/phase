@@ -2994,6 +2994,16 @@ pub(super) fn entry_rider_folds_into(prior: &Effect, cond: &AbilityCondition) ->
 }
 
 pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
+    // CR 603.7 + CR 614.1c: "Return that card to the battlefield at the
+    // beginning of the next end step. If it enters as a creature, it enters
+    // with an additional +1/+1 counter on it." (Teferi's Time Twist) — the
+    // rider belongs to the delayed return, not to the resolution that set it up.
+    if fold_rider_into_delayed_return(def) {
+        if let Some(sub) = def.sub_ability.as_mut() {
+            fold_enters_this_way_counter_rider(sub);
+        }
+        return;
+    }
     let parent_moves_to_battlefield = matches!(
         *def.effect,
         Effect::ChangeZone {
@@ -3060,6 +3070,51 @@ pub(super) fn fold_enters_this_way_counter_rider(def: &mut AbilityDefinition) {
     if let Some(sub) = def.sub_ability.as_mut() {
         fold_enters_this_way_counter_rider(sub);
     }
+}
+
+/// Folds an entry-counter rider that directly follows a delayed "return … to
+/// the battlefield" into that delayed move. Returns whether it folded.
+fn fold_rider_into_delayed_return(def: &mut AbilityDefinition) -> bool {
+    let Effect::CreateDelayedTrigger {
+        effect: delayed, ..
+    } = &mut *def.effect
+    else {
+        return false;
+    };
+    if delayed.sub_ability.is_some() {
+        return false;
+    }
+    let Some(sub) = def.sub_ability.as_ref() else {
+        return false;
+    };
+    let Some(condition @ AbilityCondition::ZoneChangedThisWay { filter, .. }) =
+        sub.condition.as_ref()
+    else {
+        return false;
+    };
+    if !entry_rider_folds_into(&delayed.effect, condition) {
+        return false;
+    }
+    let Effect::PutCounter {
+        counter_type,
+        count,
+        target: TargetFilter::ParentTarget,
+    } = &*sub.effect
+    else {
+        return false;
+    };
+    let rider = (filter.clone(), counter_type.clone(), count.clone());
+    let Effect::ChangeZone {
+        conditional_enter_with_counters,
+        ..
+    } = &mut *delayed.effect
+    else {
+        return false;
+    };
+    conditional_enter_with_counters.push(rider);
+    let mut sub = def.sub_ability.take().expect("checked above");
+    def.sub_ability = sub.sub_ability.take();
+    true
 }
 
 /// CR 608.2c + CR 701.9a + CR 701.21a + CR 701.25a: Rebind the parser's generic

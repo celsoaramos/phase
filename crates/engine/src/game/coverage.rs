@@ -8816,7 +8816,14 @@ const RESOLVER_FEATURE_PREFIX: &str = "ResolverFeature:";
 fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
     let mut features = HashMap::new();
     extract_card_features(face, &mut features);
+    let chosen_number = ResolverFeatureFamily::QuantityRef.key("ChosenNumber");
     for (feat, support) in features {
+        // CR 607.2a + CR 714.3a: `ChosenNumber` reads the number the source
+        // persisted. A face that persists its own number choice (read ahead,
+        // Squall's "choose a number") feeds the read; others may not.
+        if feat == chosen_number && face_persists_number_choice(face) {
+            continue;
+        }
         if support == FeatureSupport::Unhandled {
             let label = format!("{RESOLVER_FEATURE_PREFIX}{feat}");
             if !missing.contains(&label) {
@@ -8824,6 +8831,26 @@ fn check_resolver_features(face: &CardFace, missing: &mut Vec<String>) {
             }
         }
     }
+}
+
+/// Whether the face has a persisted "choose a number" (`Choose { NumberRange,
+/// persist: true }`) — the producer `QuantityRef::ChosenNumber` reads.
+fn face_persists_number_choice(face: &CardFace) -> bool {
+    fn walk(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(map) => {
+                let is_number_choice = map.get("type").and_then(|t| t.as_str()) == Some("Choose")
+                    && map.get("persist").and_then(|p| p.as_bool()) == Some(true)
+                    && map
+                        .get("choice_type")
+                        .is_some_and(|c| c.get("NumberRange").is_some());
+                is_number_choice || map.values().any(walk)
+            }
+            serde_json::Value::Array(items) => items.iter().any(walk),
+            _ => false,
+        }
+    }
+    serde_json::to_value(face).is_ok_and(|value| walk(&value))
 }
 
 /// Returns the canonical coverage gap label for diagnostics that prove a
@@ -9224,14 +9251,17 @@ fn effective_oracle_lines(oracle_text: &str) -> Vec<String> {
             continue;
         }
 
-        // Bullet points under a modal header are sub-items, not separate lines
-        if in_modal && stripped.starts_with('\u{2022}') {
+        // Bullet points under a modal header are sub-items, not separate lines.
+        // CR 700.2i: a pawprint mode ("{P}{P} — …", the Season cycle) is a mode
+        // line of the same header, printed without the bullet.
+        let is_mode_line = stripped.starts_with('\u{2022}') || lower.starts_with("{p}");
+        if in_modal && is_mode_line {
             // Don't count — part of the preceding choose header
             continue;
         }
 
         // Non-bullet line ends the modal section
-        if in_modal && !stripped.starts_with('\u{2022}') {
+        if in_modal && !is_mode_line {
             in_modal = false;
         }
 
@@ -24789,6 +24819,17 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             gaps.iter().any(|g| g.handler.starts_with("Cost:")),
             "unimplemented additional cost should surface as a gap: {gaps:?}"
         );
+    }
+
+    /// CR 700.2i: pawprint modes ("{P}{P} — …") fold into their "choose up to
+    /// five {P} worth of modes" header like bulleted modes do.
+    #[test]
+    fn effective_oracle_lines_folds_pawprint_modes() {
+        let text = "Choose up to five {P} worth of modes. You may choose the same mode more than once.\n\
+                    {P} — Create a 1/1 white Rabbit creature token.\n\
+                    {P}{P} — Exile target nonland permanent. Its controller draws a card.\n\
+                    {P}{P}{P} — Return target permanent card with mana value 3 or less from your graveyard to the battlefield.";
+        assert_eq!(effective_oracle_lines(text).len(), 1);
     }
 
     /// Regression: `effective_oracle_lines` must recognize modal

@@ -515,7 +515,11 @@ fn hall_of_echoes_turns_the_legend_rule_off_this_turn() {
         1,
         "control: the legend rule keeps one"
     );
-    assert_eq!(twin_legends_after(HALL_OF_ECHOES_LINE), 2, "both copies stay");
+    assert_eq!(
+        twin_legends_after(HALL_OF_ECHOES_LINE),
+        2,
+        "both copies stay"
+    );
 }
 
 const NECROMANTIC_SELECTION: &str = "Destroy all creatures, then return a creature card put into a graveyard this way to the battlefield under your control. It's a black Zombie in addition to its other colors and types. Exile Necromantic Selection.";
@@ -643,7 +647,11 @@ fn domri_plus_one_leaves_noncreature_spells_counterable() {
         Zone::Graveyard,
         "the instant was countered"
     );
-    assert_eq!(runner.state().players[P0.0 as usize].life, 20, "no life gained");
+    assert_eq!(
+        runner.state().players[P0.0 as usize].life,
+        20,
+        "no life gained"
+    );
 }
 
 const FORGE_ANEW_TIMING: &str =
@@ -684,7 +692,10 @@ fn forge_anew_equips_at_instant_speed_on_your_turn() {
         !equip_offered_in_combat(false, P0),
         "control: equip is sorcery-speed"
     );
-    assert!(equip_offered_in_combat(true, P0), "your turn: equip in combat");
+    assert!(
+        equip_offered_in_combat(true, P0),
+        "your turn: equip in combat"
+    );
     assert!(
         !equip_offered_in_combat(true, P1),
         "not during an opponent's turn"
@@ -724,7 +735,11 @@ fn winding_constrictor_gives_you_one_more_counter() {
     runner.cast(grow).target_objects(&[bear]).commit();
     runner.advance_until_stack_empty();
 
-    assert_eq!(runner.state().players[P0.0 as usize].energy, 3, "two plus one");
+    assert_eq!(
+        runner.state().players[P0.0 as usize].energy,
+        3,
+        "two plus one"
+    );
     assert_eq!(
         runner.state().players[P1.0 as usize].poison_counters,
         1,
@@ -739,4 +754,288 @@ fn winding_constrictor_gives_you_one_more_counter() {
         1,
         "counters on a permanent are the first ability's, not this one's"
     );
+}
+
+const SEASON_DESTROY_MODE: &str =
+    "Choose artifact or enchantment. Destroy all permanents of the chosen type.";
+
+/// CR 205.2a + CR 608.2c: Season of Gathering's {P}{P} mode destroys the
+/// permanents of the CHOSEN card type only.
+#[test]
+fn season_of_gathering_destroys_only_the_chosen_card_type() {
+    use engine::types::card_type::CoreType;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Season of Gathering", false, SEASON_DESTROY_MODE)
+        .id();
+    let relic = scenario
+        .add_artifact_from_oracle(P1, "Relic", "{T}: You gain 1 life.")
+        .id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P1, "Glorious Anthem", "Creatures you control get +1/+1.")
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).resolve();
+    for _ in 0..8 {
+        if format!("{:?}", runner.state().waiting_for).starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains("Artifact"))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer the prompt");
+    }
+    assert!(runner.state().objects[&relic]
+        .card_types
+        .core_types
+        .contains(&CoreType::Artifact));
+    assert_eq!(
+        runner.state().objects[&relic].zone,
+        Zone::Graveyard,
+        "the chosen type (artifact) is destroyed"
+    );
+    assert_eq!(
+        runner.state().objects[&aura].zone,
+        Zone::Battlefield,
+        "the other type survives"
+    );
+}
+
+const PROFT_COMBAT_LINE: &str = "At the beginning of combat on your turn, if you've drawn more than one card this turn, put X +1/+1 counters on target creature you control, where X is the number of cards you've drawn this turn minus one.";
+
+/// Counters on the creature after drawing `draws` cards, then combat.
+fn proft_counters_after(draws: usize) -> u32 {
+    use engine::types::counter::CounterType;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Proft's Eidetic Memory", PROFT_COMBAT_LINE);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    scenario.with_library_top(P0, &["A", "B", "C", "D"]);
+    scenario.with_library_top(P1, &["E", "F"]);
+    let draw_text = match draws {
+        1 => "Draw a card.",
+        2 => "Draw two cards.",
+        _ => "Draw three cards.",
+    };
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Insight", true, draw_text)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().players[P0.0 as usize].cards_drawn_this_turn as usize,
+        draws,
+        "reach guard: the draws happened"
+    );
+    runner.advance_to_phase(Phase::BeginCombat);
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.state().objects[&bear]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 603.4 + CR 121.1: Proft's Eidetic Memory triggers only after two or
+/// more draws, and puts one counter fewer than the cards drawn.
+#[test]
+fn proft_eidetic_memory_counts_draws_minus_one() {
+    assert_eq!(
+        proft_counters_after(1),
+        0,
+        "one draw: the condition is false"
+    );
+    assert_eq!(proft_counters_after(2), 1, "two draws: one counter");
+    assert_eq!(proft_counters_after(3), 2, "three draws: two counters");
+}
+
+const ELDER_DRAGON_WAR: &str = "Read ahead (Choose a chapter and start with that many lore counters. Add one after your draw step. Skipped chapters don't trigger. Sacrifice after III.)\nI — This Saga deals 2 damage to each creature and each opponent.\nII — Discard any number of cards, then draw that many cards.\nIII — Create a 4/4 red Dragon creature token with flying.";
+
+/// CR 714.3a + CR 702.155a: a read-ahead Saga enters with the chosen number of
+/// lore counters and only that chapter triggers.
+#[test]
+fn read_ahead_saga_starts_at_the_chosen_chapter() {
+    use engine::types::counter::CounterType;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let saga = scenario
+        .add_spell_to_hand(P0, "The Elder Dragon War", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text_with_keywords(&["Read ahead"], ELDER_DRAGON_WAR)
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(saga).resolve();
+    for _ in 0..8 {
+        if format!("{:?}", runner.state().waiting_for).starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains('3'))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer the prompt");
+    }
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    let lore = runner.state().objects[&saga]
+        .counters
+        .get(&CounterType::Lore)
+        .copied()
+        .unwrap_or(0);
+    let dragons = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Dragon")
+        .count();
+    assert!(
+        lore >= 3 || runner.state().objects[&saga].zone != Zone::Battlefield,
+        "lore {lore}"
+    );
+    assert_eq!(dragons, 1, "chapter III makes the Dragon");
+    assert_eq!(
+        runner.state().objects[&bear].zone,
+        Zone::Battlefield,
+        "chapter I was skipped: the Bear takes no damage"
+    );
+}
+
+/// The face of `oracle` as the parser builds it, for the coverage checks.
+fn parsed_face(
+    name: &str,
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> engine::types::card::CardFace {
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let keywords = vec!["Read ahead".to_string()];
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        ..Default::default()
+    }
+}
+
+/// CR 714.3a: a read-ahead Saga persists its own chapter choice, so its
+/// `ChosenNumber` read is no coverage gap; a `ChosenNumber` with no persisted
+/// choice on the card still is.
+#[test]
+fn read_ahead_chosen_number_is_not_a_coverage_gap() {
+    use engine::game::coverage::card_face_gaps;
+    let saga = parsed_face(
+        "The Elder Dragon War",
+        &["Enchantment"],
+        &["Saga"],
+        ELDER_DRAGON_WAR,
+    );
+    let gaps = card_face_gaps(&saga);
+    assert!(
+        !gaps.iter().any(|g| g.contains("ChosenNumber")),
+        "read ahead persists its number: {gaps:?}"
+    );
+    let unbound = parsed_face(
+        "Liquid Fire",
+        &["Instant"],
+        &[],
+        "As an additional cost to cast this spell, choose a number between 0 and 5.\nLiquid Fire deals X damage to target creature and 5 minus X damage to that creature's controller, where X is the chosen number.",
+    );
+    let unbound_dbg = format!("{:?}", unbound.abilities);
+    if unbound_dbg.contains("ChosenNumber") && !unbound_dbg.contains("persist: true") {
+        assert!(
+            card_face_gaps(&unbound)
+                .iter()
+                .any(|g| g.contains("ChosenNumber")),
+            "control: an unpersisted ChosenNumber stays a gap"
+        );
+    }
+}
+
+/// The Season pawprint header and Proft's "more than one card" condition no
+/// longer read as coverage gaps.
+#[test]
+fn season_and_proft_have_no_coverage_gaps() {
+    use engine::game::coverage::card_face_gaps;
+    let season = "Choose up to five {P} worth of modes. You may choose the same mode more than once.\n{P} — Put a +1/+1 counter on a creature you control. It gains vigilance and trample until end of turn.\n{P}{P} — Choose artifact or enchantment. Destroy all permanents of the chosen type.\n{P}{P}{P} — Draw cards equal to the greatest power among creatures you control.";
+    let proft = "When Proft's Eidetic Memory enters, draw a card.\nYou have no maximum hand size.\nAt the beginning of combat on your turn, if you've drawn more than one card this turn, put X +1/+1 counters on target creature you control, where X is the number of cards you've drawn this turn minus one.";
+    for (n, t, o) in [
+        ("Season of Gathering", "Sorcery", season),
+        ("Proft's Eidetic Memory", "Enchantment", proft),
+    ] {
+        let face = parsed_face(n, &[t], &[], o);
+        assert_eq!(card_face_gaps(&face), Vec::<String>::new(), "{n}");
+    }
+}
+
+const TEFERIS_TIME_TWIST: &str = "Exile target permanent you control. Return that card to the battlefield under its owner's control at the beginning of the next end step. If it enters as a creature, it enters with an additional +1/+1 counter on it.";
+
+/// +1/+1 counters on `target` after Teferi's Time Twist returns it.
+fn time_twist_counters(creature: bool) -> u32 {
+    use engine::types::counter::CounterType;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = if creature {
+        scenario.add_creature(P0, "Bear", 2, 2).id()
+    } else {
+        scenario
+            .add_artifact_from_oracle(P0, "Relic", "{T}: You gain 1 life.")
+            .id()
+    };
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Teferi's Time Twist", true, TEFERIS_TIME_TWIST)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_objects(&[target]).commit();
+    runner.advance_until_stack_empty();
+    runner.advance_to_end_step();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    let back = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Battlefield && (o.name == "Bear" || o.name == "Relic"))
+        .expect("the card came back");
+    back.counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 603.7 + CR 614.1c: the returned permanent enters with the counter only
+/// when it is a creature.
+#[test]
+fn teferis_time_twist_returns_a_creature_with_a_counter() {
+    assert_eq!(
+        time_twist_counters(true),
+        1,
+        "a creature comes back with +1/+1"
+    );
+    assert_eq!(time_twist_counters(false), 0, "a noncreature gets nothing");
 }

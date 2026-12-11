@@ -4647,7 +4647,21 @@ fn parse_type_phrase_folding_unbound<'a>(
         // head noun is `Card`. Without this override, `IsChosenCardType` reads
         // the wrong `ChosenAttribute` axis and the graveyard return finds no
         // eligible cards.
-        let chosen_prop = if is_card_typed_base {
+        // CR 205.2a + CR 608.2c: a preceding card-type choice ("Choose
+        // artifact or enchantment. Destroy all permanents of the chosen type.",
+        // Season of Gathering) makes "of the chosen type" a CARD type even on a
+        // "permanents" base, which otherwise reads as a creature subtype.
+        let preceding_card_type_choice = match ctx.pending_choice_type.as_ref() {
+            Some(ChoiceType::CardType { .. }) => true,
+            Some(ChoiceType::Labeled { options }) => {
+                !options.is_empty()
+                    && options
+                        .iter()
+                        .all(|o| o.parse::<crate::types::card_type::CoreType>().is_ok())
+            }
+            _ => false,
+        };
+        let chosen_prop = if is_card_typed_base || preceding_card_type_choice {
             match ctx.pending_choice_type.as_ref() {
                 Some(ChoiceType::CreatureType { .. }) => FilterProp::IsChosenCreatureType,
                 _ => FilterProp::IsChosenCardType,

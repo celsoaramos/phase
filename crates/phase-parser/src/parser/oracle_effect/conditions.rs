@@ -1139,6 +1139,24 @@ fn strip_this_way_head(
     String,
 ) {
     use crate::parser::oracle_nom::condition as nom_cond;
+    // CR 614.1c + CR 608.2c: "If it enters as a creature, it enters with …"
+    // (Teferi's Time Twist) gates the entry rider on the returned permanent
+    // being a creature as it enters — the "a creature enters this way" gate.
+    if let Some(after_clause) = rest.strip_prefix("it enters as a creature") {
+        let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+        let offset = text.len() - body_lower.len();
+        return (
+            Some(AbilityCondition::ZoneChangedThisWay {
+                filter: TargetFilter::Typed(TypedFilter::creature()),
+                destination: Some(Zone::Battlefield),
+            }),
+            Some(nom_cond::ThisWayHead {
+                verb: nom_cond::ThisWayVerb::EnterBattlefield,
+                occurrence: nom_cond::ThisWayOccurrence::Single,
+            }),
+            text[offset..].to_string(),
+        );
+    }
     // CR 400.7 + CR 608.2c: active-voice reflexive gates that resolve to a
     // full `AbilityCondition` (not just a type filter). These run under BOTH
     // "if" and "when" prefixes — "If you put an artifact onto the battlefield
