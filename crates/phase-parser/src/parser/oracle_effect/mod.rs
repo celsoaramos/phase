@@ -2222,8 +2222,27 @@ fn target_span_dropped_this_way_anaphor(span: &str, target: &TargetFilter) -> bo
     if parse_revealed_this_way_card_filter(&span_lower).is_some() {
         return false;
     }
-    let unbound = strip_bound_quantity_anaphors(&span_lower);
+    let mut unbound = strip_bound_quantity_anaphors(&span_lower);
+    // CR 205.3m + CR 608.2c: the target grammar bound "of a type chosen this
+    // way" to `FilterProp::IsAnyChosenCreatureType` — structural evidence on
+    // the parsed filter, never the text alone.
+    if filter_has_any_chosen_creature_type(target) {
+        unbound = unbound.replacen("of a type chosen this way", "", 1);
+    }
     scan_contains_phrase(&unbound, "this way")
+}
+
+/// True when the parsed filter carries `FilterProp::IsAnyChosenCreatureType`.
+fn filter_has_any_chosen_creature_type(target: &TargetFilter) -> bool {
+    match target {
+        TargetFilter::Typed(typed) => typed
+            .properties
+            .contains(&FilterProp::IsAnyChosenCreatureType),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(filter_has_any_chosen_creature_type)
+        }
+        _ => false,
+    }
 }
 
 /// CR 608.2d (override) + CR 701.9b (analogous): locate the "at random"

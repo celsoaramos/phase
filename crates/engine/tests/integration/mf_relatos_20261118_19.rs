@@ -12,8 +12,8 @@
 //!   reproduziu; os dois "When you do" resolvem nas duas ordens).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::actions::GameAction;
 use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaColor;
@@ -53,10 +53,16 @@ fn drive_end_step(runner: &mut GameRunner, shrine_target: ObjectId, order: &[usi
                 runner.act(GameAction::PassPriority).unwrap();
             }
             WaitingFor::OptionalEffectChoice { .. } => {
-                runner.act(GameAction::DecideOptionalEffect { accept: true }).unwrap();
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .unwrap();
             }
-            WaitingFor::TriggerTargetSelection { ref target_slots, .. }
-            | WaitingFor::TargetSelection { ref target_slots, .. } => {
+            WaitingFor::TriggerTargetSelection {
+                ref target_slots, ..
+            }
+            | WaitingFor::TargetSelection {
+                ref target_slots, ..
+            } => {
                 let legal = format!("{target_slots:?}");
                 let shrine = TargetRef::Object(shrine_target);
                 let t = if legal.contains(&format!("{shrine:?}")) {
@@ -64,12 +70,18 @@ fn drive_end_step(runner: &mut GameRunner, shrine_target: ObjectId, order: &[usi
                 } else {
                     TargetRef::Player(P1)
                 };
-                runner.act(GameAction::SelectTargets { targets: vec![t] }).unwrap();
+                runner
+                    .act(GameAction::SelectTargets { targets: vec![t] })
+                    .unwrap();
             }
             WaitingFor::OrderTriggers { .. } => {
                 // Entra primeiro o Vigor (índice 1): o Ancient Wars, no topo,
                 // resolve antes — a ordem do relato.
-                runner.act(GameAction::OrderTriggers { order: order.to_vec() }).unwrap();
+                runner
+                    .act(GameAction::OrderTriggers {
+                        order: order.to_vec(),
+                    })
+                    .unwrap();
             }
             other => {
                 // Pagamento de mana na resolução: deixa o motor pagar sozinho.
@@ -91,7 +103,12 @@ fn two_shintai_board(order: &[usize], like_report: bool) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PostCombatMain);
     let wars = shrine(&mut scenario, "Go-Shintai of Ancient Wars", WARS, false);
-    let vigor = shrine(&mut scenario, "Go-Shintai of Boundless Vigor", VIGOR, like_report);
+    let vigor = shrine(
+        &mut scenario,
+        "Go-Shintai of Boundless Vigor",
+        VIGOR,
+        like_report,
+    );
     let shrines = if like_report {
         let mut b = scenario.add_enchantment_from_oracle(P0, "Sanctum of Calm Waters", "At the beginning of your precombat main phase, you may draw X cards, where X is the number of Shrines you control. If you do, discard a card.");
         b.with_subtypes(vec!["Shrine"]);
@@ -106,8 +123,16 @@ fn two_shintai_board(order: &[usize], like_report: bool) {
     let life_before = runner.life(P1);
     runner.advance_to_end_step();
     drive_end_step(&mut runner, vigor, order);
-    assert_eq!(runner.life(P1), life_before - shrines, "Ancient Wars: 1 de dano por Shrine");
-    assert_eq!(p1p1(&runner, vigor), shrines as u32, "Boundless Vigor: 1 marcador por Shrine");
+    assert_eq!(
+        runner.life(P1),
+        life_before - shrines,
+        "Ancient Wars: 1 de dano por Shrine"
+    );
+    assert_eq!(
+        p1p1(&runner, vigor),
+        shrines as u32,
+        "Boundless Vigor: 1 marcador por Shrine"
+    );
 }
 
 #[test]
@@ -153,10 +178,15 @@ fn deaths_approach_counts_enchanted_creatures_controllers_graveyard() {
     evaluate_layers(runner.state_mut());
     derive_display_state(runner.state_mut());
     let obj = &runner.state().objects[&victim];
-    assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)), "4/4 - 2 = 2/2");
+    assert_eq!(
+        (obj.power, obj.toughness),
+        (Some(2), Some(2)),
+        "4/4 - 2 = 2/2"
+    );
 }
 
-const WITCHS_VENGEANCE: &str = "Creatures of the creature type of your choice get -3/-3 until end of turn.";
+const WITCHS_VENGEANCE: &str =
+    "Creatures of the creature type of your choice get -3/-3 until end of turn.";
 
 /// Witch's Vengeance: escolhe o tipo NA resolução e todas as criaturas daquele
 /// tipo (dos dois lados) ganham -3/-3; as outras não.
@@ -180,17 +210,34 @@ fn witchs_vengeance_shrinks_every_creature_of_the_chosen_type() {
         b.id()
     };
     let spell = {
-        let mut b = scenario.add_spell_to_hand_from_oracle(P0, "Witch's Vengeance", false, WITCHS_VENGEANCE);
+        let b = scenario.add_spell_to_hand_from_oracle(
+            P0,
+            "Witch's Vengeance",
+            false,
+            WITCHS_VENGEANCE,
+        );
         b.id()
     };
     let mut runner = scenario.build();
-    runner.cast(spell).free_cast().choose_option("Goblin").resolve();
+    runner
+        .cast(spell)
+        .free_cast()
+        .choose_option("Goblin")
+        .resolve();
     let pt = |id: ObjectId| {
         let o = &runner.state().objects[&id];
         (o.power, o.toughness)
     };
-    assert_eq!(pt(their_goblin), (Some(2), Some(2)), "Goblin do oponente: 5/5 → 2/2");
-    assert_eq!(pt(my_goblin), (Some(1), Some(1)), "Goblin próprio também: 4/4 → 1/1");
+    assert_eq!(
+        pt(their_goblin),
+        (Some(2), Some(2)),
+        "Goblin do oponente: 5/5 → 2/2"
+    );
+    assert_eq!(
+        pt(my_goblin),
+        (Some(1), Some(1)),
+        "Goblin próprio também: 4/4 → 1/1"
+    );
     assert_eq!(pt(their_elf), (Some(4), Some(4)), "Elf fica igual");
 }
 
@@ -224,7 +271,10 @@ fn animus_copies(exiled_owner: engine::types::player::PlayerId) {
         .target_objects(&[kassandra, edward])
         .resolve();
     let k = &outcome.state().objects[&kassandra];
-    assert_eq!(k.name, "Edward Kenway", "Kassandra vira cópia de Edward Kenway");
+    assert_eq!(
+        k.name, "Edward Kenway",
+        "Kassandra vira cópia de Edward Kenway"
+    );
     assert_eq!((k.power, k.toughness), (Some(5), Some(5)));
 }
 
@@ -258,4 +308,3 @@ fn printed_creature_type_choice_class_parses_as_choose_then_mass_effect() {
         assert!(!dump.contains("Unimplemented"), "{name}: nada sem implementar: {dump}");
     }
 }
-

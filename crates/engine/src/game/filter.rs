@@ -345,6 +345,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -758,7 +759,9 @@ fn filter_prop_characteristic_reads_at(prop: &FilterProp, depth: u32) -> Charact
         | FilterProp::EquippedBy => CharacteristicKinds::CARD_TYPES,
         // CR 205.3m + CR 702.73a: creature-type reads see through Changeling, so
         // they read layer 6 as well as layer 4.
-        FilterProp::IsChosenCreatureType | FilterProp::SharesCreatureTypeWithCommander => {
+        FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::SharesCreatureTypeWithCommander => {
             CharacteristicKinds::CARD_TYPES.union(CharacteristicKinds::ABILITIES)
         }
         // CR 205.3m + CR 701.23a: whole-zone creature-type tally, scoped to a
@@ -1181,6 +1184,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::PowerGTSource
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -3068,6 +3072,7 @@ fn filter_prop_contains_input(
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsAnyChosenCreatureType
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
@@ -3851,6 +3856,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::MatchesLastChosenCardPredicate
@@ -4435,6 +4441,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -7987,6 +7994,22 @@ fn zone_change_filter_inner(
     }
 }
 
+/// CR 205.3m + CR 608.2c: does any creature type recorded among `chosen`
+/// match the object's subtypes (changeling included)? Read by
+/// `FilterProp::IsAnyChosenCreatureType` — each player's answer to "Each player
+/// chooses a creature type" persists on the resolving spell.
+fn any_chosen_creature_type_matches(
+    chosen: &[crate::types::ability::ChosenAttribute],
+    subtypes: &[String],
+    keywords: &[crate::types::keywords::Keyword],
+    all_creature_types: &[String],
+) -> bool {
+    chosen
+        .iter()
+        .filter_map(crate::types::ability::ChosenAttribute::creature_type)
+        .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
+}
+
 /// CR 702.73a: Changeling subtype expansion — single authority for subtype
 /// matching across all zones.
 ///
@@ -8742,6 +8765,22 @@ fn spell_object_matches_property(
                     )
                 })
         }),
+        // CR 205.3m + CR 608.2c: "of a type chosen this way" — every creature
+        // type recorded on the source, not only the last answer.
+        FilterProp::IsAnyChosenCreatureType => context.is_some_and(|context| {
+            context
+                .state
+                .objects
+                .get(&context.source_id)
+                .is_some_and(|source| {
+                    any_chosen_creature_type_matches(
+                        &source.chosen_attributes,
+                        &record.subtypes,
+                        &record.keywords,
+                        all_creature_types,
+                    )
+                })
+        }),
         FilterProp::MostPrevalentCreatureTypeIn { .. } => false,
         // CR 608.2d: "the chosen color" for this filter form wants the
         // CURRENT answer, not the CR 607.2d linked one — mirrors
@@ -9030,6 +9069,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -10705,6 +10745,14 @@ fn matches_filter_prop(
         FilterProp::NotSupertype { value } => !obj.card_types.supertypes.contains(value),
         // CR 205.3e + CR 205.3m + CR 702.73a: A chosen creature type matches
         // any listed subtype, and changeling objects have every creature type.
+        // CR 205.3m + CR 608.2c: "of a type chosen this way" reads every
+        // recorded creature type.
+        FilterProp::IsAnyChosenCreatureType => any_chosen_creature_type_matches(
+            &source.chosen_attributes,
+            &obj.card_types.subtypes,
+            &obj.keywords,
+            &state.all_creature_types,
+        ),
         FilterProp::IsChosenCreatureType => match source.chosen_creature_type.as_ref() {
             Some(chosen) => subtype_matches_with_changeling(
                 chosen,
@@ -11323,6 +11371,13 @@ fn zone_change_record_matches_property(
         }
         // CR 205.3e + CR 205.3m + CR 702.73a: Source's chosen creature type
         // applied to the snapshot subtypes, including changeling snapshots.
+        // CR 205.3m + CR 608.2c: every recorded creature type, on the snapshot.
+        FilterProp::IsAnyChosenCreatureType => any_chosen_creature_type_matches(
+            &source.chosen_attributes,
+            &record.subtypes,
+            &record.keywords,
+            &state.all_creature_types,
+        ),
         FilterProp::IsChosenCreatureType => source.chosen_creature_type.as_ref().is_some_and(|chosen| {
             subtype_matches_with_changeling(
                 chosen,
@@ -26015,6 +26070,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ManaSymbolCount { .. }
             | FilterProp::HasSupertype { .. }
             | FilterProp::IsChosenCreatureType
+            | FilterProp::IsAnyChosenCreatureType
             | FilterProp::IsChosenColor
             | FilterProp::IsChosenCardType
             | FilterProp::MatchesLastChosenCardPredicate

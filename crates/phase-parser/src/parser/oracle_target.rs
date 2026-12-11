@@ -4681,6 +4681,25 @@ fn parse_type_phrase_folding_unbound<'a>(
         pos += remaining_offset + of_chosen_len;
     }
 
+    // CR 205.3m + CR 608.2c: "of a type chosen this way" after "Each player
+    // chooses a creature type" (Patriarch's Bidding) names the WHOLE set of
+    // answers the players recorded, not the last one. Gated on the chain's
+    // committed `CreatureType` choice: without it the anaphor stays in the
+    // remainder and the verb dispatcher refuses the line, as before.
+    let remaining = lower[pos..].trim_start();
+    let remaining_offset = lower[pos..].len() - remaining.len();
+    if matches!(
+        ctx.pending_choice_type.as_ref(),
+        Some(ChoiceType::CreatureType { .. })
+    ) {
+        if let Ok((rest, _)) =
+            tag::<_, _, OracleError<'_>>("of a type chosen this way").parse(remaining)
+        {
+            properties.push(FilterProp::IsAnyChosenCreatureType);
+            pos += remaining_offset + (remaining.len() - rest.len());
+        }
+    }
+
     // CR 105.4 + CR 608.2c + CR 109.2: a trailing "of the color of your choice"
     // qualifier restricts the described permanents to one colour. Sibling of the
     // chosen-TYPE arm directly above: same position (after both controller
@@ -6108,6 +6127,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::HasSupertype { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType

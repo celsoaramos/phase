@@ -13070,6 +13070,9 @@ fn latched_property_kind(
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
+        // CR 608.2c: the whole set of answers recorded on a resolving spell —
+        // no latched capture carries it, so a trigger cannot judge it.
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::Other { .. } => return None,
     })
 }
@@ -14962,6 +14965,7 @@ fn filter_prop_binding_diverges(prop: &FilterProp) -> bool {
         // read live from the same place on both legs — the prop-level
         // counterpart of `TargetFilter::HasChosenName`.
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
         | FilterProp::ControllerChoseLabel { .. }
