@@ -10204,6 +10204,23 @@ fn try_parse_choose_and_pay_per_object(
     Some(clause)
 }
 
+/// CR 400.1 + CR 707.2 + CR 111.10: "for each <type> card in <zone>, create a
+/// token that's a copy of it" (Grist, the Plague Swarm's −6) names a SET of
+/// cards in a non-battlefield zone. The quantity grammar reads "creature card in
+/// your graveyard" as a `ZoneCardCount` (a number, not an object filter), so the
+/// copy body would degrade to `repeat_for` + `ParentTarget` and copy the ability's
+/// own source N times. Fold the clause as a type phrase instead and accept it only
+/// when it consumes the whole clause AND names an explicit zone — the
+/// `CopyTokenOf` resolver enumerates `source_filter.extract_zones()`.
+fn for_each_zone_card_copy_source(clause: &str) -> Option<TargetFilter> {
+    let (filter, rest) = parse_type_phrase_folding(clause.trim());
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let zones = filter.extract_zones();
+    (!zones.is_empty() && !zones.contains(&Zone::Battlefield)).then_some(filter)
+}
+
 fn parse_for_each_object_copy_parts(
     text: &str,
     lower: &str,
@@ -10231,6 +10248,7 @@ fn parse_for_each_object_copy_parts(
 
         if let Some(source_filter) =
             parse_for_each_object_filter_clause_with_context(clause, &candidate_ctx)
+                .or_else(|| for_each_zone_card_copy_source(clause))
         {
             // Throwaway (`ChosenColorQualifierScope` rule 1) — only
             // `candidate_ctx` is merged back (`*ctx = candidate_ctx` below);
