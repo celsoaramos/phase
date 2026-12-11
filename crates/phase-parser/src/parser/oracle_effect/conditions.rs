@@ -4161,8 +4161,23 @@ pub(super) fn strip_mana_value_conditional(text: &str) -> (Option<AbilityConditi
 
     // Leading position, past tense: "If its mana value was N or less/greater, [effect]."
     // CR 400.7: past-tense check → use_lki: true (LKI snapshot).
-    if let Ok((rest, _)) =
-        tag::<_, _, OracleError<'_>>("if its mana value was ").parse(lower.as_str())
+    // CR 608.2c: "that spell's" / "that permanent's" / "that creature's" name
+    // the same target the instruction just acted on (Reject Imperfection:
+    // "Counter target spell. If that spell's mana value was 3 or less,
+    // proliferate."; Carnivorous Canopy: "If that permanent's mana value…").
+    if let Ok((rest, _)) = preceded(
+        tag::<_, _, OracleError<'_>>("if "),
+        preceded(
+            alt((
+                tag("its "),
+                tag("that spell's "),
+                tag("that permanent's "),
+                tag("that creature's "),
+            )),
+            tag("mana value was "),
+        ),
+    )
+    .parse(lower.as_str())
     {
         if let Some((condition, body)) = parse_leading_mana_value_condition_body(text, rest, true) {
             return (Some(condition), body);

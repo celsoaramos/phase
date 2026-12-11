@@ -2320,3 +2320,202 @@ fn gibbering_descent_player_loses_life_and_discards() {
         "the discard conjunct resolves too"
     );
 }
+
+// ---- Cartas em 10+ decks, segunda passada (11/12/2026) ----
+
+/// Cards P1 drew after countering P0's creature spell of `mana_value` with
+/// "Counter target spell. If that spell's mana value was 3 or less, draw a card."
+fn reject_imperfection_draws(mana_value: u32) -> usize {
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::ManaCost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature_to_hand_from_oracle(P0, "Costed Bear", 2, 2, "")
+        .with_mana_cost(ManaCost::generic(mana_value))
+        .id();
+    scenario.with_mana_pool(P0, colorless_mana(mana_value));
+    let counter = scenario
+        .add_spell_to_hand_from_oracle(
+            P1,
+            "Reject Stand-in",
+            true,
+            "Counter target spell. If that spell's mana value was 3 or less, draw a card.",
+        )
+        .id();
+    scenario.with_library_top(P1, &["Drawn"]);
+    let mut runner = scenario.build();
+    runner.cast(bear).commit();
+    {
+        let state = runner.state_mut();
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let before = runner.state().players[P1.0 as usize].hand.len();
+    runner
+        .cast(counter)
+        .free_cast()
+        .target_objects(&[bear])
+        .commit();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().players[P1.0 as usize].hand.len() + 1 - before
+}
+
+/// CR 608.2c + CR 400.7: Reject Imperfection — the rider reads the countered
+/// spell's mana value; it used to fire every time.
+#[test]
+fn reject_imperfection_rider_needs_mana_value_three_or_less() {
+    assert_eq!(
+        reject_imperfection_draws(5),
+        0,
+        "control: mana value 5, no rider"
+    );
+    assert_eq!(
+        reject_imperfection_draws(2),
+        1,
+        "mana value 2: the rider fires"
+    );
+}
+
+/// Cards P0 drew after destroying P1's creature of `mana_value` with
+/// "Destroy target creature. If that permanent's mana value was 3 or less, draw a card."
+fn carnivorous_canopy_draws(mana_value: u32) -> usize {
+    use engine::types::mana::ManaCost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario
+        .add_creature(P1, "Costed Victim", 2, 2)
+        .with_mana_cost(ManaCost::generic(mana_value))
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Canopy Stand-in",
+            true,
+            "Destroy target creature. If that permanent's mana value was 3 or less, draw a card.",
+        )
+        .id();
+    scenario.with_library_top(P0, &["Drawn"]);
+    let mut runner = scenario.build();
+    let before = runner.state().players[P0.0 as usize].hand.len();
+    let _ = runner
+        .cast(spell)
+        .free_cast()
+        .target_object(victim)
+        .resolve();
+    runner.advance_until_stack_empty();
+    runner.state().players[P0.0 as usize].hand.len() + 1 - before
+}
+
+/// CR 608.2c + CR 400.7: Carnivorous Canopy — the rider reads the destroyed
+/// permanent's last known mana value.
+#[test]
+fn carnivorous_canopy_rider_needs_mana_value_three_or_less() {
+    assert_eq!(
+        carnivorous_canopy_draws(5),
+        0,
+        "control: mana value 5, no rider"
+    );
+    assert_eq!(
+        carnivorous_canopy_draws(3),
+        1,
+        "mana value 3: the rider fires"
+    );
+}
+
+/// Borg tokens created when a nontoken artifact enters with `quest_counters`
+/// already on Conquest Mission.
+fn conquest_tokens(quest_counters: u32) -> usize {
+    conquest_tokens_with(quest_counters, CONQUEST_MISSION)
+}
+
+fn conquest_tokens_with(quest_counters: u32, text: &str) -> usize {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mission = scenario
+        .add_enchantment_from_oracle(P0, "Conquest Mission", text)
+        .id();
+    let relic = scenario
+        .add_spell_to_hand_from_oracle(P0, "Relic", false, "")
+        .as_artifact()
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&mission)
+        .unwrap()
+        .counters
+        .insert(CounterType::Generic("quest".into()), quest_counters);
+    let _ = runner.cast(relic).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&mission].counters[&CounterType::Generic("quest".into())],
+        quest_counters + 1,
+        "reach guard: the quest counter is still put on, every time"
+    );
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.name.contains("Borg"))
+        .count()
+}
+
+const CONQUEST_MISSION: &str = "Whenever a nontoken artifact you control enters, put a quest \
+counter on this enchantment. Create a 1/1 colorless Borg artifact creature token. If this \
+enchantment has six or more quest counters on it, create two of those tokens instead.";
+
+/// CR 614.6 + CR 111.1: Conquest Mission — "create two of those tokens instead"
+/// copies the token the instruction replaces.
+#[test]
+fn conquest_mission_creates_two_borgs_at_six_quest_counters() {
+    assert_eq!(
+        conquest_tokens(0),
+        1,
+        "control: one quest counter, one Borg"
+    );
+    assert_eq!(
+        conquest_tokens(5),
+        2,
+        "the sixth quest counter: two Borgs instead"
+    );
+}
+
+const HOARDERS_GREED: &str = "You lose 2 life and draw two cards, then clash with an opponent. \
+If you win, repeat this process.";
+const URSINE_MONSTROSITY: &str = "At the beginning of combat on your turn, mill a card and \
+choose an opponent at random. This creature attacks that player this combat if able.";
+
+/// CR 608.2c: Ursine Monstrosity's "mill a card and choose an opponent at
+/// random" is two instructions (its pump line is a separate gap).
+#[test]
+fn ursine_monstrosity_mills_then_chooses_at_random() {
+    assert_eq!(
+        gaps_with_keywords("Ursine Monstrosity", &[], &["Creature"], URSINE_MONSTROSITY),
+        Vec::<String>::new()
+    );
+}
+const REJECT_IMPERFECTION: &str =
+    "Counter target spell. If that spell's mana value was 3 or less, proliferate.";
+const CARNIVOROUS_CANOPY: &str = "Destroy target artifact, enchantment, or creature with \
+flying. If that permanent's mana value was 3 or less, proliferate.";
+
+#[test]
+fn dez_mais_segunda_passada_cards_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        ("Hoarder's Greed", &["Sorcery"][..], HOARDERS_GREED),
+        ("Conquest Mission", &["Enchantment"][..], CONQUEST_MISSION),
+        ("Reject Imperfection", &["Instant"][..], REJECT_IMPERFECTION),
+        ("Carnivorous Canopy", &["Instant"][..], CARNIVOROUS_CANOPY),
+    ] {
+        assert_eq!(
+            gaps_with_keywords(name, &[], types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

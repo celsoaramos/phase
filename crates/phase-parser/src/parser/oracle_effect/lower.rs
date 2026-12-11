@@ -3833,6 +3833,65 @@ pub(super) fn resolve_those_tokens_anaphors(defs: &mut [AbilityDefinition]) {
         let cur = &mut cur_rest[0];
         rewrite_those_tokens_from_antecedent(&mut cur.effect, &prev.effect);
     }
+    // CR 614.6 + CR 111.1: an "instead" override already folded over the
+    // token creation keeps that creation as its `else_ability` (Conquest
+    // Mission: "Create a 1/1 … Borg … token. If this enchantment has six or
+    // more quest counters on it, create two of those tokens instead."). The
+    // replaced instruction IS the antecedent.
+    for def in defs.iter_mut() {
+        rewrite_those_tokens_in_instead_chain(def);
+    }
+}
+
+fn rewrite_those_tokens_in_instead_chain(def: &mut AbilityDefinition) {
+    let mut cursor = Some(&mut *def);
+    while let Some(node) = cursor {
+        if let Some(antecedent) = node.else_ability.as_deref().map(|e| (*e.effect).clone()) {
+            rewrite_those_tokens_from_antecedent(&mut node.effect, &antecedent);
+        }
+        cursor = node.sub_ability.as_deref_mut();
+    }
+    // Second pass, once every anaphor is concrete: re-seat token overrides.
+    let mut cursor = Some(def);
+    while let Some(node) = cursor {
+        reseat_token_instead_override(node);
+        cursor = node.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 608.2c + CR 614.6: "<head>. Create a token. If <condition>, create two
+/// of those tokens instead." — the override replaces the TOKEN instruction,
+/// not the head before it. The fold leaves it as the head's sub with the token
+/// creation in `else_ability`, so the engine's instead-swap (which replaces the
+/// node the override hangs off) would replace the head and, on the turn the
+/// condition first becomes true, read it before the head resolved (Conquest
+/// Mission's sixth quest counter). Re-seat it as `head → token → override`,
+/// the same shape the two-sentence form already lowers to. Narrow: only a token
+/// creation replaced by a token creation, with nothing chained after either.
+fn reseat_token_instead_override(head: &mut AbilityDefinition) {
+    let is_token =
+        |effect: &Effect| matches!(effect, Effect::Token { .. } | Effect::CopyTokenOf { .. });
+    let Some(sub) = head.sub_ability.as_deref() else {
+        return;
+    };
+    let reseatable = matches!(
+        sub.condition,
+        Some(AbilityCondition::ConditionInstead { .. })
+    ) && is_token(&sub.effect)
+        && sub.sub_ability.is_none()
+        && sub.else_ability.as_deref().is_some_and(|replaced| {
+            is_token(&replaced.effect)
+                && replaced.sub_ability.is_none()
+                && replaced.else_ability.is_none()
+                && replaced.condition.is_none()
+        });
+    if !reseatable {
+        return;
+    }
+    let mut override_def = head.sub_ability.take().expect("checked above");
+    let mut replaced = override_def.else_ability.take().expect("checked above");
+    replaced.sub_ability = Some(override_def);
+    head.sub_ability = Some(replaced);
 }
 
 /// CR 701.60a + CR 608.2c: Resolve the plural population anaphor in

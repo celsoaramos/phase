@@ -3174,6 +3174,9 @@ fn starts_clause_text_lower(s: &str) -> bool {
         value((), tag("seek ")),
         value((), tag("connive")),
         value((), tag("they ")),
+        // CR 701.30a + CR 608.2c: "..., then clash with an opponent"
+        // (Hoarder's Greed) is its own instruction.
+        value((), tag("clash with ")),
     )))
     .parse(s)
     .is_ok()
@@ -3718,6 +3721,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 608.2c: "mill a card and choose an opponent at random" (Ursine
+    // Monstrosity) — the random choice is its own instruction; narrow to the
+    // random-opponent shape so "choose" noun continuations stay intact.
+    .or(value((), tag("choose an opponent at random")))
     // CR 701.9a + CR 608.2c: third-person "discards" of a counted card —
     // "that player loses 1 life and discards a card" (Gibbering Descent).
     // Narrow to "a card"/"N cards" so "reveals their hand and discards all
