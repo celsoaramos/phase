@@ -2283,3 +2283,40 @@ fn grupo_2_4_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+// ---- Grupo de 1 deck (11/12/2026) ----
+
+/// (P1 life, P1 hand size) after `line` resolves targeting P1, who holds one card.
+fn drain_and_discard(line: &str) -> (i32, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Descent Test", false, line)
+        .id();
+    scenario.add_spell_to_hand_from_oracle(P1, "Held Card", false, "Draw a card.");
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).free_cast().target_player(P1).resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        state.players[P1.0 as usize].life,
+        state.players[P1.0 as usize].hand.len(),
+    )
+}
+
+/// CR 701.9a + CR 608.2c: Gibbering Descent — "that player loses 1 life and
+/// discards a card" is two instructions; the discard used to be dropped.
+#[test]
+fn gibbering_descent_player_loses_life_and_discards() {
+    assert_eq!(
+        drain_and_discard("Target player loses 1 life."),
+        (19, 1),
+        "control: life loss alone keeps the card"
+    );
+    assert_eq!(
+        drain_and_discard("Target player loses 1 life and discards a card."),
+        (19, 0),
+        "the discard conjunct resolves too"
+    );
+}

@@ -3718,6 +3718,20 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 701.9a + CR 608.2c: third-person "discards" of a counted card —
+    // "that player loses 1 life and discards a card" (Gibbering Descent).
+    // Narrow to "a card"/"N cards" so "reveals their hand and discards all
+    // cards of that color" (Persecute) stays one reveal-and-discard clause.
+    .or(value(
+        (),
+        (
+            tag("discards "),
+            alt((
+                value((), tag("a card")),
+                value((), (nom_primitives::parse_number, tag(" cards"))),
+            )),
+        ),
+    ))
     // CR 301.5b + CR 608.2c: these attach forms are imperative game actions,
     // not noun-phrase continuations. Keep the matcher narrow so name-based
     // chains like "put counters on it and attach Fractal Harness to it" stay
