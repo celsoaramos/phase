@@ -3850,7 +3850,7 @@ fn scoped_zone_card_filter(zone: ZoneRef, scope: CountScope) -> TargetFilter {
         CountScope::Opponents => Some(ControllerRef::Opponent),
         CountScope::All => None,
         CountScope::ScopedPlayer => Some(ControllerRef::ScopedPlayer),
-        CountScope::SourceChosenPlayer => None,
+        CountScope::SourceChosenPlayer | CountScope::RecipientController => None,
     };
     TargetFilter::Typed(filter)
 }
@@ -5925,6 +5925,7 @@ fn population_count_filter(qty: &QuantityRef) -> Option<TargetFilter> {
                 CountScope::All => {}
                 CountScope::ScopedPlayer
                 | CountScope::SourceChosenPlayer
+                | CountScope::RecipientController
                 | CountScope::Opponents => {
                     return None;
                 }
@@ -8375,6 +8376,9 @@ fn parse_player_counter_possessor(input: &str) -> OracleResult<'_, CountScope> {
     alt((
         value(CountScope::Controller, tag("you have")),
         value(CountScope::ScopedPlayer, tag("that player has")),
+        // CR 608.2h: "for each poison counter its controller has" — the
+        // controller of the creature the instruction is applying to.
+        value(CountScope::RecipientController, tag("its controller has")),
         value(CountScope::Opponents, tag("each opponent has")),
         value(CountScope::Opponents, tag("your opponents have")),
         value(CountScope::All, tag("each player has")),

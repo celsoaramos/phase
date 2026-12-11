@@ -3073,6 +3073,20 @@ fn starts_clause_text_lower(s: &str) -> bool {
         return true;
     }
 
+    // CR 611.2a + CR 608.2c: a leading duration closed by a comma opens a
+    // clause of its own — "All permanents you control phase out, and until
+    // your next turn, your life total can't change …" (Perch Protection). The
+    // comma is required, so "… gets +1/+1 until end of turn" never splits here.
+    if alt((
+        tag::<_, _, OracleError<'_>>("until your next turn, "),
+        tag("until end of turn, "),
+    ))
+    .parse(s)
+    .is_ok()
+    {
+        return true;
+    }
+
     // CR 613.1b + CR 110.2: "<player-subject> gains control of …" control-handoff
     // clause (Slicer, Hired Muscle). A player subject + "gains control of"
     // predicate is never a noun-phrase continuation, so it must split off as its

@@ -2519,3 +2519,361 @@ fn dez_mais_segunda_passada_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+/// Draws Chain Assassination's controller makes after killing a fresh bear,
+/// with `earlier_deaths` creatures already dead this turn.
+fn chain_assassination_draws(earlier_deaths: usize) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P1, "Chain Victim", 2, 2).id();
+    let early: Vec<_> = (0..earlier_deaths)
+        .map(|i| {
+            scenario
+                .add_creature(P1, &format!("Early Victim {i}"), 1, 1)
+                .id()
+        })
+        .collect();
+    let murders: Vec<_> = early
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            scenario
+                .add_spell_to_hand_from_oracle(
+                    P0,
+                    &format!("Plain Murder {i}"),
+                    true,
+                    "Destroy target creature.",
+                )
+                .id()
+        })
+        .collect();
+    let chain = scenario
+        .add_spell_to_hand_from_oracle(P0, "Chain Assassination", true, CHAIN_ASSASSINATION)
+        .id();
+    scenario.with_library_top(P0, &["Drawn A", "Drawn B"]);
+    let mut runner = scenario.build();
+    for (murder, target) in murders.iter().zip(&early) {
+        runner
+            .cast(*murder)
+            .free_cast()
+            .target_objects(&[*target])
+            .commit();
+        runner.advance_until_stack_empty();
+    }
+    let before = runner.state().players[P0.0 as usize].hand.len();
+    runner
+        .cast(chain)
+        .free_cast()
+        .target_objects(&[victim])
+        .commit();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        engine::types::zones::Zone::Graveyard,
+        "reach guard: the target dies"
+    );
+    runner.state().players[P0.0 as usize].hand.len() + 1 - before
+}
+
+const CHAIN_ASSASSINATION: &str =
+    "Destroy target creature. If another creature died this turn, draw a card.";
+
+/// CR 700.4 + CR 608.2c: Chain Assassination — "another" excludes the target it
+/// just destroyed. It used to draw every time.
+#[test]
+fn chain_assassination_draws_only_if_another_creature_died() {
+    assert_eq!(
+        chain_assassination_draws(0),
+        0,
+        "control: only the target died"
+    );
+    assert_eq!(
+        chain_assassination_draws(1),
+        1,
+        "another creature died earlier"
+    );
+}
+
+/// Toughness of an opponent's 3/3 and whether their 2/2 survives Phyresis
+/// Outbreak, with `poison` counters on that opponent before it resolves.
+fn phyresis_outbreak_after(poison: u32) -> (i32, bool, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let big = scenario.add_creature(P1, "Opponent Three", 3, 3).id();
+    let small = scenario.add_creature(P1, "Opponent Two", 2, 2).id();
+    let mine = scenario.add_creature(P0, "My Three", 3, 3).id();
+    let outbreak = scenario
+        .add_spell_to_hand_from_oracle(P0, "Phyresis Outbreak", false, PHYRESIS_OUTBREAK)
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().players[P1.0 as usize].poison_counters = poison;
+    runner.cast(outbreak).free_cast().commit();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    assert_eq!(state.players[P1.0 as usize].poison_counters, poison + 1);
+    (
+        state.objects[&big].toughness.unwrap_or(0),
+        state.objects[&small].zone == engine::types::zones::Zone::Battlefield,
+        state.objects[&mine].toughness.unwrap_or(0),
+    )
+}
+
+const PHYRESIS_OUTBREAK: &str = "Each opponent gets a poison counter. Then each creature your \
+opponents control gets -1/-1 until end of turn for each poison counter its controller has.";
+
+/// CR 608.2h + CR 122.1: Phyresis Outbreak shrinks each opponent creature by
+/// its controller's poison count (after the new counter). It used to be -1/-1.
+#[test]
+fn phyresis_outbreak_scales_with_the_controllers_poison() {
+    assert_eq!(
+        phyresis_outbreak_after(0),
+        (2, true, 3),
+        "control: 1 poison → -1/-1"
+    );
+    assert_eq!(
+        phyresis_outbreak_after(1),
+        (1, false, 3),
+        "2 poison → -2/-2"
+    );
+}
+
+const PERCH_PROTECTION: &str = "Gift an extra turn (You may promise an opponent a gift as you \
+cast this spell. If you do, they take an extra turn after this one.)\nCreate four 2/2 blue Bird \
+creature tokens with flying. If the gift was promised, all permanents you control phase out, and until your next turn, your life \
+total can't change and you gain protection from everything.";
+
+/// Answers every prompt until the stack is empty, promising the gift or not.
+fn resolve_with_gift(runner: &mut engine::game::scenario::GameRunner, promise: bool) {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    for _ in 0..100 {
+        match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .expect("gift decision");
+            }
+            WaitingFor::ChooseGiftRecipient { candidates, .. } => {
+                let opponent = candidates[0];
+                runner
+                    .act(GameAction::ChooseGiftRecipient { opponent })
+                    .expect("gift recipient");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("resolve");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("a legal answer");
+                runner.act(action).expect("answer the prompt");
+            }
+        }
+    }
+}
+
+/// P1 casts "Each opponent loses 3 life." now; returns P0's life change.
+fn opponent_drain(
+    runner: &mut engine::game::scenario::GameRunner,
+    drain: engine::types::identifiers::ObjectId,
+) -> i32 {
+    use engine::types::game_state::WaitingFor;
+    {
+        let state = runner.state_mut();
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let before = runner.state().players[P0.0 as usize].life;
+    runner.cast(drain).free_cast().commit();
+    runner.advance_until_stack_empty();
+    runner.state().players[P0.0 as usize].life - before
+}
+
+/// (P0's creature phased out right after Perch Protection, P0 life change from
+/// an opponent's drain while protected, the same drain on P0's next turn).
+fn perch_protection_after(promise: bool) -> (bool, i32, i32) {
+    use engine::types::actions::GameAction;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "My Bear", 2, 2).id();
+    let perch = scenario
+        .add_spell_to_hand_from_oracle(P0, "Perch Protection", false, PERCH_PROTECTION)
+        .with_mana_cost(engine::types::mana::ManaCost::generic(0))
+        .id();
+    let drain_now = scenario
+        .add_spell_to_hand_from_oracle(P1, "Drain Now", true, "Each opponent loses 3 life.")
+        .id();
+    let drain_later = scenario
+        .add_spell_to_hand_from_oracle(P1, "Drain Later", true, "Each opponent loses 3 life.")
+        .id();
+    let filler = [
+        "Filler A", "Filler B", "Filler C", "Filler D", "Filler E", "Filler F",
+    ];
+    scenario.with_library_top(P0, &filler);
+    scenario.with_library_top(P1, &filler);
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&perch].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: perch,
+            card_id,
+            targets: vec![],
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("cast Perch Protection");
+    resolve_with_gift(&mut runner, promise);
+    let phased = runner.state().objects[&mine].is_phased_out();
+    let protected = opponent_drain(&mut runner, drain_now);
+    // Walk to P0's next turn (the gift's extra turn for P1 comes first).
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let state = runner.state();
+        if state.active_player == P0
+            && state.turn_number > start
+            && state.phase == Phase::PreCombatMain
+        {
+            break;
+        }
+        if !runner.state().stack.is_empty()
+            || !matches!(
+                runner.state().waiting_for,
+                engine::types::game_state::WaitingFor::Priority { .. }
+            )
+        {
+            let action = engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no answer for {:?}", runner.state().waiting_for));
+            runner.act(action).expect("answer");
+            continue;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    assert_eq!(
+        runner.state().active_player,
+        P0,
+        "reach guard: P0's next turn"
+    );
+    let later = opponent_drain(&mut runner, drain_later);
+    (phased, protected, later)
+}
+
+/// CR 702.26 + CR 611.2a + CR 702.174: Perch Protection with the gift phases
+/// your permanents out and locks your life total until YOUR next turn. The
+/// phase-out and the duration used to be lost.
+#[test]
+fn perch_protection_with_the_gift_lasts_until_your_next_turn() {
+    assert_eq!(
+        perch_protection_after(false),
+        (false, -3, -3),
+        "control: no gift, nothing changes"
+    );
+    assert_eq!(
+        perch_protection_after(true),
+        (true, 0, -3),
+        "gift: phased out, life locked, then back on your next turn"
+    );
+}
+
+const THUNDERMANE_DRAGON: &str = "Flying\nYou may look at the top card of your library any \
+time.\nYou may cast creature spells with power 4 or greater from the top of your library. If you \
+cast a creature spell this way, it gains haste until end of turn.";
+
+/// Whether a 5/5 has haste after resolving, cast from the library top (with
+/// Thundermane Dragon out) or from the hand.
+fn thundermane_haste(from_library: bool) -> bool {
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Thundermane Dragon", 4, 4, THUNDERMANE_DRAGON);
+    let big = scenario
+        .add_creature_to_hand_from_oracle(P0, "Big Five", 5, 5, "")
+        .with_mana_cost(engine::types::mana::ManaCost::generic(5))
+        .id();
+    scenario.with_mana_pool(P0, colorless_mana(5));
+    let mut runner = scenario.build();
+    if from_library {
+        let state = runner.state_mut();
+        let player = &mut state.players[P0.0 as usize];
+        player.hand.retain(|&id| id != big);
+        player.library.insert(0, big);
+        state.objects.get_mut(&big).unwrap().zone = Zone::Library;
+    }
+    runner.cast(big).commit();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let object = &runner.state().objects[&big];
+    assert_eq!(
+        object.zone,
+        Zone::Battlefield,
+        "reach guard: the 5/5 resolved"
+    );
+    object.keywords.contains(&Keyword::Haste)
+}
+
+/// CR 601.2 + CR 702.10: Thundermane Dragon — a creature cast from the top of
+/// the library with its permission gains haste; one cast from hand does not.
+/// The haste rider used to be lost.
+#[test]
+fn thundermane_dragon_gives_haste_to_what_it_casts() {
+    assert!(
+        !thundermane_haste(false),
+        "control: cast from hand, no haste"
+    );
+    assert!(
+        thundermane_haste(true),
+        "cast from the top of the library: haste"
+    );
+}
+
+const CHAIN_ASSASSINATION_FULL: &str = "Freerunning {1}{B} (You may cast this spell for its \
+freerunning cost if you dealt combat damage to a player this turn with an Assassin or \
+commander.)\nDestroy target creature. If another creature died this turn, draw a card.";
+
+/// The four cards whose rider used to be dropped with no runtime effect now
+/// parse with no coverage gap (each has its own runtime test above).
+#[test]
+fn erros_calados_cards_have_no_coverage_gaps() {
+    for (name, keywords, types, oracle) in [
+        (
+            "Chain Assassination",
+            &["Freerunning"][..],
+            &["Instant"][..],
+            CHAIN_ASSASSINATION_FULL,
+        ),
+        (
+            "Phyresis Outbreak",
+            &[][..],
+            &["Sorcery"][..],
+            PHYRESIS_OUTBREAK,
+        ),
+        (
+            "Perch Protection",
+            &["Gift"][..],
+            &["Instant"][..],
+            PERCH_PROTECTION,
+        ),
+        (
+            "Thundermane Dragon",
+            &["Flying"][..],
+            &["Creature"][..],
+            THUNDERMANE_DRAGON,
+        ),
+    ] {
+        assert_eq!(
+            gaps_with_keywords(name, keywords, types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

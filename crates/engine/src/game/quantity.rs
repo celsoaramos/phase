@@ -7111,6 +7111,19 @@ fn matches_zone_card_filter(
 /// surrounding `player_scope` is active, falling back to `Controller` outside
 /// iteration. `Opponents` and `All` are computed relative to `Controller`,
 /// preserving CR 109.5's "you" semantics for unscoped opponent/all counts.
+/// CR 608.2h + CR 109.5: the controller of the object a per-recipient
+/// instruction is applying to; without a bound recipient, the ability's
+/// controller.
+fn recipient_controller_for_count(
+    state: &GameState,
+    ctx: &QuantityContext,
+    controller: PlayerId,
+) -> PlayerId {
+    ctx.recipient
+        .and_then(|id| state.objects.get(&id))
+        .map_or(controller, |object| object.controller)
+}
+
 fn scoped_players<'a>(
     state: &'a GameState,
     scope: &'a CountScope,
@@ -7126,6 +7139,9 @@ fn scoped_players<'a>(
         CountScope::ScopedPlayer => p.id == scoped_player,
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| p.id == player)
+        }
+        CountScope::RecipientController => {
+            recipient_controller_for_count(state, &ctx, controller) == p.id
         }
         // CR 104.5 + CR 800.4 + CR 800.4a: a player who has left the game is
         // not part of the live population these two scopes range over, and
@@ -7215,6 +7231,9 @@ fn count_scope_owner_matches(
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| owner == player)
         }
+        CountScope::RecipientController => {
+            owner == recipient_controller_for_count(state, &ctx, controller)
+        }
         // CR 800.4a: "all objects owned by that player leave the game" — so a
         // departed player's cards are not part of the exile population these
         // two scopes range over, even though this engine models leaving the
@@ -7260,6 +7279,9 @@ fn count_scope_actor_matches(
         CountScope::ScopedPlayer => actor == ctx.scoped_player.unwrap_or(controller),
         CountScope::SourceChosenPlayer => {
             source_chosen_player_for_context(state, &ctx).is_some_and(|player| actor == player)
+        }
+        CountScope::RecipientController => {
+            actor == recipient_controller_for_count(state, &ctx, controller)
         }
         CountScope::All => true,
         CountScope::Opponents => actor != controller,

@@ -3246,6 +3246,11 @@ pub enum CountScope {
     /// "the chosen player's <zone>" on cards whose source stored
     /// `ChosenAttribute::Player`.
     SourceChosenPlayer,
+    /// CR 608.2h + CR 109.5: the controller of the object an "each creature
+    /// gets …" instruction is currently applying to — "for each poison counter
+    /// its controller has" (Phyresis Outbreak). Read per recipient; with no
+    /// recipient bound it falls back to the source's controller.
+    RecipientController,
     All,
     Opponents,
 }
@@ -28370,6 +28375,12 @@ pub fn quantity_expr_recipient_read(expr: &QuantityExpr) -> RecipientRead {
 /// Classify every reference explicitly so a new variant requires a decision.
 pub fn quantity_ref_recipient_read(qty: &QuantityRef) -> RecipientRead {
     match qty {
+        // CR 608.2h: "for each poison counter its controller has" reads the
+        // affected object's controller.
+        QuantityRef::PlayerCounter {
+            scope: CountScope::RecipientController,
+            ..
+        } => RecipientRead::Characteristics,
         QuantityRef::HandSize { player }
         | QuantityRef::LifeTotal { player }
         | QuantityRef::GraveyardSize { player }

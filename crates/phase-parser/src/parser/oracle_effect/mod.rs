@@ -48747,6 +48747,16 @@ fn parse_effect_chain_ir_body(
         } else {
             (condition, text)
         };
+        // CR 700.4 + CR 608.2c: "If another creature died this turn" excludes
+        // the creature the previous instruction just killed (Chain Assassination).
+        let (condition, text) = if condition.is_none() && !builder.is_empty() {
+            match conditions::strip_another_creature_died_conditional(&text) {
+                Some((cond, body)) => (Some(cond), body),
+                None => (None, text),
+            }
+        } else {
+            (condition, text)
+        };
         // CR 608.2c: General leading conditional — "if [condition], [effect]".
         // Runs only when no dedicated leading stripper matched. Handles patterns like
         // "if you control 3 or more creatures, draw a card".

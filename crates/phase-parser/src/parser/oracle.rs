@@ -7635,6 +7635,59 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
+        // CR 601.2 + CR 603.2 + CR 702.10: a top-of-library cast permission
+        // with a haste rider for what it casts (Thundermane Dragon: "You may
+        // cast creature spells with power 4 or greater from the top of your
+        // library. If you cast a creature spell this way, it gains haste until
+        // end of turn."). The rider is the cast trigger "whenever you cast a
+        // <permission filter> spell from your library, it gains haste until end
+        // of turn". The engine does not record WHICH permission authorized a
+        // cast, so a matching spell cast from the library by another permission
+        // also gets haste — the same filter, the same zone.
+        {
+            let lower_line = line.to_lowercase();
+            if let Some((perm_text, rider)) = split_once_on_lower(
+                &line,
+                &lower_line,
+                ". if you cast a creature spell this way, ",
+            ) {
+                let perm_lower = perm_text.to_lowercase();
+                let haste_rider = rider.trim().trim_end_matches('.').to_lowercase()
+                    == "it gains haste until end of turn";
+                let permission = haste_rider
+                    .then(|| try_parse_top_of_library_cast_permission(perm_text, &perm_lower))
+                    .flatten()
+                    .filter(|def| {
+                        matches!(
+                            def.mode,
+                            StaticMode::TopOfLibraryCastPermission {
+                                play_mode: CardPlayMode::Cast,
+                                ..
+                            }
+                        )
+                    });
+                let rider_trigger = permission.as_ref().and_then(|_| {
+                    let mut triggers = crate::parser::oracle_trigger::parse_trigger_lines(
+                        "Whenever you cast a creature spell from your library, it gains haste until end of turn.",
+                        card_name,
+                    );
+                    (triggers.len() == 1).then(|| triggers.remove(0))
+                });
+                if let (Some(static_def), Some(mut trigger)) = (permission, rider_trigger) {
+                    trigger.valid_card = static_def.affected.clone();
+                    let trigger = trigger.description(line.to_string());
+                    emitter.static_ir_at(
+                        item_line,
+                        StaticIr::from_definition(&line, static_def.description(line.to_string())),
+                    );
+                    emitter
+                        .trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+
         // CR 207.2c + CR 401.5 + CR 601.1a + CR 603.12: an (optionally
         // ability-word-prefixed) top-of-library play/cast permission carrying a
         // reflexive "When you do, <effect>" rider (The Fourth Doctor). Emits

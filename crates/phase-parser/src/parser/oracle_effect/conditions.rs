@@ -4155,6 +4155,57 @@ pub(super) fn strip_counter_conditional(
 /// effect text. Returns a `TargetMatchesFilter` condition with `CmcLE`/`CmcGE` property.
 /// Handles the class of cards that conditionally apply effects based on target mana value
 /// (Fatal Push, Anoint with Affliction, Angrath, Cosmic Rebirth, etc.).
+/// CR 700.4 + CR 608.2c: "If another creature died this turn, <effect>"
+/// after an instruction that can kill (Chain Assassination: "Destroy target
+/// creature. If another creature died this turn, draw a card."). "Another" is
+/// a creature other than the one the previous instruction just moved: when that
+/// object died this way, one more creature must have died this turn; when it
+/// didn't (it survived, or a replacement sent it elsewhere), any creature death
+/// counts. Leading position only; the body is returned unchanged.
+pub(super) fn strip_another_creature_died_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    const HEAD: &str = "if another creature died this turn, ";
+    if !text.to_lowercase().starts_with(HEAD) {
+        return None;
+    }
+    let body = text[HEAD.len()..].to_string();
+    let creature = TargetFilter::Typed(TypedFilter::creature());
+    let died = |at_least: i32| AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ZoneChangeCountThisTurn {
+                from: Some(Zone::Battlefield),
+                to: Some(Zone::Graveyard),
+                filter: creature.clone(),
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: at_least },
+    };
+    let died_this_way = AbilityCondition::ZoneChangedThisWay {
+        filter: creature.clone(),
+        destination: Some(Zone::Graveyard),
+    };
+    Some((
+        AbilityCondition::Or {
+            conditions: vec![
+                AbilityCondition::And {
+                    conditions: vec![died_this_way.clone(), died(2)],
+                },
+                AbilityCondition::And {
+                    conditions: vec![
+                        AbilityCondition::Not {
+                            condition: Box::new(died_this_way),
+                        },
+                        died(1),
+                    ],
+                },
+            ],
+        },
+        body,
+    ))
+}
+
 pub(super) fn strip_mana_value_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
     let tp = TextPair::new(text, &lower);
