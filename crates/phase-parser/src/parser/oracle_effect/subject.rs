@@ -480,6 +480,20 @@ fn try_parse_subject_additive_type_clause(text: &str, ctx: &mut ParseContext) ->
         return Some(clause);
     }
 
+    // CR 205.1b: the plural contraction "They're black Zombies in addition to
+    // their other colors and types" (Grimoire of the Dead) is the copula "they
+    // are …" — re-read it in the expanded form the additive path below owns.
+    if let Ok((rest, _)) = alt((
+        tag::<_, _, VE>("they're "),
+        tag("they’re "),
+        tag("They're "),
+        tag("They’re "),
+    ))
+    .parse(text)
+    {
+        return try_parse_subject_additive_type_clause(&format!("They are {rest}"), ctx);
+    }
+
     let lower = text.to_lowercase();
     let (subject_lower, predicate_lower) = nom_primitives::scan_split_at_phrase(&lower, |i| {
         alt((tag::<_, _, VE>("are "), tag::<_, _, VE>("is "))).parse(i)
@@ -9325,12 +9339,21 @@ fn strip_trailing_additive_adverb(subject: &str) -> &str {
     let lower = subject.to_lowercase();
     // Return the head's byte length (not a borrow of the temporary `lower`) so the
     // closure result is owned; map it back onto `subject` for case preservation.
-    let parsed = nom_on_lower(subject, &lower, |input| {
-        all_consuming(terminated(
-            map(take_until::<_, _, OracleError<'_>>(" also"), str::len),
-            tag(" also"),
-        ))
-        .parse(input)
+    // CR 608.2c: "simultaneously" (Goblin Welder — "that player simultaneously
+    // sacrifices the artifact and returns the artifact card") is the same kind of
+    // connector: the two actions already happen in one resolution step.
+    let parsed = ["also", "simultaneously"].iter().find_map(|adverb| {
+        let suffix = format!(" {adverb}");
+        nom_on_lower(subject, &lower, |input| {
+            all_consuming(terminated(
+                map(
+                    take_until::<_, _, OracleError<'_>>(suffix.as_str()),
+                    str::len,
+                ),
+                tag(suffix.as_str()),
+            ))
+            .parse(input)
+        })
     });
     match parsed {
         Some((head_len, _)) if !subject[..head_len].trim_end().is_empty() => {

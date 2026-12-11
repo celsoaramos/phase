@@ -16697,6 +16697,12 @@ fn parse_reveal_cards_from_library_until(input: &str) -> nom::IResult<&str, (), 
     // CR 701.20a: verb form — bare imperative ("reveal") or third-person ("reveals")
     let (input, _) = alt((tag("reveals "), tag("reveal "))).parse(input)?;
     let (input, _) = tag("cards from the top of ").parse(input)?;
+    // CR 701.20a + CR 608.2c: "Shuffle your library, then reveal cards from the
+    // top of it until …" (Creative Technique) — "it" is the library the preceding
+    // instruction named.
+    if let Ok((input, _)) = tag::<_, _, OracleError<'_>>("it until ").parse(input) {
+        return Ok((input, ()));
+    }
     // CR 109.5: possessive determiner identifying the library owner. Both English
     // possessive forms ("your"/"their"/"his"/"her"/"its") map to the same parsed
     // structure; the actual player is supplied by the caller via subject context.
@@ -22440,16 +22446,29 @@ fn try_parse_return_one_put_into_graveyard_this_way(
 ) -> Option<ParsedEffectClause> {
     ctx.chain_prior_mass_population.as_ref()?;
     let lower = text.to_lowercase();
-    let (_, (_, card)) = all_consuming((
+    let (_, (card, graveyard)) = all_consuming((
         tag::<_, _, OracleError<'_>>("return "),
         alt((tag("a creature card"), tag("a card"))),
-        tag(" put into a graveyard this way to the battlefield under your control"),
+        tag(" put into "),
+        alt((tag("a graveyard"), tag("your graveyard"))),
+        tag(" this way to the battlefield under your control"),
         opt(tag(".")),
     ))
     .parse(lower.trim())
-    .map(|(rest, (r, card, _, _))| (rest, (r, card)))
+    .map(|(rest, (_, card, _, graveyard, _, _))| (rest, (card, graveyard)))
     .ok()?;
-    let filter = (card == "a creature card").then(|| TargetFilter::Typed(TypedFilter::creature()));
+    // CR 404.2 + CR 108.3: "put into YOUR graveyard" (Starfall Invocation)
+    // narrows the destroyed set to the cards you own.
+    let mut typed = (card == "a creature card").then(TypedFilter::creature);
+    if graveyard == "your graveyard" {
+        typed
+            .get_or_insert_with(TypedFilter::default)
+            .properties
+            .push(FilterProp::Owned {
+                controller: ControllerRef::You,
+            });
+    }
+    let filter = typed.map(TargetFilter::Typed);
     let mut clause = parsed_clause(Effect::ChooseFromZone {
         count: 1,
         zone: Zone::Graveyard,
@@ -45080,6 +45099,9 @@ fn apply_ability_root_transforms(def: &mut AbilityDefinition, transforms: &[Abil
                     condition.clone(),
                 ));
             }
+            AbilityRootTransform::SetIllegalTargetsDisposition(disposition) => {
+                def.illegal_targets_disposition = *disposition;
+            }
         }
     }
 }
@@ -45372,14 +45394,51 @@ fn parse_ability_ir_with_damage_context(
         };
     }
     ctx.resolved_chain_root = resolved_chain_root;
+    // CR 101.1 + CR 608.2b: "If both targets are still legal as this ability
+    // resolves, …" (Goblin Welder) is a whole-ability legality override, not a
+    // clause condition: strip it and stamp the root.
+    let (chain_text, root_transforms) = match strip_all_targets_legal_gate(text) {
+        Some(stripped) => (
+            stripped,
+            vec![AbilityRootTransform::SetIllegalTargetsDisposition(
+                crate::types::ability::IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal,
+            )],
+        ),
+        None => (text.to_string(), vec![]),
+    };
     AbilityIr {
         source_text: text.to_string(),
-        body: parse_effect_chain_ir_with_damage_context(text, kind, ctx, 0, damage_context),
+        body: parse_effect_chain_ir_with_damage_context(&chain_text, kind, ctx, 0, damage_context),
         shell: AbilityShellIr::default(),
         die_results: vec![],
-        root_transforms: vec![],
+        root_transforms,
         modal: None,
     }
+}
+
+/// CR 101.1 + CR 608.2b: remove a sentence-initial "If both targets are still
+/// legal as this ability resolves, " (Goblin Welder) from a later sentence of the
+/// body. `None` when no sentence opens with it — the first sentence never does
+/// (it announces the targets the gate is about).
+fn strip_all_targets_legal_gate(text: &str) -> Option<String> {
+    const GATE: &str = "if both targets are still legal as this ability resolves, ";
+    let units = nom_primitives::split_sentence_units(text);
+    for unit in units.iter().skip(1) {
+        let lower = unit.to_lowercase();
+        if tag::<_, _, OracleError<'_>>(GATE)
+            .parse(lower.as_str())
+            .is_err()
+        {
+            continue;
+        }
+        let start = unit.as_ptr() as usize - text.as_ptr() as usize;
+        let mut out = String::with_capacity(text.len());
+        out.push_str(&text[..start]);
+        out.push_str(&unit[GATE.len()..]);
+        out.push_str(&text[start + unit.len()..]);
+        return Some(out);
+    }
+    None
 }
 
 /// Parse an ability body in `Standalone` mode — the mode-pinned wrapper for

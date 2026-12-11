@@ -5109,6 +5109,18 @@ fn detect_condition_if(
     if any_ability_has_conditional_mana_spell_grant(parsed) {
         return;
     }
+    // CR 101.1 + CR 608.2b: "If both targets are still legal as this ability
+    // resolves" (Goblin Welder) is the ability's target-legality override,
+    // carried as `IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("if both targets are still legal")
+        && parsed.abilities.iter().any(|a| {
+            a.illegal_targets_disposition
+                == crate::types::ability::IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal
+        })
+    {
+        return;
+    }
     if any_ability_has_cast_from_zone_alt_ability_cost(parsed) {
         return;
     }

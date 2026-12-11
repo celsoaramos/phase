@@ -1309,3 +1309,437 @@ fn lote8_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Lotes 9 e 10 (11/12/2026)
+// ---------------------------------------------------------------------------
+
+const STARFALL_INVOCATION: &str = "Gift a card (You may promise an opponent a gift as you cast this spell. If you do, they draw a card before its other effects.)\nDestroy all creatures. If the gift was promised, return a creature card put into your graveyard this way to the battlefield under your control.";
+
+/// Creatures on the battlefield after Starfall Invocation, with or without the gift.
+fn starfall_battlefield(promise: bool) -> Vec<(String, engine::types::player::PlayerId)> {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P0, "Mine", 2, 2);
+    scenario.add_creature(P1, "Theirs", 4, 4);
+    scenario.with_library_top(P1, &["Gift Card"]);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Starfall Invocation", false, STARFALL_INVOCATION)
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Starfall Invocation");
+    for _ in 0..100 {
+        match &runner.state().waiting_for {
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("pay");
+            }
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .expect("gift decision");
+            }
+            WaitingFor::ChooseGiftRecipient { candidates, .. } => {
+                let opponent = candidates[0];
+                runner
+                    .act(GameAction::ChooseGiftRecipient { opponent })
+                    .expect("gift recipient");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("resolve");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .find(|a| {
+                        !matches!(
+                            a,
+                            GameAction::ChooseTarget {
+                                target: Some(TargetRef::Player(_))
+                            }
+                        )
+                    })
+                    .expect("a legal answer");
+                runner.act(action).expect("answer the prompt");
+            }
+        }
+    }
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield)
+        .map(|o| (o.name.clone(), o.controller))
+        .collect()
+}
+
+/// CR 702.174 + CR 608.2c: with the gift promised, Starfall Invocation returns
+/// one of YOUR destroyed creatures; without it, nothing comes back.
+#[test]
+fn starfall_invocation_returns_your_creature_when_the_gift_was_promised() {
+    assert!(
+        starfall_battlefield(false).is_empty(),
+        "control: without the gift every creature stays destroyed"
+    );
+    assert_eq!(
+        starfall_battlefield(true),
+        vec![("Mine".to_string(), P0)],
+        "only your own creature card can come back"
+    );
+}
+
+const GRIMOIRE_OF_THE_DEAD: &str = "{T}: Put all creature cards from all graveyards onto the battlefield under your control. They're black Zombies in addition to their other colors and types.";
+
+/// CR 205.1b + CR 105.3: the creatures Grimoire of the Dead puts onto the
+/// battlefield are black Zombies; a creature already on the battlefield isn't.
+#[test]
+fn grimoire_of_the_dead_makes_the_returned_creatures_black_zombies() {
+    use engine::types::mana::ManaColor;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let grimoire = scenario
+        .add_artifact_from_oracle(P0, "Grimoire of the Dead", GRIMOIRE_OF_THE_DEAD)
+        .id();
+    let bystander = scenario.add_creature(P0, "Bystander", 2, 2).id();
+    let mine = scenario.add_creature_to_graveyard(P0, "Mine", 2, 2).id();
+    let theirs = scenario.add_creature_to_graveyard(P1, "Theirs", 3, 3).id();
+    let mut runner = scenario.build();
+    runner.activate(grimoire, 0).resolve();
+
+    let state = runner.state();
+    for id in [mine, theirs] {
+        let obj = &state.objects[&id];
+        assert_eq!(obj.zone, Zone::Battlefield, "{} returns", obj.name);
+        assert_eq!(obj.controller, P0, "{} under your control", obj.name);
+        assert!(
+            obj.card_types.subtypes.iter().any(|s| s == "Zombie"),
+            "{} is a Zombie: {:?}",
+            obj.name,
+            obj.card_types
+        );
+        assert!(
+            obj.color.contains(&ManaColor::Black),
+            "{} is black",
+            obj.name
+        );
+    }
+    assert!(
+        !state.objects[&bystander]
+            .card_types
+            .subtypes
+            .iter()
+            .any(|s| s == "Zombie"),
+        "control: a creature that didn't return is unchanged"
+    );
+}
+
+const SOULLESS_JAILER_CAST_LINE: &str =
+    "Players can't cast noncreature spells from graveyards or exile.";
+
+/// Can P0 cast the flashback card in their graveyard?
+fn flashback_castable(jailer: bool, creature: bool) -> bool {
+    use engine::types::actions::GameAction;
+    use engine::types::keywords::FlashbackCost;
+    use engine::types::mana::ManaCost;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if jailer {
+        scenario.add_artifact_from_oracle(P1, "Soulless Jailer", SOULLESS_JAILER_CAST_LINE);
+    }
+    let card = if creature {
+        let mut b = scenario.add_creature_to_graveyard(P0, "Flashback Beast", 2, 2);
+        b.with_keyword(Keyword::Flashback(FlashbackCost::Mana(ManaCost::zero())));
+        b.id()
+    } else {
+        let mut b = scenario.add_spell_to_graveyard(P0, "Flashback Insight", true);
+        b.from_oracle_text("You gain 1 life.");
+        b.with_keyword(Keyword::Flashback(FlashbackCost::Mana(ManaCost::zero())));
+        b.id()
+    };
+    let runner = scenario.build();
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == card))
+}
+
+/// CR 601.3 + CR 101.2: Soulless Jailer stops a noncreature spell from a
+/// graveyard and leaves a creature spell alone.
+#[test]
+fn soulless_jailer_stops_only_noncreature_spells_from_graveyards() {
+    assert!(
+        flashback_castable(false, false),
+        "control: without the Jailer the flashback instant is castable"
+    );
+    assert!(
+        !flashback_castable(true, false),
+        "the Jailer stops the noncreature spell"
+    );
+    assert!(
+        flashback_castable(true, true),
+        "the Jailer leaves a creature spell castable"
+    );
+}
+
+const VENDILION_CLIQUE: &str = "When Vendilion Clique enters, look at target player's hand. You may choose a nonland card from it. If you do, that player reveals the chosen card, puts it on the bottom of their library, then draws a card.";
+
+/// P1's hand and library bottom after the Clique, choosing or not.
+fn clique_after(choose: bool) -> (Vec<String>, Option<String>) {
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let clique = scenario
+        .add_creature_to_hand_from_oracle(P0, "Vendilion Clique", 3, 1, VENDILION_CLIQUE)
+        .id();
+    scenario.add_spell_to_hand(P1, "Answer", true);
+    scenario.with_library_top(P1, &["Fresh Card", "Old Bottom"]);
+    let mut runner = scenario.build();
+    let _ = runner
+        .cast(clique)
+        .free_cast()
+        .target_player(P1)
+        .try_resolve();
+    if let engine::types::game_state::WaitingFor::RevealChoice { cards, .. } =
+        &runner.state().waiting_for
+    {
+        let cards = if choose { cards.clone() } else { vec![] };
+        runner
+            .act(engine::types::actions::GameAction::SelectCards { cards })
+            .expect("choose from the revealed hand");
+    } else {
+        panic!("reach guard: the Clique shows the hand");
+    }
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    let hand = state.players[P1.0 as usize]
+        .hand
+        .iter()
+        .map(|id| state.objects[id].name.clone())
+        .collect();
+    let bottom = state.players[P1.0 as usize]
+        .library
+        .last()
+        .map(|id| state.objects[id].name.clone());
+    let _ = Zone::Library;
+    (hand, bottom)
+}
+
+/// CR 701.20a + CR 608.2c: Vendilion Clique's chosen card goes to the bottom
+/// of its owner's library and that player draws a replacement.
+#[test]
+fn vendilion_clique_bottoms_the_chosen_card_and_its_owner_draws() {
+    let (hand, _) = clique_after(false);
+    assert_eq!(
+        hand,
+        vec!["Answer".to_string()],
+        "control: declining changes nothing"
+    );
+    let (hand, bottom) = clique_after(true);
+    assert_eq!(
+        hand,
+        vec!["Fresh Card".to_string()],
+        "the owner draws a card"
+    );
+    assert_eq!(
+        bottom.as_deref(),
+        Some("Answer"),
+        "the chosen card is on the bottom"
+    );
+}
+
+const GOBLIN_WELDER: &str = "{T}: Choose target artifact a player controls and target artifact card in that player's graveyard. If both targets are still legal as this ability resolves, that player simultaneously sacrifices the artifact and returns the artifact card to the battlefield.";
+
+/// Zones of the battlefield artifact and the graveyard artifact after the
+/// Welder resolves; `break_target` exiles the graveyard target in response.
+fn welder_after(break_target: bool) -> (engine::types::zones::Zone, engine::types::zones::Zone) {
+    use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let welder = scenario
+        .add_creature_from_oracle(P0, "Goblin Welder", 1, 1, GOBLIN_WELDER)
+        .id();
+    let rusty = scenario
+        .add_artifact_from_oracle(P1, "Rusty Relic", "")
+        .id();
+    let old = scenario.add_artifact_to_graveyard(P1, "Old Relic").id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: welder,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate the Welder");
+    let mut picks = vec![rusty, old].into_iter();
+    for _ in 0..10 {
+        match &runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => {
+                let pick = picks.next().expect("one pick per slot");
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(pick)),
+                    })
+                    .expect("choose the target");
+            }
+            _ => break,
+        }
+    }
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "reach guard: the ability is on the stack"
+    );
+    if break_target {
+        engine::game::zones::move_to_zone(runner.state_mut(), old, Zone::Exile, &mut Vec::new());
+    }
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    (state.objects[&rusty].zone, state.objects[&old].zone)
+}
+
+/// CR 101.1 + CR 608.2b: Goblin Welder swaps the two artifacts — and does
+/// nothing at all when one of its targets became illegal.
+#[test]
+fn goblin_welder_swaps_only_when_both_targets_are_legal() {
+    use engine::types::zones::Zone;
+    assert_eq!(
+        welder_after(false),
+        (Zone::Graveyard, Zone::Battlefield),
+        "the artifacts trade places"
+    );
+    assert_eq!(
+        welder_after(true),
+        (Zone::Battlefield, Zone::Exile),
+        "one illegal target: the battlefield artifact is not sacrificed"
+    );
+}
+
+const CREATIVE_TECHNIQUE: &str = "Shuffle your library, then reveal cards from the top of it until you reveal a nonland card. Exile that card and put the rest on the bottom of your library in a random order. You may cast the exiled card without paying its mana cost.";
+
+/// CR 701.20a: Creative Technique reveals until a nonland card and exiles it
+/// (here declining the free cast); the lands go to the bottom.
+#[test]
+fn creative_technique_exiles_the_first_nonland_card() {
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Creative Technique", false, CREATIVE_TECHNIQUE)
+        .id();
+    let lands: Vec<_> = (0..3)
+        .map(|i| {
+            scenario
+                .add_land_to_library_top(P0, &format!("Land {i}"))
+                .id()
+        })
+        .collect();
+    let bolt = scenario
+        .add_spell_to_library_top(P0, "Lone Spell", true)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner
+        .cast(spell)
+        .free_cast()
+        .decline_optional()
+        .try_resolve();
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    assert_eq!(
+        state.objects[&bolt].zone,
+        Zone::Exile,
+        "the nonland card is exiled"
+    );
+    for land in lands {
+        assert_eq!(
+            state.objects[&land].zone,
+            Zone::Library,
+            "lands stay in the library"
+        );
+    }
+}
+
+/// `lote8_gaps` with the card's printed keywords (Gift a card).
+fn gaps_with_keywords(name: &str, keywords: &[&str], types: &[&str], oracle: &str) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &[]);
+    // As the card database does: printed keywords plus the ones the parser
+    // pulled out of the text (a keyword line is then accounted for).
+    let mut face_keywords: Vec<Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<Keyword>().ok())
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+/// The lotes 9-10 cards no longer carry a coverage gap.
+#[test]
+fn lote9_cards_have_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Starfall Invocation",
+            &["Gift"],
+            &["Sorcery"],
+            STARFALL_INVOCATION
+        ),
+        Vec::<String>::new(),
+        "Starfall Invocation"
+    );
+    for (name, types, oracle) in [
+        (
+            "Grimoire of the Dead",
+            &["Artifact"][..],
+            GRIMOIRE_OF_THE_DEAD,
+        ),
+        (
+            "Soulless Jailer",
+            &["Artifact"][..],
+            SOULLESS_JAILER_CAST_LINE,
+        ),
+        ("Vendilion Clique", &["Creature"][..], VENDILION_CLIQUE),
+        ("Goblin Welder", &["Creature"][..], GOBLIN_WELDER),
+        ("Creative Technique", &["Sorcery"][..], CREATIVE_TECHNIQUE),
+    ] {
+        assert_eq!(
+            lote8_gaps(name, types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

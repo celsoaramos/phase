@@ -390,6 +390,22 @@ pub fn resolve(
                 TargetRef::Player(_) => None,
             })
             .collect()
+    } else if let TargetFilter::ParentTargetSlot { index } = filter {
+        // CR 608.2c + CR 115.1c: a slot anaphor names the target the chain
+        // root announced in that slot ("that player sacrifices the artifact"
+        // after Goblin Welder's "Choose target artifact … and target artifact
+        // card …"). A rider's own `targets` holds only what it inherited — for
+        // the Welder, just the graveyard card — so indexing it would pick the
+        // wrong object. Read the live slot authority instead (the one
+        // `effects::resolved_effect_object_ids` uses), which applies the CR
+        // 608.2b legality and CR 400.7 pin checks to the selected referent.
+        crate::game::targeting::resolve_live_parent_slot_from_root(state, ability, *index)
+            .and_then(|target| match target {
+                TargetRef::Object(id) => Some(id),
+                TargetRef::Player(_) => None,
+            })
+            .into_iter()
+            .collect()
     } else {
         // CR 400.7 + CR 603.7c: `effect_object_targets` indexes ParentTargetSlot
         // by DECLARED position, so a pin-filtered slice would renumber every

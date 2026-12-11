@@ -2243,7 +2243,10 @@ pub(crate) fn parse_trigger_line_with_index_ir(
                     ResolvedChainRoot::Proven
                 };
                 let (chain_text, ir) = match disposition {
-                    IllegalTargetsDisposition::DoesNotResolve => {
+                    // The extractor never yields the any-illegal gate (an
+                    // activated-ability override); it parses like the default.
+                    IllegalTargetsDisposition::DoesNotResolve
+                    | IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal => {
                         let ir =
                             parse_trigger_body_chain_ir(&stripped_text, &mut effect_ctx, body_root);
                         (stripped_text, ir)

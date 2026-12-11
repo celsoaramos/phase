@@ -8031,6 +8031,11 @@ pub enum IllegalTargetsDisposition {
     /// resolves ("This ability still resolves if its target becomes illegal").
     /// Illegal targets are still pruned and unaffected.
     StillResolves,
+    /// CR 101.1 overriding CR 608.2b: the card's own text makes every target a
+    /// precondition — "If both targets are still legal as this ability
+    /// resolves, …" (Goblin Welder). One illegal target and the ability does
+    /// nothing, where the rules default would still affect the legal one.
+    DoesNotResolveIfAnyIllegal,
 }
 
 impl IllegalTargetsDisposition {

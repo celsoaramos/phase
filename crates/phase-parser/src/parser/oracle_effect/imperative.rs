@@ -4393,8 +4393,14 @@ pub(super) fn parse_hand_reveal_ast(
     // "Reveal the card." / "Reveal the cards." clause lowers to the
     // back-reference, while compound reveal clauses fall through to their own
     // recognizers.
+    // CR 701.20a + CR 608.2c: "reveal the chosen card" (Vendilion Clique) names
+    // the card the preceding "you may choose a … card from it" picked.
     if all_consuming((
-        alt((tag::<_, _, OracleError<'_>>("the cards"), tag("the card"))),
+        alt((
+            tag::<_, _, OracleError<'_>>("the cards"),
+            tag("the card"),
+            tag("the chosen card"),
+        )),
         opt(tag(".")),
     ))
     .parse(after_reveal_lower.trim())

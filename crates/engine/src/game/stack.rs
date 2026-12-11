@@ -2806,11 +2806,18 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
             // CR 608.2b + CR 101.1: the ability's own text ("This ability still resolves if
             // its target becomes illegal") can override non-resolution. Targets are still
             // pruned by validate_targets_in_chain above, so illegal targets stay unaffected.
-            let fizzle_applies = match ability.illegal_targets_disposition {
-                IllegalTargetsDisposition::DoesNotResolve => true,
+            let fizzles = match ability.illegal_targets_disposition {
+                IllegalTargetsDisposition::DoesNotResolve => {
+                    targeting::check_fizzle(&original_targets, &legal_targets)
+                }
                 IllegalTargetsDisposition::StillResolves => false,
+                // CR 101.1: "If both targets are still legal …" (Goblin Welder) —
+                // one illegal target and the ability does nothing.
+                IllegalTargetsDisposition::DoesNotResolveIfAnyIllegal => {
+                    legal_targets.len() < original_targets.len()
+                }
             };
-            if fizzle_applies && targeting::check_fizzle(&original_targets, &legal_targets) {
+            if fizzles {
                 // CR 608.2b: Fizzle — all targets illegal, spell is countered on resolution.
                 if is_spell {
                     // CR 702.34a / CR 702.127a / CR 702.180a: Flashback,

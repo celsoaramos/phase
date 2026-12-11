@@ -65,6 +65,38 @@ fn parse_self_keyword_as_long_as(input: &str) -> OracleResult<'_, (&str, &str)> 
     Ok(("", (keyword_text.trim(), condition_text)))
 }
 
+/// CR 601.3 + CR 101.2 + CR 109.5: "[subject] can't cast <type> spells from
+/// <zones>" — the typed sibling of the Grafdigger's Cage prohibition. The type
+/// phrase must be fully consumed and name a real type; the zone list comes from
+/// the shared zone-name reader.
+fn parse_cant_cast_typed_spells_from(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
+    let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
+    let (_, (_, type_text, _)) = (
+        tag::<_, _, OracleError<'_>>("can't cast "),
+        take_until(" spells from "),
+        tag(" spells from "),
+    )
+        .parse(predicate)
+        .ok()?;
+    let (filter, remainder) = parse_type_phrase_folding(type_text);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return None;
+    }
+    let zones = parse_zone_names_from_tp(tp);
+    if zones.is_empty() {
+        return None;
+    }
+    typed.properties.push(FilterProp::InAnyZone { zones });
+    Some(
+        StaticDefinition::new(StaticMode::CantCastFrom { who })
+            .affected(TargetFilter::Typed(typed))
+            .description(text.to_string()),
+    )
+}
+
 /// CR 707.2c + CR 613.1a + CR 303.4: "Enchanted <subject> is a copy of the
 /// chosen <type>." — Metamorphic Alteration's companion static. Emits the
 /// parse-time `ContinuousModification::CopyChosen` MARKER affecting the
@@ -3043,6 +3075,12 @@ pub(crate) fn parse_static_line_inner(
     //   can't cast spells from anywhere other than their hands." → prohibited =
     //   every cast-capable zone except the named allowed zone.
     // The subject prefix rides the `who` scope axis via the shared building block.
+    // CR 601.3 + CR 101.2: the typed form "[subject] can't cast <type> spells
+    // from <zones>" (Soulless Jailer — "Players can't cast noncreature spells
+    // from graveyards or exile") narrows the same prohibition to the typed spells.
+    if let Some(def) = parse_cant_cast_typed_spells_from(&tp, &text) {
+        return Some(def);
+    }
     if nom_primitives::scan_contains(tp.lower, "can't cast spells from") {
         let who = strip_casting_prohibition_subject(tp.lower)
             .map(|(scope, _)| scope)
