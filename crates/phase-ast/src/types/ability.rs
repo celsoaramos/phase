@@ -27399,6 +27399,15 @@ pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilte
 }
 
 pub fn effect_references_target_player(effect: &Effect) -> bool {
+    // CR 115.1 + CR 700.3: "Separate all permanents target player controls
+    // into two piles" (Liliana of the Veil −6) announces that player.
+    if let Effect::SeparateIntoPiles {
+        partition_subject: VoterScope::TargetPlayerByController,
+        ..
+    } = effect
+    {
+        return true;
+    }
     if let Effect::AddRestriction {
         restriction:
             GameRestriction::ProhibitActivity {
@@ -29457,6 +29466,12 @@ pub enum VoterScope {
     /// Pir's Whim, Khorvath's Fury, Regna's Sanction, Virtus's Maneuver,
     /// and Zndrsplt's Judgment.
     ControllerLabels,
+    /// CR 700.3 + CR 115.1: The spell controller separates the permanents the
+    /// TARGET player controls (Liliana of the Veil's −6: "Separate all
+    /// permanents target player controls into two piles."). The ability
+    /// announces a player target for it; the partitioner is the controller.
+    /// Pile separation only — never a voter set.
+    TargetPlayerByController,
 }
 
 /// Card-defined: how a completed top-tally vote selects winners among the

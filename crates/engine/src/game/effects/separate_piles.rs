@@ -94,30 +94,52 @@ fn resolve_battlefield(
 ) -> Result<(), EffectError> {
     let controller = ability.controller;
 
-    // CR 101.4: APNAP order starting at the active player; CR 800.4f drops
-    // eliminated players.
-    let subjects: Vec<PlayerId> = apnap_order_from(state, None, controller)
-        .into_iter()
-        .filter(|pid| match partition_subject {
-            // CR 800.4g: `EachOpponent` excludes the controller.
-            VoterScope::EachOpponent | VoterScope::AnOpponent => *pid != controller,
-            VoterScope::AllPlayers => true,
-            VoterScope::ControllerLabels => false,
-        })
-        .collect();
+    // CR 700.3 + CR 115.1: each entry is (partitioner, whose permanents). The
+    // subject normally partitions their own objects; under
+    // `TargetPlayerByController` (Liliana of the Veil −6) the controller
+    // partitions the target player's.
+    let subjects: Vec<(PlayerId, PlayerId)> = match partition_subject {
+        VoterScope::TargetPlayerByController => ability
+            .targets
+            .iter()
+            .find_map(|t| match t {
+                crate::types::ability::TargetRef::Player(pid) => Some(*pid),
+                _ => None,
+            })
+            .filter(|pid| {
+                state
+                    .players
+                    .iter()
+                    .any(|p| p.id == *pid && !p.is_eliminated)
+            })
+            .map(|owner| vec![(controller, owner)])
+            .unwrap_or_default(),
+        // CR 101.4: APNAP order starting at the active player; CR 800.4f drops
+        // eliminated players.
+        _ => apnap_order_from(state, None, controller)
+            .into_iter()
+            .filter(|pid| match partition_subject {
+                // CR 800.4g: `EachOpponent` excludes the controller.
+                VoterScope::EachOpponent | VoterScope::AnOpponent => *pid != controller,
+                VoterScope::AllPlayers => true,
+                VoterScope::ControllerLabels | VoterScope::TargetPlayerByController => false,
+            })
+            .map(|pid| (pid, pid))
+            .collect(),
+    };
 
     // CR 700.3 + CR 700.3c: Compute each subject's eligible objects.
     let ctx = crate::game::filter::FilterContext::from_ability(ability);
     let mut subject_pools: Vec<(PlayerId, crate::im::Vector<ObjectId>)> = subjects
         .into_iter()
-        .map(|pid| {
+        .map(|(pid, owner)| {
             let pool: crate::im::Vector<ObjectId> = state
                 .battlefield
                 .iter()
                 .copied()
                 .filter(|id| {
                     state.objects.get(id).is_some_and(|obj| {
-                        obj.controller == pid
+                        obj.controller == owner
                             && !obj.is_emblem
                             && crate::game::filter::matches_target_filter(
                                 state,
@@ -490,6 +512,12 @@ fn resolve_chooser(
 ) -> Option<PlayerId> {
     match chooser {
         PlayerScope::Controller => Some(ability.controller),
+        // CR 115.1: "That player … the pile of their choice" (Liliana of the
+        // Veil −6) — the announced player target chooses.
+        PlayerScope::Target => ability.targets.iter().find_map(|t| match t {
+            crate::types::ability::TargetRef::Player(pid) => Some(*pid),
+            _ => None,
+        }),
         _ => None,
     }
 }

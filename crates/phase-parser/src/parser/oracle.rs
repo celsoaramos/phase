@@ -12362,7 +12362,8 @@ fn parse_loyalty_ability_ir(
     };
     ctx.subject = None;
     ctx.actor = None;
-    let mut ir = parse_ability_ir_with_context(effect_text, AbilityKind::Activated, ctx);
+    let mut ir = activated_pile_ir(effect_text, ctx)
+        .unwrap_or_else(|| parse_ability_ir_with_context(effect_text, AbilityKind::Activated, ctx));
     ir.shell.cost = Some(cost);
     ir.shell.description = Some(description.to_string());
     if has_supported_restrictions {
@@ -13803,7 +13804,30 @@ fn any_unimplemented(def: &AbilityDefinition, matches_name: &dyn Fn(&str) -> boo
 /// ([`ParseContext::activated_chain_root`]). The proof is cleared afterwards
 /// even when the parse never reached a chain body, because `ctx` outlives this
 /// one parse.
+/// CR 700.3: the pile-separation block is one effect on an activated or
+/// loyalty ability (Liliana of the Veil −6), as on the spell path; chain
+/// parsing would split it into an unrecognized "separate" clause and a stray
+/// sacrifice.
+fn activated_pile_ir(text: &str, ctx: &ParseContext) -> Option<AbilityIr> {
+    let pile = crate::parser::oracle_separate_piles::parse_separate_into_piles_ir(
+        text,
+        AbilityKind::Activated,
+        ctx,
+    )?;
+    Some(AbilityIr {
+        source_text: text.to_string(),
+        body: pile.effect_chain(AbilityKind::Activated),
+        shell: AbilityShellIr::default(),
+        die_results: vec![],
+        root_transforms: vec![],
+        modal: None,
+    })
+}
+
 fn parse_activated_effect_ir(text: &str, ctx: &mut ParseContext) -> AbilityIr {
+    if let Some(ir) = activated_pile_ir(text, ctx) {
+        return ir;
+    }
     ctx.resolved_chain_root = ctx.activated_chain_root;
     let ir = parse_ability_ir_with_context(text, AbilityKind::Activated, ctx);
     ctx.resolved_chain_root = ResolvedChainRoot::Unproven;

@@ -4586,21 +4586,20 @@ fn parse_life_lost_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         ));
     }
     alt((
+        // CR 119.3: "[the ]total amount of life your opponents [have ]lost this
+        // turn" — Florian, Voldaren Scion prints it without "have".
         value(
             QuantityRef::LifeLostThisTurn {
                 player: PlayerScope::Opponent {
                     aggregate: AggregateFunction::Sum,
                 },
             },
-            tag("the total amount of life your opponents have lost this turn"),
-        ),
-        value(
-            QuantityRef::LifeLostThisTurn {
-                player: PlayerScope::Opponent {
-                    aggregate: AggregateFunction::Sum,
-                },
-            },
-            tag("total amount of life your opponents have lost this turn"),
+            (
+                opt(tag("the ")),
+                tag("total amount of life your opponents "),
+                opt(tag("have ")),
+                tag("lost this turn"),
+            ),
         ),
         value(
             QuantityRef::LifeLostThisTurn {
