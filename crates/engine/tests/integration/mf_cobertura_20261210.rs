@@ -2050,3 +2050,148 @@ fn lote11_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+// ---- Grupo de 5 a 9 decks (11/12/2026) ----
+
+/// (P1 life, P1 graveyard size) after `line` resolves targeting P1.
+fn drain_and_mill(line: &str) -> (i32, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Drain Test", false, line)
+        .id();
+    scenario.with_library_top(P1, &["Top A", "Top B"]);
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).free_cast().target_player(P1).resolve();
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        state.players[P1.0 as usize].life,
+        state.players[P1.0 as usize].graveyard.len(),
+    )
+}
+
+/// CR 701.17a + CR 608.2c: Krydle of Baldur's Gate — "that player loses 1
+/// life and mills a card" is two instructions; the mill used to be dropped.
+#[test]
+fn krydle_player_loses_life_and_mills_a_card() {
+    assert_eq!(
+        drain_and_mill("Target player loses 1 life."),
+        (19, 0),
+        "control: life loss alone mills nothing"
+    );
+    assert_eq!(
+        drain_and_mill("Target player loses 1 life and mills a card."),
+        (19, 1),
+        "the mill conjunct resolves too"
+    );
+}
+
+const REQUIEM_GRANTED_TRIGGER: &str =
+    "Whenever this creature is dealt damage, you draw that many cards and lose that much life.";
+
+/// (P0 cards drawn, P0 life) after a 2-damage spell hits the Requiem creature
+/// (`at_creature`) or the opponent.
+fn requiem_after_shock(at_creature: bool) -> (usize, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario
+        .add_creature_from_oracle(P0, "Requiem Host", 2, 5, REQUIEM_GRANTED_TRIGGER)
+        .id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    scenario.with_library_top(P0, &["Draw A", "Draw B", "Draw C"]);
+    let mut runner = scenario.build();
+    let before = runner.state().players[P0.0 as usize].hand.len();
+    let cast = runner.cast(shock).free_cast();
+    let _ = if at_creature {
+        cast.target_object(host).resolve()
+    } else {
+        cast.target_player(P1).resolve()
+    };
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        state.players[P0.0 as usize].hand.len() + 1 - before,
+        state.players[P0.0 as usize].life,
+    )
+}
+
+/// CR 119.3 + CR 120.3: Requiem Monolith's granted trigger draws that many
+/// cards AND loses that much life — the life loss used to be swallowed.
+#[test]
+fn requiem_monolith_draws_and_loses_that_much() {
+    assert_eq!(
+        requiem_after_shock(false),
+        (0, 20),
+        "control: damage elsewhere does nothing"
+    );
+    assert_eq!(
+        requiem_after_shock(true),
+        (2, 18),
+        "2 damage: draw two, lose two"
+    );
+}
+
+/// (P1 rad, P1 poison) after `line` resolves targeting P1, starting at 3 rad
+/// and 2 poison.
+fn rad_after(line: &str) -> (u32, u32) {
+    use engine::types::player::PlayerCounterKind;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "RadAway", false, line)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let player = &mut runner.state_mut().players[P1.0 as usize];
+        player.add_player_counters(&PlayerCounterKind::Rad, 3);
+        player.add_player_counters(&PlayerCounterKind::Poison, 2);
+    }
+    let _ = runner.cast(spell).free_cast().target_player(P1).resolve();
+    runner.advance_until_stack_empty();
+    let player = &runner.state().players[P1.0 as usize];
+    (
+        player.player_counter(&PlayerCounterKind::Rad),
+        player.player_counter(&PlayerCounterKind::Poison),
+    )
+}
+
+/// CR 122.1: Survivor's Med Kit — "Target player loses all rad counters"
+/// removes every rad counter and only rad counters.
+#[test]
+fn survivors_med_kit_removes_only_rad_counters() {
+    assert_eq!(
+        rad_after("Target player gains 1 life."),
+        (3, 2),
+        "control: counters stay"
+    );
+    assert_eq!(
+        rad_after("Target player loses all rad counters."),
+        (0, 2),
+        "every rad counter leaves, poison stays"
+    );
+}
+
+const KRYDLE_TRIGGER: &str = "Whenever Krydle deals combat damage to a player, that player \
+loses 1 life and mills a card, then you gain 1 life and scry 1.";
+const REQUIEM_MONOLITH: &str = "{T}: Until end of turn, target creature gains \"Whenever this \
+creature is dealt damage, you draw that many cards and lose that much life.\" That creature's \
+controller may have this artifact deal 1 damage to it. Activate only as a sorcery.";
+const MED_KIT_RADAWAY: &str = "Target player loses all rad counters.";
+
+#[test]
+fn grupo_5_9_cards_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        ("Krydle of Baldur's Gate", &["Creature"][..], KRYDLE_TRIGGER),
+        ("Requiem Monolith", &["Artifact"][..], REQUIEM_MONOLITH),
+        ("Survivor's Med Kit", &["Sorcery"][..], MED_KIT_RADAWAY),
+    ] {
+        assert_eq!(
+            gaps_with_keywords(name, &[], types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

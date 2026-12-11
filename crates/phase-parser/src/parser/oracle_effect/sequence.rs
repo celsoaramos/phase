@@ -3677,6 +3677,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // control and lose life equal to that permanent's mana value" (Jhoira,
     // Weatherlight Corsair) — the life loss is its own instruction.
     .or(value((), tag("lose life equal to ")))
+    // CR 119.3 + CR 608.2c: "you draw that many cards and lose that much life"
+    // (Requiem Monolith's granted trigger) — the life loss is its own
+    // instruction. Narrow to the anaphoric amount so "loses all abilities"
+    // continuations are untouched.
+    .or(value((), tag("lose that much life")))
     // CR 701.20a (issue #516): "reveal " as an imperative clause starter so
     // chains like "choose land or nonland and reveal cards from the top of
     // your library ..." split at the bare " and " and each half reaches its
@@ -3709,6 +3714,10 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // cluster over and trip the `Choice<...>` trait-bound check at compile
     // time.
     .or(value((), tag("puts ")))
+    // CR 701.17a + CR 608.2c: third-person "mills" — "that player loses 1 life
+    // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
+    // the imperative `mill ` arm above with the subject carried over.
+    .or(value((), tag("mills ")))
     // CR 301.5b + CR 608.2c: these attach forms are imperative game actions,
     // not noun-phrase continuations. Keep the matcher narrow so name-based
     // chains like "put counters on it and attach Fractal Harness to it" stay

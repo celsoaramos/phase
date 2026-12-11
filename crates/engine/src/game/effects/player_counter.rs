@@ -415,6 +415,83 @@ pub fn resolve(
     Ok(())
 }
 
+/// CR 122.1 + CR 122.8: the player-counter kind a removal names, when it is
+/// one only players carry (poison, rad, experience, ticket). Those counters
+/// never sit on a permanent, so a "remove/lose all <kind> counters" aimed at a
+/// player must drain the player, not look for objects.
+pub(super) fn player_counter_kind_for(
+    counter_type: &crate::types::counter::CounterType,
+) -> Option<PlayerCounterKind> {
+    match counter_type.as_str().as_ref() {
+        "poison" => Some(PlayerCounterKind::Poison),
+        "rad" => Some(PlayerCounterKind::Rad),
+        "experience" => Some(PlayerCounterKind::Experience),
+        "ticket" => Some(PlayerCounterKind::Ticket),
+        _ => None,
+    }
+}
+
+/// CR 122.1 + CR 122.8: remove `count` counters of `kind` (every one when
+/// `count` is negative, the "remove all" sentinel) from each player the
+/// removal addresses — the chosen target player(s), or the context player for
+/// a context-ref filter (Survivor's Med Kit: "Target player loses all rad
+/// counters"). Returns whether any player was addressed, so the caller knows
+/// the removal was a player removal.
+pub(super) fn remove_player_counters_of_kind(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    target: &crate::types::ability::TargetFilter,
+    kind: PlayerCounterKind,
+    count: i32,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let players: Vec<PlayerId> = if target.is_context_ref() {
+        super::resolve_player_for_context_ref(state, ability, target)
+            .into_iter()
+            .collect()
+    } else {
+        ability
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetRef::Player(pid) => Some(*pid),
+                _ => None,
+            })
+            .collect()
+    };
+    if players.is_empty() {
+        return false;
+    }
+    for player_id in players {
+        let Some(have) = state
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .map(|player| player.player_counter(&kind))
+        else {
+            continue;
+        };
+        let removed = if count < 0 {
+            have
+        } else {
+            have.min(count as u32)
+        };
+        if removed == 0 {
+            continue;
+        }
+        let delta = -(removed as i32);
+        state
+            .resolve_and_apply_player_edit(player_id, ResolvedPlayerEdit::Counter { kind, delta })
+            .expect("live player counter removal must apply");
+        events.push(GameEvent::PlayerCounterChanged {
+            player: player_id,
+            counter_kind: kind,
+            delta,
+        });
+    }
+    true
+}
+
 /// CR 122.1: Remove every counter of every kind from the resolving
 /// target player(s). Covers "target opponent loses all counters" (Suncleanser)
 /// and "each opponent loses all counters" (Final Act). Clears both the

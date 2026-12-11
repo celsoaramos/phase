@@ -3540,6 +3540,38 @@ pub fn resolve_remove(
         _ => (Some(CounterType::Plus1Plus1), 1),
     };
 
+    // CR 122.1 + CR 122.8: poison, rad, experience and ticket counters live on
+    // players. A removal naming one of them drains the addressed player
+    // (Survivor's Med Kit: "Target player loses all rad counters").
+    if let (
+        Some(kind),
+        Effect::RemoveCounter {
+            target: removal_target,
+            ..
+        },
+    ) = (
+        counter_type
+            .as_ref()
+            .and_then(super::player_counter::player_counter_kind_for),
+        &ability.effect,
+    ) {
+        if super::player_counter::remove_player_counters_of_kind(
+            state,
+            ability,
+            removal_target,
+            kind,
+            raw_count,
+            events,
+        ) {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id: ability.source_id,
+                subject: None,
+            });
+            return Ok(());
+        }
+    }
+
     let targets = counter_removal_targets(state, ability);
     let mut remaining = Vec::new();
     for obj_id in targets {

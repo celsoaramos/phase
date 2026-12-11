@@ -95643,10 +95643,13 @@ fn draw_that_many_reads_through_the_slot() {
         &["Artifact"],
     );
     let requiem = to_json(&requiem);
+    // CR 119.3 + CR 608.2c: "draw that many cards and lose that much life" is
+    // two instructions — the granted trigger draws AND loses life.
     assert!(
-        !serialized_effects(&requiem, "Unimplemented").is_empty()
-            && serialized_effects(&requiem, "Draw").is_empty(),
-        "the granted trigger's dropped life loss is now an honest gap: {requiem}"
+        serialized_effects(&requiem, "Unimplemented").is_empty()
+            && !serialized_effects(&requiem, "Draw").is_empty()
+            && !serialized_effects(&requiem, "LoseLife").is_empty(),
+        "the granted trigger draws and loses life: {requiem}"
     );
 
     let offset = |offset| QuantityExpr::Offset {

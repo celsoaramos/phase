@@ -16356,6 +16356,9 @@ fn parse_exchange_slot(phrase: &str) -> Option<(TargetFilter, Option<MultiTarget
 ///    filter out of the subject; the effect resolves against that chosen
 ///    player.
 fn try_parse_lose_all_player_counters(text: &str, lower: &str) -> Option<Effect> {
+    if let Some(effect) = try_parse_lose_all_player_counters_of_kind(text) {
+        return Some(effect);
+    }
     // Case 1: bare predicate after subject-strip — "lose all counters" /
     // "loses all counters" (trailing period already stripped by the dispatch).
     let bare = lower.trim().trim_end_matches('.').trim();
@@ -16389,6 +16392,46 @@ fn try_parse_lose_all_player_counters(text: &str, lower: &str) -> Option<Effect>
         return Some(Effect::LoseAllPlayerCounters { target: filter });
     }
 
+    None
+}
+
+/// CR 122.1 + CR 122.8: "lose(s) all <kind> counters" (Survivor's Med Kit:
+/// "Target player loses all rad counters") — the player-scoped removal of one
+/// counter kind, the same effect as "remove all <kind> counters from <player>".
+/// The bare predicate addresses the scoped/controlling player; an explicit
+/// subject is parsed as the target.
+fn try_parse_lose_all_player_counters_of_kind(text: &str) -> Option<Effect> {
+    fn kind_tail(input: &str) -> OracleResult<'_, crate::types::counter::CounterType> {
+        let (input, _) = alt((tag("loses all "), tag("lose all "))).parse(input)?;
+        // The counter name is one word ("rad", "poison", "+1/+1"); any kind the
+        // shared counter vocabulary names, the same reader "remove all <kind>
+        // counters from …" uses.
+        let (input, raw) = verify(take_until(" counters"), |raw: &str| {
+            !raw.is_empty() && !raw.contains(' ')
+        })
+        .parse(input)?;
+        let kind = crate::types::counter::parse_counter_type(raw);
+        let (input, _) = tag(" counters").parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        Ok((input, kind))
+    }
+    let remove_all = |kind, target| Effect::RemoveCounter {
+        counter_type: Some(kind),
+        count: QuantityExpr::Fixed { value: -1 },
+        target,
+    };
+    let trimmed = text.trim();
+    let trimmed_lower = trimmed.to_lowercase();
+    let (before, kind, _) = nom_primitives::scan_preceded(&trimmed_lower, kind_tail)?;
+    let subject = trimmed[..before.len()].trim();
+    if subject.is_empty() {
+        return Some(remove_all(kind, TargetFilter::Controller));
+    }
+    let (filter, remainder) = parse_target(subject);
+    if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
+        return Some(remove_all(kind, filter));
+    }
     None
 }
 

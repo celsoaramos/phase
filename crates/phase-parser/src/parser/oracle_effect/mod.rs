@@ -34100,6 +34100,21 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         {
             *target = subject_filter;
         }
+        // CR 122.1 + CR 122.8: "Target player loses all rad counters"
+        // (Survivor's Med Kit) — a removal of a counter only players carry
+        // names its player recipient through the clause subject.
+        Effect::RemoveCounter {
+            counter_type: Some(kind),
+            target,
+            ..
+        } if *target == TargetFilter::Controller
+            && matches!(
+                kind.as_str().as_ref(),
+                "poison" | "rad" | "experience" | "ticket"
+            ) =>
+        {
+            *target = subject_filter;
+        }
         // CR 500.7: "target player takes an extra turn" — inject subject target
         Effect::ExtraTurn { target, count: _ } if *target == TargetFilter::Controller => {
             *target = subject_filter;
