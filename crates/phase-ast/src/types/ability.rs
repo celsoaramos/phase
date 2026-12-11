@@ -10790,7 +10790,8 @@ pub fn filter_reads_declared_slot(filter: &TargetFilter) -> bool {
 ///
 /// Upgrade path, ascending cost: `HasSupertype` and `Named` are answerable from `record.supertypes`
 /// / `record.name` TODAY — one matcher arm plus one line here. `FaceDown` (Tunnel Tipster),
-/// `Token`/`NonToken` and `Tapped` need a new snapshot field on `BattlefieldEntryRecord`.
+/// `Tapped` needs a new snapshot field on `BattlefieldEntryRecord`
+/// (`Token`/`NonToken` read `is_token`, snapshotted at entry).
 ///
 /// `TypedFilter::type_filters` is intentionally NOT screened: `entry_type_filter_matches` is
 /// exhaustive; `Instant`/`Sorcery` answer `false` per CR 403.3, whose negation is correctly
