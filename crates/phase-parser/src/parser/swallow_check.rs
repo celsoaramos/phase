@@ -7703,7 +7703,8 @@ If you sang a song the whole time you were searching and shuffling, you may unta
 
     /// THE COLLAPSE, PINNED BY NAME.
     ///
-    /// Aether Revolt raises TWO swallowed semantics from ONE physical source line: an
+    /// Aether Revolt's line (under a flavor-word label — see the fixture) raises TWO
+    /// swallowed semantics from ONE physical source line: an
     /// `as long as` revolt condition and an `if … would … instead` replacement condition.
     /// They are genuinely distinct clauses — and their diagnostics carry the SAME
     /// `unit_span`, so a consumer cannot locate them separately.
@@ -7718,7 +7719,11 @@ If you sang a song the whole time you were searching and shuffling, you may unta
     /// test, rather than leave a silently stale collapse behind.
     #[test]
     fn same_line_clauses_share_the_unit_span_until_subline_item_spans_exist() {
-        let text = "Revolt — As long as a permanent left the battlefield under your control \
+        // A flavor-word label ("Glimmer —"), not the printed ability word
+        // "Revolt —": the ability word is peeled and the gate is then read, so
+        // the printed card no longer swallows anything. A label the parser does
+        // not peel keeps the line's two swallowed clauses for these pins.
+        let text = "Glimmer — As long as a permanent left the battlefield under your control \
                     this turn, if a source you control would deal noncombat damage to an \
                     opponent or a permanent an opponent controls, it deals that much damage \
                     plus 2 instead.\nWhenever you get one or more {E}, this enchantment deals \
@@ -7791,7 +7796,11 @@ If you sang a song the whole time you were searching and shuffling, you may unta
     /// A finding names every item the audit consulted — never one hand-picked id.
     #[test]
     fn findings_carry_the_units_pooled_evidence_items() {
-        let text = "Revolt — As long as a permanent left the battlefield under your control \
+        // A flavor-word label ("Glimmer —"), not the printed ability word
+        // "Revolt —": the ability word is peeled and the gate is then read, so
+        // the printed card no longer swallows anything. A label the parser does
+        // not peel keeps the line's two swallowed clauses for these pins.
+        let text = "Glimmer — As long as a permanent left the battlefield under your control \
                     this turn, if a source you control would deal noncombat damage to an \
                     opponent or a permanent an opponent controls, it deals that much damage \
                     plus 2 instead.\nWhenever you get one or more {E}, this enchantment deals \

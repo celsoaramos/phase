@@ -13753,6 +13753,46 @@ pub fn parse_trigger_condition(
     condition: &str,
     ctx: &mut ParseContext,
 ) -> (TriggerMode, TriggerDefinition) {
+    let pre_diagnostics = ctx.diagnostics.len();
+    let (mode, def) = parse_trigger_condition_inner(condition, ctx);
+    if !matches!(mode, TriggerMode::Unknown(_)) {
+        return (mode, def);
+    }
+    // CR 603.2 + CR 603.4: a zone-change event qualified by a trailing "during
+    // your turn" (Crawling Infestation: "whenever one or more creature cards are
+    // put into your graveyard from anywhere during your turn") is the same event
+    // restricted to the controller's turn. Only taken when the full clause is
+    // otherwise unreadable and the bare clause is a zone-change event.
+    let lower = condition.to_lowercase();
+    if let Some(stripped_len) = lower.strip_suffix(" during your turn").map(str::len) {
+        let saved = ctx.diagnostics.split_off(pre_diagnostics);
+        let (bare_mode, mut bare_def) =
+            parse_trigger_condition_inner(&condition[..stripped_len], ctx);
+        if matches!(
+            bare_mode,
+            TriggerMode::ChangesZone | TriggerMode::ChangesZoneAll
+        ) {
+            // A condition, not a constraint: a later "triggers only once each
+            // turn" sets the constraint and must not erase the turn window.
+            bare_def.condition = Some(and_trigger_conditions(
+                bare_def.condition.take(),
+                TriggerCondition::DuringPlayersTurn {
+                    player: PlayerFilter::Controller,
+                },
+            ));
+            return (bare_mode, bare_def);
+        }
+        ctx.diagnostics.truncate(pre_diagnostics);
+        ctx.diagnostics.extend(saved);
+        ctx.pending_trigger_subject_clause = None;
+    }
+    (mode, def)
+}
+
+fn parse_trigger_condition_inner(
+    condition: &str,
+    ctx: &mut ParseContext,
+) -> (TriggerMode, TriggerDefinition) {
     // CR 508.1m + CR 603.2: A trailing "while [state]" gate on the trigger event
     // is one of two rules-distinct forms (see `strip_while_state_clause`). Strip
     // it before mode dispatch, then dispatch on the classification.

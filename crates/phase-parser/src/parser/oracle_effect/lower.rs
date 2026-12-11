@@ -6505,6 +6505,14 @@ pub(super) fn strip_each_player_subject(
         return (Some(attr_scope), deconjugated);
     }
 
+    // CR 119.1 + CR 104.3: "with exactly N life" restricts the player set to
+    // those whose life total is N (Triskaidekaphobia: "each player with exactly
+    // 13 life loses the game").
+    if let Some((life_scope, after_clause)) = strip_exact_life_clause(&scope, rest) {
+        let deconjugated = subject::deconjugate_verb(&after_clause);
+        return (Some(life_scope), deconjugated);
+    }
+
     // CR 101.4 + CR 608.2d: "who [didn't] chose/choose the highest/lowest
     // number" restricts the player set to those whose secretly-chosen number
     // matches (or fails to match) the cross-player extremum — Wheel of
@@ -7169,6 +7177,41 @@ fn strip_controls_permanent_clause(
 /// Covers counters, hand size, cards drawn, and battlefield-entry predicates via
 /// `parse_player_attribute_attr_clause`. Returns `PlayerFilter::PlayerAttribute`
 /// and the verb-phrase remainder.
+/// CR 119.1: "with exactly N life <verb …>" — the players whose life total is
+/// exactly N. Only the exact form; the clause must be followed by a verb phrase.
+fn strip_exact_life_clause(base: &PlayerFilter, rest: &str) -> Option<(PlayerFilter, String)> {
+    use crate::types::ability::{PlayerRelation, PlayerScope};
+    let relation = match base {
+        PlayerFilter::Opponent => PlayerRelation::Opponent,
+        PlayerFilter::All => PlayerRelation::All,
+        _ => return None,
+    };
+    let lower = rest.to_lowercase();
+    let (count, remainder) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = tag::<_, _, OracleError<'_>>("with exactly ").parse(i)?;
+        let (i, n) = nom_primitives::parse_number(i)?;
+        let (i, _) = tag(" life ").parse(i)?;
+        Ok((i, n))
+    })?;
+    let verb_phrase = remainder.trim_start();
+    if verb_phrase.is_empty() {
+        return None;
+    }
+    Some((
+        PlayerFilter::PlayerAttribute {
+            relation,
+            attr: Box::new(QuantityRef::LifeTotal {
+                player: PlayerScope::ScopedPlayer,
+            }),
+            comparator: Comparator::EQ,
+            value: Box::new(QuantityExpr::Fixed {
+                value: count as i32,
+            }),
+        },
+        verb_phrase.to_string(),
+    ))
+}
+
 fn strip_player_attribute_clause(
     base: &PlayerFilter,
     rest: &str,

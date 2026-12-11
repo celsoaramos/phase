@@ -9051,6 +9051,9 @@ fn parse_ownership_or_controller_suffix(
             tag("the voter").map(|_| ControllerRef::ScopedPlayer),
             tag("that player").map(|_| ControllerRef::TargetPlayer),
             tag("an opponent").map(|_| ControllerRef::Opponent),
+            // CR 108.3: "owned by another player" (Kothophed, Soul Hoarder) —
+            // any owner other than you.
+            tag("another player").map(|_| ControllerRef::Opponent),
             tag("you").map(|_| ControllerRef::You),
         )),
         alt((tag(" and controlled by").map(|_| true), success(false))),

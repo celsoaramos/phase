@@ -8998,6 +8998,18 @@ fn parse_damage_modification_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
+    // CR 604.2 + CR 611.3a: a leading "as long as <condition>, " gate (Aether
+    // Revolt's revolt line) gates the whole modification. A printed gate the
+    // typed surface cannot carry fails closed instead of becoming an
+    // unconditional boost.
+    let (norm_lower, prefix_condition) = match strip_as_long_as_condition_prefix(norm_lower) {
+        AsLongAsGate::Absent => (norm_lower, None),
+        AsLongAsGate::Parsed {
+            remainder,
+            condition,
+        } => (remainder, Some(*condition)),
+        AsLongAsGate::Unparsed => return None,
+    };
     // --- 1. Extract modification formula from the result clause ---
     // Scan for the modification formula at word boundaries using nom combinators.
     let modification = scan_damage_modification(norm_lower)?;
@@ -9040,6 +9052,14 @@ fn parse_damage_modification_replacement(
         // unconditional damage doubler.
         WhileAntecedent::Unparsed => return None,
         WhileAntecedent::Absent => {}
+    }
+    if let Some(condition) = prefix_condition {
+        def = match def.condition.take() {
+            Some(existing) => def.condition(ReplacementCondition::And {
+                conditions: vec![condition, existing],
+            }),
+            None => def.condition(condition),
+        };
     }
     Some(def)
 }
@@ -14384,6 +14404,15 @@ fn parse_damage_to_player_instead_followup(
 /// line, and the route lands it as `Effect::unimplemented`
 /// (`as_long_as_gate_is_unparsed`) instead of an unconditional shield.
 fn strip_as_long_as_condition_prefix(norm_lower: &str) -> AsLongAsGate<'_> {
+    // CR 207.2c: a leading ability-word label ("Revolt — As long as …", Aether
+    // Revolt) has no rules meaning; peel a KNOWN ability word so the gate is
+    // read. A flavor-word label is not peeled.
+    let norm_lower = opt(terminated(
+        super::oracle_modal::parse_known_ability_word_name,
+        alt((tag(" — "), tag(" – "), tag(" - "))),
+    ))
+    .parse(norm_lower)
+    .map_or(norm_lower, |(rest, _)| rest);
     let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("as long as ").parse(norm_lower) else {
         return AsLongAsGate::Absent;
     };

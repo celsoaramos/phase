@@ -1869,6 +1869,41 @@ fn parse_if_all_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCo
     ))
 }
 
+/// CR 701.20a + CR 202.3: "If cards with at least N different mana values are
+/// revealed this way, …" (Atemsis, All-Seeing: "you may reveal your hand").
+/// The preceding instruction reveals the controller's whole hand, so the count
+/// reads the distinct mana values among the cards in that hand; the gate holds
+/// only when that many differ (a land counts as mana value 0, CR 202.3a).
+fn parse_if_revealed_distinct_mana_values_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let (n, remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if cards with at least ").parse(input)?;
+        let (rest, n) = nom_primitives::parse_number(rest)?;
+        let (rest, _) =
+            tag::<_, _, OracleError<'_>>(" different mana values are revealed this way")
+                .parse(rest)?;
+        Ok((rest, n))
+    })?;
+    let hand = TypedFilter::default()
+        .controller(ControllerRef::You)
+        .properties(vec![FilterProp::InZone { zone: Zone::Hand }]);
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCountDistinct {
+                    filter: TargetFilter::Typed(hand),
+                    qualities: vec![SharedQuality::ManaValue],
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 608.2c + CR 406.6: "If the exiled card is a [type] card, ..." — gates a
 /// sub_ability / repeat-process loop on the type of the card just moved by the
 /// preceding step. `RevealedHasCardType` falls back to `last_zone_changed_ids`
@@ -2292,6 +2327,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_all_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_exiled_card_type_conditional(text) {

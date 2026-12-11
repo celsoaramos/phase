@@ -12126,6 +12126,27 @@ fn default_equip_target_filter() -> TargetFilter {
 }
 
 fn parse_equip_cost(cost_text: &str) -> AbilityCost {
+    // CR 702.6a: "Equip <quality> <cost>" — when the words before the first mana
+    // symbol are the attach-target descriptor (Robe of the Archmagi: "Equip
+    // Shaman, Warlock, or Wizard {1}"), the cost starts at that symbol; the
+    // descriptor's commas are a type list, not cost separators.
+    let lower = cost_text.to_ascii_lowercase();
+    if let Some(brace) = lower.find('{') {
+        let descriptor = lower[..brace].trim();
+        if !descriptor.is_empty()
+            && tag::<_, _, OracleError<'_>>("pay")
+                .parse(descriptor)
+                .is_err()
+        {
+            let (_, rest) = super::oracle_target::parse_type_phrase_folding(descriptor);
+            if rest.trim().is_empty() {
+                let cost = parse_oracle_cost(cost_text[brace..].trim());
+                if !matches!(cost, AbilityCost::Unimplemented { .. }) {
+                    return cost;
+                }
+            }
+        }
+    }
     let cost = parse_oracle_cost(cost_text);
     if !matches!(cost, AbilityCost::Unimplemented { .. }) {
         return cost;
