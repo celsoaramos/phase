@@ -2195,3 +2195,91 @@ fn grupo_5_9_cards_have_no_coverage_gaps() {
         );
     }
 }
+
+// ---- Grupo de 2 a 4 decks (11/12/2026) ----
+
+/// Cards drawn by "Draw a card if you control an enchanted creature." with a
+/// creature you control that does (`enchanted`) or doesn't carry an Aura.
+fn concord_draws(enchanted: bool) -> usize {
+    use engine::game::game_object::AttachTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P0, "Host", 2, 2).id();
+    let aura = scenario
+        .add_creature(P0, "Pacifism Stand-in", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["enchant"], "Enchant creature")
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Concord Mode",
+            false,
+            "Draw a card if you control an enchanted creature.",
+        )
+        .id();
+    scenario.with_library_top(P0, &["Drawn"]);
+    let mut runner = scenario.build();
+    if enchanted {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&aura)
+            .unwrap()
+            .attached_to = Some(AttachTarget::Object(host));
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&host)
+            .unwrap()
+            .attachments
+            .push(aura);
+        runner.state_mut().layers_dirty.mark_full();
+    }
+    let before = runner.state().players[P0.0 as usize].hand.len();
+    let _ = runner.cast(spell).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    runner.state().players[P0.0 as usize].hand.len() + 1 - before
+}
+
+/// CR 303.4: Concord with the Kami / Lord Skitter's Blessing — "if you control
+/// an enchanted creature" checks for a creature with an Aura attached.
+#[test]
+fn concord_with_the_kami_draws_only_with_an_enchanted_creature() {
+    assert_eq!(
+        concord_draws(false),
+        0,
+        "control: no Aura attached, no draw"
+    );
+    assert_eq!(concord_draws(true), 1, "an enchanted creature: draw");
+}
+
+const CONCORD_WITH_THE_KAMI: &str = "At the beginning of your end step, choose one or more \u{2014}
+\u{2022} Put a +1/+1 counter on target creature with a counter on it.
+\u{2022} Draw a card if you control an enchanted creature.
+\u{2022} Create a 1/1 colorless Spirit creature token if you control an equipped creature.";
+const LORD_SKITTERS_BLESSING_UPKEEP: &str = "At the beginning of your draw step, if you control \
+an enchanted creature, you lose 1 life and you draw an additional card.";
+
+#[test]
+fn grupo_2_4_cards_have_no_coverage_gaps() {
+    for (name, types, oracle) in [
+        (
+            "Concord with the Kami",
+            &["Enchantment"][..],
+            CONCORD_WITH_THE_KAMI,
+        ),
+        (
+            "Lord Skitter's Blessing",
+            &["Enchantment"][..],
+            LORD_SKITTERS_BLESSING_UPKEEP,
+        ),
+    ] {
+        assert_eq!(
+            gaps_with_keywords(name, &[], types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

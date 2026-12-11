@@ -3346,9 +3346,17 @@ fn parse_type_phrase_folding_unbound<'a>(
             .parse(rest)
             .map(|(r, _)| r)
             .ok();
+        // CR 303.4 + CR 301.5: "an enchanted creature" / "an equipped
+        // creature" (Concord with the Kami) — the attachment adjective below
+        // is a type-phrase lead once the article is gone.
+        let after_attachment = alt((tag::<_, _, OracleError<'_>>("enchanted "), tag("equipped ")))
+            .parse(rest)
+            .map(|(r, _)| r)
+            .ok();
         if starts_with_type_phrase_lead(rest)
             || starts_with_commander_word(rest)
             || after_other.is_some_and(starts_with_type_phrase_lead)
+            || after_attachment.is_some_and(starts_with_type_phrase_lead)
         {
             pos += matched.len();
         }
