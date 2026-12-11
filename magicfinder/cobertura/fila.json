@@ -31,8 +31,8 @@
   },
   {
    "carta": "Liliana of the Veil",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 11/12/2026 (card/mf-cobertura-20261211-o)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261211-o"
   },
   {
    "carta": "Thundermane Dragon",
@@ -63,8 +63,8 @@
   },
   {
    "carta": "Teferi's Reproach",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 11/12/2026 (card/mf-cobertura-20261211-o)"
+   "estado": "bloqueada",
+   "motivo": "falta duração 'até o próximo turno DAQUELE jogador' para o jogador alvo; o parser recusa de propósito sem quem a cumpra no motor"
   },
   {
    "carta": "Kefka, Dancing Mad",
@@ -92,8 +92,8 @@
   },
   {
    "carta": "Hope of Ghirapur",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 11/12/2026 (card/mf-cobertura-20261211-o)"
+   "estado": "bloqueada",
+   "motivo": "o alvo jogador de uma restrição é sempre um jogador qualquer (TargetFilter::Player); 'jogador que recebeu dano de combate de ~ neste turno' precisa de filtro no alvo da restrição (AST + alvo no motor)"
   },
   {
    "carta": "Duplicant",
@@ -105,8 +105,8 @@
   },
   {
    "carta": "Florian, Voldaren Scion",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 11/12/2026 (card/mf-cobertura-20261211-o)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261211-o"
   },
   {
    "carta": "Mirri, Weatherlight Duelist",
@@ -127,8 +127,8 @@
   },
   {
    "carta": "Jegantha, the Wellspring",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 11/12/2026 (card/mf-cobertura-20261211-o)"
+   "estado": "bloqueada",
+   "motivo": "falta restrição de mana 'não pode pagar custo genérico'; mexe no pagamento"
   },
   {
    "carta": "Waterbending Lesson",
