@@ -1039,3 +1039,273 @@ fn teferis_time_twist_returns_a_creature_with_a_counter() {
     );
     assert_eq!(time_twist_counters(false), 0, "a noncreature gets nothing");
 }
+
+const KOZILEKS_UNSEALING: &str = "Whenever you cast a creature spell with mana value 4, 5, or 6, create two 0/1 colorless Eldrazi Spawn creature tokens with \"Sacrifice this token: Add {C}.\"";
+
+/// `count` unrestricted colorless mana for the pool.
+fn colorless_mana(count: u32) -> Vec<engine::types::mana::ManaUnit> {
+    use engine::types::identifiers::ObjectId;
+    use engine::types::mana::{ManaPipId, ManaType, ManaUnit};
+    (0..count)
+        .map(|i| ManaUnit {
+            color: ManaType::Colorless,
+            source_id: ObjectId(9_000 + u64::from(i)),
+            pip_id: ManaPipId(0),
+            supertype: None,
+            source_could_produce_two_or_more_colors: false,
+            restrictions: vec![],
+            grants: vec![],
+            expiry: None,
+        })
+        .collect()
+}
+
+fn spawns_after_casting(mana_value: u32) -> usize {
+    use engine::types::mana::ManaCost;
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Kozilek's Unsealing", KOZILEKS_UNSEALING);
+    let creature = scenario
+        .add_creature_to_hand_from_oracle(P0, "Big One", 4, 4, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: mana_value,
+        })
+        .id();
+    scenario.with_mana_pool(P0, colorless_mana(mana_value));
+    let mut runner = scenario.build();
+    let _ = runner.cast(creature).resolve();
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().objects[&creature].zone == Zone::Battlefield,
+        "reach guard: the creature resolved"
+    );
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Eldrazi Spawn")
+        .count()
+}
+
+/// CR 202.3 + CR 603.2: Kozilek's Unsealing triggers for mana value 4, 5 and 6,
+/// not for 3 or 7.
+#[test]
+fn kozilek_unsealing_triggers_on_each_listed_mana_value() {
+    assert_eq!(spawns_after_casting(3), 0, "mana value 3: no trigger");
+    assert_eq!(spawns_after_casting(4), 2, "mana value 4");
+    assert_eq!(spawns_after_casting(5), 2, "mana value 5 (was missed)");
+    assert_eq!(spawns_after_casting(6), 2, "mana value 6 (was missed)");
+    assert_eq!(spawns_after_casting(7), 0, "mana value 7: no trigger");
+}
+
+/// Can a {1} creature be paid with one mana that only casts devoid spells?
+fn devoid_mana_casts(devoid: bool) -> bool {
+    use engine::types::identifiers::ObjectId;
+    use engine::types::keywords::KeywordKind;
+    use engine::types::mana::{ManaCost, ManaPipId, ManaRestriction, ManaType, ManaUnit};
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let creature = {
+        let mut builder = scenario.add_creature_to_hand_from_oracle(P0, "Scion", 1, 1, "");
+        builder.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        });
+        if devoid {
+            builder.with_keyword(Keyword::Devoid);
+        }
+        builder.id()
+    };
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit {
+            color: ManaType::Red,
+            source_id: ObjectId(9_999),
+            pip_id: ManaPipId(0),
+            supertype: None,
+            source_could_produce_two_or_more_colors: true,
+            restrictions: vec![ManaRestriction::OnlyForSpellWithKeywordKind(
+                KeywordKind::Devoid,
+            )],
+            grants: vec![],
+            expiry: None,
+        }],
+    );
+    let mut runner = scenario.build();
+    let _ = runner.cast(creature).try_resolve();
+    runner.state().objects[&creature].zone == Zone::Battlefield
+}
+
+/// CR 106.6 + CR 702.114a: Corrupted Crossroads' colored mana pays for a spell
+/// with devoid and for nothing else.
+#[test]
+fn corrupted_crossroads_mana_casts_only_devoid_spells() {
+    assert!(devoid_mana_casts(true), "a devoid spell can use the mana");
+    assert!(!devoid_mana_casts(false), "a spell without devoid can't");
+}
+
+const GYOME_END_STEP: &str = "At the beginning of your end step, create a number of Food tokens equal to the number of nontoken creatures you had enter the battlefield under your control this turn.";
+
+fn gyome_food_after(nontoken_creatures: usize, tokens: bool) -> usize {
+    use engine::types::zones::Zone;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Gyome, Master Chef", 5, 3, GYOME_END_STEP);
+    let creatures: Vec<_> = (0..nontoken_creatures)
+        .map(|i| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, &format!("Bear {i}"), 2, 2, "")
+                .id()
+        })
+        .collect();
+    let token_spell = tokens.then(|| {
+        scenario
+            .add_spell_to_hand_from_oracle(
+                P0,
+                "Raise the Alarm",
+                true,
+                "Create two 1/1 white Soldier creature tokens.",
+            )
+            .id()
+    });
+    let mut runner = scenario.build();
+    for creature in creatures {
+        let _ = runner.cast(creature).free_cast().resolve();
+        runner.advance_until_stack_empty();
+    }
+    if let Some(spell) = token_spell {
+        let _ = runner.cast(spell).free_cast().resolve();
+        runner.advance_until_stack_empty();
+    }
+    runner.advance_to_end_step();
+    if format!("{:?}", runner.state().waiting_for).starts_with("DeclareAttackers") {
+        runner.declare_attackers(&[]).expect("no attack");
+        runner.advance_to_end_step();
+    }
+    assert_eq!(
+        runner.state().phase,
+        Phase::End,
+        "reach guard: the end step"
+    );
+    runner.advance_until_stack_empty();
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Food")
+        .count()
+}
+
+/// CR 608.2i + CR 111.1: Gyome makes one Food per NONTOKEN creature that
+/// entered under your control this turn.
+#[test]
+fn gyome_makes_food_for_each_nontoken_creature_that_entered() {
+    assert_eq!(gyome_food_after(0, false), 0, "nothing entered");
+    assert_eq!(gyome_food_after(2, false), 2, "two creatures entered");
+    assert_eq!(
+        gyome_food_after(1, true),
+        1,
+        "the two Soldier tokens don't count"
+    );
+}
+
+const TYPHOID_MARY: &str = "Whenever Typhoid Mary attacks, choose one at random. If you discarded a card this turn, you choose one instead.\n• Mary — Create a Treasure token.\n• Typhoid Mary — Draw a card.\n• Bloody Mary — Each opponent loses 2 life and you gain 2 life.";
+
+/// After Typhoid Mary attacks, is the controller asked which mode?
+fn typhoid_mary_asks_for_the_mode(discarded: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mary = scenario
+        .add_creature_from_oracle(P0, "Typhoid Mary, Fractured", 4, 3, TYPHOID_MARY)
+        .id();
+    let rummage = discarded.then(|| {
+        scenario.add_card_to_hand(P0, "Spare Card");
+        scenario
+            .add_spell_to_hand_from_oracle(P0, "Rummage", false, "Discard a card.")
+            .id()
+    });
+    let mut runner = scenario.build();
+    if let Some(spell) = rummage {
+        let _ = runner.cast(spell).free_cast().resolve();
+        answer_prompts(&mut runner);
+        runner.advance_until_stack_empty();
+        assert_eq!(
+            runner
+                .state()
+                .cards_discarded_this_turn_by_player
+                .get(&P0)
+                .copied()
+                .unwrap_or(0),
+            1,
+            "reach guard: the card was discarded"
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(mary, AttackTarget::Player(P1))])
+        .expect("declare the attacker");
+    format!("{:?}", runner.state().waiting_for).starts_with("AbilityModeChoice")
+}
+
+/// CR 700.2: without a discard the game picks Typhoid Mary's mode at random;
+/// after a discard her controller chooses it.
+#[test]
+fn typhoid_mary_lets_you_choose_after_a_discard() {
+    assert!(
+        !typhoid_mary_asks_for_the_mode(false),
+        "no discard: the mode is random"
+    );
+    assert!(
+        typhoid_mary_asks_for_the_mode(true),
+        "after a discard you choose the mode"
+    );
+}
+
+/// The coverage gaps the deck screen would show for `oracle`, parse warnings
+/// included (the swallow detectors report through them).
+fn lote8_gaps(name: &str, types: &[&str], oracle: &str) -> Vec<String> {
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &[], &types, &[]);
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+/// The four lote-8 cards no longer carry a coverage gap.
+#[test]
+fn lote8_cards_have_no_coverage_gaps() {
+    let crossroads = "{T}: Add {C}.\n{T}, Pay 1 life: Add one mana of any color. Spend this mana only to cast a spell with devoid.";
+    for (name, types, oracle) in [
+        (
+            "Kozilek's Unsealing",
+            &["Enchantment"][..],
+            KOZILEKS_UNSEALING,
+        ),
+        ("Corrupted Crossroads", &["Land"][..], crossroads),
+        ("Gyome, Master Chef", &["Creature"][..], GYOME_END_STEP),
+        ("Typhoid Mary, Fractured", &["Creature"][..], TYPHOID_MARY),
+    ] {
+        assert_eq!(
+            lote8_gaps(name, types, oracle),
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}

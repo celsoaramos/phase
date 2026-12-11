@@ -1243,6 +1243,13 @@ pub fn modal_choice_for_player(
             };
             effective.max_choices = cap;
         }
+        // CR 700.2: "choose one at random. If <condition>, you choose one
+        // instead" — the condition turns the random pick into the chooser's.
+        if let ModalSelectionConstraint::ConditionalChosenSelection { condition } = constraint {
+            if modal_selection_condition_matches(state, player, source_id, condition, context) {
+                effective.selection = crate::types::ability::TargetSelectionMode::Chosen;
+            }
+        }
     }
     // CR 107.3m + CR 700.2d: dynamic modal max ("choose up to X") resolves the
     // cast {X} live and clamps to mode_count (a player can't choose more modes

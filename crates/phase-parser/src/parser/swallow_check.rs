@@ -2498,10 +2498,14 @@ fn def_tree_has_conditional_modal_max(def: &AbilityDefinition) -> bool {
 }
 
 fn modal_has_conditional_max(modal: &crate::types::ability::ModalChoice) -> bool {
+    // CR 700.2: both modal "instead" overrides — "choose both instead" (a
+    // conditional cap) and "you choose one instead" (a conditional chooser
+    // over a random pick, Typhoid Mary) — live on the modal header.
     modal.constraints.iter().any(|constraint| {
         matches!(
             constraint,
             ModalSelectionConstraint::ConditionalMaxChoices { .. }
+                | ModalSelectionConstraint::ConditionalChosenSelection { .. }
         )
     })
 }
@@ -5326,7 +5330,11 @@ fn detect_condition_if(
     }
     // CR 700.2a / CR 601.2b: a conditional modal cap is a casting-time choice gate.
     if evidence.any::<ModalSelectionConstraint>(|m| {
-        matches!(m, ModalSelectionConstraint::ConditionalMaxChoices { .. })
+        matches!(
+            m,
+            ModalSelectionConstraint::ConditionalMaxChoices { .. }
+                | ModalSelectionConstraint::ConditionalChosenSelection { .. }
+        )
     }) {
         return;
     }

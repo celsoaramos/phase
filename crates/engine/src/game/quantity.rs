@@ -1587,7 +1587,8 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
 fn modal_constraint_is_cast_stable_for_pre_cast(constraint: &ModalSelectionConstraint) -> bool {
     match constraint {
         ModalSelectionConstraint::DifferentTargetPlayers => true,
-        ModalSelectionConstraint::ConditionalMaxChoices { condition, .. } => match condition {
+        ModalSelectionConstraint::ConditionalMaxChoices { condition, .. }
+        | ModalSelectionConstraint::ConditionalChosenSelection { condition } => match condition {
             ModalSelectionCondition::Static { condition } => {
                 static_condition_is_cast_stable_for_pre_cast(condition)
             }

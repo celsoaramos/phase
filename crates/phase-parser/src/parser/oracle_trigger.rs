@@ -12970,6 +12970,32 @@ fn continues_spell_color_disjunction(after_comma: &str) -> bool {
     rest.is_empty() || tag::<_, _, OracleError<'_>>(",").parse(rest).is_ok()
 }
 
+/// CR 202.3: commas inside an enumerated number list ("a creature spell with
+/// mana value 4, 5, or 6" — Kozilek's Unsealing) separate list legs, not the
+/// condition from the effect. Both sides of the comma must be bare numbers, and
+/// the leg after it must close at a list comma or the clause end.
+fn continues_number_list(before: &str, after_comma: &str) -> bool {
+    let last_word = before.trim_end().rsplit(' ').next().unwrap_or("");
+    if all_consuming(nom::character::complete::digit1::<_, OracleError<'_>>)
+        .parse(last_word)
+        .is_err()
+    {
+        return false;
+    }
+    let trimmed = after_comma.trim_start();
+    let after_or = alt((
+        tag::<_, _, OracleError<'_>>("and/or "),
+        tag::<_, _, OracleError<'_>>("or "),
+    ))
+    .parse(trimmed)
+    .map(|(rest, _)| rest)
+    .unwrap_or(trimmed);
+    let Ok((rest, _)) = nom::character::complete::digit1::<_, OracleError<'_>>(after_or) else {
+        return false;
+    };
+    rest.is_empty() || tag::<_, _, OracleError<'_>>(",").parse(rest).is_ok()
+}
+
 pub(crate) fn find_effect_boundary(lower: &str) -> Option<usize> {
     use super::oracle_nom::primitives::split_once_on;
     let mut search_start = 0;
@@ -12982,6 +13008,7 @@ pub(crate) fn find_effect_boundary(lower: &str) -> Option<usize> {
             && !continues_serial_event_condition(after)
             && !continues_spell_quality_disjunction(after)
             && !continues_spell_color_disjunction(after)
+            && !continues_number_list(&lower[..comma_pos], after)
         {
             return Some(comma_pos);
         }
@@ -21226,7 +21253,11 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
             let mut scan = after;
             let mut cut = after;
             while let Ok((_, (_, rest))) = nom_primitives::split_once_on(scan, ", ") {
-                if starts_with_type_list_continuation(rest) {
+                let before_comma = &after[..after.len() - rest.len() - ", ".len()];
+                // CR 202.3: "with mana value 4, 5, or 6" keeps its number list.
+                if starts_with_type_list_continuation(rest)
+                    || continues_number_list(before_comma, rest)
+                {
                     scan = rest;
                 } else {
                     cut = &after[..after.len() - rest.len() - ", ".len()];

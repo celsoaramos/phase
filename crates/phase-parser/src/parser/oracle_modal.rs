@@ -763,6 +763,14 @@ pub(crate) fn parse_modal_header_ast(text: &str) -> Option<ModalHeaderAst> {
         if lower == "each mode must target a different player" {
             constraints.push(ModalSelectionConstraint::DifferentTargetPlayers);
         }
+        // CR 700.2: "If <condition>, you choose one instead." after a random
+        // header (Typhoid Mary, Fractured).
+        if let Ok((rest, condition)) = parse_conditional_chosen_selection(&lower) {
+            if rest.trim().is_empty() {
+                constraints
+                    .push(ModalSelectionConstraint::ConditionalChosenSelection { condition });
+            }
+        }
     }
 
     // CR 700.2b (override) + CR 701.9b (analogous): "choose one at random" — the
@@ -842,6 +850,18 @@ fn parse_modal_base_sentence(input: &str) -> nom::IResult<&str, (), OracleError<
     ))
     .parse(input)?;
     Ok((rest, ()))
+}
+
+/// CR 700.2: "if <condition>, you choose one instead" — the sentence that turns
+/// a random modal header into the controller's choice.
+fn parse_conditional_chosen_selection(
+    input: &str,
+) -> nom::IResult<&str, ModalSelectionCondition, OracleError<'_>> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, condition) = parse_modal_condition(rest)?;
+    let (rest, _) = tag(", you choose one instead").parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    Ok((rest, condition))
 }
 
 fn parse_modal_condition(

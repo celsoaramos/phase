@@ -6488,6 +6488,23 @@ fn parse_entered_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 }
 
 fn parse_entered_this_turn_clause(input: &str) -> OracleResult<'_, (&str, EnteredControlBinding)> {
+    // CR 608.2i: "<type> you had enter the battlefield under your control this
+    // turn" (Gyome, Master Chef) — the causative form of the same entry-event
+    // tally; the controller belongs to the entry event.
+    if let Ok(found) = pair(
+        take_until::<_, _, OracleError<'_>>(" you had enter"),
+        preceded(
+            pair(tag(" you had enter"), opt(tag(" the battlefield"))),
+            map(
+                parse_entry_event_controller,
+                EnteredControlBinding::EntryEvent,
+            ),
+        ),
+    )
+    .parse(input)
+    {
+        return Ok(found);
+    }
     pair(
         take_until(" that entered"),
         preceded(

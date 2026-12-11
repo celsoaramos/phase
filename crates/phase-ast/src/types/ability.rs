@@ -10811,6 +10811,8 @@ pub fn ledger_filter_is_evaluable(filter: &TargetFilter) -> bool {
                             | FilterProp::InZone { .. }
                             | FilterProp::WithKeyword { .. }
                             | FilterProp::Another
+                            | FilterProp::Token
+                            | FilterProp::NonToken
                     )
                 })
         }
@@ -35920,6 +35922,12 @@ pub enum ModalSelectionConstraint {
     /// CR 700.2: Each mode may only be chosen once per turn for this source.
     /// Oracle text: "choose one that hasn't been chosen this turn"
     NoRepeatThisTurn,
+    /// CR 700.2 + CR 700.2b: "Choose one at random. If <condition>, you choose
+    /// one instead." (Typhoid Mary, Fractured) — when the condition holds as
+    /// the modes are chosen, the controller picks the mode instead of the game.
+    ConditionalChosenSelection {
+        condition: ModalSelectionCondition,
+    },
     /// CR 700.2: Each mode may only be chosen once total for this source.
     /// Oracle text: "choose one that hasn't been chosen"
     NoRepeatThisGame,

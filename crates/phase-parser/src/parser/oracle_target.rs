@@ -8123,6 +8123,18 @@ pub(crate) fn parse_mana_value_suffix(
                 },
                 a,
             )
+        } else if let Some((values, a)) = parse_mana_value_comma_list(after_num_raw) {
+            // CR 202.3: "mana value 4, 5, or 6" (Kozilek's Unsealing) — an
+            // enumerated set of exact values, the list form of "N or M".
+            let mut props = vec![FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value,
+            }];
+            props.extend(values.into_iter().map(|value| FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value,
+            }));
+            (FilterProp::AnyOf { props }, a)
         } else if let Ok((a, _)) = tag::<_, _, OracleError<'_>>("or ").parse(after_num) {
             let (after, second_value) = nom_quantity::parse_quantity_expr_number(a).ok()?;
             (
@@ -8154,6 +8166,32 @@ pub(crate) fn parse_mana_value_suffix(
     // ", where X is <quantity>" clause (As Foretold). No-op for every other caller.
     let (prop, after) = rebind_bare_x_mana_value(prop, after);
     Some((prop, text.len() - after.len()))
+}
+
+/// CR 202.3: the tail of an enumerated mana-value list — ", 5, or 6" after
+/// the first value of "mana value 4, 5, or 6". Every element must be a
+/// number and the list must close with ", or <n>" (", and/or <n>" too), so a
+/// following clause (", create …") is never consumed. Returns the values after
+/// the first and the remainder.
+fn parse_mana_value_comma_list(input: &str) -> Option<(Vec<QuantityExpr>, &str)> {
+    let mut values = Vec::new();
+    let mut rest = input;
+    loop {
+        let (after_comma, _) = tag::<_, _, OracleError<'_>>(", ").parse(rest).ok()?;
+        if let Ok((after_or, _)) =
+            alt((tag::<_, _, OracleError<'_>>("or "), tag("and/or "))).parse(after_comma)
+        {
+            let (after, last) = nom_quantity::parse_quantity_expr_number(after_or).ok()?;
+            if values.is_empty() {
+                return None;
+            }
+            values.push(last);
+            return Some((values, after));
+        }
+        let (after, next) = nom_quantity::parse_quantity_expr_number(after_comma).ok()?;
+        values.push(next);
+        rest = after;
+    }
 }
 
 /// CR 107.3a + CR 202.3: Rebind a bare-`X` mana-value gate from an immediately
