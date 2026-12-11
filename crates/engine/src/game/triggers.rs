@@ -15075,7 +15075,6 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         CountScope::Controller
         | CountScope::Owner
         | CountScope::SourceChosenPlayer
-        | CountScope::RecipientController
         | CountScope::All
         | CountScope::Opponents => false,
     }
