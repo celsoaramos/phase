@@ -9,7 +9,8 @@
   },
   {
    "carta": "Necromancy",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor: lembrar se a mágica foi conjurada fora do tempo de feitiço (sacrifício na próxima limpeza) e o encantamento que vira Aura com 'enchant creature put onto the battlefield with ~' ao entrar"
   },
   {
    "carta": "Chronicle of Victory",
@@ -23,11 +24,13 @@
   },
   {
    "carta": "Lim-Dûl's Vault",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'As many times as you choose, you may pay 1 life, …' é laço aberto que o jogador repete pagando a cada volta, e 'the last cards you looked at this way' pede o conjunto da última volta; o motor não tem repetição opcional sem limite"
   },
   {
    "carta": "Patriarch's Bidding",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261211-21"
   },
   {
    "carta": "Liliana of the Veil",
@@ -42,7 +45,8 @@
   },
   {
    "carta": "Sower of Discord",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'choose two players' (o motor guarda um jogador escolhido) e 'the other chosen player' no gatilho de dano pedem par de jogadores escolhidos e a referência relativa ao outro"
   },
   {
    "carta": "Cover of Darkness",
@@ -51,7 +55,8 @@
   },
   {
    "carta": "Serra Paragon",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "permissão uma vez por turno que cobre 'jogar terreno OU conjurar permanente de valor ≤3' do cemitério com contador único, e a habilidade concedida ao permanente que entrou por ESSA permissão (o motor não sabe qual permissão autorizou a jogada)"
   },
   {
    "carta": "Firebender Ascension",
