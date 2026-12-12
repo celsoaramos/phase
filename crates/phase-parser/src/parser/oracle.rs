@@ -12825,6 +12825,78 @@ fn require_restriction_condition(condition_text: &str) -> Option<ActivationRestr
 /// dropping the condition — the pre-`SharedRestrictionParse` behavior — produced an
 /// ability that was rate-limited but otherwise activatable at will, which is not what
 /// any of these cards say.
+/// CR 702.151a: "reconfigure—pay {M} or {e}{e}…{e}" → (mana cost, energy amount).
+fn parse_reconfigure_mana_or_energy(lower: &str) -> Option<(ManaCost, u32)> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("reconfigure"),
+        alt((tag("\u{2014}"), tag(" \u{2014} "), tag("--"))),
+        tag("pay "),
+    )
+        .parse(lower)
+        .ok()?;
+    let (rest, mana_text) = take_until::<_, _, OracleError<'_>>(" or {e}")
+        .parse(rest)
+        .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" or ").parse(rest).ok()?;
+    let (rest, energy) = many1(tag::<_, _, OracleError<'_>>("{e}"))
+        .parse(rest)
+        .ok()?;
+    let tail = rest.trim();
+    if !(tail.is_empty() || tail == ".") {
+        return None;
+    }
+    let mana = crate::types::mana::parse_mtgjson_mana_cost(&mana_text.trim().to_uppercase());
+    if mana == ManaCost::zero() {
+        return None;
+    }
+    Some((mana, u32::try_from(energy.len()).ok()?))
+}
+
+/// CR 702.151a + CR 701.3d: the energy-cost twin of the synthesized reconfigure pair —
+/// attach to another target creature you control, and unattach while attached, both
+/// sorcery speed (mirrors `synthesize_reconfigure`).
+fn reconfigure_energy_abilities(energy: u32, line: &str) -> Vec<AbilityDefinition> {
+    use crate::types::ability::{AttachCardinality, AttachSelection};
+    let cost = AbilityCost::PayEnergy {
+        amount: QuantityExpr::Fixed {
+            value: i32::try_from(energy).unwrap_or(i32::MAX),
+        },
+    };
+    let attach = AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::Attach {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::Typed(
+                TypedFilter::creature()
+                    .controller(ControllerRef::You)
+                    .properties(vec![FilterProp::Another]),
+            ),
+            selection: AttachSelection::AtResolution {
+                count: AttachCardinality::One,
+            },
+        },
+    )
+    .cost(cost.clone())
+    .sorcery_speed()
+    .description(line.to_string());
+    let unattach = AbilityDefinition::new(
+        AbilityKind::Activated,
+        Effect::UnattachAll {
+            attachment: TargetFilter::SelfRef,
+            target: TargetFilter::Any,
+        },
+    )
+    .cost(cost)
+    .activation_restrictions(vec![ActivationRestriction::RequiresCondition {
+        condition: Some(ParsedCondition::SourceAttachedTo {
+            required_type: CoreType::Creature,
+        }),
+    }])
+    .sorcery_speed()
+    .description(line.to_string());
+    vec![attach, unattach]
+}
+
 fn commit_requires_condition(
     condition_text: &str,
     restrictions: &mut Vec<ActivationRestriction>,
@@ -13873,78 +13945,6 @@ pub(crate) fn normalize_activated_mana_instead_delta(def: &mut AbilityDefinition
     }
     *replacement_count = delta;
     sub.condition = Some(*inner);
-}
-
-/// CR 702.151a: "reconfigure—pay {M} or {e}{e}…{e}" → (mana cost, energy amount).
-fn parse_reconfigure_mana_or_energy(lower: &str) -> Option<(ManaCost, u32)> {
-    let (rest, _) = (
-        tag::<_, _, OracleError<'_>>("reconfigure"),
-        alt((tag("\u{2014}"), tag(" \u{2014} "), tag("--"))),
-        tag("pay "),
-    )
-        .parse(lower)
-        .ok()?;
-    let (rest, mana_text) = take_until::<_, _, OracleError<'_>>(" or {e}")
-        .parse(rest)
-        .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" or ").parse(rest).ok()?;
-    let (rest, energy) = many1(tag::<_, _, OracleError<'_>>("{e}"))
-        .parse(rest)
-        .ok()?;
-    let tail = rest.trim();
-    if !(tail.is_empty() || tail == ".") {
-        return None;
-    }
-    let mana = crate::types::mana::parse_mtgjson_mana_cost(&mana_text.trim().to_uppercase());
-    if mana == ManaCost::zero() {
-        return None;
-    }
-    Some((mana, u32::try_from(energy.len()).ok()?))
-}
-
-/// CR 702.151a + CR 701.3d: the energy-cost twin of the synthesized reconfigure pair —
-/// attach to another target creature you control, and unattach while attached, both
-/// sorcery speed (mirrors `synthesize_reconfigure`).
-fn reconfigure_energy_abilities(energy: u32, line: &str) -> Vec<AbilityDefinition> {
-    use crate::types::ability::{AttachCardinality, AttachSelection};
-    let cost = AbilityCost::PayEnergy {
-        amount: QuantityExpr::Fixed {
-            value: i32::try_from(energy).unwrap_or(i32::MAX),
-        },
-    };
-    let attach = AbilityDefinition::new(
-        AbilityKind::Activated,
-        Effect::Attach {
-            attachment: TargetFilter::SelfRef,
-            target: TargetFilter::Typed(
-                TypedFilter::creature()
-                    .controller(ControllerRef::You)
-                    .properties(vec![FilterProp::Another]),
-            ),
-            selection: AttachSelection::AtResolution {
-                count: AttachCardinality::One,
-            },
-        },
-    )
-    .cost(cost.clone())
-    .sorcery_speed()
-    .description(line.to_string());
-    let unattach = AbilityDefinition::new(
-        AbilityKind::Activated,
-        Effect::UnattachAll {
-            attachment: TargetFilter::SelfRef,
-            target: TargetFilter::Any,
-        },
-    )
-    .cost(cost)
-    .activation_restrictions(vec![ActivationRestriction::RequiresCondition {
-        condition: Some(ParsedCondition::SourceAttachedTo {
-            required_type: CoreType::Creature,
-        }),
-    }])
-    .sorcery_speed()
-    .description(line.to_string());
-    vec![attach, unattach]
 }
 
 #[cfg(test)]
