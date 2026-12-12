@@ -216,7 +216,8 @@
   },
   {
    "carta": "Papalymo Totolymo",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Squee, Dubious Monarch",
@@ -225,8 +226,8 @@
   },
   {
    "carta": "Windgrace's Judgment",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Biomancer's Familiar",
@@ -254,8 +255,8 @@
   },
   {
    "carta": "Banefire",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "bloqueada",
+   "motivo": "\"the damage can't be prevented\" vem em linha separada depois do dano; falta restrição antes do dano para X≥5 (e o \"can't be countered\" com X também não é lido)"
   },
   {
    "carta": "Breeches, Brazen Plunderer",
@@ -309,7 +310,8 @@
   },
   {
    "carta": "Selfless Squire",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "The Elder Dragon War",
@@ -374,13 +376,13 @@
   },
   {
    "carta": "Sengir, the Dark Baron",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "bloqueada",
+   "motivo": "o motor não guarda a vida de cada jogador no início do turno (\"as much life as that player had\")"
   },
   {
    "carta": "Victory Chimes",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "bloqueada",
+   "motivo": "\"a player of your choice adds {C}\" exige mana no grupo de outro jogador"
   },
   {
    "carta": "Capricopian",
@@ -388,8 +390,8 @@
   },
   {
    "carta": "Desecrate Reality",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Etrata, the Silencer",
@@ -413,8 +415,8 @@
   },
   {
    "carta": "Shadow of Mortality",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Sorcerer Class",
@@ -422,8 +424,8 @@
   },
   {
    "carta": "Symmetry Matrix",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Tablet of the Guilds",
@@ -447,13 +449,12 @@
   },
   {
    "carta": "Corrupted Grafstone",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "aberta"
   },
   {
    "carta": "Crypt Rats",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Demonlord Belzenlok",
@@ -534,8 +535,8 @@
   },
   {
    "carta": "Commander's Insight",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "bloqueada",
+   "motivo": "a contagem de conjurações da zona de comando só existe para o controlador; falta uma por jogador alvo"
   },
   {
    "carta": "Dog Umbra",
@@ -577,7 +578,8 @@
   },
   {
    "carta": "Lightning Runner",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o upstream mantém a lacuna de propósito (teste lightning_runner_full_oracle_keeps_payment_compound_unsupported)"
   },
   {
    "carta": "Mythos of Snapdax",
@@ -660,8 +662,7 @@
   },
   {
    "carta": "Discerning Taste",
-   "estado": "em_andamento",
-   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
+   "estado": "aberta"
   },
   {
    "carta": "Double Major",
@@ -670,7 +671,8 @@
   },
   {
    "carta": "Dream Devourer",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Furygale Flocking",
@@ -940,7 +942,8 @@
   },
   {
    "carta": "Huskburster Swarm",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Invoke Despair",
@@ -1088,7 +1091,8 @@
   },
   {
    "carta": "Deepwood Denizen",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Demonic Junker",
@@ -1104,7 +1108,8 @@
   },
   {
    "carta": "Drowner of Truth",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-2h"
   },
   {
    "carta": "Earth Rumble Wrestlers",
@@ -1112,11 +1117,13 @@
   },
   {
    "carta": "Flywheel Racer",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"activate only if ~ is a creature\" é lido como SourceMatchesFilter, que a restrição de ativação recusa de propósito até alinhar os dois vocabulários"
   },
   {
    "carta": "Font of Agonies",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "não existe evento de \"pagar vida\" (LifeChanged não distingue pagamento de perda)"
   },
   {
    "carta": "Fractured Powerstone",
