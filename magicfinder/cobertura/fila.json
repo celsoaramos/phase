@@ -214,8 +214,8 @@
   },
   {
    "carta": "Squee, Dubious Monarch",
-   "estado": "em_andamento",
-   "motivo": "sessão local de 12/12/2026 (card/mf-cobertura-20261212-squee)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-squee"
   },
   {
    "carta": "Windgrace's Judgment",
