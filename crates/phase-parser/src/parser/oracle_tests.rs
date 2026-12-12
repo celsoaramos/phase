@@ -18022,6 +18022,33 @@ fn self_exile_from_hand_mana_ability_activates_from_hand() {
 
 // ── Escape keyword parsing ──────────────────────────────────────────────
 
+/// CR 702.138a: escape printed as its definition (Squee, Dubious Monarch) is
+/// read as `Keyword::Escape`; a rider other than exiling from the graveyard
+/// (Scourge of Nel Toth's sacrifice) is not.
+#[test]
+fn printed_escape_definition_is_escape_only_for_the_exile_rider() {
+    use crate::parser::oracle_special::parse_printed_escape_line;
+    let squee = "You may cast this card from your graveyard by paying {3}{R} and exiling \
+                 four other cards from your graveyard rather than paying its mana cost.";
+    match parse_printed_escape_line(squee) {
+        Some(Keyword::Escape(EscapeCost::NonMana(AbilityCost::Composite { costs }))) => {
+            assert!(matches!(costs[0], AbilityCost::Mana { .. }));
+            assert!(matches!(
+                costs[1],
+                AbilityCost::Exile {
+                    count: 4,
+                    zone: Some(Zone::Graveyard),
+                    ..
+                }
+            ));
+        }
+        other => panic!("expected escape, got {other:?}"),
+    }
+    let scourge = "You may cast ~ from your graveyard by paying {B}{B} and sacrificing two \
+                   creatures rather than paying its mana cost.";
+    assert_eq!(parse_printed_escape_line(scourge), None);
+}
+
 #[test]
 fn parse_escape_sentinels_eyes() {
     // CR 702.138: Standard escape format — {W}, exile two

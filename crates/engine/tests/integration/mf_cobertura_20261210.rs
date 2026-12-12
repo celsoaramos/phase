@@ -2954,3 +2954,104 @@ exiled card this turn."
         Vec::<String>::new()
     );
 }
+
+const SQUEE_DUBIOUS_MONARCH: &str = "Haste\nWhenever Squee attacks, create a 1/1 red Goblin \
+creature token that's tapped and attacking.\nYou may cast this card from your graveyard by paying \
+{3}{R} and exiling four other cards from your graveyard rather than paying its mana cost.";
+
+/// (castable from the graveyard, on the battlefield after casting, other
+/// graveyard cards left) with `others` other cards in the graveyard.
+fn squee_from_graveyard(others: usize) -> (bool, bool, usize) {
+    use engine::types::actions::GameAction;
+    use engine::types::identifiers::ObjectId;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let squee = {
+        let mut b = scenario.add_creature_to_graveyard(P0, "Squee, Dubious Monarch", 2, 2);
+        b.from_oracle_text_with_keywords(&["Haste"], SQUEE_DUBIOUS_MONARCH);
+        b.id()
+    };
+    for n in 0..others {
+        scenario.add_creature_to_graveyard(P0, &format!("Fodder {n}"), 1, 1);
+    }
+    let mut pool = vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![])];
+    for _ in 0..3 {
+        pool.push(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        ));
+    }
+    scenario.with_mana_pool(P0, pool);
+    let mut runner = scenario.build();
+    let Some(cast) = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == squee))
+    else {
+        return (false, false, others);
+    };
+    runner.act(cast).expect("cast Squee from the graveyard");
+    for _ in 0..40 {
+        if runner.state().battlefield.contains(&squee) {
+            break;
+        }
+        let action = if runner.state().stack.is_empty()
+            && matches!(
+                runner.state().waiting_for,
+                engine::types::game_state::WaitingFor::Priority { .. }
+            ) {
+            break;
+        } else if matches!(
+            runner.state().waiting_for,
+            engine::types::game_state::WaitingFor::Priority { .. }
+        ) {
+            GameAction::PassPriority
+        } else {
+            engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("no answer for {:?}", runner.state().waiting_for))
+        };
+        runner.act(action).expect("answer");
+    }
+    let left = runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == P0)
+        .unwrap()
+        .graveyard
+        .len();
+    (true, runner.state().battlefield.contains(&squee), left)
+}
+
+/// CR 702.138a: Squee, Dubious Monarch prints escape's definition without the
+/// keyword. It used to be an unread line: the card never left the graveyard.
+#[test]
+fn squee_dubious_monarch_escapes_from_the_graveyard() {
+    assert_eq!(
+        squee_from_graveyard(3),
+        (false, false, 3),
+        "control: three other cards can't pay the exile"
+    );
+    assert_eq!(
+        squee_from_graveyard(5),
+        (true, true, 1),
+        "four exiled, Squee on the battlefield, one card left"
+    );
+}
+
+#[test]
+fn squee_dubious_monarch_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Squee, Dubious Monarch",
+            &["Haste"],
+            &["Legendary", "Creature"],
+            SQUEE_DUBIOUS_MONARCH
+        ),
+        Vec::<String>::new()
+    );
+}

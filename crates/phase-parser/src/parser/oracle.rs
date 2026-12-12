@@ -7781,6 +7781,16 @@ fn parse_normalized_oracle_ir(
             continue;
         }
 
+        // CR 702.138a: escape printed as its own definition (Squee, Dubious
+        // Monarch) — must run before the static parser, which reads "you may cast
+        // this card from your graveyard" as a permission and declines the
+        // alternative-cost rider.
+        if let Some(kw) = super::oracle_special::parse_printed_escape_line(&line) {
+            emitter.keyword_at(item_line, kw);
+            i += 1;
+            continue;
+        }
+
         // Priority 7: Static/continuous patterns
         // CR 611.2a + CR 611.3a: On permanents, "creatures you control get +1/+1"
         // is a static ability (CR 611.3a). On instants/sorceries, lines with an

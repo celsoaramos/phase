@@ -999,6 +999,18 @@ fn detect_optional_you_may(
     if any_static_has_granted_trigger_with_optional(parsed) {
         return;
     }
+    // CR 702.138a: escape printed as its definition (Squee, Dubious Monarch)
+    // becomes `Keyword::Escape`, an alternative cost the player may choose —
+    // the "you may cast" is that choice, not a resolution-time option. Gated
+    // on `parse_printed_escape_line` succeeding on this very line.
+    if parsed
+        .extracted_keywords
+        .iter()
+        .any(|kw| matches!(kw, crate::types::keywords::Keyword::Escape(_)))
+        && super::oracle_special::parse_printed_escape_line(original).is_some()
+    {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::OptionalYouMay.detector_label(),
         truncate(original, 140),

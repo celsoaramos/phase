@@ -1,6 +1,6 @@
 use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_until};
+use nom::bytes::complete::{tag, tag_no_case, take_until};
 use nom::character::complete::char;
 use nom::combinator::opt;
 use nom::combinator::value;
@@ -387,6 +387,62 @@ pub(super) fn parse_escape_keyword(line: &str) -> Option<Keyword> {
         other => EscapeCost::NonMana(other),
     };
     Some(Keyword::Escape(escape))
+}
+
+/// CR 702.138a: "You may cast this card from your graveyard by paying [cost]
+/// rather than paying its mana cost." is, word for word, the definition of
+/// escape [cost] (Squee, Dubious Monarch prints it without the keyword). The
+/// printed cost is "{mana} and exiling N other cards from your graveyard"; it
+/// is rewritten to the keyword's own list ("{mana}, Exile N other cards from
+/// your graveyard") and parsed by the same `parse_oracle_cost`. Only the
+/// "exiling" rider is accepted: other riders (Scourge of Nel Toth's
+/// "sacrificing two creatures") keep declining until they are measured.
+pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
+    let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = nom::sequence::preceded(
+        (
+            tag_no_case("you may cast "),
+            alt((tag_no_case("this card"), tag("~"))),
+            tag_no_case(" from your graveyard by paying "),
+        ),
+        (
+            take_until(" and exiling "),
+            nom::sequence::preceded(
+                tag(" and exiling "),
+                take_until(" rather than paying its mana cost"),
+            ),
+        ),
+    )
+    .parse(line);
+    let (rest, (mana_text, exile_text)) = res.ok()?;
+    let res: nom::IResult<&str, (), OracleError<'_>> = value(
+        (),
+        (
+            tag(" rather than paying its mana cost"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        ),
+    )
+    .parse(rest);
+    res.ok()?;
+    let cost_text = format!("{}, Exile {}", mana_text.trim(), exile_text.trim());
+    match super::oracle_cost::parse_oracle_cost(&cost_text) {
+        AbilityCost::Composite { costs }
+            if costs.len() == 2
+                && matches!(costs[0], AbilityCost::Mana { .. })
+                && matches!(
+                    costs[1],
+                    AbilityCost::Exile {
+                        zone: Some(crate::types::zones::Zone::Graveyard),
+                        ..
+                    }
+                ) =>
+        {
+            Some(Keyword::Escape(EscapeCost::NonMana(
+                AbilityCost::Composite { costs },
+            )))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn parse_harmonize_keyword(line: &str) -> Option<Keyword> {
