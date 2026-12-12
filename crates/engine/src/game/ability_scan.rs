@@ -9846,6 +9846,9 @@ mod tests {
             "CounterAll",
             "DamageAll",
             "DamageEachPlayer",
+            // CR 701.35a: Detain scope:All ("detain each …", Lavinia of the Tenth)
+            // enumerates the battlefield population; scope:Single relaxes.
+            "Detain",
             "DestroyAll",
             "DoublePTAll",
             "EachDealsDamageEqualToPower",
@@ -9896,7 +9899,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 34, "exactly 34 mass-population census tags");
+        assert_eq!(got.len(), 35, "exactly 35 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
@@ -10092,7 +10095,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 34, "exactly 34 census members");
+        assert_eq!(ecr_census.len(), 35, "exactly 35 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
