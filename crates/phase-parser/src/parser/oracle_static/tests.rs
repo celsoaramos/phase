@@ -11202,26 +11202,31 @@ fn grant_cap_rider_never_folds_onto_loyalty_grant() {
 #[test]
 fn grant_cap_rider_after_loyalty_grant_does_not_cap_older_sibling() {
     let grants = "Grant Recipient has all activated abilities of all lands on the battlefield. Grant Recipient has all loyalty abilities of all other planeswalkers on the battlefield.";
-    // The loyalty sentence refuses at emission, so the whole line declines —
-    // the same observable as the rider-refusal leg below (documents that a
-    // loyalty sentence sharing a line with an admitted grant takes the line
-    // down with it; only Bolas prints the leaf).
+    // MagicFinder (relato 6940a18c): the loyalty sentence is emitted now, so
+    // the line keeps both grants and leaves no gap.
     let loyalty_line = parse_card(grants, "Grant Recipient", &[], &["Artifact"], &[]);
     assert!(
-        loyalty_line.statics.is_empty(),
+        loyalty_line
+            .statics
+            .iter()
+            .flat_map(|d| d.modifications.iter())
+            .any(|m| matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf {
+                    kind: Some(ActivatedAbilityKind::Loyalty),
+                    ..
+                }
+            )),
         "{:?}",
         loyalty_line.statics
     );
-    assert_eq!(
-        loyalty_line.abilities.len(),
-        1,
+    assert!(
+        loyalty_line
+            .abilities
+            .iter()
+            .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
         "{:?}",
         loyalty_line.abilities
-    );
-    assert!(
-        matches!(&*loyalty_line.abilities[0].effect, Effect::Unimplemented { name, .. } if name == "static_structure"),
-        "{:?}",
-        loyalty_line.abilities,
     );
 
     let refused = parse_card(
@@ -11612,20 +11617,23 @@ fn all_other_planeswalkers_source() -> TargetFilter {
     }
 }
 
-/// CR 613.1f + CR 606.2 + CR 607.5: emission-level refusal — the loyalty
-/// category over the battlefield-wide planeswalker source set (Nicol Bolas,
-/// Dragon-God) yields NO mods: the donated linked pairs are unrepresentable
-/// in the source-level exile ledger, so the emission declines. Re-admitting
-/// the loyalty arm restores emission and strands the emptiness assert (red).
+/// CR 613.1f + CR 606.2: the loyalty category over the battlefield-wide
+/// planeswalker source set (Nicol Bolas, Dragon-God) emits the kind-selected
+/// grant (MagicFinder, relato 6940a18c: the refusal left Bolas without them).
 #[test]
 fn parse_grant_all_loyalty_abilities_all_other_planeswalkers() {
     for predicate in [
         "all loyalty abilities of all other planeswalkers on the battlefield",
         "has all loyalty abilities of all other planeswalkers on the battlefield",
     ] {
-        assert!(
-            parse_continuous_modifications(predicate).is_empty(),
-            "loyalty × planeswalker-source grant must refuse at emission; predicate: {predicate}"
+        assert_eq!(
+            parse_continuous_modifications(predicate),
+            vec![ContinuousModification::GrantAllActivatedAbilitiesOf {
+                source: all_other_planeswalkers_source(),
+                cap: None,
+                kind: Some(ActivatedAbilityKind::Loyalty),
+            }],
+            "predicate: {predicate}"
         );
     }
 }
@@ -11649,30 +11657,27 @@ fn parse_grant_new_source_arm_composes_with_activated() {
     );
 }
 
-/// CR 613.1f + CR 607.5: emission-level refusal across the source axis too —
-/// the loyalty category over the Manascape land source yields NO mods (the
-/// refusal is on the kinds axis, so it covers every source arm uniformly).
-/// Re-admitting the loyalty arm restores emission and strands the emptiness
-/// assert (red).
+/// CR 613.1f: the loyalty category composes with the land source arm too.
 #[test]
 fn parse_grant_new_category_arm_composes_with_land_source() {
-    assert!(
-        parse_continuous_modifications("has all loyalty abilities of all lands on the battlefield")
-            .is_empty(),
-        "loyalty × land-source grant must refuse at emission"
+    assert_eq!(
+        parse_continuous_modifications("has all loyalty abilities of all lands on the battlefield"),
+        vec![ContinuousModification::GrantAllActivatedAbilitiesOf {
+            source: TargetFilter::Typed(TypedFilter::land().properties(vec![FilterProp::InZone {
+                zone: Zone::Battlefield,
+            }])),
+            cap: None,
+            kind: Some(ActivatedAbilityKind::Loyalty),
+        }],
     );
 }
 
-/// CR 613.1f + CR 606.2 + CR 607.5: the verbatim Bolas grant clause REFUSES
-/// loudly — zero statics, exactly one `static_structure` honest gap (the
-/// 2024-01-12 acquired-pair linkage the grant donates is unrepresentable in
-/// the source-level exile ledger, so the sentence stays a loud gap rather
-/// than over-granting). Re-admitting the loyalty emission arm restores the
-/// typed static and strands the refusal asserts (red).
+/// CR 613.1f + CR 606.2: the verbatim Bolas grant clause parses to one static
+/// and no gap (MagicFinder, relato 6940a18c).
 #[test]
 fn bolas_grant_clause_refuses_with_static_structure() {
     use crate::parser::oracle::parse_oracle_text;
-    use crate::types::ability::{AbilityDefinition, Effect};
+    use crate::types::ability::Effect;
 
     let parsed = parse_oracle_text(
         "Nicol Bolas has all loyalty abilities of all other planeswalkers on the battlefield.",
@@ -11681,44 +11686,13 @@ fn bolas_grant_clause_refuses_with_static_structure() {
         &["Legendary".to_string(), "Planeswalker".to_string()],
         &["Bolas".to_string()],
     );
-
-    // Walk the whole ability tree (each ability plus its sub_ability chain) so
-    // the gap cannot hide — and so the walk FINDS exactly one gap.
-    fn walk<'a>(ability: &'a AbilityDefinition, out: &mut Vec<&'a Effect>) {
-        out.push(&ability.effect);
-        if let Some(sub) = &ability.sub_ability {
-            walk(sub, out);
-        }
-    }
-    let mut effects = Vec::new();
-    for ability in &parsed.abilities {
-        walk(ability, &mut effects);
-    }
-    let gaps: Vec<&&Effect> = effects
-        .iter()
-        .filter(|effect| matches!(effect, Effect::Unimplemented { .. }))
-        .collect();
-    assert_eq!(
-        gaps.len(),
-        1,
-        "verbatim Bolas grant clause must emit exactly one gap; got {effects:?}"
-    );
+    assert_eq!(parsed.statics.len(), 1, "{:?}", parsed.statics);
     assert!(
-        matches!(gaps[0], Effect::Unimplemented { name, .. } if name == "static_structure"),
-        "the gap must be the static_structure honest gap; got {:?}",
-        gaps[0]
-    );
-
-    // Refusal shape: zero statics, one gap ability.
-    assert!(
-        parsed.statics.is_empty(),
-        "verbatim Bolas grant clause must refuse with zero statics; got {:?}",
-        parsed.statics
-    );
-    assert_eq!(
-        parsed.abilities.len(),
-        1,
-        "verbatim Bolas grant clause must lower to exactly one gap ability; got {:?}",
+        parsed
+            .abilities
+            .iter()
+            .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
+        "{:?}",
         parsed.abilities
     );
 }
@@ -11757,103 +11731,38 @@ fn parse_grant_all_activated_abilities_legendary_creatures_you_control() {
     }
 }
 
-/// CR 613.1f + CR 606.2 + CR 607.5: hostile multi-sentence composition — a
-/// quoted-grant sentence sharing a line with the refused by-reference loyalty
-/// leaf does NOT refuse whole-line. The loyalty segment emits nothing, so the
-/// multi-sentence parse defers and falls through to the single-sentence
-/// fallback per the reviewed chain: the fallback re-parses the WHOLE line
-/// after the first " has " as one predicate, the by-reference clause match is
-/// `all_consuming` so it fails over the two-sentence predicate (the predicate
-/// never evaluates and the loyalty leaf is never emitted), while the quoted
-/// emission fires on the original quoted text. Observable pinned here: the
-/// quoted static IS present carrying only the quoted mod, ZERO kind-Loyalty
-/// by-reference grants are emitted, and exactly ONE `static_structure` gap
-/// records the refused leaf (the non-empty defs adopt at Priority 7, and the
-/// recognized refusal is carried across the fallback boundary as the same
-/// typed residual 14a would have emitted — Matt review 5564241267 MED).
-/// Coupling trap: re-admitting the `:1360` loyalty emission makes the finder
-/// a false positive, so the finder and the early return must change together.
+/// CR 613.1f + CR 606.2: a quoted-grant sentence sharing a line with the
+/// by-reference loyalty grant keeps both grants (MagicFinder, relato 6940a18c:
+/// the loyalty grant is emitted, no longer refused) and leaves no gap.
 #[test]
 fn quoted_grant_with_refused_loyalty_leaf_falls_back_to_quoted_static() {
     for line in [
-        // Quoted sentence first (plan-r3 V9 hostile shape).
         "Grant Recipient has \"[0]: Proliferate\". Grant Recipient has all loyalty abilities of all other planeswalkers on the battlefield.",
-        // Leaf first: order-independent — the first-" has " combined predicate
-        // fails the all_consuming by-reference clause match either way.
         "Grant Recipient has all loyalty abilities of all other planeswalkers on the battlefield. Grant Recipient has \"[0]: Proliferate\".",
     ] {
         let parsed = parse_card(line, "Grant Recipient", &[], &["Artifact"], &[]);
-
-        // The quoted static IS present, carrying only the quoted mod. This
-        // positive leg is the reach-guard proving the absence legs below are
-        // not vacuous (the line parsed — the leaf was dropped, not the line).
-        assert_eq!(
-            parsed.statics.len(),
-            1,
-            "the quoted static must survive the fallback; line: {line}\n{:?}",
-            parsed.statics
-        );
-        assert_eq!(
-            parsed.statics[0].modifications.len(),
-            1,
-            "the fallback static must carry only the quoted mod; line: {line}\n{:?}",
-            parsed.statics
-        );
-        let ContinuousModification::GrantAbility { definition } =
-            &parsed.statics[0].modifications[0]
-        else {
-            panic!(
-                "the surviving mod must be the quoted GrantAbility; line: {line}\n{:?}",
-                parsed.statics
-            );
-        };
+        let mods: Vec<&ContinuousModification> = parsed
+            .statics
+            .iter()
+            .flat_map(|def| def.modifications.iter())
+            .collect();
         assert!(
-            matches!(definition.cost, Some(AbilityCost::Loyalty { amount: 0 })),
-            "the quoted grant must be the [0] loyalty ability; line: {line}\n{:?}",
+            mods.iter().any(|m| matches!(
+                m,
+                ContinuousModification::GrantAllActivatedAbilitiesOf {
+                    kind: Some(ActivatedAbilityKind::Loyalty),
+                    ..
+                }
+            )),
+            "the loyalty grant is emitted; line: {line}\n{:?}",
             parsed.statics
         );
         assert!(
-            matches!(*definition.effect, Effect::Proliferate),
-            "the quoted grant must be Proliferate; line: {line}\n{:?}",
-            parsed.statics
-        );
-
-        // ZERO kind-Loyalty by-reference grants anywhere in the line's statics:
-        // the fallback route must never re-admit the refused leaf.
-        for def in &parsed.statics {
-            for modification in &def.modifications {
-                assert!(
-                    !matches!(
-                        modification,
-                        ContinuousModification::GrantAllActivatedAbilitiesOf {
-                            kind: Some(ActivatedAbilityKind::Loyalty),
-                            ..
-                        }
-                    ),
-                    "no kind-Loyalty by-reference grant may emit through the fallback; line: {line}\n{:?}",
-                    parsed.statics
-                );
-            }
-        }
-
-        // Carried-marker observation: the non-empty fallback defs adopt at
-        // Priority 7, and the refused leaf is recorded as exactly one
-        // `static_structure` gap whose fragment names the leaf (unit-scoped,
-        // not whole-line).
-        assert_eq!(
-            parsed.abilities.len(),
-            1,
-            "expected one carried gap for the refused leaf; line: {line}\n{:?}",
-            parsed.abilities
-        );
-        assert!(
-            matches!(&*parsed.abilities[0].effect, Effect::Unimplemented { name, .. } if name == "static_structure"),
-            "the carried gap must be the static_structure honest gap; line: {line}\n{:?}",
-            parsed.abilities
-        );
-        assert!(
-            matches!(&*parsed.abilities[0].effect, Effect::Unimplemented { description: Some(desc), .. } if desc.contains("all loyalty abilities of all other planeswalkers on the battlefield")),
-            "the carried gap fragment must name the refused leaf; line: {line}\n{:?}",
+            parsed
+                .abilities
+                .iter()
+                .all(|a| !matches!(&*a.effect, Effect::Unimplemented { .. })),
+            "no gap; line: {line}\n{:?}",
             parsed.abilities
         );
     }

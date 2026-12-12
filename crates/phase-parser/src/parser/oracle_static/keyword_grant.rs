@@ -1358,9 +1358,11 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
         // rather than over-granting into the recipient's source-wide pile.
         // Unblocks when the
         // ledger carries donor/pair identity (see plan-r2 §4).
-        if matches!(kinds, GrantedAbilityKinds::Loyalty) {
-            return Vec::new();
-        }
+        //
+        // MagicFinder (relatos 6940a18c, 12/12/2026): the refusal left Bolas with
+        // NONE of the donated abilities, which is the visible bug players report.
+        // The grant is now emitted; the linked-pair exile attribution (Karn −3 +
+        // Ashiok −X on one Bolas) stays a known imperfection of the shared ledger.
         // CR 602.1 + CR 603.1: emit one continuous modification per donated
         // category. Activated and triggered land in different stores, so a
         // conjunction grant produces BOTH mods over the same `source`.
@@ -1782,6 +1784,9 @@ fn grant_clause_probe_lower(text: &str) -> String {
     unquoted_text.to_lowercase()
 }
 
+/// MagicFinder: the loyalty grant is emitted (relato 6940a18c).
+const LOYALTY_GRANT_EMITTED: bool = true;
+
 /// CR 606.2 + CR 607.5: locate the first refused by-reference loyalty sentence
 /// (`:1360` shape) on an adopted static line, so the Priority-7 gate can carry
 /// the recognized refusal as the same typed `static_structure` residual 14a
@@ -1805,6 +1810,11 @@ fn grant_clause_probe_lower(text: &str) -> String {
 /// multi-leaf composed line ever prints, widen to one gap per leaf plus a
 /// multi-leaf positive leg.
 pub(crate) fn find_refused_loyalty_grant_sentence(static_line: &str) -> Option<String> {
+    // The loyalty grant is emitted again (see the emission arm), so nothing is
+    // refused any more; the finder stays to keep the call site and its contract.
+    if LOYALTY_GRANT_EMITTED {
+        return None;
+    }
     let line_lower = static_line.to_lowercase();
     if !nom_primitives::scan_contains(&line_lower, "loyalty abilities of") {
         return None;
