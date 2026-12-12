@@ -60,11 +60,13 @@
   },
   {
    "carta": "Firebender Ascension",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'Whenever a creature you control attacking causes a triggered ability of that creature to trigger' é gatilho disparado por OUTRO gatilho, com a causa (o ataque) e a fonte (a criatura atacante) como filtro, e 'copy that ability' copia a habilidade disparada; o motor não tem evento de 'habilidade disparou' com causa (TriggerMode::AbilityTriggered só existe na compatibilidade Forge, sem evento)"
   },
   {
    "carta": "Sting, the Glinting Dagger",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-11"
   },
   {
    "carta": "Teferi's Reproach",
@@ -73,15 +75,18 @@
   },
   {
    "carta": "Kefka, Dancing Mad",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'Then each player who owns a spell you cast this way loses life equal to its mana value' pede o conjunto das mágicas conjuradas pela janela do CastFromZone e, por jogador, o valor de mana da mágica dele; o CastFromZone não publica o conjunto 'cast this way' e não há quantidade 'valor de mana do membro que este jogador possui' (o exílio aleatório e o conjurar de graça já funcionam)"
   },
   {
    "carta": "The Ur-Sphinx",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'For each player, you may cast a card that player milled this way without paying its mana cost' pede escolher UMA carta entre as moídas de CADA jogador (iteração por jogador com 'that player' ligado à parte dele no conjunto moído); o motor não tem essa partição por jogador"
   },
   {
    "carta": "Shredder, Shadow Master",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'for each other opponent, create a token that's a copy of ~ tapped and attacking that player' pede a contagem de oponentes exceto o jogador atacado (ancorada no evento de ataque) e destino por jogador no CopyTokenOf (TokenAttackDestination::EachPlayer só é resolvido em Effect::Token, não no token_copy); em 1x1 não cria nada, a lacuna pesa só em mesa de 3+. A 2ª habilidade (metade da vida) já é lida"
   },
   {
    "carta": "Dack Fayden, Helping Hand",
