@@ -15539,16 +15539,27 @@ pub(super) fn parse_imperative_family_ast(
                 scope: EffectScope::Single,
             }))
         }
-        // CR 701.35a: "detain target creature an opponent controls"
+        // CR 701.35a: "detain target creature an opponent controls"; "detain each
+        // nonland permanent your opponents control with mana value 4 or less"
+        // (Lavinia of the Tenth) detains the whole population, untargeted.
         "detain" | "detains" => {
             let rest = lower[first_word.len()..].trim();
+            let (scope, rest) = match alt((
+                tag::<_, _, OracleError<'_>>("each "),
+                tag("all "),
+            ))
+            .parse(rest)
+            {
+                Ok((after, _)) => (EffectScope::All, after),
+                Err(_) => (EffectScope::Single, rest),
+            };
             let target = if !rest.is_empty() {
                 let (t, _) = ctx.with_player_antecedents(|scoped| parse_target_with_ctx(rest, scoped));
                 t
             } else {
                 crate::types::ability::TargetFilter::ParentTarget
             };
-            Some(ImperativeFamilyAst::GainKeyword(Effect::Detain { target }))
+            Some(ImperativeFamilyAst::GainKeyword(Effect::Detain { target, scope }))
         }
         // Blight N as an effect (e.g. trigger effect "blight 1")
         "blight" => {

@@ -3,10 +3,10 @@
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
-use engine::types::player::PlayerId;
 use engine::types::keywords::Keyword;
 use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
 
 const LAVINIA: &str = "Protection from red\nWhen Lavinia enters, detain each nonland permanent your opponents control with mana value 4 or less.";
@@ -20,7 +20,8 @@ fn lavinia_detains_each_small_nonland_permanent() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let lavinia = {
-        let b = scenario.add_creature_to_hand_from_oracle(P0, "Lavinia of the Tenth", 4, 4, LAVINIA);
+        let b =
+            scenario.add_creature_to_hand_from_oracle(P0, "Lavinia of the Tenth", 4, 4, LAVINIA);
         b.id()
     };
     let small_a = {
@@ -48,7 +49,11 @@ fn lavinia_detains_each_small_nonland_permanent() {
     runner.advance_until_stack_empty();
 
     let state = runner.state();
-    assert_eq!(state.objects[&lavinia].zone, Zone::Battlefield, "Lavinia resolved");
+    assert_eq!(
+        state.objects[&lavinia].zone,
+        Zone::Battlefield,
+        "Lavinia resolved"
+    );
     for id in [small_a, small_b] {
         assert!(
             state.objects[&id].detained_by.contains(&P0),
@@ -57,8 +62,14 @@ fn lavinia_detains_each_small_nonland_permanent() {
             state.waiting_for
         );
     }
-    assert!(state.objects[&big].detained_by.is_empty(), "mana value 5 is not detained");
-    assert!(state.objects[&mine].detained_by.is_empty(), "own permanents are not detained");
+    assert!(
+        state.objects[&big].detained_by.is_empty(),
+        "mana value 5 is not detained"
+    );
+    assert!(
+        state.objects[&mine].detained_by.is_empty(),
+        "own permanents are not detained"
+    );
 }
 
 const GISA: &str = "If a creature an opponent controls would die, exile it instead.\nAt the beginning of your upkeep, put all creature cards exiled with Gisa onto the battlefield under your control. They gain decayed. (A creature with decayed can't block. When it attacks, sacrifice it at end of combat.)";
@@ -83,7 +94,11 @@ fn gisa_returned_creature_gains_decayed() {
     // CR 704.3: state-based actions run when a player would receive priority.
     runner.act(GameAction::PassPriority).expect("pass");
     runner.advance_until_stack_empty();
-    assert_eq!(runner.state().objects[&victim].zone, Zone::Exile, "Gisa exiled it");
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Exile,
+        "Gisa exiled it"
+    );
     // P1's turn, then P0's upkeep.
     pass_to_upkeep_of(&mut runner, P0);
     let state = runner.state();
@@ -95,7 +110,11 @@ fn gisa_returned_creature_gains_decayed() {
         .expect("Gisa returned the creature");
     let obj = &state.objects[&back];
     assert_eq!(obj.controller, P0);
-    assert!(obj.has_keyword(&Keyword::Decayed), "returned creature has decayed: {:?}", obj.keywords);
+    assert!(
+        obj.has_keyword(&Keyword::Decayed),
+        "returned creature has decayed: {:?}",
+        obj.keywords
+    );
 }
 
 const GIADA: &str = "Flying, vigilance\nEach other Angel you control enters with an additional +1/+1 counter on it for each Angel you already control.";
@@ -127,7 +146,11 @@ fn giada_does_not_count_angel_entering_under_opponent() {
     // CR 704.3: state-based actions run when a player would receive priority.
     runner.act(GameAction::PassPriority).expect("pass");
     runner.advance_until_stack_empty();
-    assert_eq!(runner.state().objects[&angel].zone, Zone::Exile, "Gisa exiled it");
+    assert_eq!(
+        runner.state().objects[&angel].zone,
+        Zone::Exile,
+        "Gisa exiled it"
+    );
     pass_to_upkeep_of(&mut runner, P1);
     let state = runner.state();
     let back = state
@@ -155,8 +178,13 @@ fn pass_to_upkeep_of(runner: &mut GameRunner, player: PlayerId) {
             break;
         }
         let action = match &s.waiting_for {
-            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers { attacks: vec![], bands: vec![] },
-            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers { assignments: vec![] },
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
             _ => GameAction::PassPriority,
         };
         runner.act(action).expect("turn advances");

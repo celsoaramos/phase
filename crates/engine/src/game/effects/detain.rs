@@ -1,6 +1,9 @@
-use crate::types::ability::{EffectError, EffectKind, ResolvedAbility, TargetRef};
+use crate::types::ability::{
+    Effect, EffectError, EffectKind, EffectScope, ResolvedAbility, TargetRef,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
+use crate::types::identifiers::ObjectId;
 use crate::types::zones::Zone;
 
 /// CR 701.35a: Detain a permanent — until the controller's next turn, that permanent
@@ -14,22 +17,37 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    for target in &ability.targets {
-        if let TargetRef::Object(obj_id) = target {
-            let Some(obj) = state.objects.get_mut(obj_id) else {
-                continue;
-            };
+    // CR 701.35a: "detain each <filter>" (Lavinia of the Tenth) detains every
+    // matching permanent without targeting; "detain target …" reads the
+    // announced targets.
+    let subjects: Vec<ObjectId> = match &ability.effect {
+        Effect::Detain {
+            target,
+            scope: EffectScope::All,
+        } => crate::game::effects::resolved_battlefield_population_ids(state, ability, target),
+        _ => ability
+            .targets
+            .iter()
+            .filter_map(|t| match t {
+                TargetRef::Object(id) => Some(*id),
+                _ => None,
+            })
+            .collect(),
+    };
+    for obj_id in &subjects {
+        let Some(obj) = state.objects.get_mut(obj_id) else {
+            continue;
+        };
 
-            // CR 701.35a: Only detain permanents on the battlefield.
-            if obj.zone != Zone::Battlefield {
-                continue;
-            }
-
-            // CR 701.35a: Mark the permanent as detained by the controller of this effect.
-            obj.detained_by.insert(ability.controller);
-
-            events.push(GameEvent::Detained { object_id: *obj_id });
+        // CR 701.35a: Only detain permanents on the battlefield.
+        if obj.zone != Zone::Battlefield {
+            continue;
         }
+
+        // CR 701.35a: Mark the permanent as detained by the controller of this effect.
+        obj.detained_by.insert(ability.controller);
+
+        events.push(GameEvent::Detained { object_id: *obj_id });
     }
 
     events.push(GameEvent::EffectResolved {
@@ -53,6 +71,7 @@ mod tests {
         ResolvedAbility::new(
             Effect::Detain {
                 target: TargetFilter::Any,
+                scope: EffectScope::Single,
             },
             vec![TargetRef::Object(target)],
             ObjectId(100),

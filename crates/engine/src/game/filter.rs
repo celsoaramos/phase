@@ -5956,9 +5956,11 @@ pub fn matches_target_filter_on_battlefield_entry(
                     filter,
                     ctx,
                 )
-            } else if let Some(live) = state.objects.get(object_id).filter(|live| {
-                controller_override.unwrap_or(live.owner) != live.controller
-            }) {
+            } else if let Some(live) = state
+                .objects
+                .get(object_id)
+                .filter(|live| controller_override.unwrap_or(live.owner) != live.controller)
+            {
                 // CR 614.12 + CR 110.2: the entrant is matched as it would exist on
                 // the battlefield, under the player it enters under — an Angel the
                 // opponent's Gisa, Glorious Resurrector returns is not an "Angel you

@@ -9429,7 +9429,7 @@ fn effect_fields_read_filter_population(
             target, chooser, ..
         } => has_filter(target) || has_filter(chooser),
         Effect::Goad { target } => has_filter(target),
-        Effect::Detain { target } => has_filter(target),
+        Effect::Detain { target, .. } => has_filter(target),
         Effect::SetRoomDoorLock { target, .. } => has_filter(target),
         Effect::ExchangeControl { target_a, target_b } => {
             has_filter(target_a) || has_filter(target_b)

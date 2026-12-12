@@ -3274,7 +3274,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::Heist { target, .. }
         | Effect::Goad { target }
         | Effect::GoadAll { target }
-        | Effect::Detain { target }
+        | Effect::Detain { target, .. }
         | Effect::SetRoomDoorLock { target, .. }
         | Effect::RemoveFromCombat { target }
         | Effect::BecomeBlocked { target }

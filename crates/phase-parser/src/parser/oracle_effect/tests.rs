@@ -35314,7 +35314,7 @@ fn detain_up_to_two_target_creatures_preserves_multi_target() {
         def.multi_target,
         Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 }))
     );
-    let Effect::Detain { target } = def.effect.as_ref() else {
+    let Effect::Detain { target, .. } = def.effect.as_ref() else {
         panic!("expected Detain effect, got {:?}", def.effect);
     };
     let TargetFilter::Typed(filter) = target else {
@@ -35335,7 +35335,7 @@ fn detain_up_to_two_target_nonland_permanents_preserves_multi_target() {
         def.multi_target,
         Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 }))
     );
-    let Effect::Detain { target } = def.effect.as_ref() else {
+    let Effect::Detain { target, .. } = def.effect.as_ref() else {
         panic!("expected Detain effect, got {:?}", def.effect);
     };
     let TargetFilter::Typed(filter) = target else {
@@ -35353,7 +35353,7 @@ fn detain_single_target_permanent_remains_mandatory() {
     let def = parse_effect_chain("Detain target permanent.", AbilityKind::Spell);
 
     assert_eq!(def.multi_target, None);
-    let Effect::Detain { target } = def.effect.as_ref() else {
+    let Effect::Detain { target, .. } = def.effect.as_ref() else {
         panic!("expected Detain effect, got {:?}", def.effect);
     };
     let TargetFilter::Typed(filter) = target else {

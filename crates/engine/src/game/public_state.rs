@@ -1355,6 +1355,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Detain {
                 target: TargetFilter::Any,
+                scope: crate::types::ability::EffectScope::Single,
             },
             vec![TargetRef::Object(dork_id)],
             ObjectId(999),

@@ -2043,7 +2043,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::Detain { target } => {
+        Effect::Detain { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -7456,6 +7456,8 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         // two scopes are exhaustive for Suspect/Unsuspect (EffectScope = {Single, All}).
         // Fail-CLOSED: over-vetoes the Absolving Lammasu mass-unsuspect shortcut OFFER
         // (missed offer, never a false certificate).
+        // CR 701.35a: "detain each …" (Lavinia of the Tenth) enumerates the population.
+        | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::Suspect { scope: EffectScope::All, .. }
         | Effect::Unsuspect { scope: EffectScope::All, .. }
         // CR 722.3a/b + CR 115.10a: BecomePrepared/BecomeUnprepared scope:All ("each
@@ -7733,7 +7735,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::PutOnTopOrBottom { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { scope: EffectScope::Single, .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
@@ -7853,6 +7855,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::PutCounterAll { .. }
         | Effect::DoublePTAll { .. }
         | Effect::GoadAll { .. }
+        | Effect::Detain { scope: EffectScope::All, .. }
         | Effect::ChangeZoneAll { .. }
         | Effect::EachPlayerCopyChosen { .. }
         | Effect::ChooseAndSacrificeRest { .. }
@@ -8133,7 +8136,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::LoseAllPlayerCounters { .. }
         | Effect::GiftDelivery { .. }
         | Effect::Goad { .. }
-        | Effect::Detain { .. }
+        | Effect::Detain { scope: EffectScope::Single, .. }
         | Effect::SetRoomDoorLock { .. }
         | Effect::ExchangeControl { .. }
         | Effect::ChangeTargets { .. }
