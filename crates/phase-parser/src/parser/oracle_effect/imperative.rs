@@ -3632,18 +3632,17 @@ fn try_parse_heterogeneous_chosen_exile(input: &str, ctx: &ParseContext) -> Opti
 fn try_parse_hand_or_permanent_exile(input: &str, ctx: &ParseContext) -> Option<TargetFilter> {
     type E<'a> = OracleError<'a>;
     let (input, _) = opt(nom_primitives::parse_article).parse(input).ok()?;
-    let (perm_text, hand_text) = terminated(
-        take_until::<_, _, E>(" or a permanent "),
-        tag(" or a "),
-    )
-    .parse(input)
-    .ok()?;
+    let (perm_text, hand_text) =
+        terminated(take_until::<_, _, E>(" or a permanent "), tag(" or a "))
+            .parse(input)
+            .ok()?;
     if !hand_text.ends_with(" from their hand") {
         return None;
     }
     let perm_text = perm_text.trim().trim_end_matches('.');
     let mut leg_ctx = ctx.clone_player_antecedents();
-    let (hand_filter, hand_rem) = parse_type_phrase_folding_with_ctx(hand_text.trim(), &mut leg_ctx);
+    let (hand_filter, hand_rem) =
+        parse_type_phrase_folding_with_ctx(hand_text.trim(), &mut leg_ctx);
     let (perm_filter, perm_rem) = parse_type_phrase_folding_with_ctx(perm_text, &mut leg_ctx);
     if !hand_rem.trim().is_empty() || !perm_rem.trim().is_empty() {
         return None;

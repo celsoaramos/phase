@@ -45,28 +45,52 @@ fn nashi_targets_a_rat_card_or_a_legendary_card_in_your_graveyard() {
         b.id()
     };
     let mut runner = scenario.build();
-    runner.state_mut().objects.get_mut(&nashi).unwrap().entered_battlefield_turn = Some(0);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&nashi)
+        .unwrap()
+        .entered_battlefield_turn = Some(0);
     runner.advance_to_combat();
     runner
         .declare_attackers(&[(nashi, AttackTarget::Player(P1))])
         .expect("Nashi attacks");
 
     let legal: Vec<TargetRef> = match &runner.state().waiting_for {
-        WaitingFor::TriggerTargetSelection { target_slots, .. } => {
-            target_slots.iter().flat_map(|s| s.legal_targets.clone()).collect()
-        }
+        WaitingFor::TriggerTargetSelection { target_slots, .. } => target_slots
+            .iter()
+            .flat_map(|s| s.legal_targets.clone())
+            .collect(),
         other => panic!("Nashi's attack trigger must ask for its target, got {other:?}"),
     };
-    assert!(legal.contains(&TargetRef::Object(rat)), "Rat card must be legal: {legal:?}");
-    assert!(legal.contains(&TargetRef::Object(legend)), "legendary card must be legal: {legal:?}");
-    assert!(!legal.contains(&TargetRef::Object(bear)), "nonRat nonlegendary card is not legal: {legal:?}");
-    assert!(!legal.contains(&TargetRef::Object(opp_rat)), "opponent's graveyard is not yours: {legal:?}");
+    assert!(
+        legal.contains(&TargetRef::Object(rat)),
+        "Rat card must be legal: {legal:?}"
+    );
+    assert!(
+        legal.contains(&TargetRef::Object(legend)),
+        "legendary card must be legal: {legal:?}"
+    );
+    assert!(
+        !legal.contains(&TargetRef::Object(bear)),
+        "nonRat nonlegendary card is not legal: {legal:?}"
+    );
+    assert!(
+        !legal.contains(&TargetRef::Object(opp_rat)),
+        "opponent's graveyard is not yours: {legal:?}"
+    );
 
     runner
-        .act(GameAction::SelectTargets { targets: vec![TargetRef::Object(rat)] })
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(rat)],
+        })
         .expect("choose Rat Colony");
     runner.advance_until_stack_empty();
-    assert_eq!(runner.state().objects[&rat].zone, Zone::Exile, "Rat Colony is exiled");
+    assert_eq!(
+        runner.state().objects[&rat].zone,
+        Zone::Exile,
+        "Rat Colony is exiled"
+    );
 }
 
 const IZZET_GENERATORIUM: &str = "If you would get one or more {E}, you get that many plus one {E} instead.\n{T}: Draw a card. Activate only if you've paid or lost four or more {E} this turn.";
@@ -85,7 +109,11 @@ fn izzet_generatorium_draw_needs_four_energy_paid_or_lost_this_turn() {
     let index = runner.state().objects[&gen]
         .abilities
         .iter()
-        .position(|a| a.description.as_deref().is_some_and(|d| d.contains("Draw a card")))
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.contains("Draw a card"))
+        })
         .expect("the draw ability");
 
     for paid in [0u32, 3] {
@@ -95,7 +123,10 @@ fn izzet_generatorium_draw_needs_four_energy_paid_or_lost_this_turn() {
             ability_index: index,
             payment_mode: CastPaymentMode::Auto,
         });
-        assert!(refused.is_err(), "with {paid} energy paid the draw is refused, got {refused:?}");
+        assert!(
+            refused.is_err(),
+            "with {paid} energy paid the draw is refused, got {refused:?}"
+        );
     }
 
     runner.state_mut().players[0].energy_paid_or_lost_this_turn = 4;
@@ -120,11 +151,19 @@ fn dragon_god_plus_one_exiles_from_the_opponents_hand_or_permanents() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let bolas = scenario
-        .add_planeswalker_from_oracle(P0, "Nicol Bolas, Dragon-God", "Bolas", 4, NICOL_BOLAS_DRAGON_GOD)
+        .add_planeswalker_from_oracle(
+            P0,
+            "Nicol Bolas, Dragon-God",
+            "Bolas",
+            4,
+            NICOL_BOLAS_DRAGON_GOD,
+        )
         .id();
     let my_card = scenario.add_creature_to_hand(P0, "My Hand Bear", 2, 2).id();
     let my_bear = scenario.add_creature(P0, "My Board Bear", 2, 2).id();
-    let their_card = scenario.add_creature_to_hand(P1, "Their Hand Bear", 2, 2).id();
+    let their_card = scenario
+        .add_creature_to_hand(P1, "Their Hand Bear", 2, 2)
+        .id();
     let their_bear = scenario.add_creature(P1, "Their Board Bear", 2, 2).id();
     scenario.add_land_to_library_top(P0, "Library Land");
     scenario.add_land_to_library_top(P1, "Library Land");
@@ -141,13 +180,21 @@ fn dragon_god_plus_one_exiles_from_the_opponents_hand_or_permanents() {
         "the opponent chooses: {waiting}"
     );
     for (id, name) in [(their_card, "their hand"), (their_bear, "their permanent")] {
-        assert!(waiting.contains(&format!("ObjectId({})", id.0)), "{name} must be offered: {waiting}");
+        assert!(
+            waiting.contains(&format!("ObjectId({})", id.0)),
+            "{name} must be offered: {waiting}"
+        );
     }
     for (id, name) in [(my_card, "my hand"), (my_bear, "my permanent")] {
-        assert!(!waiting.contains(&format!("ObjectId({})", id.0)), "{name} must not be offered: {waiting}");
+        assert!(
+            !waiting.contains(&format!("ObjectId({})", id.0)),
+            "{name} must not be offered: {waiting}"
+        );
     }
     runner
-        .act(GameAction::SelectCards { cards: vec![their_bear] })
+        .act(GameAction::SelectCards {
+            cards: vec![their_bear],
+        })
         .expect("the opponent exiles their permanent");
     runner.advance_until_stack_empty();
     assert_eq!(runner.state().objects[&their_bear].zone, Zone::Exile);
@@ -166,33 +213,52 @@ fn locked_hothouse_solved_lets_you_cast_creatures_from_the_top_only_when_solved(
     use engine::game::casting::spell_objects_available_to_cast;
     use engine::game::game_object::CaseState;
     use engine::types::ability::{SolveCondition, StaticCondition};
-    use engine::types::statics::StaticMode;
     use engine::types::card_type::CoreType;
     use engine::types::identifiers::CardId;
+    use engine::types::statics::StaticMode;
 
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let case = {
-        let mut b = scenario.add_enchantment_from_oracle(P0, "Case of the Locked Hothouse", CASE_OF_THE_LOCKED_HOTHOUSE);
+        let mut b = scenario.add_enchantment_from_oracle(
+            P0,
+            "Case of the Locked Hothouse",
+            CASE_OF_THE_LOCKED_HOTHOUSE,
+        );
         b.with_subtypes(vec!["Case"]);
         b.id()
     };
     let mut runner = scenario.build();
 
-    let statics: Vec<_> = runner.state().objects[&case].static_definitions.as_slice().to_vec();
+    let statics: Vec<_> = runner.state().objects[&case]
+        .static_definitions
+        .as_slice()
+        .to_vec();
     let permission = statics
         .iter()
         .find(|s| matches!(s.mode, StaticMode::TopOfLibraryCastPermission { .. }))
         .unwrap_or_else(|| panic!("the play/cast-from-top permission must parse: {statics:?}"));
-    assert_eq!(permission.condition, Some(StaticCondition::SourceCaseSolved));
+    assert_eq!(
+        permission.condition,
+        Some(StaticCondition::SourceCaseSolved)
+    );
     let additional_land = statics
         .iter()
         .find(|s| matches!(s.mode, StaticMode::MayPlayAdditionalLand))
         .expect("additional land static");
-    assert_eq!(additional_land.condition, None, "the unsolved ability is not gated");
+    assert_eq!(
+        additional_land.condition, None,
+        "the unsolved ability is not gated"
+    );
 
     let state = runner.state_mut();
-    let top = engine::game::zones::create_object(state, CardId(9001), P0, "Top Creature".to_string(), Zone::Library);
+    let top = engine::game::zones::create_object(
+        state,
+        CardId(9001),
+        P0,
+        "Top Creature".to_string(),
+        Zone::Library,
+    );
     state.objects.get_mut(&top).unwrap().card_types.core_types = vec![CoreType::Creature];
     let player = state.players.iter_mut().find(|p| p.id == P0).unwrap();
     player.library.retain(|id| *id != top);
@@ -200,15 +266,74 @@ fn locked_hothouse_solved_lets_you_cast_creatures_from_the_top_only_when_solved(
 
     state.objects.get_mut(&case).unwrap().case_state = Some(CaseState {
         is_solved: false,
-        solve_condition: SolveCondition::Condition { condition: StaticCondition::None },
+        solve_condition: SolveCondition::Condition {
+            condition: StaticCondition::None,
+        },
     });
     assert!(
         !spell_objects_available_to_cast(runner.state(), P0).contains(&top),
         "unsolved: the top creature is not castable"
     );
-    runner.state_mut().objects.get_mut(&case).unwrap().case_state.as_mut().unwrap().is_solved = true;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&case)
+        .unwrap()
+        .case_state
+        .as_mut()
+        .unwrap()
+        .is_solved = true;
     assert!(
         spell_objects_available_to_cast(runner.state(), P0).contains(&top),
         "solved: the top creature is castable"
+    );
+}
+
+const RAZORFIELD_RIPPER: &str = "Whenever this creature or equipped creature attacks, you get {E} (an energy counter), then it gets +X/+X until end of turn, where X is the amount of {E} you have.\nReconfigure—Pay {2} or {E}{E}{E}. (Pay {2} or {E}{E}{E}: Attach to target creature you control; or unattach from a creature. Reconfigure only as a sorcery. While attached, this isn't a creature.)";
+
+/// Razorfield Ripper (relato eb004a91): "Reconfigure—Pay {2} or {E}{E}{E}." The line
+/// was unimplemented, so the Equipment never attached. CR 702.151a: either cost pays
+/// for the reconfigure abilities; here three energy attaches it.
+#[test]
+fn razorfield_ripper_reconfigures_paying_three_energy() {
+    use engine::types::ability::{AbilityCost, Effect};
+    use engine::types::keywords::Keyword;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let ripper = {
+        let mut b =
+            scenario.add_creature_from_oracle(P0, "Razorfield Ripper", 1, 1, RAZORFIELD_RIPPER);
+        b.as_artifact_creature()
+            .with_subtypes(vec!["Equipment", "Rhino"]);
+        b.id()
+    };
+    let host = scenario.add_creature(P0, "Host Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let obj = &runner.state().objects[&ripper];
+    assert!(
+        obj.keywords
+            .iter()
+            .any(|k| matches!(k, Keyword::Reconfigure(_))),
+        "the mana reconfigure keyword: {:?}",
+        obj.keywords
+    );
+    let energy_attach = obj
+        .abilities
+        .iter()
+        .position(|a| {
+            matches!(a.effect.as_ref(), Effect::Attach { .. })
+                && matches!(a.cost, Some(AbilityCost::PayEnergy { .. }))
+        })
+        .expect("the energy-cost reconfigure attach");
+
+    runner.state_mut().players[0].energy = 3;
+    let _ = runner.activate(ripper, energy_attach).try_resolve();
+    assert_eq!(runner.state().players[0].energy, 0, "three energy paid");
+    assert!(
+        format!("{:?}", runner.state().objects[&ripper].attached_to)
+            .contains(&format!("ObjectId({})", host.0)),
+        "attached to the host: {:?}",
+        runner.state().objects[&ripper].attached_to
     );
 }
