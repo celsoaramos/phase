@@ -5897,6 +5897,9 @@ fn parse_for_each_unspent_mana(input: &str) -> OracleResult<'_, QuantityRef> {
 /// Fails unless there are at least two legs and every leg is an object
 /// population.
 pub(crate) fn parse_for_each_population_union(input: &str) -> OracleResult<'_, QuantityRef> {
+    if let Ok(found) = parse_for_each_zone_pair_union(input) {
+        return Ok(found);
+    }
     let antecedents = PlayerAntecedents::for_each_iteration_unscoped();
     let single = |i| parse_for_each_clause_ref_with_they_controller(i, &antecedents);
     let (rest, first) = single(input)?;
@@ -5921,6 +5924,50 @@ pub(crate) fn parse_for_each_population_union(input: &str) -> OracleResult<'_, Q
             return Err(oracle_err(input));
         }
         seen_zones.extend(zones);
+    }
+    Ok((
+        rest,
+        QuantityRef::ObjectCount {
+            filter: TargetFilter::Or { filters },
+        },
+    ))
+}
+
+/// CR 400.1 + CR 108.3: "<cards> in <zone> and in <zone>" (Huskburster Swarm:
+/// "for each creature card you own in exile and in your graveyard") — one
+/// population named once with a coordinated zone list. Read as the union of
+/// "<cards> in <zone A>" and "<cards> in <zone B>"; each leg must parse whole
+/// on its own, and the zones are disjoint so the union count is the sum.
+fn parse_for_each_zone_pair_union(input: &str) -> OracleResult<'_, QuantityRef> {
+    fn zone_phrase(i: &str) -> OracleResult<'_, &str> {
+        alt((
+            tag("exile"),
+            tag("your graveyard"),
+            tag("your hand"),
+            tag("your library"),
+        ))
+        .parse(i)
+    }
+    let (rest, head) = take_until(" in ").parse(input)?;
+    let (rest, _) = tag(" in ").parse(rest)?;
+    let (rest, first_zone) = zone_phrase(rest)?;
+    let (rest, _) = tag(" and in ").parse(rest)?;
+    let (rest, second_zone) = zone_phrase(rest)?;
+    if first_zone == second_zone || head.is_empty() {
+        return Err(oracle_err(input));
+    }
+    let mut filters = Vec::new();
+    for zone in [first_zone, second_zone] {
+        let leg = format!("{head} in {zone}");
+        let (filter, remainder) = parse_type_phrase_folding(&leg);
+        let zoned = !filter.population_zones().is_empty();
+        if !remainder.trim().is_empty()
+            || !zoned
+            || !quantity_filter_has_meaningful_content(&filter)
+        {
+            return Err(oracle_err(input));
+        }
+        filters.push(filter);
     }
     Ok((
         rest,
@@ -6304,6 +6351,11 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
         // permanent (Gavel of the Righteous: "for each counter on this Equipment").
         // Placed before `parse_for_each_controlled_type` so the bare "counter" token
         // does not commit to a type-phrase fallback.
+        // CR 122.1: "<kind> counter on <population>" — the total of that kind
+        // across every matching object (Deepwood Denizen: "for each +1/+1
+        // counter on creatures you control"). Precedes the source arm, whose
+        // self-reference reading would claim the head of "creatures".
+        parse_for_each_counters_on_objects,
         parse_for_each_counters_on_source,
         // CR 305.6: "for each basic land type among lands you/they control" —
         // domain scaling (Jodah's Codex, Wandering Treefolk, Radha's Firebrand,
@@ -6358,6 +6410,35 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
 /// enclosing clause supplies later. Collapsing the two here is what made a
 /// per-recipient anthem ("+1/+1 for each +1/+1 counter on it", Clamavus) count
 /// the anthem source's own counters instead of each affected creature's.
+/// CR 122.1: "for each <kind> counter on <population>" → `CountersOnObjects`.
+/// Only a typed counter kind and a population type phrase with real content
+/// (no self-reference, no pronoun) are accepted; the whole remainder must be
+/// that phrase so a trailing clause is never dropped.
+fn parse_for_each_counters_on_objects(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, counter_type) = parse_typed_counter_type_for_each_source(input)?;
+    let (rest, _) = tag(" on ").parse(rest)?;
+    let type_text = rest.trim_end_matches('.').trim_end_matches(',');
+    let (filter, remainder) = parse_type_phrase_folding(type_text);
+    let population = matches!(&filter, TargetFilter::Typed(tf) if !tf.type_filters.is_empty());
+    if !population
+        || !remainder.trim().is_empty()
+        || !quantity_filter_has_meaningful_content(&filter)
+    {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let consumed = remainder.as_ptr() as usize - input.as_ptr() as usize;
+    Ok((
+        &input[consumed..],
+        QuantityRef::CountersOnObjects {
+            counter_type,
+            filter,
+        },
+    ))
+}
+
 fn parse_for_each_counters_on_source(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, counter_type) = alt((
         parse_typed_counter_type_for_each_source,

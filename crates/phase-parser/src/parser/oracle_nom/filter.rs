@@ -333,6 +333,14 @@ fn parse_self_referential_pt(input: &str) -> OracleResult<'_, FilterProp> {
             ),
         ),
         value(
+            FilterProp::PowerEqualsToughness,
+            (
+                tag("power equal to "),
+                parse_pt_possessive,
+                tag("toughness"),
+            ),
+        ),
+        value(
             FilterProp::PowerExceedsBase,
             (
                 tag("power greater than "),

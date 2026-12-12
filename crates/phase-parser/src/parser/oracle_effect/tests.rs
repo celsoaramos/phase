@@ -70786,6 +70786,7 @@ fn prop_has_chosen_color(p: &FilterProp) -> bool {
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -97809,16 +97810,21 @@ fn an_unmodelled_player_relative_clause_is_an_unbound_subject() {
     );
 
     // The reserved "who lost" head reaches the subject reader whole (Papalymo
-    // Totolymo); without its own guard the controller would sacrifice.
+    // Totolymo). It is scoped to the opponents who lost life this turn — never
+    // the controller, and never dropped to an unbound subject.
     let papalymo = parse_effect_chain(
         "Each opponent who lost life this turn sacrifices a creature with the greatest \
          power among creatures they control.",
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*papalymo.effect, Effect::Unimplemented { name, .. } if name == "unbound_subject"),
+        !matches!(&*papalymo.effect, Effect::Unimplemented { .. }),
         "{:?}",
         papalymo.effect
+    );
+    assert!(
+        format!("{papalymo:?}").contains("OpponentLostLife"),
+        "{papalymo:?}"
     );
 
     let kwain = parse_effect_chain(

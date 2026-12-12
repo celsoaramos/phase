@@ -2399,6 +2399,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -2758,6 +2759,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -3093,6 +3095,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -3370,6 +3373,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -3955,6 +3959,21 @@ pub(crate) fn resolve_mana_spent_to_cast_metric(
         // CR 106.3 + CR 601.2h: how much mana of exactly this color paid the
         // cost, read off the same per-color payment tally.
         CastManaSpentMetric::OfColor { color } => u32_to_i32_saturating(spent_colors.get(*color)),
+        // CR 106.3: colorless mana is the mana spent that had no color — the
+        // total minus the per-color tally.
+        CastManaSpentMetric::Colorless => {
+            let colored: u32 = [
+                crate::types::mana::ManaColor::White,
+                crate::types::mana::ManaColor::Blue,
+                crate::types::mana::ManaColor::Black,
+                crate::types::mana::ManaColor::Red,
+                crate::types::mana::ManaColor::Green,
+            ]
+            .into_iter()
+            .map(|color| spent_colors.get(color))
+            .sum();
+            u32_to_i32_saturating(spent_amount.saturating_sub(colored))
+        }
         CastManaSpentMetric::FromSource { source_filter } => usize_to_i32_saturating(
             source_snapshots
                 .iter()
@@ -5030,6 +5049,15 @@ fn resolve_ref(
         // (team total in 2HG, individual total elsewhere) minus the selected
         // controller's rules starting total. Single controller bind — no
         // double-count, and Archenemy's 40/20 baseline follows that controller.
+        // CR 103.4: how far below the starting life total the controller's team
+        // is; zero at or above it.
+        QuantityRef::LifeBelowStarting => player.map_or(0, |p| {
+            (state
+                .format_config
+                .starting_life_total_for_player(p.id, state.players.len())
+                - crate::game::players::team_life_total(state, p.id))
+            .max(0)
+        }),
         QuantityRef::LifeAboveStarting => player.map_or(0, |p| {
             crate::game::players::team_life_total(state, p.id)
                 - state

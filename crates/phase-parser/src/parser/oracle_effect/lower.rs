@@ -5734,10 +5734,54 @@ pub(crate) fn strip_for_each_prefix(text: &str) -> (Option<QuantityExpr>, String
 /// comparison provenance from the parser product. The optional binding is
 /// produced only by the dedicated controller-scoped `PowerExceedsBase` parser
 /// arm; it is not inferred by searching an arbitrary filter tree later.
+/// CR 601.2c + CR 115.1: "For any number of opponents, <verb> target <thing>
+/// that player controls" (Windgrace's Judgment). Choosing any number of
+/// opponents and one target for each is the same choice as "for each opponent,
+/// <verb> up to one target <thing> that player controls": the per-opponent
+/// fan-out then carries the optional slots (minimum zero). Only a clause with
+/// exactly one plain "target " slot is rewritten; anything else stays as
+/// printed so it falls to the honest gap.
+fn any_number_of_opponents_as_up_to_one_each(text: &str, lower: &str) -> Option<String> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("for any number of opponents, ")
+        .parse(lower)
+        .ok()?;
+    let (after_target, before) = take_until::<_, _, OracleError<'_>>("target ")
+        .parse(rest)
+        .ok()?;
+    if !(before.is_empty() || before.ends_with(' ')) || before.ends_with("up to one ") {
+        return None;
+    }
+    // A second target slot would need its own optional binding.
+    let (after_slot, _) = tag::<_, _, OracleError<'_>>("target ")
+        .parse(after_target)
+        .ok()?;
+    if take_until::<_, _, OracleError<'_>>("target ")
+        .parse(after_slot)
+        .is_ok()
+    {
+        return None;
+    }
+    // Keep the printed casing: `lower` and `text` share byte offsets.
+    let slot = lower.len() - after_target.len();
+    let start = lower.len() - rest.len();
+    Some(format!("{}up to one {}", &text[start..slot], &text[slot..]))
+}
+
 pub(crate) fn strip_for_each_prefix_with_difference(
     text: &str,
 ) -> (Option<QuantityExpr>, Option<QuantityExpr>, String) {
     let lower = text.to_lowercase();
+    if let Some(rewritten) = any_number_of_opponents_as_up_to_one_each(text, &lower) {
+        return (
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::PlayerCount {
+                    filter: PlayerFilter::Opponent,
+                },
+            }),
+            None,
+            rewritten,
+        );
+    }
     if let Some(((), rest)) = nom_on_lower(text, &lower, |i| value((), tag("for each ")).parse(i)) {
         let rest_lower = &lower[text.len() - rest.len()..];
         if let Ok((remainder, clause)) =
@@ -6621,6 +6665,21 @@ pub(super) fn strip_each_player_subject(
             }),
             deconjugated,
         );
+    }
+
+    // CR 119.3: "each opponent who lost life this turn <verb>s …" (Papalymo
+    // Totolymo) restricts the set to opponents whose life lost this turn is
+    // above zero — `PlayerFilter::OpponentLostLife`. Only the bare form: "who
+    // lost N or more life this turn" stays reserved below for the villainous
+    // choice chooser.
+    if scope == PlayerFilter::Opponent {
+        let rest_lost_lower = rest.to_lowercase();
+        if let Some(((), after_clause)) = nom_on_lower(rest, &rest_lost_lower, |i| {
+            value((), tag("who lost life this turn ")).parse(i)
+        }) {
+            let deconjugated = subject::deconjugate_verb(after_clause);
+            return (Some(PlayerFilter::OpponentLostLife), deconjugated);
+        }
     }
 
     // Guard: static restriction predicates ("can't", "cannot", "don't", "may only",

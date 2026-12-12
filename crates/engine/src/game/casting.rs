@@ -25730,6 +25730,9 @@ pub(super) fn activation_payment_context(
             .chosen_color()
             .map(ActivationManaColorConstraint::Only)
             .unwrap_or(ActivationManaColorConstraint::Impossible),
+        Some(ActivationManaPaymentRestriction::OnlyColorOnX(color)) => {
+            ActivationManaColorConstraint::Only(color)
+        }
     };
     ActivationPaymentContext {
         source_types,
@@ -32983,6 +32986,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         // Game, source, event-context, resolution and turn-history values: none is
         // relative to a target of this activation.
         QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount
@@ -33370,6 +33374,7 @@ fn filter_prop_reads_chosen_target(prop: &FilterProp, read: TargetRead) -> bool 
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified

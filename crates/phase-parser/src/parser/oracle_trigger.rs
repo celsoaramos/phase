@@ -8823,6 +8823,14 @@ fn extract_if_condition_with_card_name(
 
     // CR 400.7d: Symbolic-form spent-mana — "if {C}{C}... was spent to cast it"
     // (Incarnation / hybrid-ETB cycle: Wistfulness, Vibrance, Deceit, Catharsis, Emptiness, ...).
+    // CR 106.3 + CR 601.2h: "if {C} was spent to cast it" (Drowner of Truth).
+    if let Some((stripped, cond)) = try_extract_colorless_mana_spent_clause(text) {
+        return IfExtraction {
+            text: stripped,
+            condition: cond,
+            leading_guard_refused: false,
+        };
+    }
     if let Some((stripped, cond)) = try_extract_symbolic_mana_spent_condition(&tp, &lower, text) {
         return IfExtraction {
             text: stripped,
@@ -10194,6 +10202,7 @@ fn try_extract_no_mana_spent_condition(
         // rather than wildcarded so a metric that is NOT a kind has to choose.
         metric @ (CastManaSpentMetric::DistinctColors
         | CastManaSpentMetric::OfColor { .. }
+        | CastManaSpentMetric::Colorless
         | CastManaSpentMetric::FromSource { .. }) => TriggerCondition::QuantityComparison {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::ManaSpentToCast { scope, metric },
@@ -11645,6 +11654,47 @@ fn try_extract_symbolic_mana_spent_clause(
     Some((
         strip_condition_clause(text, clause_start, clause_len),
         Some(intro.condition(color_counts)),
+    ))
+}
+
+/// CR 106.3 + CR 601.2h: "if {C} was spent to cast it" (Drowner of Truth) — a
+/// run of N `{C}` symbols requires at least N colorless mana among the mana
+/// spent to cast the source. Colorless has no `ManaColorSpent` color, so it is
+/// the quantity comparison over `CastManaSpentMetric::Colorless`.
+fn try_extract_colorless_mana_spent_clause(
+    text: &str,
+) -> Option<(String, Option<TriggerCondition>)> {
+    let (before, (symbols, _), tail_rest) = nom_primitives::scan_preceded(text, |i| {
+        preceded(
+            tag("if "),
+            pair(
+                many1(alt((tag("{C}"), tag("{c}")))),
+                parse_spent_to_cast_tail,
+            ),
+        )
+        .parse(i)
+    })?;
+    let tail_trimmed = tail_rest.trim_start();
+    if !(tail_trimmed.is_empty() || tail_trimmed.starts_with('.') || tail_trimmed.starts_with(','))
+    {
+        return None;
+    }
+    let clause_start = before.len();
+    let clause_len = text.len() - before.len() - tail_rest.len();
+    Some((
+        strip_condition_clause(text, clause_start, clause_len),
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ManaSpentToCast {
+                    scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                    metric: crate::types::ability::CastManaSpentMetric::Colorless,
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: symbols.len() as i32,
+            },
+        }),
     ))
 }
 
@@ -21773,6 +21823,20 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
 }
 
 fn try_parse_player_action_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    // CR 615 (Selfless Squire): "whenever damage that would be dealt to you is
+    // prevented" — fires on each `DamagePrevented` event to the controller.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("whenever damage that would be dealt to you is prevented"),
+        opt(alt((tag("."), tag(",")))),
+    ))
+    .parse(lower.trim_end())
+    .is_ok()
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::DamagePreventedOnce;
+        def.valid_target = Some(TargetFilter::Controller);
+        return Some((TriggerMode::DamagePreventedOnce, def));
+    }
     // CR 701.22a + CR 603.2: This is a constrained completed-scry event, not
     // a free-text card-name dispatch. It must run before the generic action
     // list, which intentionally recognizes only bare "scry/scries" forms.
@@ -21829,6 +21893,15 @@ fn try_parse_player_action_trigger(lower: &str) -> Option<(TriggerMode, TriggerD
             def.valid_target = valid_target.clone();
             def.mode = TriggerMode::Discover;
             return Some((TriggerMode::Discover, def));
+        }
+        // CR 702.143a: "whenever <player> foretell[s] a card" (Dream Devourer) —
+        // foretelling is a special action with its own `Foretold` event, matched
+        // by `TriggerMode::Foretell`.
+        if is_bare_foretell_subject(rest) {
+            let mut def = make_base();
+            def.valid_target = valid_target.clone();
+            def.mode = TriggerMode::Foretell;
+            return Some((TriggerMode::Foretell, def));
         }
         let actions = parse_player_action_list(rest)?;
         let mut def = make_base();
@@ -21930,6 +22003,16 @@ fn parse_completed_scry_bottom_condition(input: &str) -> Option<(Comparator, u32
 /// which must reach `parse_player_action_list`. The discover keyword action has a
 /// dedicated `TriggerMode::Discover` (matched on `EffectResolved{Discover}`), so
 /// this routes "whenever you discover" straight to it.
+fn is_bare_foretell_subject(text: &str) -> bool {
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("foretells"), tag("foretell"))),
+        tag(" a card"),
+        opt(alt((tag("."), tag(";")))),
+    ))
+    .parse(text.trim_end())
+    .is_ok()
+}
+
 fn is_bare_discover_subject(text: &str) -> bool {
     let Ok((rest, _)) =
         alt((tag::<_, _, OracleError<'_>>("discovers"), tag("discover"))).parse(text)

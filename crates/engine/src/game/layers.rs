@@ -4746,6 +4746,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -5050,6 +5051,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         // per-turn accumulators track life lost / gained this turn.
         QuantityRef::LifeTotal { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::LifeLostThisTurn { .. }
         | QuantityRef::LifeGainedThisTurn { .. } => true,
         // `StartingLifeTotal` is a format constant (CR 119.1), NOT a live read —
@@ -5126,7 +5128,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
             }
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => false,
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => false,
         },
 
         // CR 603.2c: the trigger-event player set filters candidates through a
@@ -5381,6 +5384,7 @@ fn filter_prop_reads_life(prop: &FilterProp) -> bool {
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
@@ -10985,6 +10989,7 @@ fn filter_prop_references_pt_stat(prop: &FilterProp) -> bool {
         FilterProp::PtComparison { .. }
         | FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase => true,
         FilterProp::AnyOf { props } => props.iter().any(filter_prop_references_pt_stat),
         // CR 608.2c: Negation reads the inner prop's stats — recurse (mirrors AnyOf).

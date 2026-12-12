@@ -361,6 +361,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Prepared
         | FilterProp::Renowned
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::Modified
         | FilterProp::Historic
@@ -820,6 +821,7 @@ fn filter_prop_characteristic_reads_at(prop: &FilterProp, depth: u32) -> Charact
             .union(quantity_expr_characteristic_reads_at(value, depth)),
         FilterProp::PowerGTSource
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase => CharacteristicKinds::POWER_TOUGHNESS,
 
         // ---- CR 707.9b: mana-cost reads (copy-writable only). ----
@@ -1200,6 +1202,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Prepared
         | FilterProp::Renowned
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::Modified
         | FilterProp::Historic
@@ -3087,6 +3090,7 @@ fn filter_prop_contains_input(
             | FilterProp::Renowned
             | FilterProp::Goaded
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase
             | FilterProp::InTrackedSet { .. }
             | FilterProp::Modified
@@ -3455,12 +3459,14 @@ fn quantity_ref_contains_input(
             }
             CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
-            | CastManaSpentMetric::OfColor { .. } => false,
+            | CastManaSpentMetric::OfColor { .. }
+            | CastManaSpentMetric::Colorless => false,
         },
         QuantityRef::HandSize { .. }
         | QuantityRef::LifeTotal { .. }
         | QuantityRef::GraveyardSize { .. }
         | QuantityRef::LifeAboveStarting
+        | QuantityRef::LifeBelowStarting
         | QuantityRef::StartingLifeTotal { .. }
         | QuantityRef::TriggeringDiscoverValue
         | QuantityRef::TriggeringScryLookCount
@@ -3869,6 +3875,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::AnyOf { .. }
         | FilterProp::Not { .. }
@@ -4456,6 +4463,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::Renowned
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::InTrackedSet { .. }
         | FilterProp::Modified
@@ -9084,6 +9092,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // unavailable from a stack-snapshot record.
         | FilterProp::Modified
         | FilterProp::ToughnessGTPower
+        | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
         | FilterProp::DifferentNameFrom { .. }
         // CR 109.1: a spell on the stack is not the ability's chosen target
@@ -10858,6 +10867,8 @@ fn matches_filter_prop(
             let toughness = obj.toughness.unwrap_or(0);
             toughness > power
         }
+        // CR 208.1: Match creatures whose power equals their toughness.
+        FilterProp::PowerEqualsToughness => obj.power.unwrap_or(0) == obj.toughness.unwrap_or(0),
         // CR 208.1 + CR 613.4b: Match creatures whose current (post-layer) power
         // exceeds their base power (layer-7b baseline incl. CDA, before
         // counters/pumps in 7c–7e).
@@ -11318,6 +11329,9 @@ fn zone_change_record_matches_property(
         }
         // CR 208.1 / CR 107.2: `toughness > power` comparison on the snapshot.
         FilterProp::ToughnessGTPower => record.toughness.unwrap_or(0) > record.power.unwrap_or(0),
+        FilterProp::PowerEqualsToughness => {
+            record.toughness.unwrap_or(0) == record.power.unwrap_or(0)
+        }
         // CR 208.1 + CR 613.4b: `power > base power` on the zone-change snapshot —
         // both characteristics are captured at event time, so a look-back
         // ("a creature ... with power greater than its base power deals combat
@@ -26084,6 +26098,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Renowned
             | FilterProp::Goaded
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase
             | FilterProp::AnyOf { .. }
             | FilterProp::Not { .. }
