@@ -350,6 +350,7 @@ mod merieke_ri_berit_cant_regenerate;
 mod metamorphic_alteration;
 mod mf_cobertura_20261210;
 mod mf_cobertura_20261211;
+mod mf_cobertura_20261212;
 mod mf_relatos_20261118_19;
 mod militant_angel_attacked_opponents;
 mod mill_double_redirect_choice_continuation;

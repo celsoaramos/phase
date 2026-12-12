@@ -2215,6 +2215,7 @@ fn legacy_static_condition(x: &StaticCondition) -> bool {
         | StaticCondition::WasStartingPlayer { .. }
         | StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::RecipientMatchesFilter { .. }
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::ChosenColorIs { .. }
         | StaticCondition::ChosenLabelIs { .. }
@@ -7585,7 +7586,8 @@ fn rw_static_condition(x: &StaticCondition) -> RwProfile {
         | StaticCondition::WasStartingPlayer { .. } => frozen_source_read(),
         StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::RecipientMatchesFilter { .. }
-        | StaticCondition::RecipientAttackingOwnerTarget { .. } => RwProfile::empty(),
+        | StaticCondition::RecipientAttackingOwnerTarget { .. }
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. } => RwProfile::empty(),
         StaticCondition::ChosenColorIs { .. }
         | StaticCondition::ChosenLabelIs { .. }
         | StaticCondition::HasMaxSpeed

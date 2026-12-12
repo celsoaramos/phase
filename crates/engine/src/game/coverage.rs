@@ -5434,6 +5434,9 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
         SC::RecipientAttackingOwnerTarget { .. } => {
             "recipient is attacking its owner's target".into()
         }
+        SC::RecipientBlockingOrBlockedBy { filter } => {
+            format!("recipient is blocking or blocked by {}", fmt_target(filter))
+        }
         SC::SourceIsPaired => "source is paired".into(),
         SC::SourceInZone { zone } => format!("source is in {}", fmt_zone(zone)),
         SC::EnchantedIsFaceDown => "enchanted creature is face-down".into(),
@@ -11561,6 +11564,9 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::RecipientMatchesFilter { .. } => ("RecipientMatchesFilter", Handled),
         StaticCondition::RecipientAttackingOwnerTarget { .. } => {
             ("RecipientAttackingOwnerTarget", Handled)
+        }
+        StaticCondition::RecipientBlockingOrBlockedBy { .. } => {
+            ("RecipientBlockingOrBlockedBy", Handled)
         }
         StaticCondition::ClassLevelGE { .. } => ("ClassLevelGE", Handled),
         StaticCondition::DuringYourTurn => ("DuringYourTurn", Handled),

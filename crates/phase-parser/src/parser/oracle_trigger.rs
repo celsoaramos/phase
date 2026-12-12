@@ -7472,6 +7472,7 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::RecipientMatchesFilter { .. }
         // CR 509.1b: recipient-scoped block-evasion gate; no intervening-if
         // (`TriggerCondition`) equivalent — lowering returns `None`.
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::DefendingPlayerControls { .. }
         | StaticCondition::SourceAttackingAlone

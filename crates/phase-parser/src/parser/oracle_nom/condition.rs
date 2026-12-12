@@ -405,6 +405,7 @@ fn parse_state_presence_conditions(input: &str) -> OracleResult<'_, StaticCondit
         // subject is not mistaken for a source-subject fixed-threshold form.
         parse_event_object_pt_vs_source_comparison,
         parse_attached_object_is_filter_condition,
+        parse_recipient_blocking_or_blocked_by_condition,
         parse_recipient_is_filter_condition,
         // CR 401.1 + CR 401.5: "the top card of your library is [predicate]" — a
         // distinctive "the top card of your library is " prefix, so ordering
@@ -2339,6 +2340,47 @@ fn parse_recipient_is_filter_condition(input: &str) -> OracleResult<'_, StaticCo
         condition
     };
     Ok((rest, condition))
+}
+
+/// CR 509.1g + CR 509.1h: "it's blocking or blocked by <object>" — the
+/// anaphoric "it" binds to the recipient of the continuous effect (an
+/// Equipment's equipped creature), and the object is the OTHER creature of
+/// the block pairing ("Equipped creature has first strike as long as it's
+/// blocking or blocked by a Goblin or Orc" — Sting, the Glinting Dagger).
+/// The object reuses `parse_bare_predicate_disjunction` (the recipient/attached
+/// filter grammar: "a Goblin or Orc"); an object it cannot read ("blocking or
+/// blocked by it") is declined, and the phrase must end at a clause boundary.
+fn parse_recipient_blocking_or_blocked_by_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, (_, _, _, mut filters)) = (
+        tag("it"),
+        alt((tag("'s "), tag("\u{2019}s "), tag(" is "))),
+        tag("blocking or blocked by "),
+        parse_bare_predicate_disjunction,
+    )
+        .parse(input)?;
+    if !(rest.is_empty()
+        || alt((tag::<_, _, OracleError<'_>>(","), tag(";"), tag(".")))
+            .parse(rest)
+            .is_ok())
+    {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let filter = if filters.len() > 1 {
+        TargetFilter::Or { filters }
+    } else {
+        filters
+            .pop()
+            .expect("separated_list1 yields at least one filter")
+    };
+    Ok((
+        rest,
+        StaticCondition::RecipientBlockingOrBlockedBy { filter },
+    ))
 }
 
 fn parse_attached_object_is_filter_condition(input: &str) -> OracleResult<'_, StaticCondition> {

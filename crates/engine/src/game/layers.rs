@@ -2178,6 +2178,9 @@ fn condition_uses_recipient_context(condition: &StaticCondition) -> bool {
         // functionally required: without it `recipient_id` arrives `None`, the
         // evaluator returns `false`, and the `Not` inverts it to "always blockable".
         StaticCondition::RecipientAttackingOwnerTarget { .. } => true,
+        // CR 509.1g + CR 509.1h: the block pairing is read on the recipient
+        // (the equipped creature), never on the Equipment source.
+        StaticCondition::RecipientBlockingOrBlockedBy { .. } => true,
         // CR 110.5b + CR 611.2b: a target/recipient-scoped tap condition must
         // route through the recipient-eval path so the captured `duration_subject`
         // (the copy target) binds — relying on the `_ => false` default would
@@ -2267,6 +2270,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         | StaticCondition::SourceIsAttacking
         // CR 509.1b: combat-status gate on the recipient's attack target — per-object
         // combat state, never board-population-dependent (like `SourceIsAttacking`).
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
@@ -2405,7 +2409,8 @@ fn static_condition_characteristic_reads_at(
         // against a filter, so every characteristic that filter reads is a live
         // read of this condition.
         StaticCondition::SourceMatchesFilter { filter }
-        | StaticCondition::RecipientMatchesFilter { filter } => {
+        | StaticCondition::RecipientMatchesFilter { filter }
+        | StaticCondition::RecipientBlockingOrBlockedBy { filter } => {
             target_filter_characteristic_reads_at(filter, depth)
         }
         // CR 301.5 + CR 303.4 + CR 306.1: attachment relationships are decided by
@@ -2570,6 +2575,7 @@ fn entered_object_perturbs_static_condition(
         | StaticCondition::SourceIsAttacking
         // CR 509.1b: an entering object cannot perturb a per-object combat-status
         // gate on the recipient's attack target — `false` like `SourceIsAttacking`.
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
@@ -2655,6 +2661,34 @@ fn source_condition_gate_passes(
         }
         _ => true,
     }
+}
+
+/// CR 509.1g + CR 509.1h: is `recipient` blocking a creature that matches
+/// `filter`, or blocked by one? Reads the current block pairing
+/// (`CombatState::blocker_to_attacker`) in both orientations; the other
+/// creature is matched relative to the static's `source_id`. No combat → false.
+fn eval_recipient_blocking_or_blocked_by(
+    state: &GameState,
+    recipient: ObjectId,
+    filter: &TargetFilter,
+    source_id: ObjectId,
+) -> bool {
+    let Some(combat) = state.combat.as_ref() else {
+        return false;
+    };
+    let ctx = FilterContext::from_source(state, source_id);
+    let matches = |other: ObjectId| matches_target_filter(state, other, filter, &ctx);
+    // The recipient blocks: every attacker it is assigned to.
+    let blocking_match = combat
+        .blocker_to_attacker
+        .get(&recipient)
+        .is_some_and(|attackers| attackers.iter().any(|&a| matches(a)));
+    // The recipient is blocked: every blocker assigned to it.
+    blocking_match
+        || combat
+            .blocker_to_attacker
+            .iter()
+            .any(|(&blocker, attackers)| attackers.contains(&recipient) && matches(blocker))
 }
 
 /// CR 109.4 + CR 725.5: the designation-anchor entry gate, applied here so the
@@ -2811,6 +2845,12 @@ fn evaluate_condition_inner(
             .recipient
             .map(|id| eval_recipient_attacking_owner_target(state, id, target))
             .unwrap_or(false),
+        // CR 509.1g + CR 509.1h: the recipient is blocking, or is blocked by, a
+        // creature matching `filter` — the current block pairing, either way.
+        // No recipient → false (the RecipientMatchesFilter defensive default).
+        StaticCondition::RecipientBlockingOrBlockedBy { filter } => context
+            .recipient
+            .is_some_and(|id| eval_recipient_blocking_or_blocked_by(state, id, filter, source_id)),
         // CR 716.2a + CR 716.3: Level abilities are active at or above the specified
         // level. No battlefield zone guard here — the functioning-abilities machinery
         // already constrains source availability before this static is evaluated.
@@ -5482,7 +5522,8 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         StaticCondition::DefendingPlayerControls { filter }
         | StaticCondition::SourceMatchesFilter { filter }
         | StaticCondition::TopOfLibraryMatches { filter }
-        | StaticCondition::RecipientMatchesFilter { filter } => {
+        | StaticCondition::RecipientMatchesFilter { filter }
+        | StaticCondition::RecipientBlockingOrBlockedBy { filter } => {
             target_filter_reads_life_total(filter)
         }
         // Recursive combinators.

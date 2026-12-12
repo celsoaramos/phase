@@ -4997,6 +4997,9 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes {
             acc
         }
         StaticCondition::RecipientAttackingOwnerTarget { target: _ } => Axes::NONE,
+        StaticCondition::RecipientBlockingOrBlockedBy { filter } => {
+            scan_target_filter(filter, FilterReadContext::SnapshotOrEvent, mode)
+        }
         StaticCondition::SourceIsPaired => Axes::NONE,
         StaticCondition::SourceInZone { zone: _ } => Axes::NONE,
         StaticCondition::EnchantedIsFaceDown => Axes::NONE,

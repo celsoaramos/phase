@@ -17752,6 +17752,17 @@ pub enum StaticCondition {
     RecipientAttackingOwnerTarget {
         target: crate::types::triggers::AttackTargetFilter,
     },
+    /// CR 509.1g + CR 509.1h: True when the recipient creature (the per-object
+    /// subject of the continuous effect — an Equipment's equipped creature) is
+    /// blocking a creature that matches `filter`, or is blocked by one — the
+    /// current block pairing, in either orientation. "Equipped creature has
+    /// first strike as long as it's blocking or blocked by a Goblin or Orc"
+    /// (Sting, the Glinting Dagger). `filter` is evaluated against the other
+    /// creature of the pair, relative to the static's source. Recipient-scoped
+    /// like `RecipientAttackingOwnerTarget`; no recipient or no combat → false.
+    RecipientBlockingOrBlockedBy {
+        filter: TargetFilter,
+    },
     /// CR 702.95b: True while the source object is paired with another creature.
     SourceIsPaired,
     /// CR 113.6b: True when the source card is in the specified zone.
@@ -17856,6 +17867,7 @@ impl StaticCondition {
             | StaticCondition::SourceMatchesFilter { .. }
             | StaticCondition::TopOfLibraryMatches { .. }
             | StaticCondition::RecipientMatchesFilter { .. }
+            | StaticCondition::RecipientBlockingOrBlockedBy { .. }
             | StaticCondition::RecipientAttackingOwnerTarget { .. }
             | StaticCondition::SourceIsPaired
             | StaticCondition::SourceInZone { .. }
@@ -17970,6 +17982,7 @@ impl StaticCondition {
             | StaticCondition::SourceMatchesFilter { .. }
             | StaticCondition::TopOfLibraryMatches { .. }
             | StaticCondition::RecipientMatchesFilter { .. }
+            | StaticCondition::RecipientBlockingOrBlockedBy { .. }
             | StaticCondition::RecipientAttackingOwnerTarget { .. }
             | StaticCondition::SourceIsPaired
             | StaticCondition::SourceInZone { .. }
@@ -18207,6 +18220,7 @@ impl StaticCondition {
             | StaticCondition::SourceMatchesFilter { .. }
             | StaticCondition::TopOfLibraryMatches { .. }
             | StaticCondition::RecipientMatchesFilter { .. }
+            | StaticCondition::RecipientBlockingOrBlockedBy { .. }
             | StaticCondition::RecipientAttackingOwnerTarget { .. }
             | StaticCondition::SourceIsPaired
             | StaticCondition::SourceInZone { .. }
@@ -18329,6 +18343,7 @@ impl StaticCondition {
             | StaticCondition::SourceMatchesFilter { .. }
             | StaticCondition::TopOfLibraryMatches { .. }
             | StaticCondition::RecipientMatchesFilter { .. }
+            | StaticCondition::RecipientBlockingOrBlockedBy { .. }
             | StaticCondition::RecipientAttackingOwnerTarget { .. }
             | StaticCondition::SourceIsPaired
             | StaticCondition::SourceInZone { .. }

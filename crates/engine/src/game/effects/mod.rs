@@ -9766,7 +9766,8 @@ fn static_condition_reads_filter_population(
         StaticCondition::DefendingPlayerControls { filter }
         | StaticCondition::SourceMatchesFilter { filter }
         | StaticCondition::TopOfLibraryMatches { filter }
-        | StaticCondition::RecipientMatchesFilter { filter } => has_filter(filter),
+        | StaticCondition::RecipientMatchesFilter { filter }
+        | StaticCondition::RecipientBlockingOrBlockedBy { filter } => has_filter(filter),
         StaticCondition::DevotionGE { .. }
         | StaticCondition::ChosenColorIs { .. }
         | StaticCondition::ChosenLabelIs { .. }

@@ -375,6 +375,7 @@ fn static_condition_to_restriction_condition(
         // its controller — there is no recipient — so these can never be evaluated here.
         StaticCondition::RecipientHasCounters { .. }
         | StaticCondition::RecipientMatchesFilter { .. }
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::RecipientAttackingOwnerTarget { .. }
         | StaticCondition::EnchantedIsFaceDown => None,
         // No exact restriction evaluator. Each of these is a real game-state condition

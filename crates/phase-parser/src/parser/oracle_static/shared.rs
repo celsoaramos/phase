@@ -1250,6 +1250,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::SourceAttachedToCreature
             | StaticCondition::TopOfLibraryMatches { .. }
             | StaticCondition::RecipientMatchesFilter { .. }
+            | StaticCondition::RecipientBlockingOrBlockedBy { .. }
             | StaticCondition::RecipientAttackingOwnerTarget { .. }
             | StaticCondition::SourceIsPaired
             | StaticCondition::EnchantedIsFaceDown
