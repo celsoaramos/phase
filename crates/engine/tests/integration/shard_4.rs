@@ -351,6 +351,7 @@ mod metamorphic_alteration;
 mod mf_cobertura_20261210;
 mod mf_cobertura_20261211;
 mod mf_cobertura_20261212;
+mod mf_cobertura_20261212_21;
 mod mf_cobertura_20261212_manual;
 mod mf_relatos_20261118_19;
 mod militant_angel_attacked_opponents;
