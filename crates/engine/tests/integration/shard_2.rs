@@ -368,3 +368,6 @@ mod dandan_free_reveal_futility;
 mod dandan_look_top_of_library;
 mod dandan_read_sweep;
 mod daretti_emblem_simultaneous_death;
+
+// MagicFinder: relatos 12/12/2026, rodada 14h.
+mod mf_relatos_20261212b;
