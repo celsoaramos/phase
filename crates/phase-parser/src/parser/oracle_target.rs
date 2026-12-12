@@ -5730,10 +5730,15 @@ fn parse_color_or_type_union(
     right: &TargetFilter,
     right_text: &str,
 ) -> Option<TargetFilter> {
-    if !left_props
-        .iter()
-        .any(|prop| matches!(prop, FilterProp::HasColor { .. }))
-    {
+    // CR 205.4a: a supertype-only left leg ("legendary or Rat card" — Nashi, Moon's
+    // Legacy, relato fec1f59b) is the same adjective-or-type union as a color one: a
+    // legendary card OR a Rat card. Without it both legs became "legendary Rat".
+    if !left_props.iter().any(|prop| {
+        matches!(
+            prop,
+            FilterProp::HasColor { .. } | FilterProp::HasSupertype { .. }
+        )
+    }) {
         return None;
     }
     let TargetFilter::Typed(right_typed) = right else {
@@ -25592,6 +25597,40 @@ mod color_or_type_union {
         assert!(!legs[0].0.contains(&TypeFilter::Artifact));
         assert!(legs[1].0.contains(&TypeFilter::Artifact));
         assert!(legs[1].1.is_empty());
+    }
+
+    /// CR 205.4a: Nashi, Moon's Legacy's "legendary or Rat card" is a legendary
+    /// card OR a Rat card — never "legendary Rat" on both legs.
+    #[test]
+    fn supertype_or_subtype_card_reads_both_kinds() {
+        let (filter, rest) = parse_type_phrase_folding("legendary or Rat card");
+        assert_eq!(rest, "");
+        let TargetFilter::Or { filters } = &filter else {
+            panic!("expected a union, got {filter:?}");
+        };
+        assert_eq!(filters.len(), 2, "{filter:?}");
+        let TargetFilter::Typed(left) = &filters[0] else {
+            panic!("{filter:?}")
+        };
+        let TargetFilter::Typed(right) = &filters[1] else {
+            panic!("{filter:?}")
+        };
+        assert!(left
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::HasSupertype { .. })));
+        assert!(!left
+            .type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Subtype(_))));
+        assert!(right
+            .type_filters
+            .iter()
+            .any(|t| matches!(t, TypeFilter::Subtype(s) if s == "Rat")));
+        assert!(!right
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::HasSupertype { .. })));
     }
 
     /// The union needs a color-only left leg and a type-led right leg; color

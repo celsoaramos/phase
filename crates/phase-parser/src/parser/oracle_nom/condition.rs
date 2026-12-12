@@ -8199,9 +8199,39 @@ fn parse_life_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         // "you lost life this turn" / "you lost N or more life this turn" — the
         // controller-scoped mirror of the gained sibling (was the only missing
         // subject in the gained/lost × you/opponent/player matrix).
-        parse_you_lost_life_this_turn,
+        alt((
+            parse_you_lost_life_this_turn,
+            parse_you_paid_or_lost_energy_this_turn,
+        )),
     ))
     .parse(input)
+}
+
+/// CR 107.14 + CR 122.1: "you've paid or lost N or more {E} this turn" (Izzet
+/// Generatorium: "Activate only if you've paid or lost four or more {E} this turn",
+/// relato a6f7e0f1). Reads the same per-turn tally as Blaster Hulk's cost reduction
+/// (`EnergyPaidOrLostThisTurn`). Without it the activation restriction failed to
+/// parse and the ability could be activated at any time.
+fn parse_you_paid_or_lost_energy_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((
+        value((), tag("you paid or lost ")),
+        value((), (parse_youve, tag(" paid or lost "))),
+    ))
+    .parse(input)?;
+    let (rest, n) = parse_number(rest)?;
+    let (rest, _) = (
+        nom::character::complete::multispace0,
+        tag("or more"),
+        multispace1,
+        tag("{e}"),
+        multispace1,
+        tag("this turn"),
+    )
+        .parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_ge(QuantityRef::EnergyPaidOrLostThisTurn, n),
+    ))
 }
 
 /// CR 120.9 + CR 608.2i + CR 120.2b: "[<color>] source(s) [you / an opponent]

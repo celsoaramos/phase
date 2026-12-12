@@ -3623,6 +3623,50 @@ fn try_parse_heterogeneous_chosen_exile(input: &str, ctx: &ParseContext) -> Opti
     Some(merge_or_filters(hand_filter, chosen_filter))
 }
 
+/// CR 608.2c + CR 701.13a: "<each opponent> exiles a card from their hand or a
+/// permanent they control" (Nicol Bolas, Dragon-God +1, relato 326ae28d). One
+/// choice across the player's hand and their permanents, both legs bound to the
+/// scoped player through the shared type phrase ("their hand", "they control").
+/// Without it the whole tail fell to a bare `Card` filter with no owner, and the
+/// ability exiled a card from ANY hand — the Bolas player's own included.
+fn try_parse_hand_or_permanent_exile(input: &str, ctx: &ParseContext) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    let (input, _) = opt(nom_primitives::parse_article).parse(input).ok()?;
+    let (perm_text, hand_text) = terminated(
+        take_until::<_, _, E>(" or a permanent "),
+        tag(" or a "),
+    )
+    .parse(input)
+    .ok()?;
+    if !hand_text.ends_with(" from their hand") {
+        return None;
+    }
+    let perm_text = perm_text.trim().trim_end_matches('.');
+    let mut leg_ctx = ctx.clone_player_antecedents();
+    let (hand_filter, hand_rem) = parse_type_phrase_folding_with_ctx(hand_text.trim(), &mut leg_ctx);
+    let (perm_filter, perm_rem) = parse_type_phrase_folding_with_ctx(perm_text, &mut leg_ctx);
+    if !hand_rem.trim().is_empty() || !perm_rem.trim().is_empty() {
+        return None;
+    }
+    let bound = |filter: &TargetFilter| {
+        matches!(filter, TargetFilter::Typed(tf)
+            if tf.controller.is_some()
+                || tf.properties.iter().any(|p| matches!(p, FilterProp::Owned { .. })))
+    };
+    if !bound(&hand_filter) || !bound(&perm_filter) {
+        return None;
+    }
+    let hand_filter =
+        super::add_filter_props(hand_filter, &[FilterProp::InZone { zone: Zone::Hand }]);
+    let perm_filter = super::add_filter_props(
+        perm_filter,
+        &[FilterProp::InZone {
+            zone: Zone::Battlefield,
+        }],
+    );
+    Some(merge_or_filters(hand_filter, perm_filter))
+}
+
 /// CR 404.1 + CR 108.2: parse a trailing whole-zone union tail after the
 /// permanent legs of a mass exile — a leading union separator, then one or more
 /// bare zone words ("graveyards", "hands", "libraries"), each optionally
@@ -12319,7 +12363,9 @@ pub(super) fn parse_exile_ast(
     let (_, rest_text) = nom_on_lower(text, lower, |input| value((), tag("exile ")).parse(input))?;
     let rest_lower = &lower[lower.len() - rest_text.len()..];
 
-    if let Some(target) = try_parse_heterogeneous_chosen_exile(rest_lower, ctx) {
+    if let Some(target) = try_parse_heterogeneous_chosen_exile(rest_lower, ctx)
+        .or_else(|| try_parse_hand_or_permanent_exile(rest_lower, ctx))
+    {
         return Some(ZoneCounterImperativeAst::Exile {
             origin: None,
             target,
