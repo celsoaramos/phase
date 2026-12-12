@@ -126,7 +126,8 @@
   },
   {
    "carta": "Mirri, Weatherlight Duelist",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"each opponent can't block with more than one creature this combat\": o motor só tem teto GLOBAL de bloqueadores (MaxBlockersEachCombat, estático); falta teto POR JOGADOR com duração \"neste combate\" vindo de gatilho (peça nova). A linha do \"tapped\" não é a lacuna"
   },
   {
    "carta": "Phyresis Outbreak",
@@ -135,11 +136,13 @@
   },
   {
    "carta": "Sphinx's Tutelage",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-21"
   },
   {
    "carta": "Damping Sphere",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"if a land is tapped for two or more mana, it produces {C} instead\": ProduceMana é um evento por unidade de mana; a substituição não vê o total do toque (Karoo {W}{U} = dois eventos). Peça nova: substituição sobre o toque inteiro"
   },
   {
    "carta": "Jegantha, the Wellspring",
@@ -148,11 +151,13 @@
   },
   {
    "carta": "Waterbending Lesson",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"discard a card unless you waterbend {2}\": o \"a menos que\" na resolução não paga Waterbend (handle_unless_payment marca payment_failed; supported_at_resolution = false). Falta o pagamento interativo de waterbend na resolução"
   },
   {
    "carta": "New Blood",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"replacing all instances of one creature type with Vampire\": a troca de texto só conhece palavra de cor e tipo básico de terreno; tipo de criatura (string, destino fixo, filtros por subtipo no layer) é peça nova"
   },
   {
    "carta": "Open the Way",
