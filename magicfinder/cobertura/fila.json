@@ -225,7 +225,8 @@
   },
   {
    "carta": "Windgrace's Judgment",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Biomancer's Familiar",
@@ -253,7 +254,8 @@
   },
   {
    "carta": "Banefire",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Breeches, Brazen Plunderer",
@@ -372,11 +374,13 @@
   },
   {
    "carta": "Sengir, the Dark Baron",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Victory Chimes",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Capricopian",
@@ -384,7 +388,8 @@
   },
   {
    "carta": "Desecrate Reality",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Etrata, the Silencer",
@@ -408,7 +413,8 @@
   },
   {
    "carta": "Shadow of Mortality",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Sorcerer Class",
@@ -416,7 +422,8 @@
   },
   {
    "carta": "Symmetry Matrix",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Tablet of the Guilds",
@@ -440,11 +447,13 @@
   },
   {
    "carta": "Corrupted Grafstone",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Crypt Rats",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Demonlord Belzenlok",
@@ -525,7 +534,8 @@
   },
   {
    "carta": "Commander's Insight",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Dog Umbra",
@@ -650,7 +660,8 @@
   },
   {
    "carta": "Discerning Taste",
-   "estado": "aberta"
+   "estado": "em_andamento",
+   "motivo": "reservada pela sessão manual de 12/12 (lote 2h)"
   },
   {
    "carta": "Double Major",
