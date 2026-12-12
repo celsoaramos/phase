@@ -2295,6 +2295,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         // non-population exactly like `SourceIsTapped`.
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted
@@ -2464,6 +2465,7 @@ fn static_condition_characteristic_reads_at(
         | StaticCondition::SourceIsTapped
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceIsMonstrous
         | StaticCondition::SourceIsHarnessed
         | StaticCondition::SourceIsPaired
@@ -2598,6 +2600,7 @@ fn entered_object_perturbs_static_condition(
         // exactly like `SourceIsTapped`.
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted
@@ -2994,6 +2997,12 @@ fn evaluate_condition_inner(
         StaticCondition::SourceIsSaddled => state.objects.get(&source_id).is_some_and(|obj| {
             obj.zone == crate::types::zones::Zone::Battlefield && obj.is_saddled
         }),
+        // CR 719.3c: a Case's "Solved —" abilities function only while it is solved.
+        StaticCondition::SourceCaseSolved => state
+            .objects
+            .get(&source_id)
+            .and_then(|obj| obj.case_state.as_ref())
+            .is_some_and(|cs| cs.is_solved),
         // CR 702.62a + CR 611.2b: True when the source object's current controller
         // equals the stored player. Drives the Suspend haste duration: when a
         // suspended creature spell resolves, a transient continuous effect with
@@ -5532,6 +5541,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsFaceUp
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted

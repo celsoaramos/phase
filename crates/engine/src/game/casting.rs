@@ -6536,6 +6536,7 @@ fn holder_bound_condition_is_modeled(condition: &StaticCondition) -> bool {
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsFaceUp
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted

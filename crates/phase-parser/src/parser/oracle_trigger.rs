@@ -7202,6 +7202,8 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
             Some(TriggerCondition::FirstCombatPhaseOfTurn)
         }
         StaticCondition::DayNightIs { .. } => None,
+        // CR 719.3c: only a Case's "Solved —" statics carry this gate.
+        StaticCondition::SourceCaseSolved => None,
         StaticCondition::SharesColorWithMostCommonColorAmongPermanents => None,
 
         // CR 608.2c: Quantity comparisons map 1:1 (same fields). The only

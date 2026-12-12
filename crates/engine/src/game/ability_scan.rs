@@ -4957,6 +4957,7 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes {
             acc
         }
         StaticCondition::SourceIsSaddled => Axes::NONE,
+        StaticCondition::SourceCaseSolved => Axes::NONE,
         StaticCondition::SourceControllerEquals { player: _ } => Axes::NONE,
         StaticCondition::SourceIsEquipped => Axes::NONE,
         StaticCondition::SourceIsEnchanted => Axes::NONE,

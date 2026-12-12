@@ -154,3 +154,61 @@ fn dragon_god_plus_one_exiles_from_the_opponents_hand_or_permanents() {
     assert_eq!(runner.state().objects[&their_card].zone, Zone::Hand);
     assert_eq!(runner.state().objects[&my_card].zone, Zone::Hand);
 }
+
+const CASE_OF_THE_LOCKED_HOTHOUSE: &str = "You may play an additional land on each of your turns.\nTo solve — You control seven or more lands. (If unsolved, solve at the beginning of your end step.)\nSolved — You may look at the top card of your library any time, and you may play lands and cast creature and enchantment spells from the top of your library.";
+
+/// Case of the Locked Hothouse (relato 33589f22): the "Solved —" line kept only "you
+/// may look at the top card" (the play/cast permission was dropped) and that static
+/// worked from the moment the Case entered. CR 719.3c: the Solved abilities function
+/// only while the Case is solved; once solved, a creature on top can be cast.
+#[test]
+fn locked_hothouse_solved_lets_you_cast_creatures_from_the_top_only_when_solved() {
+    use engine::game::casting::spell_objects_available_to_cast;
+    use engine::game::game_object::CaseState;
+    use engine::types::ability::{SolveCondition, StaticCondition};
+    use engine::types::statics::StaticMode;
+    use engine::types::card_type::CoreType;
+    use engine::types::identifiers::CardId;
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let case = {
+        let mut b = scenario.add_enchantment_from_oracle(P0, "Case of the Locked Hothouse", CASE_OF_THE_LOCKED_HOTHOUSE);
+        b.with_subtypes(vec!["Case"]);
+        b.id()
+    };
+    let mut runner = scenario.build();
+
+    let statics: Vec<_> = runner.state().objects[&case].static_definitions.as_slice().to_vec();
+    let permission = statics
+        .iter()
+        .find(|s| matches!(s.mode, StaticMode::TopOfLibraryCastPermission { .. }))
+        .unwrap_or_else(|| panic!("the play/cast-from-top permission must parse: {statics:?}"));
+    assert_eq!(permission.condition, Some(StaticCondition::SourceCaseSolved));
+    let additional_land = statics
+        .iter()
+        .find(|s| matches!(s.mode, StaticMode::MayPlayAdditionalLand))
+        .expect("additional land static");
+    assert_eq!(additional_land.condition, None, "the unsolved ability is not gated");
+
+    let state = runner.state_mut();
+    let top = engine::game::zones::create_object(state, CardId(9001), P0, "Top Creature".to_string(), Zone::Library);
+    state.objects.get_mut(&top).unwrap().card_types.core_types = vec![CoreType::Creature];
+    let player = state.players.iter_mut().find(|p| p.id == P0).unwrap();
+    player.library.retain(|id| *id != top);
+    player.library.push_front(top);
+
+    state.objects.get_mut(&case).unwrap().case_state = Some(CaseState {
+        is_solved: false,
+        solve_condition: SolveCondition::Condition { condition: StaticCondition::None },
+    });
+    assert!(
+        !spell_objects_available_to_cast(runner.state(), P0).contains(&top),
+        "unsolved: the top creature is not castable"
+    );
+    runner.state_mut().objects.get_mut(&case).unwrap().case_state.as_mut().unwrap().is_solved = true;
+    assert!(
+        spell_objects_available_to_cast(runner.state(), P0).contains(&top),
+        "solved: the top creature is castable"
+    );
+}

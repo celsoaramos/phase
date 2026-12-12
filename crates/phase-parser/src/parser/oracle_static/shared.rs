@@ -1242,6 +1242,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::IsTapped { .. }
             | StaticCondition::SourceIsFaceUp
             | StaticCondition::SourceIsSaddled
+            | StaticCondition::SourceCaseSolved
             | StaticCondition::SourceControllerEquals { .. }
             | StaticCondition::SourceIsEquipped
             | StaticCondition::SourceIsEnchanted
@@ -3016,6 +3017,27 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let tp = TextPair::new(&stripped, &lower);
+
+    // CR 401.5 + CR 601.2a: "You may look at the top card of your library any time,
+    // and you may play lands and cast <filter> spells from the top of your library"
+    // (Case of the Locked Hothouse, relato 33589f22) is two statics in one sentence.
+    // The look-at-top recognizer claimed the whole line and dropped the permission.
+    if let Ok((after, _)) = (
+        tag::<_, _, OracleError<'_>>("you may look at the top card of your library any time"),
+        alt((tag(", and you may "), tag(" and you may "))),
+    )
+        .parse(lower.as_str())
+    {
+        let look_len = "you may look at the top card of your library any time".len();
+        let look = format!("{}.", &stripped[..look_len]);
+        let permission = format!("You may {}", &stripped[stripped.len() - after.len()..]);
+        if let (Some(a), Some(b)) = (
+            super::parse_static_line(&look),
+            super::parse_static_line(&permission),
+        ) {
+            return vec![a, b];
+        }
+    }
 
     // CR 508.1c + CR 509.1b: "<subject> can't attack you or block creatures you
     // control" — two scoped statics (defender-scoped CantAttack + BlockRestriction).

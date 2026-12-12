@@ -9808,6 +9808,7 @@ fn static_condition_reads_filter_population(
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsFaceUp
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted

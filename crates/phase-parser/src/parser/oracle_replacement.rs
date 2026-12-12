@@ -7534,6 +7534,7 @@ fn replacement_condition_from_static(
         | StaticCondition::IsTapped { .. }
         | StaticCondition::SourceIsFaceUp
         | StaticCondition::SourceIsSaddled
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::SourceControllerEquals { .. }
         | StaticCondition::SourceIsEquipped
         | StaticCondition::SourceIsEnchanted

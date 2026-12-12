@@ -6913,6 +6913,24 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+            // CR 719.3c: "Solved — <static ability>" functions only while the Case is
+            // solved (Case of the Locked Hothouse, Case of the Gateway Express — relato
+            // 33589f22). The ability word used to be stripped and the static applied
+            // from the moment the Case entered.
+            let defs = parse_static_line_multi(rest);
+            if !defs.is_empty() {
+                for mut def in defs {
+                    def.condition = Some(match def.condition.take() {
+                        Some(existing) => StaticCondition::And {
+                            conditions: vec![StaticCondition::SourceCaseSolved, existing],
+                        },
+                        None => StaticCondition::SourceCaseSolved,
+                    });
+                    emitter.static_ir_at(item_line, StaticIr::from_definition(&line, def));
+                }
+                i += 1;
+                continue;
+            }
         }
 
         // Priority 3c: Channel — "Channel — {cost}, Discard this card: {effect}" (CR 207.2c + CR 602.1)
