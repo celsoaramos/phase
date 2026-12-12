@@ -90,15 +90,19 @@
   },
   {
    "carta": "Dack Fayden, Helping Hand",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor: dar o controle de cada permanente revelada a um oponente DIFERENTE escolhido por permanente (fan_out_control_boundary) e a contagem X = número de oponentes no \"reveal until X creature cards\""
   },
   {
    "carta": "Emrakul, the World Anew",
-   "estado": "aberta"
+   "estado": "parcial",
+   "branch": "card/mf-cobertura-20261212-16",
+   "motivo": "Madness—Pay six {C} corrigida (conjura do exílio por {C}{C}{C}{C}{C}{C}); segue lacuna \"protection from spells and from permanents that were cast this turn\": o teste de proteção só lê características do objeto e não sabe se a fonte foi conjurada neste turno"
   },
   {
    "carta": "Odric, Master Tactician",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor de combate: o controlador do atacante declara os bloqueios do defensor (\"you choose which creatures block this combat and how those creatures block\")"
   },
   {
    "carta": "Hope of Ghirapur",
@@ -107,11 +111,13 @@
   },
   {
    "carta": "Duplicant",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor: modificação de camada 4 \"tipos de criatura de uma carta exilada ligada\" (mantendo Shapeshifter) e seletor da ÚLTIMA carta exilada para P/R; somar o grupo exilado erraria calado com dois exílios (Panharmonicon)"
   },
   {
    "carta": "Eladamri, Korvecdal",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor: revelar com escolha da origem na resolução (\"a card from your hand or the top card of your library\"); hoje lê só a mão e põe no campo sem conferir \"if you reveal a creature card this way\""
   },
   {
    "carta": "Florian, Voldaren Scion",
