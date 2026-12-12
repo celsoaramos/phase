@@ -189,3 +189,118 @@ fn face_with_keywords(
         ..Default::default()
     }
 }
+
+// ---------------------------------------------------------------------------
+// Rodada de 12/12/2026, 13h (`card/mf-cobertura-20261212-16`).
+//
+// - **Emrakul, the World Anew**: "Madness—Pay six {C}." não era lido (virava
+//   `Unimplemented`), e a carta descartada ia direto para o cemitério. Agora
+//   o custo "pay <N> {S}" vira o custo de mana {C}{C}{C}{C}{C}{C} da Madness.
+//   A proteção ("from spells and from permanents that were cast this turn")
+//   segue lacuna.
+// ---------------------------------------------------------------------------
+
+const EMRAKUL_MADNESS: &str = "Madness\u{2014}Pay six {C}.";
+const EMRAKUL_WORLD_ANEW: &str = "When you cast this spell, gain control of all creatures target player controls.\nFlying, protection from spells and from permanents that were cast this turn\nWhen Emrakul leaves the battlefield, sacrifice all creatures you control.\nMadness\u{2014}Pay six {C}.";
+
+/// P0 discards Emrakul with `colorless` floating mana and takes the madness
+/// offer whenever the engine lists it. Returns Emrakul's final zone and the
+/// mana left in P0's pool.
+fn discard_emrakul_with(colorless: usize) -> (Zone, u32) {
+    use engine::types::game_state::WaitingFor;
+    use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let emrakul = scenario
+        .add_creature_to_hand(P0, "Emrakul, the World Anew", 12, 12)
+        .from_oracle_text(EMRAKUL_MADNESS)
+        .with_mana_cost(ManaCost::generic(12))
+        .id();
+    let looting = scenario
+        .add_spell_to_hand_from_oracle(P0, "Discard Spell", false, "Discard a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..colorless)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner.cast(looting).commit();
+    for _ in 0..40 {
+        let zone = runner.state().objects[&emrakul].zone;
+        let settled = runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. });
+        if settled && matches!(zone, Zone::Battlefield | Zone::Graveyard) {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let madness = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .cloned();
+        if let Some(cast) = madness {
+            if runner.act(cast).is_ok() {
+                continue;
+            }
+        }
+        let next = if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            GameAction::PassPriority
+        } else {
+            actions
+                .iter()
+                .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: false }))
+                .cloned()
+                .or_else(|| actions.first().cloned())
+                .expect("a legal answer to the prompt")
+        };
+        runner.act(next).expect("answer the prompt");
+    }
+    (
+        runner.state().objects[&emrakul].zone,
+        runner.state().players[0].mana_pool.total() as u32,
+    )
+}
+
+/// CR 702.35a: discarded with six colorless mana available, Emrakul is cast
+/// for its madness cost and the six {C} are spent.
+#[test]
+fn emrakul_world_anew_is_cast_for_six_colorless_via_madness() {
+    assert_eq!(discard_emrakul_with(6), (Zone::Battlefield, 0));
+}
+
+/// Control: with only five colorless mana the madness cost can't be paid, so
+/// Emrakul ends in the graveyard and the mana stays in the pool.
+#[test]
+fn emrakul_world_anew_madness_needs_all_six_colorless() {
+    assert_eq!(discard_emrakul_with(5), (Zone::Graveyard, 5));
+}
+
+/// The madness line is a keyword with the six-colorless cost, not an
+/// `Unimplemented` spell ability; the protection quality stays a known gap.
+#[test]
+fn emrakul_world_anew_madness_line_is_read() {
+    use engine::types::mana::{ManaCost, ManaCostShard};
+
+    let face = face_with_keywords(
+        "Emrakul, the World Anew",
+        &["Flying", "Madness", "Protection"],
+        &["Legendary", "Creature"],
+        EMRAKUL_WORLD_ANEW,
+    );
+    assert!(face.keywords.contains(&Keyword::Madness(ManaCost::Cost {
+        shards: vec![ManaCostShard::Colorless; 6],
+        generic: 0,
+    })));
+    assert!(
+        !format!("{:?}", face.abilities).contains("Unimplemented"),
+        "{:?}",
+        face.abilities
+    );
+    assert_eq!(
+        engine::game::coverage::card_face_gaps(&face),
+        vec!["ResolverFeature:structural:inert_protection_quality_grant".to_string()]
+    );
+}

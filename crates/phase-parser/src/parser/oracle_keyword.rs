@@ -1664,6 +1664,17 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         return parse_ward_cost(rest).map(|kw| (kw, ""));
     }
 
+    // CR 702.35a: Madness with an em-dash cost spelled as a repeated mana
+    // symbol ("Madness—Pay six {C}." on Emrakul, the World Anew). The words
+    // spell the mana cost {C}{C}{C}{C}{C}{C}; only a single colored or
+    // colorless symbol is accepted, so a generic "{2}" (whose shard sentinel is
+    // also `Colorless`) can never be multiplied into the wrong cost.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("madness\u{2014}").parse(text) {
+        if let Some((cost, remainder)) = parse_pay_n_mana_symbol(rest) {
+            return Some((Keyword::Madness(cost), remainder));
+        }
+    }
+
     // CR 702.34a: Flashback with em-dash cost — covers single non-mana costs
     // ("flashback—tap N untapped white creatures you control"), single mana costs
     // ("flashback—{2}{R}"), and compound costs ("flashback—{1}{U}, Pay 3 life").
@@ -2243,6 +2254,37 @@ fn ability_cost_is_fully_typed(cost: &AbilityCost) -> bool {
 /// A parameter that is not a mana cost at all (protection "red", splice "onto
 /// arcane") fails outright, and for those `FromStr` really does take the whole
 /// parameter — hence `""`.
+/// CR 107.4 + CR 118.1: "pay <N> {S}" where `{S}` is one colored or colorless
+/// mana symbol, read as the mana cost of N copies of that symbol ("pay six
+/// {C}" = {C}{C}{C}{C}{C}{C}). Takes lowercase text; returns the cost and the
+/// unconsumed remainder (terminal punctuation is the caller's to accept).
+fn parse_pay_n_mana_symbol(text: &str) -> Option<(ManaCost, &str)> {
+    let (rest, (count, shard)) = (
+        preceded(
+            tag::<_, _, OracleError<'_>>("pay "),
+            nom_primitives::parse_number,
+        ),
+        preceded(
+            space1,
+            alt((
+                value(ManaCostShard::Colorless, tag("{c}")),
+                value(ManaCostShard::White, tag("{w}")),
+                value(ManaCostShard::Blue, tag("{u}")),
+                value(ManaCostShard::Black, tag("{b}")),
+                value(ManaCostShard::Red, tag("{r}")),
+                value(ManaCostShard::Green, tag("{g}")),
+            )),
+        ),
+    )
+        .parse(text)
+        .ok()?;
+    if count == 0 {
+        return None;
+    }
+    let shards = vec![shard; count as usize];
+    Some((ManaCost::Cost { shards, generic: 0 }, rest))
+}
+
 fn mana_cost_remainder(param: &str) -> &str {
     let upper = param.to_ascii_uppercase();
     let unconsumed_len = count_dash_cost_remainder_len(&upper)
