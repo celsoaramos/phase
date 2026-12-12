@@ -648,9 +648,16 @@ pub(crate) fn try_parse_cost_modification(
             if let Some(from_idx) = prefix.find(" from ") {
                 // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
                 let from_text = &prefix[from_idx..];
-                // Skip "from anywhere other than" — that's a negation pattern
-                // requiring a Not filter, not a direct zone match.
-                if !nom_primitives::scan_contains(from_text, "anywhere other than") {
+                // CR 601.2a: "from anywhere other than your hand" (Fortune
+                // Teller's Talent) names every cast-capable zone except the
+                // hand. Other "anywhere other than" forms stay unmatched.
+                if nom_primitives::scan_contains(from_text, "anywhere other than") {
+                    if nom_primitives::scan_contains(from_text, "anywhere other than your hand") {
+                        zones.extend(crate::parser::oracle_target::cast_capable_zones_except(
+                            Zone::Hand,
+                        ));
+                    }
+                } else {
                     if nom_primitives::scan_contains(from_text, "graveyard") {
                         zones.push(Zone::Graveyard);
                     }
