@@ -3700,8 +3700,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // Skyline) — incubate always takes a count.
     .or(value((), tag("incubate ")))
     // CR 701.60a + CR 608.2c: "you gain 3 life and suspect up to one target
-    // creature an opponent controls" (Absolving Lammasu).
-    .or(value((), tag("suspect ")))
+    // creature an opponent controls" (Absolving Lammasu). Only the targeted
+    // form: "create a … token and suspect it" (Case of the Stashed Skeleton)
+    // stays one instruction.
+    .or(value((), tag("suspect up to ")))
+    .or(value((), tag("suspect target ")))
     // CR 701.14a + CR 608.2c: "you gain 3 life and that creature fights up to
     // one target creature you don't control" (Tolsimir, Friend to Wolves) —
     // the fight has its own subject.
