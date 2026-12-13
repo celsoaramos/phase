@@ -3696,6 +3696,9 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // CR 701.66a (blight): "draw a card and blight 1" (Sinister Gnarlbark) is
     // two independent instructions; blight always takes a count.
     .or(value((), tag("blight ")))
+    // CR 701.53a + CR 608.2c: "you gain 5 life and incubate 5" (Tangled
+    // Skyline) — incubate always takes a count.
+    .or(value((), tag("incubate ")))
     // CR 119.3 + CR 608.2c: "you put that card onto the battlefield under your
     // control and lose life equal to that permanent's mana value" (Jhoira,
     // Weatherlight Corsair) — the life loss is its own instruction.

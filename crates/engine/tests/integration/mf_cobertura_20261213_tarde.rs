@@ -1000,3 +1000,43 @@ fn salt_road_ambushers_and_trail_of_mystery_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Tangled Skyline
+
+const TANGLED_SKYLINE: &str = "When this enchantment enters, you gain 5 life and incubate 5. (Create an Incubator token with five +1/+1 counters on it and \"{2}: Transform this token.\" It transforms into a 0/0 Phyrexian artifact creature.)\nPhyrexians you control have reach.";
+
+#[test]
+fn tangled_skyline_gains_life_and_incubates() {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let skyline = scenario
+        .add_spell_to_hand(P0, "Tangled Skyline", false)
+        .as_enchantment()
+        .from_oracle_text(TANGLED_SKYLINE)
+        .id();
+    let mut runner = scenario.build();
+    let before: Vec<_> = runner.state().battlefield.iter().copied().collect();
+    runner.cast(skyline).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].life, 25);
+    let incubators: Vec<_> = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| !before.contains(id) && **id != skyline)
+        .map(|id| &runner.state().objects[id])
+        .collect();
+    assert_eq!(incubators.len(), 1, "one Incubator token");
+    assert_eq!(
+        incubators[0].counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(5)
+    );
+}
+
+#[test]
+fn tangled_skyline_has_no_coverage_gaps() {
+    assert_eq!(gaps("Tangled Skyline", &["Enchantment"], TANGLED_SKYLINE), Vec::<String>::new());
+}
