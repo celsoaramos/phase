@@ -358,3 +358,43 @@ fn sab_sunen_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Tangled Colony
+
+const TANGLED_COLONY: &str = "This creature can't block.\nWhen this creature dies, create X 1/1 black Rat creature tokens with \"This token can't block,\" where X is the amount of damage dealt to it this turn.";
+
+fn tangled_colony_rats(damage: u32, toughness: i32) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let colony = scenario
+        .add_creature_from_oracle(P0, "Tangled Colony", 3, toughness, TANGLED_COLONY)
+        .id();
+    let burn = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Probe Burn",
+            true,
+            &format!("Probe Burn deals {damage} damage to target creature."),
+        )
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(burn).free_cast().target_objects(&[colony]).resolve();
+    runner.advance_until_stack_empty();
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name.contains("Rat"))
+        .count()
+}
+
+#[test]
+fn tangled_colony_makes_a_rat_per_damage_dealt_to_it() {
+    assert_eq!(tangled_colony_rats(3, 1), 3);
+    assert_eq!(tangled_colony_rats(2, 2), 2);
+}
+
+#[test]
+fn tangled_colony_has_no_coverage_gaps() {
+    assert_eq!(gaps("Tangled Colony", &["Creature"], TANGLED_COLONY), Vec::<String>::new());
+}

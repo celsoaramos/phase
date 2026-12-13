@@ -4604,6 +4604,26 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
             },
             tag("damage dealt to target opponent this turn"),
         ),
+        // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
+        // (Tangled Colony's dies trigger) — all damage the source itself was dealt
+        // this turn, read from the turn's damage records.
+        value(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::SelfRef),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+
+                channel: DamageChannel::Total,
+            },
+            (
+                opt(tag("amount of ")),
+                tag("damage dealt to "),
+                alt((tag("it"), tag("~"), tag("this creature"))),
+                opt(tag(" this turn")),
+            ),
+        ),
     ))
     .parse(input)
 }
