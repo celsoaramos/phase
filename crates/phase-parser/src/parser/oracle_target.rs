@@ -4600,7 +4600,9 @@ fn parse_type_phrase_folding_unbound<'a>(
 
     // Check zone suffix: "card from a graveyard", "card in your graveyard", "from exile", etc.
     if let Some((zone_props, zone_ctrl, consumed)) = parse_zone_suffix(&lower[pos..]) {
+        let owner = that_players_zone_owner(&lower[pos..], ctx);
         properties.extend(zone_props);
+        properties.extend(owner);
         pos += consumed;
         // Apply zone-derived controller if we don't already have one
         if controller.is_none() {
@@ -4751,7 +4753,9 @@ fn parse_type_phrase_folding_unbound<'a>(
     // graveyard", From the Rubble). The primary `parse_zone_suffix` arm above
     // runs before this suffix.
     if let Some((zone_props, zone_ctrl, consumed)) = parse_zone_suffix(&lower[pos..]) {
+        let owner = that_players_zone_owner(&lower[pos..], ctx);
         properties.extend(zone_props);
+        properties.extend(owner);
         pos += consumed;
         if controller.is_none() {
             controller = zone_ctrl;
@@ -11539,6 +11543,36 @@ pub(crate) fn scan_zone_phrase_span(
         }
     }
     None
+}
+
+/// CR 108.3 + CR 404.1 + CR 608.2c: "in/from that player's <zone>" names the
+/// zone of the player the enclosing clause already introduced ("Each opponent
+/// loses 1 life for each creature card in that player's graveyard" — the
+/// iterating opponent; "target player … that player's graveyard" — the
+/// target). The shared zone grammar reads "that player's" as an unbound
+/// possessive, so without this the count covered every graveyard. Only binds
+/// when the parse context names that player (`relative_player_scope`) as the
+/// iterating or the targeted player; with no antecedent the zone stays
+/// unowned, as before. Other antecedents (the defending player of an attack
+/// trigger — Elder Brain's "exile all cards from that player's hand") keep the
+/// old reading until a game test covers them.
+fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp> {
+    let scope = ctx.relative_player_scope.clone().filter(|scope| {
+        matches!(
+            scope,
+            ControllerRef::ScopedPlayer
+                | ControllerRef::TargetPlayer
+                | ControllerRef::TargetOpponent
+        )
+    })?;
+    (
+        opt(alt((tag::<_, _, OracleError<'_>>("cards "), tag("card ")))),
+        alt((tag("in "), tag("from "))),
+        tag("that player's "),
+    )
+        .parse(text.trim_start())
+        .ok()?;
+    Some(FilterProp::Owned { controller: scope })
 }
 
 /// Parse a zone suffix like "card from a graveyard", "from your graveyard", "from exile".
