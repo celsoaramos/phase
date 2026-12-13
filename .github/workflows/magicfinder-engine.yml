@@ -56,7 +56,9 @@ permissions:
 env:
   UPSTREAM: https://github.com/phase-rs/phase.git
   CARGO_INCREMENTAL: 0
-  RUST_MIN_STACK: 16777216
+  # 32 MB (13/12/2026): em debug cada passo da cadeia de resolução ocupa ~1,26 MB;
+  # a Kathril, Aspect Warper (~14 passos) estourou os 16 MB depois do lote de cobertura de 13/12.
+  RUST_MIN_STACK: 33554432
 
 jobs:
   plan:
