@@ -17644,6 +17644,33 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
 }
 
 /// CR 400.7i: Parse "you may play/cast that card [this turn]" — impulse draw permission.
+/// CR 601.2a: the type gate of "you may cast it if it's a[n] <type> spell".
+/// Only a fully read, meaningful type phrase is taken.
+fn cast_it_if_its_spell_type(lower: &str) -> Option<TargetFilter> {
+    let (_, (head, tail)) = nom_primitives::split_once_on(lower, " if it's ").ok()?;
+    alt((tag::<_, _, OracleError<'_>>("you may cast it"), tag("cast it")))
+        .parse(head)
+        .ok()
+        .filter(|(rest, _)| rest.is_empty())?;
+    let tail = tail.trim_end_matches('.');
+    let (tail, _) = opt(alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))))
+        .parse(tail)
+        .ok()?;
+    let (_, (type_phrase, _)) = (
+        take_until::<_, _, OracleError<'_>>(" spell"),
+        (tag(" spell"), nom::combinator::eof),
+    )
+        .parse(tail)
+        .ok()?;
+    let (filter, rest) = parse_type_phrase_folding(type_phrase);
+    let meaningful = match &filter {
+        TargetFilter::Typed(tf) => tf.has_meaningful_type_constraint(),
+        TargetFilter::Or { .. } => true,
+        _ => false,
+    };
+    (rest.trim().is_empty() && meaningful).then_some(filter)
+}
+
 fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEffectClause> {
     let tp = tp.trim_end_matches('.');
 
@@ -17871,6 +17898,9 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             .unwrap_or(Duration::UntilEndOfTurn)
     };
     let has_source_invalidation = invalidation.is_some();
+    // CR 601.2a: "you may cast it if it's an instant or sorcery spell" (Nivix,
+    // Aerie of the Firemind) — the trailing type gate scopes the grant.
+    let card_filter = cast_it_if_its_spell_type(tp.lower);
 
     let clause = parsed_clause(Effect::GrantCastingPermission {
         permission: CastingPermission::PlayFromExile {
@@ -17884,7 +17914,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             source_id: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
-            card_filter: None,
+            card_filter,
             single_use_group: None,
             single_use: false,
             cast_cost_modifier: None,

@@ -1884,3 +1884,55 @@ fn corpse_appraiser_digs_only_after_exiling_a_card() {
     assert_eq!(corpse_appraiser(false), (0, 0));
     assert_eq!(gaps("Corpse Appraiser", &["Creature", "Zombie", "Detective"], CORPSE_APPRAISER), Vec::<String>::new());
 }
+
+// ------------------------------------------------------- Nivix, Aerie of the Firemind
+
+const NIVIX: &str = "{T}: Add {C}.\n{2}{U}{R}, {T}: Exile the top card of your library. Until your next turn, you may cast it if it's an instant or sorcery spell.";
+
+/// Activates Nivix over a free top card; returns whether that card may then be
+/// cast from exile.
+fn nivix_lets_cast(top_is_instant: bool) -> bool {
+    use engine::types::identifiers::ObjectId;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let nivix = scenario
+        .add_land_from_oracle(P0, "Nivix, Aerie of the Firemind", NIVIX)
+        .id();
+    let top = if top_is_instant {
+        scenario.add_spell_to_library_top(P0, "Free Bolt", true).id()
+    } else {
+        scenario
+            .add_spell_to_library_top(P0, "Free Bear", false)
+            .as_creature()
+            .id()
+    };
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Blue, ManaType::Red, ManaType::Colorless, ManaType::Colorless]
+            .into_iter()
+            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    runner.activate(nivix, 1).resolve();
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&top].zone,
+        engine::types::zones::Zone::Exile,
+        "the top card is exiled either way"
+    );
+    engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .any(|a| {
+            let text = format!("{a:?}");
+            text.contains("CastSpell") && text.contains(&format!("{top:?}"))
+        })
+}
+
+#[test]
+fn nivix_grants_only_instants_and_sorceries() {
+    assert!(nivix_lets_cast(true));
+    assert!(!nivix_lets_cast(false));
+    assert_eq!(gaps("Nivix, Aerie of the Firemind", &["Land"], NIVIX), Vec::<String>::new());
+}

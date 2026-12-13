@@ -5110,6 +5110,25 @@ fn detect_condition_if(
     {
         return;
     }
+    // CR 601.2a: "you may cast it if it's an instant or sorcery spell" (Nivix,
+    // Aerie of the Firemind) — the gate is the exile grant's `card_filter`.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if cleaned.contains("you may cast it if it's ")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::GrantCastingPermission {
+                    permission: crate::types::ability::CastingPermission::PlayFromExile {
+                        card_filter: Some(_),
+                        ..
+                    },
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 701.38a: "If <choice> gets more votes" (Will of the council) — the
     // winner selection is `Vote { tally_mode: TopVotes }`.
     // allow-noncombinator: swallow detector marker scan on classified text
