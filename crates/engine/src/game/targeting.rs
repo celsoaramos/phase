@@ -3286,6 +3286,7 @@ pub(crate) fn extract_target_object_from_event(
         | GameEvent::StackResolved { .. }
         | GameEvent::Discarded { .. }
         | GameEvent::Milled { .. }
+        | GameEvent::Explored { .. }
         | GameEvent::DamageCleared { .. }
         | GameEvent::GameOver { .. }
         | GameEvent::ResolutionHalted { .. }

@@ -16905,7 +16905,11 @@ fn try_parse_event(
         /// creature by CR 702.154a), so the object carries no information.
         Enlists,
         /// CR 701.44b: A permanent "explores" after the explore process completes.
-        Explores,
+        /// `revealed` scopes the card the explore revealed ("explores a land
+        /// card" / "explores a nonland card", CR 701.44a).
+        Explores {
+            revealed: Option<TargetFilter>,
+        },
         /// CR 701.50f: A permanent "connives" after the connive process completes.
         Connives,
         /// CR 702.100b: A creature "evolves" when +1/+1 counters are put on it
@@ -16969,6 +16973,29 @@ fn try_parse_event(
                 victim: Some(victim),
             },
         ))
+    }
+    /// CR 701.44a + CR 701.44b: explore event — "explores" / "explore", or
+    /// "explores a <card type phrase>" ("a land card", "a nonland card"), whose
+    /// filter scopes the card the explore revealed.
+    fn parse_explores_event(input: &str) -> OracleResult<'_, SimpleEvent> {
+        let (remaining, _) = alt((tag("explores"), tag("explore"))).parse(input)?;
+        let revealed_phrase = preceded(
+            space1,
+            preceded(
+                terminated(alt((tag("an"), tag("a"))), space1),
+                parse_exploit_victim,
+            ),
+        )
+        .parse(remaining);
+        match revealed_phrase {
+            Ok((rest, filter)) => Ok((
+                rest,
+                SimpleEvent::Explores {
+                    revealed: Some(filter),
+                },
+            )),
+            Err(_) => Ok((remaining, SimpleEvent::Explores { revealed: None })),
+        }
     }
     /// CR 702.154c: actor-side enlist event — "enlists" / "enlists a creature".
     /// Only the vacuous object is admitted (only creatures can be enlisted, CR
@@ -17174,8 +17201,7 @@ fn try_parse_event(
             value(SimpleEvent::Mutates, tag("mutates")),
             parse_exploits_event,
             // CR 701.44b: "explores" / "explore" — explore trigger
-            value(SimpleEvent::Explores, tag("explores")),
-            value(SimpleEvent::Explores, tag("explore")),
+            parse_explores_event,
             // CR 701.50f: "connives" — connive trigger (fires after the connive
             // process completes).
             value(SimpleEvent::Connives, tag("connives")),
@@ -17492,13 +17518,15 @@ fn try_parse_event(
                 def.mode = TriggerMode::Enlisted;
                 def.valid_card = Some(subject.clone());
             }
-            SimpleEvent::Explores => {
+            SimpleEvent::Explores { revealed } => {
                 if !remaining.trim().is_empty() {
                     return None;
                 }
                 // CR 701.44b: "explores" fires after the explore process completes.
                 def.mode = TriggerMode::Explored;
                 def.valid_card = Some(subject.clone());
+                // CR 701.44a: "explores a land card" scopes the revealed card.
+                def.valid_target = revealed;
             }
             SimpleEvent::Connives => {
                 if !remaining.trim().is_empty() {

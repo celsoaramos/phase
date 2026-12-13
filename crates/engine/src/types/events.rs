@@ -1586,6 +1586,15 @@ pub enum GameEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subject: Option<Box<EventObjectSnapshot>>,
     },
+    /// CR 701.44a + CR 701.44b: A permanent explored. `revealed` is the card the
+    /// explore revealed from the top of its controller's library (`None` when the
+    /// library was empty). It is the event "whenever a creature you control
+    /// explores [a land card / a nonland card]" triggers on; emitted right before
+    /// the explore's `EffectResolved` completion.
+    Explored {
+        explorer_id: ObjectId,
+        revealed: Option<ObjectId>,
+    },
     /// CR 701.3d: An Aura, Equipment, or Fortification became unattached from
     /// the object or player it was attached to.
     Unattached {

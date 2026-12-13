@@ -10851,9 +10851,10 @@ pub(crate) fn run_batch_completion(
         BatchCompletion::ReturnAsAuraNoTargetComplete { source_id } => {
             effects::return_as_aura::complete_no_target_delivery(source_id, events)
         }
-        BatchCompletion::ExploreLandDeliveryComplete { explorer_id } => {
-            effects::explore::complete_land_delivery(explorer_id, events)
-        }
+        BatchCompletion::ExploreLandDeliveryComplete {
+            explorer_id,
+            revealed,
+        } => effects::explore::complete_land_delivery(explorer_id, revealed, events),
         BatchCompletion::CloakExileDeliveryComplete {
             player,
             source_id,
