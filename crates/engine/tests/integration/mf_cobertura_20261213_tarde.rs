@@ -290,3 +290,71 @@ fn earth_rumble_wrestlers_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Sab-Sunen, Luxa Embodied
+
+const SAB_SUNEN: &str = "Sab-Sunen can't attack or block unless it has an even number of counters on it. (Zero is even.)\nAt the beginning of your first main phase, put a +1/+1 counter on Sab-Sunen. Then if it has an odd number of counters on it, draw two cards.";
+
+const SAB_SUNEN_RESTRICTION: &str = "Sab-Sunen can't attack or block unless it has an even number of counters on it.";
+
+fn sab_sunen_can_attack(counters: u32) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let sab = scenario
+        .add_creature_from_oracle(P0, "Sab-Sunen, Luxa Embodied", 6, 6, SAB_SUNEN_RESTRICTION)
+        .with_plus_counters(counters)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(sab, AttackTarget::Player(P1))])
+        .is_ok()
+        && runner
+            .state()
+            .combat
+            .as_ref()
+            .is_some_and(|combat| combat.attackers.iter().any(|a| a.object_id == sab))
+}
+
+#[test]
+fn sab_sunen_attacks_only_with_an_even_number_of_counters() {
+    assert!(sab_sunen_can_attack(0));
+    assert!(!sab_sunen_can_attack(1));
+    assert!(sab_sunen_can_attack(2));
+}
+
+/// Cards drawn by Sab-Sunen's first-main-phase trigger, starting with `counters`.
+fn sab_sunen_draws(counters: u32) -> usize {
+    // The trigger fires as the scenario enters the precombat main phase.
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["L1", "L2", "L3", "L4"]);
+    scenario
+        .add_creature_from_oracle(P0, "Sab-Sunen, Luxa Embodied", 6, 6, SAB_SUNEN)
+        .with_plus_counters(counters);
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].hand.len();
+    runner.advance_to_phase(Phase::PreCombatMain);
+    runner.advance_until_stack_empty();
+    runner.state().players[0].hand.len() - before
+}
+
+#[test]
+fn sab_sunen_draws_only_when_the_count_becomes_odd() {
+    assert_eq!(sab_sunen_draws(0), 2);
+    assert_eq!(sab_sunen_draws(1), 0);
+}
+
+#[test]
+fn sab_sunen_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Sab-Sunen, Luxa Embodied",
+            &["Legendary", "Creature", "Avatar"],
+            &["Reach", "Trample", "Indestructible"],
+            SAB_SUNEN
+        ),
+        Vec::<String>::new()
+    );
+}

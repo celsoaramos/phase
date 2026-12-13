@@ -447,6 +447,7 @@ fn parse_control_presence_conditions(input: &str) -> OracleResult<'_, StaticCond
     alt((
         // CR 107.1 + CR 603.4: MUST precede every production below that reads the type phrase with the infallible parse_type_phrase_folding (compound/named/you-control-a): those accept "a prime number of lands" as an empty-filter presence with an unconsumed tail, and alt stops at the first Ok.
         parse_control_count_quality,
+        parse_source_counter_count_quality,
         // CR 201.2: Named-control clauses MUST precede the generic compound
         // control combinator so " and " between named cards binds to the
         // names list, not interpreted as a second `you control` clause.
@@ -5879,6 +5880,33 @@ fn parse_control_count_quality(input: &str) -> OracleResult<'_, StaticCondition>
         StaticCondition::QuantityQuality {
             quantity: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount { filter },
+            },
+            quality,
+        },
+    ))
+}
+
+/// CR 107.1 + CR 122.1: "<it | ~> has an <even | odd | prime> number of counters on
+/// it" (Sab-Sunen, Luxa Embodied) → `QuantityQuality` over every counter on the
+/// source. The bare "an " article of the counter-presence grammar refuses this
+/// phrase (it is no counter named "even number of"), so it has its own arm.
+fn parse_source_counter_count_quality(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (_, _, (), quality, _)) = (
+        parse_self_source_subject,
+        tag("has "),
+        parse_article,
+        parse_number_quality,
+        tag(" number of counters on it"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityQuality {
+            quantity: QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::Source,
+                    counter_type: None,
+                },
             },
             quality,
         },
@@ -24912,9 +24940,14 @@ mod tests {
             "it has an even number of counters on it",
             "~ has an odd number of counters on it",
         ] {
+            // The parity phrase is owned by `parse_source_counter_count_quality`,
+            // never typed as a counter named "even number of".
             assert!(
-                parse_inner_condition(text).is_err(),
-                "{text} must stay grammar-ERR, got {:?}",
+                matches!(
+                    parse_inner_condition(text),
+                    Ok(("", StaticCondition::QuantityQuality { .. }))
+                ),
+                "{text}: {:?}",
                 parse_inner_condition(text)
             );
         }
