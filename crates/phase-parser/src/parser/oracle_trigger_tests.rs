@@ -39670,7 +39670,6 @@ fn didnt_attack_with_a_creature_intervening_if_hoists_as_zero_attack_tally() {
 fn unhoistable_leading_guard_lowered_to_a_back_reference_fails_closed() {
     for text in [
         "At the beginning of your end step, if you didn't play a card from exile this turn, create a tapped Powerstone token.",
-        "Whenever a permanent you control is turned face up, if it's a creature, put two +1/+1 counters on it.",
     ] {
         let def = parse_trigger_line(text, "Test Card");
         assert_eq!(def.condition, None, "nothing was hoisted for {text:?}");
@@ -39680,6 +39679,24 @@ fn unhoistable_leading_guard_lowered_to_a_back_reference_fails_closed() {
             "the back-reference guard must fail the trigger closed for {text:?}"
         );
     }
+}
+
+/// CR 603.4 + CR 205.2a: "if it's a creature," right after a turned-face-up
+/// trigger is the event object's type, hoisted as an intervening-if (Salt Road
+/// Ambushers, Trail of Mystery).
+#[test]
+fn leading_its_a_creature_guard_hoists_as_event_object_type() {
+    let def = parse_trigger_line(
+        "Whenever a permanent you control is turned face up, if it's a creature, put two +1/+1 counters on it.",
+        "Test Card",
+    );
+    assert!(
+        matches!(def.condition, Some(TriggerCondition::EventObjectMatchesFilter { .. })),
+        "{:?}",
+        def.condition
+    );
+    let exec = def.execute.as_deref().expect("trigger execute body");
+    assert!(!matches!(&*exec.effect, Effect::Unimplemented { .. }));
 }
 
 /// CR 603.4: "a player cast two or more spells last turn" (verbatim Gatstaf
