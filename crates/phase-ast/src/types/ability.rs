@@ -27449,6 +27449,16 @@ pub fn effect_stack_target_declaration_matching(
 pub fn become_copy_recipient_slot_filter(effect: &Effect) -> Option<&TargetFilter> {
     match effect {
         Effect::BecomeCopy { recipient, .. } => recipient.announced_filter(),
+        // CR 115.1 + CR 601.2c: "Target player gains control of target permanent
+        // you control" (Donate), "Target opponent gains control of this creature"
+        // (Humble Defector): the player recipient is announced first, as its own
+        // slot, ahead of the object target (whose `multi_target` count — "up to
+        // three target nonattacking creatures", Domineering Will — is untouched).
+        // Without it `gain_control::resolve_give` could only guess the player from
+        // the filter, which fails whenever two or more players qualify.
+        Effect::GiveControl { recipient, .. } if give_control_recipient_is_declared(recipient) => {
+            Some(recipient)
+        }
         _ => None,
     }
 }
@@ -28321,6 +28331,14 @@ pub fn paired_subject_filters(effect: &Effect) -> Option<[&TargetFilter; 2]> {
         Effect::ExchangeLifeTotals { player_a, player_b } => Some([player_a, player_b]),
         _ => None,
     }
+}
+
+/// CR 115.1 + CR 601.2c: a `GiveControl` recipient that names a declared player
+/// target — "target player" (`TargetFilter::Player`) or "target opponent" (the
+/// contentless opponent filter, `payer_is_declared_target`). Such a recipient is
+/// announced as its own target slot (`become_copy_recipient_slot_filter`).
+pub fn give_control_recipient_is_declared(recipient: &TargetFilter) -> bool {
+    matches!(recipient, TargetFilter::Player) || payer_is_declared_target(recipient)
 }
 
 /// CR 608.2k + CR 601.2c: the subset of `paired_subject_filters` that actually

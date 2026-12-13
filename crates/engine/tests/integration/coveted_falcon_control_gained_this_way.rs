@@ -1,6 +1,6 @@
 //! CR 608.2c + CR 613.1b: Coveted Falcon draws one card for each permanent whose control actually changed.
 //! Two-player boards with no restriction on targeting the opponent: the sole opponent receives the
-//! permanents. The recipient is never announced as a target (#9766).
+//! permanents, announced as the trigger's "target opponent" (CR 115.1).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::{
@@ -106,6 +106,22 @@ fn falcon(phase_b: bool) -> FalconOutcome {
     let mut picks = [a, b].into_iter();
     for _ in 0..6 {
         match runner.state().waiting_for.clone() {
+            // CR 115.1 + CR 601.2c: "target opponent" is announced first, then the
+            // permanents.
+            WaitingFor::TriggerTargetSelection {
+                target_slots,
+                selection,
+                ..
+            } if target_slots[selection.current_slot]
+                .legal_targets
+                .contains(&TargetRef::Player(P1)) =>
+            {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P1)),
+                    })
+                    .unwrap();
+            }
             WaitingFor::TriggerTargetSelection { .. } => {
                 runner
                     .act(GameAction::ChooseTarget {

@@ -324,8 +324,6 @@ pub enum ItemGap {
     /// CR 608.2e + CR 603.10d: the node's effect is handled, but its fan-out
     /// control boundary is unobservable (`PLAYER_SCOPE_CONTROL_BOUNDARY_GAP`).
     FanOutControlBoundary,
-    /// CR 601.2c / CR 608.2d: the GiveControl player recipient is never bound (`GIVE_CONTROL_UNBOUND_RECIPIENT_GAP`).
-    UnboundControlRecipient,
 }
 
 impl ItemGap {
@@ -333,7 +331,6 @@ impl ItemGap {
     fn handler(self) -> &'static str {
         match self {
             ItemGap::FanOutControlBoundary => PLAYER_SCOPE_CONTROL_BOUNDARY_GAP,
-            ItemGap::UnboundControlRecipient => GIVE_CONTROL_UNBOUND_RECIPIENT_GAP,
         }
     }
 }
@@ -6094,10 +6091,6 @@ fn build_ability_item(
                 supported = false;
                 gap = Some(ItemGap::FanOutControlBoundary);
             }
-            AbilityNodeGap::UnboundControlRecipient => {
-                supported = false;
-                gap = Some(ItemGap::UnboundControlRecipient);
-            }
         }
     }
     if unimplemented_effect {
@@ -6861,9 +6854,6 @@ pub fn unimplemented_mechanics(obj: &GameObject) -> Vec<String> {
                         AbilityNodeGap::UnimplementedCost(_) => "Cost: unimplemented".to_string(),
                         AbilityNodeGap::UnobservableFanOutControl => {
                             "Effect: fan_out_control_boundary".to_string()
-                        }
-                        AbilityNodeGap::UnboundControlRecipient => {
-                            "Effect: give_control_unbound_recipient".to_string()
                         }
                     };
                     if !missing.contains(&label) {
@@ -7898,26 +7888,6 @@ enum AbilityNodeGap<'a> {
     /// CR 608.2e + CR 603.10d: a fan-out control boundary the runtime can't
     /// observe (`fan_out_control_boundary_is_unobservable`).
     UnobservableFanOutControl,
-    /// CR 601.2c / CR 608.2d: a player-population GiveControl recipient (`give_control_recipient_is_unbound`).
-    UnboundControlRecipient,
-}
-
-/// The coverage label for a GiveControl whose player recipient ("target player", "target
-/// opponent", "an opponent") is never announced or chosen: `resolve_give` binds it only when
-/// exactly one player qualifies, so it fails with two or more qualifying players (every game for
-/// "target player").
-pub const GIVE_CONTROL_UNBOUND_RECIPIENT_GAP: &str = "Effect:give_control_unbound_recipient";
-
-/// CR 601.2c / CR 608.2d: a "target player/opponent" or "an opponent" recipient that no target
-/// slot or choice binds, so `unique_recipient_from_filter` resolves it only when one player
-/// qualifies.
-fn give_control_recipient_is_unbound(effect: &Effect) -> bool {
-    matches!(
-        effect,
-        Effect::GiveControl { recipient, .. }
-            if matches!(recipient, TargetFilter::Player)
-                || crate::types::ability::payer_is_declared_target(recipient)
-    )
 }
 
 /// The strict failures on `def` itself (not its children).
@@ -7928,8 +7898,6 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
     };
     let boundary = fan_out_control_boundary_is_unobservable(def)
         .then_some(AbilityNodeGap::UnobservableFanOutControl);
-    let recipient = give_control_recipient_is_unbound(&def.effect)
-        .then_some(AbilityNodeGap::UnboundControlRecipient);
     let cost = def
         .cost
         .as_ref()
@@ -7938,7 +7906,6 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
     effect
         .into_iter()
         .chain(boundary)
-        .chain(recipient)
         .chain(cost)
 }
 
@@ -8968,9 +8935,6 @@ fn collect_ability_missing_parts(
             AbilityNodeGap::UnimplementedEffect(name) => format!("Effect:{name}"),
             AbilityNodeGap::UnobservableFanOutControl => {
                 PLAYER_SCOPE_CONTROL_BOUNDARY_GAP.to_string()
-            }
-            AbilityNodeGap::UnboundControlRecipient => {
-                GIVE_CONTROL_UNBOUND_RECIPIENT_GAP.to_string()
             }
             // Labelled per cost node below, after the delayed-trigger modes.
             AbilityNodeGap::UnimplementedCost(cost) => {
@@ -26974,10 +26938,12 @@ mod unpublished_event_source_tests {
         assert_eq!(audit_semantic(&db).total_supported_audited, 1);
     }
 
-    /// CR 601.2c / CR 608.2d: a `TargetFilter::Player` or declared-target player
-    /// recipient of GiveControl is a coverage gap; a context recipient is not.
+    /// CR 115.1 + CR 601.2c: a `TargetFilter::Player` or declared-target player
+    /// recipient of GiveControl is a paired target slot (`paired_subject_filters`),
+    /// so it is bound at announcement and is no coverage gap; nor is a context
+    /// recipient.
     #[test]
-    fn give_control_player_recipient_is_an_unbound_recipient_gap() {
+    fn give_control_player_recipient_is_bound() {
         for (name, type_line, types, oracle) in [
             (
                 "Donate",
@@ -27000,9 +26966,9 @@ mod unpublished_event_source_tests {
         ] {
             let face = parsed_face(name, type_line, types, oracle);
             assert!(
-                card_face_gaps(&face)
+                !card_face_gaps(&face)
                     .iter()
-                    .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                    .any(|gap| gap.contains("give_control")),
                 "{name}: {:?}",
                 card_face_gaps(&face)
             );
@@ -27034,7 +27000,7 @@ mod unpublished_event_source_tests {
         assert!(
             !card_face_gaps(&kain)
                 .iter()
-                .any(|gap| gap == GIVE_CONTROL_UNBOUND_RECIPIENT_GAP),
+                .any(|gap| gap.contains("give_control")),
             "{:?}",
             card_face_gaps(&kain)
         );
