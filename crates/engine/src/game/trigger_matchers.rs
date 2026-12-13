@@ -17557,10 +17557,9 @@ mod tests {
             "Wildgrowth Walker",
         );
 
-        let controlled_event = GameEvent::EffectResolved {
-            kind: EffectKind::Explore,
-            source_id: controlled_explorer,
-            subject: None,
+        let controlled_event = GameEvent::Explored {
+            explorer_id: controlled_explorer,
+            revealed: None,
         };
         assert!(match_explored(
             &controlled_event,
@@ -17569,10 +17568,9 @@ mod tests {
             &state
         ));
 
-        let opponent_event = GameEvent::EffectResolved {
-            kind: EffectKind::Explore,
-            source_id: opponent_explorer,
-            subject: None,
+        let opponent_event = GameEvent::Explored {
+            explorer_id: opponent_explorer,
+            revealed: None,
         };
         assert!(!match_explored(
             &opponent_event,
