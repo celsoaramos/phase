@@ -1692,3 +1692,30 @@ fn saproling_infestation_triggers_on_a_kicked_spell_only() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------ Gladewalker Ritualist
+
+const GLADEWALKER: &str = "Changeling (This card is every creature type.)\nWhenever another creature you control named Gladewalker Ritualist enters, draw a card.";
+
+/// A second creature (named `name`) enters under P0; returns P0's hand size.
+fn gladewalker_draws(name: &str) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["A", "B"]);
+    scenario.add_creature_from_oracle(P0, "Gladewalker Ritualist", 3, 3, GLADEWALKER);
+    let other = scenario.add_creature_to_hand(P0, name, 3, 3).id();
+    let mut runner = scenario.build();
+    runner.cast(other).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    runner.state().players[0].hand.len()
+}
+
+#[test]
+fn gladewalker_ritualist_draws_only_for_another_ritualist() {
+    assert_eq!(gladewalker_draws("Gladewalker Ritualist"), 1);
+    assert_eq!(gladewalker_draws("Bear"), 0);
+    assert_eq!(
+        gaps_with_keywords("Gladewalker Ritualist", &["Creature", "Shapeshifter"], &["Changeling"], GLADEWALKER),
+        Vec::<String>::new()
+    );
+}

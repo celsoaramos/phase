@@ -2721,6 +2721,17 @@ fn parse_named_filter_terminator(input: &str) -> Result<(&str, ()), nom::Err<Ora
         // scope ("cards named X in your graveyard") — reattached as InZone by
         // the caller. Requires a real zone so name-internal "in"/"on" is kept.
         parse_named_filter_locative_zone_terminator,
+        // CR 201.2 + CR 603.6a + CR 700.4: a zone-change trigger verb ends the
+        // name ("another creature you control named Gladewalker Ritualist
+        // enters"). No card name contains " enters" or " dies" ("Attacks" is
+        // left out: "Fire Nation Attacks").
+        value(
+            (),
+            (
+                alt((tag(" enters"), tag(" dies"))),
+                alt((eof, tag(" "), tag(","))),
+            ),
+        ),
         // Copular / state predicates opening a relative clause.
         value((), tag(" is ")),
         value((), tag(" are ")),
