@@ -1005,7 +1005,7 @@ pub(crate) fn parse_trigger_lines_at_index_ir(
     ctx: &mut ParseContext,
 ) -> Vec<TriggerIr> {
     let stripped = strip_reminder_text(text);
-    let normalized = normalize_self_refs(&stripped, card_name);
+    let normalized = normalize_kick_a_spell(&normalize_self_refs(&stripped, card_name));
     let lower = normalized.to_lowercase();
 
     // Detect compound trigger patterns in the condition portion.
@@ -1840,6 +1840,14 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
 /// External callers (and the test API at `parse_trigger_line(text, card_name)`)
 /// pass `None`, in which case any "has this ability" clause inside the trigger
 /// body declines gracefully.
+/// CR 702.33d: "Whenever a player kicks a spell" (Saproling Infestation) is
+/// the cast trigger of a kicked spell — the kicker is declared as the spell is
+/// cast (CR 601.2b) — so it reads as "casts a kicked spell".
+fn normalize_kick_a_spell(text: &str) -> String {
+    text.replacen("Whenever a player kicks a spell", "Whenever a player casts a kicked spell", 1)
+        .replacen("Whenever you kick a spell", "Whenever you cast a kicked spell", 1)
+}
+
 pub fn parse_trigger_line(text: &str, card_name: &str) -> TriggerDefinition {
     parse_trigger_line_with_index(text, card_name, None, &mut ParseContext::default())
 }
@@ -1858,7 +1866,7 @@ pub(crate) fn parse_trigger_line_with_index_ir(
 ) -> TriggerIr {
     let text = strip_reminder_text(text);
     // Replace self-references: "this creature", "this enchantment", card name → ~
-    let normalized = normalize_self_refs(&text, card_name);
+    let normalized = normalize_kick_a_spell(&normalize_self_refs(&text, card_name));
     let lower = normalized.to_lowercase();
     let tp = TextPair::new(&normalized, &lower);
 
@@ -21749,6 +21757,19 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
                     filter
                 };
                 def.valid_card = Some(filter);
+                return Some((TriggerMode::SpellCast, def));
+            }
+            // CR 702.33d: "a player casts a kicked spell" (Saproling
+            // Infestation) — the same kicker-paid qualifier the "you cast"
+            // branch reads through `type_only_filter`. The type-phrase fold
+            // below treats "kicked" as no type constraint and would drop it.
+            if all_consuming(tag::<_, _, OracleError<'_>>("kicked spell"))
+                .parse(spell_clause.trim())
+                .is_ok()
+            {
+                def.valid_card = Some(TargetFilter::Typed(
+                    TypedFilter::card().properties(vec![FilterProp::WasKicked]),
+                ));
                 return Some((TriggerMode::SpellCast, def));
             }
             // Handle "multicolored" as a spell property (not a type phrase)

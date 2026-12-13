@@ -1624,3 +1624,71 @@ fn obscura_interceptor_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// -------------------------------------------------------------- Saproling Infestation
+
+const SAPROLING_INFESTATION: &str = "Whenever a player kicks a spell, you create a 1/1 green Saproling creature token.";
+
+/// P1 casts a spell with or without its kicker; returns P0's Saproling count.
+fn saproling_infestation(kicked: bool) -> usize {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::{CastPaymentMode, WaitingFor};
+    use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Infestation", SAPROLING_INFESTATION);
+    let spell = scenario
+        .add_spell_to_hand(P1, "Kicky", false)
+        .with_mana_cost(ManaCost::Cost { generic: 1, shards: vec![] })
+        .from_oracle_text_with_keywords(
+            &["Kicker"],
+            "Kicker {1} (You may pay an additional {1} as you cast this spell.)\nDraw a card.",
+        )
+        .id();
+    scenario.with_library_top(P1, &["A", "B", "C"]);
+    scenario.with_mana_pool(
+        P1,
+        std::iter::repeat_with(|| {
+            ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![])
+        })
+        .take(2)
+        .collect(),
+    );
+    let mut runner = scenario.build();
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    for _ in 0..10 {
+        let step = match runner.state().waiting_for {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost { pay: kicked },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            _ => break,
+        };
+        runner.act(step).expect("answer the cast");
+    }
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter(|id| st.objects[*id].name == "Saproling" && st.objects[*id].controller == P0)
+        .count()
+}
+
+#[test]
+fn saproling_infestation_triggers_on_a_kicked_spell_only() {
+    assert_eq!(saproling_infestation(true), 1);
+    assert_eq!(saproling_infestation(false), 0);
+    assert_eq!(
+        gaps("Saproling Infestation", &["Enchantment"], SAPROLING_INFESTATION),
+        Vec::<String>::new()
+    );
+}
