@@ -8994,10 +8994,7 @@ fn parse_same_name_suffix(text: &str) -> Option<(FilterProp, usize)> {
         // CR 607.2a + CR 201.2: "the exiled card" — the card the source's
         // imprint/linked ability exiled (Strata Scythe: "for each land on the
         // battlefield with the same name as the exiled card").
-        value(
-            FilterProp::SameNameAsExiledBySource,
-            tag("the exiled card"),
-        ),
+        value(FilterProp::SameNameAsExiledBySource, tag("the exiled card")),
     ))
     .parse(rest)
     .ok()?;

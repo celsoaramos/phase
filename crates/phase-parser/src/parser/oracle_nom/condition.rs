@@ -8268,7 +8268,9 @@ fn parse_object_put_into_graveyard_from_battlefield_this_turn(
     let your_suffix = " was put into your graveyard from the battlefield this turn";
     let (rest, (type_text, yours)) = alt((
         map(terminated(take_until(suffix), tag(suffix)), |t| (t, false)),
-        map(terminated(take_until(your_suffix), tag(your_suffix)), |t| (t, true)),
+        map(terminated(take_until(your_suffix), tag(your_suffix)), |t| {
+            (t, true)
+        }),
     ))
     .parse(rest)?;
     let (filter, leftover) = parse_type_phrase_folding(type_text.trim());

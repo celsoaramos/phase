@@ -7906,10 +7906,7 @@ fn ability_node_gaps(def: &AbilityDefinition) -> impl Iterator<Item = AbilityNod
         .as_ref()
         .filter(|cost| cost.contains_unimplemented())
         .map(AbilityNodeGap::UnimplementedCost);
-    effect
-        .into_iter()
-        .chain(boundary)
-        .chain(cost)
+    effect.into_iter().chain(boundary).chain(cost)
 }
 
 /// Every ability node the coverage walks judge under `def`: `def` itself, its

@@ -8532,8 +8532,7 @@ fn parse_turn_scoped_uncast_entry_exile_install(lower: &str) -> Option<Effect> {
         .parse(body)
         .ok()?;
     let mut def = parse_replacement_line(&format!("{body}."), "~")?;
-    if def.event != ReplacementEvent::ChangeZone
-        || def.destination_zone != Some(Zone::Battlefield)
+    if def.event != ReplacementEvent::ChangeZone || def.destination_zone != Some(Zone::Battlefield)
     {
         return None;
     }
@@ -8554,7 +8553,10 @@ fn parse_turn_scoped_uncast_entry_exile_install(lower: &str) -> Option<Effect> {
 fn parse_turn_scoped_die_exile_install(lower: &str) -> Option<Effect> {
     const TAIL: &str = " would die this turn, exile it instead";
     let (_, (subject, _)) = (
-        preceded(tag::<_, _, OracleError<'_>>("if a creature"), take_until(TAIL)),
+        preceded(
+            tag::<_, _, OracleError<'_>>("if a creature"),
+            take_until(TAIL),
+        ),
         tag(TAIL),
     )
         .parse(lower)

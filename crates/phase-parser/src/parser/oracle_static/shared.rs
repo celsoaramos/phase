@@ -3660,7 +3660,8 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     // Spinoderm: "~ has trample as long as it has two or fewer oil counters on
     // it. Otherwise, it has hexproof."). Only the complete pair is taken.
     if let Some(rest) = nom_tag_tp(&tp, "~ ") {
-        if super::super::oracle_nom::primitives::split_once_on(rest.lower, ". otherwise, ").is_ok() {
+        if super::super::oracle_nom::primitives::split_once_on(rest.lower, ". otherwise, ").is_ok()
+        {
             let defs =
                 parse_enchanted_equipped_predicate(rest.original, TargetFilter::SelfRef, &stripped);
             if defs.len() == 2 {

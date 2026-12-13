@@ -42067,11 +42067,9 @@ fn sab_sunen_parity_gate_is_a_counter_quality() {
         .collect();
     assert_eq!(restrictions.len(), 1, "{:?}", parsed.statics);
     assert!(
-        restrictions[0]
-            .condition
-            .as_ref()
-            .is_some_and(|c| !c.contains_unrecognized()
-                && format!("{c:?}").contains("QuantityQuality")),
+        restrictions[0].condition.as_ref().is_some_and(
+            |c| !c.contains_unrecognized() && format!("{c:?}").contains("QuantityQuality")
+        ),
         "{:?}",
         restrictions[0].condition
     );

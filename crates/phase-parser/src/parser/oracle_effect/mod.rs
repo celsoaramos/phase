@@ -6008,8 +6008,7 @@ fn try_parse_temporary_player_cost_modification(tp: TextPair<'_>) -> Option<Pars
     if !rest_lower.starts_with("spells your opponents cast ") {
         return None;
     }
-    let static_def =
-        super::oracle_static::parse_static_line(rest_orig.trim_end_matches('.'))?;
+    let static_def = super::oracle_static::parse_static_line(rest_orig.trim_end_matches('.'))?;
     if !matches!(static_def.mode, StaticMode::ModifyCost { .. }) {
         return None;
     }
@@ -17648,10 +17647,13 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
 /// Only a fully read, meaningful type phrase is taken.
 fn cast_it_if_its_spell_type(lower: &str) -> Option<TargetFilter> {
     let (_, (head, tail)) = nom_primitives::split_once_on(lower, " if it's ").ok()?;
-    alt((tag::<_, _, OracleError<'_>>("you may cast it"), tag("cast it")))
-        .parse(head)
-        .ok()
-        .filter(|(rest, _)| rest.is_empty())?;
+    alt((
+        tag::<_, _, OracleError<'_>>("you may cast it"),
+        tag("cast it"),
+    ))
+    .parse(head)
+    .ok()
+    .filter(|(rest, _)| rest.is_empty())?;
     let tail = tail.trim_end_matches('.');
     let (tail, _) = opt(alt((tag::<_, _, OracleError<'_>>("an "), tag("a "))))
         .parse(tail)
@@ -26032,8 +26034,7 @@ fn try_split_damage_compound_with_damage_context(
 fn shared_amount_mass_damage_rewrite(lower: &str) -> Option<String> {
     let (_, (before, after)) = nom_primitives::split_once_on(lower, " damage to ").ok()?;
     let amount = before.rsplit(' ').next()?;
-    let plain =
-        amount == "x" || (!amount.is_empty() && amount.bytes().all(|b| b.is_ascii_digit()));
+    let plain = amount == "x" || (!amount.is_empty() && amount.bytes().all(|b| b.is_ascii_digit()));
     if !plain {
         return None;
     }

@@ -77,7 +77,10 @@ fn humble_defector_goes_to_the_chosen_opponent() {
 
 #[test]
 fn humble_defector_has_no_coverage_gaps() {
-    assert_eq!(gaps("Humble Defector", &["Creature"], HUMBLE_DEFECTOR), Vec::<String>::new());
+    assert_eq!(
+        gaps("Humble Defector", &["Creature"], HUMBLE_DEFECTOR),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------- Donate / Harmless Offering / Domineering Will
@@ -119,7 +122,10 @@ fn harmless_offering_gives_the_permanent_to_the_chosen_opponent() {
 #[test]
 fn donate_and_harmless_offering_have_no_coverage_gaps() {
     assert_eq!(gaps("Donate", &["Sorcery"], DONATE), Vec::<String>::new());
-    assert_eq!(gaps("Harmless Offering", &["Sorcery"], HARMLESS_OFFERING), Vec::<String>::new());
+    assert_eq!(
+        gaps("Harmless Offering", &["Sorcery"], HARMLESS_OFFERING),
+        Vec::<String>::new()
+    );
 }
 
 const DOMINEERING_WILL: &str = "Target player gains control of up to three target nonattacking creatures until end of turn. Untap those creatures. They block this turn if able.";
@@ -203,7 +209,10 @@ fn teachings_of_the_archaics_draws_three_with_four_more_cards() {
 
 #[test]
 fn teachings_of_the_archaics_has_no_coverage_gaps() {
-    assert_eq!(gaps("Teachings of the Archaics", &["Sorcery"], TEACHINGS), Vec::<String>::new());
+    assert_eq!(
+        gaps("Teachings of the Archaics", &["Sorcery"], TEACHINGS),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Anax, Hardened in the Forge
@@ -217,7 +226,11 @@ fn anax_satyrs(dying_power: i32) -> usize {
     let victim = scenario.add_creature(P0, "Victim", dying_power, 3).id();
     let bolt = scenario.add_bolt_to_hand(P0);
     let mut runner = scenario.build();
-    runner.cast(bolt).free_cast().target_objects(&[victim]).resolve();
+    runner
+        .cast(bolt)
+        .free_cast()
+        .target_objects(&[victim])
+        .resolve();
     runner.advance_until_stack_empty();
     runner
         .state()
@@ -235,7 +248,14 @@ fn anax_makes_two_satyrs_only_for_a_big_creature() {
 
 #[test]
 fn anax_has_no_coverage_gaps() {
-    assert_eq!(gaps("Anax, Hardened in the Forge", &["Legendary", "Enchantment", "Creature", "God"], ANAX), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Anax, Hardened in the Forge",
+            &["Legendary", "Enchantment", "Creature", "God"],
+            ANAX
+        ),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Earth Rumble Wrestlers
@@ -263,13 +283,18 @@ fn wrestlers_power(case: u8) -> i32 {
             .find(|id| runner.state().objects[id].name == "Dryad Arbor")
             .unwrap();
         let obj = runner.state_mut().objects.get_mut(&arbor).unwrap();
-        obj.card_types.core_types.push(engine::types::card_type::CoreType::Land);
+        obj.card_types
+            .core_types
+            .push(engine::types::card_type::CoreType::Land);
         obj.base_card_types = obj.card_types.clone();
     }
     if case == 2 {
         let card_id = runner.state().objects[&land].card_id;
         runner
-            .act(engine::types::actions::GameAction::PlayLand { object_id: land, card_id })
+            .act(engine::types::actions::GameAction::PlayLand {
+                object_id: land,
+                card_id,
+            })
             .expect("play the land");
     }
     engine::game::layers::evaluate_layers(runner.state_mut());
@@ -286,7 +311,12 @@ fn earth_rumble_wrestlers_pumps_with_land_creature_or_landfall() {
 #[test]
 fn earth_rumble_wrestlers_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Earth Rumble Wrestlers", &["Creature"], &["Reach"], EARTH_RUMBLE),
+        gaps_with_keywords(
+            "Earth Rumble Wrestlers",
+            &["Creature"],
+            &["Reach"],
+            EARTH_RUMBLE
+        ),
         Vec::<String>::new()
     );
 }
@@ -295,7 +325,8 @@ fn earth_rumble_wrestlers_has_no_coverage_gaps() {
 
 const SAB_SUNEN: &str = "Sab-Sunen can't attack or block unless it has an even number of counters on it. (Zero is even.)\nAt the beginning of your first main phase, put a +1/+1 counter on Sab-Sunen. Then if it has an odd number of counters on it, draw two cards.";
 
-const SAB_SUNEN_RESTRICTION: &str = "Sab-Sunen can't attack or block unless it has an even number of counters on it.";
+const SAB_SUNEN_RESTRICTION: &str =
+    "Sab-Sunen can't attack or block unless it has an even number of counters on it.";
 
 fn sab_sunen_can_attack(counters: u32) -> bool {
     use engine::game::combat::AttackTarget;
@@ -378,7 +409,11 @@ fn tangled_colony_rats(damage: u32, toughness: i32) -> usize {
         )
         .id();
     let mut runner = scenario.build();
-    runner.cast(burn).free_cast().target_objects(&[colony]).resolve();
+    runner
+        .cast(burn)
+        .free_cast()
+        .target_objects(&[colony])
+        .resolve();
     runner.advance_until_stack_empty();
     runner
         .state()
@@ -396,7 +431,10 @@ fn tangled_colony_makes_a_rat_per_damage_dealt_to_it() {
 
 #[test]
 fn tangled_colony_has_no_coverage_gaps() {
-    assert_eq!(gaps("Tangled Colony", &["Creature"], TANGLED_COLONY), Vec::<String>::new());
+    assert_eq!(
+        gaps("Tangled Colony", &["Creature"], TANGLED_COLONY),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Crown of Gondor
@@ -415,7 +453,12 @@ fn crown_equips_for_one(monarch: bool) -> bool {
         .id();
     scenario.with_mana_pool(
         P0,
-        vec![ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![])],
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            engine::types::identifiers::ObjectId(0),
+            false,
+            vec![],
+        )],
     );
     let mut runner = scenario.build();
     if monarch {
@@ -460,7 +503,14 @@ fn crown_of_gondor_equips_cheaper_for_the_monarch() {
 
 #[test]
 fn crown_of_gondor_has_no_coverage_gaps() {
-    assert_eq!(gaps("Crown of Gondor", &["Legendary", "Artifact", "Equipment"], CROWN_OF_GONDOR), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Crown of Gondor",
+            &["Legendary", "Artifact", "Equipment"],
+            CROWN_OF_GONDOR
+        ),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Strata Scythe
@@ -520,7 +570,10 @@ fn strata_scythe_counts_lands_named_like_the_exiled_card() {
 
 #[test]
 fn strata_scythe_has_no_coverage_gaps() {
-    assert_eq!(gaps("Strata Scythe", &["Artifact", "Equipment"], STRATA_SCYTHE), Vec::<String>::new());
+    assert_eq!(
+        gaps("Strata Scythe", &["Artifact", "Equipment"], STRATA_SCYTHE),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------- Shatterskull Charger
@@ -585,11 +638,20 @@ fn gatewatch_beacon(beacon: u32) -> (u32, u32) {
         .add_planeswalker_from_oracle(P0, "Walker", "Gideon", 3, "+1: You gain 1 life.")
         .id();
     let mut runner = scenario.build();
-    engine::game::zones::move_to_zone(runner.state_mut(), walker, engine::types::zones::Zone::Hand, &mut Vec::new());
+    engine::game::zones::move_to_zone(
+        runner.state_mut(),
+        walker,
+        engine::types::zones::Zone::Hand,
+        &mut Vec::new(),
+    );
     // A planeswalker built from rules text alone has no printed loyalty: give it 3
     // so it enters with three loyalty counters (CR 306.5b).
-    runner.state_mut().objects.get_mut(&walker).unwrap().printed_loyalty =
-        Some(engine::types::card::PrintedLoyalty::Fixed(3));
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&walker)
+        .unwrap()
+        .printed_loyalty = Some(engine::types::card::PrintedLoyalty::Fixed(3));
     runner.cast(walker).free_cast().commit();
     for _ in 0..8 {
         runner.advance_until_stack_empty();
@@ -607,7 +669,11 @@ fn gatewatch_beacon(beacon: u32) -> (u32, u32) {
         runner.act(action).expect("answer");
     }
     (
-        runner.state().objects[&lamp].counters.get(&CounterType::Loyalty).copied().unwrap_or(0),
+        runner.state().objects[&lamp]
+            .counters
+            .get(&CounterType::Loyalty)
+            .copied()
+            .unwrap_or(0),
         runner.state().objects[&walker].loyalty.unwrap_or(0),
     )
 }
@@ -650,7 +716,12 @@ fn polis_crusher_destroys(monstrous: bool) -> bool {
         .add_enchantment_from_oracle(P1, "Glorious Anthem", "Creatures you control get +1/+1.")
         .id();
     let mut runner = scenario.build();
-    runner.state_mut().objects.get_mut(&crusher).unwrap().monstrous = monstrous;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&crusher)
+        .unwrap()
+        .monstrous = monstrous;
     runner.advance_to_combat();
     runner
         .declare_attackers(&[(crusher, AttackTarget::Player(P1))])
@@ -716,7 +787,11 @@ fn kami_returns(owner: PlayerId) -> bool {
         .add_spell_to_hand_from_oracle(P0, "Erase", true, "Destroy target enchantment.")
         .id();
     let mut runner = scenario.build();
-    runner.cast(shatter).free_cast().target_object(anthem).commit();
+    runner
+        .cast(shatter)
+        .free_cast()
+        .target_object(anthem)
+        .commit();
     runner.advance_until_stack_empty();
     runner.pass_both_players();
     for _ in 0..8 {
@@ -824,7 +899,14 @@ fn tax_collector_taxes_only_the_opponents_spells() {
 
 #[test]
 fn tax_collector_has_no_coverage_gaps() {
-    assert_eq!(gaps("Tax Collector", &["Creature", "Human", "Advisor"], TAX_COLLECTOR), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Tax Collector",
+            &["Creature", "Human", "Advisor"],
+            TAX_COLLECTOR
+        ),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Druidic Satchel
@@ -849,7 +931,14 @@ fn druidic_satchel(top: &str) -> (i32, usize, bool) {
     scenario.with_mana_pool(
         P0,
         (0..2)
-            .map(|_| ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![]))
+            .map(|_| {
+                ManaUnit::new(
+                    ManaType::Colorless,
+                    engine::types::identifiers::ObjectId(0),
+                    false,
+                    vec![],
+                )
+            })
             .collect(),
     );
     let mut runner = scenario.build();
@@ -884,10 +973,12 @@ fn druidic_satchel_gains_life_only_off_a_noncreature_nonland_card() {
     assert_eq!(druidic_satchel("land"), (20, 1, true));
 }
 
-
 #[test]
 fn druidic_satchel_has_no_coverage_gaps() {
-    assert_eq!(gaps("Druidic Satchel", &["Artifact"], DRUIDIC_SATCHEL), Vec::<String>::new());
+    assert_eq!(
+        gaps("Druidic Satchel", &["Artifact"], DRUIDIC_SATCHEL),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Sentinel's Mark
@@ -911,7 +1002,10 @@ fn sentinels_mark(phase: Phase) -> (i32, bool) {
     answer_prompts(&mut runner);
     runner.advance_until_stack_empty();
     let obj = &runner.state().objects[&host];
-    (obj.toughness.unwrap_or_default(), obj.has_keyword(&Keyword::Lifelink))
+    (
+        obj.toughness.unwrap_or_default(),
+        obj.has_keyword(&Keyword::Lifelink),
+    )
 }
 
 #[test]
@@ -924,7 +1018,12 @@ fn sentinels_mark_gives_lifelink_only_when_cast_in_a_main_phase() {
 #[test]
 fn sentinels_mark_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Sentinel's Mark", &["Enchantment", "Aura"], &["Flash", "Enchant"], SENTINELS_MARK),
+        gaps_with_keywords(
+            "Sentinel's Mark",
+            &["Enchantment", "Aura"],
+            &["Flash", "Enchant"],
+            SENTINELS_MARK
+        ),
         Vec::<String>::new()
     );
 }
@@ -951,20 +1050,27 @@ fn turned_face_up_power(watcher_name: &str, watcher: &str, watcher_is_creature: 
         .id();
     let mut runner = scenario.build();
     for _ in 0..3 {
-        runner
-            .state_mut()
-            .players[0]
-            .mana_pool
-            .add(ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![]));
+        runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+            ManaType::Colorless,
+            engine::types::identifiers::ObjectId(0),
+            false,
+            vec![],
+        ));
     }
     let card_id = runner.state().objects[&morph].card_id;
     runner
-        .act(GameAction::PlayFaceDown { object_id: morph, card_id })
+        .act(GameAction::PlayFaceDown {
+            object_id: morph,
+            card_id,
+        })
         .expect("cast face down");
     runner.advance_until_stack_empty();
     assert!(runner.state().objects[&morph].face_down);
     runner
-        .act(GameAction::TurnFaceUp { object_id: morph, x: 0 })
+        .act(GameAction::TurnFaceUp {
+            object_id: morph,
+            x: 0,
+        })
         .expect("turn face up");
     runner.advance_until_stack_empty();
     answer_prompts(&mut runner);
@@ -975,8 +1081,14 @@ fn turned_face_up_power(watcher_name: &str, watcher: &str, watcher_is_creature: 
 
 #[test]
 fn salt_road_ambushers_and_trail_of_mystery_grow_the_creature_turned_face_up() {
-    assert_eq!(turned_face_up_power("Salt Road Ambushers", SALT_ROAD_AMBUSHERS, true), 5);
-    assert_eq!(turned_face_up_power("Trail of Mystery", TRAIL_OF_MYSTERY, false), 5);
+    assert_eq!(
+        turned_face_up_power("Salt Road Ambushers", SALT_ROAD_AMBUSHERS, true),
+        5
+    );
+    assert_eq!(
+        turned_face_up_power("Trail of Mystery", TRAIL_OF_MYSTERY, false),
+        5
+    );
     // Control: nothing watching, the 3/3 stays a 3/3.
     assert_eq!(turned_face_up_power("Bystander", "Vigilance", true), 3);
 }
@@ -1031,14 +1143,20 @@ fn tangled_skyline_gains_life_and_incubates() {
         .collect();
     assert_eq!(incubators.len(), 1, "one Incubator token");
     assert_eq!(
-        incubators[0].counters.get(&CounterType::Plus1Plus1).copied(),
+        incubators[0]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
         Some(5)
     );
 }
 
 #[test]
 fn tangled_skyline_has_no_coverage_gaps() {
-    assert_eq!(gaps("Tangled Skyline", &["Enchantment"], TANGLED_SKYLINE), Vec::<String>::new());
+    assert_eq!(
+        gaps("Tangled Skyline", &["Enchantment"], TANGLED_SKYLINE),
+        Vec::<String>::new()
+    );
 }
 
 // ----------------------------------------- First Response / Paladin of Atonement
@@ -1081,9 +1199,16 @@ fn first_response_and_paladin_trigger_only_after_you_lost_life() {
 
 #[test]
 fn first_response_and_paladin_have_no_coverage_gaps() {
-    assert_eq!(gaps("First Response", &["Enchantment"], FIRST_RESPONSE), Vec::<String>::new());
     assert_eq!(
-        gaps("Paladin of Atonement", &["Creature", "Human", "Knight"], PALADIN_OF_ATONEMENT),
+        gaps("First Response", &["Enchantment"], FIRST_RESPONSE),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps(
+            "Paladin of Atonement",
+            &["Creature", "Human", "Knight"],
+            PALADIN_OF_ATONEMENT
+        ),
         Vec::<String>::new()
     );
 }
@@ -1106,7 +1231,11 @@ fn titan_hunter(death: bool) -> i32 {
         .id();
     let mut runner = scenario.build();
     if death {
-        runner.cast(bolt).free_cast().target_object(victim).resolve();
+        runner
+            .cast(bolt)
+            .free_cast()
+            .target_object(victim)
+            .resolve();
         runner.advance_until_stack_empty();
     }
     runner.pass_both_players();
@@ -1125,7 +1254,14 @@ fn titan_hunter_hits_only_when_no_creature_died() {
 
 #[test]
 fn titan_hunter_has_no_coverage_gaps() {
-    assert_eq!(gaps("Titan Hunter", &["Creature", "Human", "Wizard"], TITAN_HUNTER), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Titan Hunter",
+            &["Creature", "Human", "Wizard"],
+            TITAN_HUNTER
+        ),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------------------------ Guardian of the Ages
@@ -1181,7 +1317,12 @@ fn guardian_of_the_ages_wakes_itself_when_attacked() {
 #[test]
 fn guardian_of_the_ages_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Guardian of the Ages", &["Artifact", "Creature", "Golem"], &["Defender"], GUARDIAN_OF_THE_AGES),
+        gaps_with_keywords(
+            "Guardian of the Ages",
+            &["Artifact", "Creature", "Golem"],
+            &["Defender"],
+            GUARDIAN_OF_THE_AGES
+        ),
         Vec::<String>::new()
     );
 }
@@ -1228,7 +1369,11 @@ fn warchanter_skald_makes_a_dwarf_only_when_suited_up() {
 #[test]
 fn warchanter_skald_has_no_coverage_gaps() {
     assert_eq!(
-        gaps("Warchanter Skald", &["Creature", "Dwarf", "Cleric"], WARCHANTER_SKALD),
+        gaps(
+            "Warchanter Skald",
+            &["Creature", "Dwarf", "Cleric"],
+            WARCHANTER_SKALD
+        ),
         Vec::<String>::new()
     );
 }
@@ -1241,7 +1386,13 @@ const MALICIOUS_MALFUNCTION: &str = "All creatures get -2/-2 until end of turn. 
 /// Casts the sweeper over a 2/2 of each player; returns where each one went
 /// (P0's, P1's), and where a 1/1 that P1 puts onto the battlefield afterwards
 /// and that then dies this turn ends up.
-fn die_exile_sweep(oracle: &str) -> (engine::types::zones::Zone, engine::types::zones::Zone, engine::types::zones::Zone) {
+fn die_exile_sweep(
+    oracle: &str,
+) -> (
+    engine::types::zones::Zone,
+    engine::types::zones::Zone,
+    engine::types::zones::Zone,
+) {
     use engine::types::zones::Zone;
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -1287,8 +1438,14 @@ fn malicious_malfunction_exiles_every_creature_that_dies_this_turn() {
 
 #[test]
 fn die_exile_sweepers_have_no_coverage_gaps() {
-    assert_eq!(gaps("Malicious Eclipse", &["Sorcery"], MALICIOUS_ECLIPSE), Vec::<String>::new());
-    assert_eq!(gaps("Malicious Malfunction", &["Sorcery"], MALICIOUS_MALFUNCTION), Vec::<String>::new());
+    assert_eq!(
+        gaps("Malicious Eclipse", &["Sorcery"], MALICIOUS_ECLIPSE),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps("Malicious Malfunction", &["Sorcery"], MALICIOUS_MALFUNCTION),
+        Vec::<String>::new()
+    );
     assert_eq!(
         gaps(
             "Flaying Tendrils",
@@ -1313,7 +1470,9 @@ const HALLOWED_MOONLIGHT: &str = "Until end of turn, if a creature would enter a
 
 /// After the Moonlight (or not), P0 reanimates one creature card and casts
 /// another; returns (reanimated card's zone, cast creature's zone).
-fn hallowed_moonlight(cast_moonlight: bool) -> (engine::types::zones::Zone, engine::types::zones::Zone) {
+fn hallowed_moonlight(
+    cast_moonlight: bool,
+) -> (engine::types::zones::Zone, engine::types::zones::Zone) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.with_library_top(P0, &["Filler", "Filler"]);
@@ -1335,7 +1494,11 @@ fn hallowed_moonlight(cast_moonlight: bool) -> (engine::types::zones::Zone, engi
         runner.cast(moonlight).free_cast().resolve();
         runner.advance_until_stack_empty();
     }
-    runner.cast(raise).free_cast().target_object(buried).resolve();
+    runner
+        .cast(raise)
+        .free_cast()
+        .target_object(buried)
+        .resolve();
     runner.advance_until_stack_empty();
     runner.cast(fresh).free_cast().resolve();
     runner.advance_until_stack_empty();
@@ -1348,12 +1511,18 @@ fn hallowed_moonlight_exiles_creatures_that_were_not_cast() {
     use engine::types::zones::Zone;
     assert_eq!(hallowed_moonlight(true), (Zone::Exile, Zone::Battlefield));
     // Control: without the Moonlight, the reanimated card stays.
-    assert_eq!(hallowed_moonlight(false), (Zone::Battlefield, Zone::Battlefield));
+    assert_eq!(
+        hallowed_moonlight(false),
+        (Zone::Battlefield, Zone::Battlefield)
+    );
 }
 
 #[test]
 fn hallowed_moonlight_and_mistcaller_have_no_coverage_gaps() {
-    assert_eq!(gaps("Hallowed Moonlight", &["Instant"], HALLOWED_MOONLIGHT), Vec::<String>::new());
+    assert_eq!(
+        gaps("Hallowed Moonlight", &["Instant"], HALLOWED_MOONLIGHT),
+        Vec::<String>::new()
+    );
     assert_eq!(
         gaps(
             "Mistcaller",
@@ -1382,7 +1551,11 @@ fn bonfire(at_walker: bool) -> (i32, u32, u32, u32) {
         .id();
     let mut runner = scenario.build();
     if at_walker {
-        runner.cast(fire).free_cast().target_object(walker).resolve();
+        runner
+            .cast(fire)
+            .free_cast()
+            .target_object(walker)
+            .resolve();
     } else {
         runner.cast(fire).free_cast().target_player(P1).resolve();
     }
@@ -1428,7 +1601,11 @@ fn target_opponent_and_each_creature_they_control_shares_the_amount() {
     runner.advance_until_stack_empty();
     let st = runner.state();
     assert_eq!(
-        (st.players[1].life, st.objects[&theirs].damage_marked, st.objects[&mine].damage_marked),
+        (
+            st.players[1].life,
+            st.objects[&theirs].damage_marked,
+            st.objects[&mine].damage_marked
+        ),
         (17, 3, 0)
     );
 }
@@ -1451,7 +1628,10 @@ fn dunedain_rangers(with_bearer: bool) -> u8 {
     }
     let card_id = runner.state().objects[&land].card_id;
     runner
-        .act(engine::types::actions::GameAction::PlayLand { object_id: land, card_id })
+        .act(engine::types::actions::GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
         .expect("play the land");
     runner.advance_until_stack_empty();
     answer_prompts(&mut runner);
@@ -1467,13 +1647,16 @@ fn dunedain_rangers_tempts_only_without_a_ring_bearer() {
 #[test]
 fn dunedain_rangers_has_no_coverage_gaps() {
     assert_eq!(
-        gaps("Dúnedain Rangers", &["Creature", "Human", "Ranger"], DUNEDAIN_RANGERS),
+        gaps(
+            "Dúnedain Rangers",
+            &["Creature", "Human", "Ranger"],
+            DUNEDAIN_RANGERS
+        ),
         Vec::<String>::new()
     );
 }
 
 // --------------------------------------------- Absolving Lammasu / Tolsimir
-
 
 const LAMMASU_DIES: &str = "When this creature dies, you gain 3 life and suspect up to one target creature an opponent controls.";
 
@@ -1498,7 +1681,10 @@ fn absolving_lammasu_gains_life_and_suspects() {
     runner.advance_until_stack_empty();
     runner.advance_until_stack_empty();
     let st = runner.state();
-    assert_eq!((st.players[0].life, st.objects[&foe].is_suspected), (23, true));
+    assert_eq!(
+        (st.players[0].life, st.objects[&foe].is_suspected),
+        (23, true)
+    );
 }
 
 const TOLSIMIR_WOLF: &str = "Whenever a Wolf you control enters, you gain 3 life and that creature fights up to one target creature you don't control.";
@@ -1532,8 +1718,18 @@ fn tolsimir_gains_life_and_the_wolf_fights() {
 
 #[test]
 fn lammasu_and_tolsimir_have_no_coverage_gaps() {
-    assert_eq!(gaps("Absolving Lammasu", &["Creature", "Lammasu"], LAMMASU_DIES), Vec::<String>::new());
-    assert_eq!(gaps("Tolsimir, Friend to Wolves", &["Creature", "Elf", "Scout"], TOLSIMIR_WOLF), Vec::<String>::new());
+    assert_eq!(
+        gaps("Absolving Lammasu", &["Creature", "Lammasu"], LAMMASU_DIES),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps(
+            "Tolsimir, Friend to Wolves",
+            &["Creature", "Elf", "Scout"],
+            TOLSIMIR_WOLF
+        ),
+        Vec::<String>::new()
+    );
 }
 
 const GRUUL_RAGEBEAST: &str = "Whenever this creature or another creature you control enters, that creature fights target creature an opponent controls.";
@@ -1550,7 +1746,11 @@ fn gruul_ragebeast_makes_the_entering_creature_fight() {
     let foe = scenario.add_creature(P1, "Foe", 1, 4).id();
     let newcomer = scenario.add_creature_to_hand(P0, "Newcomer", 5, 5).id();
     let mut runner = scenario.build();
-    runner.cast(newcomer).free_cast().target_object(foe).resolve();
+    runner
+        .cast(newcomer)
+        .free_cast()
+        .target_object(foe)
+        .resolve();
     runner.advance_until_stack_empty();
     let st = runner.state();
     let newcomer_now = st
@@ -1560,7 +1760,10 @@ fn gruul_ragebeast_makes_the_entering_creature_fight() {
         .find(|id| st.objects[id].name == "Newcomer")
         .expect("the newcomer is on the battlefield");
     assert_eq!(
-        (st.objects[&beast].damage_marked, st.objects[&newcomer_now].damage_marked),
+        (
+            st.objects[&beast].damage_marked,
+            st.objects[&newcomer_now].damage_marked
+        ),
         (0, 1)
     );
     assert_eq!(st.objects[&foe].zone, engine::types::zones::Zone::Graveyard);
@@ -1572,8 +1775,13 @@ const MARATH: &str = "Marath enters with a number of +1/+1 counters on it equal 
 
 #[test]
 fn marath_modes_keep_x_at_least_one() {
-    let types = vec!["Creature".to_string(), "Elemental".to_string(), "Beast".to_string()];
-    let parsed = engine::parser::parse_oracle_text(MARATH, "Marath, Will of the Wild", &[], &types, &[]);
+    let types = vec![
+        "Creature".to_string(),
+        "Elemental".to_string(),
+        "Beast".to_string(),
+    ];
+    let parsed =
+        engine::parser::parse_oracle_text(MARATH, "Marath, Will of the Wild", &[], &types, &[]);
     let activated = parsed
         .abilities
         .iter()
@@ -1583,7 +1791,11 @@ fn marath_modes_keep_x_at_least_one() {
     let modal = activated.modal.as_ref().expect("three modes");
     assert_eq!(modal.mode_count, 3);
     assert_eq!(
-        gaps("Marath, Will of the Wild", &["Creature", "Elemental", "Beast"], MARATH),
+        gaps(
+            "Marath, Will of the Wild",
+            &["Creature", "Elemental", "Beast"],
+            MARATH
+        ),
         Vec::<String>::new()
     );
 }
@@ -1627,7 +1839,8 @@ fn obscura_interceptor_has_no_coverage_gaps() {
 
 // -------------------------------------------------------------- Saproling Infestation
 
-const SAPROLING_INFESTATION: &str = "Whenever a player kicks a spell, you create a 1/1 green Saproling creature token.";
+const SAPROLING_INFESTATION: &str =
+    "Whenever a player kicks a spell, you create a 1/1 green Saproling creature token.";
 
 /// P1 casts a spell with or without its kicker; returns P0's Saproling count.
 fn saproling_infestation(kicked: bool) -> usize {
@@ -1639,7 +1852,10 @@ fn saproling_infestation(kicked: bool) -> usize {
     scenario.add_enchantment_from_oracle(P0, "Infestation", SAPROLING_INFESTATION);
     let spell = scenario
         .add_spell_to_hand(P1, "Kicky", false)
-        .with_mana_cost(ManaCost::Cost { generic: 1, shards: vec![] })
+        .with_mana_cost(ManaCost::Cost {
+            generic: 1,
+            shards: vec![],
+        })
         .from_oracle_text_with_keywords(
             &["Kicker"],
             "Kicker {1} (You may pay an additional {1} as you cast this spell.)\nDraw a card.",
@@ -1649,7 +1865,12 @@ fn saproling_infestation(kicked: bool) -> usize {
     scenario.with_mana_pool(
         P1,
         std::iter::repeat_with(|| {
-            ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![])
+            ManaUnit::new(
+                ManaType::Colorless,
+                engine::types::identifiers::ObjectId(0),
+                false,
+                vec![],
+            )
         })
         .take(2)
         .collect(),
@@ -1688,7 +1909,11 @@ fn saproling_infestation_triggers_on_a_kicked_spell_only() {
     assert_eq!(saproling_infestation(true), 1);
     assert_eq!(saproling_infestation(false), 0);
     assert_eq!(
-        gaps("Saproling Infestation", &["Enchantment"], SAPROLING_INFESTATION),
+        gaps(
+            "Saproling Infestation",
+            &["Enchantment"],
+            SAPROLING_INFESTATION
+        ),
         Vec::<String>::new()
     );
 }
@@ -1715,7 +1940,12 @@ fn gladewalker_ritualist_draws_only_for_another_ritualist() {
     assert_eq!(gladewalker_draws("Gladewalker Ritualist"), 1);
     assert_eq!(gladewalker_draws("Bear"), 0);
     assert_eq!(
-        gaps_with_keywords("Gladewalker Ritualist", &["Creature", "Shapeshifter"], &["Changeling"], GLADEWALKER),
+        gaps_with_keywords(
+            "Gladewalker Ritualist",
+            &["Creature", "Shapeshifter"],
+            &["Changeling"],
+            GLADEWALKER
+        ),
         Vec::<String>::new()
     );
 }
@@ -1744,7 +1974,10 @@ fn talon_of_pain_charges_when_another_source_hits_an_opponent() {
         .copied()
         .unwrap_or(0);
     assert_eq!((runner.state().players[1].life, charge), (18, 1));
-    assert_eq!(gaps("Talon of Pain", &["Artifact"], TALON_OF_PAIN), Vec::<String>::new());
+    assert_eq!(
+        gaps("Talon of Pain", &["Artifact"], TALON_OF_PAIN),
+        Vec::<String>::new()
+    );
 }
 
 // -------------------------------------------------------------------------- Homarid
@@ -1756,7 +1989,9 @@ fn homarid_pt(tide: u32) -> (i32, i32) {
     use engine::types::counter::CounterType;
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let homarid = scenario.add_creature_from_oracle(P0, "Homarid", 2, 3, HOMARID).id();
+    let homarid = scenario
+        .add_creature_from_oracle(P0, "Homarid", 2, 3, HOMARID)
+        .id();
     let mut runner = scenario.build();
     runner
         .state_mut()
@@ -1775,7 +2010,10 @@ fn homarid_shrinks_at_one_tide_counter_and_grows_at_three() {
     assert_eq!(homarid_pt(1), (1, 2));
     assert_eq!(homarid_pt(2), (2, 3));
     assert_eq!(homarid_pt(3), (3, 4));
-    assert_eq!(gaps("Homarid", &["Creature", "Homarid"], HOMARID), Vec::<String>::new());
+    assert_eq!(
+        gaps("Homarid", &["Creature", "Homarid"], HOMARID),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------------------------------ Evolved Spinoderm
@@ -1801,7 +2039,10 @@ fn spinoderm_keywords(oil: u32) -> (bool, bool) {
         .insert(CounterType::Generic("oil".to_string()), oil);
     engine::game::layers::evaluate_layers(runner.state_mut());
     let o = &runner.state().objects[&spinoderm];
-    (o.has_keyword(&Keyword::Trample), o.has_keyword(&Keyword::Hexproof))
+    (
+        o.has_keyword(&Keyword::Trample),
+        o.has_keyword(&Keyword::Hexproof),
+    )
 }
 
 #[test]
@@ -1810,7 +2051,11 @@ fn evolved_spinoderm_has_trample_or_hexproof_by_oil_counters() {
     assert_eq!(spinoderm_keywords(3), (false, true));
     assert_eq!(spinoderm_keywords(2), (true, false));
     assert_eq!(
-        gaps("Evolved Spinoderm", &["Creature", "Phyrexian", "Beast"], EVOLVED_SPINODERM),
+        gaps(
+            "Evolved Spinoderm",
+            &["Creature", "Phyrexian", "Beast"],
+            EVOLVED_SPINODERM
+        ),
         Vec::<String>::new()
     );
 }
@@ -1833,9 +2078,11 @@ fn crown_hunter_can_attack(monarch: Option<engine::types::player::PlayerId>) -> 
     runner
         .declare_attackers(&[(hireling, AttackTarget::Player(P1))])
         .is_ok()
-        && runner.state().combat.as_ref().is_some_and(|c| {
-            c.attackers.iter().any(|a| a.object_id == hireling)
-        })
+        && runner
+            .state()
+            .combat
+            .as_ref()
+            .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == hireling))
 }
 
 #[test]
@@ -1844,7 +2091,11 @@ fn crown_hunter_hireling_attacks_only_the_monarch() {
     assert!(!crown_hunter_can_attack(Some(P0)));
     assert!(!crown_hunter_can_attack(None));
     assert_eq!(
-        gaps("Crown-Hunter Hireling", &["Creature", "Ogre", "Mercenary"], CROWN_HUNTER),
+        gaps(
+            "Crown-Hunter Hireling",
+            &["Creature", "Ogre", "Mercenary"],
+            CROWN_HUNTER
+        ),
         Vec::<String>::new()
     );
 }
@@ -1882,7 +2133,14 @@ fn corpse_appraiser_digs_only_after_exiling_a_card() {
     assert_eq!(corpse_appraiser(true), (1, 2));
     // Control: nothing to exile, so no look at the library.
     assert_eq!(corpse_appraiser(false), (0, 0));
-    assert_eq!(gaps("Corpse Appraiser", &["Creature", "Zombie", "Detective"], CORPSE_APPRAISER), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Corpse Appraiser",
+            &["Creature", "Zombie", "Detective"],
+            CORPSE_APPRAISER
+        ),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------------------- Nivix, Aerie of the Firemind
@@ -1900,7 +2158,9 @@ fn nivix_lets_cast(top_is_instant: bool) -> bool {
         .add_land_from_oracle(P0, "Nivix, Aerie of the Firemind", NIVIX)
         .id();
     let top = if top_is_instant {
-        scenario.add_spell_to_library_top(P0, "Free Bolt", true).id()
+        scenario
+            .add_spell_to_library_top(P0, "Free Bolt", true)
+            .id()
     } else {
         scenario
             .add_spell_to_library_top(P0, "Free Bear", false)
@@ -1909,10 +2169,15 @@ fn nivix_lets_cast(top_is_instant: bool) -> bool {
     };
     scenario.with_mana_pool(
         P0,
-        [ManaType::Blue, ManaType::Red, ManaType::Colorless, ManaType::Colorless]
-            .into_iter()
-            .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
-            .collect(),
+        [
+            ManaType::Blue,
+            ManaType::Red,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ]
+        .into_iter()
+        .map(|t| ManaUnit::new(t, ObjectId(0), false, vec![]))
+        .collect(),
     );
     let mut runner = scenario.build();
     runner.activate(nivix, 1).resolve();
@@ -1934,7 +2199,10 @@ fn nivix_lets_cast(top_is_instant: bool) -> bool {
 fn nivix_grants_only_instants_and_sorceries() {
     assert!(nivix_lets_cast(true));
     assert!(!nivix_lets_cast(false));
-    assert_eq!(gaps("Nivix, Aerie of the Firemind", &["Land"], NIVIX), Vec::<String>::new());
+    assert_eq!(
+        gaps("Nivix, Aerie of the Firemind", &["Land"], NIVIX),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Weight of Spires
@@ -1962,12 +2230,16 @@ fn weight_of_spires_counts_the_targets_controllers_nonbasic_lands() {
     // Two nonbasic lands under the target's controller; not P0's four, not
     // the basic Mountain.
     assert_eq!(runner.state().objects[&foe].damage_marked, 2);
-    assert_eq!(gaps("Weight of Spires", &["Instant"], WEIGHT_OF_SPIRES), Vec::<String>::new());
+    assert_eq!(
+        gaps("Weight of Spires", &["Instant"], WEIGHT_OF_SPIRES),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Final Punishment
 
-const FINAL_PUNISHMENT: &str = "Target player loses life equal to the damage already dealt to that player this turn.";
+const FINAL_PUNISHMENT: &str =
+    "Target player loses life equal to the damage already dealt to that player this turn.";
 
 /// Bolts `bolted` for 3, then casts Final Punishment at P1; returns P1's life.
 fn final_punishment_life(bolted: engine::types::player::PlayerId) -> i32 {
@@ -1980,7 +2252,11 @@ fn final_punishment_life(bolted: engine::types::player::PlayerId) -> i32 {
         .add_spell_to_hand_from_oracle(P0, "Final Punishment", false, FINAL_PUNISHMENT)
         .id();
     let mut runner = scenario.build();
-    runner.cast(bolt).free_cast().target_player(bolted).resolve();
+    runner
+        .cast(bolt)
+        .free_cast()
+        .target_player(bolted)
+        .resolve();
     runner.cast(punish).free_cast().target_player(P1).resolve();
     runner.state().players[1].life
 }
@@ -1990,7 +2266,10 @@ fn final_punishment_mirrors_the_damage_that_player_took() {
     assert_eq!(final_punishment_life(P1), 14);
     // Control: the damage went to P0, so P1 loses nothing.
     assert_eq!(final_punishment_life(P0), 20);
-    assert_eq!(gaps("Final Punishment", &["Sorcery"], FINAL_PUNISHMENT), Vec::<String>::new());
+    assert_eq!(
+        gaps("Final Punishment", &["Sorcery"], FINAL_PUNISHMENT),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------------- Morgue Burst, Foul Renewal
@@ -2002,7 +2281,9 @@ const FOUL_RENEWAL: &str = "Return target creature card from your graveyard to y
 fn morgue_burst_deals_the_returned_cards_power() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let corpse = scenario.add_creature_to_graveyard(P0, "Big Corpse", 4, 1).id();
+    let corpse = scenario
+        .add_creature_to_graveyard(P0, "Big Corpse", 4, 1)
+        .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Morgue Burst", false, MORGUE_BURST)
         .id();
@@ -2014,15 +2295,23 @@ fn morgue_burst_deals_the_returned_cards_power() {
         .target_player(P1)
         .resolve();
     assert_eq!(runner.state().players[1].life, 16);
-    assert!(runner.state().players[0].hand.iter().any(|id| runner.state().objects[id].name == "Big Corpse"));
-    assert_eq!(gaps("Morgue Burst", &["Sorcery"], MORGUE_BURST), Vec::<String>::new());
+    assert!(runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Big Corpse"));
+    assert_eq!(
+        gaps("Morgue Burst", &["Sorcery"], MORGUE_BURST),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
 fn foul_renewal_shrinks_by_the_returned_cards_toughness() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let corpse = scenario.add_creature_to_graveyard(P0, "Tall Corpse", 1, 3).id();
+    let corpse = scenario
+        .add_creature_to_graveyard(P0, "Tall Corpse", 1, 3)
+        .id();
     let foe = scenario.add_creature(P1, "Foe", 5, 5).id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Foul Renewal", true, FOUL_RENEWAL)
@@ -2035,8 +2324,14 @@ fn foul_renewal_shrinks_by_the_returned_cards_toughness() {
         .target_object(foe)
         .resolve();
     let st = runner.state();
-    assert_eq!((st.objects[&foe].power, st.objects[&foe].toughness), (Some(2), Some(2)));
-    assert_eq!(gaps("Foul Renewal", &["Instant"], FOUL_RENEWAL), Vec::<String>::new());
+    assert_eq!(
+        (st.objects[&foe].power, st.objects[&foe].toughness),
+        (Some(2), Some(2))
+    );
+    assert_eq!(
+        gaps("Foul Renewal", &["Instant"], FOUL_RENEWAL),
+        Vec::<String>::new()
+    );
 }
 
 // ------------------------------------------------------------------ Impelled Giant
@@ -2068,7 +2363,9 @@ fn impelled_giant_power(tapped_power: i32) -> i32 {
         match runner.state().waiting_for.clone() {
             WaitingFor::PayCost { .. } => {
                 runner
-                    .act(GameAction::SelectCards { cards: vec![helper] })
+                    .act(GameAction::SelectCards {
+                        cards: vec![helper],
+                    })
                     .expect("tap the helper");
             }
             WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
@@ -2087,7 +2384,12 @@ fn impelled_giant_gets_the_tapped_creatures_power() {
     assert_eq!(impelled_giant_power(4), 7);
     assert_eq!(impelled_giant_power(1), 4);
     assert_eq!(
-        gaps_with_keywords("Impelled Giant", &["Creature"], &["Trample"], IMPELLED_GIANT),
+        gaps_with_keywords(
+            "Impelled Giant",
+            &["Creature"],
+            &["Trample"],
+            IMPELLED_GIANT
+        ),
         Vec::<String>::new()
     );
 }
