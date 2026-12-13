@@ -9245,6 +9245,14 @@ fn extract_if_condition_with_card_name(
     if let Some(extraction) = try_extract_source_keyword_guard(text, &lower) {
         return extraction;
     }
+    // CR 301.5 + CR 303.4: "Whenever this creature becomes tapped, if it's
+    // enchanted or equipped, …" (Warchanter Skald). Only on a self trigger,
+    // where "it" is the source.
+    if source_is_self {
+        if let Some(extraction) = try_extract_source_attachment_guard(text, &lower) {
+            return extraction;
+        }
+    }
 
     match try_extract_intervening(
         &tp,
@@ -9284,6 +9292,34 @@ fn extract_if_condition_with_card_name(
     }
 
     IfExtraction::absent(text)
+}
+
+/// Leading "if it's enchanted [or equipped], <effect>" guard on a self trigger.
+fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtraction> {
+    let (rest, condition) = preceded(
+        tag::<_, _, OracleError<'_>>("if it's "),
+        alt((
+            value(
+                StaticCondition::Or {
+                    conditions: vec![
+                        StaticCondition::SourceIsEnchanted,
+                        StaticCondition::SourceIsEquipped,
+                    ],
+                },
+                alt((tag("enchanted or equipped"), tag("equipped or enchanted"))),
+            ),
+            value(StaticCondition::SourceIsEquipped, tag("equipped")),
+            value(StaticCondition::SourceIsEnchanted, tag("enchanted")),
+        )),
+    )
+    .parse(lower)
+    .ok()?;
+    let rest = rest.strip_prefix(", ")?;
+    let condition = static_condition_to_trigger_condition(&condition)?;
+    Some(IfExtraction::hoisted(
+        text[text.len() - rest.len()..].to_string(),
+        condition,
+    ))
 }
 
 /// Leading "if ~ has <keyword>, <effect>" guard; a following bare "it" is the

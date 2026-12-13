@@ -1185,3 +1185,50 @@ fn guardian_of_the_ages_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Warchanter Skald
+
+const WARCHANTER_SKALD: &str = "Whenever this creature becomes tapped, if it's enchanted or equipped, create a 2/1 red Dwarf Berserker creature token.";
+
+/// The Skald attacks (becoming tapped), equipped or not; returns the number of
+/// new permanents P0 got.
+fn warchanter_skald_tokens(equipped: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let skald = scenario
+        .add_creature_from_oracle(P0, "Warchanter Skald", 2, 2, WARCHANTER_SKALD)
+        .id();
+    let gear = scenario
+        .add_artifact_from_oracle(P0, "Plain Gear", "Equip {1}")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    if equipped {
+        engine::game::effects::attach::attach_to(runner.state_mut(), gear, skald);
+    }
+    let before = runner.state().battlefield.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(skald, AttackTarget::Player(P1))])
+        .expect("attack");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().battlefield.len() - before
+}
+
+#[test]
+fn warchanter_skald_makes_a_dwarf_only_when_suited_up() {
+    assert_eq!(warchanter_skald_tokens(true), 1);
+    // Control: bare Skald.
+    assert_eq!(warchanter_skald_tokens(false), 0);
+}
+
+#[test]
+fn warchanter_skald_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Warchanter Skald", &["Creature", "Dwarf", "Cleric"], WARCHANTER_SKALD),
+        Vec::<String>::new()
+    );
+}
