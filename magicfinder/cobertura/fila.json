@@ -1613,7 +1613,8 @@
   },
   {
    "carta": "Harmless Offering",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "\"target opponent gains control\": o destinatário da troca de controle não é um alvo anunciado (só resolve com um único oponente)"
   },
   {
    "carta": "Heirloom Epic",
@@ -1637,7 +1638,8 @@
   },
   {
    "carta": "Jolly Gerbils",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o motor não emite evento quando um presente (gift) é dado; TriggerMode::GiveGift não tem matcher"
   },
   {
    "carta": "Kami of Transience",
@@ -1709,7 +1711,8 @@
   },
   {
    "carta": "Predator's Rapport",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "depois de \"Choose target creature you control\" a instrução seguinte não enxerga a criatura (ObjectScope::Demonstrative sem objeto depois de um TargetOnly): até \"that creature's power\", que sai sem aviso, dá 0 de vida"
   },
   {
    "carta": "Primal Adversary",
@@ -1793,7 +1796,8 @@
   },
   {
    "carta": "Voice of Many",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "War's Toll",
@@ -1809,7 +1813,8 @@
   },
   {
    "carta": "Within Range",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "Éowyn, Lady of Rohan",
@@ -2001,7 +2006,8 @@
   },
   {
    "carta": "Lithomantic Barrage",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "Lost Isle Calling",
@@ -2361,7 +2367,8 @@
   },
   {
    "carta": "Ghastly Demise",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "Ghired, Conclave Exile",
@@ -2465,7 +2472,8 @@
   },
   {
    "carta": "Needle Drop",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o filtro \"was dealt damage this turn\" só vale para objetos; \"any target\" inclui jogadores"
   },
   {
    "carta": "Negative Zone Portal",
@@ -2813,7 +2821,8 @@
   },
   {
    "carta": "Desperate Plea",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "Diligent Farmhand",
@@ -4653,7 +4662,8 @@
   },
   {
    "carta": "Exert Influence",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261212-noite"
   },
   {
    "carta": "Exotic Pets",
