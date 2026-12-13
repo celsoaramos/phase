@@ -394,17 +394,12 @@ fn if_that_player_chooses_self_carries_label_condition() {
     );
 }
 
-/// Which of You Burns Brightest? stays HONESTLY gapped: the "and each
-/// creature that player or that planeswalker's controller controls"
-/// continuation is a disjunctive target-anchored fan-out no splitter consumes.
-/// The pre-guard behavior parsed the primary DealDamage alone and silently
-/// dropped half the damage (assert_scheme_clean passed on a half-wrong rule).
-/// The `try_parse_damage` compound-connector guard declines the primary so the
-/// clause fails closed to Unimplemented instead. A future target-plus-each
-/// fan-out (Radiance-shaped: DealDamage primary + DamageAll sub over
-/// `Or[Typed{TargetPlayer}, Typed{ParentTargetController}]`) reclaims it.
+/// Which of You Burns Brightest?: the "and each creature that player or that
+/// planeswalker's controller controls" continuation shares the primary's X and
+/// is read as a `DamageAll` over the controller of the announced target — the
+/// opponent, or the planeswalker's controller (CR 115.1 + CR 608.2c).
 #[test]
-fn which_of_you_burns_brightest_fails_closed_on_creature_continuation() {
+fn which_of_you_burns_brightest_damages_the_targets_creatures() {
     let oracle = "When you set this scheme in motion, you may pay {X}. If you do, this scheme deals X damage to target opponent or planeswalker and each creature that player or that planeswalker's controller controls.";
     let (types, subtypes) = scheme_types();
     let parsed = parse_oracle_text(
@@ -418,9 +413,11 @@ fn which_of_you_burns_brightest_fails_closed_on_creature_continuation() {
         .execute
         .as_deref()
         .expect("trigger has a body");
+    assert!(!has_unimplemented(body), "got {body:?}");
+    let rendered = format!("{body:?}");
     assert!(
-        has_unimplemented(body),
-        "Burns' dropped continuation must fail closed to Unimplemented, got {body:?}"
+        rendered.contains("DamageAll") && rendered.contains("ParentTargetController"),
+        "the creature leg must follow the announced target's controller, got {body:?}"
     );
 }
 

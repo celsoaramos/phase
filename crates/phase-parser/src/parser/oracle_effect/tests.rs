@@ -13359,14 +13359,11 @@ fn great_work_chapter_three_lowers_to_a_grant_then_a_self_flicker() {
     assert!(!tree_has_unimplemented(execute));
 }
 
-/// CR 608.2c: The Great Work chapter I (verbatim) stays HONESTLY gapped: the
-/// "and each creature they control" continuation is a target-anchored fan-out
-/// no splitter consumes, and the `try_parse_damage` compound-connector guard
-/// declines the half-parse instead of dealing 3 to the opponent while
-/// silently sparing their creatures. Reclaimed by the same future
-/// target-plus-each fan-out as Burns.
+/// CR 608.2c: The Great Work chapter I (verbatim): "and each creature they
+/// control" shares the primary's 3 and is read as a `DamageAll` over the
+/// declared target opponent's creatures.
 #[test]
-fn great_work_chapter_one_fails_closed_on_creature_continuation() {
+fn great_work_chapter_one_damages_the_opponents_creatures() {
     let parsed = parse_oracle_text(
         "(As this Saga enters and after your draw step, add a lore counter.)\n\
          I — This Saga deals 3 damage to target opponent and each creature they control.\n\
@@ -13386,9 +13383,11 @@ fn great_work_chapter_one_fails_closed_on_creature_continuation() {
         .execute
         .as_deref()
         .expect("chapter I trigger executes");
+    assert!(!tree_has_unimplemented(execute), "got {execute:?}");
+    let rendered = format!("{execute:?}");
     assert!(
-        tree_has_unimplemented(execute),
-        "chapter I's dropped continuation must fail closed, got {execute:?}"
+        rendered.contains("DamageAll") && rendered.contains("DeclaredPlayer"),
+        "the creature leg must follow the declared opponent, got {execute:?}"
     );
 }
 

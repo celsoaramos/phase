@@ -6719,6 +6719,27 @@ fn unit_represents_both_damage_audiences(parsed: &ParsedAbilities) -> bool {
         ) {
             found = true;
         }
+        // CR 115.1 + CR 608.2c: an ANNOUNCED player target ("target player or
+        // planeswalker and each creature that player controls" — Bonfire of
+        // the Damned) cannot ride a `player_filter`; the object audience is
+        // represented by a `DamageAll` whose population is bound to that
+        // declared player, the same IR the separately-amounted chain form
+        // (Radiating Lightning) produces.
+        if let Effect::DamageAll {
+            target: TargetFilter::Typed(typed),
+            ..
+        } = effect
+        {
+            if matches!(
+                typed.controller,
+                Some(
+                    crate::types::ability::ControllerRef::DeclaredPlayer { .. }
+                        | crate::types::ability::ControllerRef::ParentTargetController
+                )
+            ) {
+                found = true;
+            }
+        }
         ControlFlow::<()>::Continue(())
     };
     for def in &parsed.abilities {
@@ -15548,17 +15569,15 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
     }
 
-    /// The detector reports POSITION, not spelling — so the families this fix
-    /// defers (an announced target, an anaphor) must still be visible. Without
-    /// this, deferring them would be silent rather than merely incomplete.
+    /// The announced-target family ("target player and each creature that
+    /// player controls") is represented by a `DamageAll` bound to the declared
+    /// player, so the detector — which still sees the anchor — stays silent.
     #[test]
-    fn damage_subject_conjunction_detector_sees_the_deferred_families() {
-        assert!(
-            damage_conjunction_fires(
-                "This spell deals 3 damage to target player and each creature that player controls.",
-                &["Sorcery"],
-            ),
-            "the announced-target family must be reported even though this change defers it"
+    fn damage_subject_conjunction_detector_accepts_the_announced_target_family() {
+        assert_silent_with_anchor_present(
+            "This spell deals 3 damage to target player and each creature that player controls.",
+            &["Sorcery"],
+            "the announced-target family is represented and must stay silent",
         );
     }
 

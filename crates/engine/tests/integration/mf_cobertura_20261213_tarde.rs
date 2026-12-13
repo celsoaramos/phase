@@ -1363,3 +1363,72 @@ fn hallowed_moonlight_and_mistcaller_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------- Bonfire of the Damned / Lavalanche
+
+const BONFIRE_SHAPE: &str = "Fire deals 3 damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.";
+
+/// Returns (P1 life, P1's 3/3 damage, P0's 3/3 damage, walker loyalty).
+fn bonfire(at_walker: bool) -> (i32, u32, u32, u32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let theirs = scenario.add_creature(P1, "Theirs", 3, 5).id();
+    let mine = scenario.add_creature(P0, "Mine", 3, 5).id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Walker", "Chandra", 6, "[+1]: You gain 1 life.")
+        .id();
+    let fire = scenario
+        .add_spell_to_hand_from_oracle(P0, "Fire", false, BONFIRE_SHAPE)
+        .id();
+    let mut runner = scenario.build();
+    if at_walker {
+        runner.cast(fire).free_cast().target_object(walker).resolve();
+    } else {
+        runner.cast(fire).free_cast().target_player(P1).resolve();
+    }
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    (
+        st.players[1].life,
+        st.objects[&theirs].damage_marked,
+        st.objects[&mine].damage_marked,
+        st.objects[&walker].loyalty.unwrap_or(0),
+    )
+}
+
+#[test]
+fn bonfire_hits_the_target_player_and_only_their_creatures() {
+    assert_eq!(bonfire(false), (17, 3, 0, 6));
+    // At a planeswalker: the walker and its controller's creatures, not the player.
+    assert_eq!(bonfire(true), (20, 3, 0, 3));
+}
+
+#[test]
+fn bonfire_class_has_no_coverage_gaps() {
+    assert_eq!(gaps("Lavalanche", &["Sorcery"], "Lavalanche deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls."), Vec::<String>::new());
+    assert_eq!(gaps("Bonfire of the Damned", &["Sorcery"], "Bonfire of the Damned deals X damage to target player or planeswalker and each creature that player or that planeswalker's controller controls.\nMiracle {X}{R} (You may cast this card for its miracle cost when you draw it if it's the first card you drew this turn.)"), Vec::<String>::new());
+}
+
+#[test]
+fn target_opponent_and_each_creature_they_control_shares_the_amount() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let theirs = scenario.add_creature(P1, "Theirs", 3, 5).id();
+    let mine = scenario.add_creature(P0, "Mine", 3, 5).id();
+    let fire = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Work",
+            false,
+            "Work deals 3 damage to target opponent and each creature they control.",
+        )
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(fire).free_cast().target_player(P1).resolve();
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    assert_eq!(
+        (st.players[1].life, st.objects[&theirs].damage_marked, st.objects[&mine].damage_marked),
+        (17, 3, 0)
+    );
+}

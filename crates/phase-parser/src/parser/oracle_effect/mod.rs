@@ -25805,6 +25805,23 @@ fn try_split_damage_compound_with_damage_context(
     if !scan_contains_phrase(&lower, "and") {
         return None;
     }
+    if let Some(rewritten) = shared_amount_mass_damage_rewrite(&lower) {
+        let mut clause =
+            try_split_damage_compound_with_damage_context(&rewritten, ctx, damage_context)?;
+        // CR 115.1 + CR 608.2c: "that player or that planeswalker's controller"
+        // is the controller of whichever kind of target was announced — the
+        // player itself, or the planeswalker's controller.
+        if nom_primitives::scan_contains(&lower, "that planeswalker's controller controls") {
+            if let Some(Effect::DamageAll {
+                target: TargetFilter::Typed(typed),
+                ..
+            }) = clause.sub_ability.as_deref_mut().map(|d| &mut *d.effect)
+            {
+                typed.controller = Some(ControllerRef::ParentTargetController);
+            }
+        }
+        return Some(clause);
+    }
 
     // CR 608.2f: Compound player+object damage — "each opponent and each [type] they control"
     // must be detected before the general compound splitter, because the "and" here connects
@@ -25974,6 +25991,36 @@ fn try_split_damage_compound_with_damage_context(
 /// preceding damage instruction. This deliberately runs only from
 /// `try_split_damage_compound`, after the leading damage clause has proved the
 /// omitted verb; a standalone "X damage to …" never becomes an effect by itself.
+/// CR 120.2b + CR 608.2c: "deals X damage to target player or planeswalker
+/// and each creature that player [or that planeswalker's controller] controls"
+/// (Bonfire of the Damned, Chandra Nalaar −8, Lavalanche) — the second
+/// recipient shares the first one's amount with no "N damage to" of its own.
+/// Rewrites it as "… and X damage to each creature that player controls", the
+/// two-amount form (Radiating Lightning) whose continuation binds "that player"
+/// to the declared target (its controller, for a planeswalker). Only a plain
+/// count amount (a number or X) is carried.
+fn shared_amount_mass_damage_rewrite(lower: &str) -> Option<String> {
+    let (_, (before, after)) = nom_primitives::split_once_on(lower, " damage to ").ok()?;
+    let amount = before.rsplit(' ').next()?;
+    let plain =
+        amount == "x" || (!amount.is_empty() && amount.bytes().all(|b| b.is_ascii_digit()));
+    if !plain {
+        return None;
+    }
+    let (_, (target, rest)) = nom_primitives::split_once_on(after, " and each creature ").ok()?;
+    if !target.starts_with("target ") || scan_contains_phrase(target, "and") {
+        return None;
+    }
+    let rest = rest.replacen(
+        "that player or that planeswalker's controller controls",
+        "that player controls",
+        1,
+    );
+    Some(format!(
+        "{before} damage to {target} and {amount} damage to each creature {rest}"
+    ))
+}
+
 fn is_elided_damage_continuation(text: &str) -> bool {
     let lower = text.to_lowercase();
     let Some((_, remainder)) = parse_count_expr(&lower) else {
