@@ -6028,6 +6028,10 @@ fn detect_duration_this_turn(
         // cleanup), never a forward-looking duration. Calamity / Giant Beaver /
         // The Gitrog, Ravenous Ride.
         "saddled it this turn",
+        // CR 702.122c: "creature that crewed it this turn" — the crew-membership
+        // window (`FilterProp::CrewedThisTurn`, cleared at turn start), same class
+        // as "saddled it this turn". Getaway Car, Subterranean Schooner, Turtle Van.
+        "crewed it this turn",
     ];
     // Only exempt when EVERY occurrence of "this turn" is part of a quantity
     // context. Counting occurrences ensures we still fire on cards that have
