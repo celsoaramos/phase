@@ -5378,8 +5378,33 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // reference to a card selected by an earlier instruction in the same
         // resolution sequence.
         parse_anaphoric_target_card_property_ref,
+        parse_returned_card_property_ref,
     ))
     .parse(input)
+}
+
+/// CR 608.2c: "the power/toughness of the card returned this way" (Morgue
+/// Burst, Foul Renewal) — the card the spell's own "return target creature
+/// card" moved, read like the demonstrative "that card's power".
+fn parse_returned_card_property_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = opt(tag("the ")).parse(input)?;
+    let (rest, qty) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::Demonstrative,
+            },
+            tag("power"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::Demonstrative,
+            },
+            tag("toughness"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" of the card returned this way").parse(rest)?;
+    Ok((rest, qty))
 }
 
 /// CR 608.2k + CR 700.4: Parse the of-genitive form of a dies-trigger's dead

@@ -2089,3 +2089,49 @@ fn final_punishment_mirrors_the_damage_that_player_took() {
     assert_eq!(final_punishment_life(P0), 20);
     assert_eq!(gaps("Final Punishment", &["Sorcery"], FINAL_PUNISHMENT), Vec::<String>::new());
 }
+
+// ------------------------------------------------- Morgue Burst, Foul Renewal
+
+const MORGUE_BURST: &str = "Return target creature card from your graveyard to your hand. Morgue Burst deals damage to any target equal to the power of the card returned this way.";
+const FOUL_RENEWAL: &str = "Return target creature card from your graveyard to your hand. Target creature gets -X/-X until end of turn, where X is the toughness of the card returned this way.";
+
+#[test]
+fn morgue_burst_deals_the_returned_cards_power() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let corpse = scenario.add_creature_to_graveyard(P0, "Big Corpse", 4, 1).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Morgue Burst", false, MORGUE_BURST)
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(spell)
+        .free_cast()
+        .target_object(corpse)
+        .target_player(P1)
+        .resolve();
+    assert_eq!(runner.state().players[1].life, 16);
+    assert!(runner.state().players[0].hand.iter().any(|id| runner.state().objects[id].name == "Big Corpse"));
+    assert_eq!(gaps("Morgue Burst", &["Sorcery"], MORGUE_BURST), Vec::<String>::new());
+}
+
+#[test]
+fn foul_renewal_shrinks_by_the_returned_cards_toughness() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let corpse = scenario.add_creature_to_graveyard(P0, "Tall Corpse", 1, 3).id();
+    let foe = scenario.add_creature(P1, "Foe", 5, 5).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Foul Renewal", true, FOUL_RENEWAL)
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(spell)
+        .free_cast()
+        .target_object(corpse)
+        .target_object(foe)
+        .resolve();
+    let st = runner.state();
+    assert_eq!((st.objects[&foe].power, st.objects[&foe].toughness), (Some(2), Some(2)));
+    assert_eq!(gaps("Foul Renewal", &["Instant"], FOUL_RENEWAL), Vec::<String>::new());
+}
