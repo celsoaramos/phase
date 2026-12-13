@@ -8771,6 +8771,12 @@ fn extract_if_condition_with_card_name(
                 "if an opponent lost life last turn",
                 TriggerCondition::LostLifeLastTurn,
             ),
+            // CR 500.1: the controller's own previous-turn life loss (First
+            // Response, Paladin of Atonement).
+            (
+                "if you lost life last turn",
+                TriggerCondition::ControllerLostLifeLastTurn,
+            ),
             // CR 702.104b: Tribute mechanic — "if tribute wasn't paid"
             ("if tribute wasn't paid", TriggerCondition::TributeNotPaid),
             // CR 207.2c: Addendum — "if you cast this spell during your main phase"

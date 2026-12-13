@@ -1040,3 +1040,50 @@ fn tangled_skyline_gains_life_and_incubates() {
 fn tangled_skyline_has_no_coverage_gaps() {
     assert_eq!(gaps("Tangled Skyline", &["Enchantment"], TANGLED_SKYLINE), Vec::<String>::new());
 }
+
+// ----------------------------------------- First Response / Paladin of Atonement
+
+const FIRST_RESPONSE: &str = "At the beginning of each upkeep, if you lost life last turn, create a 1/1 white Soldier creature token.";
+const PALADIN_OF_ATONEMENT: &str = "At the beginning of each upkeep, if you lost life last turn, put a +1/+1 counter on this creature.\nWhen this creature dies, you gain life equal to its toughness.";
+
+/// Runs P0's upkeep with P0 (or P1) having lost life last turn; returns
+/// (P0's permanents gained, the Paladin's power).
+fn lost_life_last_turn(loser: PlayerId) -> (usize, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::Untap);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    scenario.with_library_top(P1, &["Filler", "Filler"]);
+    scenario.add_enchantment_from_oracle(P0, "First Response", FIRST_RESPONSE);
+    let paladin = scenario
+        .add_creature_from_oracle(P0, "Paladin of Atonement", 1, 1, PALADIN_OF_ATONEMENT)
+        .id();
+    let mut runner = scenario.build();
+    let i = if loser == P0 { 0 } else { 1 };
+    runner.state_mut().players[i].life_lost_last_turn = 3;
+    let before = runner.state().battlefield.len();
+    runner.pass_both_players();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    (
+        runner.state().battlefield.len() - before,
+        runner.state().objects[&paladin].power.unwrap_or_default(),
+    )
+}
+
+#[test]
+fn first_response_and_paladin_trigger_only_after_you_lost_life() {
+    assert_eq!(lost_life_last_turn(P0), (1, 2));
+    // Control: only the opponent lost life.
+    assert_eq!(lost_life_last_turn(P1), (0, 1));
+}
+
+#[test]
+fn first_response_and_paladin_have_no_coverage_gaps() {
+    assert_eq!(gaps("First Response", &["Enchantment"], FIRST_RESPONSE), Vec::<String>::new());
+    assert_eq!(
+        gaps("Paladin of Atonement", &["Creature", "Human", "Knight"], PALADIN_OF_ATONEMENT),
+        Vec::<String>::new()
+    );
+}

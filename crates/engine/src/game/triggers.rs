@@ -18206,6 +18206,11 @@ fn evaluate_trigger_condition_with_source(
             .any(|record| record.actor == controller),
         // CR 603.4: "if an opponent lost life during their last turn" — check the opponent's
         // snapshotted life_lost_last_turn. True if any opponent lost life during the previous turn.
+        // CR 500.1: the controller's own snapshot of the previous turn.
+        TriggerCondition::ControllerLostLifeLastTurn => state
+            .players
+            .iter()
+            .any(|p| p.id == controller && p.life_lost_last_turn > 0),
         TriggerCondition::LostLifeLastTurn => state
             .players
             .iter()

@@ -5144,6 +5144,7 @@ fn fmt_trigger_condition(
         TC::SourceInZone { zone } => format!("source is in {}", fmt_zone(zone)),
         TC::CounterAddedThisTurn => "added a counter this turn".into(),
         TC::LostLifeLastTurn => "lost life last turn".into(),
+        TC::ControllerLostLifeLastTurn => "you lost life last turn".into(),
         TC::DefendingPlayerControlsNone { filter } => {
             format!("defending player controls no {}", fmt_target(filter))
         }
@@ -10804,6 +10805,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SourceInZone { .. }
         | TriggerCondition::CounterAddedThisTurn
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::ControllerLostLifeLastTurn
         | TriggerCondition::DefendingPlayerControlsNone { .. }
         | TriggerCondition::TributeNotPaid
         | TriggerCondition::CastDuringPhase { .. }

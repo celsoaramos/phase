@@ -39710,6 +39710,9 @@ pub enum TriggerCondition {
     /// CR 603.4: "if an opponent lost life this turn" / "if that player lost life this turn"
     /// — checks whether a specific player reference lost life (this turn or last turn).
     LostLifeLastTurn,
+    /// CR 603.4 + CR 500.1: "if you lost life last turn" (First Response,
+    /// Paladin of Atonement) — the controller lost life during the previous turn.
+    ControllerLostLifeLastTurn,
 
     /// CR 509.1a + CR 603.4: "if defending player controls no [type]" — true when the
     /// defending player in the current combat controls no permanents matching the filter.
@@ -40035,6 +40038,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
             | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::ControllerLostLifeLastTurn
             | TriggerCondition::DefendingPlayerControlsNone { .. }
             | TriggerCondition::TributeNotPaid
             | TriggerCondition::CastDuringPhase { .. }

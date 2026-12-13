@@ -4510,7 +4510,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes {
             projected: true,
             history: HistoryReads::NONE,
         },
-        TriggerCondition::LostLifeLastTurn => Axes {
+        TriggerCondition::LostLifeLastTurn | TriggerCondition::ControllerLostLifeLastTurn => Axes {
             event: false,
             sibling: false,
             projected: true,
