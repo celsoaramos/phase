@@ -2388,6 +2388,31 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         .map(|(rest, matched)| (rest, matched.is_some()))
         .unwrap_or((rest, false));
     let mut ctx = ParseContext::default();
+    // CR 205.2a: "If it's a noncreature, nonland card" (Druidic Satchel) — two
+    // negated card types joined; both must hold.
+    if negated {
+        if let Ok((after_second, (first, _))) = (
+            nom::combinator::recognize(nom_primitives::parse_core_type),
+            tag::<_, _, OracleError<'_>>(", non"),
+        )
+            .parse(rest)
+        {
+            let first_text = format!("{first} card");
+            if let (Some((first_condition, "")), Some((second_condition, after_type))) = (
+                parse_its_a_card_type_gate_body(&first_text, true, &mut ctx),
+                parse_its_a_card_type_gate_body(after_second, true, &mut ctx),
+            ) {
+                let remainder = remainder_after_optional_comma(after_type);
+                let offset = text.len() - remainder.len();
+                return (
+                    Some(AbilityCondition::And {
+                        conditions: vec![first_condition, second_condition],
+                    }),
+                    text[offset..].to_string(),
+                );
+            }
+        }
+    }
     let Some((condition, after_type)) = parse_its_a_card_type_gate_body(rest, negated, &mut ctx)
     else {
         return (None, text.to_string());

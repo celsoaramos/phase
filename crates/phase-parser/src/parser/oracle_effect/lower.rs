@@ -5344,8 +5344,16 @@ pub(super) fn rewrite_parent_target_to_last_created(
                 *target = TargetFilter::LastCreated;
             }
         }
-        Effect::ChangeZone { target, origin, .. }
-            if matches!(
+        // CR 111.1 + CR 400.3: "put that card onto the battlefield" never names a
+        // token — the token is already on the battlefield (Druidic Satchel's land
+        // branch after its Saproling branch names the revealed card).
+        Effect::ChangeZone {
+            target,
+            origin,
+            destination,
+            ..
+        } if *destination != Zone::Battlefield
+            && matches!(
                 target,
                 TargetFilter::ParentTarget | TargetFilter::TriggeringSource
             ) =>

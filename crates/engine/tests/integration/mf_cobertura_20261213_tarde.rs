@@ -826,3 +826,66 @@ fn tax_collector_taxes_only_the_opponents_spells() {
 fn tax_collector_has_no_coverage_gaps() {
     assert_eq!(gaps("Tax Collector", &["Creature", "Human", "Advisor"], TAX_COLLECTOR), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Druidic Satchel
+
+const DRUIDIC_SATCHEL: &str = "{2}, {T}: Reveal the top card of your library. If it's a creature card, create a 1/1 green Saproling creature token. If it's a land card, put that card onto the battlefield under your control. If it's a noncreature, nonland card, you gain 2 life.";
+
+/// Activates the Satchel over a library topped by `top` ("creature", "land" or
+/// "spell"); returns (P0 life, new permanents, whether the revealed card is on
+/// the battlefield).
+fn druidic_satchel(top: &str) -> (i32, usize, bool) {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let card = if top == "land" {
+        scenario.add_land_to_library_top(P0, "Forest").id()
+    } else {
+        scenario.add_card_to_library_top(P0, "Top Card")
+    };
+    let satchel = scenario
+        .add_artifact_from_oracle(P0, "Druidic Satchel", DRUIDIC_SATCHEL)
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..2)
+            .map(|_| ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    {
+        use engine::types::card_type::CoreType;
+        let obj = runner.state_mut().objects.get_mut(&card).unwrap();
+        match top {
+            "creature" => obj.card_types.core_types = vec![CoreType::Creature],
+            "spell" => obj.card_types.core_types = vec![CoreType::Sorcery],
+            _ => {}
+        }
+        obj.base_card_types = obj.card_types.clone();
+    }
+    let before = runner.state().battlefield.len();
+    runner.activate(satchel, 0).resolve();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    (
+        runner.state().players[0].life,
+        runner.state().battlefield.len() - before,
+        runner.state().objects[&card].zone == engine::types::zones::Zone::Battlefield,
+    )
+}
+
+#[test]
+fn druidic_satchel_gains_life_only_off_a_noncreature_nonland_card() {
+    assert_eq!(druidic_satchel("spell"), (22, 0, false));
+    // Controls: a creature makes a Saproling; a land is itself put onto the
+    // battlefield (it named the Saproling of an earlier branch before).
+    assert_eq!(druidic_satchel("creature"), (20, 1, false));
+    assert_eq!(druidic_satchel("land"), (20, 1, true));
+}
+
+
+#[test]
+fn druidic_satchel_has_no_coverage_gaps() {
+    assert_eq!(gaps("Druidic Satchel", &["Artifact"], DRUIDIC_SATCHEL), Vec::<String>::new());
+}
