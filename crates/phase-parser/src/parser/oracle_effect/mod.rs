@@ -5991,6 +5991,55 @@ fn try_parse_temporary_attack_only_neighbor(tp: TextPair<'_>) -> Option<ParsedEf
     })
 }
 
+/// CR 601.2f + CR 611.2a: "Until your next turn, spells your opponents cast cost
+/// {1} more to cast." (Tax Collector's Tax mode). The shared static authority
+/// reads the cost modifier; the effect is installed as a PLAYER-scoped grant
+/// (`affected: Controller`, no object target) so it outlives the source — a
+/// continuous effect from a resolved ability lasts its stated duration whether
+/// or not the source is still around (CR 611.2a). That is the only grant shape
+/// the spell-cost collector reads off the transient list.
+fn try_parse_temporary_player_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    let (_, rest_orig) = nom_on_lower(tp.original, tp.lower, |input| {
+        value((), tag::<_, _, OracleError<'_>>("until your next turn, ")).parse(input)
+    })?;
+    // Only a cost tax on the OPPONENTS' spells: a self-scoped discount ("spells
+    // you cast") is the turn-scoped Rowan/Will form handled above.
+    let rest_lower = rest_orig.to_lowercase();
+    if !rest_lower.starts_with("spells your opponents cast ") {
+        return None;
+    }
+    let static_def =
+        super::oracle_static::parse_static_line(rest_orig.trim_end_matches('.'))?;
+    if !matches!(static_def.mode, StaticMode::ModifyCost { .. }) {
+        return None;
+    }
+    let duration = Duration::UntilNextTurnOf {
+        player: PlayerScope::Controller,
+    };
+    Some(ParsedEffectClause {
+        optional_targeting: false,
+        unlowered_guard: None,
+        effect: Effect::GenericEffect {
+            static_abilities: vec![StaticDefinition::continuous()
+                .affected(TargetFilter::Controller)
+                .modifications(vec![ContinuousModification::GrantStaticAbility {
+                    definition: Box::new(static_def),
+                }])],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        },
+        distribute: None,
+        multi_target: None,
+        duration: Some(duration),
+        sub_ability: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 /// CR 611.2a + CR 611.2c + CR 701.26a + CR 508.1f: "Until your next turn, those
 /// creatures can't become tapped unless they're being declared as attackers."
 /// (Ood Sphere's Red-Eye chaos trigger, second sentence.) A duration-bound
@@ -12383,6 +12432,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // the nearest opponent in the last chosen direction ..." (Teyo, Geometric
     // Tactician [−2]) — a duration-bound directional attack restriction.
     if let Some(clause) = try_parse_temporary_attack_only_neighbor(tp) {
+        return clause;
+    }
+
+    // CR 601.2f + CR 611.2a: "Until your next turn, spells your opponents cast
+    // cost {1} more to cast." (Tax Collector) — a player-wide cost tax.
+    if let Some(clause) = try_parse_temporary_player_cost_modification(tp) {
         return clause;
     }
 

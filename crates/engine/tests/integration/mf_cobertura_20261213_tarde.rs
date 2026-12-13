@@ -759,3 +759,70 @@ fn kami_of_transience_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------------ Tax Collector
+
+const TAX_COLLECTOR: &str = "When this creature enters, choose one —\n• Tax — Until your next turn, spells your opponents cast cost {1} more to cast.\n• Arrest — Detain target creature an opponent controls. (Until your next turn, that creature can't attack or block and its activated abilities can't be activated.)";
+
+/// Mana value of the 2-mana spells each player would pay after the Collector
+/// (choosing Tax) entered and then died: (P0's, P1's).
+fn tax_collector_costs(choose_tax: bool) -> (u32, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::mana::ManaCost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let collector = scenario
+        .add_creature_to_hand_from_oracle(P0, "Tax Collector", 3, 2, TAX_COLLECTOR)
+        .id();
+    scenario.add_creature(P1, "Target", 2, 2);
+    let mine = scenario
+        .add_spell_to_hand_from_oracle(P0, "Mine", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let theirs = scenario
+        .add_spell_to_hand_from_oracle(P1, "Theirs", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(collector).free_cast().commit();
+    for _ in 0..8 {
+        runner.advance_until_stack_empty();
+        if format!("{:?}", runner.state().waiting_for).starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let wanted = if choose_tax { vec![0] } else { vec![1] };
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::SelectModes { indices } if *indices == wanted))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer");
+    }
+    // The tax outlives the Collector (CR 611.2a).
+    engine::game::zones::move_to_zone(
+        runner.state_mut(),
+        collector,
+        engine::types::zones::Zone::Graveyard,
+        &mut Vec::new(),
+    );
+    let cost = |player, spell| {
+        engine::game::casting::effective_spell_cost(runner.state(), player, spell)
+            .expect("castable")
+            .mana_value()
+    };
+    (cost(P0, mine), cost(P1, theirs))
+}
+
+#[test]
+fn tax_collector_taxes_only_the_opponents_spells() {
+    assert_eq!(tax_collector_costs(true), (2, 3));
+    // Control: the Arrest mode leaves costs alone.
+    assert_eq!(tax_collector_costs(false), (2, 2));
+}
+
+#[test]
+fn tax_collector_has_no_coverage_gaps() {
+    assert_eq!(gaps("Tax Collector", &["Creature", "Human", "Advisor"], TAX_COLLECTOR), Vec::<String>::new());
+}
