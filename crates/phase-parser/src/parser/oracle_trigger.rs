@@ -2851,17 +2851,17 @@ pub(crate) fn lower_trigger_ir(ir: &TriggerIr) -> TriggerDefinition {
         None => head_condition,
     };
 
+    // CR 603.4 + CR 303.4: "if enchanted creature has toxic, that creature
+    // gains …" (Maze's Mantle) — "that creature" is the attached creature the
+    // intervening-if named, not the Aura whose ETB triggered.
+    rebind_attached_condition_subject(&mut def);
+
     // CR 603.4 + CR 608.2c + CR 122.1: a source-counter intervening-if
     // establishes the source as the antecedent for its immediate counter
     // instruction. In "if this artifact has fewer than three charge counters
     // on it, put a charge counter on it", the second "it" is the artifact,
     // not the spell that caused a SpellCast trigger.
     rebind_source_counter_condition_recipient(&mut def);
-
-    // CR 603.4 + CR 303.4: "if enchanted creature has toxic, that creature
-    // gains …" (Maze's Mantle) — "that creature" is the attached creature the
-    // intervening-if named, not the Aura whose ETB triggered.
-    rebind_attached_condition_subject(&mut def);
 
     // CR 601.2h + CR 400.7d: On a spell-cast-family trigger, an intervening-if
     // anaphor "mana spent to cast it"/"...this spell" denotes the *triggering

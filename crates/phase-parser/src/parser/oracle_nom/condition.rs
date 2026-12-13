@@ -6229,6 +6229,61 @@ fn parse_you_control_a(input: &str) -> OracleResult<'_, StaticCondition> {
     ))
 }
 
+/// CR 702.164a: "has <valued keyword>" named without its value ("has toxic" —
+/// Maze's Mantle) is a keyword KIND, the same reading "with toxic" already gets
+/// from the shared keyword-match vocabulary. Only tried when the named-keyword
+/// reading fails; `None` hands the phrase back to that reading.
+///
+/// CR 400.1: the presence it describes is a permanent, so the filter is pinned
+/// to the battlefield (a card with the keyword in a library or hand does not
+/// satisfy it).
+fn parse_has_keyword_kind_presence<'a>(
+    input: &'a str,
+    filter: &TargetFilter,
+    after_has: &'a str,
+) -> Option<OracleResult<'a, StaticCondition>> {
+    let named = parse_keyword_name(after_has)
+        .ok()
+        .and_then(|(_, name)| name.parse::<Keyword>().ok());
+    if named.is_some() {
+        return None;
+    }
+    let Some((keyword_match, len)) =
+        crate::types::text_grammar::parse_leading_keyword_match(after_has)
+    else {
+        return Some(Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        ))));
+    };
+    let prop = match keyword_match {
+        crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+            FilterProp::WithKeyword { value: keyword }
+        }
+        crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+            FilterProp::HasKeywordKind { value: kind }
+        }
+    };
+    let mut filter = add_filter_property(filter.clone(), prop);
+    if let TargetFilter::Typed(tf) = &mut filter {
+        if !tf
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::InZone { .. }))
+        {
+            tf.properties.push(FilterProp::InZone {
+                zone: Zone::Battlefield,
+            });
+        }
+    }
+    Some(Ok((
+        &after_has[len..],
+        StaticCondition::IsPresent {
+            filter: Some(filter),
+        },
+    )))
+}
+
 /// CR 702: Parse "[a/an] <type-phrase> has <keyword>" → `IsPresent` whose
 /// filter carries `FilterProp::WithKeyword`.
 ///
@@ -6255,31 +6310,14 @@ fn parse_creature_has_keyword(input: &str) -> OracleResult<'_, StaticCondition> 
         )));
     }
     let (after_has, _) = preceded(opt(tag(" ")), tag("has ")).parse(remainder)?;
-    let named = parse_keyword_name(after_has)
-        .ok()
-        .and_then(|(after_kw, name)| name.parse::<Keyword>().ok().map(|kw| (after_kw, kw)));
-    let (after_kw, prop) = match named {
-        Some((after_kw, keyword)) => (after_kw, FilterProp::WithKeyword { value: keyword }),
-        // CR 702.164a: a valued keyword named without its value ("has toxic" —
-        // Maze's Mantle) is a keyword KIND, the same reading "with toxic"
-        // already gets from the shared keyword-match vocabulary.
-        None => {
-            let (keyword_match, len) =
-                crate::types::text_grammar::parse_leading_keyword_match(after_has).ok_or_else(
-                    || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail)),
-                )?;
-            let prop = match keyword_match {
-                crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
-                    FilterProp::WithKeyword { value: keyword }
-                }
-                crate::types::text_grammar::KeywordMatch::Kind(kind) => {
-                    FilterProp::HasKeywordKind { value: kind }
-                }
-            };
-            (&after_has[len..], prop)
-        }
-    };
-    let filter = add_filter_property(filter, prop);
+    if let Some(kind_presence) = parse_has_keyword_kind_presence(input, &filter, after_has) {
+        return kind_presence;
+    }
+    let (after_kw, keyword_name) = parse_keyword_name(after_has)?;
+    let keyword: Keyword = keyword_name
+        .parse()
+        .map_err(|_| nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail)))?;
+    let filter = add_filter_property(filter, FilterProp::WithKeyword { value: keyword });
     Ok((
         after_kw,
         StaticCondition::IsPresent {
