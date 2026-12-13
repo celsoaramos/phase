@@ -757,7 +757,8 @@
   },
   {
    "carta": "Rottenmouth Viper",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Sanctum Prelate",
@@ -1454,7 +1455,8 @@
   },
   {
    "carta": "Kaya, Geist Hunter",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Keranos, God of Storms",
@@ -1761,7 +1763,8 @@
   },
   {
    "carta": "Rescuer Sphinx",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o parse 'As ~ enters, you may return a nonland permanent you control to its owner's hand. If you do, ~ enters with a +1/+1 counter' como MayCost sai, mas o motor não paga ReturnToHand num MayCost de entrada (pay_replacement_may_cost devolve Unpaid): aceitar não devolveria nada. Precisa do pagamento de ReturnToHand em pay_ability_cost_for_replacement_may_cost."
   },
   {
    "carta": "Savage Punch",
@@ -2067,7 +2070,8 @@
   },
   {
    "carta": "Moira Brown, Guide Author",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Mutated Cultist",
@@ -2171,7 +2175,8 @@
   },
   {
    "carta": "Sokrates, Athenian Teacher",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "erro calado: o Diálogo ('{T}: Until end of turn, target creature gains \"If this creature would deal combat damage to a player, prevent that damage. … each draw half that many cards\"') vira AddTargetReplacement de CreateToken — não previne o dano nem compra. O hexproof enquanto desvirado funciona (teste em mf_cobertura_20261213_madrugada.rs)."
   },
   {
    "carta": "Soul Diviner",
@@ -2212,7 +2217,8 @@
   },
   {
    "carta": "Twisted Sewer-Witch",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Umbra Mystic",
@@ -2652,7 +2658,8 @@
   },
   {
    "carta": "Subterranean Schooner",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Tamiyo, the Moon Sage",
@@ -2769,7 +2776,8 @@
   },
   {
    "carta": "Ascendant Acolyte",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Assassin's Ink",
@@ -2991,7 +2999,8 @@
   },
   {
    "carta": "Guardian of the Gateless",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Guff Rewrites History",
@@ -3338,7 +3347,8 @@
   },
   {
    "carta": "Turtle Van",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Ulamog's Despoiler",
@@ -3528,7 +3538,8 @@
   },
   {
    "carta": "Chong and Lily, Nomads",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Chronomantic Escape",
@@ -3709,7 +3720,8 @@
   },
   {
    "carta": "Getaway Car",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Giant's Grasp",
@@ -4528,7 +4540,8 @@
   },
   {
    "carta": "Captain Eberhart",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "precisa de peça de motor: filtro por carta 'comprada neste turno' (por você / por um oponente); hoje as duas reduções de custo valem para qualquer mágica."
   },
   {
    "carta": "Captured by the Consulate",
@@ -5733,7 +5746,8 @@
   },
   {
    "carta": "Venerated Teacher",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-madrugada"
   },
   {
    "carta": "Venser, Visionary Traveler",
