@@ -3176,7 +3176,11 @@ fn parse_has_counters_quantity(input: &str) -> OracleResult<'_, (u32, Option<u32
         // the plural noun followed by " on " so a count word never lands here.
         value(
             (1u32, None),
-            nom::combinator::peek((parse_counter_type_typed, tag(" counters on "))),
+            nom::combinator::peek((
+                nom::combinator::not(parse_number),
+                parse_counter_type_typed,
+                tag(" counters on "),
+            )),
         ),
     ))
     .parse(input)

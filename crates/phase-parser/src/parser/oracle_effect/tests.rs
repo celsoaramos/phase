@@ -67701,11 +67701,13 @@ fn instead_override_with_unlowerable_state_condition_is_not_an_unconditional_sib
         .sub_ability
         .as_ref()
         .expect("the override clause still produces a def");
+    // "the creature" now lowers to the triggering creature's power, so the
+    // override is a conditioned branch; it must never be an unconditional Token.
     assert!(
-        matches!(&*sub.effect, Effect::Unimplemented { name, .. } if name == "instead_condition"),
-        "CR 614.6: an override whose condition cannot be lowered must be honestly \
-         Unimplemented, never a second Token that runs unconditionally — got {:?}",
-        sub.effect
+        matches!(&*sub.effect, Effect::Unimplemented { name, .. } if name == "instead_condition")
+            || (matches!(&*sub.effect, Effect::Token { .. }) && sub.condition.is_some()),
+        "CR 614.6: an override is either honestly Unimplemented or a conditioned \
+         branch, never a second Token that runs unconditionally — got {sub:?}"
     );
 }
 
