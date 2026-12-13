@@ -1843,9 +1843,17 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
 /// CR 702.33d: "Whenever a player kicks a spell" (Saproling Infestation) is
 /// the cast trigger of a kicked spell — the kicker is declared as the spell is
 /// cast (CR 601.2b) — so it reads as "casts a kicked spell".
+///
+/// CR 109.1: "a source you control other than ~" (Talon of Pain) is
+/// "another source you control".
 fn normalize_kick_a_spell(text: &str) -> String {
     text.replacen("Whenever a player kicks a spell", "Whenever a player casts a kicked spell", 1)
         .replacen("Whenever you kick a spell", "Whenever you cast a kicked spell", 1)
+        .replacen(
+            "Whenever a source you control other than ~ ",
+            "Whenever another source you control ",
+            1,
+        )
 }
 
 pub fn parse_trigger_line(text: &str, card_name: &str) -> TriggerDefinition {

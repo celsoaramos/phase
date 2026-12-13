@@ -1719,3 +1719,30 @@ fn gladewalker_ritualist_draws_only_for_another_ritualist() {
         Vec::<String>::new()
     );
 }
+
+// -------------------------------------------------------------------- Talon of Pain
+
+const TALON_OF_PAIN: &str = "Whenever a source you control other than this artifact deals damage to an opponent, put a charge counter on this artifact.\n{X}, {T}, Remove X charge counters from this artifact: It deals X damage to any target.";
+
+#[test]
+fn talon_of_pain_charges_when_another_source_hits_an_opponent() {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let talon = scenario
+        .add_artifact_from_oracle(P0, "Talon of Pain", TALON_OF_PAIN)
+        .id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(shock).free_cast().target_player(P1).resolve();
+    runner.advance_until_stack_empty();
+    let charge = runner.state().objects[&talon]
+        .counters
+        .get(&CounterType::Generic("charge".to_string()))
+        .copied()
+        .unwrap_or(0);
+    assert_eq!((runner.state().players[1].life, charge), (18, 1));
+    assert_eq!(gaps("Talon of Pain", &["Artifact"], TALON_OF_PAIN), Vec::<String>::new());
+}
