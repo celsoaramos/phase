@@ -18549,6 +18549,10 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::CompletedDungeon { specific } => {
             crate::game::dungeon::has_completed_dungeon(state, controller, specific)
         }
+        // CR 701.54a: no live Ring-bearer among the controller's creatures.
+        TriggerCondition::ControlsNoRingBearer => {
+            crate::game::effects::ring::ring_bearer_for(state, controller).is_none()
+        }
         // CR 903.3 / CR 903.3d: Lieutenant ("your commander") requires ownership;
         // generic ("a commander") is controller-only.
         TriggerCondition::ControlsCommander { ownership } => match ownership {

@@ -2087,6 +2087,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::CurrentPhaseIs { .. }
         | TriggerCondition::CastTimingPermission { .. }
         | TriggerCondition::ControlsCommander { .. }
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::ChosenLabelIs { .. }
         | TriggerCondition::ExceptFirstDrawInDrawStep
         | TriggerCondition::PlacedByAbilitySource
@@ -7480,6 +7481,10 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         // same printed clause.
         // M3 binding mandate: precise RHS, so bind every payload field.
         TriggerCondition::ControlsCommander { ownership: _ } => commander_control_read(),
+        // CR 701.54a: the Ring-bearer is one of the controller's creatures.
+        TriggerCondition::ControlsNoRingBearer => board_membership_read(&TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::You),
+        )),
         // CR 701.54a + CR 701.54d: consumes the triggering event's snapshotted
         // bearer — an event-live read, so the profile mirrors the other
         // event-consuming intervening-ifs.

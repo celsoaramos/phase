@@ -39713,6 +39713,10 @@ pub enum TriggerCondition {
     /// CR 603.4 + CR 500.1: "if you lost life last turn" (First Response,
     /// Paladin of Atonement) — the controller lost life during the previous turn.
     ControllerLostLifeLastTurn,
+    /// CR 701.54a + CR 603.4: "if you don't control a Ring-bearer" (Dúnedain
+    /// Rangers) — the controller has no creature currently chosen as their
+    /// Ring-bearer on the battlefield.
+    ControlsNoRingBearer,
 
     /// CR 509.1a + CR 603.4: "if defending player controls no [type]" — true when the
     /// defending player in the current combat controls no permanents matching the filter.
@@ -40048,6 +40052,7 @@ impl TriggerCondition {
             | TriggerCondition::ManaSpentCondition { .. }
             | TriggerCondition::HadCounters { .. }
             | TriggerCondition::ControlsCommander { .. }
+            | TriggerCondition::ControlsNoRingBearer
             | TriggerCondition::IsRenowned { .. }
             | TriggerCondition::HasCounters { .. }
             | TriggerCondition::ZoneChangeObjectMatchesFilter { .. }

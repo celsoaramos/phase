@@ -1432,3 +1432,42 @@ fn target_opponent_and_each_creature_they_control_shares_the_amount() {
         (17, 3, 0)
     );
 }
+
+// ---------------------------------------------------------------- Dúnedain Rangers
+
+const DUNEDAIN_RANGERS: &str = "Landfall — Whenever a land you control enters, if you don't control a Ring-bearer, the Ring tempts you.";
+
+/// Plays a land with or without a current Ring-bearer; returns the Ring level.
+fn dunedain_rangers(with_bearer: bool) -> u8 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let rangers = scenario
+        .add_creature_from_oracle(P0, "Dunedain Rangers", 4, 4, DUNEDAIN_RANGERS)
+        .id();
+    let land = scenario.add_land_to_hand(P0, "Forest").id();
+    let mut runner = scenario.build();
+    if with_bearer {
+        runner.state_mut().ring_bearer.insert(P0, Some(rangers));
+    }
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(engine::types::actions::GameAction::PlayLand { object_id: land, card_id })
+        .expect("play the land");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.state().ring_level.get(&P0).copied().unwrap_or(0)
+}
+
+#[test]
+fn dunedain_rangers_tempts_only_without_a_ring_bearer() {
+    assert_eq!(dunedain_rangers(false), 1);
+    assert_eq!(dunedain_rangers(true), 0);
+}
+
+#[test]
+fn dunedain_rangers_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Dúnedain Rangers", &["Creature", "Human", "Ranger"], DUNEDAIN_RANGERS),
+        Vec::<String>::new()
+    );
+}

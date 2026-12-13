@@ -5164,6 +5164,7 @@ fn fmt_trigger_condition(
         TC::ManaSpentCondition { .. } => "mana spent condition".into(),
         TC::HadCounters { .. } => "had counters".into(),
         TC::ControlsCommander { ownership } => fmt_commander_ownership(ownership).into(),
+        TC::ControlsNoRingBearer => "you don't control a Ring-bearer".into(),
         TC::IsRenowned { .. } => "is renowned".into(),
         TC::HasCounters {
             minimum, maximum, ..
@@ -10815,6 +10816,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::ManaSpentCondition { .. }
         | TriggerCondition::HadCounters { .. }
         | TriggerCondition::ControlsCommander { .. }
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::IsRenowned { .. }
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::ZoneChangeObjectMatchesFilter { .. }

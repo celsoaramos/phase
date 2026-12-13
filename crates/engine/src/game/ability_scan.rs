@@ -4554,7 +4554,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes {
         },
         // CR 903.3d: live battlefield census — same self-asserted board read as the
         // `AbilityCondition` / `StaticCondition` mirrors of this printed clause.
-        TriggerCondition::ControlsCommander { ownership: _ } => Axes {
+        TriggerCondition::ControlsCommander { ownership: _ }
+        | TriggerCondition::ControlsNoRingBearer => Axes {
             event: false,
             sibling: true,
             projected: false,

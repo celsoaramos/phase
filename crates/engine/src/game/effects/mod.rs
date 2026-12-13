@@ -10259,6 +10259,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::SourceAttackedThisCombat
         | TriggerCondition::ChoseOtherRingBearer
         | TriggerCondition::ChoseRingBearer
+        | TriggerCondition::ControlsNoRingBearer
         | TriggerCondition::EchoDue
         | TriggerCondition::SolveConditionMet
         | TriggerCondition::ClassLevelGE { .. }
