@@ -1471,3 +1471,97 @@ fn dunedain_rangers_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// --------------------------------------------- Absolving Lammasu / Tolsimir
+
+
+const LAMMASU_DIES: &str = "When this creature dies, you gain 3 life and suspect up to one target creature an opponent controls.";
+
+#[test]
+fn absolving_lammasu_gains_life_and_suspects() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let lammasu = scenario
+        .add_creature_from_oracle(P0, "Lammasu", 4, 3, LAMMASU_DIES)
+        .id();
+    let foe = scenario.add_creature(P1, "Foe", 2, 2).id();
+    let kill = scenario
+        .add_spell_to_hand_from_oracle(P0, "Kill", true, "Destroy target creature.")
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(kill)
+        .free_cast()
+        .target_object(lammasu)
+        .target_object(foe)
+        .resolve();
+    runner.advance_until_stack_empty();
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    assert_eq!((st.players[0].life, st.objects[&foe].is_suspected), (23, true));
+}
+
+const TOLSIMIR_WOLF: &str = "Whenever a Wolf you control enters, you gain 3 life and that creature fights up to one target creature you don't control.";
+
+#[test]
+fn tolsimir_gains_life_and_the_wolf_fights() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Tolsimir", 3, 3, TOLSIMIR_WOLF);
+    let foe = scenario.add_creature(P1, "Foe", 2, 2).id();
+    let wolf = scenario.add_creature_to_hand(P0, "Wolf", 3, 3).id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&wolf).unwrap();
+        obj.card_types.subtypes.push("Wolf".to_string());
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner.cast(wolf).free_cast().target_object(foe).resolve();
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    let wolf_now = st
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| st.objects[id].name == "Wolf")
+        .expect("the wolf is on the battlefield");
+    assert_eq!(st.players[0].life, 23);
+    assert_eq!(st.objects[&foe].zone, engine::types::zones::Zone::Graveyard);
+    assert_eq!(st.objects[&wolf_now].damage_marked, 2);
+}
+
+#[test]
+fn lammasu_and_tolsimir_have_no_coverage_gaps() {
+    assert_eq!(gaps("Absolving Lammasu", &["Creature", "Lammasu"], LAMMASU_DIES), Vec::<String>::new());
+    assert_eq!(gaps("Tolsimir, Friend to Wolves", &["Creature", "Elf", "Scout"], TOLSIMIR_WOLF), Vec::<String>::new());
+}
+
+const GRUUL_RAGEBEAST: &str = "Whenever this creature or another creature you control enters, that creature fights target creature an opponent controls.";
+
+/// Another creature of P0 enters with the Ragebeast out; returns
+/// (Ragebeast damage, newcomer damage).
+#[test]
+fn gruul_ragebeast_makes_the_entering_creature_fight() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let beast = scenario
+        .add_creature_from_oracle(P0, "Ragebeast", 6, 6, GRUUL_RAGEBEAST)
+        .id();
+    let foe = scenario.add_creature(P1, "Foe", 1, 4).id();
+    let newcomer = scenario.add_creature_to_hand(P0, "Newcomer", 5, 5).id();
+    let mut runner = scenario.build();
+    runner.cast(newcomer).free_cast().target_object(foe).resolve();
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    let newcomer_now = st
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| st.objects[id].name == "Newcomer")
+        .expect("the newcomer is on the battlefield");
+    assert_eq!(
+        (st.objects[&beast].damage_marked, st.objects[&newcomer_now].damage_marked),
+        (0, 1)
+    );
+    assert_eq!(st.objects[&foe].zone, engine::types::zones::Zone::Graveyard);
+}

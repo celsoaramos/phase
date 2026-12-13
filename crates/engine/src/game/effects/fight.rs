@@ -129,6 +129,27 @@ pub(crate) fn resolve_fight_fighters(
             // not reinterpret a lone survivor as "~ fights target creature".
             return Ok(None);
         }
+        // CR 701.14a + CR 603.2: "Whenever a Wolf you control enters, … that
+        // creature fights …" (Tolsimir, Friend to Wolves; Gruul Ragebeast) —
+        // the fighter is the trigger's event object, not the trigger source.
+        if matches!(subject, TargetFilter::TriggeringSource) {
+            let fighter = crate::game::targeting::resolve_event_context_target(
+                state,
+                subject,
+                ability.source_id,
+            )
+            .and_then(|t| match t {
+                crate::types::ability::TargetRef::Object(id) => Some(id),
+                crate::types::ability::TargetRef::Player(_) => None,
+            });
+            let Some(fighter) = fighter else {
+                return Ok(None);
+            };
+            let Some(&target_id) = object_targets.first() else {
+                return Ok(None);
+            };
+            return Ok(Some((fighter, target_id)));
+        }
         // CR 701.14b + CR 400.7: "~ fights …" whose source left and returned
         // before resolution — the fighter is no longer on the battlefield (the
         // returned permanent is a new object), so neither creature fights.
