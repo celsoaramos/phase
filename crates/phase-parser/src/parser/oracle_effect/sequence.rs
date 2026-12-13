@@ -2758,6 +2758,9 @@ fn starts_prefix_clause(current_lower: &str) -> bool {
         tag("when "),
         tag("whenever "),
         tag("for each "),
+        // "Then for each opponent who …, create …" (Great Unclean One) — the
+        // same prefix after the sequence connector.
+        tag("then for each "),
         // CR 601.2c: "for any number of opponents, <verb> target …" (Windgrace's
         // Judgment) is the per-opponent fan-out prefix in its optional form.
         tag("for any number of opponents"),

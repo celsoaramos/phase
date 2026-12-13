@@ -10782,7 +10782,10 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
             *ctx = anchor_ctx;
             ok
         }
-        Err(_) => parse_most_property_player_predicate(input, head_relation)?,
+        Err(_) => match parse_most_property_player_predicate(input, head_relation) {
+            Ok(ok) => ok,
+            Err(_) => parse_lost_life_this_turn_player_predicate(input, head_relation)?,
+        },
     };
     let mut filters = vec![predicate];
     let rest_lower = rest.to_lowercase();
@@ -10794,6 +10797,26 @@ pub(crate) fn parse_target_player_relative_clause<'a>(
         None => rest,
     };
     Ok((rest, filters))
+}
+
+/// CR 119.3 + CR 115.1: "who lost life this turn" on a player target (Rix
+/// Maadi Guildmage: "target player who lost life this turn loses 1 life").
+fn parse_lost_life_this_turn_player_predicate(
+    input: &str,
+    head_relation: PlayerRelation,
+) -> OracleResult<'_, PlayerFilter> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("who lost life this turn").parse(input)?;
+    Ok((
+        rest,
+        PlayerFilter::PlayerAttribute {
+            relation: head_relation,
+            attr: Box::new(QuantityRef::LifeLostThisTurn {
+                player: PlayerScope::ScopedPlayer,
+            }),
+            comparator: Comparator::GT,
+            value: Box::new(QuantityExpr::Fixed { value: 0 }),
+        },
+    ))
 }
 
 /// CR 608.2d + CR 102.3: a player-choice noun names a choice made as the effect
@@ -26261,6 +26284,13 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
         value(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
             tag("target opponent each "),
+        ),
+        // CR 115.1 + CR 102.2: "another target player" — a player other than
+        // you (Splinter, Aging Champion), read as an opponent like "another
+        // player" in the target grammar.
+        value(
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+            tag("another target player each "),
         ),
         // CR 608.2c: "that opponent" is the same anaphor as "that player",
         // narrowed by its noun.

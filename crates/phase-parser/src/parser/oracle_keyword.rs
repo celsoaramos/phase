@@ -1615,6 +1615,18 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
 
     // CR 702.29e: "basic landcycling {cost}" — multi-word typecycling variant.
     // Must be checked before the single-word typecycling guard below.
+    // CR 702.29e: "artifact landcycling {cost}" (Sojourner's Companion) —
+    // search for an artifact land card.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("artifact landcycling").parse(text) {
+        let cost_str = rest.trim();
+        if !cost_str.is_empty() {
+            let colon_form = format!("typecycling:Artifact Land:{cost_str}");
+            let parsed: Keyword = colon_form.parse().unwrap();
+            if !matches!(parsed, Keyword::Unknown(_)) {
+                return Some((parsed, mana_cost_remainder(cost_str)));
+            }
+        }
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("basic landcycling").parse(text) {
         let cost_str = rest.trim();
         if !cost_str.is_empty() {
@@ -3162,6 +3174,10 @@ pub(crate) fn is_keyword_cost_line(lower: &str) -> bool {
             .split_whitespace()
             .next()
             .is_some_and(|w| w.ends_with("cycling") && w != "cycling")
+        // CR 702.29e: the two-word typecycling "artifact landcycling".
+        || tag::<_, _, OracleError<'_>>("artifact landcycling ")
+            .parse(lower)
+            .is_ok()
 }
 
 /// CR 207.2d: the `(label, rest)` split when `line` is a keyword-cost candidate

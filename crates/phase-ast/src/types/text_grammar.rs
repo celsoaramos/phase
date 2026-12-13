@@ -1128,6 +1128,7 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             | "awaken"
             | "foretell"
             | "miracle"
+            | "modular"
     ) {
         let kind = match text {
             "flashback" => KeywordKind::Flashback,
@@ -1143,6 +1144,9 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             // discriminant so a granted (cost-bearing) instance still matches.
             "foretell" => KeywordKind::Foretell, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
             "miracle" => KeywordKind::Miracle, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above; mirrors flashback/cycling arms), not Oracle-text dispatch
+            // CR 702.43a: "creature with modular" (Arcbound Overseer) names
+            // the keyword whatever its number.
+            "modular" => KeywordKind::Modular, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
             _ => unreachable!(),
         };
         return Some(KeywordMatch::Kind(kind));

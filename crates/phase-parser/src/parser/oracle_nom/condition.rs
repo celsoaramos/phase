@@ -518,6 +518,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
         parse_life_conditions,
         parse_each_player_has_condition,
         parse_offered_card_mana_value_comparison,
+        parse_triggering_spell_has_mana_value,
         parse_quantity_quantity_comparison,
         parse_zone_conditions,
         parse_there_are_counters_on_source,
@@ -1901,12 +1902,15 @@ fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
             },
             tag("you control your commander"),
         ),
-        // CR 903.3d: "a commander" — controller-only, any owner.
+        // CR 903.3d: "a commander" — controller-only, any owner. A following
+        // relative type clause ("a commander that's a creature or
+        // planeswalker" — Gray Harbor Merfolk) is a narrower population; the
+        // general "you control <type phrase>" arm reads it whole.
         value(
             StaticCondition::ControlsCommander {
                 ownership: CommanderOwnership::Any,
             },
-            tag("you control a commander"),
+            terminated(tag("you control a commander"), not(tag(" that"))),
         ),
     ))
     .parse(input)
@@ -3483,6 +3487,9 @@ fn parse_possessive_property(input: &str) -> OracleResult<'_, QuantityRef> {
             parse_apostrophe_s,
             tag(" "),
         )),
+        // CR 201.5: the normalized self-reference — "this creature's power is
+        // 5 or greater" (Karsus Depthguard) reaches here as "~'s power is …".
+        recognize((tag("~"), parse_apostrophe_s, tag(" "))),
     ))
     .parse(input)?;
     // CR 208.1: decouple the property axis (power/toughness) from the linking-
@@ -4653,6 +4660,12 @@ fn parse_that_player_has_conditions(input: &str) -> OracleResult<'_, StaticCondi
             tag::<_, _, OracleError<'_>>("that "),
         ),
         value(PlayerScope::Target, tag::<_, _, OracleError<'_>>("target ")),
+        // CR 506.2 + CR 508.5: "defending player has …" on an attack trigger
+        // (Reaper of Night, Robber of the Rich).
+        value(
+            PlayerScope::DefendingPlayer,
+            tag::<_, _, OracleError<'_>>("defending "),
+        ),
     ))
     .parse(input)?;
     let (rest, _) = alt((
@@ -6242,11 +6255,31 @@ fn parse_creature_has_keyword(input: &str) -> OracleResult<'_, StaticCondition> 
         )));
     }
     let (after_has, _) = preceded(opt(tag(" ")), tag("has ")).parse(remainder)?;
-    let (after_kw, keyword_name) = parse_keyword_name(after_has)?;
-    let keyword: Keyword = keyword_name
-        .parse()
-        .map_err(|_| nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail)))?;
-    let filter = add_filter_property(filter, FilterProp::WithKeyword { value: keyword });
+    let named = parse_keyword_name(after_has)
+        .ok()
+        .and_then(|(after_kw, name)| name.parse::<Keyword>().ok().map(|kw| (after_kw, kw)));
+    let (after_kw, prop) = match named {
+        Some((after_kw, keyword)) => (after_kw, FilterProp::WithKeyword { value: keyword }),
+        // CR 702.164a: a valued keyword named without its value ("has toxic" —
+        // Maze's Mantle) is a keyword KIND, the same reading "with toxic"
+        // already gets from the shared keyword-match vocabulary.
+        None => {
+            let (keyword_match, len) =
+                crate::types::text_grammar::parse_leading_keyword_match(after_has).ok_or_else(
+                    || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail)),
+                )?;
+            let prop = match keyword_match {
+                crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+                    FilterProp::WithKeyword { value: keyword }
+                }
+                crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+                    FilterProp::HasKeywordKind { value: kind }
+                }
+            };
+            (&after_has[len..], prop)
+        }
+    };
+    let filter = add_filter_property(filter, prop);
     Ok((
         after_kw,
         StaticCondition::IsPresent {
@@ -7156,6 +7189,31 @@ fn parse_offered_card_mana_value_comparison(input: &str) -> OracleResult<'_, Sta
             },
             comparator,
             rhs,
+        },
+    ))
+}
+
+/// CR 202.3 + CR 603.4: "that spell has mana value N or greater/less" (Herald
+/// of Ilharg) — the triggering spell's mana value, the same quantity as the
+/// possessive "that spell's mana value is N or greater".
+fn parse_triggering_spell_has_mana_value(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("that spell has mana value ").parse(input)?;
+    let (rest, n) = parse_number(rest)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GE, alt((tag(" or greater"), tag(" or more")))),
+        value(Comparator::LE, alt((tag(" or less"), tag(" or fewer")))),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectManaValue {
+                    scope: ObjectScope::EventSource,
+                },
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
         },
     ))
 }
@@ -10486,6 +10544,44 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
             return Ok(result);
         }
         return parse_entered_this_turn_subject(rest, had_enter_suffix, 1, PlayerScope::Controller);
+    }
+
+    // CR 603.4 + CR 608.2h: the same "had … enter" surface for the event's
+    // player (Confounding Conundrum, Tunnel Ignus: "if that player had another
+    // land enter the battlefield under their control this turn").
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("that player had ").parse(input) {
+        let their_enter_suffix = "enter the battlefield under their control this turn";
+        // CR 603.2 + CR 608.2h: on the "a land enters under an opponent's
+        // control" trigger, "another land" is one besides the land that just
+        // entered — which the turn's entry journal already holds. So the gate
+        // is two or more such entries, not one entry other than this SOURCE
+        // (a `FilterProp::Another` would read the land itself as the other).
+        if let Ok((after_another, _)) = tag::<_, _, OracleError<'_>>("another ").parse(rest) {
+            let (after, type_text) = take_until(their_enter_suffix).parse(after_another)?;
+            let (after, _) = tag(their_enter_suffix).parse(after)?;
+            let (filter, _) = parse_type_phrase_folding(type_text.trim());
+            return Ok((
+                after,
+                make_quantity_ge(
+                    QuantityRef::BattlefieldEntriesThisTurn {
+                        player: PlayerScope::ScopedPlayer,
+                        filter,
+                    },
+                    2,
+                ),
+            ));
+        }
+        if let Ok(result) =
+            parse_or_more_entered_count(rest, their_enter_suffix, PlayerScope::ScopedPlayer)
+        {
+            return Ok(result);
+        }
+        return parse_entered_this_turn_subject(
+            rest,
+            their_enter_suffix,
+            1,
+            PlayerScope::ScopedPlayer,
+        );
     }
 
     // CR 403.3 + CR 608.2h + CR 608.2i: self-inclusive disjunct "~ or another/a

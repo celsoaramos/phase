@@ -41763,14 +41763,6 @@ fn modify_cost_statics(parsed: &crate::parser::oracle::ParsedAbilities) -> Vec<&
         .collect()
 }
 
-fn ability_chain_has_unimplemented(def: &crate::types::ability::AbilityDefinition) -> bool {
-    def.effect.unimplemented_description().is_some()
-        || def
-            .sub_ability
-            .as_deref()
-            .is_some_and(ability_chain_has_unimplemented)
-}
-
 fn ability_chain_has(
     def: &crate::types::ability::AbilityDefinition,
     pred: &dyn Fn(&Effect) -> bool,
@@ -41819,8 +41811,9 @@ fn hagra_mauling_cost_gate_is_carried() {
     };
 }
 
-/// CR 601.2f: a line that prints two gates (two reductions, or a disjunction)
-/// is two cost modifiers; this static carries one — fail closed.
+/// CR 601.2f: a disjunction of gates on one reduction has no single condition
+/// this static can carry — fail closed. Two separately gated reductions are two
+/// cost modifiers, one condition each.
 #[test]
 fn multi_marker_cost_lines_fail_closed() {
     // Mothrider Cavalry: "if … or if …".
@@ -41854,7 +41847,8 @@ fn multi_marker_cost_lines_fail_closed() {
         mothrider.statics
     );
 
-    // Assassin's Ink: one sentence, two markers.
+    // Assassin's Ink: one sentence, two independently gated reductions — two
+    // cost modifiers, each with its own condition (CR 601.2f).
     let ink = parse_card(
         "This spell costs {1} less to cast if you control an artifact and {1} less to cast if you control an enchantment.\nDestroy target creature or planeswalker.",
         "Assassin's Ink",
@@ -41862,15 +41856,16 @@ fn multi_marker_cost_lines_fail_closed() {
         &["Instant"],
         &[],
     );
-    assert!(modify_cost_statics(&ink).is_empty(), "{:?}", ink.statics);
+    let ink_costs = modify_cost_statics(&ink);
+    assert_eq!(ink_costs.len(), 2, "{:?}", ink.statics);
     assert!(
-        ink.abilities.iter().any(ability_chain_has_unimplemented),
+        ink_costs.iter().all(|s| s.condition.is_some()),
         "{:?}",
-        ink.abilities
+        ink.statics
     );
 
-    // Geistlight Snare: two sentences, one marker each (at base one reduction
-    // gated on the enchantment shipped).
+    // Geistlight Snare: two sentences, one gate each — "It also costs" is the
+    // second reduction of the same spell.
     let snare = parse_card(
         "This spell costs {1} less to cast if you control a Spirit. It also costs {1} less to cast if you control an enchantment.\nCounter target spell unless its controller pays {3}.",
         "Geistlight Snare",
@@ -41878,20 +41873,12 @@ fn multi_marker_cost_lines_fail_closed() {
         &["Instant"],
         &[],
     );
+    let snare_costs = modify_cost_statics(&snare);
+    assert_eq!(snare_costs.len(), 2, "{:?}", snare.statics);
     assert!(
-        modify_cost_statics(&snare).is_empty(),
+        snare_costs.iter().all(|s| s.condition.is_some()),
         "{:?}",
         snare.statics
-    );
-    // Reach-guard: the head ability is the cost-line `Unimplemented`, and the
-    // counter effect is reached through its `sub_ability` chain.
-    assert!(
-        snare
-            .abilities
-            .first()
-            .is_some_and(|a| a.effect.unimplemented_description().is_some()),
-        "{:?}",
-        snare.abilities
     );
     assert!(
         snare

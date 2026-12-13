@@ -6200,15 +6200,30 @@ mod tests {
         assert_eq!(noun, "1/1 colorless Construct artifact creature token");
     }
 
-    /// The operand-anaphor guard declines a `Sum` that mixes object pronouns
-    /// (Predator's Rapport); the bare "the difference" is the deferred
-    /// placeholder only a carrier verb accepts.
+    /// "that creature's power plus its toughness" (Predator's Rapport) names ONE
+    /// object — both operands read the demonstrative referent; the bare "the
+    /// difference" is the deferred placeholder only a carrier verb accepts.
     #[test]
     fn count_slot_guard_and_difference_cells() {
+        let (count, noun) = slot("life equal to that creature's power plus its toughness").unwrap();
         assert_eq!(
-            slot("life equal to that creature's power plus its toughness"),
-            None
+            count,
+            QuantityExpr::Sum {
+                exprs: vec![
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::Power {
+                            scope: ObjectScope::Demonstrative
+                        }
+                    },
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness {
+                            scope: ObjectScope::Demonstrative
+                        }
+                    },
+                ]
+            }
         );
+        assert_eq!(noun, "life");
         let (count, noun) = slot("life equal to its power plus its toughness").unwrap();
         assert!(matches!(count, QuantityExpr::Sum { .. }), "{count:?}");
         assert_eq!(noun, "life");

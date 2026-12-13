@@ -1875,7 +1875,7 @@ pub(crate) fn peel_color_quality_prefix(subject: &str) -> (&str, Option<FilterPr
 /// segment produces only one `split_static_sentences` segment, which fails the
 /// 2+ guard.
 fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
-    let segments = split_static_sentences(text);
+    let segments = self_cost_reduction_segments(split_static_sentences(text));
     if segments.len() < 2 {
         return None;
     }
@@ -1974,6 +1974,70 @@ fn segment_is_back_referential_continuation(segment: &str) -> bool {
     let result: OracleResult<'_, &str> =
         alt((tag("otherwise"), tag("instead"), tag("then "))).parse(lower.as_str());
     result.is_ok()
+}
+
+/// CR 601.2f: a self-spell cost reduction printed as two clauses is two
+/// independent reductions, each with its own condition:
+///   - "This spell costs {1} less to cast if you control an artifact and {1}
+///     less to cast if you control an enchantment." (Assassin's Ink) is split
+///     at the " and {" that starts the second clause;
+///   - "It also costs {1} less to cast if …" (Geistlight Snare) after a
+///     "This spell costs …" sentence names the same spell.
+///
+/// Both become plain "This spell costs …" sentences, the form the single
+/// reduction parser already reads.
+fn self_cost_reduction_segments(segments: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(segments.len() + 1);
+    for segment in segments {
+        let lower = segment.to_lowercase();
+        let follows_self_cost = out.last().is_some_and(|prev| {
+            let prev_lower = prev.to_lowercase();
+            let starts = tag::<_, _, OracleError<'_>>("this spell costs ")
+                .parse(prev_lower.as_str())
+                .is_ok();
+            starts
+        });
+        if follows_self_cost {
+            if let Ok((rest, _)) =
+                tag::<_, _, OracleError<'_>>("it also costs ").parse(lower.as_str())
+            {
+                let tail = &segment[segment.len() - rest.len()..];
+                out.push(format!("This spell costs {tail}"));
+                continue;
+            }
+        }
+        if let Some((first, second)) = split_dual_self_cost_reduction(&segment, &lower) {
+            out.push(first);
+            out.push(second);
+            continue;
+        }
+        out.push(segment);
+    }
+    out
+}
+
+fn split_dual_self_cost_reduction(segment: &str, lower: &str) -> Option<(String, String)> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("this spell costs ")
+        .parse(lower)
+        .ok()?;
+    let (after_first, first) = take_until::<_, _, OracleError<'_>>(" and {")
+        .parse(rest)
+        .ok()?;
+    let (second, _) = tag::<_, _, OracleError<'_>>(" and ")
+        .parse(after_first)
+        .ok()?;
+    let reduces = |clause: &str| nom_primitives::scan_contains(clause, "less to cast if");
+    if !reduces(first) || !reduces(second) {
+        return None;
+    }
+    let first_start = segment.len() - rest.len();
+    let first_end = first_start + first.len();
+    let second_start = segment.len() - second.len();
+    let second_text = segment[second_start..].trim_end_matches('.');
+    Some((
+        format!("This spell costs {}.", &segment[first_start..first_end]),
+        format!("This spell costs {second_text}."),
+    ))
 }
 
 /// Split a static line on sentence boundaries (`.` followed by whitespace or

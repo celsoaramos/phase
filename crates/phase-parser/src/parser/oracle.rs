@@ -7964,7 +7964,12 @@ fn parse_normalized_oracle_ir(
                 // B7: Ability-word-prefixed static lines — strip prefix and attach condition.
                 // Must happen here (Priority 7) because Priority 9 (spell catch-all) would
                 // otherwise consume the line before Priority 14 for instants/sorceries.
-                if let Some((aw_name, effect_text)) = strip_ability_word_with_name(&line) {
+                // CR 207.2d: a flavor word (Universes Beyond) may run past the
+                // 4-word ability-word cap ("The Will of the Hive Mind" — Winged
+                // Hive Tyrant); the static parser below re-validates the body.
+                if let Some((aw_name, effect_text)) = strip_ability_word_with_name(&line)
+                    .or_else(|| strip_flavor_word_with_name(&line))
+                {
                     let effect_static = normalize_self_refs_for_static(&effect_text, card_name);
                     let mut defs = parse_static_line_with_graveyard_keyword_continuation(
                         &effect_static,
@@ -8156,8 +8161,10 @@ fn parse_normalized_oracle_ir(
         // would swallow the leading conditional and drop the `instead` composition.
         // They must reach Priority 9, where `strip_instead_clause` extracts the
         // condition and the existing block composes a `ConditionInstead` sub-ability.
-        let prevention_effect_text = strip_ability_word_with_name(&line)
-            .map(|(_, effect)| effect)
+        let prevention_ability_word = strip_ability_word_with_name(&line);
+        let prevention_effect_text = prevention_ability_word
+            .as_ref()
+            .map(|(_, effect)| effect.clone())
             .unwrap_or_else(|| line.clone());
         let oneshot_damage_replacement = is_spell
             .then(|| parse_oneshot_damage_replacement(&lower, &ctx))
@@ -8190,7 +8197,23 @@ fn parse_normalized_oracle_ir(
             // is a pure `&AbilityIr -> AbilityDefinition`, so lowering here and
             // again in `ability_ir_at` repeats one computation rather than
             // performing two different ones.
-            let ir = parse_spell_line_ir(&line, &mut ctx, card_spell_root);
+            // CR 207.2c + CR 608.2c: a condition-bearing ability word gates the
+            // body ("Ferocious — If you control a creature with power 4 or
+            // greater, damage can't be prevented this turn", Wild Slash). Parsing
+            // the prefixed line lost both the word's condition and the body's own
+            // "if" clause, so the prevention ran unconditionally.
+            let (body, word_condition) = match &prevention_ability_word {
+                Some((name, effect)) => (
+                    effect.as_str(),
+                    ability_word_to_ability_condition(&ability_word_to_condition(name), &mut ctx),
+                ),
+                None => (line.as_str(), None),
+            };
+            let mut ir = parse_spell_line_ir(body, &mut ctx, card_spell_root);
+            if let Some(condition) = word_condition {
+                ir.root_transforms
+                    .push(AbilityRootTransform::PrependCondition(condition));
+            }
             let lowered = lower_ability_ir(&ir);
             // A prevention with a target role or a dynamic quantity this route
             // cannot bind faithfully stays here as its gap: falling through would

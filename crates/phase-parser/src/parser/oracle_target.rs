@@ -3548,7 +3548,14 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         // Bare end-of-phrase "commander" with no trailing space (e.g.,
         // "target commander." or "target commander").
-        if after_commander_word.is_empty() || after_commander_word.starts_with([',', '.']) {
+        // CR 903.3 + CR 205.2a: a following relative type clause ("a
+        // commander that's a creature or planeswalker" — Gray Harbor Merfolk)
+        // keeps the commander atom; the relative-clause arm below narrows it.
+        let relative_type_clause = parse_that_is_core_type_suffix(after_commander_word).is_some();
+        if after_commander_word.is_empty()
+            || after_commander_word.starts_with([',', '.'])
+            || relative_type_clause
+        {
             properties.push(FilterProp::IsCommander);
             pos += lower[pos..].len() - after_commander_word.len();
         }

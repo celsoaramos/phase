@@ -1615,6 +1615,7 @@ fn parse_for_each_opponent_player_attribute_clause(clause: &str) -> Option<Quant
                 (a, c, QuantityExpr::Fixed { value: n })
             }),
             parse_comparative_hand_size_who_clause,
+            parse_comparative_life_who_clause,
             map(parse_cards_drawn_attr_clause, |(a, n)| {
                 (a, Comparator::GE, QuantityExpr::Fixed { value: n })
             }),
@@ -1728,6 +1729,34 @@ fn parse_comparative_hand_size_who_clause(
             QuantityExpr::Ref {
                 qty: QuantityRef::HandSize { player: ref_scope },
             }, // CR 109.5 operand
+        ),
+    ))
+}
+
+/// CR 119.1 + CR 109.5: "who has more/less life than you" → the candidate's
+/// life total compared to the controller's (Great Unclean One: "for each
+/// opponent who has less life than you").
+fn parse_comparative_life_who_clause(
+    input: &str,
+) -> OracleResult<'_, (QuantityRef, Comparator, QuantityExpr)> {
+    let (input, _) = alt((tag("who has "), tag("who have "))).parse(input)?;
+    let (input, comparator) = alt((
+        value(Comparator::GT, tag("more life than you")),
+        value(Comparator::LT, tag("less life than you")),
+    ))
+    .parse(input)?;
+    Ok((
+        input,
+        (
+            QuantityRef::LifeTotal {
+                player: PlayerScope::ScopedPlayer,
+            },
+            comparator,
+            QuantityExpr::Ref {
+                qty: QuantityRef::LifeTotal {
+                    player: PlayerScope::Controller,
+                },
+            },
         ),
     ))
 }
@@ -1968,6 +1997,39 @@ fn parse_anaphoric_power_toughness_sum(
     }
 }
 
+fn parse_demonstrative_power_toughness_sum(
+    input: &str,
+) -> nom::IResult<&str, QuantityExpr, OracleError<'_>> {
+    let (rest, _) = alt((tag("that creature's "), tag("that permanent's "))).parse(input)?;
+    let (rest, first) = alt((
+        value(ObjectProperty::Power, tag("power")),
+        value(ObjectProperty::Toughness, tag("toughness")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" plus ").parse(rest)?;
+    let (rest, second) = parse_anaphoric_power_or_toughness_property(rest)?;
+    if first == second {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            rest,
+            nom::error::ErrorKind::Tag,
+        )));
+    }
+    let scope = ObjectScope::Demonstrative;
+    Ok((
+        rest,
+        QuantityExpr::Sum {
+            exprs: vec![
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope },
+                },
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Toughness { scope },
+                },
+            ],
+        },
+    ))
+}
+
 /// Parse event-context quantity references from Oracle text fragments.
 /// Returns None for unrecognized patterns (caller falls back to Variable).
 pub(crate) fn parse_event_context_quantity(text: &str) -> Option<QuantityExpr> {
@@ -2090,6 +2152,12 @@ pub(crate) fn parse_event_context_quantity_with_context(
     // and the runtime resolver apply identically to the individual "its power"
     // / "its toughness" single-value forms.
     if let Ok(("", expr)) = all_consuming(parse_anaphoric_power_toughness_sum).parse(lower) {
+        return Some(expr);
+    }
+    // CR 608.2c + CR 208.1: "that creature's power plus its toughness"
+    // (Predator's Rapport) — the demonstrative names the object, and "its" in
+    // the second operand refers back to that same object.
+    if let Ok(("", expr)) = all_consuming(parse_demonstrative_power_toughness_sum).parse(lower) {
         return Some(expr);
     }
 
@@ -3773,6 +3841,25 @@ fn parse_for_each_clause_with_they_controller(
             filter: PlayerFilter::OpponentAttacked {
                 subject: AttackSubject::You,
                 scope: CombatHistoryScope::ThisTurn,
+            },
+        });
+    }
+
+    // CR 506.2 + CR 508.6: "player being attacked" on a "whenever you attack"
+    // trigger (Apothecary White, Amber Gristle O'Maul) — the players this
+    // combat's attack is against, which are opponents you attacked this combat.
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("player being attacked"),
+        tag("players being attacked"),
+        tag("opponent being attacked"),
+    )))
+    .parse(clause)
+    .is_ok()
+    {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::OpponentAttacked {
+                subject: AttackSubject::You,
+                scope: CombatHistoryScope::ThisCombat,
             },
         });
     }

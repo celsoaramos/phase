@@ -2387,6 +2387,12 @@ fn typecycling_subtype_to_filter(subtype: &str) -> TargetFilter {
                 value: Supertype::Basic,
             },
         ]))
+    } else if subtype == "Artifact Land" {
+        // CR 702.29e: artifact landcycling searches for an artifact land card.
+        TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Artifact, TypeFilter::Land],
+            ..TypedFilter::default()
+        })
     } else {
         TargetFilter::Typed(TypedFilter::card().subtype(subtype.to_string()))
     }

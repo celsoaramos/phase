@@ -16591,6 +16591,33 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         return Some(ast);
     }
 
+    // CR 107.1a + CR 122.1: a fractional count printed with its rounding after
+    // the noun ("you get half X rad counters, rounded up" — Contaminated
+    // Drink). The suffix strip below needs the counter noun last, so this
+    // shape is read whole here.
+    if let Ok((after, (divisor, inner, kind, rounding))) = (
+        nom_quantity::parse_fraction_divisor,
+        nom_quantity::parse_quantity_expr_number,
+        preceded(tag(" "), nom_primitives::parse_player_counter_kind),
+        preceded(
+            alt((tag(" counters"), tag(" counter"))),
+            nom_quantity::parse_explicit_rounding_suffix,
+        ),
+    )
+        .parse(rest)
+    {
+        if after.trim().is_empty() {
+            return Some(ImperativeFamilyAst::GivePlayerCounter {
+                counter_kind: kind,
+                count: QuantityExpr::DivideRounded {
+                    inner: Box::new(inner),
+                    divisor,
+                    rounding,
+                },
+            });
+        }
+    }
+
     // Must end with "counter" or "counters"
     let (before_counter, plural) = if let Some(s) = rest.strip_suffix(" counters") {
         (s, true)

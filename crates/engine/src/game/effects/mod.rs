@@ -4221,6 +4221,17 @@ fn try_materialize_reflexive_trigger_inner(
     if !creates_reflexive_trigger && !reflexive.targets.is_empty() {
         return Ok(None);
     }
+    // CR 601.2c + CR 608.2c: a `QuantityCheck`-gated spell whose later
+    // instruction's targets were already announced at cast ("If you control a
+    // creature with power 4 or greater, damage can't be prevented this turn. ~
+    // deals 2 damage to any target.", Wild Slash) is not a deferred reflexive.
+    // Materializing it re-pushed the whole spell as a trigger that asked for
+    // the same target again, forever, and the damage never resolved.
+    if !creates_reflexive_trigger
+        && !crate::game::ability_utils::flatten_targets_in_chain(reflexive).is_empty()
+    {
+        return Ok(None);
+    }
 
     // CR 608.2c + CR 603.12: The reflexive triggered ability is put on the
     // stack during the parent ability's resolution, so target legality must see
@@ -4886,6 +4897,35 @@ fn inherit_missing_parent_referent(child: &mut ResolvedAbility, parent: &Resolve
     {
         child.parent_target_missing_reason = Some(reason.inherited());
     }
+}
+
+/// CR 115.1 + CR 608.2c: "Choose target creature you control. You gain life
+/// equal to that creature's power" (Predator's Rapport). The choose-only
+/// instruction produces no event, so the earlier-instruction referent the next
+/// sentence's "that creature" reads (`ObjectScope::Demonstrative`) was never
+/// stamped. A single-player `TargetOnly` with exactly one object target names
+/// that object; a per-player fan-out (`scoped_player`) publishes a tracked set
+/// instead and is left alone.
+fn target_only_referent(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<CostPaidObjectSnapshot> {
+    if !matches!(ability.effect, Effect::TargetOnly { .. }) || ability.scoped_player.is_some() {
+        return None;
+    }
+    let mut objects = ability.targets.iter().filter_map(|target| match target {
+        TargetRef::Object(id) => Some(*id),
+        TargetRef::Player(_) => None,
+    });
+    let id = objects.next()?;
+    if objects.next().is_some() {
+        return None;
+    }
+    let object = state.objects.get(&id)?;
+    Some(CostPaidObjectSnapshot::capture(
+        object,
+        object.snapshot_public_characteristics(),
+    ))
 }
 
 pub(crate) fn apply_parent_chain_context(
@@ -24945,8 +24985,8 @@ fn resolve_chain_body(
     // CR 608.2c + CR 608.2h: a later instruction may read a public-to-hidden
     // move's last-known controller/owner metadata, without treating the hidden
     // object itself as an available parent referent.
-    let effect_context_object =
-        parent_referent_context_from_events(state, effect_events).or_else(|| {
+    let effect_context_object = parent_referent_context_from_events(state, effect_events)
+        .or_else(|| {
             ability
                 .sub_ability
                 .as_deref()
@@ -24956,7 +24996,8 @@ fn resolve_chain_body(
                 })
                 .then(|| library_move_metadata_context_from_events(state, effect_events))
                 .flatten()
-        });
+        })
+        .or_else(|| target_only_referent(state, ability));
     let amassed_army_object = amassed_army_context_from_events(state, &events[events_before..]);
 
     // CR 610.3a / CR 610.3b + CR 118.12: a bounded zone move refused because its "until"

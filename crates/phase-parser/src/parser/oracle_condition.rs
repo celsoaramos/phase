@@ -60,6 +60,12 @@ fn scan_source_zone_filter(text: &str) -> Option<Zone> {
 /// `RequiresCondition { condition: None }`.
 pub fn parse_restriction_condition(text: &str) -> Option<ParsedCondition> {
     let lower = text.trim().trim_end_matches('.').to_lowercase();
+    // The source power threshold keeps its dedicated restriction form: the
+    // shared grammar now also reads "~'s power is N or greater" (as a quantity
+    // comparison), and the restriction evaluator's own variant is the canonical one.
+    if let Some(power) = parse_source_power_threshold(&lower) {
+        return Some(ParsedCondition::SourcePowerAtLeast { minimum: power });
+    }
     match parse_shared_restriction_condition(&lower) {
         // The shared grammar recognized the phrase and `ParsedCondition` can hold it.
         SharedRestrictionParse::Converted(condition) => Some(condition),
