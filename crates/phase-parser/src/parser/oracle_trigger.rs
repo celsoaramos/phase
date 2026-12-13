@@ -9616,6 +9616,29 @@ fn parse_event_object_subtype_intervening_if(
     ))
     .parse(rest)?;
     let (rest, _) = alt((tag("an "), tag("a "))).parse(rest)?;
+    // CR 205.2a: a permanent card type ("Whenever a permanent you control is
+    // turned face up, if it's a creature, …" — Salt Road Ambushers, Trail of
+    // Mystery). Only with the clause comma right after it: "if it's a creature
+    // card" is a reveal gate, not this event-object check.
+    let type_word: Result<_, nom::Err<OracleError<'_>>> = terminated(
+        alt((
+            value(TypeFilter::Creature, tag("creature")),
+            value(TypeFilter::Artifact, tag("artifact")),
+            value(TypeFilter::Enchantment, tag("enchantment")),
+            value(TypeFilter::Land, tag("land")),
+            value(TypeFilter::Planeswalker, tag("planeswalker")),
+        )),
+        nom::combinator::peek(tag(",")),
+    )
+    .parse(rest);
+    if let Ok((after, type_filter)) = type_word {
+        let filter = TargetFilter::Typed(TypedFilter {
+            type_filters: vec![type_filter],
+            controller: None,
+            properties: vec![],
+        });
+        return Ok((after, (filter, negated)));
+    }
     let (subtype, consumed) = parse_subtype(rest).ok_or_else(|| oracle_err(rest))?;
     let rest = &rest[consumed..];
     let filter = TargetFilter::Typed(typed_filter_for_subtype(&subtype));

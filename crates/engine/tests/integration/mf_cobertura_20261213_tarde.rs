@@ -928,3 +928,75 @@ fn sentinels_mark_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// --------------------------------------------- Salt Road Ambushers / Trail of Mystery
+
+const SALT_ROAD_AMBUSHERS: &str = "Whenever another permanent you control is turned face up, if it's a creature, put two +1/+1 counters on it.";
+const TRAIL_OF_MYSTERY: &str = "Whenever a permanent you control is turned face up, if it's a creature, it gets +2/+2 until end of turn.";
+
+/// Plays a 3/3 Morph {0} creature face down and turns it face up with `watcher`
+/// on the battlefield; returns its power afterwards.
+fn turned_face_up_power(watcher_name: &str, watcher: &str, watcher_is_creature: bool) -> i32 {
+    use engine::types::actions::GameAction;
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if watcher_is_creature {
+        scenario.add_creature_from_oracle(P0, watcher_name, 2, 1, watcher);
+    } else {
+        scenario.add_enchantment_from_oracle(P0, watcher_name, watcher);
+    }
+    let morph = scenario
+        .add_creature_to_hand_from_oracle(P0, "Hidden Brute", 3, 3, "Morph {0}")
+        .id();
+    let mut runner = scenario.build();
+    for _ in 0..3 {
+        runner
+            .state_mut()
+            .players[0]
+            .mana_pool
+            .add(ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![]));
+    }
+    let card_id = runner.state().objects[&morph].card_id;
+    runner
+        .act(GameAction::PlayFaceDown { object_id: morph, card_id })
+        .expect("cast face down");
+    runner.advance_until_stack_empty();
+    assert!(runner.state().objects[&morph].face_down);
+    runner
+        .act(GameAction::TurnFaceUp { object_id: morph, x: 0 })
+        .expect("turn face up");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&morph].power.unwrap_or_default()
+}
+
+#[test]
+fn salt_road_ambushers_and_trail_of_mystery_grow_the_creature_turned_face_up() {
+    assert_eq!(turned_face_up_power("Salt Road Ambushers", SALT_ROAD_AMBUSHERS, true), 5);
+    assert_eq!(turned_face_up_power("Trail of Mystery", TRAIL_OF_MYSTERY, false), 5);
+    // Control: nothing watching, the 3/3 stays a 3/3.
+    assert_eq!(turned_face_up_power("Bystander", "Vigilance", true), 3);
+}
+
+#[test]
+fn salt_road_ambushers_and_trail_of_mystery_have_no_coverage_gaps() {
+    assert_eq!(
+        gaps(
+            "Salt Road Ambushers",
+            &["Creature", "Human", "Warrior"],
+            "Whenever another permanent you control is turned face up, if it's a creature, put two +1/+1 counters on it.\nMegamorph {3}{G}{G} (You may cast this card face down as a 2/2 creature for {3}. Turn it face up any time for its megamorph cost and put a +1/+1 counter on it.)"
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps(
+            "Trail of Mystery",
+            &["Enchantment"],
+            "Whenever a face-down creature you control enters, you may search your library for a basic land card, reveal it, put it into your hand, then shuffle.\nWhenever a permanent you control is turned face up, if it's a creature, it gets +2/+2 until end of turn."
+        ),
+        Vec::<String>::new()
+    );
+}
