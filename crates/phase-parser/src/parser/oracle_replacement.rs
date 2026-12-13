@@ -8501,8 +8501,38 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     // serves as both the offset source and the printed description.
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
-    let def = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped)?;
+    let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
+        return parse_turn_scoped_die_exile_install(&lower);
+    };
     def.expiry.as_ref()?;
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(def),
+        target: TargetFilter::None,
+    })
+}
+
+/// CR 614.1a + CR 700.4 + CR 514.2: "If a creature [an opponent controls] would
+/// die this turn, exile it instead." (Malicious Malfunction, Flaying Tendrils,
+/// Malicious Eclipse). The sentence without "this turn" is the printed static
+/// die-to-exile replacement, so the canonical replacement grammar reads it; the
+/// resolving spell installs it as a floating replacement that ends with the turn.
+/// Unlike the target-bound rider (Disintegrate) it covers every matching
+/// creature, including one that enters later in the turn.
+fn parse_turn_scoped_die_exile_install(lower: &str) -> Option<Effect> {
+    const TAIL: &str = " would die this turn, exile it instead";
+    let (_, (subject, _)) = (
+        preceded(tag::<_, _, OracleError<'_>>("if a creature"), take_until(TAIL)),
+        tag(TAIL),
+    )
+        .parse(lower)
+        .ok()?;
+    let printed = format!("if a creature{subject} would die, exile it instead.");
+    let mut def = parse_graveyard_redirect_replacement(&printed, &printed, &printed)
+        .or_else(|| parse_replacement_line(&printed, "~"))?;
+    if def.event != ReplacementEvent::Moved || def.destination_zone != Some(Zone::Graveyard) {
+        return None;
+    }
+    def.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,

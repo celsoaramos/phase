@@ -1232,3 +1232,77 @@ fn warchanter_skald_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------- Malicious Malfunction / Malicious Eclipse (die → exile)
+
+const MALICIOUS_ECLIPSE: &str = "All creatures get -2/-2 until end of turn. If a creature an opponent controls would die this turn, exile it instead.";
+const MALICIOUS_MALFUNCTION: &str = "All creatures get -2/-2 until end of turn. If a creature would die this turn, exile it instead.";
+
+/// Casts the sweeper over a 2/2 of each player; returns where each one went
+/// (P0's, P1's), and where a 1/1 that P1 puts onto the battlefield afterwards
+/// and that then dies this turn ends up.
+fn die_exile_sweep(oracle: &str) -> (engine::types::zones::Zone, engine::types::zones::Zone, engine::types::zones::Zone) {
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Mine", 2, 2).id();
+    let theirs = scenario.add_creature(P1, "Theirs", 2, 2).id();
+    let late = scenario.add_creature(P1, "Latecomer", 3, 3).id();
+    let sweep = scenario
+        .add_spell_to_hand_from_oracle(P0, "Sweep", false, oracle)
+        .id();
+    let zap = scenario
+        .add_spell_to_hand_from_oracle(P0, "Zap", true, "Zap deals 3 damage to any target.")
+        .id();
+    let mut runner = scenario.build();
+    // The 3/3 is not hit by the -2/-2 (it "arrives" afterwards): park it in exile
+    // and bring it back after the sweep resolves.
+    engine::game::zones::move_to_zone(runner.state_mut(), late, Zone::Exile, &mut Vec::new());
+    runner.cast(sweep).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    engine::game::zones::move_to_zone(runner.state_mut(), late, Zone::Battlefield, &mut Vec::new());
+    runner.cast(zap).free_cast().target_object(late).resolve();
+    runner.advance_until_stack_empty();
+    let zone = |id| runner.state().objects[&id].zone;
+    (zone(mine), zone(theirs), zone(late))
+}
+
+#[test]
+fn malicious_eclipse_exiles_only_the_opponents_creatures() {
+    use engine::types::zones::Zone;
+    assert_eq!(
+        die_exile_sweep(MALICIOUS_ECLIPSE),
+        (Zone::Graveyard, Zone::Exile, Zone::Exile)
+    );
+}
+
+#[test]
+fn malicious_malfunction_exiles_every_creature_that_dies_this_turn() {
+    use engine::types::zones::Zone;
+    assert_eq!(
+        die_exile_sweep(MALICIOUS_MALFUNCTION),
+        (Zone::Exile, Zone::Exile, Zone::Exile)
+    );
+}
+
+#[test]
+fn die_exile_sweepers_have_no_coverage_gaps() {
+    assert_eq!(gaps("Malicious Eclipse", &["Sorcery"], MALICIOUS_ECLIPSE), Vec::<String>::new());
+    assert_eq!(gaps("Malicious Malfunction", &["Sorcery"], MALICIOUS_MALFUNCTION), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Flaying Tendrils",
+            &["Sorcery"],
+            "Devoid (This card has no color.)\nAll creatures get -2/-2 until end of turn. If a creature would die this turn, exile it instead."
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps(
+            "Cry of the Carnarium",
+            &["Sorcery"],
+            "All creatures get -2/-2 until end of turn. Exile all creature cards in all graveyards that were put there from the battlefield this turn. If a creature would die this turn, exile it instead."
+        ),
+        Vec::<String>::new()
+    );
+}
