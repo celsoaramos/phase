@@ -1587,3 +1587,40 @@ fn marath_modes_keep_x_at_least_one() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------- Obscura Interceptor
+
+const OBSCURA_ETB: &str = "Flash\nWhen this creature enters, it connives. When it connives this way, return up to one target spell to its owner's hand.";
+
+#[test]
+fn obscura_interceptor_bounces_a_spell_after_conniving() {
+    use engine::types::zones::Zone;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler", "Filler"]);
+    let pending = scenario
+        .add_spell_to_hand_from_oracle(P0, "Pending", false, "Draw a card.")
+        .id();
+    let interceptor = scenario
+        .add_creature_to_hand_from_oracle(P0, "Interceptor", 2, 4, OBSCURA_ETB)
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(pending).free_cast().commit();
+    runner
+        .cast(interceptor)
+        .free_cast()
+        .target_object(pending)
+        .resolve();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&pending].zone, Zone::Hand);
+}
+
+#[test]
+fn obscura_interceptor_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Obscura Interceptor", &["Creature", "Cephalid", "Rogue"], &["Flash", "Lifelink"], "Flash\nLifelink\nWhen this creature enters, it connives. When it connives this way, return up to one target spell to its owner's hand. (To have a creature connive, draw a card, then discard a card. If you discarded a nonland card, put a +1/+1 counter on that creature.)"),
+        Vec::<String>::new()
+    );
+}

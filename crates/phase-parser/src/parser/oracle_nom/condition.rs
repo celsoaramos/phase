@@ -13234,6 +13234,12 @@ pub(crate) fn parse_affirmative_reflexive_connector(
 ) -> OracleResult<'_, AbilityCondition> {
     alt((
         value(AbilityCondition::WhenYouDo, tag("when you do, ")),
+        // CR 603.12 + CR 701.50a: "When it connives this way, …" (Obscura
+        // Interceptor) — the reflexive trigger of the connive just performed.
+        value(
+            AbilityCondition::WhenYouDo,
+            tag("when it connives this way, "),
+        ),
         value(
             AbilityCondition::effect_performed(),
             tag("if a player does, "),
