@@ -416,7 +416,8 @@
   },
   {
    "carta": "Humble Defector",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Ramses, Assassin Lord",
@@ -462,7 +463,8 @@
   },
   {
    "carta": "Anax, Hardened in the Forge",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Corrupted Grafstone",
@@ -636,7 +638,8 @@
   },
   {
    "carta": "Tangled Colony",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Wand of Orcus",
@@ -658,7 +661,8 @@
   },
   {
    "carta": "Avarice Amulet",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Avatar Roku, Firebender",
@@ -883,7 +887,8 @@
   },
   {
    "carta": "Strata Scythe",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Tevesh Szat, Doom of Fools",
@@ -1017,7 +1022,8 @@
   },
   {
    "carta": "Sab-Sunen, Luxa Embodied",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "See the Unwritten",
@@ -1029,7 +1035,8 @@
   },
   {
    "carta": "Teachings of the Archaics",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Tenuous Truce",
@@ -1101,7 +1108,8 @@
   },
   {
    "carta": "Crown of Gondor",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Dawnhand Dissident",
@@ -1122,7 +1130,8 @@
   },
   {
    "carta": "Domineering Will",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Drowner of Truth",
@@ -1131,7 +1140,8 @@
   },
   {
    "carta": "Earth Rumble Wrestlers",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Flywheel Racer",
@@ -1633,8 +1643,8 @@
   },
   {
    "carta": "Harmless Offering",
-   "estado": "bloqueada",
-   "motivo": "\"target opponent gains control\": o destinatário da troca de controle não é um alvo anunciado (só resolve com um único oponente)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Heirloom Epic",
@@ -1663,7 +1673,8 @@
   },
   {
    "carta": "Kami of Transience",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Kynaios and Tiro of Meletis",
@@ -1924,7 +1935,8 @@
   },
   {
    "carta": "Druidic Satchel",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Dynaheir, Invoker Adept",
@@ -2177,7 +2189,8 @@
   },
   {
    "carta": "Tax Collector",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Territorial Aetherkite",
@@ -2270,7 +2283,8 @@
   },
   {
    "carta": "Chandra Nalaar",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Circuits Act",
@@ -2378,7 +2392,8 @@
   },
   {
    "carta": "Foul Renewal",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Gate to the Aether",
@@ -2472,7 +2487,8 @@
   },
   {
    "carta": "Lavalanche",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Loamcrafter Faun",
@@ -2577,7 +2593,8 @@
   },
   {
    "carta": "Sentinel's Mark",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Shackles of Treachery",
@@ -2949,7 +2966,8 @@
   },
   {
    "carta": "Gatewatch Beacon",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Goblin Glory Chaser",
@@ -3172,7 +3190,8 @@
   },
   {
    "carta": "Polis Crusher",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Polluted Cistern",
@@ -3196,7 +3215,8 @@
   },
   {
    "carta": "Salt Road Ambushers",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Salvation Colossus",
@@ -3232,7 +3252,8 @@
   },
   {
    "carta": "Shatterskull Charger",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Sigrid, God-Favored",
@@ -3274,7 +3295,8 @@
   },
   {
    "carta": "Tangled Skyline",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "The Enigma Jewel",
@@ -3294,7 +3316,8 @@
   },
   {
    "carta": "Trail of Mystery",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Trial of a Time Lord",
@@ -3457,7 +3480,8 @@
   },
   {
    "carta": "Bonfire of the Damned",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Bramblearmor Brawler",
@@ -3525,7 +3549,8 @@
   },
   {
    "carta": "Cry of the Carnarium",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Cursed Scroll",
@@ -3601,7 +3626,8 @@
   },
   {
    "carta": "Dúnedain Rangers",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Earl of Squirrel",
@@ -3637,7 +3663,8 @@
   },
   {
    "carta": "First Response",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Flames of the Blood Hand",
@@ -3645,7 +3672,8 @@
   },
   {
    "carta": "Flaying Tendrils",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Flowering Lumberknot",
@@ -3822,7 +3850,8 @@
   },
   {
    "carta": "Malicious Eclipse",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Manor Gargoyle",
@@ -3858,7 +3887,8 @@
   },
   {
    "carta": "Mistcaller",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Monastery Raid",
@@ -3874,7 +3904,8 @@
   },
   {
    "carta": "Mysterious Limousine",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Nemesis Phoenix",
@@ -3918,7 +3949,8 @@
   },
   {
    "carta": "Paladin of Atonement",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Paragon of Modernity",
@@ -4165,11 +4197,13 @@
   },
   {
    "carta": "Titan Hunter",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Tolsimir, Friend to Wolves",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Touch of Moonglove",
@@ -4245,7 +4279,8 @@
   },
   {
    "carta": "Warchanter Skald",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Warrior's Blades",
@@ -4261,7 +4296,8 @@
   },
   {
    "carta": "Weight of Spires",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Welcome to the Fold",
@@ -4294,7 +4330,8 @@
   },
   {
    "carta": "Absolving Lammasu",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Acornelia, Fashionable Filcher",
@@ -4554,7 +4591,8 @@
   },
   {
    "carta": "Corpse Appraiser",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Council of the Absolute",
@@ -4566,7 +4604,8 @@
   },
   {
    "carta": "Crown-Hunter Hireling",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Cruel Entertainment",
@@ -4694,7 +4733,8 @@
   },
   {
    "carta": "Evolved Spinoderm",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Exchange of Words",
@@ -4735,7 +4775,8 @@
   },
   {
    "carta": "Final Punishment",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Fire Lord Ozai",
@@ -4804,7 +4845,8 @@
   },
   {
    "carta": "Gladewalker Ritualist",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Goblin Game",
@@ -4848,7 +4890,8 @@
   },
   {
    "carta": "Guardian of the Ages",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Haktos the Unscarred",
@@ -4856,7 +4899,8 @@
   },
   {
    "carta": "Hallowed Moonlight",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Hammerheim",
@@ -4892,7 +4936,8 @@
   },
   {
    "carta": "Homarid",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Honored Hierarch",
@@ -5029,7 +5074,8 @@
   },
   {
    "carta": "Malicious Malfunction",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Mana Short",
@@ -5045,7 +5091,8 @@
   },
   {
    "carta": "Marath, Will of the Wild",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Mark of Eviction",
@@ -5101,7 +5148,8 @@
   },
   {
    "carta": "Morgue Burst",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Motion Sickness",
@@ -5149,7 +5197,8 @@
   },
   {
    "carta": "Nivix, Aerie of the Firemind",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Noxious Vapors",
@@ -5165,7 +5214,8 @@
   },
   {
    "carta": "Obscura Interceptor",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Oura, the Imitator",
@@ -5337,7 +5387,8 @@
   },
   {
    "carta": "Saproling Infestation",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Savior of Ollenbock",
@@ -5525,7 +5576,8 @@
   },
   {
    "carta": "Talon of Pain",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Tarmogoyf Nest",
