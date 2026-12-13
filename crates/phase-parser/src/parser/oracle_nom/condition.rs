@@ -2568,6 +2568,25 @@ fn parse_source_is_modified(input: &str) -> OracleResult<'_, StaticCondition> {
     .parse(rest)
 }
 
+/// CR 702.1 + CR 702.3b: "<explicit self> has <keyword>" ("if ~ has defender" —
+/// Guardian of the Ages) → `SourceMatchesFilter` over a `WithKeyword` property
+/// filter. Explicit-self subjects only: a bare "it" can name an enchanted or
+/// equipped host, whose keyword is not the source's.
+fn parse_source_has_keyword(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_explicit_self_source_subject(input)?;
+    let (rest, _) = tag("has ").parse(rest)?;
+    let (rest, name) = super::primitives::parse_keyword_name(rest)?;
+    let keyword: Keyword = name.parse().map_err(|_| oracle_err(input))?;
+    Ok((
+        rest,
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::WithKeyword { value: keyword }]),
+            ),
+        },
+    ))
+}
+
 /// CR 701.37: Parse "<subject> is monstrous" → SourceIsMonstrous.
 fn parse_source_is_monstrous(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_source_subject(input)?;
@@ -2754,6 +2773,8 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         parse_source_is_equipped,
         // CR 701.37: "~ is monstrous" / "this creature is monstrous" / etc.
         parse_source_is_monstrous,
+        // CR 702.3b: "~ has defender" (Guardian of the Ages) — source keyword.
+        parse_source_has_keyword,
         // CR 702.171b: "~ is saddled" / "this creature isn't saddled" / etc.
         // (negation composes Not { SourceIsSaddled }).
         parse_source_is_saddled,

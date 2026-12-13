@@ -9239,6 +9239,13 @@ fn extract_if_condition_with_card_name(
         return IfExtraction::hoisted(strip_condition_clause(text, pos, clause_len), condition);
     }
 
+    // CR 603.4 + CR 702.3b: "if ~ has defender, it loses defender and gains
+    // trample" (Guardian of the Ages). The "it" after a source-subject guard is
+    // that source (its nearest antecedent), not the trigger's event object.
+    if let Some(extraction) = try_extract_source_keyword_guard(text, &lower) {
+        return extraction;
+    }
+
     match try_extract_intervening(
         &tp,
         &lower,
@@ -9277,6 +9284,32 @@ fn extract_if_condition_with_card_name(
     }
 
     IfExtraction::absent(text)
+}
+
+/// Leading "if ~ has <keyword>, <effect>" guard; a following bare "it" is the
+/// source and is rewritten to `~` so the effect binds the source.
+fn try_extract_source_keyword_guard(text: &str, lower: &str) -> Option<IfExtraction> {
+    let (rest, keyword) = preceded(
+        tag::<_, _, OracleError<'_>>("if ~ has "),
+        nom_primitives::parse_keyword_name,
+    )
+    .parse(lower)
+    .ok()?;
+    let rest = rest.strip_prefix(", ")?;
+    let keyword: Keyword = keyword.parse().ok()?;
+    let body = &text[text.len() - rest.len()..];
+    let body = match body.strip_prefix("it ") {
+        Some(after) => format!("~ {after}"),
+        None => body.to_string(),
+    };
+    Some(IfExtraction::hoisted(
+        body,
+        TriggerCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(
+                TypedFilter::default().properties(vec![FilterProp::WithKeyword { value: keyword }]),
+            ),
+        },
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

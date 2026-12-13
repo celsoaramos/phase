@@ -1127,3 +1127,61 @@ fn titan_hunter_hits_only_when_no_creature_died() {
 fn titan_hunter_has_no_coverage_gaps() {
     assert_eq!(gaps("Titan Hunter", &["Creature", "Human", "Wizard"], TITAN_HUNTER), Vec::<String>::new());
 }
+
+// ------------------------------------------------------------ Guardian of the Ages
+
+const GUARDIAN_OF_THE_AGES: &str = "Defender (This creature can't attack.)\nWhen a creature attacks you or a planeswalker you control, if this creature has defender, it loses defender and gains trample.";
+
+/// P1 attacks P0, who controls the Guardian (with or without defender); returns
+/// (Guardian has defender, Guardian has trample, the attacker has trample).
+fn guardian_of_the_ages(has_defender: bool) -> (bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let guardian = {
+        let mut b = scenario.add_creature_from_oracle(
+            P0,
+            "Guardian of the Ages",
+            7,
+            7,
+            "When a creature attacks you or a planeswalker you control, if this creature has defender, it loses defender and gains trample.",
+        );
+        if has_defender {
+            b.with_keyword(Keyword::Defender);
+        }
+        b.id()
+    };
+    let attacker = scenario.add_creature(P1, "Raider", 2, 2).id();
+    let mut runner = scenario.build();
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("attack");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let g = &runner.state().objects[&guardian];
+    (
+        g.has_keyword(&Keyword::Defender),
+        g.has_keyword(&Keyword::Trample),
+        runner.state().objects[&attacker].has_keyword(&Keyword::Trample),
+    )
+}
+
+#[test]
+fn guardian_of_the_ages_wakes_itself_when_attacked() {
+    assert_eq!(guardian_of_the_ages(true), (false, true, false));
+    // Control: already without defender, nothing triggers.
+    assert_eq!(guardian_of_the_ages(false), (false, false, false));
+}
+
+#[test]
+fn guardian_of_the_ages_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Guardian of the Ages", &["Artifact", "Creature", "Golem"], &["Defender"], GUARDIAN_OF_THE_AGES),
+        Vec::<String>::new()
+    );
+}
