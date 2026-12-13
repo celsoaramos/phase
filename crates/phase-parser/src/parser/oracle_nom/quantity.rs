@@ -37,11 +37,11 @@ use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::{
     AggregateFunction, AttachmentReferent, CardTypeSetSource, CastManaObjectScope,
     CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator, ControllerRef,
-    CountBinding, CountScope, DamageChannel,
-    DamageKindFilter, DevotionColors, FilterProp, LetterQuery, NameStickerSet, ObjectProperty,
-    ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat,
-    QuantityExpr, QuantityRef, RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter,
-    ThisWayCause, TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
+    CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors, FilterProp,
+    LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
+    PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
+    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
+    TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -8137,7 +8137,11 @@ fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, Quantity
                 relation: CombatRelation::BlockedBySubject { scope: None },
                 subject: CombatRelationSubject::Source,
             },
-            alt((tag(" it's blocking"), tag(" it is blocking"), tag(" ~ is blocking"))),
+            alt((
+                tag(" it's blocking"),
+                tag(" it is blocking"),
+                tag(" ~ is blocking"),
+            )),
         ),
     ))
     .parse(rest)?;
