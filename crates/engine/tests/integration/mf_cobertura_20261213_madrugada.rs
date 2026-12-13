@@ -52,17 +52,6 @@ fn gaps_with_keywords(name: &str, types: &[&str], printed: &[&str], oracle: &str
     engine::game::coverage::card_face_gaps(&face)
 }
 
-fn mana(p: &mut GameScenario, player: PlayerId, colors: &[engine::types::mana::ManaType]) {
-    use engine::types::mana::ManaUnit;
-    p.with_mana_pool(
-        player,
-        colors
-            .iter()
-            .map(|c| ManaUnit::new(*c, engine::types::identifiers::ObjectId(0), false, vec![]))
-            .collect(),
-    );
-}
-
 // ---------------------------------------------------------------- Twisted Sewer-Witch
 
 const SEWER_WITCH: &str = "When this creature enters, create a 1/1 black Rat creature token with \"This creature can't block.\" Then for each Rat you control, create a Wicked Role token attached to that Rat. (If you control another Role on it, put that one into the graveyard. Enchanted creature gets +1/+1. When this token is put into a graveyard, each opponent loses 1 life.)";
