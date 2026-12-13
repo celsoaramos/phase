@@ -3655,6 +3655,20 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         }
     }
 
+    // CR 611.3a + CR 613.1f: the self-subject twin of the attached-subject
+    // "<grant> as long as <cond>. Otherwise, it <grant>" pair (Evolved
+    // Spinoderm: "~ has trample as long as it has two or fewer oil counters on
+    // it. Otherwise, it has hexproof."). Only the complete pair is taken.
+    if let Some(rest) = nom_tag_tp(&tp, "~ ") {
+        if super::super::oracle_nom::primitives::split_once_on(rest.lower, ". otherwise, ").is_ok() {
+            let defs =
+                parse_enchanted_equipped_predicate(rest.original, TargetFilter::SelfRef, &stripped);
+            if defs.len() == 2 {
+                return defs;
+            }
+        }
+    }
+
     // Fall back to the single-return parser.
     let mut defs: Vec<StaticDefinition> = parse_static_line(text).into_iter().collect();
     append_cant_have_keyword_denials(text, &mut defs);

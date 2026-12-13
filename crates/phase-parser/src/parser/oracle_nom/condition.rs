@@ -2954,7 +2954,8 @@ fn parse_there_are_counters_on<'a>(
     input: &'a str,
     source_subject: impl Parser<&'a str, Output = &'a str, Error = OracleError<'a>>,
 ) -> OracleResult<'a, StaticCondition> {
-    let (rest, _) = tag("there are ").parse(input)?;
+    // "there is exactly one tide counter on ~" (Homarid) is the singular form.
+    let (rest, _) = alt((tag("there are "), tag("there is "))).parse(input)?;
     let (rest, (minimum, maximum)) = parse_has_counters_quantity(rest)?;
     let (rest, counters) = parse_counter_noun_match(rest)?;
     let (rest, _) = tag(" on ").parse(rest)?;

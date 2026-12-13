@@ -1746,3 +1746,71 @@ fn talon_of_pain_charges_when_another_source_hits_an_opponent() {
     assert_eq!((runner.state().players[1].life, charge), (18, 1));
     assert_eq!(gaps("Talon of Pain", &["Artifact"], TALON_OF_PAIN), Vec::<String>::new());
 }
+
+// -------------------------------------------------------------------------- Homarid
+
+const HOMARID: &str = "This creature enters with a tide counter on it.\nAt the beginning of your upkeep, put a tide counter on this creature.\nAs long as there is exactly one tide counter on this creature, it gets -1/-1.\nAs long as there are exactly three tide counters on this creature, it gets +1/+1.\nWhenever there are four or more tide counters on this creature, remove all tide counters from it.";
+
+/// Homarid (2/3) with `tide` tide counters; returns its (power, toughness).
+fn homarid_pt(tide: u32) -> (i32, i32) {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let homarid = scenario.add_creature_from_oracle(P0, "Homarid", 2, 3, HOMARID).id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&homarid)
+        .unwrap()
+        .counters
+        .insert(CounterType::Generic("tide".to_string()), tide);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let o = &runner.state().objects[&homarid];
+    (o.power.unwrap_or_default(), o.toughness.unwrap_or_default())
+}
+
+#[test]
+fn homarid_shrinks_at_one_tide_counter_and_grows_at_three() {
+    assert_eq!(homarid_pt(1), (1, 2));
+    assert_eq!(homarid_pt(2), (2, 3));
+    assert_eq!(homarid_pt(3), (3, 4));
+    assert_eq!(gaps("Homarid", &["Creature", "Homarid"], HOMARID), Vec::<String>::new());
+}
+
+// ------------------------------------------------------------------ Evolved Spinoderm
+
+const EVOLVED_SPINODERM: &str = "This creature enters with four oil counters on it.\nThis creature has trample as long as it has two or fewer oil counters on it. Otherwise, it has hexproof.\nAt the beginning of your upkeep, remove an oil counter from this creature. Then if it has no oil counters on it, sacrifice it.";
+
+/// Spinoderm with `oil` oil counters; returns (has trample, has hexproof).
+fn spinoderm_keywords(oil: u32) -> (bool, bool) {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spinoderm = scenario
+        .add_creature_from_oracle(P0, "Evolved Spinoderm", 5, 5, EVOLVED_SPINODERM)
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&spinoderm)
+        .unwrap()
+        .counters
+        .insert(CounterType::Generic("oil".to_string()), oil);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let o = &runner.state().objects[&spinoderm];
+    (o.has_keyword(&Keyword::Trample), o.has_keyword(&Keyword::Hexproof))
+}
+
+#[test]
+fn evolved_spinoderm_has_trample_or_hexproof_by_oil_counters() {
+    assert_eq!(spinoderm_keywords(4), (false, true));
+    assert_eq!(spinoderm_keywords(3), (false, true));
+    assert_eq!(spinoderm_keywords(2), (true, false));
+    assert_eq!(
+        gaps("Evolved Spinoderm", &["Creature", "Phyrexian", "Beast"], EVOLVED_SPINODERM),
+        Vec::<String>::new()
+    );
+}
