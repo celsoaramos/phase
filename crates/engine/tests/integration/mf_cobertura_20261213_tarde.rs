@@ -2061,3 +2061,31 @@ fn weight_of_spires_counts_the_targets_controllers_nonbasic_lands() {
     assert_eq!(runner.state().objects[&foe].damage_marked, 2);
     assert_eq!(gaps("Weight of Spires", &["Instant"], WEIGHT_OF_SPIRES), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Final Punishment
+
+const FINAL_PUNISHMENT: &str = "Target player loses life equal to the damage already dealt to that player this turn.";
+
+/// Bolts `bolted` for 3, then casts Final Punishment at P1; returns P1's life.
+fn final_punishment_life(bolted: engine::types::player::PlayerId) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bolt = scenario
+        .add_spell_to_hand_from_oracle(P0, "Bolt", true, "Bolt deals 3 damage to any target.")
+        .id();
+    let punish = scenario
+        .add_spell_to_hand_from_oracle(P0, "Final Punishment", false, FINAL_PUNISHMENT)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(bolt).free_cast().target_player(bolted).resolve();
+    runner.cast(punish).free_cast().target_player(P1).resolve();
+    runner.state().players[1].life
+}
+
+#[test]
+fn final_punishment_mirrors_the_damage_that_player_took() {
+    assert_eq!(final_punishment_life(P1), 14);
+    // Control: the damage went to P0, so P1 loses nothing.
+    assert_eq!(final_punishment_life(P0), 20);
+    assert_eq!(gaps("Final Punishment", &["Sorcery"], FINAL_PUNISHMENT), Vec::<String>::new());
+}

@@ -4602,7 +4602,17 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
 
                 channel: DamageChannel::Total,
             },
-            tag("damage dealt to target opponent this turn"),
+            alt((
+                tag("damage dealt to target opponent this turn"),
+                // CR 120.1 + CR 608.2c: "the damage already dealt to that player
+                // this turn" (Final Punishment) — "that player" is the spell's
+                // target player.
+                nom::combinator::recognize((
+                    tag("damage "),
+                    opt(tag("already ")),
+                    tag("dealt to that player this turn"),
+                )),
+            )),
         ),
         // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
         // (Tangled Colony's dies trigger) — all damage the source itself was dealt
