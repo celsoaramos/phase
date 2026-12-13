@@ -476,3 +476,43 @@ fn moira_brown_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Venerated Teacher
+
+const VENERATED_TEACHER: &str = "When this creature enters, put two level counters on each creature you control with level up.";
+
+#[test]
+fn venerated_teacher_levels_only_creatures_with_level_up() {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let leveler = scenario
+        .add_creature_from_oracle(P0, "Student", 1, 1, "Level up {1}")
+        .id();
+    let plain = scenario.add_creature(P0, "Plain", 1, 1).id();
+    let theirs = scenario
+        .add_creature_from_oracle(P1, "Their Student", 1, 1, "Level up {1}")
+        .id();
+    let teacher = scenario
+        .add_creature_to_hand_from_oracle(P0, "Venerated Teacher", 2, 2, VENERATED_TEACHER)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(teacher).free_cast().resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let level = |id| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Generic("level".to_string()))
+            .copied()
+            .unwrap_or(0)
+    };
+    assert_eq!(level(leveler), 2);
+    assert_eq!(level(plain), 0);
+    assert_eq!(level(theirs), 0, "only creatures you control");
+}
+
+#[test]
+fn venerated_teacher_has_no_coverage_gaps() {
+    assert_eq!(gaps("Venerated Teacher", &["Creature"], VENERATED_TEACHER), Vec::<String>::new());
+}

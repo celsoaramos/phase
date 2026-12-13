@@ -431,6 +431,10 @@ pub enum KeywordKind {
     /// (like Morph/Mutate) so `FilterProp::HasKeywordKind { Disguise }` can name
     /// the class regardless of the `Disguise(DisguiseCost)` parameter payload.
     Disguise,
+    /// CR 702.87a: Level up — see `Keyword::LevelUp`. A discriminant-level kind so
+    /// "creature with level up" (Venerated Teacher) names the class regardless of
+    /// the `LevelUp(ManaCost)` payload.
+    LevelUp,
     /// CR 702.187: Mayhem — see `Keyword::Mayhem`.
     Mayhem,
     Suspend,
@@ -1813,6 +1817,7 @@ impl Keyword {
             // so `HasKeywordKind { Disguise }` selects face-up disguise creatures
             // rather than being folded into the shared `Unknown` catch-all.
             Keyword::Disguise(_) => KeywordKind::Disguise,
+            Keyword::LevelUp(_) => KeywordKind::LevelUp,
             Keyword::Mayhem(_) => KeywordKind::Mayhem,
             Keyword::Suspend { .. } => KeywordKind::Suspend,
             Keyword::Blitz(_) => KeywordKind::Blitz,
@@ -1895,7 +1900,6 @@ impl Keyword {
             | Keyword::Impending { .. }
             | Keyword::Improvise
             | Keyword::Ingest
-            | Keyword::LevelUp(_)
             | Keyword::LivingMetal
             | Keyword::Melee
             | Keyword::Mentor
