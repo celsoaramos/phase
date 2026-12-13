@@ -838,7 +838,8 @@
   },
   {
    "carta": "Nuclear Fallout",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "O-Kagachi, Vengeful Kami",
@@ -1140,7 +1141,8 @@
   },
   {
    "carta": "Great Unclean One",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Grothama, All-Devouring",
@@ -1205,7 +1207,8 @@
   },
   {
    "carta": "Notorious Throng",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Ochre Jelly",
@@ -1257,7 +1260,8 @@
   },
   {
    "carta": "Urgoros, the Empty One",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Vastwood Hydra",
@@ -1512,7 +1516,8 @@
   },
   {
    "carta": "Thermokarst",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Transmutation Font",
@@ -1528,11 +1533,13 @@
   },
   {
    "carta": "Wasitora, Nekoru Queen",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Whispering Specter",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Aetherflux Conduit",
@@ -1572,7 +1579,8 @@
   },
   {
    "carta": "Contaminated Drink",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Corrupted Shapeshifter",
@@ -1711,8 +1719,8 @@
   },
   {
    "carta": "Predator's Rapport",
-   "estado": "bloqueada",
-   "motivo": "depois de \"Choose target creature you control\" a instrução seguinte não enxerga a criatura (ObjectScope::Demonstrative sem objeto depois de um TargetOnly): até \"that creature's power\", que sai sem aviso, dá 0 de vida"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Primal Adversary",
@@ -1805,7 +1813,8 @@
   },
   {
    "carta": "Winged Hive Tyrant",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Withercrown",
@@ -1838,7 +1847,8 @@
   },
   {
    "carta": "Apothecary White",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Archfiend of Spite",
@@ -2219,7 +2229,8 @@
   },
   {
    "carta": "Arcbound Overseer",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Asmoranomardicadaistinaculdacar",
@@ -2392,7 +2403,8 @@
   },
   {
    "carta": "Herald of Ilharg",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Herigast, Erupting Nullkite",
@@ -2581,7 +2593,8 @@
   },
   {
    "carta": "Sojourner's Companion",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Spare from Evil",
@@ -2685,7 +2698,8 @@
   },
   {
    "carta": "Wild Slash",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Worldfire",
@@ -2721,7 +2735,8 @@
   },
   {
    "carta": "Assassin's Ink",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Aven Soulgazer",
@@ -2793,7 +2808,8 @@
   },
   {
    "carta": "Confounding Conundrum",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Conundrum Sphinx",
@@ -2850,7 +2866,8 @@
   },
   {
    "carta": "Enshrouding Mist",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Ertai's Meddling",
@@ -2874,7 +2891,8 @@
   },
   {
    "carta": "Feast on the Fallen",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Final-Word Phantom",
@@ -2902,7 +2920,8 @@
   },
   {
    "carta": "Frost Augur",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Fumble",
@@ -2926,7 +2945,8 @@
   },
   {
    "carta": "Gray Harbor Merfolk",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Guardian of the Gateless",
@@ -3018,7 +3038,8 @@
   },
   {
    "carta": "Karsus Depthguard",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Kaya, Intangible Slayer",
@@ -3062,7 +3083,8 @@
   },
   {
    "carta": "Maze's Mantle",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Mighty Servant of Leuk-o",
@@ -3214,7 +3236,8 @@
   },
   {
    "carta": "Splinter, Aging Champion",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Squee's Revenge",
@@ -3234,7 +3257,8 @@
   },
   {
    "carta": "Tainted Sigil",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Tangled Skyline",
@@ -3339,7 +3363,8 @@
   },
   {
    "carta": "Amber Gristle O'Maul",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Angel's Trumpet",
@@ -3624,7 +3649,8 @@
   },
   {
    "carta": "Geistlight Snare",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Getaway Car",
@@ -3941,7 +3967,8 @@
   },
   {
    "carta": "Reaper of Night",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Relic Axe",
@@ -4238,7 +4265,8 @@
   },
   {
    "carta": "Woebringer Demon",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Wonderscape Sage",
@@ -4876,7 +4904,8 @@
   },
   {
    "carta": "Icequake",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Ichor Aberration",
@@ -5270,7 +5299,8 @@
   },
   {
    "carta": "Rix Maadi Guildmage",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Rofellos's Gift",
@@ -5551,7 +5581,8 @@
   },
   {
    "carta": "Tunnel Ignus",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-choose"
   },
   {
    "carta": "Turn the Tables",
