@@ -2452,9 +2452,14 @@ fn parse_target_color_condition(
     let (rest, (negated, use_lki)) = parse_target_anaphoric_tense_polarity(rest)?;
     let (rest, _) = opt(tag("a ")).parse(rest)?;
     let (rest, first_color) = nom_primitives::parse_color(rest)?;
-    // CR 105.2: Disjunctive color condition — "white or blue" etc.
-    let (rest, second_color) =
-        opt(preceded(tag(" or "), nom_primitives::parse_color)).parse(rest)?;
+    // CR 105.2: Disjunctive color condition — "white or blue" / "white and/or
+    // blue" (Lithomantic Barrage); a two-color object is either, so both read
+    // as one `Or`.
+    let (rest, second_color) = opt(preceded(
+        alt((tag(" and/or "), tag(" or "))),
+        nom_primitives::parse_color,
+    ))
+    .parse(rest)?;
     // CR 105.2 + CR 205.2a: "a green creature" combines a color predicate
     // with the creature card type on the same anaphoric object.
     let (rest, creature_only) =
@@ -2862,6 +2867,10 @@ fn parse_target_anaphoric_subject(
             tag("that creature"),
             tag("that permanent"),
             tag("that card"),
+            // CR 115.1: "that target" names the parent's target the same way
+            // (Lithomantic Barrage: "It deals 5 damage instead if that target
+            // is white and/or blue").
+            tag("that target"),
         )),
     )
     .parse(input)
@@ -3360,13 +3369,58 @@ pub(super) fn strip_property_conditional(
         _ => ObjectScope::CostPaidObject,
     };
 
-    for (property, qty_ref) in &[
-        ("power", QuantityRef::Power { scope }),
-        ("toughness", QuantityRef::Toughness { scope }),
+    for (property, qty_ref, stat) in &[
+        ("power", QuantityRef::Power { scope }, PtStat::Power),
+        (
+            "toughness",
+            QuantityRef::Toughness { scope },
+            PtStat::Toughness,
+        ),
     ] {
         let pattern = format!(" if its {property} is ");
         if let Some((before, after)) = tp.rsplit_around(&pattern) {
             let after = after.lower.trim_end_matches('.');
+            // CR 115.1 + CR 608.2b: when the instruction itself names a target
+            // ("Destroy target creature if its toughness is …"), "its" is that
+            // target. Read it through the target the way the mana-value form
+            // does (`TargetMatchesFilter`) — the clause-local `CostPaidObject`
+            // referent is never bound to a target, so the gate read 0/absent.
+            let names_target = scope == ObjectScope::CostPaidObject
+                && nom_primitives::scan_contains(before.lower, "target ");
+            let threshold = parse_comparison_suffix(after)
+                .map(|(comparator, value)| (comparator, QuantityExpr::Fixed { value }))
+                .or_else(|| {
+                    all_consuming((
+                        alt((
+                            value(Comparator::LE, tag("less than or equal to ")),
+                            value(Comparator::GE, tag("greater than or equal to ")),
+                        )),
+                        nom_quantity::parse_quantity_ref,
+                    ))
+                    .parse(after)
+                    .ok()
+                    .map(|(_, (comparator, rhs))| (comparator, QuantityExpr::Ref { qty: rhs }))
+                });
+            if names_target {
+                if let Some((comparator, value)) = threshold.clone() {
+                    return (
+                        Some(AbilityCondition::TargetMatchesFilter {
+                            filter: TargetFilter::Typed(TypedFilter {
+                                properties: vec![FilterProp::PtComparison {
+                                    stat: *stat,
+                                    scope: PtValueScope::Current,
+                                    comparator,
+                                    value,
+                                }],
+                                ..TypedFilter::default()
+                            }),
+                            use_lki: false,
+                            subject_slot: None,
+                        }),
+                        before.original.to_string(),
+                    );
+                }
+            }
 
             if let Some((comparator, value)) = parse_comparison_suffix(after) {
                 return (
@@ -3376,6 +3430,20 @@ pub(super) fn strip_property_conditional(
                         },
                         comparator,
                         rhs: QuantityExpr::Fixed { value },
+                    }),
+                    before.original.to_string(),
+                );
+            }
+            // CR 208.1 + CR 608.2h: against a counted quantity ("less than or
+            // equal to the number of cards in your graveyard").
+            if let Some((comparator, rhs)) = threshold {
+                return (
+                    Some(AbilityCondition::QuantityCheck {
+                        lhs: QuantityExpr::Ref {
+                            qty: qty_ref.clone(),
+                        },
+                        comparator,
+                        rhs,
                     }),
                     before.original.to_string(),
                 );

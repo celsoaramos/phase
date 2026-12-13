@@ -7130,10 +7130,21 @@ pub(crate) fn parse_controls_permanent_object<'a>(
     // " than you" so the isolated type text and the trailing remainder both stay
     // in original case. `split_once_on_lower` is a structural boundary lookup
     // (permitted), not parsing dispatch.
-    if let Some(((), after_verb)) = nom_on_lower(rest, &lower, |i| {
+    // "fewer" is the same comparison with `LT` (Voice of Many: "each opponent
+    // who controls fewer creatures than you").
+    if let Some((comparator, after_verb)) = nom_on_lower(rest, &lower, |i| {
         let (i, _) = tag("who ").parse(i)?;
-        let (i, _) = alt((tag("controls more "), tag("control more "))).parse(i)?;
-        Ok((i, ()))
+        alt((
+            value(
+                Comparator::GT,
+                alt((tag("controls more "), tag("control more "))),
+            ),
+            value(
+                Comparator::LT,
+                alt((tag("controls fewer "), tag("control fewer "))),
+            ),
+        ))
+        .parse(i)
     }) {
         let after_verb_lower = after_verb.to_lowercase();
         if let Some((type_text, comparative_remainder)) =
@@ -7154,12 +7165,7 @@ pub(crate) fn parse_controls_permanent_object<'a>(
                 // than silently mis-counting.
                 _ => return None,
             };
-            return Some((
-                Comparator::GT,
-                you_count,
-                bare_filter,
-                comparative_remainder,
-            ));
+            return Some((comparator, you_count, bare_filter, comparative_remainder));
         }
     }
 

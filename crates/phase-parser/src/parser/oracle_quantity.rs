@@ -586,9 +586,10 @@ pub(crate) fn parse_quantity_ref_with_context(
         ))
         .parse(rest)
         {
-            if let Some((comparator, count, filter, remainder)) =
-                parse_controls_permanent_object(predicate_input, ctx)
-            {
+            if let Some((comparator, count, filter, remainder)) = parse_controls_permanent_object(
+                predicate_input,
+                &mut ctx.clone_player_antecedents(),
+            ) {
                 if remainder.trim().is_empty() {
                     return Some(QuantityRef::PlayerCount {
                         filter: PlayerFilter::ControlsCount {
@@ -3521,6 +3522,35 @@ fn parse_for_each_clause_with_they_controller(
     ) {
         if rest.is_empty() {
             return Some(qty);
+        }
+    }
+
+    // CR 109.4 + CR 109.5: "opponent who controls fewer creatures than you"
+    // (Voice of Many) / "player who controls more lands than you" — the same
+    // player population the "the number of opponents who control …" count
+    // reads, through the shared `parse_controls_permanent_object` core.
+    if let Ok((predicate_input, relation)) = alt((
+        value(
+            PlayerRelation::Opponent,
+            tag::<_, _, OracleError<'_>>("opponent "),
+        ),
+        value(PlayerRelation::All, tag("player ")),
+    ))
+    .parse(lower.as_str())
+    {
+        if let Some((comparator, count, filter, remainder)) =
+            parse_controls_permanent_object(predicate_input, &mut ctx.clone_player_antecedents())
+        {
+            if remainder.trim().is_empty() {
+                return Some(QuantityRef::PlayerCount {
+                    filter: PlayerFilter::ControlsCount {
+                        relation,
+                        filter,
+                        comparator,
+                        count: Box::new(count),
+                    },
+                });
+            }
         }
     }
 

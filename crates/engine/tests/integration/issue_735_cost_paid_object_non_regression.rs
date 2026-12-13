@@ -124,22 +124,13 @@ fn tribute_entering_power_2_puts_counters_not_draw() {
     );
 }
 
-/// NON-REGRESSION (Ent's Fury): the fix must NOT perturb Ent's Fury's
-/// resolution. Its "if its power is 4 or greater" clause has no trigger subject
-/// (None), so Edit B's `_ => CostPaidObject` fall-through leaves the condition
-/// as `Power{CostPaidObject} GE 4` — exactly the pre-fix parse (locked in the
-/// parser SHAPE test `ents_fury_keeps_cost_paid_object_scope`). This runtime
-/// test proves the spell still resolves cleanly with its behavior unchanged:
-/// the pump sub-ability applies (4/4 → 5/5) and the target survives its own
-/// fight against a 3/3.
-///
-/// Note: `Power{CostPaidObject}` binds the ability's cost/sacrifice referent,
-/// not a spell's target (see `game/quantity.rs` — `CostPaidObject` is
-/// deliberately NOT a "maybe the target" fallback). So the counter clause is
-/// gated on an empty cost referent both before AND after this fix — the point
-/// of this non-regression test is that the fix changes nothing here.
+/// Ent's Fury: "Put a +1/+1 counter on target creature you control if its
+/// power is 4 or greater." The gate reads the TARGET's power (CR 115.1 +
+/// CR 608.2b), so a 4/4 gets the counter (5/5), then +1/+1 (6/6), and survives
+/// fighting a 3/3. Before, the gate read an unbound cost referent and the
+/// counter never landed.
 #[test]
-fn ents_fury_resolves_unchanged_pump_applies() {
+fn ents_fury_counter_lands_on_a_power_four_target() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     // P0's own creature (the counter/pump/fight subject) at power 4.
@@ -163,17 +154,15 @@ fn ents_fury_resolves_unchanged_pump_applies() {
     // opponent (a creature you don't control).
     let outcome = runner.cast(spell).target_objects(&[ally, enemy]).resolve();
 
-    // The pump sub-ability (unconditional +1/+1 until end of turn) applies,
-    // proving Ent's Fury resolved through its chain unchanged by the fix.
+    // Counter (4 -> 5) and the unconditional +1/+1 pump (5 -> 6).
     assert_eq!(
         outcome.state().objects[&ally].power,
-        Some(5),
-        "Ent's Fury's +1/+1 pump must still apply to the target (4 -> 5)"
+        Some(6),
+        "a power-4 target gets the +1/+1 counter and the pump (4 -> 6)"
     );
-    // The target survives the fight (5/5 after pump vs a 3/3 dealing 3).
     assert_eq!(
         outcome.state().objects[&ally].zone,
         Zone::Battlefield,
-        "the pumped 5/5 target survives fighting a 3/3"
+        "the 6/6 target survives fighting a 3/3"
     );
 }
