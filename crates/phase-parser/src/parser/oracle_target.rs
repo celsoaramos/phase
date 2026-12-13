@@ -10957,11 +10957,20 @@ fn parse_relative_core_type_list(input: &str) -> OracleResult<'_, Vec<TypeFilter
     let mut type_filters = vec![first];
 
     while let Ok((after_separator, _)) = parse_relative_core_type_separator(rest) {
-        let Ok((after_type, next_type)) = parse_relative_core_type_leg(after_separator) else {
+        if let Ok((after_type, next_type)) = parse_relative_core_type_leg(after_separator) {
+            type_filters.push(next_type);
+            rest = after_type;
+            continue;
+        }
+        // CR 205.3: a later leg may name a subtype instead of a card type
+        // ("permanent you control that's a creature or Vehicle" — Ao, the
+        // Dawn Sky). Without this leg the list stopped at "creature" and the
+        // "or Vehicle" disjunct was dropped, narrowing the population.
+        let Some((subtype, after_subtype)) = parse_relative_subtype_leg(after_separator) else {
             break;
         };
-        type_filters.push(next_type);
-        rest = after_type;
+        type_filters.push(TypeFilter::Subtype(subtype));
+        rest = after_subtype;
     }
 
     Ok((rest, type_filters))
