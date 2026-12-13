@@ -8961,7 +8961,13 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
 fn parse_same_name_suffix(text: &str) -> Option<(FilterProp, usize)> {
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
-    let (rest, _) = tag::<_, _, OracleError<'_>>("with the same name as ")
+    // "land on the battlefield with the same name as …" (Strata Scythe): the
+    // battlefield is where a counted permanent already is, so the zone words
+    // ride along with the name relation.
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>("on the battlefield ")),
+        tag::<_, _, OracleError<'_>>("with the same name as "),
+    )
         .parse(trimmed)
         .ok()?;
     let (after, prop) = alt((
@@ -8973,6 +8979,13 @@ fn parse_same_name_suffix(text: &str) -> Option<(FilterProp, usize)> {
         value(
             FilterProp::SameNameAsParentTarget,
             (tag("that "), parse_same_name_referent_noun),
+        ),
+        // CR 607.2a + CR 201.2: "the exiled card" — the card the source's
+        // imprint/linked ability exiled (Strata Scythe: "for each land on the
+        // battlefield with the same name as the exiled card").
+        value(
+            FilterProp::SameNameAsExiledBySource,
+            tag("the exiled card"),
         ),
     ))
     .parse(rest)

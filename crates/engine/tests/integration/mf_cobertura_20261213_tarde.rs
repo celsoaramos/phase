@@ -462,3 +462,63 @@ fn crown_of_gondor_equips_cheaper_for_the_monarch() {
 fn crown_of_gondor_has_no_coverage_gaps() {
     assert_eq!(gaps("Crown of Gondor", &["Legendary", "Artifact", "Equipment"], CROWN_OF_GONDOR), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Strata Scythe
+
+const STRATA_SCYTHE: &str = "Imprint — When this Equipment enters, search your library for a land card, exile it, then shuffle.\nEquipped creature gets +1/+1 for each land on the battlefield with the same name as the exiled card.\nEquip {3}";
+
+/// Answers prompts, picking a non-empty card selection when one is offered (the search).
+fn answer_prompts_picking_cards(runner: &mut GameRunner) {
+    use engine::types::actions::GameAction;
+    for _ in 0..12 {
+        let waiting = format!("{:?}", runner.state().waiting_for);
+        if waiting.starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::SelectCards { cards } if !cards.is_empty()))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer the prompt");
+    }
+}
+
+/// Casts the Scythe with `imprinted` as the only land in the library, equips it to a
+/// 2/2 and returns that creature's power. Two Forests and one Island are on the battlefield.
+fn strata_scythe_bonus(imprinted: &str) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_land_to_library_top(P0, imprinted);
+    scenario.with_library_top(P0, &["Filler"]);
+    let bearer = scenario.add_creature(P0, "Bearer", 2, 2).id();
+    scenario.add_land_from_oracle(P0, "Forest", "");
+    scenario.add_land_from_oracle(P0, "Forest", "");
+    scenario.add_land_from_oracle(P0, "Island", "");
+    let scythe = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Strata Scythe", STRATA_SCYTHE)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(scythe).free_cast().commit();
+    for _ in 0..4 {
+        runner.advance_until_stack_empty();
+        answer_prompts_picking_cards(&mut runner);
+    }
+    engine::game::effects::attach::attach_to(runner.state_mut(), scythe, bearer);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&bearer].power.unwrap_or_default() - 2
+}
+
+#[test]
+fn strata_scythe_counts_lands_named_like_the_exiled_card() {
+    assert_eq!(strata_scythe_bonus("Forest"), 2);
+    assert_eq!(strata_scythe_bonus("Island"), 1);
+}
+
+#[test]
+fn strata_scythe_has_no_coverage_gaps() {
+    assert_eq!(gaps("Strata Scythe", &["Artifact", "Equipment"], STRATA_SCYTHE), Vec::<String>::new());
+}
