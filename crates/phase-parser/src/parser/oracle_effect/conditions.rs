@@ -2886,6 +2886,10 @@ fn parse_target_anaphoric_subject(
             // (Lithomantic Barrage: "It deals 5 damage instead if that target
             // is white and/or blue").
             tag("that target"),
+            // CR 608.2c + CR 603.10a: "the creature" in a death trigger's rider
+            // names the creature that died (Anax, Hardened in the Forge: "If the
+            // creature had power 4 or greater, create two of those tokens instead").
+            tag("the creature"),
         )),
     )
     .parse(input)

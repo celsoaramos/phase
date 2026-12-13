@@ -11723,6 +11723,38 @@ fn parse_opponent_comparison_conditions(input: &str) -> OracleResult<'_, StaticC
         ));
     }
 
+    // CR 402.1: "an opponent has at least N more cards in hand than you"
+    // (Teachings of the Archaics) — the hand-size twin of the life form above.
+    if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("has at least ").parse(rest) {
+        if let Ok((rest2, n)) = parse_number(rest2) {
+            if let Ok((rest2, _)) =
+                tag::<_, _, OracleError<'_>>(" more cards in hand than you").parse(rest2)
+            {
+                return Ok((
+                    rest2,
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::HandSize {
+                                player: PlayerScope::Opponent {
+                                    aggregate: AggregateFunction::Max,
+                                },
+                            },
+                        },
+                        comparator: Comparator::GE,
+                        rhs: QuantityExpr::Offset {
+                            inner: Box::new(QuantityExpr::Ref {
+                                qty: QuantityRef::HandSize {
+                                    player: PlayerScope::Controller,
+                                },
+                            }),
+                            offset: n as i32,
+                        },
+                    },
+                ));
+            }
+        }
+    }
+
     // "an opponent has at least N more life than you"
     if let Ok((rest2, _)) = tag::<_, _, OracleError<'_>>("has at least ").parse(rest) {
         let (rest2, n) = parse_number(rest2)?;

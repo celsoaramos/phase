@@ -21,9 +21,21 @@ fn answer_prompts(runner: &mut GameRunner) {
 
 #[allow(dead_code)]
 fn gaps(name: &str, types: &[&str], oracle: &str) -> Vec<String> {
+    gaps_with_keywords(name, types, &[], oracle)
+}
+
+/// `gaps` for a card with printed keywords ("Reach"), which the card data lists
+/// apart from the rules text.
+fn gaps_with_keywords(name: &str, types: &[&str], printed: &[&str], oracle: &str) -> Vec<String> {
+    use engine::types::keywords::Keyword;
     let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
-    let parsed = engine::parser::parse_oracle_text(oracle, name, &[], &types, &[]);
-    let mut keywords = Vec::new();
+    let printed: Vec<String> = printed.iter().map(|k| k.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &printed, &types, &[]);
+    let mut keywords: Vec<Keyword> = printed
+        .iter()
+        .filter_map(|k| k.parse::<Keyword>().ok())
+        .filter(|k| !matches!(k, Keyword::Unknown(_)))
+        .collect();
     keywords.extend(parsed.extracted_keywords.iter().cloned());
     let face = engine::types::card::CardFace {
         name: name.to_string(),
@@ -162,4 +174,119 @@ fn avarice_amulet_goes_to_the_chosen_opponent_when_the_creature_dies() {
         runner.advance_until_stack_empty();
         assert_eq!(runner.state().objects[&amulet].controller, chosen);
     }
+}
+
+// ---------------------------------------------------------------- Teachings of the Archaics
+
+const TEACHINGS: &str = "If an opponent has more cards in hand than you, draw two cards. Draw three cards instead if an opponent has at least four more cards in hand than you.";
+
+fn teachings_draws(opponent_hand: usize) -> i64 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["L1", "L2", "L3", "L4", "L5"]);
+    let names: Vec<String> = (0..opponent_hand).map(|i| format!("Card {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    scenario.with_cards_in_hand(P1, &refs);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Teachings of the Archaics", false, TEACHINGS)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).free_cast().resolve().hand_drawn(P0)
+}
+
+#[test]
+fn teachings_of_the_archaics_draws_three_with_four_more_cards() {
+    assert_eq!(teachings_draws(0), 0);
+    assert_eq!(teachings_draws(3), 2);
+    assert_eq!(teachings_draws(4), 3);
+}
+
+#[test]
+fn teachings_of_the_archaics_has_no_coverage_gaps() {
+    assert_eq!(gaps("Teachings of the Archaics", &["Sorcery"], TEACHINGS), Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------- Anax, Hardened in the Forge
+
+const ANAX: &str = "Anax's power is equal to your devotion to red.\nWhenever Anax or another nontoken creature you control dies, create a 1/1 red Satyr creature token with \"This token can't block.\" If the creature had power 4 or greater, create two of those tokens instead.";
+
+fn anax_satyrs(dying_power: i32) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Anax, Hardened in the Forge", 0, 2, ANAX);
+    let victim = scenario.add_creature(P0, "Victim", dying_power, 3).id();
+    let bolt = scenario.add_bolt_to_hand(P0);
+    let mut runner = scenario.build();
+    runner.cast(bolt).free_cast().target_objects(&[victim]).resolve();
+    runner.advance_until_stack_empty();
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[id].name.contains("Satyr"))
+        .count()
+}
+
+#[test]
+fn anax_makes_two_satyrs_only_for_a_big_creature() {
+    assert_eq!(anax_satyrs(2), 1);
+    assert_eq!(anax_satyrs(4), 2);
+}
+
+#[test]
+fn anax_has_no_coverage_gaps() {
+    assert_eq!(gaps("Anax, Hardened in the Forge", &["Legendary", "Enchantment", "Creature", "God"], ANAX), Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------- Earth Rumble Wrestlers
+
+const EARTH_RUMBLE: &str = "Reach\nThis creature gets +1/+0 and has trample as long as you control a land creature or a land entered the battlefield under your control this turn.";
+
+/// 0 = nothing; 1 = a land creature on the battlefield; 2 = a land played this turn.
+fn wrestlers_power(case: u8) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let wrestlers = scenario
+        .add_creature_from_oracle(P0, "Earth Rumble Wrestlers", 3, 4, EARTH_RUMBLE)
+        .id();
+    if case == 1 {
+        scenario.add_creature(P0, "Dryad Arbor", 1, 1);
+    }
+    let land = scenario.add_land_to_hand(P0, "Forest").id();
+    let mut runner = scenario.build();
+    if case == 1 {
+        let arbor = runner
+            .state()
+            .battlefield
+            .iter()
+            .copied()
+            .find(|id| runner.state().objects[id].name == "Dryad Arbor")
+            .unwrap();
+        let obj = runner.state_mut().objects.get_mut(&arbor).unwrap();
+        obj.card_types.core_types.push(engine::types::card_type::CoreType::Land);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    if case == 2 {
+        let card_id = runner.state().objects[&land].card_id;
+        runner
+            .act(engine::types::actions::GameAction::PlayLand { object_id: land, card_id })
+            .expect("play the land");
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&wrestlers].power.unwrap_or_default()
+}
+
+#[test]
+fn earth_rumble_wrestlers_pumps_with_land_creature_or_landfall() {
+    assert_eq!(wrestlers_power(0), 3);
+    assert_eq!(wrestlers_power(1), 4);
+    assert_eq!(wrestlers_power(2), 4);
+}
+
+#[test]
+fn earth_rumble_wrestlers_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Earth Rumble Wrestlers", &["Creature"], &["Reach"], EARTH_RUMBLE),
+        Vec::<String>::new()
+    );
 }
