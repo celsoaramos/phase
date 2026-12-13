@@ -8388,6 +8388,32 @@ fn extract_if_condition_with_card_name(
     // Guard: must not be followed by " from" (zone-specific variant).
     if let Some(pos) = tp.find("if you cast it") {
         let after = &lower[pos + "if you cast it".len()..];
+        // CR 207.2c: Addendum on a permanent — "When this Aura enters, if you cast
+        // it during your main phase, …" (Sentinel's Mark). A spell resolves in the
+        // step it was cast (the stack must be empty for a step to end, CR 500.2),
+        // so the enters trigger sees the phase the spell was cast in.
+        const MAIN_PHASE_SUFFIX: &str = " during your main phase";
+        if after.starts_with(MAIN_PHASE_SUFFIX) {
+            return IfExtraction::hoisted(
+                strip_condition_clause(
+                    text,
+                    pos,
+                    "if you cast it".len() + MAIN_PHASE_SUFFIX.len(),
+                ),
+                TriggerCondition::And {
+                    conditions: vec![
+                        TriggerCondition::WasCast {
+                            zone: None,
+                            controller: None,
+                            owner: None,
+                        },
+                        TriggerCondition::CastDuringPhase {
+                            phases: vec![Phase::PreCombatMain, Phase::PostCombatMain],
+                        },
+                    ],
+                },
+            );
+        }
         if !after.starts_with(" from") {
             return IfExtraction::hoisted(
                 strip_condition_clause(text, pos, "if you cast it".len()),

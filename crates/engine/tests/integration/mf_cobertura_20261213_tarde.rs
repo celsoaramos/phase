@@ -889,3 +889,42 @@ fn druidic_satchel_gains_life_only_off_a_noncreature_nonland_card() {
 fn druidic_satchel_has_no_coverage_gaps() {
     assert_eq!(gaps("Druidic Satchel", &["Artifact"], DRUIDIC_SATCHEL), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Sentinel's Mark
+
+const SENTINELS_MARK: &str = "Flash\nEnchant creature\nEnchanted creature gets +1/+2 and has vigilance.\nAddendum — When this Aura enters, if you cast it during your main phase, enchanted creature gains lifelink until end of turn.";
+
+/// Flashes the Mark onto a 2/2 during `phase`; returns (toughness, lifelink).
+fn sentinels_mark(phase: Phase) -> (i32, bool) {
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(phase);
+    let host = scenario.add_creature(P0, "Mark Host", 2, 2).id();
+    let aura = scenario
+        .add_spell_to_hand(P0, "Sentinel's Mark", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(&["flash", "enchant"], SENTINELS_MARK)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(aura).free_cast().target_object(host).resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let obj = &runner.state().objects[&host];
+    (obj.toughness.unwrap_or_default(), obj.has_keyword(&Keyword::Lifelink))
+}
+
+#[test]
+fn sentinels_mark_gives_lifelink_only_when_cast_in_a_main_phase() {
+    assert_eq!(sentinels_mark(Phase::PreCombatMain), (4, true));
+    // Control: flashed in during combat — the Aura still attaches, no lifelink.
+    assert_eq!(sentinels_mark(Phase::BeginCombat), (4, false));
+}
+
+#[test]
+fn sentinels_mark_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Sentinel's Mark", &["Enchantment", "Aura"], &["Flash", "Enchant"], SENTINELS_MARK),
+        Vec::<String>::new()
+    );
+}
