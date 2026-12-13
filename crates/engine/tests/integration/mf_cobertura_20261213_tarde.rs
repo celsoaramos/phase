@@ -1087,3 +1087,43 @@ fn first_response_and_paladin_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------------- Titan Hunter
+
+const TITAN_HUNTER: &str = "At the beginning of each player's end step, if no creatures died this turn, this creature deals 4 damage to that player.\n{1}{B}, Sacrifice a creature: You gain 4 life.";
+
+/// P0's own end step with Titan Hunter out ("each player's end step" includes
+/// its controller); `death` kills a creature earlier in the turn. Returns P0's life.
+fn titan_hunter(death: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    scenario.with_library_top(P1, &["Filler", "Filler"]);
+    scenario.add_creature_from_oracle(P0, "Titan Hunter", 4, 4, TITAN_HUNTER);
+    let victim = scenario.add_creature(P1, "Victim", 1, 1).id();
+    let bolt = scenario
+        .add_spell_to_hand_from_oracle(P0, "Zap", true, "Zap deals 1 damage to any target.")
+        .id();
+    let mut runner = scenario.build();
+    if death {
+        runner.cast(bolt).free_cast().target_object(victim).resolve();
+        runner.advance_until_stack_empty();
+    }
+    runner.pass_both_players();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().players[0].life
+}
+
+#[test]
+fn titan_hunter_hits_only_when_no_creature_died() {
+    assert_eq!(titan_hunter(false), 16);
+    // Control: a creature died this turn.
+    assert_eq!(titan_hunter(true), 20);
+}
+
+#[test]
+fn titan_hunter_has_no_coverage_gaps() {
+    assert_eq!(gaps("Titan Hunter", &["Creature", "Human", "Wizard"], TITAN_HUNTER), Vec::<String>::new());
+}

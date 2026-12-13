@@ -8942,6 +8942,11 @@ fn parse_creature_died_this_turn_conditions(input: &str) -> OracleResult<'_, Sta
     alt((
         parse_creatures_died_this_turn_threshold,
         parse_died_under_control_this_turn,
+        // CR 700.4: "no creatures died this turn" (Titan Hunter) → count == 0.
+        value(
+            make_quantity_comparison(creatures_died_this_turn_ref(), Comparator::EQ, 0),
+            tag("no creatures died this turn"),
+        ),
         // "a creature died this turn" (Morbid) → zone-change count >= 1
         value(
             make_quantity_ge(creatures_died_this_turn_ref(), 1),
