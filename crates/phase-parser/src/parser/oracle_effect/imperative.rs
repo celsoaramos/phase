@@ -1430,6 +1430,37 @@ fn parse_discard_unless_filter<'a>(
 /// Mirrors `AbilityCost::Discard.filter` so the trigger-effect discard on
 /// Dokuchi Silencer ("you may discard a creature card") preserves the same
 /// filter data as cost-form discards like "Discard a creature card:".
+/// CR 701.9a + CR 201.2a: the card phrase of "discard all <phrase>" — the
+/// plain card-type phrase ("nonland cards") or a qualified one read in the
+/// singular ("cards with that name" → "card with that name", Cabal Therapy).
+fn parse_discard_all_card_filter(tail: &str) -> Option<TargetFilter> {
+    if let Some(filter) = parse_discard_card_filter(tail) {
+        return Some(filter);
+    }
+    let (_, (head, qualifier)) = (
+        take_until::<_, _, OracleError<'_>>("cards "),
+        preceded(tag("cards "), nom::combinator::rest),
+    )
+        .parse(tail)
+        .ok()?;
+    // CR 201.2a: in a discard, "that name" is the name the spell had the
+    // player choose (Cabal Therapy) — the same chosen-name leg as "with the
+    // chosen name". A source with no chosen name matches nothing.
+    let qualifier = if qualifier == "with that name" {
+        "with the chosen name"
+    } else {
+        qualifier
+    };
+    let singular = format!("{head}card {qualifier}");
+    let (filter, rest) = parse_type_phrase_folding(&singular);
+    let keeps_qualifier = !matches!(
+        &filter,
+        TargetFilter::Typed(TypedFilter { properties, .. }) if properties.is_empty()
+    );
+    (rest.trim().is_empty() && keeps_qualifier && !matches!(filter, TargetFilter::Any))
+        .then_some(filter)
+}
+
 pub(crate) fn parse_discard_card_filter(tail: &str) -> Option<TargetFilter> {
     let (filter, remainder) = parse_type_phrase_folding(tail);
     let is_bare_card = matches!(
@@ -2166,6 +2197,33 @@ pub(super) fn parse_targeted_action_ast(
                 unless_filter: None,
                 filter: None,
             });
+        }
+        // CR 701.9a + CR 608.2c: "discard[s] all <filter> cards" (Amnesia,
+        // Persecute, Void) — every card in the discarding player's hand that
+        // matches the filter. The count is the hand size (an upper bound the
+        // resolver clamps to the eligible cards), so the discard is forced and
+        // takes them all.
+        // "all other …" (Noxious Vapors) excludes cards an earlier choice kept,
+        // which this filter cannot name — left to the honest gap.
+        if let Ok((rest, _)) = (
+            tag::<_, _, OracleError<'_>>("all "),
+            nom::combinator::not(tag("other ")),
+        )
+            .parse(after_discard)
+        {
+            if let Some(filter) = parse_discard_all_card_filter(rest.trim_end_matches(['.', ' '])) {
+                return Some(TargetedImperativeAst::Discard {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::HandSize {
+                            player: PlayerScope::Target,
+                        },
+                    },
+                    random: false,
+                    up_to: false,
+                    unless_filter: None,
+                    filter: Some(filter),
+                });
+            }
         }
         // CR 701.9a: "discard any number of [filter] cards" — opt-choice
         // discard where the player picks any 0..hand-size. Encoded as
@@ -4429,6 +4487,11 @@ pub(super) fn parse_hand_reveal_ast(
     // This function only handles hand-related reveals.
 
     if nom_primitives::scan_contains(lower, "hand") {
+        // CR 608.2c: "reveals their hand and discards …" is two instructions;
+        // the reveal must not swallow the discard (Amnesia, Persecute).
+        if nom_primitives::scan_contains(after_reveal_lower, "hand and discards ") {
+            return None;
+        }
         let (target, card_filter) =
             parse_hand_reveal_target_and_card_filter(after_reveal_lower, ctx);
         // CR 701.20a: a counted reveal ("X cards from their hand", "a card at

@@ -71404,11 +71404,15 @@ fn anaphor_color_cards_are_unchanged_by_the_printed_qualifier_arm() {
                 .any(|d| effect_filter_has_chosen_color(&d.effect)),
             "{name}: the anaphor form must NOT be consumed by the printed-qualifier arm"
         );
-        // NEGATIVE 2: no new coverage regression.
+        // NEGATIVE 2: no new coverage regression. Persecute's discard of
+        // "cards of that color" is an honest gap (CR 608.2c): its chosen
+        // colour does not persist (F1), so the discard cannot be carried — it
+        // used to be swallowed by the reveal, silently discarding nothing.
+        let expected_gaps = usize::from(name == "Persecute");
         assert_eq!(
             nodes.iter().filter(|d| is_unimplemented_def(d)).count(),
-            0,
-            "{name}: no clause may lower to Unimplemented"
+            expected_gaps,
+            "{name}: only the anaphor discard may lower to Unimplemented"
         );
     }
 }
