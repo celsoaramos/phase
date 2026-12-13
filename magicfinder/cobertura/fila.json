@@ -221,15 +221,19 @@
   },
   {
    "carta": "Call the Coppercoats",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'X is the number of creatures those opponents control' com 'any number of target opponents' pede um controlador que seja TODOS os jogadores alvo; ControllerRef só lê o primeiro jogador alvo e o próprio tipo proíbe um terceiro Target* sem refatorar para TargetPlayer { constraint }"
   },
   {
    "carta": "Dire Fleet Daredevil",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'If that spell would be put into a graveyard, exile it instead' depois de 'You may cast it this turn': a permissão com prazo vira PlayFromExile, que não tem campo de redirecionamento do cemitério (só ExileWithAltCost/CastFromZone têm); vale para toda a classe 'exile X; você pode conjurá-la neste turno; se fosse para o cemitério, …'"
   },
   {
    "carta": "One Ring to Rule Them All",
-   "estado": "aberta"
+   "estado": "parcial",
+   "branch": "card/mf-cobertura-20261213-21",
+   "motivo": "capítulo III corrigido (antes contava as criaturas de todos os cemitérios; agora só o do oponente da vez); segue lacuna o capítulo I 'mills cards equal to your Ring-bearer's power': não há referência ao portador do Anel como quantidade (ObjectScope/FilterProp novos)"
   },
   {
    "carta": "Papalymo Totolymo",
@@ -248,11 +252,13 @@
   },
   {
    "carta": "Biomancer's Familiar",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'The next time target creature adapts this turn, it adapts as though it had no +1/+1 counters on it' pede um efeito de uso único que altera a checagem de marcadores do adaptar; o motor não guarda esse estado"
   },
   {
    "carta": "Lord of the Nazgûl",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'protection from Ring-bearers': a checagem de proteção só lê características do objeto-fonte, e ser portador do Anel é estado do jogo (GameState.ring_bearer)"
   },
   {
    "carta": "Master Biomancer",
