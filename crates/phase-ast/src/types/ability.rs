@@ -39477,6 +39477,9 @@ pub enum TriggerCondition {
     /// permanent is harnessed. Mirrors `ClassLevelGE`'s "active only past a
     /// per-object designation" gating.
     SourceIsHarnessed,
+    /// CR 701.37b: True when the source permanent is monstrous ("Whenever ~
+    /// deals combat damage to a player, if ~ is monstrous" — Polis Crusher).
+    SourceIsMonstrous,
     /// CR 701.52a + CR 702.159a: Visit ability on a numbered attraction line —
     /// the roll from `AttractionVisited` must fall within the printed range.
     AttractionVisitRoll { min: u8, max: u8 },
@@ -39991,6 +39994,7 @@ impl TriggerCondition {
             | TriggerCondition::SolveConditionMet
             | TriggerCondition::ClassLevelGE { .. }
             | TriggerCondition::SourceIsHarnessed
+            | TriggerCondition::SourceIsMonstrous
             | TriggerCondition::AttractionVisitRoll { .. }
             | TriggerCondition::WasCast { .. }
             | TriggerCondition::WasPlayed

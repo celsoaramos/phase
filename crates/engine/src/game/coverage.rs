@@ -5068,6 +5068,7 @@ fn fmt_trigger_condition(
         TC::SolveConditionMet => "solve condition met".into(),
         TC::ClassLevelGE { level } => format!("class level ≥ {level}"),
         TC::SourceIsHarnessed => "source is harnessed".into(),
+        TC::SourceIsMonstrous => "source is monstrous".into(),
         TC::AttractionVisitRoll { min, max } => format!("attraction roll {min}-{max}"),
         TC::WasCast { zone, .. } => match zone {
             Some(z) => format!("cast from {}", fmt_zone(z)),
@@ -10766,6 +10767,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::SolveConditionMet
         | TriggerCondition::ClassLevelGE { .. }
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::AttractionVisitRoll { .. }
         | TriggerCondition::WasCast { .. }
         | TriggerCondition::WasPlayed

@@ -2027,6 +2027,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::SourceIsAttacking
         | TriggerCondition::SourceIsTransformed
         | TriggerCondition::SourceIsFaceUp
@@ -7403,6 +7404,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
         | TriggerCondition::SourceIsHarnessed
+        | TriggerCondition::SourceIsMonstrous
         | TriggerCondition::SourceIsAttacking
         | TriggerCondition::SourceIsTransformed
         | TriggerCondition::SourceIsFaceUp

@@ -630,3 +630,64 @@ fn gatewatch_beacon_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------------ Polis Crusher
+
+const POLIS_CRUSHER_HIT: &str = "Whenever this creature deals combat damage to a player, if this creature is monstrous, destroy target enchantment that player controls.";
+
+/// The Crusher (monstrous or not) hits P1, who controls an enchantment; returns
+/// whether that enchantment was destroyed.
+fn polis_crusher_destroys(monstrous: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    scenario.with_library_top(P1, &["Filler", "Filler"]);
+    let crusher = scenario
+        .add_creature_from_oracle(P0, "Polis Crusher", 4, 4, POLIS_CRUSHER_HIT)
+        .id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P1, "Glorious Anthem", "Creatures you control get +1/+1.")
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&crusher).unwrap().monstrous = monstrous;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(crusher, AttackTarget::Player(P1))])
+        .expect("attack");
+    for _ in 0..10 {
+        answer_prompts(&mut runner);
+        if runner.state().stack.is_empty() {
+            if runner.state().players[1].life < 20 {
+                break;
+            }
+            runner.pass_both_players();
+        } else {
+            runner.resolve_top();
+        }
+    }
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[1].life, 16, "the Crusher connected");
+    runner.state().objects[&aura].zone == engine::types::zones::Zone::Graveyard
+}
+
+#[test]
+fn polis_crusher_destroys_an_enchantment_only_when_monstrous() {
+    assert!(polis_crusher_destroys(true));
+    assert!(!polis_crusher_destroys(false));
+}
+
+#[test]
+fn polis_crusher_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Polis Crusher",
+            &["Creature", "Cyclops"],
+            &["Trample", "Protection"],
+            "Trample, protection from enchantments\n{4}{R}{G}: Monstrosity 3. (If this creature isn't monstrous, put three +1/+1 counters on it and it becomes monstrous.)\nWhenever this creature deals combat damage to a player, if this creature is monstrous, destroy target enchantment that player controls."
+        ),
+        Vec::<String>::new()
+    );
+}

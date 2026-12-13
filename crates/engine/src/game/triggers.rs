@@ -17568,6 +17568,10 @@ fn evaluate_trigger_condition_with_source(
         TriggerCondition::SourceIsHarnessed => {
             source_context.is_some_and(|source| source.source_read(state).harnessed())
         }
+        // CR 701.37b: the monstrous designation, read like harnessed.
+        TriggerCondition::SourceIsMonstrous => {
+            source_context.is_some_and(|source| source.source_read(state).monstrous())
+        }
         TriggerCondition::AttractionVisitRoll { min, max } => trigger_event
             .and_then(|e| match e {
                 GameEvent::AttractionVisited { roll, .. } => Some(*roll),

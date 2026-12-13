@@ -7312,6 +7312,8 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         // (static-only), this bridges so the ∞ ability-word gate reaches the
         // trigger's `condition`.
         StaticCondition::SourceIsHarnessed => Some(TriggerCondition::SourceIsHarnessed),
+        // CR 701.37b: "if ~ is monstrous" (Polis Crusher) — 1:1 bridge.
+        StaticCondition::SourceIsMonstrous => Some(TriggerCondition::SourceIsMonstrous),
 
         // CR 103.1: Starting-player status — 1:1 bridge. Radiant Smite's
         // Cycling trigger reads "if you weren't the starting player".
@@ -7548,7 +7550,6 @@ pub fn static_condition_to_trigger_condition(sc: &StaticCondition) -> Option<Tri
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::SourceIsPaired
-        | StaticCondition::SourceIsMonstrous
         // CR 110.5b + CR 611.2b: `IsTapped { scope }` is a duration-only
         // target-relative tap condition (Zygon Infiltrator's copy duration). It
         // is never produced as an intervening-if, so there is no

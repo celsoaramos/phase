@@ -709,6 +709,9 @@ pub struct TriggerSourceContext {
     pub echo_due: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub harnessed: bool,
+    /// CR 701.37b: the source was monstrous when observed ("if ~ is monstrous").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub monstrous: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saddled_by: Vec<ObjectId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -812,6 +815,9 @@ impl std::fmt::Debug for TriggerSourceContext {
         }
         if self.harnessed {
             debug.field("harnessed", &self.harnessed);
+        }
+        if self.monstrous {
+            debug.field("monstrous", &self.monstrous);
         }
         if !self.saddled_by.is_empty() {
             debug.field("saddled_by", &self.saddled_by);
@@ -1206,6 +1212,14 @@ impl<'context, 'state> TriggerSourceRead<'context, 'state> {
         match self {
             Self::ExactLive(object) => object.harnessed,
             Self::Latched(context) => context.harnessed,
+        }
+    }
+
+    /// CR 701.37b: whether the source is (or, latched, was) monstrous.
+    pub fn monstrous(self) -> bool {
+        match self {
+            Self::ExactLive(object) => object.monstrous,
+            Self::Latched(context) => context.monstrous,
         }
     }
 
@@ -37227,6 +37241,7 @@ impl GameState {
                 is_saddled: _,
                 echo_due: _,
                 harnessed: _,
+                monstrous: _,
                 saddled_by: _,
                 convoked_creatures: _,
                 case_state: _,

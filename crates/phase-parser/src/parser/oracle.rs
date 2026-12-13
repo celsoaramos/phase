@@ -4400,6 +4400,7 @@ fn ability_word_to_trigger_condition(
         // CR 702.186b: the ∞ ability word gates its triggered ability on the
         // harnessed designation.
         StaticCondition::SourceIsHarnessed => Some(TriggerCondition::SourceIsHarnessed),
+        StaticCondition::SourceIsMonstrous => Some(TriggerCondition::SourceIsMonstrous),
         _ => None,
     }
 }
