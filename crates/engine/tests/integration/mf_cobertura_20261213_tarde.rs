@@ -2033,3 +2033,31 @@ fn infernal_kirin_hand() -> Vec<String> {
 fn infernal_kirin_discards_cards_matching_the_spells_mana_value() {
     assert_eq!(infernal_kirin_hand(), vec!["Forest".to_string(), "One Drop".to_string()]);
 }
+
+// ---------------------------------------------------------------- Weight of Spires
+
+const WEIGHT_OF_SPIRES: &str = "Weight of Spires deals damage to target creature equal to the number of nonbasic lands that creature's controller controls.";
+
+#[test]
+fn weight_of_spires_counts_the_targets_controllers_nonbasic_lands() {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let foe = scenario.add_creature(P1, "Foe", 5, 5).id();
+    for name in ["Their Dual", "Their Fetch"] {
+        scenario.add_land_from_oracle(P1, name, "{T}: Add {C}.");
+    }
+    scenario.add_basic_land(P1, ManaColor::Red);
+    for name in ["My Dual", "My Fetch", "My Tower", "My Port"] {
+        scenario.add_land_from_oracle(P0, name, "{T}: Add {C}.");
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Weight of Spires", true, WEIGHT_OF_SPIRES)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).free_cast().target_object(foe).resolve();
+    // Two nonbasic lands under the target's controller; not P0's four, not
+    // the basic Mountain.
+    assert_eq!(runner.state().objects[&foe].damage_marked, 2);
+    assert_eq!(gaps("Weight of Spires", &["Instant"], WEIGHT_OF_SPIRES), Vec::<String>::new());
+}
