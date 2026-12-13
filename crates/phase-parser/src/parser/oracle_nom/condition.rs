@@ -12453,6 +12453,12 @@ pub fn parse_zone_changed_this_way_head_scoped(
                 (Some(crate::types::zones::Zone::Graveyard), ThisWayVerb::Die),
                 tag("put into a graveyard"),
             ),
+            // CR 406.1 + CR 608.2c: "if a card is put into exile this way"
+            // (Corpse Appraiser, Mysterious Limousine) names the exile arrival.
+            value(
+                (Some(crate::types::zones::Zone::Exile), ThisWayVerb::Exile),
+                tag("put into exile"),
+            ),
         ))
         .parse(rest)?,
         ThisWayVerbScope::BattlefieldEntry => value(

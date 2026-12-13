@@ -1848,3 +1848,39 @@ fn crown_hunter_hireling_attacks_only_the_monarch() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Corpse Appraiser
+
+const CORPSE_APPRAISER: &str = "When this creature enters, exile up to one target creature card from a graveyard. If a card is put into exile this way, look at the top three cards of your library, then put one of those cards into your hand and the rest into your graveyard.";
+
+/// Casts the Appraiser with or without a creature card to exile; returns
+/// (P0 hand size, P0 graveyard size).
+fn corpse_appraiser(with_corpse: bool) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["A", "B", "C", "D"]);
+    let appraiser = scenario
+        .add_creature_to_hand_from_oracle(P0, "Corpse Appraiser", 3, 3, CORPSE_APPRAISER)
+        .id();
+    let corpse = with_corpse.then(|| scenario.add_creature_to_graveyard(P1, "Corpse", 2, 2).id());
+    let mut runner = scenario.build();
+    let cast = runner.cast(appraiser).free_cast();
+    let cast = match corpse {
+        Some(corpse) => cast.target_object(corpse),
+        None => cast,
+    };
+    cast.resolve();
+    runner.advance_until_stack_empty();
+    answer_prompts_picking_cards(&mut runner);
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    (st.players[0].hand.len(), st.players[0].graveyard.len())
+}
+
+#[test]
+fn corpse_appraiser_digs_only_after_exiling_a_card() {
+    assert_eq!(corpse_appraiser(true), (1, 2));
+    // Control: nothing to exile, so no look at the library.
+    assert_eq!(corpse_appraiser(false), (0, 0));
+    assert_eq!(gaps("Corpse Appraiser", &["Creature", "Zombie", "Detective"], CORPSE_APPRAISER), Vec::<String>::new());
+}
