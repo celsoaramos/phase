@@ -3029,10 +3029,24 @@ fn parse_has_counters_axes(
     input: &str,
 ) -> OracleResult<'_, (CounterConditionSubject, CounterMatch, u32, Option<u32>)> {
     let (rest, subject) = parse_counter_condition_subject(input)?;
-    let (rest, _) = tag("has ").parse(rest)?;
+    // CR 122.1: "doesn't have a [type] counter on it" (Shatterskull Charger) is
+    // the "has no [type] counters" bound spelled as a negated verb.
+    let (rest, negated) = alt((
+        value(false, tag("has ")),
+        value(true, alt((tag("doesn't have "), tag("does not have ")))),
+    ))
+    .parse(rest)?;
 
     // Quantity axis: produces (minimum, maximum).
-    let (rest, (minimum, maximum)) = parse_has_counters_quantity(rest)?;
+    let (rest, (minimum, maximum)) = if negated {
+        value(
+            (0u32, Some(0u32)),
+            alt((tag("a "), tag("any "), tag("an "))),
+        )
+        .parse(rest)?
+    } else {
+        parse_has_counters_quantity(rest)?
+    };
 
     // Counter type axis: typed first for robustness — a typed token like
     // "loyalty counter" shares no prefix with bare "counter", so branch
@@ -3156,6 +3170,13 @@ fn parse_has_counters_quantity(input: &str) -> OracleResult<'_, (u32, Option<u32
         value(
             (1u32, None),
             nom::combinator::peek(alt((tag("counters"), tag("counter")))),
+        ),
+        // CR 122.1: the same unquantified plural with a counter type — "if ~ has
+        // loyalty counters on it" (Gatewatch Beacon) means at least one. Gated on
+        // the plural noun followed by " on " so a count word never lands here.
+        value(
+            (1u32, None),
+            nom::combinator::peek((parse_counter_type_typed, tag(" counters on "))),
         ),
     ))
     .parse(input)

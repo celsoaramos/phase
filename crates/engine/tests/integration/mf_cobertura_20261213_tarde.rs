@@ -522,3 +522,111 @@ fn strata_scythe_counts_lands_named_like_the_exiled_card() {
 fn strata_scythe_has_no_coverage_gaps() {
     assert_eq!(gaps("Strata Scythe", &["Artifact", "Equipment"], STRATA_SCYTHE), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------- Shatterskull Charger
+
+const SHATTERSKULL_RETURN: &str = "At the beginning of your end step, if this creature doesn't have a +1/+1 counter on it, return it to its owner's hand.";
+
+/// Runs P0's end step with the Charger carrying `counters` +1/+1 counters;
+/// returns whether it went back to hand.
+fn shatterskull_returns(counters: u32) -> bool {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    scenario.with_library_top(P1, &["Filler", "Filler"]);
+    let charger = scenario
+        .add_creature_from_oracle(P0, "Shatterskull Charger", 4, 4, SHATTERSKULL_RETURN)
+        .id();
+    scenario.with_counter(charger, CounterType::Plus1Plus1, counters);
+    let mut runner = scenario.build();
+    runner.pass_both_players();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().objects[&charger].zone == engine::types::zones::Zone::Hand
+}
+
+#[test]
+fn shatterskull_charger_returns_only_without_a_counter() {
+    assert!(shatterskull_returns(0));
+    assert!(!shatterskull_returns(1));
+}
+
+#[test]
+fn shatterskull_charger_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Shatterskull Charger",
+            &["Creature", "Elemental"],
+            &["Kicker", "Trample", "Haste"],
+            "Kicker {2}\nTrample, haste\nIf this creature was kicked, it enters with a +1/+1 counter on it.\nAt the beginning of your end step, if this creature doesn't have a +1/+1 counter on it, return it to its owner's hand."
+        ),
+        Vec::<String>::new()
+    );
+}
+
+// --------------------------------------------------------------- Gatewatch Beacon
+
+const GATEWATCH_MOVE: &str = "Whenever a planeswalker you control enters, if this artifact has loyalty counters on it, you may move a loyalty counter from this artifact onto that planeswalker.";
+
+/// The Beacon holds `beacon` loyalty counters when a 3-loyalty planeswalker enters;
+/// returns (beacon counters, planeswalker loyalty) afterwards.
+fn gatewatch_beacon(beacon: u32) -> (u32, u32) {
+    use engine::types::actions::GameAction;
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let lamp = scenario
+        .add_artifact_from_oracle(P0, "Gatewatch Beacon", GATEWATCH_MOVE)
+        .id();
+    scenario.with_counter(lamp, CounterType::Loyalty, beacon);
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Walker", "Gideon", 3, "+1: You gain 1 life.")
+        .id();
+    let mut runner = scenario.build();
+    engine::game::zones::move_to_zone(runner.state_mut(), walker, engine::types::zones::Zone::Hand, &mut Vec::new());
+    // A planeswalker built from rules text alone has no printed loyalty: give it 3
+    // so it enters with three loyalty counters (CR 306.5b).
+    runner.state_mut().objects.get_mut(&walker).unwrap().printed_loyalty =
+        Some(engine::types::card::PrintedLoyalty::Fixed(3));
+    runner.cast(walker).free_cast().commit();
+    for _ in 0..8 {
+        runner.advance_until_stack_empty();
+        if format!("{:?}", runner.state().waiting_for).starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        // Accept the "you may"; otherwise answer the first offered choice.
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true, .. }))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer");
+    }
+    (
+        runner.state().objects[&lamp].counters.get(&CounterType::Loyalty).copied().unwrap_or(0),
+        runner.state().objects[&walker].loyalty.unwrap_or(0),
+    )
+}
+
+#[test]
+fn gatewatch_beacon_moves_a_loyalty_counter_onto_the_new_planeswalker() {
+    assert_eq!(gatewatch_beacon(3), (2, 4));
+    // Control: an empty Beacon gives nothing.
+    assert_eq!(gatewatch_beacon(0), (0, 3));
+}
+
+#[test]
+fn gatewatch_beacon_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps(
+            "Gatewatch Beacon",
+            &["Artifact"],
+            "This artifact enters with three loyalty counters on it.\n{T}: Add {W}.\nWhenever a planeswalker you control enters, if this artifact has loyalty counters on it, you may move a loyalty counter from this artifact onto that planeswalker."
+        ),
+        Vec::<String>::new()
+    );
+}

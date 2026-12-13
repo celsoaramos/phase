@@ -1308,6 +1308,12 @@ fn resolve_counter_target(text: &str, ctx: &mut ParseContext) -> TargetFilter {
         // CR 608.2k + CR 301.5a: Trigger-context "that creature" → triggering source.
         return TargetFilter::TriggeringSource;
     }
+    if is_trigger_subject_demonstrative(text, ctx) {
+        // CR 608.2k: "onto that planeswalker" in "Whenever a planeswalker you
+        // control enters, … move a loyalty counter from ~ onto that
+        // planeswalker" (Gatewatch Beacon) is the object that entered.
+        return TargetFilter::TriggeringSource;
+    }
     // CR 608.2c: the fallback reads only the caller's player antecedents, so a
     // "that player controls" suffix binds to the player the ability already
     // named. Object anaphors are settled by the guards above, never here.
@@ -1315,6 +1321,29 @@ fn resolve_counter_target(text: &str, ctx: &mut ParseContext) -> TargetFilter {
     #[cfg(debug_assertions)]
     assert_no_compound_remainder(_rem, text);
     t
+}
+
+/// "that <permanent noun>" naming the trigger's subject, when no earlier clause of
+/// the chain offers a typed object for the demonstrative to point back to.
+fn is_trigger_subject_demonstrative(text: &str, ctx: &ParseContext) -> bool {
+    if ctx.parent_target_available
+        || !matches!(&ctx.subject, Some(subject) if !matches!(subject, TargetFilter::SelfRef | TargetFilter::Any))
+    {
+        return false;
+    }
+    let parsed: Result<_, nom::Err<OracleError<'_>>> = (
+        tag("that "),
+        alt((
+            tag("planeswalker"),
+            tag("permanent"),
+            tag("artifact"),
+            tag("enchantment"),
+            tag("land"),
+        )),
+        nom::combinator::eof,
+    )
+        .parse(text.trim_end_matches('.'));
+    parsed.is_ok()
 }
 
 /// CR 122.8: Parse "put its counters on [target]" / "put those counters on
