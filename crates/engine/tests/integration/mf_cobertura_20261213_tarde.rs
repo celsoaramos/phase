@@ -1814,3 +1814,37 @@ fn evolved_spinoderm_has_trample_or_hexproof_by_oil_counters() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------ Crown-Hunter Hireling
+
+const CROWN_HUNTER: &str = "When this creature enters, you become the monarch.\nThis creature can't attack unless defending player is the monarch.";
+
+/// Can the Hireling attack P1 when `monarch` holds the designation?
+fn crown_hunter_can_attack(monarch: Option<engine::types::player::PlayerId>) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hireling = scenario
+        .add_creature_from_oracle(P0, "Crown-Hunter Hireling", 4, 4, CROWN_HUNTER)
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().monarch = monarch;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hireling, AttackTarget::Player(P1))])
+        .is_ok()
+        && runner.state().combat.as_ref().is_some_and(|c| {
+            c.attackers.iter().any(|a| a.object_id == hireling)
+        })
+}
+
+#[test]
+fn crown_hunter_hireling_attacks_only_the_monarch() {
+    assert!(crown_hunter_can_attack(Some(P1)));
+    assert!(!crown_hunter_can_attack(Some(P0)));
+    assert!(!crown_hunter_can_attack(None));
+    assert_eq!(
+        gaps("Crown-Hunter Hireling", &["Creature", "Ogre", "Mercenary"], CROWN_HUNTER),
+        Vec::<String>::new()
+    );
+}

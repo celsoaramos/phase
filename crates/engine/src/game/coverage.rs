@@ -11607,11 +11607,15 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::SourceIsBlocking => ("SourceIsBlocking", Handled),
         StaticCondition::SourceIsBlocked => ("SourceIsBlocked", Handled),
         // CR 725.1: Controller binds at every mode; RecipientController binds
-        // at CantUntap (CR 502.3 + CR 303.4m). A mode that cannot bind this
+        // at CantUntap (CR 502.3 + CR 303.4m); DefendingPlayer binds at
+        // CantAttack (CR 508.1c + CR 508.5). A mode that cannot bind this
         // subject is replaced by `gate_static_condition`'s gap marker before
         // reaching coverage, and export integrity checks that gate again.
         StaticCondition::IsMonarch {
-            player: PlayerScope::Controller | PlayerScope::RecipientController,
+            player:
+                PlayerScope::Controller
+                | PlayerScope::RecipientController
+                | PlayerScope::DefendingPlayer,
         } => ("IsMonarch", Handled),
         StaticCondition::IsMonarch { .. } => ("IsMonarch", Unhandled),
         // Digital-only Alchemy (no CR entry): same scope rule as the monarch
@@ -25763,9 +25767,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             let mode = StaticMode::CantUntap;
             assert!(mode.binds_designation_scope(&scope));
         }
+        // CR 508.1c + CR 508.5: the defending player binds at attack
+        // declaration (Crown-Hunter Hireling).
+        assert_eq!(
+            static_condition_feature(&StaticCondition::IsMonarch {
+                player: PlayerScope::DefendingPlayer,
+            })
+            .1,
+            FeatureSupport::Handled,
+        );
+        assert!(StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer));
+        assert!(!StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer));
         for scope in [
             PlayerScope::ScopedPlayer,
-            PlayerScope::DefendingPlayer,
             PlayerScope::Target,
             PlayerScope::Opponent {
                 aggregate: AggregateFunction::Max,

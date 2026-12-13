@@ -17269,14 +17269,17 @@ impl StaticMode {
     /// Which designation subject this mode's enforcement point can bind.
     /// Controller is supplied by every source (CR 109.5). CantUntap supplies
     /// the affected permanent (CR 502.3 + CR 303.4m + CR 611.3a); attack
-    /// declaration can supply a defender (CR 508.1c + CR 508.5), but no
-    /// designation resolver binds it here yet. A new mode must be paired with
+    /// declaration supplies a defender (CR 508.1c + CR 508.5) to `CantAttack`.
+    /// A new mode must be paired with
     /// a printed card and an enforcement-path test before joining a row.
     pub fn binds_designation_scope(&self, scope: &PlayerScope) -> bool {
         match scope {
             PlayerScope::Controller => true,
             PlayerScope::RecipientController => matches!(self, StaticMode::CantUntap),
-            PlayerScope::DefendingPlayer => false,
+            // CR 508.1c + CR 508.5: attack declaration binds the defending
+            // player of the proposed attack (`layers::designation_player`).
+            // Crown-Hunter Hireling is the printed card.
+            PlayerScope::DefendingPlayer => matches!(self, StaticMode::CantAttack),
             // Engine limitation, not CR-mandated: these scopes have no binding
             // authority in this static enforcement context.
             PlayerScope::ScopedPlayer
@@ -18132,6 +18135,12 @@ impl StaticCondition {
                 StaticCondition::DefendingPlayerControls { .. }
                     | StaticCondition::AnyPlayerAttackedYouLastTurn {
                         scope: AttackedYouScope::AttackedPlayer
+                    }
+                    // CR 508.5 + CR 725.1: "unless defending player is the
+                    // monarch" (Crown-Hunter Hireling) reads the proposed
+                    // attack's defending player.
+                    | StaticCondition::IsMonarch {
+                        player: PlayerScope::DefendingPlayer
                     }
             )
         })

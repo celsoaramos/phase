@@ -1536,8 +1536,9 @@ impl ConditionContext {
         match scope {
             PlayerScope::Controller => true,
             PlayerScope::RecipientController => self.recipient.is_some(),
-            // No static designation resolver currently binds this subject.
-            PlayerScope::DefendingPlayer => false,
+            // CR 508.5: bound by the proposed attack under validation (the
+            // per-pairing authority defers a defender-anchored condition there).
+            PlayerScope::DefendingPlayer => self.declared_attack.is_some(),
             // Engine limitation, not CR-mandated: no binding authority for
             // these scopes is carried by this layer evaluation context.
             PlayerScope::ScopedPlayer
@@ -1624,7 +1625,12 @@ fn static_condition_has_unanswerable_designation_anchor(
     context: ConditionContext,
 ) -> bool {
     condition.has_unanswerable_designation_anchor(|designation, scope| {
-        context.binds_designation_scope(scope) && designation_is_held(state, designation)
+        // CR 725.1: with the defending player bound, "defending player is the
+        // monarch" is simply false while no one is the monarch — a vacant
+        // designation does not leave the proposed attack unanswered.
+        context.binds_designation_scope(scope)
+            && (matches!(scope, PlayerScope::DefendingPlayer)
+                || designation_is_held(state, designation))
     })
 }
 
@@ -1645,8 +1651,11 @@ fn designation_player(
             .recipient
             .and_then(|id| state.objects.get(&id))
             .map(|object| object.controller),
-        PlayerScope::DefendingPlayer
-        | PlayerScope::ScopedPlayer
+        // CR 508.5: the defending player of the proposed attack.
+        PlayerScope::DefendingPlayer => context
+            .declared_attack
+            .and_then(|target| crate::game::combat::defending_player_for_target(state, target)),
+        PlayerScope::ScopedPlayer
         | PlayerScope::Target
         | PlayerScope::Opponent { .. }
         | PlayerScope::AllPlayers { .. }
@@ -2157,7 +2166,10 @@ fn condition_uses_recipient_context(condition: &StaticCondition) -> bool {
         // CR 303.4m + CR 611.3a: resolve a recipient-anchored monarch subject
         // for each affected object, not once against the source.
         StaticCondition::IsMonarch { player } => {
-            matches!(player, PlayerScope::RecipientController)
+            matches!(
+                player,
+                PlayerScope::RecipientController | PlayerScope::DefendingPlayer
+            )
         }
         // Digital-only Alchemy (no CR entry): same recipient-anchored
         // subject rule as the monarch arm above.

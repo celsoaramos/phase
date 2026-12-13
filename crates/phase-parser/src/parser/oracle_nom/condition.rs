@@ -1939,6 +1939,9 @@ fn parse_monarch_identity_subject(input: &str) -> OracleResult<'_, PlayerScope> 
             PlayerScope::ScopedPlayer,
             alt((tag("that player is "), tag("that opponent is "))),
         ),
+        // CR 508.5: "unless defending player is the monarch" (Crown-Hunter
+        // Hireling).
+        value(PlayerScope::DefendingPlayer, tag("defending player is ")),
     ))
     .parse(input)
 }
