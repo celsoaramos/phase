@@ -18611,6 +18611,9 @@ pub enum ParsedCondition {
         filter: PlayerFilter,
         minimum: usize,
     },
+    /// CR 725.1: True when the activating player is the monarch ("This ability
+    /// costs {3} less to activate if you're the monarch" — Crown of Gondor).
+    IsMonarch,
     /// CR 702.131a: True when the activating player has the city's blessing.
     HasCityBlessing,
     /// CR 702.195b: True when the activating player has the enduring story designation.

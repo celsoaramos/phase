@@ -304,6 +304,11 @@ fn static_condition_to_restriction_condition(
         }),
         // Player-state leaves with an exact restriction evaluator.
         StaticCondition::HasCityBlessing => Some(ParsedCondition::HasCityBlessing),
+        // CR 725.1: "you're the monarch" — the activating player's own
+        // designation. Any other player scope has no restriction carrier.
+        StaticCondition::IsMonarch {
+            player: crate::types::ability::PlayerScope::Controller,
+        } => Some(ParsedCondition::IsMonarch),
         // CR 702.179e: max speed is a player-state leaf in the same sense as the
         // city's blessing — a designation read off the scoped player, with no
         // filter or quantity to approximate. Both readings call

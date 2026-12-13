@@ -398,3 +398,67 @@ fn tangled_colony_makes_a_rat_per_damage_dealt_to_it() {
 fn tangled_colony_has_no_coverage_gaps() {
     assert_eq!(gaps("Tangled Colony", &["Creature"], TANGLED_COLONY), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Crown of Gondor
+
+const CROWN_OF_GONDOR: &str = "Equipped creature gets +1/+1 for each creature you control.\nWhen a legendary creature you control enters, if there is no monarch, you become the monarch.\nEquip {4}. This ability costs {3} less to activate if you're the monarch.";
+
+/// Tries to equip the Crown with exactly one colorless mana in pool.
+fn crown_equips_for_one(monarch: bool) -> bool {
+    use engine::types::mana::{ManaType, ManaUnit};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bearer = scenario.add_creature(P0, "Bearer", 2, 2).id();
+    let crown = scenario
+        .add_artifact_from_oracle(P0, "Crown of Gondor", CROWN_OF_GONDOR)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::Colorless, engine::types::identifiers::ObjectId(0), false, vec![])],
+    );
+    let mut runner = scenario.build();
+    if monarch {
+        runner.state_mut().monarch = Some(P0);
+    }
+    let equip = runner.state().objects[&crown]
+        .abilities
+        .iter()
+        .position(|a| format!("{:?}", a.ability_tag).contains("Equip"))
+        .expect("the Crown has an equip ability");
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let announced = runner.act(GameAction::ActivateAbility {
+        source_id: crown,
+        ability_index: equip,
+        payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+    });
+    if announced.is_err() {
+        return false;
+    }
+    for _ in 0..8 {
+        let step = match runner.state().waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(bearer)),
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            _ => break,
+        };
+        if runner.act(step).is_err() {
+            return false;
+        }
+    }
+    runner.advance_until_stack_empty();
+    runner.state().objects[&crown].attached_to.is_some()
+}
+
+#[test]
+fn crown_of_gondor_equips_cheaper_for_the_monarch() {
+    assert!(crown_equips_for_one(true));
+    assert!(!crown_equips_for_one(false));
+}
+
+#[test]
+fn crown_of_gondor_has_no_coverage_gaps() {
+    assert_eq!(gaps("Crown of Gondor", &["Legendary", "Artifact", "Equipment"], CROWN_OF_GONDOR), Vec::<String>::new());
+}
