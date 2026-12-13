@@ -8233,9 +8233,15 @@ fn parse_object_put_into_graveyard_from_battlefield_this_turn(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_article(input)?;
+    // CR 404.1: "into your graveyard" (Kami of Transience) — a card goes to its
+    // owner's graveyard, so the possessive is an ownership filter.
     let suffix = " was put into a graveyard from the battlefield this turn";
-    let (rest, type_text) = take_until(suffix).parse(rest)?;
-    let (rest, _) = tag(suffix).parse(rest)?;
+    let your_suffix = " was put into your graveyard from the battlefield this turn";
+    let (rest, (type_text, yours)) = alt((
+        map(terminated(take_until(suffix), tag(suffix)), |t| (t, false)),
+        map(terminated(take_until(your_suffix), tag(your_suffix)), |t| (t, true)),
+    ))
+    .parse(rest)?;
     let (filter, leftover) = parse_type_phrase_folding(type_text.trim());
     if !leftover.trim().is_empty() || filter == TargetFilter::Any {
         return Err(nom::Err::Error(nom::error::Error::new(
@@ -8243,6 +8249,11 @@ fn parse_object_put_into_graveyard_from_battlefield_this_turn(
             nom::error::ErrorKind::Fail,
         )));
     }
+    let filter = if yours {
+        add_owned_with_props(filter, ControllerRef::You, &[])
+    } else {
+        filter
+    };
 
     Ok((
         rest,

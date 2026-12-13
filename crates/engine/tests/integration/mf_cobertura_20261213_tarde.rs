@@ -691,3 +691,71 @@ fn polis_crusher_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------------------- Kami of Transience
+
+const KAMI_RETURN: &str = "At the beginning of each end step, if an enchantment was put into your graveyard from the battlefield this turn, you may return this card from your graveyard to your hand.";
+
+/// The Kami waits in P0's graveyard; P0 destroys an enchantment owned by
+/// `owner`, then the end step comes. Returns whether the Kami went to hand.
+fn kami_returns(owner: PlayerId) -> bool {
+    use engine::types::actions::GameAction;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PostCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    scenario.with_library_top(P1, &["Filler", "Filler"]);
+    let kami = {
+        let mut b = scenario.add_creature_to_graveyard(P0, "Kami of Transience", 2, 2);
+        b.from_oracle_text(KAMI_RETURN);
+        b.id()
+    };
+    let anthem = scenario
+        .add_enchantment_from_oracle(owner, "Glorious Anthem", "Creatures you control get +1/+1.")
+        .id();
+    let shatter = scenario
+        .add_spell_to_hand_from_oracle(P0, "Erase", true, "Destroy target enchantment.")
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(shatter).free_cast().target_object(anthem).commit();
+    runner.advance_until_stack_empty();
+    runner.pass_both_players();
+    for _ in 0..8 {
+        runner.advance_until_stack_empty();
+        if format!("{:?}", runner.state().waiting_for).starts_with("Priority") {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true, .. }))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = pick else { break };
+        runner.act(action).expect("answer");
+    }
+    assert_eq!(
+        runner.state().objects[&anthem].zone,
+        engine::types::zones::Zone::Graveyard
+    );
+    runner.state().objects[&kami].zone == engine::types::zones::Zone::Hand
+}
+
+#[test]
+fn kami_of_transience_returns_after_your_enchantment_dies() {
+    assert!(kami_returns(P0));
+    // Control: the destroyed enchantment went to the opponent's graveyard.
+    assert!(!kami_returns(P1));
+}
+
+#[test]
+fn kami_of_transience_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords(
+            "Kami of Transience",
+            &["Creature", "Spirit"],
+            &["Trample"],
+            "Trample\nWhenever you cast an enchantment spell, put a +1/+1 counter on this creature.\nAt the beginning of each end step, if an enchantment was put into your graveyard from the battlefield this turn, you may return this card from your graveyard to your hand."
+        ),
+        Vec::<String>::new()
+    );
+}
