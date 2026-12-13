@@ -194,23 +194,30 @@
   },
   {
    "carta": "Kambal, Profiteering Mayor",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'for each of them, create a tapped token that's a copy of it' num gatilho em lote ('one or more tokens … enter'): o motor não tem alvo 'cada membro do lote do gatilho' (TriggeringSource lê um só evento) e só uma ficha seria copiada; precisa de filtro/iteração sobre os membros do lote"
   },
   {
    "carta": "Titan's Presence",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-16",
+   "motivo": "já sem lacuna na base (card/mf-cobertura-20261213-choose); o teste de partida desta branch confere que exila pelo poder da carta revelada"
   },
   {
    "carta": "Aminatou, the Fateshifter",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "−6 'Choose left or right. Each player gains control of all nonland permanents … controlled by the next player in the chosen direction': o motor não tem direção de assento nem troca de controle em massa para o vizinho (fan_out_control_boundary)"
   },
   {
    "carta": "Ao, the Dawn Sky",
-   "estado": "aberta"
+   "estado": "parcial",
+   "branch": "card/mf-cobertura-20261213-16",
+   "motivo": "modo 2 corrigido ('that's a creature or Vehicle' agora lê a perna de subtipo); modo 1 segue lacuna: o Dig não tem teto de 'total mana value 4 or less' na escolha"
   },
   {
    "carta": "Auntie Ool, Cursewretch",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'Ward—Blight 2': o pagamento 'a menos que' não sabe cobrar Blight (escolher criatura e pôr os marcadores -1/-1 cai em payment_failed) e não existe WardCost de Blight; o gatilho de marcadores já joga"
   },
   {
    "carta": "Call the Coppercoats",
