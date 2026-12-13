@@ -435,3 +435,44 @@ fn chong_and_lily_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Moira Brown, Guide Author
+
+const MOIRA_BROWN: &str = "When Moira Brown enters, create a colorless Book Equipment artifact token named Wasteland Survival Guide with \"Equipped creature gets +1/+1 for each quest counter among permanents you control\" and equip {1}.\nWhenever you attack, put a quest counter on target nonland permanent you control.";
+
+#[test]
+fn moira_browns_guide_counts_quest_counters_among_your_permanents() {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bearer = scenario.add_creature(P0, "Bearer", 2, 2).id();
+    let mine = scenario.add_artifact_from_oracle(P0, "Quest Board", "").id();
+    let theirs = scenario.add_artifact_from_oracle(P1, "Their Board", "").id();
+    scenario.with_counter(mine, CounterType::Generic("quest".to_string()), 3);
+    scenario.with_counter(theirs, CounterType::Generic("quest".to_string()), 4);
+    let moira = scenario
+        .add_creature_to_hand_from_oracle(P0, "Moira Brown, Guide Author", 2, 3, MOIRA_BROWN)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(moira).free_cast().resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let guide = state
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| state.objects[id].name == "Wasteland Survival Guide")
+        .expect("the Guide token");
+    engine::game::effects::attach::attach_to(runner.state_mut(), guide, bearer);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&bearer].power, Some(5), "+3: only my quest counters");
+}
+
+#[test]
+fn moira_brown_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Moira Brown, Guide Author", &["Legendary", "Creature"], MOIRA_BROWN),
+        Vec::<String>::new()
+    );
+}
