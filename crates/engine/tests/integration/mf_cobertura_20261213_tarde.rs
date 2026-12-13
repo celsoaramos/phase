@@ -1565,3 +1565,25 @@ fn gruul_ragebeast_makes_the_entering_creature_fight() {
     );
     assert_eq!(st.objects[&foe].zone, engine::types::zones::Zone::Graveyard);
 }
+
+// ---------------------------------------------------------- Marath, Will of the Wild
+
+const MARATH: &str = "Marath enters with a number of +1/+1 counters on it equal to the amount of mana spent to cast it.\n{X}, Remove X +1/+1 counters from Marath: Choose one —\n• Put X +1/+1 counters on target creature. X can't be 0.\n• Marath deals X damage to any target. X can't be 0.\n• Create an X/X green Elemental creature token. X can't be 0.";
+
+#[test]
+fn marath_modes_keep_x_at_least_one() {
+    let types = vec!["Creature".to_string(), "Elemental".to_string(), "Beast".to_string()];
+    let parsed = engine::parser::parse_oracle_text(MARATH, "Marath, Will of the Wild", &[], &types, &[]);
+    let activated = parsed
+        .abilities
+        .iter()
+        .find(|a| a.cost.is_some())
+        .expect("the activated ability");
+    assert_eq!(activated.min_x_value, 1);
+    let modal = activated.modal.as_ref().expect("three modes");
+    assert_eq!(modal.mode_count, 3);
+    assert_eq!(
+        gaps("Marath, Will of the Wild", &["Creature", "Elemental", "Beast"], MARATH),
+        Vec::<String>::new()
+    );
+}
