@@ -3759,10 +3759,9 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // random-opponent shape so "choose" noun continuations stay intact.
     .or(value((), tag("choose an opponent at random")))
     // CR 701.9a + CR 608.2c: third-person "discards" of a counted card —
-    // "that player loses 1 life and discards a card" (Gibbering Descent) — or
-    // of every card of a kind: "reveals their hand and discards all nonland
-    // cards" (Amnesia, Persecute) is a reveal, then a discard by the same
-    // player; the reveal parser declines the joined form.
+    // "that player loses 1 life and discards a card" (Gibbering Descent).
+    // Narrow to "a card"/"N cards" so "reveals their hand and discards all
+    // cards of that color" (Persecute) stays one reveal-and-discard clause.
     .or(value(
         (),
         (
@@ -3770,7 +3769,6 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
             alt((
                 value((), tag("a card")),
                 value((), (nom_primitives::parse_number, tag(" cards"))),
-                value((), tag("all ")),
             )),
         ),
     ))
