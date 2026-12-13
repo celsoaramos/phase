@@ -8502,9 +8502,42 @@ pub(crate) fn parse_windowed_graveyard_redirect_install(text: &str) -> Option<Ef
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
     let Some(def) = parse_graveyard_redirect_replacement(&lower, &stripped, &stripped) else {
-        return parse_turn_scoped_die_exile_install(&lower);
+        return parse_turn_scoped_die_exile_install(&lower)
+            .or_else(|| parse_turn_scoped_uncast_entry_exile_install(&lower));
     };
     def.expiry.as_ref()?;
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(def),
+        target: TargetFilter::None,
+    })
+}
+
+/// CR 614.1a + CR 614.12 + CR 514.2: "Until end of turn, if a [nontoken]
+/// creature would enter and it wasn't cast, exile it instead." (Hallowed
+/// Moonlight, Mistcaller). The sentence after the duration is the printed
+/// static replacement (Containment Priest), read by the canonical replacement
+/// grammar; the resolving ability installs it until end of turn.
+fn parse_turn_scoped_uncast_entry_exile_install(lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("until end of turn, ")
+        .parse(lower)
+        .ok()?;
+    let body = rest.trim_end_matches('.');
+    // Only the "wasn't cast" entry-exile shape.
+    let (_, _) = (
+        tag::<_, _, OracleError<'_>>("if a "),
+        take_until(" would enter and it wasn't cast, exile it instead"),
+        tag(" would enter and it wasn't cast, exile it instead"),
+        nom::combinator::eof,
+    )
+        .parse(body)
+        .ok()?;
+    let mut def = parse_replacement_line(&format!("{body}."), "~")?;
+    if def.event != ReplacementEvent::ChangeZone
+        || def.destination_zone != Some(Zone::Battlefield)
+    {
+        return None;
+    }
+    def.expiry = Some(crate::types::ability::RestrictionExpiry::EndOfTurn);
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,

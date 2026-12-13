@@ -920,6 +920,18 @@ fn detect_duration_until_eot(
     {
         return;
     }
+    // CR 514.2: a floating replacement installed by a resolving ability
+    // (`AddTargetReplacement`) carries its "until end of turn" as
+    // `expiry: EndOfTurn` on the ReplacementDefinition (Hallowed Moonlight) —
+    // the same structural leg the "this turn" detector accepts.
+    if evidence.any_at::<RestrictionExpiry>(&["expiry"], |e| {
+        matches!(
+            e,
+            RestrictionExpiry::EndOfTurn | RestrictionExpiry::EndOfCombat
+        )
+    }) {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),

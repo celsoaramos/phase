@@ -1306,3 +1306,60 @@ fn die_exile_sweepers_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ------------------------------------------------- Hallowed Moonlight / Mistcaller
+
+const HALLOWED_MOONLIGHT: &str = "Until end of turn, if a creature would enter and it wasn't cast, exile it instead.\nDraw a card.";
+
+/// After the Moonlight (or not), P0 reanimates one creature card and casts
+/// another; returns (reanimated card's zone, cast creature's zone).
+fn hallowed_moonlight(cast_moonlight: bool) -> (engine::types::zones::Zone, engine::types::zones::Zone) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Filler", "Filler"]);
+    let moonlight = scenario
+        .add_spell_to_hand_from_oracle(P0, "Hallowed Moonlight", true, HALLOWED_MOONLIGHT)
+        .id();
+    let buried = scenario.add_creature_to_graveyard(P0, "Buried", 2, 2).id();
+    let raise = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raise",
+            false,
+            "Return target creature card from your graveyard to the battlefield.",
+        )
+        .id();
+    let fresh = scenario.add_creature_to_hand(P0, "Fresh", 1, 1).id();
+    let mut runner = scenario.build();
+    if cast_moonlight {
+        runner.cast(moonlight).free_cast().resolve();
+        runner.advance_until_stack_empty();
+    }
+    runner.cast(raise).free_cast().target_object(buried).resolve();
+    runner.advance_until_stack_empty();
+    runner.cast(fresh).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    let zone = |id| runner.state().objects[&id].zone;
+    (zone(buried), zone(fresh))
+}
+
+#[test]
+fn hallowed_moonlight_exiles_creatures_that_were_not_cast() {
+    use engine::types::zones::Zone;
+    assert_eq!(hallowed_moonlight(true), (Zone::Exile, Zone::Battlefield));
+    // Control: without the Moonlight, the reanimated card stays.
+    assert_eq!(hallowed_moonlight(false), (Zone::Battlefield, Zone::Battlefield));
+}
+
+#[test]
+fn hallowed_moonlight_and_mistcaller_have_no_coverage_gaps() {
+    assert_eq!(gaps("Hallowed Moonlight", &["Instant"], HALLOWED_MOONLIGHT), Vec::<String>::new());
+    assert_eq!(
+        gaps(
+            "Mistcaller",
+            &["Creature", "Merfolk", "Wizard"],
+            "Sacrifice this creature: Until end of turn, if a nontoken creature would enter and it wasn't cast, exile it instead."
+        ),
+        Vec::<String>::new()
+    );
+}
