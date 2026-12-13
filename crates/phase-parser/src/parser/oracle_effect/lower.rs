@@ -7094,6 +7094,42 @@ pub(super) fn rebind_subject_only_body_recipient(effect: &mut Effect) {
     }
 }
 
+/// CR 109.5: "<type> than you" after a comparative verb ("controls more" /
+/// "controls fewer"). `None` = no " than you" boundary (the caller falls
+/// through to the other forms); `Some(None)` = the type phrase cannot be
+/// counted (the caller rejects the whole clause); `Some(Some(..))` = parsed.
+#[allow(clippy::type_complexity)]
+fn parse_than_you_comparison<'a>(
+    after_verb: &'a str,
+    comparator: Comparator,
+    ctx: &mut ParseContext,
+) -> Option<Option<(Comparator, QuantityExpr, TargetFilter, &'a str)>> {
+    let after_verb_lower = after_verb.to_lowercase();
+    let (type_text, comparative_remainder) =
+        split_once_on_lower(after_verb, &after_verb_lower, " than you")?;
+    let (bare_filter, _) = parse_type_phrase_folding_with_ctx(type_text, ctx);
+    if matches!(bare_filter, TargetFilter::Any) {
+        return Some(None);
+    }
+    // CR 109.5: the controller's own count uses a `You`-controlled filter.
+    let you_count = match &bare_filter {
+        TargetFilter::Typed(tf) => QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount {
+                filter: TargetFilter::Typed(tf.clone().controller(ControllerRef::You)),
+            },
+        },
+        // Non-typed filters cannot carry a controller axis; reject rather
+        // than silently mis-counting.
+        _ => return Some(None),
+    };
+    Some(Some((
+        comparator,
+        you_count,
+        bare_filter,
+        comparative_remainder,
+    )))
+}
+
 /// CR 109.4 + CR 109.5: Parse the shared "who controls [comparator] [count]
 /// [type-phrase]" control predicate — the comparison axis (presence or
 /// comparative) plus the controlled-permanent filter.
@@ -7130,42 +7166,26 @@ pub(crate) fn parse_controls_permanent_object<'a>(
     // " than you" so the isolated type text and the trailing remainder both stay
     // in original case. `split_once_on_lower` is a structural boundary lookup
     // (permitted), not parsing dispatch.
-    // "fewer" is the same comparison with `LT` (Voice of Many: "each opponent
-    // who controls fewer creatures than you").
-    if let Some((comparator, after_verb)) = nom_on_lower(rest, &lower, |i| {
+    if let Some(((), after_verb)) = nom_on_lower(rest, &lower, |i| {
         let (i, _) = tag("who ").parse(i)?;
-        alt((
-            value(
-                Comparator::GT,
-                alt((tag("controls more "), tag("control more "))),
-            ),
-            value(
-                Comparator::LT,
-                alt((tag("controls fewer "), tag("control fewer "))),
-            ),
-        ))
-        .parse(i)
+        let (i, _) = alt((tag("controls more "), tag("control more "))).parse(i)?;
+        Ok((i, ()))
     }) {
-        let after_verb_lower = after_verb.to_lowercase();
-        if let Some((type_text, comparative_remainder)) =
-            split_once_on_lower(after_verb, &after_verb_lower, " than you")
-        {
-            let (bare_filter, _) = parse_type_phrase_folding_with_ctx(type_text, ctx);
-            if matches!(bare_filter, TargetFilter::Any) {
-                return None;
-            }
-            // CR 109.5: the controller's own count uses a `You`-controlled filter.
-            let you_count = match &bare_filter {
-                TargetFilter::Typed(tf) => QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount {
-                        filter: TargetFilter::Typed(tf.clone().controller(ControllerRef::You)),
-                    },
-                },
-                // Non-typed filters cannot carry a controller axis; reject rather
-                // than silently mis-counting.
-                _ => return None,
-            };
-            return Some((comparator, you_count, bare_filter, comparative_remainder));
+        if let Some(found) = parse_than_you_comparison(after_verb, Comparator::GT, ctx) {
+            return found;
+        }
+    }
+    // "fewer" is the same comparison with `LT` (Voice of Many: "each opponent
+    // who controls fewer creatures than you"). The "who " subject is optional
+    // here so the arm reads the same phrase whether the caller already stripped
+    // the subject or not.
+    if let Some(((), after_verb)) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = opt(tag("who ")).parse(i)?;
+        let (i, _) = alt((tag("controls fewer "), tag("control fewer "))).parse(i)?;
+        Ok((i, ()))
+    }) {
+        if let Some(found) = parse_than_you_comparison(after_verb, Comparator::LT, ctx) {
+            return found;
         }
     }
 
