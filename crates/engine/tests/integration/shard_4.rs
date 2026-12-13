@@ -355,6 +355,7 @@ mod mf_cobertura_20261212_21;
 mod mf_cobertura_20261212_manual;
 mod mf_cobertura_20261212_noite;
 mod mf_cobertura_20261213;
+mod mf_cobertura_20261213_noite;
 mod mf_cobertura_20261213_tarde;
 mod mf_relatos_20261118_19;
 mod militant_angel_attacked_opponents;
