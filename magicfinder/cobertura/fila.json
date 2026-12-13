@@ -2304,7 +2304,8 @@
   },
   {
    "carta": "Coveted Falcon",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Creeping Renaissance",
@@ -2312,7 +2313,8 @@
   },
   {
    "carta": "Crown of Doom",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "erro calado: '{2}: Target player other than this artifact's owner gains control of it' vira GiveControl de ParentTarget sem alvo pai (o 'it' não é a própria fonte) e o destinatário perde o 'other than ~'s owner' — a habilidade não passa o artefato. Falta um filtro de jogador 'não é o dono da fonte'."
   },
   {
    "carta": "Crypsis",
@@ -2467,7 +2469,8 @@
   },
   {
    "carta": "Jinxed Idol",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Kaervek's Torch",
@@ -2781,7 +2784,8 @@
   },
   {
    "carta": "Bazaar Trader",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Bebop & Rocksteady",
@@ -2821,7 +2825,8 @@
   },
   {
    "carta": "Chandra, Pyrogenius",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Cleansing Meditation",
@@ -3040,7 +3045,8 @@
   },
   {
    "carta": "Iroh, Tea Master",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Island Sanctuary",
@@ -3056,7 +3062,8 @@
   },
   {
    "carta": "Jinxed Ring",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Karfell Harbinger",
@@ -3378,11 +3385,13 @@
   },
   {
    "carta": "Wrong Turn",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Zedruu the Greathearted",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Academy Loremaster",
@@ -4113,7 +4122,8 @@
   },
   {
    "carta": "Stiltzkin, Moogle Merchant",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Stitcher Geralf",
@@ -4215,7 +4225,8 @@
   },
   {
    "carta": "Treacherous Pit-Dweller",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Trove of Temptation",
@@ -4535,11 +4546,13 @@
   },
   {
    "carta": "Chandra's Flame Wave",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Chandra, Flame's Fury",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Check for Traps",
@@ -4681,7 +4694,8 @@
   },
   {
    "carta": "Doom Foretold",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "erro calado: 'If that player can't, they discard a card, they lose 2 life, you draw…, then you sacrifice this enchantment' repete Not(ZoneChangedThisWay) em cada elo da cadeia; o descarte move uma carta e todo o resto (perda de vida, compra, vida, Knight, sacrifício) é pulado. A condição tem de valer uma vez, sobre o sacrifício."
   },
   {
    "carta": "Dragon Hunter",
@@ -4982,7 +4996,8 @@
   },
   {
    "carta": "Inventive Wingsmith",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Ion Storm",
@@ -4998,7 +5013,8 @@
   },
   {
    "carta": "Jinxed Choker",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Judgment of Alexander",
@@ -5243,7 +5259,8 @@
   },
   {
    "carta": "Phyrexian Devourer",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Pinkie Pie",
@@ -5759,7 +5776,8 @@
   },
   {
    "carta": "Witch Hunt",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-tarde"
   },
   {
    "carta": "Woolly Razorback",
