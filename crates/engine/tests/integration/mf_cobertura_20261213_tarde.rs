@@ -2135,3 +2135,56 @@ fn foul_renewal_shrinks_by_the_returned_cards_toughness() {
     assert_eq!((st.objects[&foe].power, st.objects[&foe].toughness), (Some(2), Some(2)));
     assert_eq!(gaps("Foul Renewal", &["Instant"], FOUL_RENEWAL), Vec::<String>::new());
 }
+
+// ------------------------------------------------------------------ Impelled Giant
+
+const IMPELLED_GIANT: &str = "Trample\nTap an untapped red creature you control other than this creature: This creature gets +X/+0 until end of turn, where X is the power of the creature tapped this way.";
+
+/// Activates the Giant tapping a red `power`/2; returns the Giant's power.
+fn impelled_giant_power(tapped_power: i32) -> i32 {
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let giant = scenario
+        .add_creature_from_oracle(P0, "Impelled Giant", 3, 3, IMPELLED_GIANT)
+        .id();
+    let helper = scenario
+        .add_creature(P0, "Red Helper", tapped_power, 2)
+        .with_color(vec![engine::types::mana::ManaColor::Red])
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: giant,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::PayCost { .. } => {
+                runner
+                    .act(GameAction::SelectCards { cards: vec![helper] })
+                    .expect("tap the helper");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("resolve");
+            }
+            _ => break,
+        }
+    }
+    runner.advance_until_stack_empty();
+    assert!(runner.state().objects[&helper].tapped);
+    runner.state().objects[&giant].power.expect("power")
+}
+
+#[test]
+fn impelled_giant_gets_the_tapped_creatures_power() {
+    assert_eq!(impelled_giant_power(4), 7);
+    assert_eq!(impelled_giant_power(1), 4);
+    assert_eq!(
+        gaps_with_keywords("Impelled Giant", &["Creature"], &["Trample"], IMPELLED_GIANT),
+        Vec::<String>::new()
+    );
+}

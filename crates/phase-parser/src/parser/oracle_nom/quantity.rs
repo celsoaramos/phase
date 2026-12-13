@@ -5379,8 +5379,33 @@ fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
         // resolution sequence.
         parse_anaphoric_target_card_property_ref,
         parse_returned_card_property_ref,
+        parse_tapped_creature_property_ref,
     ))
     .parse(input)
+}
+
+/// CR 117.1 + CR 608.2k: "the power of the creature tapped this way" (Impelled
+/// Giant, Keldon Battlewagon) — the single creature tapped to pay the
+/// ability's cost, its cost-paid object.
+fn parse_tapped_creature_property_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = opt(tag("the ")).parse(input)?;
+    let (rest, qty) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::CostPaidObject,
+            },
+            tag("power"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::CostPaidObject,
+            },
+            tag("toughness"),
+        ),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" of the creature tapped this way").parse(rest)?;
+    Ok((rest, qty))
 }
 
 /// CR 608.2c: "the power/toughness of the card returned this way" (Morgue
