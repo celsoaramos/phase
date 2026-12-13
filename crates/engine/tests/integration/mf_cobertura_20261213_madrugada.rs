@@ -279,3 +279,159 @@ fn crewed_it_this_turn_vehicles_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Guardian of the Gateless
+
+const GUARDIAN_OF_THE_GATELESS: &str = "Flying\nThis creature can block any number of creatures.\nWhenever this creature blocks, it gets +1/+1 until end of turn for each creature it's blocking.";
+
+/// P0 attacks with three 1/1s; P1's Guardian blocks `blocked` of them. Returns
+/// the Guardian's power once the block trigger has resolved.
+fn guardian_power_after_blocking(blocked: usize) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let attackers: Vec<_> = (0..3)
+        .map(|i| scenario.add_creature(P0, &format!("Raider {i}"), 1, 1).id())
+        .collect();
+    let guardian = scenario
+        .add_creature_from_oracle(P1, "Guardian of the Gateless", 2, 3, GUARDIAN_OF_THE_GATELESS)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    let attacks: Vec<_> = attackers.iter().map(|a| (*a, AttackTarget::Player(P1))).collect();
+    runner.declare_attackers(&attacks).expect("attack");
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    let assignments: Vec<_> = attackers.iter().take(blocked).map(|a| (guardian, *a)).collect();
+    runner.act(GameAction::DeclareBlockers { assignments }).expect("block");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().objects[&guardian].power.unwrap_or_default()
+}
+
+#[test]
+fn guardian_of_the_gateless_grows_per_creature_blocked() {
+    assert_eq!(guardian_power_after_blocking(3), 5);
+    assert_eq!(guardian_power_after_blocking(1), 3);
+}
+
+#[test]
+fn guardian_of_the_gateless_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Guardian of the Gateless", &["Creature"], &["Flying"], GUARDIAN_OF_THE_GATELESS),
+        Vec::<String>::new()
+    );
+}
+
+// ---------------------------------------------------------------- Ascendant Acolyte
+
+const ASCENDANT_ACOLYTE: &str = "This creature enters with a +1/+1 counter on it for each +1/+1 counter among other creatures you control.\nAt the beginning of your upkeep, double the number of +1/+1 counters on this creature.";
+
+fn acolyte_power(mine: &[u32], theirs: u32) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for (i, n) in mine.iter().enumerate() {
+        scenario.add_creature(P0, &format!("Mine {i}"), 1, 1).with_plus_counters(*n);
+    }
+    scenario.add_creature(P1, "Theirs", 1, 1).with_plus_counters(theirs);
+    let acolyte = scenario
+        .add_creature_to_hand_from_oracle(P0, "Ascendant Acolyte", 0, 0, ASCENDANT_ACOLYTE)
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(acolyte).free_cast().resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().objects[&acolyte].power.unwrap_or_default()
+}
+
+#[test]
+fn ascendant_acolyte_enters_with_the_counters_among_your_other_creatures() {
+    // 2 + 3 on my creatures; the opponent's 4 do not count.
+    assert_eq!(acolyte_power(&[2, 3], 4), 5);
+    assert_eq!(acolyte_power(&[], 4), 0);
+}
+
+#[test]
+fn ascendant_acolyte_has_no_coverage_gaps() {
+    assert_eq!(gaps("Ascendant Acolyte", &["Creature"], ASCENDANT_ACOLYTE), Vec::<String>::new());
+}
+
+// ---------------------------------------------------------------- Chong and Lily, Nomads
+
+const CHONG_AND_LILY: &str = "Whenever one or more Bards you control attack, choose one —\n• Put a lore counter on each of any number of target Sagas you control.\n• Creatures you control get +1/+0 until end of turn for each lore counter among Sagas you control.";
+
+#[test]
+fn chong_and_lily_pump_counts_lore_counters_among_your_sagas() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::counter::CounterType;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bard = scenario
+        .add_creature_from_oracle(P0, "Chong and Lily, Nomads", 3, 3, CHONG_AND_LILY)
+        .with_subtypes(vec!["Human", "Bard", "Ally"])
+        .id();
+    for (i, (owner, lore)) in [(P0, 2u32), (P0, 1), (P1, 2)].iter().enumerate() {
+        // The opponent's Saga does not count.
+        let saga = scenario
+            .add_enchantment_from_oracle(
+                *owner,
+                &format!("Saga {i}"),
+                "I — You gain 1 life.\nII — You gain 1 life.\nIII — You gain 1 life.",
+            )
+            .with_subtypes(vec!["Saga"])
+            .id();
+        scenario.with_counter(saga, CounterType::Lore, *lore);
+    }
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner.declare_attackers(&[(bard, AttackTarget::Player(P1))]).expect("attack");
+    for _ in 0..20 {
+        let wf = runner.state().waiting_for.clone();
+        let action = match wf {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                // Pick the second mode (the pump).
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("[1]"))
+                    .cloned()
+                    .unwrap_or_else(|| actions[0].clone())
+            }
+        };
+        runner.act(action).expect("accepted");
+    }
+    // The precombat main phase added a lore counter to each of MY Sagas
+    // (CR 714.3b), so count them from the state; the opponent's never counts.
+    let st = runner.state();
+    let lore = |owner: PlayerId| -> u32 {
+        st.battlefield
+            .iter()
+            .map(|id| &st.objects[id])
+            .filter(|o| o.controller == owner && o.name.starts_with("Saga"))
+            .map(|o| o.counters.get(&CounterType::Lore).copied().unwrap_or(0))
+            .sum()
+    };
+    assert_eq!(lore(P0), 5);
+    assert!(lore(P1) > 0);
+    assert_eq!(st.objects[&bard].power, Some(3 + lore(P0) as i32));
+}
+
+#[test]
+fn chong_and_lily_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Chong and Lily, Nomads", &["Legendary", "Creature"], CHONG_AND_LILY),
+        Vec::<String>::new()
+    );
+}

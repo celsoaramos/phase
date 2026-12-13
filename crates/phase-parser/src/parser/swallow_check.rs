@@ -7464,13 +7464,15 @@ If you sang a song the whole time you were searching and shuffling, you may unta
     /// `DynamicQty` reports the rejected operand.
     #[test]
     fn dynamic_qty_swallow_carries_the_rejected_operand() {
-        // Chong and Lily, Nomads (second mode, standalone). The operand
-        // is spanned by the marker's own `OperandSpan` and bounded by its own
-        // `end_bounds`; a hand-rolled split would produce a different string.
+        // Synthetic, shaped like Chong and Lily, Nomads (whose real operand,
+        // "lore counter among Sagas you control", is now read as
+        // `CountersOnObjects`). The operand is spanned by the marker's own
+        // `OperandSpan` and bounded by its own `end_bounds`; a hand-rolled split
+        // would produce a different string.
         let parsed = parse_named(
             "Whenever one or more Bards you control attack, creatures you control get \
-             +1/+0 until end of turn for each lore counter among Sagas you control.",
-            "Chong and Lily, Nomads",
+             +1/+0 until end of turn for each lore chapter among Sagas you control.",
+            "Test Nomads",
             &["Creature"],
         );
         let warning = only_swallow(&parsed, "DynamicQty");
@@ -7478,7 +7480,7 @@ If you sang a song the whole time you were searching and shuffling, you may unta
         assert_eq!(
             warning.gap(),
             Some(&ClauseGap::Quantity {
-                operand: "lore counter among sagas you control".to_string()
+                operand: "lore chapter among sagas you control".to_string()
             }),
             "full warning: {warning:?}"
         );

@@ -1597,11 +1597,11 @@ mod tests {
         assert_eq!(
             swallowed_clause_gap(
                 SwallowedAxis::Quantity,
-                "creatures you control get +1/+0 until end of turn for each lore counter \
+                "creatures you control get +1/+0 until end of turn for each lore chapter \
                  among sagas you control."
             ),
             Some(ClauseGap::Quantity {
-                operand: "lore counter among sagas you control".to_string()
+                operand: "lore chapter among sagas you control".to_string()
             })
         );
     }
