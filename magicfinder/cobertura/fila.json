@@ -161,11 +161,13 @@
   },
   {
    "carta": "Open the Way",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'X can't be greater than the number of players in the game' é teto de X na conjuração; o motor não tem restrição de X no lançamento (lida como nada, deixaria X acima do número de jogadores)"
   },
   {
    "carta": "Everlasting Torment",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'All damage is dealt as though its source had wither' pede uma estática global que muda o resultado do dano de qualquer fonte (mágica inclusive); dar Wither às permanentes erraria as fontes que não são permanentes e as checagens de 'tem wither'"
   },
   {
    "carta": "Invigorate",
@@ -173,15 +175,18 @@
   },
   {
    "carta": "Nicol Bolas, Dragon-God",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "motivo": "sem lacuna na integração de 13/12 (v0.125.0 + todas as branches): coberta por correção anterior, sem branch própria desta rodada"
   },
   {
    "carta": "Animal Friend",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'for each Aura and Equipment attached to this creature other than Animal Friend' no gatilho concedido: 'other than Animal Friend' é o objeto que concede a habilidade (uma 2ª Animal Friend conta), e o motor não tem referência ao concedente dentro da habilidade dada"
   },
   {
    "carta": "Detection Tower",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o upstream falha fechado de propósito (targeting_bypass_unmodeled): o IgnoreHexproof não tem filtro de sujeito e o hexproof de JOGADOR não é consultado; precisa da peça de bypass com sujeito"
   },
   {
    "carta": "Elspeth Conquers Death",
