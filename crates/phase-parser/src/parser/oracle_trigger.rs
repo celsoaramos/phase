@@ -6659,6 +6659,23 @@ fn parse_unless_sacrifice_filter(rest: &str) -> Option<AbilityCost> {
     if trimmed.is_empty() {
         return None;
     }
+    // CR 118.12 + CR 701.21: "unless you sacrifice this creature / it" — the
+    // ability's own source (Withercrown's and Town-Razer Tyrant's granted upkeep
+    // triggers, whose source is the permanent that has them).
+    if all_consuming(alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        tag("it"),
+        tag("this creature"),
+        tag("this permanent"),
+    )))
+    .parse(trimmed)
+    .is_ok()
+    {
+        return Some(AbilityCost::Sacrifice(SacrificeCost::count(
+            TargetFilter::SelfRef,
+            1,
+        )));
+    }
 
     // CR 118.12: "any number of [filter] with total power N or greater"
     if let Ok((power_tail, filter_text)) = preceded(

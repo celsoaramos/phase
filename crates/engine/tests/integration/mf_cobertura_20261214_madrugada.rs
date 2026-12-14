@@ -927,3 +927,49 @@ fn crimson_honor_guard_spares_a_player_who_controls_a_commander() {
         "the other player's commander does not spare the active player"
     );
 }
+
+// ---------------------------------------------------------------- Withercrown
+
+const WITHERCROWN: &str = "Enchant creature\nEnchanted creature has base power 0 and has \"At the beginning of your upkeep, you lose 1 life unless you sacrifice this creature.\"";
+
+/// Enchants P1's Bear with Withercrown; P1 answers its upkeep with `pay`.
+/// Returns (Bear's zone, P1's life change, the decoy's zone).
+fn withercrown_upkeep(pay: bool) -> (Zone, i32, Zone) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let decoy = scenario.add_creature(P1, "Decoy", 1, 1).id();
+    let aura = add_aura(&mut scenario, "Withercrown", WITHERCROWN);
+    let mut runner = scenario.build();
+    let _ = aura_targets(&mut runner, aura);
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(bear)],
+        })
+        .expect("target the Bear");
+    runner.advance_until_stack_empty();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&bear].power, Some(0), "base power 0");
+    let before = runner.state().players[1].life;
+    answer_upkeep_unless(&mut runner, P1, pay);
+    let state = runner.state();
+    (
+        state.objects[&bear].zone,
+        state.players[1].life - before,
+        state.objects[&decoy].zone,
+    )
+}
+
+#[test]
+fn withercrown_costs_a_life_unless_the_creature_is_sacrificed() {
+    assert_eq!(
+        withercrown_upkeep(false),
+        (Zone::Battlefield, -1, Zone::Battlefield)
+    );
+    assert_eq!(
+        withercrown_upkeep(true),
+        (Zone::Graveyard, 0, Zone::Battlefield),
+        "paying sacrifices the enchanted creature itself, not another one"
+    );
+}
+
