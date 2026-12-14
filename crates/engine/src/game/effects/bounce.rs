@@ -988,7 +988,10 @@ pub fn resolve_all(
             .max(0) as usize;
         if count == 0 {
             state.last_effect_count = Some(0);
-            if let Some(result_id) = ability.declares_return_result {
+            if let Some(crate::types::ability::InstructionResultDeclaration::ZoneChanges(
+                result_id,
+            )) = ability.declares_return_result
+            {
                 let occurrence = state.active_return_result_occurrence.ok_or_else(|| {
                     EffectError::MissingParam("return result occurrence".to_string())
                 })?;
@@ -1065,19 +1068,22 @@ pub fn resolve_all(
         .iter()
         .map(|&obj_id| ZoneMoveRequest::effect(obj_id, destination, ability.source_id))
         .collect();
-    let completion = if let Some(result_id) = ability.declares_return_result {
-        Some(
-            crate::types::game_state::BatchCompletion::RecordInstructionZoneResult {
-                occurrence_id: state.active_return_result_occurrence.ok_or_else(|| {
-                    EffectError::MissingParam("return result occurrence".to_string())
-                })?,
-                result_id,
-                settled_records: None,
-            },
-        )
-    } else {
-        None
-    };
+    let completion =
+        if let Some(crate::types::ability::InstructionResultDeclaration::ZoneChanges(result_id)) =
+            ability.declares_return_result
+        {
+            Some(
+                crate::types::game_state::BatchCompletion::RecordInstructionZoneResult {
+                    occurrence_id: state.active_return_result_occurrence.ok_or_else(|| {
+                        EffectError::MissingParam("return result occurrence".to_string())
+                    })?,
+                    result_id,
+                    settled_records: None,
+                },
+            )
+        } else {
+            None
+        };
     if let BatchMoveResult::NeedsChoice =
         zone_pipeline::move_objects_simultaneously_then(state, reqs, completion, events)
     {
@@ -1189,7 +1195,13 @@ mod tests {
             ),
             (
                 "declares_return_result",
-                Box::new(|a| a.declares_return_result = Some(ReturnResultId(1))),
+                Box::new(|a| {
+                    a.declares_return_result = Some(
+                        crate::types::ability::InstructionResultDeclaration::ZoneChanges(
+                            ReturnResultId(1),
+                        ),
+                    )
+                }),
             ),
         ];
         for (modifier, apply) in gated {

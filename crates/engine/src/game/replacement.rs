@@ -2159,6 +2159,7 @@ fn replacement_cost_description(cost: &AbilityCost) -> String {
                 | TargetFilter::ChosenCard
                 | TargetFilter::TrackedSet { .. }
                 | TargetFilter::TrackedSetFiltered { .. }
+                | TargetFilter::ChoiceResult
                 | TargetFilter::ChoiceAssignment { .. }
                 | TargetFilter::ExiledBySource
                 | TargetFilter::ExiledCardByIndex { .. }
@@ -6464,6 +6465,7 @@ fn lose_life_applier(
             player_id,
             amount,
             applied,
+            damage_source,
         } = event
         else {
             return ApplyResult::Modified(event);
@@ -6477,10 +6479,12 @@ fn lose_life_applier(
             // saturates.
             ScaledQuantity::Unrepresentable => u32::MAX,
         };
+        // CR 614.1a: a changed amount is still the same hit's loss.
         return ApplyResult::Modified(ProposedEvent::LifeLoss {
             player_id,
             amount: new_amount,
             applied,
+            damage_source,
         });
     }
 
@@ -6493,6 +6497,7 @@ fn lose_life_applier(
                 player_id,
                 amount,
                 applied,
+                damage_source,
             },
             Effect::LoseLife {
                 amount: replacement_amount,
@@ -6505,6 +6510,7 @@ fn lose_life_applier(
                     player_id: *player_id,
                     amount: new_amount,
                     applied: applied.clone(),
+                    damage_source: *damage_source,
                 });
             }
         }
@@ -23486,6 +23492,7 @@ mod tests {
                     player_id: PlayerId(0),
                     amount: 1,
                     applied: HashSet::new(),
+                    damage_source: Default::default(),
                 },
                 vec![
                     ReplacementEvent::LoseLife,
@@ -25484,6 +25491,7 @@ mod tests {
             player_id: PlayerId(1),
             amount,
             applied: HashSet::new(),
+            damage_source: Default::default(),
         }
     }
 
@@ -27069,7 +27077,7 @@ mod tests {
     }
 
     /// CR 106.7 + CR 616.1e + CR 616.1f, on the read path a Reflecting Pool's
-    /// mana display takes (`display_land_mana_pips` to `types_for_clause` to
+    /// mana display takes (`display_land_mana_pips` to `options_for_clause` to
     /// this authority), at the scale of a legal Legacy board: Doppelgang for
     /// X = 29 copies each of Contamination, Ritual of Subdual, Mana Reflection
     /// and Nyxbloom Ancient 29 times, so thirty of each. An order search would
@@ -35658,6 +35666,7 @@ mod tests {
             player_id: PlayerId(1),
             amount: 3,
             applied: HashSet::new(),
+            damage_source: Default::default(),
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);
@@ -35725,6 +35734,7 @@ mod tests {
                         player_id: *recipient,
                         amount: 3,
                         applied: HashSet::new(),
+                        damage_source: Default::default(),
                     },
                     &mut events,
                 );
@@ -35760,6 +35770,7 @@ mod tests {
                 player_id: PlayerId(1),
                 amount: 3,
                 applied: HashSet::new(),
+                damage_source: Default::default(),
             },
             &mut events,
         );
@@ -35790,6 +35801,7 @@ mod tests {
                 player_id: PlayerId(1),
                 amount: 3,
                 applied: HashSet::new(),
+                damage_source: Default::default(),
             },
             &mut events,
         );
@@ -35833,6 +35845,7 @@ mod tests {
             player_id: PlayerId(1),
             amount: 3,
             applied: HashSet::new(),
+            damage_source: Default::default(),
         };
         let mut events = Vec::new();
         let result = replace_event(&mut state, proposed, &mut events);

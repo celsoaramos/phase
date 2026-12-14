@@ -1178,13 +1178,16 @@ fn continue_after_declared_mana_split(
     if split.payment_mode.is_some() {
         pending.additional_cost_payment_mode = split.payment_mode;
     }
+    let source = match pending.object_cost_origin {
+        AdditionalCostOrigin::Other => SpellCostSource::Other,
+        origin => SpellCostSource::Additional(origin),
+    };
     if let Some(residual) = split.residual {
         let (current, remaining) = split_first_residual_payment(residual);
         if let Some(remaining) = remaining {
-            let remaining = prepend_deferred_required_cost(remaining, &mut pending);
-            pending.additional_cost_flow = Some(AdditionalCost::Required(remaining));
+            park_required_cost(&mut pending, remaining, source);
         }
-        return pay_additional_cost(state, player, current, pending, events);
+        return pay_additional_cost_with_source(state, player, current, source, pending, events);
     }
     if let Some(payment_mode) = pending.additional_cost_payment_mode.take() {
         state.pending_cast = Some(Box::new(pending));
@@ -1710,7 +1713,13 @@ pub(crate) fn handle_decide_additional_cost(
 
     let pending_before = pending.clone();
     pending.additional_cost_prompt = None;
-    let cost_source = pending.additional_cost_source;
+    let cost_source = if let Some(instance) = current_instance.as_ref() {
+        SpellCostSource::Additional(instance.origin)
+    } else if answers_alternative_cost {
+        SpellCostSource::Other
+    } else {
+        pending.additional_cost_source
+    };
     let mut ability = pending.ability;
 
     // CR 702.166a: Track whether this decision paid an optional additional cost
@@ -1838,7 +1847,9 @@ pub(crate) fn handle_decide_additional_cost(
             updated_pending.additional_cost_decided = true;
         }
     }
-    updated_pending.additional_cost_source = SpellCostSource::Other;
+    if current_instance.is_none() && !answers_alternative_cost {
+        updated_pending.additional_cost_source = SpellCostSource::Other;
+    }
 
     // CR 601.2b: When an optional additional cost (e.g. Casualty) was declared
     // before targets (deferred_target_selection = true), clear the flow after
@@ -3226,7 +3237,14 @@ fn handle_decide_kicker_cost(
         pending.declared_kickers_to_pay.push(variant);
         return finish_pending_cost_or_cast(state, player, pending, events);
     }
-    pay_additional_cost(state, player, cost, pending, events)
+    pay_additional_cost_with_source(
+        state,
+        player,
+        cost,
+        SpellCostSource::Additional(AdditionalCostOrigin::Kicker),
+        pending,
+        events,
+    )
 }
 
 fn next_kicker_option(
@@ -3403,7 +3421,8 @@ fn handle_decide_repeatable_additional_cost(
             &pending,
         );
     }
-    pay_additional_cost(state, player, cost, pending, events)
+    let source = queued_origin.map_or(pending.additional_cost_source, SpellCostSource::Additional);
+    pay_additional_cost_with_source(state, player, cost, source, pending, events)
 }
 
 fn next_repeatable_additional_cost(pending: &PendingCast) -> Option<AbilityCost> {
@@ -3980,6 +3999,7 @@ pub(crate) fn finish_pending_cost_or_cast(
     mut pending: PendingCast,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    pending.object_cost_origin = AdditionalCostOrigin::Other;
     if pending.activation_ability_index.is_none()
         && pending.casting_variant == CastingVariant::Normal
         && pending.alternative_cost_election
@@ -4044,7 +4064,7 @@ pub(crate) fn finish_pending_cost_or_cast(
                     state,
                     player,
                     cost,
-                    SpellCostSource::Other,
+                    SpellCostSource::Additional(instance.origin),
                     pending,
                     events,
                 );
@@ -4197,7 +4217,14 @@ pub(crate) fn finish_pending_cost_or_cast(
         }
         if pending.deferred_modal_choice.is_none() {
             if let Some(cost) = next_declared_kicker_cost(&mut pending) {
-                return pay_additional_cost(state, player, cost, pending, events);
+                return pay_additional_cost_with_source(
+                    state,
+                    player,
+                    cost,
+                    SpellCostSource::Additional(AdditionalCostOrigin::Kicker),
+                    pending,
+                    events,
+                );
             }
         }
         if let Some((_, current_cost, repeatability)) =
@@ -4230,13 +4257,12 @@ pub(crate) fn finish_pending_cost_or_cast(
                     pending: Box::new(pending),
                 });
             }
-            let cost_source = pending.additional_cost_source;
             pending.additional_cost_source = SpellCostSource::Other;
             return pay_additional_cost_with_source(
                 state,
                 player,
                 req_cost,
-                cost_source,
+                SpellCostSource::Other,
                 pending,
                 events,
             );
@@ -4270,13 +4296,9 @@ pub(crate) fn finish_pending_cost_or_cast(
         // CR 118.9d + CR 601.2b: a one-shot optional cost (Buyback) handed over
         // with an alternative cost (Bolas's Citadel) or behind a keyword-cost
         // queue is still offered. Mirror the ordinary optional-cost dispatch: the
-        // deferred required cost (an imposed tax) takes its place in the flow so
-        // it is paid after the decision.
+        // deferred required cost stays queued for payment after the decision.
         let optional_cost = optional_cost.clone();
-        pending.additional_cost_flow = pending
-            .deferred_required_additional_cost
-            .take()
-            .map(AdditionalCost::Required);
+        pending.additional_cost_flow = None;
         // CR 601.2b: an optional cost with no legal object choice is skipped as
         // if the player declined to pay it.
         if !additional_cost_declaration_is_offerable(
@@ -4285,6 +4307,7 @@ pub(crate) fn finish_pending_cost_or_cast(
             &pending,
             optional_cost.clone(),
         )? {
+            pending.additional_cost_source = SpellCostSource::Other;
             return finish_pending_cost_or_cast(state, player, pending, events);
         }
         return Ok(make_optional_cost_choice(
@@ -5091,44 +5114,50 @@ fn capture_cost_paid_snapshots(
 ///   `cast_cost_paid_object` records how that permanent was cast and must not
 ///   be overwritten by an activation's cost. The publication site declines to
 ///   stamp in that case, so there is nothing here to refresh either.
-/// * SCOPED to `deferred_ids` — the exact permanents this seam is about to
-///   sacrifice. A carrier naming any other object belongs to a cost component
+/// * SCOPED to the selected object and its payment origin. The object must
+///   still be the incarnation this sacrifice bound. A carrier naming any other object belongs to a cost component
 ///   that already completed and settled its own move, and re-capturing it would
 ///   overwrite a correct post-move LKI with a live read. Same rule, same
 ///   reason, as the ability traversal's scoping.
 ///
-/// Re-captures through [`CostPaidObjectSnapshot::recapture_from_live`], the
+/// Re-captures through [`CostPaidObjectSnapshot::refresh_capture_from_live`], the
 /// single re-capture seam both ability-side carriers use, so all three carriers
 /// read the same thing. A no-op when the spell row, the carrier, or the
 /// sacrificed object's row is absent.
 ///
 /// The caller must have already established that the deferred selection is
 /// still live (`validate_deferred_spell_sacrifices_at_commit`) and must call
-/// this BEFORE `pay_deferred_spell_sacrifices_at_commit`, under the same
-/// non-empty `deferred_ids` guard as the ability traversal.
+/// this BEFORE `pay_deferred_spell_sacrifices_at_commit`, using the same
+/// selections as the ability traversal.
 fn refresh_deferred_cast_cost_paid_object(
     state: &mut GameState,
     pending: &PendingCast,
-    deferred_ids: &[ObjectId],
+    selected: &[(ObjectId, AdditionalCostOrigin)],
 ) {
     if pending.activation_ability_index.is_some() {
         return;
     }
-    let Some(carrier_id) = state
+    let Some(mut refreshed) = state
         .objects
         .get(&pending.object_id)
         .and_then(|spell_obj| spell_obj.cast_cost_paid_object.as_ref())
-        .map(|carrier| carrier.object_id)
-        .filter(|carrier_id| deferred_ids.contains(carrier_id))
+        .filter(|carrier| {
+            selected.contains(&(carrier.object_id, carrier.cost_origin))
+                && carrier.is_current(state)
+        })
+        .cloned()
     else {
         return;
     };
-    let Some(refreshed) = CostPaidObjectSnapshot::recapture_from_live(state, carrier_id) else {
-        return;
-    };
+    refreshed.refresh_capture_from_live(state);
     if let Some(spell_obj) = state.objects.get_mut(&pending.object_id) {
         spell_obj.cast_cost_paid_object = Some(refreshed);
     }
+}
+
+fn bind_paid_cost_object(pending: &mut PendingCast, mut snapshot: CostPaidObjectSnapshot) {
+    snapshot.cost_origin = pending.object_cost_origin;
+    pending.ability.set_cost_paid_object_recursive(snapshot);
 }
 
 /// CR 400.7d: PUBLISH the SPELL object's `cast_cost_paid_object` carrier — the
@@ -5153,11 +5182,15 @@ fn stamp_spell_cast_cost_paid_object(
     pending: &PendingCast,
     snapshot: CostPaidObjectSnapshot,
 ) {
-    if pending.activation_ability_index.is_some() {
+    if pending.activation_ability_index.is_some()
+        || !snapshot.can_replace_cost_referent(pending.ability.cost_paid_object.as_ref())
+    {
         return;
     }
     if let Some(spell_obj) = state.objects.get_mut(&pending.object_id) {
-        spell_obj.cast_cost_paid_object = Some(snapshot);
+        if snapshot.can_replace_cost_referent(spell_obj.cast_cost_paid_object.as_ref()) {
+            spell_obj.cast_cost_paid_object = Some(snapshot);
+        }
     }
 }
 
@@ -5180,7 +5213,11 @@ fn settled_public_discard_referent(
         .ability
         .cost_paid_object
         .as_ref()
-        .filter(|snapshot| chosen.contains(&snapshot.object_id))
+        .filter(|snapshot| {
+            snapshot.resolution_read_zone.is_none()
+                && snapshot.cost_origin == pending.object_cost_origin
+                && chosen.contains(&snapshot.object_id)
+        })
         .filter(|snapshot| {
             state
                 .objects
@@ -5334,9 +5371,7 @@ pub(crate) fn handle_discard_for_cost(
         "discard cost selection must be live before cost move",
     );
     if let Some(first) = cost_paid_snapshots.first() {
-        pending
-            .ability
-            .set_cost_paid_object_recursive(first.clone());
+        bind_paid_cost_object(&mut pending, first.clone());
     }
     // CR 601.2h + CR 602.2b (issue #4948): Record EVERY discarded card, not
     // just `chosen.first()` above, so this SAME ability's own target
@@ -5408,9 +5443,12 @@ pub(crate) fn handle_discard_for_cost(
     // zone change (CR 400.7: a new object) or demote a record that legitimately
     // settled public. TAGGED `Discard` because CR 701.9a is the move these
     // lines performed, which is what licenses the CR 701.9c demotion.
-    pending
-        .ability
-        .settle_cost_paid_provenance_recursive(state, chosen, CostMoveOutcome::Discard);
+    pending.ability.settle_cost_paid_provenance_recursive(
+        state,
+        chosen,
+        CostMoveOutcome::Discard,
+        pending.object_cost_origin,
+    );
     // CR 400.7d: publish the settled discarded card to the spell's carrier so
     // the permanent it becomes can read it ("where X is the discarded card's
     // mana value", Dralnu's Pet). The resumed suffix publishes in
@@ -5496,16 +5534,18 @@ fn commit_random_discard_cost_picks(
     // referent only when its move delivered it to a public zone. If a future
     // replacement puts an unfiltered random payment into an unrevealed hidden
     // zone, the payment remains legal but its characteristics are undefined.
-    if pending.ability.cost_paid_object.is_none() {
+    if pending.ability.cost_paid_object.is_none()
+        || pending.deferred_discard_origin == AdditionalCostOrigin::Printed
+    {
         if let Some(pick) = picks.iter().find(|pick| {
             state
                 .objects
                 .get(&pick.occurrence.object_id)
                 .is_some_and(|obj| obj.zone.is_public())
         }) {
-            pending
-                .ability
-                .set_cost_paid_object_recursive(pick.snapshot.clone());
+            let mut snapshot = pick.snapshot.clone();
+            snapshot.cost_origin = pending.deferred_discard_origin;
+            pending.ability.set_cost_paid_object_recursive(snapshot);
         }
     }
 
@@ -5527,9 +5567,12 @@ fn commit_random_discard_cost_picks(
     // whatever was published — but it is kept because it prevents even a
     // transient `Captured` record for a card whose characteristics are undefined.
     let moved: Vec<ObjectId> = picks.iter().map(|pick| pick.occurrence.object_id).collect();
-    pending
-        .ability
-        .settle_cost_paid_provenance_recursive(state, &moved, CostMoveOutcome::Discard);
+    pending.ability.settle_cost_paid_provenance_recursive(
+        state,
+        &moved,
+        CostMoveOutcome::Discard,
+        pending.deferred_discard_origin,
+    );
 }
 
 /// `finalization` is what a spell's commit decided; the "discard your hand" prompt carries
@@ -5568,6 +5611,7 @@ fn pay_deferred_hand_discard_cost(
             // more cards through the prompt; a one-card hand has nothing to choose or arrange.
             let count = eligible.len();
             let mut spell = pending.clone();
+            spell.object_cost_origin = spell.deferred_discard_origin;
             spell.prepaid_finalization = finalization.cloned().map(Box::new);
             return match DiscardCostSelection::new(
                 state,
@@ -6113,6 +6157,7 @@ fn finish_cost_object_moves(
         state,
         &chosen,
         CostMoveOutcome::Relocation,
+        pending.object_cost_origin,
     );
 
     // CR 118.11: "The actions performed when paying a cost may be modified by
@@ -6491,6 +6536,7 @@ pub(crate) fn resume_interrupted_cost_payment(
             state,
             &chosen,
             CostMoveOutcome::Discard,
+            pending.object_cost_origin,
         );
         // CR 400.7d: the paused `handle_discard_for_cost` returned before its
         // own publication, so the settled discarded card reaches the spell's
@@ -6917,7 +6963,7 @@ fn validate_deferred_spell_sacrifices_at_commit(
             DeferredSpellSacrifice::Selected {
                 object_id, filter, ..
             } => (*object_id, filter),
-            DeferredSpellSacrifice::All { filter } => {
+            DeferredSpellSacrifice::All { filter, .. } => {
                 if super::casting::find_determined_sacrifice_set(
                     state,
                     player,
@@ -7045,14 +7091,17 @@ fn pay_deferred_spell_sacrifices_at_commit(
     let mut determined = Vec::new();
     let mut determined_payments = Vec::new();
     let mut previous_selection = None;
+    let mut selected_origins = Vec::new();
     for entry in &pending.deferred_sacrificed_permanents {
         match entry {
             DeferredSpellSacrifice::Selected {
                 object_id,
                 instance,
                 payment_start,
+                origin,
                 ..
             } => {
+                selected_origins.push((*object_id, *origin));
                 // CR 702.153b: identical filters can name separate payments.
                 // Legacy selections have no boundary key and were delivered
                 // one at a time. Preserve that order on restore.
@@ -7065,7 +7114,7 @@ fn pay_deferred_spell_sacrifices_at_commit(
                 }
                 previous_selection = payment;
             }
-            DeferredSpellSacrifice::All { filter } => {
+            DeferredSpellSacrifice::All { filter, origin } => {
                 let mut set = super::casting::find_determined_sacrifice_set(
                     state,
                     player,
@@ -7081,7 +7130,7 @@ fn pay_deferred_spell_sacrifices_at_commit(
                 })?;
                 set.retain(|id| !reserved.contains(id) && !determined.contains(id));
                 determined.extend(&set);
-                determined_payments.push(payments.len());
+                determined_payments.push((payments.len(), *origin));
                 payments.push(set);
                 previous_selection = None;
             }
@@ -7126,15 +7175,26 @@ fn pay_deferred_spell_sacrifices_at_commit(
     };
     // CR 601.2h + CR 118.3: the determined set is paid whole or not at all.
     // Selected entries published their records when they were chosen.
-    publish_sacrifice_cost_paid_objects(state, &mut pending, &determined);
-    for index in determined_payments {
+    for (index, origin) in determined_payments {
         let payment = &mut payments[index];
         *payment = determined
             .iter()
             .copied()
             .filter(|id| payment.contains(id))
             .collect();
+        pending.object_cost_origin = origin;
+        publish_sacrifice_cost_paid_objects(state, &mut pending, payment);
+        selected_origins.extend(payment.iter().map(|id| (*id, origin)));
     }
+    pending.object_cost_origin = pending
+        .ability
+        .cost_paid_object
+        .as_ref()
+        .filter(|snapshot| {
+            selected_origins.contains(&(snapshot.object_id, snapshot.cost_origin))
+                && snapshot.is_current(state)
+        })
+        .map_or(AdditionalCostOrigin::Other, |snapshot| snapshot.cost_origin);
     let PendingSacrificeCostCompletion::FinalizeSpell {
         batch: Some(batch), ..
     } = &mut completion
@@ -7832,6 +7892,7 @@ fn finish_sacrifice_for_cost(
                 state,
                 chosen,
                 CostMoveOutcome::Relocation,
+                pending.object_cost_origin,
             );
             finish_pending_cost_or_cast(state, player, pending, events)?
         }
@@ -7847,6 +7908,7 @@ fn finish_sacrifice_for_cost(
                 state,
                 chosen,
                 CostMoveOutcome::Relocation,
+                pending.object_cost_origin,
             );
             let finalization = PrepaidSpellFinalization {
                 phyrexian_choices,
@@ -8015,7 +8077,8 @@ fn publish_sacrifice_cost_paid_objects(
         chosen,
         "sacrifice cost selection must be live before cost move",
     );
-    if let Some(snapshot) = cost_paid_snapshots.first().cloned() {
+    if let Some(mut snapshot) = cost_paid_snapshots.first().cloned() {
+        snapshot.cost_origin = pending.object_cost_origin;
         pending
             .ability
             .set_cost_paid_object_recursive(snapshot.clone());
@@ -8238,7 +8301,7 @@ pub(crate) fn handle_sacrifice_for_cost(
                     apply_emerge_cost_reduction(state, first, &mut pending.cost);
                     amount
                 }
-                SpellCostSource::Other => None,
+                SpellCostSource::Other | SpellCostSource::Additional(_) => None,
             };
             if pending.deferred_target_selection {
                 if let Some((object, amount)) = state.objects.get(&first).zip(amount) {
@@ -8306,6 +8369,7 @@ pub(crate) fn handle_sacrifice_for_cost(
                             filter: filter.clone(),
                             instance,
                             payment_start,
+                            origin: pending.object_cost_origin,
                         }),
                 );
             return finish_pending_cost_or_cast(state, player, pending, events);
@@ -8382,6 +8446,7 @@ pub(crate) fn handle_sacrifice_for_cost(
         state,
         chosen,
         CostMoveOutcome::Relocation,
+        pending.object_cost_origin,
     );
 
     if pending.activation_ability_index.is_some() {
@@ -8605,11 +8670,12 @@ pub(crate) fn handle_unattach_for_cost(
     // BEFORE it leaves the source, stamping it onto the resolving ability as the
     // cost-paid-object referent for "that Equipment's mana value".
     if let Some(&first) = chosen.first() {
-        if let Some(snapshot) = state
+        if let Some(mut snapshot) = state
             .objects
             .get(&first)
             .map(|obj| CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()))
         {
+            snapshot.cost_origin = pending.object_cost_origin;
             pending
                 .ability
                 .set_cost_paid_object_recursive(snapshot.clone());
@@ -9056,12 +9122,10 @@ fn stamp_counter_cost_paid_object(
     paid_object: Option<ObjectId>,
 ) {
     if let Some(obj) = paid_object.and_then(|id| state.objects.get(&id)) {
-        pending
-            .ability
-            .set_cost_paid_object_recursive(CostPaidObjectSnapshot::capture(
-                obj,
-                obj.snapshot_for_mana_spent(),
-            ));
+        bind_paid_cost_object(
+            pending,
+            CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()),
+        );
     }
 }
 
@@ -9238,12 +9302,10 @@ pub(crate) fn handle_blight_choice(
     // `effect_context_object` (CR 608.2c). `TargetFilter::CostPaidObject`
     // (filter.rs) reads only `cost_paid_object`; cost != effect.
     if let Some(obj) = state.objects.get(&recipient) {
-        pending
-            .ability
-            .set_cost_paid_object_recursive(CostPaidObjectSnapshot::capture(
-                obj,
-                obj.snapshot_for_mana_spent(),
-            ));
+        bind_paid_cost_object(
+            &mut pending,
+            CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()),
+        );
     }
 
     // CR 701.68a + CR 614.1 + CR 122.6: propose one counter placement through
@@ -9605,10 +9667,13 @@ pub(crate) fn handle_behold_for_cost(
             ));
         }
         if snapshot.is_none() {
-            snapshot = Some(CostPaidObjectSnapshot::capture(
-                obj,
-                obj.snapshot_for_mana_spent(),
-            ));
+            let mut captured = CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent());
+            if action == BeholdCostAction::ChooseOrReveal {
+                // CR 608.2h: Read a battlefield choice in its expected public
+                // zone or from its departure LKI. A hand reveal reads the snapshot.
+                captured.resolution_read_zone = Some(obj.zone);
+            }
+            snapshot = Some(captured);
         }
         if action == BeholdCostAction::ChooseOrReveal && from_hand {
             revealed_ids.push(chosen_id);
@@ -9619,7 +9684,7 @@ pub(crate) fn handle_behold_for_cost(
     if action == BeholdCostAction::ExileChosen {
         pending.ability.context.additional_cost_paid = true;
         if let Some(snapshot) = snapshot {
-            pending.ability.set_cost_paid_object_recursive(snapshot);
+            bind_paid_cost_object(&mut pending, snapshot);
         }
         pending.mark_activation_cost_committed();
         return finish_cost_object_moves(
@@ -9647,7 +9712,7 @@ pub(crate) fn handle_behold_for_cost(
 
     pending.ability.context.additional_cost_paid = true;
     if let Some(snapshot) = snapshot {
-        pending.ability.set_cost_paid_object_recursive(snapshot);
+        bind_paid_cost_object(&mut pending, snapshot);
     }
     pending.mark_activation_cost_committed();
     finish_pending_cost_or_cast(state, player, pending, events)
@@ -9874,9 +9939,7 @@ fn finish_exile_selection_for_cost(
         }
     }
     if let Some(snapshot) = cost_paid_snapshots.first() {
-        pending
-            .ability
-            .set_cost_paid_object_recursive(snapshot.clone());
+        bind_paid_cost_object(&mut pending, snapshot.clone());
     }
     // CR 601.2h + CR 602.2b (issue #4948): Record EVERY exiled object, not
     // just `chosen.first()` above, so this SAME ability's own target
@@ -11797,6 +11860,7 @@ pub(super) fn push_activated_ability_to_stack(
             state,
             &top_library_exile_cost_ids,
             CostMoveOutcome::Relocation,
+            AdditionalCostOrigin::Other,
         );
     }
 
@@ -12210,6 +12274,7 @@ pub(super) fn check_additional_cost_or_pay(
     payment_mode: CastPaymentMode,
     linked_exile: Vec<crate::game::game_object::LinkedAbilitySource>,
     alternative_cost_keyword: Option<crate::types::keywords::Keyword>,
+    restore_face_down_in_origin_zone: Option<bool>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     check_additional_cost_or_pay_with_distribute(
@@ -12229,6 +12294,7 @@ pub(super) fn check_additional_cost_or_pay(
         CostLockInput {
             linked_exile,
             alternative_cost_keyword,
+            restore_face_down_in_origin_zone,
             ..CostLockInput::default()
         },
         events,
@@ -13263,12 +13329,20 @@ fn check_additional_cost_or_pay_with_kept_cost(
         flash_timing_non_mana_additional_cost(state, player, object_id, cast_timing_permission);
     let modal_additional =
         modal_declared_non_mana_additional_cost(state, player, object_id, &ability);
-    let obj_additional = state
+    let printed_additional = state
         .objects
         .get(&object_id)
-        .and_then(|obj| obj.additional_cost.clone())
-        .or(flash_additional);
-    let obj_additional = merge_required_additional_cost(obj_additional, modal_additional);
+        .and_then(|obj| obj.additional_cost.clone());
+    let has_printed_additional = printed_additional.is_some();
+    let own_additional = printed_additional.or(flash_additional);
+    let (obj_additional, modal_additional) = if has_printed_additional {
+        (own_additional.clone(), modal_additional)
+    } else {
+        (
+            merge_required_additional_cost(own_additional.clone(), modal_additional),
+            None,
+        )
+    };
     let imposed_required_cost = combined_imposed_additional_cast_cost(
         state,
         player,
@@ -13277,6 +13351,13 @@ fn check_additional_cost_or_pay_with_kept_cost(
         casting_variant,
         casting_permission_index,
     );
+
+    // CR 601.2b: Entwine and Escalate remain separate from the spell's own
+    // additional-cost declaration even when derived from chosen modes.
+    let imposed_required_cost = match modal_additional {
+        Some(modal) => Some(merge_required_cost(modal, imposed_required_cost)),
+        None => imposed_required_cost,
+    };
 
     // CR 601.2b/f + CR 113.2c: non-kicker keyword additional costs with
     // independently functioning instances are announced through a queue. This
@@ -13321,62 +13402,75 @@ fn check_additional_cost_or_pay_with_kept_cost(
         effective_offering_additional_cost(state, player, object_id)
     };
 
-    let (additional, deferred_required, additional_cost_source) =
-        if let Some(AdditionalCost::Required(ref req)) = legacy_obj_additional {
-            if !additional_cost_queue.is_empty() {
-                if !req.is_payable_for_spell(state, player, object_id) {
-                    let mut pending = pending_cast_keeping(
-                        object_id,
-                        card_id,
-                        ability,
-                        cost.clone(),
-                        &lock,
-                        &kept_sacrifices,
-                    );
-                    pending.casting_permission_index = casting_permission_index;
-                    pending.origin_zone = origin_zone;
-                    return Err(EngineError::SpellCastReversed {
-                        player,
-                        pending: Box::new(pending),
-                    });
+    let object_source = match own_additional {
+        Some(AdditionalCost::Kicker { .. }) | None => SpellCostSource::Other,
+        // Buyback's synthesized legacy mirror has no queue key.
+        Some(AdditionalCost::Optional {
+            ref cost,
+            printed_additional_cost_ordinal: None,
+            ..
+        }) if super::casting::effective_spell_keywords(state, player, object_id)
+            .iter()
+            .any(|keyword| match keyword {
+                Keyword::Buyback(crate::types::keywords::BuybackCost::NonMana(buyback)) => {
+                    buyback == cost
                 }
-                let deferred = merge_required_additional_cost(
-                    legacy_obj_additional,
-                    imposed_required_cost.clone(),
+                Keyword::Buyback(crate::types::keywords::BuybackCost::Mana(buyback)) => {
+                    matches!(cost, AbilityCost::Mana { cost } if cost == buyback)
+                }
+                _ => false,
+            }) =>
+        {
+            SpellCostSource::Other
+        }
+        Some(_) => SpellCostSource::Additional(AdditionalCostOrigin::Printed),
+    };
+    let (additional, deferred_required, additional_cost_source) = if legacy_obj_additional.is_some()
+    {
+        if let Some(AdditionalCost::Required(ref req)) = legacy_obj_additional {
+            if !additional_cost_queue.is_empty()
+                && !req.is_payable_for_spell(state, player, object_id)
+            {
+                let mut pending = pending_cast_keeping(
+                    object_id,
+                    card_id,
+                    ability,
+                    cost.clone(),
+                    &lock,
+                    &kept_sacrifices,
                 );
-                (None, deferred, SpellCostSource::Other)
-            } else {
-                let additional = merge_required_additional_cost(
-                    legacy_obj_additional,
-                    imposed_required_cost.clone(),
-                );
-                (additional, None, SpellCostSource::Other)
+                pending.casting_permission_index = casting_permission_index;
+                pending.origin_zone = origin_zone;
+                return Err(EngineError::SpellCastReversed {
+                    player,
+                    pending: Box::new(pending),
+                });
             }
-        } else if legacy_obj_additional.is_some() {
-            (
-                legacy_obj_additional,
-                imposed_required_cost.clone().map(AdditionalCost::Required),
-                SpellCostSource::Other,
-            )
-        } else if !additional_cost_queue.is_empty() {
-            (
-                None,
-                imposed_required_cost.clone().map(AdditionalCost::Required),
-                SpellCostSource::Other,
-            )
-        } else if let Some(offering) = offering_additional {
-            // CR 702.48a: Offering — optional sacrifice before target selection
-            // (becomes Required when cast via Offering instant-speed timing; that
-            // case is handled in the casting dispatch which routes to
-            // `begin_required_cost_before_targets` before this function is reached).
-            (
-                Some(offering),
-                imposed_required_cost.clone().map(AdditionalCost::Required),
-                SpellCostSource::Offering,
-            )
-        } else {
-            (None, None, SpellCostSource::Other)
-        };
+        }
+        (
+            legacy_obj_additional,
+            imposed_required_cost.clone().map(AdditionalCost::Required),
+            object_source,
+        )
+    } else if !additional_cost_queue.is_empty() {
+        (
+            None,
+            imposed_required_cost.clone().map(AdditionalCost::Required),
+            SpellCostSource::Other,
+        )
+    } else if let Some(offering) = offering_additional {
+        // CR 702.48a: Offering — optional sacrifice before target selection
+        // (becomes Required when cast via Offering instant-speed timing; that
+        // case is handled in the casting dispatch which routes to
+        // `begin_required_cost_before_targets` before this function is reached).
+        (
+            Some(offering),
+            imposed_required_cost.clone().map(AdditionalCost::Required),
+            SpellCostSource::Offering,
+        )
+    } else {
+        (None, None, SpellCostSource::Other)
+    };
 
     // CR 118.9 + CR 601.2b/f/h: Oracle text alternative costs are announced
     // before total cost determination and paid rather than the spell's mana
@@ -13533,7 +13627,9 @@ fn check_additional_cost_or_pay_with_kept_cost(
         pending.origin_zone = origin_zone;
         pending.payment_mode = payment_mode;
         pending.additional_cost_queue = additional_cost_queue;
-        pending.additional_cost_flow = additional.clone().or(deferred_required);
+        pending.additional_cost_flow = additional;
+        pending.deferred_required_additional_cost =
+            required_cost_from_additional(deferred_required);
         pending.additional_cost_source = additional_cost_source;
         return continue_cost_declarations(
             state,
@@ -13563,6 +13659,8 @@ fn check_additional_cost_or_pay_with_kept_cost(
                 pending.cast_timing_permission = cast_timing_permission;
                 pending.origin_zone = origin_zone;
                 pending.payment_mode = payment_mode;
+                pending.deferred_required_additional_cost =
+                    required_cost_from_additional(deferred_required.clone());
                 // CR 601.2f + CR 601.2h: a required additional cost the parser
                 // could not read is part of the total cost and has no payment
                 // procedure, so the cast is illegal. Refused here rather than by
@@ -13584,7 +13682,7 @@ fn check_additional_cost_or_pay_with_kept_cost(
                     state,
                     player,
                     &pending,
-                    req_cost,
+                    &merge_required_cost(req_cost.clone(), imposed_required_cost.clone()),
                     residual.as_ref(),
                 )? {
                     return Err(EngineError::SpellCastReversed {
@@ -13675,6 +13773,7 @@ fn check_additional_cost_or_pay_with_kept_cost(
                     printed_additional_cost_ordinal: *printed_additional_cost_ordinal,
                     repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
                 });
+                pending.additional_cost_source = additional_cost_source;
                 return continue_cost_declarations(
                     state,
                     player,
@@ -13705,10 +13804,10 @@ fn check_additional_cost_or_pay_with_kept_cost(
                 pending.origin_zone = origin_zone;
                 pending.payment_mode = payment_mode;
                 pending.additional_cost_source = additional_cost_source;
-                // When a Required cost was deferred so Casualty could be offered first
-                // (e.g., Village Rites + Casualty), stash it so finish_pending_cost_or_cast
-                // can pay it after the Casualty decision.
-                pending.additional_cost_flow = deferred_required;
+                // The permission's additional cost stays separate from this
+                // optional declaration and is paid after its decision.
+                pending.deferred_required_additional_cost =
+                    required_cost_from_additional(deferred_required);
                 // CR 601.2b: If the optional additional cost requires a choice
                 // of object and no legal object exists, skip the prompt and
                 // proceed as if the player declined to pay.
@@ -13718,6 +13817,7 @@ fn check_additional_cost_or_pay_with_kept_cost(
                     &pending,
                     opt_cost.clone(),
                 )? {
+                    pending.additional_cost_source = SpellCostSource::Other;
                     return continue_cost_declarations(
                         state,
                         player,
@@ -13757,6 +13857,7 @@ fn check_additional_cost_or_pay_with_kept_cost(
                 // (`handle_decide_additional_cost`), so the tax rides the deferred
                 // required cost that `finish_pending_cost_or_cast` pays after it.
                 pending.deferred_required_additional_cost = imposed_required_cost.clone();
+                pending.additional_cost_source = additional_cost_source;
                 // CR 601.2b + CR 601.2h: offer only branches the caster can
                 // actually pay. A single offerable branch is not a choice — apply
                 // it without prompting. Two or more branches prompt, in printed
@@ -13797,7 +13898,7 @@ fn check_additional_cost_or_pay_with_kept_cost(
                             residual,
                             DeclarationExit::Pay {
                                 cost: costs[*only].clone(),
-                                source: SpellCostSource::Other,
+                                source: additional_cost_source,
                             },
                             events,
                         )
@@ -14140,25 +14241,18 @@ fn encode_declaration_exit(
     use crate::types::ability::AdditionalCostRepeatability;
     match exit {
         DeclarationExit::Finish => Ok(()),
-        DeclarationExit::Pay { cost, source } => match pending.additional_cost_flow.take() {
-            None => {
-                pending.additional_cost_flow = Some(AdditionalCost::Required(cost));
-                pending.additional_cost_source = source;
-                Ok(())
+        DeclarationExit::Pay { cost, source } => {
+            if pending.additional_cost_flow.is_some()
+                && !matches!(
+                    pending.additional_cost_flow,
+                    Some(AdditionalCost::Required(_))
+                )
+            {
+                return Err(Box::new(DeclarationExit::Pay { cost, source }));
             }
-            Some(AdditionalCost::Required(flow)) => {
-                pending.additional_cost_flow = Some(AdditionalCost::Required(merge_required_cost(
-                    cost,
-                    Some(flow),
-                )));
-                pending.additional_cost_source = source;
-                Ok(())
-            }
-            Some(other) => {
-                pending.additional_cost_flow = Some(other);
-                Err(Box::new(DeclarationExit::Pay { cost, source }))
-            }
-        },
+            park_required_cost(pending, cost, source);
+            Ok(())
+        }
         DeclarationExit::Prompt(
             prompt @ (AdditionalCost::Optional {
                 repeatability: AdditionalCostRepeatability::Once,
@@ -14990,9 +15084,10 @@ fn pay_additional_cost_with_source(
     player: PlayerId,
     cost: AbilityCost,
     cost_source: SpellCostSource,
-    pending: PendingCast,
+    mut pending: PendingCast,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
+    pending.object_cost_origin = cost_source.additional_cost_origin();
     if pending.ability.chosen_x.is_none() {
         if let Some(cost_max) = additional_cost_x_max(
             state,
@@ -15028,9 +15123,7 @@ fn pay_additional_cost_with_source(
                     NO_ANNOUNCEABLE_X_PERMITS_CAST.to_string(),
                 ));
             }
-            let mut pending = pending;
-            let cost = prepend_deferred_required_cost(cost, &mut pending);
-            pending.additional_cost_flow = Some(AdditionalCost::Required(cost));
+            park_required_cost(&mut pending, cost, cost_source);
             state.pending_cast = Some(Box::new(pending.clone()));
             let x_cost_previews =
                 super::casting::build_choose_x_cost_previews(state, player, &pending, min, max);
@@ -15074,8 +15167,8 @@ fn pay_additional_cost_with_source(
                     "Not enough cards in hand to discard at random".to_string(),
                 ));
             }
-            let mut pending = pending;
             pending.deferred_hand_discard_cost = Some(DeferredHandDiscardCost::Random { count });
+            pending.deferred_discard_origin = pending.object_cost_origin;
             return match super::casting::remove_random_hand_discard_cost(cost) {
                 Some(residual) => pay_additional_cost_with_source(
                     state,
@@ -15130,7 +15223,6 @@ fn pay_additional_cost_with_source(
                 "Multiple life-gain costs are unsupported".to_string(),
             ));
         }
-        let mut pending = pending;
         pending.deferred_life_gain_cost = Some(DeferredLifeGainCost::Unpaid {
             cost: Box::new(cost),
         });
@@ -15218,8 +15310,7 @@ fn pay_additional_cost_with_source(
                             "No creature type is feasible to behold".to_string(),
                         ));
                     }
-                    let mut pending = pending;
-                    pending.additional_cost_flow = Some(AdditionalCost::Required(cost.clone()));
+                    park_required_cost(&mut pending, cost.clone(), cost_source);
                     return Ok(WaitingFor::CostTypeChoice {
                         player,
                         choice_type: ct.clone(),
@@ -15260,8 +15351,8 @@ fn pay_additional_cost_with_source(
                         "Multiple deferred hand discard costs are unsupported".to_string(),
                     ));
                 }
-                let mut pending = pending;
                 pending.deferred_hand_discard_cost = Some(DeferredHandDiscardCost::WholeHand);
+                pending.deferred_discard_origin = pending.object_cost_origin;
                 return finish_pending_cost_or_cast(state, player, pending, events);
             }
             // CR 107.3a: the pending ability carries the announced X that a
@@ -15380,11 +15471,11 @@ fn pay_additional_cost_with_source(
                         ));
                     }
                     // CR 601.2g + CR 601.2h: membership and each member's permission are read when the cost is paid, after mana abilities; partial payment is not allowed (CR 118.3).
-                    let mut pending = pending;
                     pending
                         .deferred_sacrificed_permanents
                         .push(DeferredSpellSacrifice::All {
                             filter: target.clone(),
+                            origin: pending.object_cost_origin,
                         });
                     return finish_pending_cost_or_cast(state, player, pending, events);
                 }
@@ -15867,12 +15958,12 @@ fn pay_additional_cost_with_source(
             filter,
             shared_quality,
         } => {
-            let mut pending = pending;
             // CR 701.20a: A filter-less reveal is the spell revealing itself —
             // there is no choice to make, the object is already known.
             let Some(filter) = filter else {
                 if let Some(obj) = state.objects.get(&pending.object_id) {
-                    pending.ability.set_cost_paid_object_recursive(
+                    bind_paid_cost_object(
+                        &mut pending,
                         CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()),
                     );
                     events.push(GameEvent::CardsRevealed {
@@ -16031,12 +16122,10 @@ pub(crate) fn handle_reveal_for_cost(
         })?;
         revealed_names.push(obj.name.clone());
         if index == 0 {
-            pending
-                .ability
-                .set_cost_paid_object_recursive(CostPaidObjectSnapshot::capture(
-                    obj,
-                    obj.snapshot_for_mana_spent(),
-                ));
+            bind_paid_cost_object(
+                &mut pending,
+                CostPaidObjectSnapshot::capture(obj, obj.snapshot_for_mana_spent()),
+            );
         }
     }
 
@@ -16109,22 +16198,43 @@ fn exile_any_number_effect_cost_parts(
     Some((ExileCostSourceZone::try_from_zone(*origin)?, target))
 }
 
-fn prepend_deferred_required_cost(cost: AbilityCost, pending: &mut PendingCast) -> AbilityCost {
-    match pending.additional_cost_flow.take() {
-        Some(AdditionalCost::Required(AbilityCost::Composite { costs })) => {
-            let mut combined = Vec::with_capacity(costs.len() + 1);
-            combined.push(cost);
-            combined.extend(costs);
-            AbilityCost::Composite { costs: combined }
+/// CR 601.2h + CR 608.2k: Resume this payment before an existing required
+/// flow. Components declared by different sources keep separate origins.
+fn park_required_cost(pending: &mut PendingCast, cost: AbilityCost, source: SpellCostSource) {
+    if matches!(
+        pending.additional_cost_flow,
+        Some(AdditionalCost::Required(_))
+    ) && pending.additional_cost_source != source
+    {
+        pending.additional_cost_queue.insert(
+            0,
+            AdditionalCostInstance::new(
+                source.additional_cost_origin(),
+                AdditionalCost::Required(cost),
+            ),
+        );
+    } else {
+        let remaining = match pending.additional_cost_flow.take() {
+            Some(AdditionalCost::Required(previous)) => Some(previous),
+            _ => None,
+        };
+        pending.additional_cost_flow = Some(AdditionalCost::Required(merge_required_cost(
+            cost, remaining,
+        )));
+        pending.additional_cost_source = source;
+    }
+}
+
+pub(super) fn next_pending_required_cost(pending: &PendingCast) -> Option<&AbilityCost> {
+    let queued = pending
+        .additional_cost_queue
+        .first()
+        .map(|instance| &instance.cost);
+    match (queued, pending.additional_cost_flow.as_ref()) {
+        (Some(AdditionalCost::Required(cost)), _) | (_, Some(AdditionalCost::Required(cost))) => {
+            Some(cost)
         }
-        Some(AdditionalCost::Required(next)) => AbilityCost::Composite {
-            costs: vec![cost, next],
-        },
-        Some(other) => {
-            pending.additional_cost_flow = Some(other);
-            cost
-        }
-        None => cost,
+        _ => None,
     }
 }
 
@@ -17468,6 +17578,7 @@ pub(super) struct CostLockInput {
     /// unpaid and held until the payment commit.
     pub deferred_tapped_permanents: Vec<crate::types::game_state::DeferredSpellTap>,
     pub unpaid_replicate_energy: u32,
+    pub restore_face_down_in_origin_zone: Option<bool>,
 }
 
 impl CostLockInput {
@@ -17484,6 +17595,7 @@ impl CostLockInput {
             alternative_cost_keyword: pending.alternative_cost_keyword.clone(),
             deferred_tapped_permanents: pending.deferred_tapped_permanents.clone(),
             unpaid_replicate_energy: pending.unpaid_replicate_energy,
+            restore_face_down_in_origin_zone: pending.restore_face_down_in_origin_zone,
         }
     }
 
@@ -17507,6 +17619,7 @@ impl CostLockInput {
             .deferred_tapped_permanents
             .clone_from(&self.deferred_tapped_permanents);
         pending.unpaid_replicate_energy = self.unpaid_replicate_energy;
+        pending.restore_face_down_in_origin_zone = self.restore_face_down_in_origin_zone;
     }
 }
 
@@ -18361,15 +18474,20 @@ fn finalize_cast_with_phyrexian_choices_inner(
     {
         validate_deferred_spell_sacrifices_at_commit(state, player, &pending)?;
         commit_deferred_spell_taps_and_energy(state, player, &mut pending, events)?;
-        let ids: Vec<_> = pending
+        let selected: Vec<_> = pending
             .deferred_sacrificed_permanents
             .iter()
-            .filter_map(DeferredSpellSacrifice::selected_object)
+            .filter_map(|payment| match payment {
+                DeferredSpellSacrifice::Selected {
+                    object_id, origin, ..
+                } => Some((*object_id, *origin)),
+                DeferredSpellSacrifice::All { .. } => None,
+            })
             .collect();
         pending
             .ability
-            .refresh_cost_paid_capture_recursive(state, &ids);
-        refresh_deferred_cast_cost_paid_object(state, &pending, &ids);
+            .refresh_cost_paid_capture_recursive(state, &selected);
+        refresh_deferred_cast_cost_paid_object(state, &pending, &selected);
         pending.cost = ManaCost::NoCost;
         pending.prepaid_actual_mana_spent = Some(
             prepaid_actual_mana_spent
@@ -18588,9 +18706,23 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // rechecked when the trigger resolves, while the spell is still on the
     // stack and before `stack.rs` copies the context onto the resolving spell.
     // Copies never reach here (CR 707.10: a copy of a spell isn't cast).
+    // CR 400.7d + CR 608.2k: Publish the accepted printed referent even
+    // when an ETB-only spell will drop its placeholder ability. The public
+    // delivery check keeps the existing hidden-discard publication rule.
+    let printed_referent = ability.cost_paid_object.as_ref().filter(|snapshot| {
+        snapshot.cost_origin == AdditionalCostOrigin::Printed
+            && (snapshot.resolution_read_zone.is_some()
+                || state
+                    .objects
+                    .get(&snapshot.object_id)
+                    .is_some_and(|paid| paid.zone.is_public()))
+    });
     if let Some(obj) = state.objects.get_mut(&object_id) {
         obj.cast_from_zone = Some(source_zone);
         obj.cast_controller = Some(player);
+        if let Some(snapshot) = printed_referent {
+            obj.cast_cost_paid_object = Some(snapshot.clone());
+        }
     }
     // CR 601.2a: Consume the permission that admitted the spell at announcement.
     let elected_library_grant = ability
@@ -22704,8 +22836,7 @@ pub(crate) fn production_override_for_option(
         | crate::types::ability::ManaProduction::AnyCombination { .. }
         | crate::types::ability::ManaProduction::AnyOneColorAmongPermanents { .. }
         | crate::types::ability::ManaProduction::ChoiceAmongExiledColors { .. }
-        | crate::types::ability::ManaProduction::OpponentLandColors { .. }
-        | crate::types::ability::ManaProduction::AnyTypeProduceableBy { .. }
+        | crate::types::ability::ManaProduction::AnyProduceableBy { .. }
         // CR 106.1 + CR 202.2c: Omnath, Locus of All is a one-shot triggered mana
         // effect, not an activatable mana source the cost payer taps, so this is
         // unreachable for the only current printing. Grouped with the dynamic
@@ -23565,12 +23696,12 @@ pub fn enter_payment_step(
         }
     }
 
-    if state.pending_cast.as_ref().is_some_and(|pending| {
-        matches!(
-            pending.additional_cost_flow,
-            Some(AdditionalCost::Required(_))
-        )
-    }) {
+    if state
+        .pending_cast
+        .as_deref()
+        .and_then(next_pending_required_cost)
+        .is_some()
+    {
         let pending = *state
             .pending_cast
             .take()
@@ -27977,11 +28108,13 @@ mod tests {
             player_id: PlayerId(0),
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
         state.current_trigger_events = vec![GameEvent::LifeChanged {
             player_id: PlayerId(0),
             amount: 0,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         }];
         state.current_trigger_match_count = Some(2);
         state.die_result_this_resolution = Some(4);
@@ -28136,6 +28269,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -28163,6 +28298,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         }
     }
 
@@ -34820,6 +34956,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -34847,6 +34985,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         };
 
         let result = pay_additional_cost(
@@ -34977,6 +35116,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -35004,6 +35145,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         };
 
         let mut events = Vec::new();
@@ -35103,6 +35245,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -35130,6 +35274,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         };
 
         // Exactly one card is required. Selecting two must fail.
@@ -35219,6 +35364,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -35246,6 +35393,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         };
 
         // `red` is not in the legal-cards list, so the cost handler must reject
@@ -35368,6 +35516,8 @@ mod tests {
             additional_cost_queue: Vec::new(),
             additional_cost_prompt: None,
             paying_additional_cost: None,
+            object_cost_origin: Default::default(),
+            deferred_discard_origin: Default::default(),
             additional_cost_source: SpellCostSource::Other,
             additional_cost_payment_mode: None,
             deferred_modal_choice: None,
@@ -35395,6 +35545,7 @@ mod tests {
             alt_cost_grant_source: None,
             activation_trigger_collection: None,
             activation_phyrexian_intent: None,
+            restore_face_down_in_origin_zone: None,
         };
 
         let result = pay_additional_cost(
@@ -37274,8 +37425,7 @@ its replicate cost was paid.)\nDraw a card.";
             .unwrap_or(0)
     }
 
-    /// The resolved ability's `cost_paid_object` snapshot, read off the spell's
-    /// stack entry after the blight cost has been paid.
+    /// The resolved ability's `cost_paid_object` snapshot on the spell's stack entry.
     fn stack_cost_paid_object(
         state: &GameState,
         spell_id: ObjectId,
@@ -40929,15 +41079,13 @@ its replicate cost was paid.)\nDraw a card.";
 
         // What the fix adds after `pay_deferred_spell_sacrifices_at_commit`.
         // Scoped/tagged exactly as that seam calls it: the deferred sacrifice
-        // moved this one permanent (CR 701.21a ⇒ `Relocation`). Both arguments
-        // are inert for THIS assertion — the SINGULAR referent under test is
-        // re-pinned unconditionally, independent of `moved` and `outcome` — and
-        // they are passed in production form so the fixture cannot drift away
-        // from the seam it stands in for.
+        // moved this one permanent (CR 701.21a ⇒ `Relocation`). The move and
+        // payment origin match this captured referent.
         ability.settle_cost_paid_provenance_recursive(
             &state,
             &[sacrificed],
             CostMoveOutcome::Relocation,
+            AdditionalCostOrigin::Other,
         );
 
         assert!(
@@ -40994,14 +41142,13 @@ its replicate cost was paid.)\nDraw a card.";
         let mut events = Vec::new();
         crate::game::zones::move_to_zone(&mut state, sacrificed, Zone::Graveyard, &mut events);
         // Same production shape as the sibling test: the deferred sacrifice
-        // seam settles the id it moved with `CostMoveOutcome::Relocation`. The
-        // SINGULAR referent this test asserts on re-pins regardless of either
-        // argument, so the test's intent (the LATER move must not be blessed)
-        // is unchanged.
+        // seam settles the id it moved with `CostMoveOutcome::Relocation`
+        // and the payment origin that bound it.
         ability.settle_cost_paid_provenance_recursive(
             &state,
             &[sacrificed],
             CostMoveOutcome::Relocation,
+            AdditionalCostOrigin::Other,
         );
         assert!(
             ability
@@ -41125,6 +41272,7 @@ its replicate cost was paid.)\nDraw a card.";
             &state,
             &[relocated],
             CostMoveOutcome::Relocation,
+            AdditionalCostOrigin::Other,
         );
         assert!(
             !state.objects[&relocated].zone.is_public(),
@@ -41152,6 +41300,7 @@ its replicate cost was paid.)\nDraw a card.";
             &state,
             &[discarded],
             CostMoveOutcome::Discard,
+            AdditionalCostOrigin::Other,
         );
 
         // POSITIVE CONTROL: the second pass ran and applied CR 701.9c to the id
@@ -41991,6 +42140,7 @@ its replicate cost was paid.)\nDraw a card.";
             pending.deferred_sacrificed_permanents = vec![DeferredSpellSacrifice::Selected {
                 instance: None,
                 payment_start: None,
+                origin: Default::default(),
                 object_id: victim,
                 filter: TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::You)),
             }];

@@ -734,7 +734,7 @@ fn parse_behold_cost(lower: &str) -> Option<AbilityCost> {
     })
 }
 
-/// CR 701.4a (behold) + CR 601.2b/f (additional cost) + CR 400.7j: Parse the
+/// CR 701.4a (behold) + CR 601.2b/f (additional cost): Parse the
 /// SPELLED-OUT choose-or-reveal behold cost printed without the "behold" keyword.
 ///
 /// CR 701.4a: "Behold a [quality]" means "Reveal a [quality] card from your hand
@@ -765,8 +765,38 @@ fn parse_behold_cost(lower: &str) -> Option<AbilityCost> {
 /// `eligible_behold_choices`, so that card is handled by honest deferral, not
 /// here.
 fn parse_choose_or_reveal_behold_cost(lower: &str) -> Option<AbilityCost> {
-    let (choose_type_text, reveal_type_text) =
-        parse_choose_first_behold_legs(lower).or_else(|| parse_reveal_first_behold_legs(lower))?;
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    fn choose(input: &str) -> super::oracle_nom::error::OracleResult<'_, &str> {
+        preceded(
+            (tag("choose "), alt((tag("a "), tag("an ")))),
+            terminated(take_until(" you control"), tag(" you control")),
+        )
+        .parse(input)
+    }
+
+    fn reveal(input: &str) -> super::oracle_nom::error::OracleResult<'_, &str> {
+        preceded(
+            (tag("reveal "), alt((tag("a "), tag("an ")))),
+            terminated(
+                take_until(" card from your hand"),
+                tag(" card from your hand"),
+            ),
+        )
+        .parse(input)
+    }
+
+    let (_, (choose_type_text, reveal_type_text)) = all_consuming(terminated(
+        alt((
+            separated_pair(choose, tag(" or "), reveal),
+            map(
+                separated_pair(reveal, tag(" or "), choose),
+                |(reveal, choose)| (choose, reveal),
+            ),
+        )),
+        opt(tag::<_, _, E<'_>>(".")),
+    ))
+    .parse(lower)
+    .ok()?;
 
     let (choose_filter, choose_rem) = parse_type_phrase_folding(choose_type_text.trim());
     let (reveal_filter, reveal_rem) = parse_type_phrase_folding(reveal_type_text.trim());

@@ -11055,6 +11055,8 @@ mod tests {
             PinCarrier::PaidRecord => {
                 ability.cost_paid_objects =
                     vec![CostPaidObjectRecord::Captured(CostPaidObjectSnapshot {
+                        resolution_read_zone: None,
+                        cost_origin: Default::default(),
                         object_id: recipient,
                         lki: state.objects[&recipient].snapshot_public_characteristics(),
                         incarnation: pin,
@@ -15144,7 +15146,8 @@ mod tests {
     }
 
     /// CR 119.1 + CR 732.2a: two drain-cycle points whose stacks hold the same life-gain
-    /// trigger, differing only in the life TOTAL that trigger's firing event reports
+    /// trigger, differing only in the life TOTAL (and its projection) that trigger's firing
+    /// event reports
     /// (CR 603.7c), must compare modulo-EQUAL. The reported total is the projected
     /// resource itself, so leaving it in compared content makes every drain cycle look
     /// distinct and the loop is never certified. The control pair — a different life-change
@@ -15166,7 +15169,16 @@ mod tests {
                 *trigger_event = Some(GameEvent::LifeChanged {
                     player_id: PlayerId(1),
                     amount,
-                    new_total: crate::types::events::LifeTotalReading(Some(reported_total)),
+                    new_total: crate::types::events::LifeTotalReading(Some(
+                        crate::types::events::ReportedLife {
+                            total: reported_total,
+                            projection: crate::types::events::LifeProjection::of(
+                                reported_total,
+                                200,
+                            ),
+                        },
+                    )),
+                    damage_source: Default::default(),
                 });
             }
             state.stack.push_back(entry);
@@ -23439,6 +23451,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 1,
             applied: Default::default(),
+            damage_source: Default::default(),
         }];
         assert!(
             crate::game::replacement::proposed_event_prompt_cause(
