@@ -1079,13 +1079,13 @@ fn token_grant_spells_no_longer_misroute_to_static() {
     }
 }
 
-/// Brood Birthing's "They have \"…\"" sentence grants the ability to the tokens
-/// the sorcery creates; the line is the spell's instruction, never a static of
-/// the card (CR 111.1 + CR 608.2c). Both branches create Spawn that can be
-/// sacrificed for mana.
+/// CR 608.2c + CR 111.3: Brood Birthing is a conditional instruction of the
+/// spell, not a static. With a Spawn: three Spawn tokens; otherwise one "of
+/// those tokens". Both branches create the token with the ability text the
+/// creating effect defines ("They have …"), held once, with no leftover grant.
 #[test]
-fn brood_birthing_is_a_token_spell_not_a_static() {
-    use engine::types::ability::Effect;
+fn brood_birthing_parses_as_conditional_token_chain() {
+    use engine::types::ability::{AbilityCondition, TypeFilter};
 
     let result = parse(
         "If you control an Eldrazi Spawn, create three 0/1 colorless Eldrazi Spawn \
@@ -1097,20 +1097,38 @@ fn brood_birthing_is_a_token_spell_not_a_static() {
         &[],
     );
 
-    assert!(
-        result.statics.is_empty(),
-        "Brood Birthing has no static: {:#?}",
-        result.statics
-    );
+    assert!(result.statics.is_empty(), "{:#?}", result.statics);
+    assert_eq!(result.abilities.len(), 1, "{:#?}", result.abilities);
     let spell = &result.abilities[0];
+    let Some(AbilityCondition::QuantityCheck {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ObjectCount { filter },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 1 },
+    }) = &spell.condition
+    else {
+        panic!("expected a control-a-Spawn check: {:?}", spell.condition);
+    };
     assert!(
-        matches!(&*spell.effect, Effect::Token { .. }),
-        "the gated branch creates the tokens: {spell:#?}"
+        matches!(filter, TargetFilter::Typed(tf) if tf.controller == Some(ControllerRef::You)
+            && ["Eldrazi", "Spawn"].iter().all(|s| tf.type_filters.contains(&TypeFilter::Subtype((*s).to_string())))),
+        "an Eldrazi Spawn you control: {filter:?}"
     );
-    let otherwise = spell.else_ability.as_deref().expect("otherwise branch");
+    let spawn = |effect: &Effect, n: i32| {
+        matches!(effect, Effect::Token { name, count: QuantityExpr::Fixed { value }, static_abilities, .. }
+            if name == "Eldrazi Spawn" && *value == n && static_abilities.len() == 1
+                && static_abilities[0].modifications.iter()
+                    .any(|m| matches!(m, ContinuousModification::GrantAbility { .. })))
+    };
+    assert!(spawn(&spell.effect, 3), "{:?}", spell.effect);
+    assert!(spell.sub_ability.is_none(), "{:?}", spell.sub_ability);
+    let otherwise = spell.else_ability.as_deref().expect("Otherwise branch");
+    assert!(spawn(&otherwise.effect, 1), "{:?}", otherwise.effect);
     assert!(
-        matches!(&*otherwise.effect, Effect::Token { .. }),
-        "\"Otherwise, create one of those tokens\" creates the same token: {otherwise:#?}"
+        otherwise.sub_ability.is_none(),
+        "{:?}",
+        otherwise.sub_ability
     );
 }
 
