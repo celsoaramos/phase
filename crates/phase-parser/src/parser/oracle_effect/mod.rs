@@ -3095,10 +3095,15 @@ fn try_parse_lose_control_delayed_trigger(
     // of the creature, tap it." — Ray of Command, Magus of the Unseen) declares
     // no slot registry; its definite anaphor names the one parent target, which
     // the delayed trigger binds to that object when it is created (CR 608.2c).
+    // Scoped to the "tap it" body: the single-target "unattach it" form (Ogre
+    // Geargrabber) stays unsupported until its Attach referent is proven.
+    let tap_body = tag::<_, _, OracleError<'_>>("tap it")
+        .parse(body.lower.trim_start())
+        .is_ok();
     let (valid_card, after_anaphor) =
         match parse_definite_parent_reference(after_kw, &ctx.declared_target_slots) {
             Some(bound) => bound,
-            None if ctx.declared_target_slots.is_empty() => {
+            None if tap_body && ctx.declared_target_slots.is_empty() => {
                 let (rest, _) = parse_definite_anaphor(after_kw).ok()?;
                 if tag::<_, _, OracleError<'_>>("'").parse(rest).is_ok() {
                     return None;
