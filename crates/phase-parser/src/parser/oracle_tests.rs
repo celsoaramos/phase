@@ -21,6 +21,163 @@ use crate::types::phase::{PhaseGroup, TurnSegment};
 use crate::types::triggers::AttackTargetFilter;
 
 #[test]
+fn soul_immolation_parses_the_complete_blight_cap_and_shared_damage_x() {
+    use crate::types::ability::{BlightCount, CardTypeSetSource, PlayerFilter, PropertyAggregate};
+
+    let text = "As an additional cost to cast this spell, blight X. X can't be greater than the greatest toughness among creatures you control. (Put X -1/-1 counters on a creature you control.)\nSoul Immolation deals X damage to each opponent and each creature they control.";
+    let parse_card = |oracle: &str| {
+        parse_oracle_text(
+            oracle,
+            "Soul Immolation",
+            &[],
+            &["Sorcery".to_string()],
+            &[],
+        )
+    };
+    let parsed = parse_card(text);
+    let Some(AdditionalCost::Required(AbilityCost::Blight {
+        count: BlightCount::AnnouncedX { maximum },
+    })) = parsed.additional_cost
+    else {
+        panic!(
+            "expected announced Blight X, got {:?}",
+            parsed.additional_cost
+        );
+    };
+    let creatures_you_control =
+        TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature).controller(ControllerRef::You));
+    assert_eq!(
+        *maximum,
+        QuantityExpr::Ref {
+            qty: QuantityRef::PropertyAggregate(
+                PropertyAggregate::new(
+                    AggregateFunction::Max,
+                    ObjectProperty::Toughness,
+                    CardTypeSetSource::Objects {
+                        filter: creatures_you_control,
+                    },
+                )
+                .unwrap(),
+            ),
+        }
+    );
+    assert_eq!(parsed.abilities.len(), 1);
+    assert!(matches!(
+        parsed.abilities[0].effect.as_ref(),
+        Effect::DamageAll {
+            amount: QuantityExpr::Ref { qty: QuantityRef::Variable { name } },
+            target: TargetFilter::Typed(filter),
+            player_filter: Some(PlayerFilter::Opponent),
+            ..
+        } if name == "X" && filter.controller == Some(ControllerRef::Opponent)
+            && filter.type_filters == [TypeFilter::Creature]
+    ));
+
+    for malformed in [
+        text.replace(
+            " X can't be greater than the greatest toughness among creatures you control.",
+            "",
+        ),
+        text.replace("creatures you control.", "creatures."),
+        text.replace("you control.", "you control nonsense."),
+        text.replace("blight X.", "blight Xylophone."),
+        text.replace("blight X.", "blight 2."),
+    ] {
+        assert!(
+            matches!(
+                parse_card(&malformed).additional_cost,
+                Some(AdditionalCost::Required(AbilityCost::Unimplemented { .. }))
+            ),
+            "{malformed}"
+        );
+    }
+}
+
+#[test]
+fn auntie_ool_blight_ward_is_a_fixed_payload_and_rejects_malformed_legs() {
+    use crate::types::keywords::WardCost;
+
+    let text = "Ward—Blight 2. (To blight 2, a player puts two -1/-1 counters on a creature they control.)\nWhenever one or more -1/-1 counters are put on a creature, draw a card if you control that creature. If you don't control it, its controller loses 1 life.";
+    let parse_card = |oracle: &str| {
+        parse_oracle_text(
+            oracle,
+            "Auntie Ool, Cursewretch",
+            &["Ward".to_string()],
+            &["Creature".to_string()],
+            &["Goblin".to_string(), "Warlock".to_string()],
+        )
+    };
+    let printed = parse_card(text);
+    assert_eq!(
+        printed.extracted_keywords,
+        [Keyword::Ward(WardCost::Blight(2))]
+    );
+    assert!(printed.abilities.is_empty(), "{:?}", printed.abilities);
+    assert_eq!(printed.triggers.len(), 1);
+    for bad_cost in [
+        "Blight",
+        "Blight X",
+        "Blight 4294967296",
+        "Blight 2x",
+        "Blight 2, nonsense",
+        "{2}, Blight 2",
+        "Blight 2, Pay 2 life",
+    ] {
+        let mutated = text.replace("Blight 2.", &format!("{bad_cost}."));
+        let parsed = parse_card(&mutated);
+        assert!(parsed.extracted_keywords.is_empty(), "{bad_cost}");
+        assert!(parsed.abilities.iter().any(has_unimplemented), "{bad_cost}");
+    }
+}
+
+#[test]
+fn sinister_gnarlbark_draw_and_blight_is_a_sequential_chain() {
+    let text = "At the beginning of your end step, draw a card and blight 1. (Put a -1/-1 counter on a creature you control.)";
+    let parse_card = |oracle: &str| {
+        parse_oracle_text(
+            oracle,
+            "Sinister Gnarlbark",
+            &[],
+            &["Creature".to_string()],
+            &[],
+        )
+    };
+    let parsed = parse_card(text);
+    let [trigger] = parsed.triggers.as_slice() else {
+        panic!("expected one end-step trigger, got {:?}", parsed.triggers);
+    };
+    let draw = trigger
+        .execute
+        .as_deref()
+        .expect("trigger must execute the draw");
+    assert!(matches!(draw.effect.as_ref(), Effect::Draw { .. }));
+    let blight = draw
+        .sub_ability
+        .as_deref()
+        .expect("draw must chain into Blight");
+    assert!(matches!(
+        blight.effect.as_ref(),
+        Effect::BlightEffect {
+            count: 1,
+            player: TargetFilter::Controller
+        }
+    ));
+    assert!(blight.sub_ability.is_none());
+
+    for bad in [
+        "blight 1 nonsense",
+        "blight count",
+        "blight 1x",
+        "blight 4294967296",
+    ] {
+        let bad = text.replace("blight 1.", &format!("{bad}."));
+        let malformed = parse_card(&bad);
+        let effect = malformed.triggers[0].execute.as_deref().unwrap();
+        assert!(has_unimplemented(effect), "{bad}");
+    }
+}
+
+#[test]
 fn delayed_this_turn_head_requires_a_terminal_word_boundary_and_keeps_body_case() {
     use crate::parser::oracle_effect::parse_delayed_this_turn_head;
     use crate::parser::oracle_util::TextPair;
@@ -10689,21 +10846,56 @@ fn elspeth_tirel_minus_five_excludes_lands_and_tokens() {
     );
 }
 
-// GitHub #4710 CI hostile fixture (Flame Sweep, caught by CI's parse-diff
-// coverage report on the PR fixing this class): "Flame Sweep deals 2 damage
-// to each creature except for creatures you control with flying." The
-// exception here is a FILTERED SUBSET ("creatures you control with flying"),
-// not a bare type list — the naive suffix parser accepted "creatures" as a
-// recognized type word and stopped at "you" (not a valid list separator),
-// silently emitting `Non(Creature)` alongside the base `Creature` filter: a
-// self-contradictory filter matching zero creatures, breaking the card's
-// damage effect entirely. `parse_except_for_type_list_suffix` must decline
-// the whole clause when trailing text remains after the parsed list items
-// (this card's flying-exception itself stays an out-of-scope, pre-existing
-// gap — the base filter must simply be left as `Creature`, matching
-// pre-fix/baseline behavior, not made worse).
+fn assert_controlled_subset_damage(ability: &AbilityDefinition, damage: i32, subset: TypedFilter) {
+    assert_eq!(
+        ability.effect.as_ref(),
+        &Effect::DamageAll {
+            amount: QuantityExpr::Fixed { value: damage },
+            target: TargetFilter::And {
+                filters: vec![
+                    TargetFilter::Typed(TypedFilter::creature()),
+                    TargetFilter::Not {
+                        filter: Box::new(TargetFilter::Typed(
+                            subset.controller(ControllerRef::You)
+                        )),
+                    },
+                ],
+            },
+            player_filter: None,
+            damage_source: None,
+        }
+    );
+    assert!(ability.sub_ability.is_none());
+}
+
+// SHAPE: CR 608.2c + CR 109.5. The −3 excludes the tokens its activating
+// player controls from the positive creature population.
 #[test]
-fn flame_sweep_filtered_subset_exception_does_not_corrupt_base_filter() {
+fn ajani_unrelenting_minus_three_parses_controlled_token_exception() {
+    let r = parse(
+        "Whenever you activate a loyalty ability, create a 2/2 colorless Wizard Soldier creature token named Cadet.\n[+1]: Creatures you control get +1/+0 and gain haste until end of turn.\n[−2]: Discard your hand, then draw a card for each creature you control.\n[−3]: Ajani deals 4 damage to each creature except for tokens you control.",
+        "Ajani Unrelenting",
+        &[],
+        &["Planeswalker"],
+        &["Ajani"],
+    );
+    let minus_three = r
+        .abilities
+        .iter()
+        .find(|ability| matches!(ability.cost, Some(AbilityCost::Loyalty { amount: -3 })))
+        .expect("Ajani's parsed −3 loyalty ability");
+    assert_controlled_subset_damage(
+        minus_three,
+        4,
+        TypedFilter::default().properties(vec![FilterProp::Token]),
+    );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
+}
+
+// SHAPE: CR 608.2c + CR 109.5. All three exception criteria belong inside
+// one negated filter. The base remains the positive creature type (issue #4710).
+#[test]
+fn flame_sweep_parses_controlled_flying_exception() {
     let r = parse(
         "Flame Sweep deals 2 damage to each creature except for creatures you control with flying.",
         "Flame Sweep",
@@ -10712,18 +10904,14 @@ fn flame_sweep_filtered_subset_exception_does_not_corrupt_base_filter() {
         &[],
     );
     assert_eq!(r.abilities.len(), 1, "got {:#?}", r.abilities);
-    let Effect::DamageAll { target, .. } = &*r.abilities[0].effect else {
-        panic!("expected DamageAll effect, got {:?}", r.abilities[0].effect);
-    };
-    let TargetFilter::Typed(typed) = target else {
-        panic!("expected Typed filter, got {target:?}");
-    };
-    assert_eq!(
-        typed.type_filters,
-        vec![TypeFilter::Creature],
-        "the type-list suffix must decline this filtered-subset exception, \
-         not emit a self-contradictory Non(Creature) alongside Creature"
+    assert_controlled_subset_damage(
+        &r.abilities[0],
+        2,
+        TypedFilter::creature().properties(vec![FilterProp::WithKeyword {
+            value: Keyword::Flying,
+        }]),
     );
+    assert!(r.parse_warnings.is_empty(), "{:?}", r.parse_warnings);
 }
 
 #[test]
@@ -23135,30 +23323,52 @@ fn overencumbered_etb_assigns_each_token_to_the_enchanted_opponent() {
     let oracle = "Enchant opponent\nWhen this Aura enters, enchanted opponent creates a Clue token, a Food token, and a Junk token.\nAt the beginning of combat on enchanted opponent's turn, that player may pay {1} for each artifact they control. If they don't, creatures can't attack this combat.";
     let parsed = parse(oracle, "Overencumbered", &[], &["Enchantment"], &["Aura"]);
 
-    let mut node = Some(
-        parsed
-            .triggers
-            .iter()
-            .filter_map(|trigger| trigger.execute.as_deref())
-            .find(
-                |execute| matches!(&*execute.effect, Effect::Token { name, .. } if name == "Clue"),
-            )
-            .expect("the ETB trigger must begin with the Clue token"),
+    let execute = parsed
+        .triggers
+        .iter()
+        .filter_map(|trigger| trigger.execute.as_deref())
+        .find(|execute| matches!(&*execute.effect, Effect::Token { name, .. } if name == "Clue"))
+        .expect("the ETB trigger must begin with the Clue token");
+    assert!(execute.sub_ability.is_none(), "the list is one instruction");
+    assert!(
+        matches!(&*execute.effect, Effect::Token { owner, .. } if *owner == TargetFilter::AttachedTo)
     );
+    let names: Vec<_> = execute
+        .effect
+        .token_creation_members()
+        .map(|member| {
+            let Effect::Token { name, .. } = member else {
+                unreachable!("a token creation member is a token effect");
+            };
+            name.as_str()
+        })
+        .collect();
+    assert_eq!(names, ["Clue", "Food", "Junk"]);
+}
 
-    for expected_name in ["Clue", "Food", "Junk"] {
-        let current = node.expect("expected another token in the shared ETB chain");
-        let Effect::Token { name, owner, .. } = &*current.effect else {
-            panic!(
-                "expected {expected_name} token in ETB chain, got {:?}",
-                current.effect
-            );
-        };
-        assert_eq!(name, expected_name);
-        assert_eq!(owner, &TargetFilter::AttachedTo);
-        node = current.sub_ability.as_deref();
-    }
-    assert!(node.is_none(), "no extra token should follow Junk");
+#[test]
+fn farmer_cotton_binds_cost_x_for_every_token_creation_member() {
+    let oracle = "When this creature enters, create X 1/1 white Halfling creature tokens and X Food tokens. (They're artifacts with \"{2}, {T}, Sacrifice this token: You gain 3 life.\")";
+    let parsed = parse(
+        oracle,
+        "Farmer Cotton",
+        &[],
+        &["Creature"],
+        &["Halfling", "Peasant"],
+    );
+    let execute = parsed.triggers[0].execute.as_ref().expect("printed ETB");
+    assert!(execute.sub_ability.is_none());
+    let counts: Vec<_> = execute
+        .effect
+        .token_creation_members()
+        .map(Effect::count_expr)
+        .collect();
+    assert_eq!(
+        counts,
+        [Some(&QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid
+        }); 2]
+    );
 }
 
 /// CR 701.26b + CR 613.1f: Frozen in Ice — "Enchanted creature loses all
@@ -34461,6 +34671,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         supertypes: vec![],
         static_abilities: vec![token_static],
         enter_with_counters: vec![],
+        additional_members: Vec::new(),
     }));
     tags.extend(["token_static", "token_static_mod"]);
 

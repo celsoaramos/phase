@@ -184,6 +184,21 @@ pub(crate) fn resolve_copy_token_specs(
                 .flat_map(|zone| targeting::zone_object_ids(state, zone))
                 .filter(|id| matches_target_filter(state, *id, source_filter, &filter_ctx))
                 .collect()
+        } else if matches!(target_filter, TargetFilter::ExiledBySource) {
+            // CR 607.2a + CR 400.7: read the linked exile of the acting
+            // incarnation. A departed trigger source keeps its own pile even
+            // if the permanent returned and exiled a different card.
+            let linked = match ability.trigger_source.as_ref() {
+                Some(source) if !ability.source_is_current(state) => {
+                    crate::game::players::linked_exile_pile(state, source)
+                }
+                _ => crate::game::players::linked_exile_cards_for_source(state, ability.source_id),
+            };
+            linked
+                .into_iter()
+                .filter(|entry| entry.is_still_exiled(state))
+                .map(|entry| entry.exiled_id)
+                .collect()
         } else if matches!(target_filter, TargetFilter::CostPaidObject) {
             // CR 400.7: resolve through the shared live-reference guard — a
             // referent that changed zones is a new object and must not become the
@@ -1505,7 +1520,8 @@ fn apply_copy_token_batch_on_board(
         entry_events_start = events.len();
         // CR 508.4: this token's own destination, selected by its creation
         // ordinal within the batch.
-        let attack_destination = attack_request.for_entrant(created_ids.len() - prefix_len);
+        let creation_ordinal = created_ids.len() - prefix_len;
+        let attack_destination = attack_request.for_entrant(creation_ordinal);
         if liminal_immediate {
             let (token_id, mut token) =
                 super::token::reserve_liminal_token_object(state, token_owner, name.clone());
@@ -1822,8 +1838,7 @@ fn apply_copy_token_batch_on_board(
         // tokens from zero, so its request starts past the tokens created so
         // far, this one included.
         let mut resume_copy = copy_spec.clone();
-        resume_copy.attack_request =
-            attack_request.after_entrants(created_ids.len() - prefix_len + 1);
+        resume_copy.attack_request = attack_request.after_entrants(creation_ordinal + 1);
         let tail = CopyTokenEntryTail {
             owner: token_owner,
             copy: resume_copy,
@@ -2136,7 +2151,9 @@ fn finish_non_liminal_copy_token_entry(
     let enter_with_counters = &tail.enter_with_counters;
     let etb_counters = &tail.etb_counters;
     let remaining_count = tail.remaining_count;
-    let enters_attacking = copy_spec.enters_attacking;
+    let choose_defender = copy_spec.enters_attacking
+        && copy_spec.attack_request == TokenAttackRequest::ChooseDefender;
+    let enters_attacking = copy_spec.enters_attacking && !choose_defender;
     let attack_destination = tail.attack_destination.clone();
     let source_id = copy_spec.source_id;
     let controller = copy_spec.controller;
@@ -2180,64 +2197,62 @@ fn finish_non_liminal_copy_token_entry(
     // CR 614.1c + CR 122.6a: ETB-counter replacement mutations are carried
     // on the accepted CreateToken spec, even for copy tokens whose full
     // CR 707 payload lives in `CopyTokenSpec`.
-    for (counter_index, (counter_type, counter_count)) in etb_counters.iter().enumerate() {
-        if *counter_count > 0
-            && !super::counters::add_counter_with_replacement(
+    let attack_paused = choose_defender && super::token::choose_token_entry_attack(state, token_id);
+    let mut counters = etb_counters.iter().filter(|(_, count)| *count > 0);
+    if attack_paused
+        || counters.by_ref().any(|(counter_type, count)| {
+            !super::counters::add_counter_with_replacement(
                 state,
                 token_owner,
                 token_id,
                 counter_type.clone(),
-                *counter_count,
-                // CR 614.16: entering-with-counters placements are
-                // replacement-driven entry modifications.
+                *count,
                 CounterCause::ReplacementOrPrevention,
                 events,
             )
-        {
-            state.last_created_token_ids = sink.snapshot(state);
-            let remaining_counters = etb_counters[counter_index + 1..]
-                .iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(counter_type, count)| {
-                    crate::types::game_state::PendingCounterAddition::Object {
-                        actor: token_owner,
+        })
+    {
+        state.last_created_token_ids = sink.snapshot(state);
+        let remaining_counters = counters
+            .map(|(counter_type, count)| {
+                crate::types::game_state::PendingCounterAddition::Object {
+                    actor: token_owner,
+                    object_id: token_id,
+                    counter_type: counter_type.clone(),
+                    count: *count,
+                    // CR 614.16: entering-with-counters placements are
+                    // replacement-driven entry modifications.
+                    cause: CounterCause::ReplacementOrPrevention,
+                }
+            })
+            .collect();
+        super::counters::stash_pending_counter_additions(
+            state,
+            remaining_counters,
+            crate::types::game_state::PendingEffectResolved::with_post_actions_without_effect(
+                EffectKind::CopyTokenOf,
+                source_id,
+                vec![
+                    PendingCounterPostAction::FinalizeCopyTokenEntry {
                         object_id: token_id,
-                        counter_type: counter_type.clone(),
-                        count: *count,
-                        // CR 614.16: entering-with-counters placements are
-                        // replacement-driven entry modifications.
-                        cause: CounterCause::ReplacementOrPrevention,
-                    }
-                })
-                .collect();
-            super::counters::stash_pending_counter_additions(
-                state,
-                remaining_counters,
-                crate::types::game_state::PendingEffectResolved::with_post_actions_without_effect(
-                    EffectKind::CopyTokenOf,
-                    source_id,
-                    vec![
-                        PendingCounterPostAction::FinalizeCopyTokenEntry {
-                            object_id: token_id,
-                            name: name.clone(),
-                            enters_attacking,
-                            attack_destination: attack_destination.clone(),
-                            blocking_attacker: finalization.blocking_attacker,
-                            source_id,
-                            controller,
-                        },
-                        PendingCounterPostAction::ContinueCopyTokenCreation {
-                            owner: token_owner,
-                            copy: copy_spec.clone(),
-                            enter_tapped,
-                            enter_with_counters: enter_with_counters.clone(),
-                            remaining_count,
-                        },
-                    ],
-                ),
-            );
-            return false;
-        }
+                        name: name.clone(),
+                        enters_attacking,
+                        attack_destination: attack_destination.clone(),
+                        blocking_attacker: finalization.blocking_attacker,
+                        source_id,
+                        controller,
+                    },
+                    PendingCounterPostAction::ContinueCopyTokenCreation {
+                        owner: token_owner,
+                        copy: copy_spec.clone(),
+                        enter_tapped,
+                        enter_with_counters: enter_with_counters.clone(),
+                        remaining_count,
+                    },
+                ],
+            ),
+        );
+        return false;
     }
 
     // CR 508.4: Uses shared helper for defending player resolution.
@@ -4874,6 +4889,7 @@ mod tests {
                 supertypes: vec![],
                 static_abilities: vec![],
                 enter_with_counters: vec![],
+                additional_members: Vec::new(),
             },
             vec![],
             source_id,
@@ -5272,20 +5288,7 @@ mod tests {
         // Set up combat
         state.combat = Some(crate::game::combat::CombatState::default());
 
-        let source_id = create_object(
-            &mut state,
-            CardId(1),
-            PlayerId(0),
-            "Attacker".to_string(),
-            Zone::Battlefield,
-        );
-        {
-            let source = state.objects.get_mut(&source_id).unwrap();
-            source.base_power = Some(2);
-            source.base_toughness = Some(2);
-            source.power = Some(2);
-            source.toughness = Some(2);
-        }
+        let source_id = add_copy_source(&mut state, "Grizzly Bears");
 
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
