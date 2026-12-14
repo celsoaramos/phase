@@ -1058,3 +1058,123 @@ fn nicanzil_grows_when_a_creature_explores_a_nonland_card() {
     // Control: a land card explored gives no counter.
     assert_eq!(nicanzil_counters(true), 0);
 }
+
+// ── "When you lose control of the creature, tap it" ───────────────────────
+
+const RAY_OF_COMMAND: &str = "Untap target creature an opponent controls and gain control of it until end of turn. That creature gains haste until end of turn. When you lose control of the creature, tap it.";
+const MAGUS_OF_THE_UNSEEN: &str = "{1}{U}, {T}: Untap target artifact an opponent controls and gain control of it until end of turn. It gains haste until end of turn. When you lose control of the artifact, tap it.";
+
+/// Passes until "until end of turn" ends in turn `turn`'s cleanup step and the
+/// lose-control trigger (if any) has resolved, or the next turn begins.
+fn advance_to_cleanup_trigger(runner: &mut GameRunner, turn: u32) {
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.turn_number > turn {
+            break;
+        }
+        if state.phase == Phase::Cleanup && !state.stack.is_empty() {
+            resolve_all(runner);
+            break;
+        }
+        if matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            runner.pass_both_players();
+        } else {
+            answer_prompts(runner);
+        }
+    }
+}
+
+/// P0 casts `oracle` on P1's tapped creature, then the turn ends. Returns
+/// (controller during P0's turn, controller afterwards, tapped afterwards).
+fn ray_of_command(
+    oracle: &str,
+) -> (
+    engine::types::player::PlayerId,
+    engine::types::player::PlayerId,
+    bool,
+) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 4]);
+    }
+    let theirs = scenario.add_creature(P1, "Their Creature", 3, 3).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Ray of Command", true, oracle)
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&theirs).unwrap().tapped = true;
+    runner
+        .cast(spell)
+        .free_cast()
+        .target_object(theirs)
+        .resolve();
+    resolve_all(&mut runner);
+    let during = runner.state().objects[&theirs].controller;
+    assert!(
+        !runner.state().objects[&theirs].tapped,
+        "untapped by the spell"
+    );
+    let turn = runner.state().turn_number;
+    // Control returns as P0's turn ends (cleanup); look before P1's untap step.
+    advance_to_cleanup_trigger(&mut runner, turn);
+    let obj = &runner.state().objects[&theirs];
+    (during, obj.controller, obj.tapped)
+}
+
+#[test]
+fn ray_of_command_taps_the_creature_when_control_returns() {
+    assert_eq!(
+        gaps_with_subtypes("Ray of Command", &[], &["Instant"], &[], RAY_OF_COMMAND),
+        Vec::<String>::new()
+    );
+    assert_eq!(ray_of_command(RAY_OF_COMMAND), (P0, P1, true));
+    // Control: without the last sentence the creature goes back untapped.
+    let plain = "Untap target creature an opponent controls and gain control of it until end of turn. That creature gains haste until end of turn.";
+    assert_eq!(ray_of_command(plain), (P0, P1, false));
+}
+
+#[test]
+fn magus_of_the_unseen_taps_the_artifact_when_control_returns() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Magus of the Unseen",
+            &[],
+            &["Creature"],
+            &["Human", "Wizard"],
+            MAGUS_OF_THE_UNSEEN
+        ),
+        Vec::<String>::new()
+    );
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        scenario.with_library_top(player, &["Library Card"; 4]);
+    }
+    let magus = scenario
+        .add_creature_from_oracle(P0, "Magus of the Unseen", 1, 1, MAGUS_OF_THE_UNSEEN)
+        .id();
+    let relic = scenario
+        .add_artifact_from_oracle(P1, "Their Relic", "")
+        .id();
+    let unit = || {
+        engine::types::mana::ManaUnit::new(
+            engine::types::mana::ManaType::Blue,
+            ObjectId(0),
+            false,
+            vec![],
+        )
+    };
+    scenario.with_mana_pool(P0, vec![unit(), unit()]);
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&relic).unwrap().tapped = true;
+    runner.activate(magus, 0).target_object(relic).resolve();
+    resolve_all(&mut runner);
+    assert_eq!(runner.state().objects[&relic].controller, P0);
+    assert!(!runner.state().objects[&relic].tapped);
+    let turn = runner.state().turn_number;
+    // Control returns as P0's turn ends (cleanup); look before P1's untap step.
+    advance_to_cleanup_trigger(&mut runner, turn);
+    let obj = &runner.state().objects[&relic];
+    assert_eq!((obj.controller, obj.tapped), (P1, true));
+}

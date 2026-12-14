@@ -3091,8 +3091,22 @@ fn try_parse_lose_control_delayed_trigger(
     let (after_kw, _) = tag::<_, _, OracleError<'_>>("when you lose control of ")
         .parse(head.lower)
         .ok()?;
+    // A single-target ability ("Untap target creature … When you lose control
+    // of the creature, tap it." — Ray of Command, Magus of the Unseen) declares
+    // no slot registry; its definite anaphor names the one parent target, which
+    // the delayed trigger binds to that object when it is created (CR 608.2c).
     let (valid_card, after_anaphor) =
-        parse_definite_parent_reference(after_kw, &ctx.declared_target_slots)?;
+        match parse_definite_parent_reference(after_kw, &ctx.declared_target_slots) {
+            Some(bound) => bound,
+            None if ctx.declared_target_slots.is_empty() => {
+                let (rest, _) = parse_definite_anaphor(after_kw).ok()?;
+                if tag::<_, _, OracleError<'_>>("'").parse(rest).is_ok() {
+                    return None;
+                }
+                (TargetFilter::ParentTarget, rest)
+            }
+            None => return None,
+        };
     let (head_rest, _) = opt(tag::<_, _, OracleError<'_>>(" this turn"))
         .parse(after_anaphor)
         .ok()?;
@@ -3100,7 +3114,9 @@ fn try_parse_lose_control_delayed_trigger(
         return None;
     }
 
-    // Body: an optional intervening-if host filter, then "unattach it".
+    // Body: an optional intervening-if host filter, then "unattach it"; or a
+    // bare "tap it" (Ray of Command, Magus of the Unseen: "When you lose
+    // control of the creature, tap it.").
     // CR 603.4 fold: "if it's attached to <host>" → the UnattachAll host scope.
     let (after_if, host_filter) = match opt(tag::<_, _, OracleError<'_>>("if it's attached to "))
         .parse(body.lower)
@@ -3110,27 +3126,47 @@ fn try_parse_lose_control_delayed_trigger(
             let (host, host_rest) =
                 parse_type_phrase_folding_with_ctx(rest, &mut ctx.clone_player_antecedents());
             let (rest, _) = tag::<_, _, OracleError<'_>>(", ").parse(host_rest).ok()?;
-            (rest, host)
+            (rest, Some(host))
         }
-        (rest, None) => (rest, TargetFilter::Any),
+        (rest, None) => (rest, None),
     };
-    let (leaf_rest, _) = tag::<_, _, OracleError<'_>>("unattach it")
-        .parse(after_if.trim_start())
-        .ok()?;
+    let (leaf_rest, is_tap) = alt((
+        value(false, tag::<_, _, OracleError<'_>>("unattach it")),
+        value(true, tag("tap it")),
+    ))
+    .parse(after_if.trim_start())
+    .ok()?;
     if !leaf_rest.trim_end_matches('.').trim().is_empty() {
         return None;
     }
 
-    // CR 701.3d: the "unattach it" leaf. `attachment` binds the same Equipment
-    // slot as the trigger's `valid_card` (B3 §7.2); `target` scopes the host
-    // (folded intervening-if, or `Any` for the no-if form).
-    let inner = AbilityDefinition::new(
-        AbilityKind::Spell,
-        Effect::UnattachAll {
-            attachment: valid_card.clone(),
-            target: host_filter,
-        },
-    );
+    let inner = if is_tap {
+        // The intervening-if host fold belongs to the unattach leaf only.
+        if host_filter.is_some() {
+            return None;
+        }
+        // CR 701.26a: the "tap it" leaf taps the object whose control was lost,
+        // the same slot the trigger's `valid_card` watches.
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::SetTapState {
+                target: valid_card.clone(),
+                scope: crate::types::ability::EffectScope::Single,
+                state: crate::types::ability::TapStateChange::Tap,
+            },
+        )
+    } else {
+        // CR 701.3d: the "unattach it" leaf. `attachment` binds the same
+        // Equipment slot as the trigger's `valid_card` (B3 §7.2); `target`
+        // scopes the host (folded intervening-if, or `Any` for the no-if form).
+        AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::UnattachAll {
+                attachment: valid_card.clone(),
+                target: host_filter.unwrap_or(TargetFilter::Any),
+            },
+        )
+    };
 
     // CR 603.7 + CR 603.2 + CR 603.10d: a one-shot ThisTurn ChangesController
     // delayed trigger, `valid_card` bound to the Equipment slot so it fires on the
