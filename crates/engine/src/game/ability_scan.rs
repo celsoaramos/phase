@@ -5645,6 +5645,14 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         }
         TriggerCondition::CastVariantPaidPersistent { variant: _ } => Axes::NONE,
         TriggerCondition::ActivatedAbilityIsNonMana => Axes::NONE,
+        TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: _ } => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: false,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         TriggerCondition::DealtDamageBySourceThisTurn => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -8824,6 +8832,7 @@ fn scan_resolved_continuous_static(
         protection_does_not_remove: _,
         room_door: _,
         granting_object: _,
+        origin: _,
     } = sd;
     let attack_restriction = matches!(
         static_mode,
@@ -10370,6 +10379,27 @@ mod tests {
     use crate::types::statics::StaticMode;
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
+
+    #[test]
+    fn loyalty_event_count_is_event_read_not_projected_live_resource() {
+        let event_count = TriggerCondition::LoyaltyCountersRemovedAtLeast { minimum: 2 };
+        let event_axes = scan_trigger_condition(&event_count, ScanMode::LoopFirewall);
+        assert!(event_axes.event);
+        assert!(!event_axes.projected);
+
+        let live_life = TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::LifeTotal {
+                    player: PlayerScope::Controller,
+                },
+            },
+            comparator: Comparator::GT,
+            rhs: QuantityExpr::Fixed { value: 20 },
+        };
+        let live_axes = scan_trigger_condition(&live_life, ScanMode::LoopFirewall);
+        assert!(!live_axes.event);
+        assert!(live_axes.projected);
+    }
 
     /// CR 508.6: an attack restriction reads the attack history only when its defended filter
     /// names "a player it has already attacked this turn".

@@ -4105,6 +4105,11 @@ pub(crate) fn extract_amount_from_event(event: &crate::types::events::GameEvent)
         GameEvent::CounterAdded { count, .. } | GameEvent::CounterRemoved { count, .. } => {
             Some(crate::game::arithmetic::u32_to_i32_saturating(*count))
         }
+        // CR 106.4 + CR 608.2i: Use the mana actually added in this resolution.
+        GameEvent::ManaAbilityProduced {
+            resolution: crate::types::events::ManaResolutionShare::WholeResolution { total },
+            ..
+        } => Some(crate::game::arithmetic::u32_to_i32_saturating(*total)),
         GameEvent::Discarded { .. } => Some(1),
         // CR 603.2c: one milled card per event.
         GameEvent::Milled { .. } => Some(1),
@@ -10056,6 +10061,7 @@ mod tests {
             trigger_state: crate::types::events::ActivationTriggerState::Pending,
             stack_entry,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
+            loyalty_counters_removed: None,
         };
 
         state.current_trigger_event = Some(activation(Some(ObjectId(100))));
@@ -10122,6 +10128,7 @@ mod tests {
             trigger_state: crate::types::events::ActivationTriggerState::Pending,
             stack_entry: None,
             activation_cost: crate::types::events::BoundActivationCost::Unknown,
+            loyalty_counters_removed: None,
         };
         assert_eq!(extract_player_from_event(&event, &state), Some(PlayerId(1)));
     }

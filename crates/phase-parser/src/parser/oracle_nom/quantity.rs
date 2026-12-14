@@ -5821,9 +5821,9 @@ pub fn parse_that_much_or_many(input: &str) -> OracleResult<'_, QuantityRef> {
 ///
 /// Two referent kinds under two different rules. CR 608.2h governs the VALUE forms
 /// ("that much", "the damage dealt"): information from the game is determined once, when the
-/// effect applies. CR 608.2k governs the OBJECT forms ("that creature's power"): a specific
-/// untargeted object previously referred to by the trigger condition. The source-object
-/// variants resolve via `extract_source_from_event` → live object or LKI cache.
+/// effect applies. CR 608.2k governs the OBJECT forms ("that creature's power").
+/// Without clause antecedents, the bare P/T forms provisionally use CostPaidObject.
+/// Where-X lowering binds a known trigger object directly to EventSource.
 fn parse_event_context_refs(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         // CR 608.2h: bare demonstrative amount — delegate to the shared
@@ -7469,6 +7469,22 @@ pub(crate) fn parse_using_mana_produced_by_self(input: &str) -> OracleResult<'_,
     preceded(
         parse_using_mana_produced_by_head,
         super::duration::parse_self_reference_subject,
+    )
+    .parse(input)
+}
+
+/// CR 106.4 + CR 608.2i: Read the amount this source produced from the
+/// mana ability resolution that triggered the effect.
+pub(crate) fn parse_event_context_mana_produced_by_self(
+    input: &str,
+) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::EventContextAmount,
+        all_consuming((
+            tag("the amount of mana "),
+            super::duration::parse_self_reference_subject,
+            tag(" produced"),
+        )),
     )
     .parse(input)
 }
@@ -9367,24 +9383,25 @@ mod tests {
     };
     use crate::types::mana::ManaColor;
 
-    /// CR 605.1b + CR 603.7c: every source phrasing reads the triggering
-    /// resolution's mana amount; a non-"produced" verb is not this block.
     #[test]
-    fn event_mana_produced_amount_reads_the_triggering_resolution() {
+    fn event_context_mana_produced_by_self_requires_self_and_full_consumption() {
         for phrase in [
-            "the amount of mana this creature produced",
-            "amount of mana this permanent produced",
-            "the amount of mana that creature produced",
             "the amount of mana ~ produced",
-            "the amount of mana it produced",
+            "the amount of mana this creature produced",
         ] {
             assert_eq!(
-                parse_event_mana_produced_amount(phrase).ok(),
-                Some(("", QuantityRef::EventContextAmount)),
-                "{phrase}",
+                parse_event_context_mana_produced_by_self(phrase).unwrap(),
+                ("", QuantityRef::EventContextAmount)
             );
         }
-        assert!(parse_event_mana_produced_amount("the amount of mana spent to cast it").is_err());
+        for phrase in [
+            "the amount of mana another creature produced",
+            "the amount of mana this creature produced last turn",
+        ] {
+            assert!(parse_event_context_mana_produced_by_self(phrase).is_err());
+        }
+    }
+
     fn fixed_legs(values: &[i32]) -> Vec<QuantityExpr> {
         values
             .iter()
