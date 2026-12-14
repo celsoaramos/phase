@@ -297,23 +297,29 @@
   },
   {
    "carta": "Chaos Dragon",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'each player rolls a d20. If one or more opponents had the highest result, this creature can't attack those players or planeswalkers they control this combat' pede rolagem por jogador comparada entre todos e uma proibição de ataque contra os jogadores apontados por esse resultado; o motor não tem nenhuma das duas peças"
   },
   {
    "carta": "Misleading Signpost",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "o gatilho 'enters during the declare attackers step' já é lido, mas 'reselect which player or permanent target attacking creature is attacking' pede um efeito que troca o alvo de ataque de um atacante já declarado; o motor não tem esse efeito (mesma lacuna da Portal Mage)"
   },
   {
    "carta": "Pippin, Guard of the Citadel",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-16"
   },
   {
    "carta": "The Cruelty of Gix",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "magicfinder/base",
+   "motivo": "sem lacuna na base de 14/12 (o capítulo I já é lido); teste que joga o capítulo I, com controle, em card/mf-cobertura-20261214-16"
   },
   {
    "carta": "Wand of Wonder",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "a tabela do d20 ('1—9 | X is one.' …) define o X de 'cast up to X instant and/or sorcery spells from among cards exiled this way'; o motor não tem resultado de dado que fixa uma variável lida por outra instrução, nem esse teto de conjurações (unrepresentable_cast_cap)"
   },
   {
    "carta": "Whirlwind Denial",
