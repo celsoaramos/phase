@@ -3138,6 +3138,17 @@ pub fn normalize_card_name_refs_reporting(
         let name_words: Vec<&str> = effective_name.split_whitespace().collect();
         for len in (1..name_words.len()).rev() {
             let candidate = name_words[..len].join(" ");
+            // CR 201.5c: a shortened name is a word-led proper noun. A prefix
+            // that leads with a sign or digit ("+2 Mace" → "+2") is not one,
+            // and replacing it would rewrite the card's own P/T bonus ("gets
+            // +2/+2" → "gets ~/~").
+            if !candidate
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '"' || c == '\u{201c}')
+            {
+                continue;
+            }
             if candidate.len() >= 2 {
                 // Guard: Single-word candidates that are common English articles
                 // or determiners must not be treated as self-references.

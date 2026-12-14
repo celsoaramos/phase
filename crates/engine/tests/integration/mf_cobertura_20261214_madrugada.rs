@@ -579,3 +579,29 @@ fn shadows_verdict_exiles_both_populations() {
     assert_eq!(zone(dead_big), Zone::Graveyard);
     assert_eq!(zone(land), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------- +2 Mace
+
+const PLUS_TWO_MACE: &str = "Equipped creature gets +2/+2.\nEquip {3}";
+
+#[test]
+fn plus_two_mace_gives_plus_two_plus_two() {
+    use engine::game::game_object::AttachTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let other = scenario.add_creature(P0, "Other Bear", 2, 2).id();
+    let mace = scenario
+        .add_artifact_from_oracle(P0, "+2 Mace", PLUS_TWO_MACE)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&mace).unwrap().attached_to = Some(AttachTarget::Object(bear));
+    state.objects.get_mut(&bear).unwrap().attachments.push(mace);
+    state.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let p_t = |id: ObjectId| (runner.state().objects[&id].power, runner.state().objects[&id].toughness);
+    assert_eq!(p_t(bear), (Some(4), Some(4)));
+    assert_eq!(p_t(other), (Some(2), Some(2)));
+}
