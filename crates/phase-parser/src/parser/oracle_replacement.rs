@@ -4735,6 +4735,13 @@ fn enters_with_counters_outcome(
     if nom_primitives::scan_at_word_boundaries(norm_lower, parse_entry_verb_with).is_none() {
         return Err(EntersWithDecline::NotThisShape);
     }
+    // CR 614.1c + CR 205.1b: a trailing "… and as a <type> in addition to its
+    // other types" rider (Master Biomancer) is part of THIS replacement: the
+    // entering permanent gets the type as it enters. The rider is cut off before
+    // the counter clause is read and rides the execute chain as an entry grant,
+    // like the quoted-ability riders.
+    let (stripped_norm, type_riders) = split_enters_as_type_rider(norm_lower, original_text);
+    let norm_lower: &str = stripped_norm.as_deref().unwrap_or(norm_lower);
 
     // CR 614.1c + CR 608.2c: one replacement carries one enters-with sentence;
     // a line of several sentences is classified, never claimed whole.
@@ -4768,8 +4775,9 @@ fn enters_with_counters_outcome(
     // quoted-grant authority and compose onto the same execute chain below, so
     // they inherit the definition's gate. An unreadable rider fails the clause
     // closed rather than reviving the counters-only claim.
-    let quoted_riders =
+    let mut quoted_riders =
         parse_enters_with_quoted_riders(original_text).map_err(EntersWithDecline::FailsClosed)?;
+    quoted_riders.extend(type_riders);
     // CR 614.1c + CR 611.2a: one keyword list per replacement — the leading
     // riders first, then the trailing "… and with <keyword>" riders. The trailing
     // scan visits every marker, so it re-reads leading chain members; dedupe.
@@ -5514,6 +5522,59 @@ fn parse_enters_with_keyword_rider_candidate(input: &str) -> OracleResult<'_, &s
         .filter_map(std::result::Result::ok)
         .min_by_key(|(_, rider): &(&str, &str)| rider.len())
         .map_or_else(|| rest(input), Ok)
+}
+
+/// CR 614.1c + CR 205.1b: split a trailing "and as a[n] <type> in addition to
+/// its other types" entry rider off an enters-with line ("Each other creature
+/// you control enters with … counters on it equal to ~'s power and as a Mutant
+/// in addition to its other types." — Master Biomancer). Returns the line
+/// without the rider (closed with a period) and the type modifications the
+/// entering permanent gets. The descriptor is read from `original_text`,
+/// because subtypes are capitalized words. Any line whose tail after the
+/// marker is not exactly a type descriptor plus the "in addition" marker is
+/// left untouched (`None`, no riders), so the counter parser fails it closed
+/// as before.
+fn split_enters_as_type_rider(
+    norm_lower: &str,
+    original_text: &str,
+) -> (Option<String>, Vec<ContinuousModification>) {
+    fn rider_start(text: &str) -> Option<usize> {
+        let (_, before) = take_until::<_, _, OracleError<'_>>(" and as a")
+            .parse(text)
+            .ok()?;
+        Some(before.len())
+    }
+    let (Some(norm_at), Some(orig_at)) = (
+        rider_start(norm_lower),
+        rider_start(&original_text.to_lowercase()),
+    ) else {
+        return (None, Vec::new());
+    };
+    let orig_tail = &original_text[orig_at..];
+    let Ok((descriptor, _)) = alt((
+        tag_no_case::<_, _, OracleError<'_>>(" and as an "),
+        tag_no_case(" and as a "),
+    ))
+    .parse(orig_tail) else {
+        return (None, Vec::new());
+    };
+    let descriptor = descriptor.trim().trim_end_matches('.').trim_end();
+    let lower = descriptor.to_lowercase();
+    let Ok((after_marker, _)) =
+        super::oracle_effect::animation::locate_in_addition_other_types_marker(&lower)
+    else {
+        return (None, Vec::new());
+    };
+    if !after_marker.trim().is_empty() {
+        return (None, Vec::new());
+    }
+    let modifications =
+        super::oracle_effect::animation::parse_becomes_type_modifications(descriptor);
+    if modifications.is_empty() {
+        return (None, Vec::new());
+    }
+    let head = norm_lower[..norm_at].trim_end();
+    (Some(format!("{head}.")), modifications)
 }
 
 /// CR 614.1c + CR 611.2a: the `"and with "<ability>""` entry rider printed
@@ -23865,13 +23926,15 @@ mod tests {
     /// instead of placing one counter (BASE: `Fixed 1`).
     #[test]
     fn enters_with_numberless_count_requires_equal_to_quantity() {
-        let master_biomancer = parse_replacement_line(
-            "Each other creature you control enters with a number of additional +1/+1 counters on it equal to this creature's power and as a Mutant in addition to its other types.",
-            "Master Biomancer",
+        // (Master Biomancer was the example here until its "and as a Mutant …"
+        // entry rider became readable; the unreadable count is now synthetic.)
+        let unreadable = parse_replacement_line(
+            "Each other creature you control enters with a number of additional +1/+1 counters on it equal to the wobble of the flibber.",
+            "Test Biomancer",
         );
         assert!(
-            master_biomancer.is_none(),
-            "Master Biomancer: an unreadable equal-to count must fail closed, got {master_biomancer:?}"
+            unreadable.is_none(),
+            "an unreadable equal-to count must fail closed, got {unreadable:?}"
         );
 
         // Reach guards: readable equal-to quantities still parse.
