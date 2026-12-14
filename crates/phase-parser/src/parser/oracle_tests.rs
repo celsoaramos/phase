@@ -13497,9 +13497,9 @@ fn an_ability_that_exiles_in_its_own_chain_keeps_the_tracked_set_reading() {
             effects.push(s.effect.as_ref());
             sub = s.sub_ability.as_deref();
         }
-        effects.iter().any(|e| {
-            format!("{e:?}").contains("ExiledBySource")
-        })
+        effects
+            .iter()
+            .any(|e| format!("{e:?}").contains("ExiledBySource"))
     });
     assert!(
         !uses_linked_exile,

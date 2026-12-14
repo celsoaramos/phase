@@ -16724,30 +16724,6 @@ fn parse_reselect_attack_target(lower: &str, ctx: &mut ParseContext) -> Option<T
     (remainder.trim().is_empty() && !matches!(target, TargetFilter::Any)).then_some(target)
 }
 
-/// CR 608.2c + CR 608.2d: "assimilate one of the <type> cards revealed this
-/// way" (Gift of Perfection: "Each opponent reveals cards from the top of their
-/// library until they reveal a creature card. Assimilate one of the creature
-/// cards revealed this way."). The card is not a target: it is chosen at
-/// resolution from the cards the preceding reveal-until loop(s) revealed. The
-/// chain pass `patch_reveal_until_for_revealed_choice` leaves those cards in the
-/// library so the choice can read them. Returns the type filter of the choice.
-fn parse_assimilate_one_revealed(lower: &str) -> Option<TargetFilter> {
-    let (rest, _) = tag::<_, _, OracleError<'_>>("assimilate one of the ")
-        .parse(lower.trim())
-        .ok()?;
-    let (filter, after) = parse_type_phrase_folding(rest);
-    if matches!(filter, TargetFilter::Any) {
-        return None;
-    }
-    all_consuming(terminated(
-        tag::<_, _, OracleError<'_>>("revealed this way"),
-        opt(tag(".")),
-    ))
-    .parse(after.trim())
-    .ok()?;
-    Some(filter)
-}
-
 /// CR 701.71a: recognize the `empower Jace N` keyword action.
 ///
 /// Anchored on `tag("empower jace ")` — the trailing space is the word
@@ -25896,7 +25872,6 @@ mod tests {
             other => panic!("expected Effect::Sacrifice, got {other:?}"),
         }
     }
-
 
     /// Issue #967: "sacrifice any number of creatures, each with power 1 or
     /// less" — the comma+"each" distributive linker between the collective

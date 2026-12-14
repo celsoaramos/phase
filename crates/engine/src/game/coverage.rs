@@ -311,15 +311,6 @@ pub(crate) fn is_data_carrying_static(mode: &StaticMode) -> bool {
             // enforcement is in turns.rs::counter_removal_blocked. Not
             // registry-keyed.
             | StaticMode::CountersCantBeRemoved { .. }
-    ) || matches!(
-        mode,
-        // CR 118.9: a free alternative keyword cost on a tagged activation
-        // (equip, cycling) is applied at runtime by
-        // casting.rs::alternative_keyword_activation_cost. A non-free one, or one
-        // on an untagged activation (crew), stays a gap.
-        StaticMode::AlternativeKeywordCost { keyword, cost, .. }
-            if super::casting::alternative_keyword_cost_tag(*keyword).is_some()
-                && super::casting::alternative_keyword_cost_is_free(cost)
     )
 }
 
@@ -10824,17 +10815,14 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
-        // Bullet points under a modal header are sub-items, not separate lines.
-        // CR 700.2i: a pawprint mode ("{P}{P} — …", the Season cycle) is a mode
-        // line of the same header, printed without the bullet.
-        let is_mode_line = stripped.starts_with('\u{2022}') || lower.starts_with("{p}");
-        if in_modal && is_mode_line {
+        // Bullet points under a modal header are sub-items, not separate lines
+        if in_modal && stripped.starts_with('\u{2022}') {
             // Don't count — part of the preceding choose header
             continue;
         }
 
         // Non-bullet line ends the modal section
-        if in_modal && !is_mode_line {
+        if in_modal && !stripped.starts_with('\u{2022}') {
             in_modal = false;
         }
 
@@ -29163,17 +29151,6 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         );
     }
 
-    /// CR 700.2i: pawprint modes ("{P}{P} — …") fold into their "choose up to
-    /// five {P} worth of modes" header like bulleted modes do.
-    #[test]
-    fn effective_oracle_lines_folds_pawprint_modes() {
-        let text = "Choose up to five {P} worth of modes. You may choose the same mode more than once.\n\
-                    {P} — Create a 1/1 white Rabbit creature token.\n\
-                    {P}{P} — Exile target nonland permanent. Its controller draws a card.\n\
-                    {P}{P}{P} — Return target permanent card with mana value 3 or less from your graveyard to the battlefield.";
-        assert_eq!(effective_oracle_lines(text).len(), 1);
-    }
-
     /// Regression: `effective_oracle_lines` must recognize modal
     /// headers with "choose up to four" (and higher cardinals) so spells
     /// like Moment of Reckoning don't inflate their Oracle-line count.
@@ -30298,20 +30275,20 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             .1,
             FeatureSupport::Handled,
         );
-        assert!(StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer {
-            reading: crate::types::ability::AttackRelationReading::Current,
-        }));
-        assert!(!StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer {
-            reading: crate::types::ability::AttackRelationReading::Current,
-        }));
+        assert!(
+            StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer {
+                reading: crate::types::ability::AttackRelationReading::Current,
+            })
+        );
+        assert!(
+            !StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer {
+                reading: crate::types::ability::AttackRelationReading::Current,
+            })
+        );
+        // Fork: the defending-player scope is handled (asserted above), so it
+        // left this list.
         for scope in [
             PlayerScope::ScopedPlayer,
-            PlayerScope::DefendingPlayer {
-                reading: AttackRelationReading::Current,
-            },
-            PlayerScope::DefendingPlayer {
-                reading: AttackRelationReading::AsDeclared,
-            },
             PlayerScope::Target,
             PlayerScope::Opponent {
                 aggregate: AggregateFunction::Max,

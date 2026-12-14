@@ -8661,9 +8661,7 @@ fn parse_attached_to_indefinite_host_suffix(
         .parse(text)
         .ok()?;
     let (host, rest) = parse_type_phrase_folding_with_ctx(host_text, ctx);
-    if rest.len() == host_text.len()
-        || !is_object_host_filter(&host)
-    {
+    if rest.len() == host_text.len() || !is_object_host_filter(&host) {
         return None;
     }
     Some((
@@ -31993,7 +31991,9 @@ mod protection_quality_tests {
         assert!(
             matches!(
                 granted_keywords.as_slice(),
-                [Keyword::Protection(ProtectionTarget::Filter(TargetFilter::Typed(_)))]
+                [Keyword::Protection(ProtectionTarget::Filter(
+                    TargetFilter::Typed(_)
+                ))]
             ),
             "Fork: the embedded non-Human grant lowers to a typed filter, got {granted_keywords:?}"
         );

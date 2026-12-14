@@ -11977,9 +11977,8 @@ fn filtered_tracked_set_members(
             };
             // CR 614.6 + CR 701.17c: "put into a graveyard this way" counts only
             // members that actually arrived there (same rule as the count).
-            let destination_ok = destination.is_none_or(|zone| {
-                state.objects.get(&oid).is_some_and(|obj| obj.zone == zone)
-            });
+            let destination_ok = destination
+                .is_none_or(|zone| state.objects.get(&oid).is_some_and(|obj| obj.zone == zone));
             cause_ok && matches_filter && destination_ok
         })
         .collect()

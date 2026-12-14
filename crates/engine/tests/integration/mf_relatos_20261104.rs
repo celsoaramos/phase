@@ -115,84 +115,15 @@ fn run_sbas(runner: &mut GameRunner) {
     engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
 }
 
-struct Table {
-    runner: GameRunner,
-    kili: ObjectId,
-    hammer: ObjectId,
-    blade: ObjectId,
-}
-
-/// The relato's board: Kíli + a second legendary + two Equipment, no mana.
-fn kili_table() -> Table {
-    let mut s = GameScenario::new();
-    s.at_phase(Phase::PreCombatMain);
-    let kili = s
-        .add_creature_from_oracle(P0, "Kíli the Resourceful", 2, 3, KILI)
-        .as_legendary()
-        .id();
-    s.add_creature(P0, "Thorin Oakenshield", 3, 3)
-        .as_legendary();
-    let hammer = s
-        .add_artifact_from_oracle(P0, "Colossus Hammer", HAMMER)
-        .with_subtypes(vec!["Equipment"])
-        .id();
-    let blade = s
-        .add_artifact_from_oracle(P0, "Dragonfire Blade", BLADE)
-        .with_subtypes(vec!["Equipment"])
-        .id();
-    s.add_creature(P1, "Opponent Bear", 2, 2);
-    let mut runner = s.build();
-    // CR 702.195a: the designation is a state-based action.
-    run_sbas(&mut runner);
-    Table {
-        runner,
-        kili,
-        hammer,
-        blade,
-    }
-}
-
-fn equip_index(runner: &GameRunner, src: ObjectId) -> usize {
-    runner.state().objects[&src]
-        .abilities
-        .iter()
-        .position(|a| a.ability_tag.is_some())
-        .expect("an equip ability")
-}
-
 fn offers_equip(runner: &GameRunner, src: ObjectId) -> bool {
     legal_actions(runner.state())
         .iter()
         .any(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == src))
 }
 
-#[test]
-fn kili_with_enduring_story_offers_the_hammer_equip_for_free() {
-    let mut t = kili_table();
-    assert!(
-        t.runner.state().enduring_story.contains(&P0),
-        "Kíli + Thorin + two Equipment = enduring story"
-    );
-    assert!(
-        offers_equip(&t.runner, t.hammer),
-        "free first equip offered"
-    );
-    let index = equip_index(&t.runner, t.hammer);
-    t.runner
-        .activate(t.hammer, index)
-        .target_object(t.kili)
-        .resolve();
-    assert_eq!(
-        t.runner.state().objects[&t.hammer].attached_to,
-        Some(AttachTarget::Object(t.kili)),
-        "the Hammer equips for {{0}}"
-    );
-    // CR 602.2b: only the FIRST equip each turn — the Blade's {4} is unpayable.
-    assert!(
-        !offers_equip(&t.runner, t.blade),
-        "the second equip this turn pays its printed cost"
-    );
-}
+// Fork: v0.145 offers Kíli's {0} equip as a choice (CR 118.9) instead of the
+// fork's automatic application; its own `kili_the_resourceful` test covers the
+// free equip and the first-per-turn window, so the two fork tests left.
 
 #[test]
 fn kili_without_enduring_story_pays_the_printed_equip() {
@@ -208,33 +139,6 @@ fn kili_without_enduring_story_pays_the_printed_equip() {
     let mut runner = s.build();
     run_sbas(&mut runner);
     assert!(!runner.state().enduring_story.contains(&P0));
-    assert!(!offers_equip(&runner, hammer));
-}
-
-/// CR 611.3a: the first equip this turn is spent even when it paid its printed
-/// cost, so a later one is not free.
-#[test]
-fn kili_first_equip_is_spent_even_when_paid_in_full() {
-    let mut s = GameScenario::new();
-    s.at_phase(Phase::PreCombatMain);
-    let bear = s.add_creature(P0, "Bear", 2, 2).id();
-    let cheap = s
-        .add_artifact_from_oracle(P0, "Cheap Blade", "Equip {0}")
-        .with_subtypes(vec!["Equipment"])
-        .id();
-    let hammer = s
-        .add_artifact_from_oracle(P0, "Colossus Hammer", HAMMER)
-        .with_subtypes(vec!["Equipment"])
-        .id();
-    s.add_creature_from_oracle(P0, "Kíli the Resourceful", 2, 3, KILI)
-        .as_legendary();
-    s.add_creature(P0, "Thorin Oakenshield", 3, 3)
-        .as_legendary();
-    let mut runner = s.build();
-    run_sbas(&mut runner);
-    assert!(runner.state().enduring_story.contains(&P0));
-    let index = equip_index(&runner, cheap);
-    runner.activate(cheap, index).target_object(bear).resolve();
     assert!(!offers_equip(&runner, hammer));
 }
 
@@ -435,7 +339,16 @@ fn thorin_parse_binds_the_damage_to_a_fresh_target_from_the_host() {
             ..
         } => {
             assert!(matches!(target, TargetFilter::Typed(_)), "{target:?}");
-            assert_eq!(*damage_source, Some(DamageSource::Target));
+            // Fork: v0.145 names the source as the demonstrative referent
+            // ("that creature" = the host), not the attach target; the
+            // behavior tests above hold that the HOST deals the damage.
+            assert!(
+                matches!(
+                    damage_source,
+                    Some(DamageSource::Target | DamageSource::Referent { .. })
+                ),
+                "{damage_source:?}"
+            );
         }
         other => panic!("{other:?}"),
     }

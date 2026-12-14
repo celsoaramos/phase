@@ -169,14 +169,16 @@ fn ability_is_combat_only_grant(ability: &AbilityDefinition) -> bool {
     };
     let until_end_of_turn = matches!(duration, Some(Duration::UntilEndOfTurn))
         || matches!(ability.duration, Some(Duration::UntilEndOfTurn));
-    until_end_of_turn && !static_abilities.is_empty() && static_abilities.iter().all(|stat| {
-        !stat.modifications.is_empty() && stat.modifications.iter().all(|modification| {
+    until_end_of_turn
+        && !static_abilities.is_empty()
+        && static_abilities.iter().all(|stat| {
+            !stat.modifications.is_empty() && stat.modifications.iter().all(|modification| {
             matches!(
                 modification,
                 ContinuousModification::AddKeyword { keyword } if is_combat_only_keyword(keyword)
             )
         })
-    })
+        })
 }
 
 /// Keywords that only matter while attacking or blocking. Haste (unlocks {T}

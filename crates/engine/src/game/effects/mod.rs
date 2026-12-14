@@ -30561,6 +30561,15 @@ fn offer_optional_in_apnap_order(
     else {
         // CR 608.2d + CR 101.4: no seat can take the option, so no one does —
         // the existing all-declined completion.
+        // Fork: narrate each unable seat as declining (log-only), as the
+        // prompted decline does — otherwise the trigger resolved in silence and
+        // read as never having triggered (Desecration Demon, relato 03/11).
+        for player in &opponent_order {
+            events.push(GameEvent::OptionalEffectDeclined {
+                player: *player,
+                source_id: ability.source_id,
+            });
+        }
         return match declined_by_every_seat_branch(&hydrated_ability) {
             Some(branch) => resolve_ability_chain_step(state, &branch, events, depth + 1),
             None => Ok(progress),
@@ -39856,13 +39865,11 @@ fn resolve_unless_payer(
         // (`infer_pronoun_unless_payer`); that trigger is stamped with the
         // phase's active player as its scoped player, and that player pays
         // (Mogis, at each opponent's upkeep).
-        TargetFilter::Controller => Some(
-            if ability.scoped_player == Some(state.active_player) {
-                state.active_player
-            } else {
-                ability.controller
-            },
-        ),
+        TargetFilter::Controller => Some(if ability.scoped_player == Some(state.active_player) {
+            state.active_player
+        } else {
+            ability.controller
+        }),
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.

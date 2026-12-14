@@ -746,8 +746,6 @@ fn spare_from_evil_protects_from_non_human_creatures() {
     );
 }
 
-
-
 // ---------------------------------------------------------------- Hadana's Climb
 
 const HADANAS_CLIMB: &str = "At the beginning of combat on your turn, put a +1/+1 counter on target creature you control. Then if that creature has three or more +1/+1 counters on it, transform this enchantment.";

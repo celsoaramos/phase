@@ -216,7 +216,12 @@ pub fn resolve(
             .filter(|id| {
                 state.objects.get(id).is_some_and(|obj| {
                     obj.zone == Zone::Exile
-                        && crate::game::filter::matches_target_filter(state, *id, target_filter, &ctx)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            *id,
+                            target_filter,
+                            &ctx,
+                        )
                 })
             })
             .collect();

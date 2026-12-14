@@ -1890,7 +1890,9 @@ fn saproling_infestation(kicked: bool) -> usize {
         .expect("cast");
     for _ in 0..10 {
         let step = match runner.state().waiting_for {
-            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost { index: usize::from(!kicked) },
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: usize::from(!kicked),
+            },
             WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
             _ => break,
         };

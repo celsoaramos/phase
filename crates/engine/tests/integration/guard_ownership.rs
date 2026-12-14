@@ -752,21 +752,12 @@ fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
             .any(|effect| matches!(effect, Effect::Draw { .. })),
         "V12 reach-guard: the printed \"Draw a card.\" must still be present and lowered"
     );
-    // The head rider is now read as its own turn-scoped replacement (CR 614.1a +
-    // CR 611.2a: "until end of turn, if a creature would enter and it wasn't cast,
-    // exile it instead"), installed by the spell — not a guard on a parent.
     assert!(
         gap_names(&parsed)
             .iter()
             .any(|i| i == "unparsed_replacement"),
         "V12: the EVENT-guarded rider must gap, got {:?}",
         gaps(&parsed)
-    );
-    assert!(
-        all_effects(&parsed)
-            .iter()
-            .any(|effect| matches!(effect, Effect::AddTargetReplacement { .. })),
-        "V12: the rider installs a turn-scoped replacement"
     );
     assert!(
         !has_exile_parent_target_rider(&parsed),

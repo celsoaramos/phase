@@ -24,11 +24,21 @@ use crate::support::shared_card_db as load_db;
 
 const CANOPY: &str = "Enchant creature\nEnchanted creature can't be blocked except by creatures with flying or reach.\nEnchanted creature can't be the target of spells or abilities your opponents control.";
 
+/// Fork: v0.145 reads the line as a `CantBeTargeted { who: Opponents }` static
+/// on the enchanted creature (not the Hexproof keyword). What the relato needs
+/// holds either way: the opponent can't target the host, its controller can,
+/// and the Aura itself is not the protected object.
 #[test]
 fn canopy_cover_gives_hexproof_to_the_enchanted_creature() {
+    use engine::game::targeting::find_legal_targets;
+    use engine::types::ability::{TargetFilter, TargetRef, TypedFilter};
+
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let host = scenario.add_creature(P0, "Kor Spiritdancer", 0, 2).id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let opp_source = scenario.add_creature(P1, "Opponent Source", 1, 1).id();
+    let my_source = scenario.add_creature(P0, "My Source", 1, 1).id();
     let aura = {
         let mut b = scenario.add_enchantment_from_oracle(P0, "Canopy Cover", CANOPY);
         b.with_subtypes(vec!["Aura"]);
@@ -43,16 +53,25 @@ fn canopy_cover_gives_hexproof_to_the_enchanted_creature() {
         engine::game::layers::flush_layers(st);
     }
     let st = runner.state();
+    let creature = TargetFilter::Typed(TypedFilter::creature());
+    let by_opponent = find_legal_targets(st, &creature, P1, opp_source);
     assert!(
-        st.objects[&host].keywords.contains(&Keyword::Hexproof),
-        "a criatura encantada ganha hexproof: {:?}",
-        st.objects[&host].keywords
+        !by_opponent.contains(&TargetRef::Object(host)),
+        "a criatura encantada não é alvo do oponente: {by_opponent:?}"
+    );
+    assert!(
+        by_opponent.contains(&TargetRef::Object(bear)),
+        "controle: a outra criatura segue alvo do oponente"
+    );
+    let by_me = find_legal_targets(st, &creature, P0, my_source);
+    assert!(
+        by_me.contains(&TargetRef::Object(host)),
+        "o próprio controlador ainda mira a criatura encantada"
     );
     assert!(
         !st.objects[&aura].keywords.contains(&Keyword::Hexproof),
         "a Aura não é quem ganha a proteção"
     );
-    let _ = P1;
 }
 
 fn pass_until_stack_empty(runner: &mut GameRunner) {

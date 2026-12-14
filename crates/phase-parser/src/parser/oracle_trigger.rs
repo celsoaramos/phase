@@ -4664,17 +4664,18 @@ fn drop_object_target_guard_after_event_source_damage(ability: &mut AbilityDefin
     if let Some(sub) = ability.sub_ability.as_deref_mut() {
         if parent_hits_event_source {
             if let Some(AbilityCondition::And { conditions }) = sub.condition.as_mut() {
-                let is_typed_damage_rider = conditions.iter().any(|c| {
-                    matches!(c, AbilityCondition::PreviousEffectAmount { .. })
-                }) && conditions.iter().any(|c| {
-                    matches!(
-                        c,
-                        AbilityCondition::TargetMatchesFilter {
-                            subject_slot: None,
-                            ..
-                        }
-                    )
-                });
+                let is_typed_damage_rider = conditions
+                    .iter()
+                    .any(|c| matches!(c, AbilityCondition::PreviousEffectAmount { .. }))
+                    && conditions.iter().any(|c| {
+                        matches!(
+                            c,
+                            AbilityCondition::TargetMatchesFilter {
+                                subject_slot: None,
+                                ..
+                            }
+                        )
+                    });
                 if is_typed_damage_rider {
                     conditions.retain(|c| !matches!(c, AbilityCondition::HasObjectTarget));
                 }
@@ -16701,7 +16702,10 @@ fn trigger_object_pronoun_ref_for_condition(
     // the attached permanent.
     if nom_primitives::scan_at_word_boundaries(&lower, parse_enchanted_controller_phrase).is_some()
     {
-        return Some((TargetFilter::ParentTarget, ObjectPronounRole::SubjectAndObject));
+        return Some((
+            TargetFilter::ParentTarget,
+            ObjectPronounRole::SubjectAndObject,
+        ));
     }
 
     // CR 509.3a + CR 608.2k + CR 603.7e: a self-subject block condition that names

@@ -6261,6 +6261,7 @@ pub(crate) fn deliver_staged_destroy_batch(
 ) -> StagedFamilyOutcome {
     replacement::count_replacement_work(|work| work.destroy_stagings += 1);
     let event_start = events.len();
+    let records_start = state.zone_changes_this_turn.len();
     let mut staged = new_staged_batch(state, &reqs, Vec::new());
     for member in &mut staged.members {
         // CR 701.8a: a destruction population leaves the battlefield.
@@ -6292,6 +6293,30 @@ pub(crate) fn deliver_staged_destroy_batch(
         }
         StagedStop::Delivered => {
             record_staged_terminals_for_settlement(&mut owner, &events[event_start..]);
+            // Fork: CR 603.10a — one board wipe is one simultaneous departure.
+            // Stamp `co_departed` on the per-turn records before the
+            // settlement collects triggers, so a dies trigger that looks back
+            // (Kraven the Hunter's "greatest power among …") sees what left
+            // together, as every other simultaneous producer does.
+            let departed: Vec<ObjectId> = events[event_start..]
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::ZoneChanged {
+                        object_id,
+                        from: Some(Zone::Battlefield),
+                        ..
+                    } => Some(*object_id),
+                    _ => None,
+                })
+                .collect();
+            if departed.len() > 1 {
+                // Only the per-turn records: the events keep upstream's
+                // observer bookkeeping (a co-departed event observer would
+                // resolve once more per departure).
+                let indices: Vec<usize> =
+                    (records_start..state.zone_changes_this_turn.len()).collect();
+                crate::game::zones::mark_simultaneous_departure_records(state, &indices, &departed);
+            }
             let deferred_events = owner.deferred_events.clone();
             // CR 608.2c + CR 603.2c: settle only this Destroy instruction's
             // newly emitted slice. Settling the shared action buffer would

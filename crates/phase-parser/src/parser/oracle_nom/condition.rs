@@ -3893,6 +3893,9 @@ fn parse_possessive_property(input: &str) -> OracleResult<'_, QuantityRef> {
         // ambiguous between a singular-they object and a player possessive.)
         tag("her "),
         tag("his "),
+        // CR 201.5: the normalized self-reference — "this creature's power is
+        // 5 or greater" (Karsus Depthguard) reaches here as "~'s power is …".
+        recognize((tag("~"), parse_apostrophe_s, tag(" "))),
     ))
     .parse(input)?;
     // CR 208.1: decouple the property axis (power/toughness) from the linking-

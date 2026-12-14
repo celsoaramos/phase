@@ -67,60 +67,60 @@ pub(crate) fn parse_separate_into_piles_ir(
     let effect = try_parse_reveal_separate(text, kind)
         .or_else(|| try_parse_target_player_separate(text, kind))
         .or_else(|| {
-        // Fall through to the battlefield partition shape (Make an Example family).
-        let (rest, partition_subject) = parse_separates_line(text)?;
-        let (rest, chooser) = parse_choose_line(rest)?;
-        let trailing = rest.trim_start();
-        if trailing.is_empty() {
-            return None;
-        }
-        // Parse the trailing sentence (the per-pile sub-effect) through the
-        // standard imperative chain parser. For Make an Example this yields a
-        // `Sacrifice { target: ParentTarget }` chain — the runtime resolver
-        // re-binds `controller` to each subject before applying it.
-        //
-        // CR 700.3b: the pile is not an object — the sub-effect's target is
-        // wired by the resolver per-object, not via the parsed `target_filter`.
-        // CR 608.2c: this continues the partition/choice instruction; it is
-        // applied per selected object, not placed on the stack as a new ability.
-        let parsed = parse_effect_chain_with_context_and_provenance(
-            trailing,
-            kind,
-            &mut ParseContext::default(),
-        );
-        // Reject if the trailing sentence didn't yield a real effect (the parser
-        // returns an Unimplemented stub on failure).
-        if matches!(*parsed.value.effect, Effect::Unimplemented { .. }) {
-            return None;
-        }
-        // CR 700.3 + CR 608.2c: Build a sub-effect with a generic ParentTarget
-        // filter so the runtime's per-object loop in `apply_pile_effect` sets
-        // the target via `TargetRef::Object`. Force-rewrite the sub-effect's
-        // target filter to `ParentTarget` so the per-object pipeline routes
-        // through the standard sacrifice handler unambiguously.
-        history = parsed
-            .history
-            .into_iter()
-            .map(|record| {
-                PendingHistory::nested(record, InstructionStep::Pile(PileDisposition::Chosen))
-            })
-            .collect();
-        let mut sub_def = parsed.value;
-        rewrite_sub_effect_target_to_parent(&mut sub_def.effect);
+            // Fall through to the battlefield partition shape (Make an Example family).
+            let (rest, partition_subject) = parse_separates_line(text)?;
+            let (rest, chooser) = parse_choose_line(rest)?;
+            let trailing = rest.trim_start();
+            if trailing.is_empty() {
+                return None;
+            }
+            // Parse the trailing sentence (the per-pile sub-effect) through the
+            // standard imperative chain parser. For Make an Example this yields a
+            // `Sacrifice { target: ParentTarget }` chain — the runtime resolver
+            // re-binds `controller` to each subject before applying it.
+            //
+            // CR 700.3b: the pile is not an object — the sub-effect's target is
+            // wired by the resolver per-object, not via the parsed `target_filter`.
+            // CR 608.2c: this continues the partition/choice instruction; it is
+            // applied per selected object, not placed on the stack as a new ability.
+            let parsed = parse_effect_chain_with_context_and_provenance(
+                trailing,
+                kind,
+                &mut ParseContext::default(),
+            );
+            // Reject if the trailing sentence didn't yield a real effect (the parser
+            // returns an Unimplemented stub on failure).
+            if matches!(*parsed.value.effect, Effect::Unimplemented { .. }) {
+                return None;
+            }
+            // CR 700.3 + CR 608.2c: Build a sub-effect with a generic ParentTarget
+            // filter so the runtime's per-object loop in `apply_pile_effect` sets
+            // the target via `TargetRef::Object`. Force-rewrite the sub-effect's
+            // target filter to `ParentTarget` so the per-object pipeline routes
+            // through the standard sacrifice handler unambiguously.
+            history = parsed
+                .history
+                .into_iter()
+                .map(|record| {
+                    PendingHistory::nested(record, InstructionStep::Pile(PileDisposition::Chosen))
+                })
+                .collect();
+            let mut sub_def = parsed.value;
+            rewrite_sub_effect_target_to_parent(&mut sub_def.effect);
 
-        Some(Effect::SeparateIntoPiles {
-            partition_subject,
-            // CR 700.3: Make an Example partitions creatures specifically;
-            // the Liliana −6 follow-up will pass a wider filter. Defaulting
-            // to the parsed subject filter is a future extension — for now
-            // we hardcode Creature, which is the only printed shape.
-            object_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
-            chooser,
-            chosen_pile_effect: Box::new(sub_def),
-            pile_source: crate::types::ability::PileSource::Battlefield,
-            unchosen_pile_effect: None,
-        })
-    })?;
+            Some(Effect::SeparateIntoPiles {
+                partition_subject,
+                // CR 700.3: Make an Example partitions creatures specifically;
+                // the Liliana −6 follow-up will pass a wider filter. Defaulting
+                // to the parsed subject filter is a future extension — for now
+                // we hardcode Creature, which is the only printed shape.
+                object_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
+                chooser,
+                chosen_pile_effect: Box::new(sub_def),
+                pile_source: crate::types::ability::PileSource::Battlefield,
+                unchosen_pile_effect: None,
+            })
+        })?;
 
     Some(
         PileIr::new(effect)

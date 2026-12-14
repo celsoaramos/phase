@@ -13,8 +13,8 @@ use crate::types::events::GameEvent;
 use crate::types::game_state::{EndEffectPermission, GameState, TransientContinuousEffectBindings};
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
-use crate::types::zones::Zone;
 use crate::types::statics::StaticMode;
+use crate::types::zones::Zone;
 
 pub use crate::types::ability::{
     generic_effect_affected_uses_inherited_targets, generic_effect_application_filter,
@@ -321,7 +321,36 @@ pub(crate) fn is_live_object_rule_effect(modification: &ContinuousModification) 
 /// object that the rule no longer reaches (CR 400.7). `is_context_ref` subsumes
 /// `generic_effect_affected_uses_inherited_targets`.
 fn affected_keeps_live_filter(affected: &TargetFilter) -> bool {
-    !affected.is_context_ref()
+    !affected.is_context_ref() && !names_resolution_local_population(affected)
+}
+
+/// Fork: CR 608.2c + CR 611.2c — a typed description that is still pinned to
+/// the resolution: its controller is the ability's TARGET player ("Tap all
+/// creatures target player controls. They don't untap …" — Sleep; the target
+/// is chosen for this resolution only), or it is relative to the source's
+/// attachment ("equipped creature can't be blocked this turn" — Wings of
+/// Hubris, whose Equipment was sacrificed to pay for it). A live re-read after
+/// resolution can answer neither, so it matched nothing; it is bound to the
+/// objects it named when the effect was created.
+fn names_resolution_local_population(affected: &TargetFilter) -> bool {
+    use crate::types::ability::{ControllerRef, FilterProp};
+    fn typed_pins(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::Typed(typed) => matches!(
+                typed.controller,
+                Some(ControllerRef::TargetPlayer | ControllerRef::TargetOpponent)
+            ),
+            TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+                filters.iter().any(typed_pins)
+            }
+            TargetFilter::Not { filter } => typed_pins(filter),
+            _ => false,
+        }
+    }
+    typed_pins(affected)
+        || crate::types::ability::filter_contains_filter_prop(affected, &|prop| {
+            matches!(prop, FilterProp::EquippedBy | FilterProp::EnchantedBy)
+        })
 }
 
 /// CR 116.2c: single install point for this module. Threads the (optional)
@@ -412,7 +441,9 @@ fn install_transient(
         }
     }
     let mut modifications = modifications;
-    let affected_recipient =
+    // Fork: CR 400.7 — a permanent grant to a card off the battlefield (Q's
+    // exiled card) is bound to that incarnation.
+    let off_battlefield_recipient =
         off_battlefield_grant_recipient(state, &duration, &affected, &modifications);
     // CR 201.5a + CR 400.7 + CR 113.7: a grant names the object whose ability resolved, as
     // it was then; a resolving spell is still on the stack (CR 608.2n).
@@ -449,7 +480,7 @@ fn install_transient(
                 .get(id)
                 .map(crate::types::identifiers::ObjectIncarnationRef::from_object)
         }
-        _ => None,
+        _ => off_battlefield_recipient,
     };
     state.add_transient_continuous_effect_inner(
         ability.source_id,
@@ -676,14 +707,26 @@ fn bind_transient_effect(
     // filter must ride on the TCE intact rather than be frozen to a
     // `SpecificObject` set by the broadcast branch below (a token created later
     // this turn must still be discounted).
+    // A "can't be countered" grant rides the same way only over a POPULATION
+    // ("spells you control can't be countered this turn"); a targeted grant
+    // (Vexing Shusher's "target spell") binds its object below like any other.
+    let population_grant = !matches!(
+        static_def.affected,
+        None | Some(TargetFilter::ParentTarget | TargetFilter::SpecificObject { .. })
+    );
     if modifications.iter().any(|m| {
         matches!(
             m,
             ContinuousModification::AddStaticMode {
-                mode: crate::types::statics::StaticMode::ReduceAbilityCost { .. }
-                    | crate::types::statics::StaticMode::CantBeCountered,
+                mode: crate::types::statics::StaticMode::ReduceAbilityCost { .. },
             }
-        )
+        ) || (population_grant
+            && matches!(
+                m,
+                ContinuousModification::AddStaticMode {
+                    mode: crate::types::statics::StaticMode::CantBeCountered,
+                }
+            ))
     }) {
         if let Some(affected) = static_def.affected.clone() {
             install_transient(
@@ -797,7 +840,9 @@ fn bind_transient_effect(
         )
     }) {
         if let Some(affected) = static_def.affected.clone() {
-            if affected.names_enumerable_population() {
+            if affected.names_enumerable_population()
+                && !names_resolution_local_population(&affected)
+            {
                 // CR 611.2c: a broadcast definition mixing bare evasion with
                 // characteristic/keyword grants (Glaring Spotlight: "Creatures
                 // you control gain hexproof until end of turn and can't be

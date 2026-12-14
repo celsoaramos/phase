@@ -30,7 +30,9 @@ pub(super) fn assess_futile_untap_spell(ctx: &PolicyContext<'_>) -> Option<GateD
     let object = state.objects.get(object_id)?;
     let types = &object.card_types.core_types;
     if !(types.contains(&CoreType::Instant) || types.contains(&CoreType::Sorcery))
-        || types.iter().any(|t| !matches!(t, CoreType::Instant | CoreType::Sorcery))
+        || types
+            .iter()
+            .any(|t| !matches!(t, CoreType::Instant | CoreType::Sorcery))
         || object.modal.is_some()
     {
         return None;

@@ -5271,6 +5271,11 @@ struct TargetingProtectionSource<'a> {
     stack_ability_controller: Option<PlayerId>,
     characteristics: ProtectionSourceRef<'a>,
     name: Option<&'a str>,
+    /// Fork: CR 115.4 + CR 112.1 — the source is a SPELL (cast, on the stack),
+    /// not an ability, for color-qualified "can't be the target of … spells"
+    /// restrictions (Fiendslayer Paladin). While its targets are chosen the
+    /// spell is not on the stack yet, so the zone alone can't say it.
+    is_spell: bool,
 }
 
 impl<'a> TargetingProtectionSource<'a> {
@@ -5290,6 +5295,7 @@ impl<'a> TargetingProtectionSource<'a> {
                 stack_ability_controller: None,
                 characteristics: ProtectionSourceRef::NameOnly,
                 name: None,
+                is_spell: false,
             };
         }
 
@@ -5368,6 +5374,7 @@ impl<'a> TargetingProtectionSource<'a> {
             stack_ability_controller,
             characteristics,
             name,
+            is_spell: targeting_source_is_spell(state, context, id),
         }
     }
 }
@@ -5418,10 +5425,15 @@ pub(crate) fn pinned_battlefield_target_is_legal(
     characteristics: ProtectionSourceRef<'_>,
 ) -> bool {
     let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
+    let is_spell = match characteristics {
+        ProtectionSourceRef::Live(object) => object.zone == Zone::Stack,
+        _ => false,
+    };
     let protection = TargetingProtectionSource {
         stack_ability_controller: Some(controller),
         characteristics,
         name: None,
+        is_spell,
     };
     let source = BattlefieldTargetingSource::new(state, controller, protection);
     target.is_current(state)
@@ -5618,7 +5630,7 @@ fn can_target_from(
             obj,
             source_object.id,
             source_controller,
-            source_object.zone == Zone::Stack,
+            source.protection.is_spell,
             state,
         ) {
             return false;

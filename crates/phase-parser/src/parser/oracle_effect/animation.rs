@@ -124,7 +124,8 @@ pub(crate) fn parse_animation_spec(text: &str, _ctx: &mut ParseContext) -> Optio
         if let Some((descriptor, value, keywords)) = split_animation_dynamic_pt_clause(rest) {
             spec.dynamic_power = Some(value.clone());
             spec.dynamic_toughness = Some(value);
-            spec.grants.extend(keywords.into_iter().map(AnimationGrant::Keyword));
+            spec.grants
+                .extend(keywords.into_iter().map(AnimationGrant::Keyword));
             rest = descriptor;
         }
     }

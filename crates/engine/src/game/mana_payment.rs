@@ -4439,10 +4439,14 @@ fn spend_selected(
 /// duas ou mais cores (reservada para o símbolo `{Z}`), então nenhum caso que
 /// não tenha mana restrita muda de comportamento.
 fn spend_order_key(unit: &ManaShape) -> (bool, bool) {
-    (
-        unit.restrictions.is_empty(),
-        unit.source_could_produce_two_or_more_colors,
-    )
+    // A convoke unit (a tapped creature, `ConvokePayment`) is not narrower
+    // mana: its slot policy belongs to the convoke assignment, so it keeps the
+    // legacy order.
+    let narrow = unit
+        .restrictions
+        .iter()
+        .any(|r| !matches!(r, ManaRestriction::ConvokePayment));
+    (!narrow, unit.source_could_produce_two_or_more_colors)
 }
 
 /// A primeira unidade (na ordem da reserva) da classe de `spend_order_key`

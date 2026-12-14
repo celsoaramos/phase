@@ -5,8 +5,8 @@ mod copy;
 mod evoke;
 pub mod filter;
 mod payment_continuation;
-mod proliferate;
 mod payment_surplus;
+mod proliferate;
 mod prospective_mana;
 mod swarm;
 mod targeted_exchange;
@@ -84,7 +84,6 @@ pub use payment_continuation::{
 pub use payment_continuation::{
     witness_payment_continuations_with_counters, PaymentContinuationWitnessCounters,
 };
-pub use proliferate::{proliferate_helpful_subset, proliferate_target_helps};
 pub use payment_surplus::{
     surplus_mana_activation, AppliedActivation, PaymentSurplusDecision, PaymentSurplusSeeds,
     SurplusManaActivation, SurplusNotCertified,
@@ -93,6 +92,7 @@ pub use payment_surplus::{
 pub use payment_surplus::{
     surplus_mana_activation_with_counters, units_spend_equivalent, SurplusCertificateCounters,
 };
+pub use proliferate::{proliferate_helpful_subset, proliferate_target_helps};
 pub use prospective_mana::{
     certify_fetch_then_cast, certify_pact_plan, controls_exact_fetchland, is_pact_payment_ability,
     is_pact_payment_cast, CertifiedFetchFollowUp, CertifiedFetchPrompt, CertifiedPactPlan,

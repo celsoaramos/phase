@@ -16823,9 +16823,12 @@ enum CommuteClass {
     EnterTapped,
     EnterUntapped,
     /// CR 615.1a: a riderless, non-depleting "prevent all damage" shield. Two
-    /// of them commute: the first zeroes the event, the second has nothing left
-    /// to prevent, in either order.
-    PreventAll,
+    /// IDENTICAL ones commute: the first zeroes the event, the second has
+    /// nothing left to prevent, in either order (two Fogs, a copied
+    /// Arachnogenesis). The payload fingerprints the definition, so two
+    /// different shields (Selfless Squire's and Safe Passage's) still ask the
+    /// CR 616.1 order.
+    PreventAll(u64),
 }
 
 /// CR 615.1a: true for a `Prevention { All }` shield that only prevents —
@@ -17146,9 +17149,12 @@ fn candidate_materiality(
     if rid.source == ObjectId(0) {
         if let Some(def) = state.pending_damage_replacements.get(rid.index as usize) {
             if is_pure_prevent_all_shield(state, def) {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                format!("{def:?}").hash(&mut hasher);
                 return CandidateMateriality::Writes {
                     field: EventField::Damage,
-                    commute: CommuteClass::PreventAll,
+                    commute: CommuteClass::PreventAll(hasher.finish()),
                 };
             }
         }

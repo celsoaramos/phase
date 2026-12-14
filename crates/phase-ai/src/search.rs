@@ -13,8 +13,8 @@ use engine::ai_support::{
     retarget_actions, root_may_yield_adverse_exchange, targeted_exchange_verdict,
     validated_candidate_actions_for_semantic_owner, AiDecisionContract, TargetedExchangeVerdict,
 };
-use engine::game::mana_payment::{mana_type_to_demand_index, outer_cost_color_demand, ColorDemand};
 use engine::game::game_object::ObjectIncarnationRefExt;
+use engine::game::mana_payment::{mana_type_to_demand_index, outer_cost_color_demand, ColorDemand};
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, Effect, ResolvedAbility, TargetFilter, TargetRef,
 };
@@ -882,7 +882,8 @@ fn fast_priority_action(
     let pass_authority = engine::game::priority::pass_priority_structurally_legal(state, ai_player);
     if large_board_main_phase_has_no_development_sources(state, ai_player) {
         return (pass_authority
-            && !(config.fetch_route_check && has_certified_fetch_then_cast_route(state, ai_player)))
+            && !(config.fetch_route_check
+                && has_certified_fetch_then_cast_route(state, ai_player)))
         .then_some(GameAction::PassPriority);
     }
 

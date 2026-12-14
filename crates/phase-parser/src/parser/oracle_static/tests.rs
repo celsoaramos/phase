@@ -3900,7 +3900,9 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
     // Fork: a color-qualified spell restriction (Fiendslayer Paladin) is read
     // as its own `CantBeTargetedBy` restriction (CR 115.4), not declined.
     assert!(matches!(
-        classify_cant_be_targeted("can't be the target of black or red spells your opponents control"),
+        classify_cant_be_targeted(
+            "can't be the target of black or red spells your opponents control"
+        ),
         Some(CantBeTargetedScope::Restricted(_))
     ));
     assert!(!is_source_qualified_cant_be_targeted("flying"));
@@ -44517,15 +44519,19 @@ fn karsus_depthguard_unsupported_power_gate_stays_inert() {
         parsed.statics
     );
     assert_eq!(full[0].affected, Some(TargetFilter::SelfRef));
-    assert_eq!(
-        full[0].condition,
-        Some(StaticCondition::Not {
-            condition: Box::new(StaticCondition::Unrecognized {
-                text: "~'s power is 5 or greater".to_string(),
-            }),
-        }),
-        "full-card dispatch must land the same inert `Not(Unrecognized)` marker \
-         on the normalized self-reference: {:?}",
+    // Fork: the full pipeline normalizes the self-reference to `~`, and the
+    // fork's `~'s <property>` possessive TYPES the gate (Karsus Depthguard
+    // attacks only at power 5+; engine test in the fork's integration suite).
+    // The bare "this creature's" line above stays inert, as upstream reads it.
+    assert!(
+        matches!(
+            &full[0].condition,
+            Some(StaticCondition::QuantityComparison {
+                comparator: Comparator::GE,
+                ..
+            })
+        ),
+        "the normalized self-reference types the power gate: {:?}",
         full[0].condition
     );
 }

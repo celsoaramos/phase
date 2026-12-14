@@ -8166,10 +8166,7 @@ mod tests {
             );
         };
         assert!(
-            matches!(
-                definition.mode,
-                StaticMode::CastWithFlash
-            ),
+            matches!(definition.mode, StaticMode::CastWithFlash),
             "the head must grant flash TIMING, not a CastFromZone card pick: {:?}",
             definition.mode
         );
@@ -8345,14 +8342,16 @@ mod tests {
             );
         };
         assert!(
-            static_abilities.iter().any(|s| s.modifications.iter().any(|m| matches!(
-                m,
-                crate::types::ability::ContinuousModification::GrantStaticAbility { definition }
-                    if matches!(
-                        definition.mode,
-                        StaticMode::CastWithFlash
-                    )
-            ))),
+            static_abilities
+                .iter()
+                .any(|s| s.modifications.iter().any(|m| matches!(
+                    m,
+                    crate::types::ability::ContinuousModification::GrantStaticAbility { definition }
+                        if matches!(
+                            definition.mode,
+                            StaticMode::CastWithFlash
+                        )
+                ))),
             "the head must still be the flash grant: {static_abilities:?}"
         );
 

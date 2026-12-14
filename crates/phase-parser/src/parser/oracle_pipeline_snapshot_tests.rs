@@ -919,4 +919,3 @@ fn red_hulk_enrage_reflex_damage_equal_to_counters_any_other_target() {
         reflex.effect
     );
 }
-

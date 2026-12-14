@@ -65,8 +65,7 @@ pub(super) fn reject_target(ctx: &PolicyContext<'_>, target: &TargetRef) -> bool
     else {
         return false;
     };
-    if *player != ctx.ai_player
-        || !matches!(ctx.candidate.action, GameAction::ChooseTarget { .. })
+    if *player != ctx.ai_player || !matches!(ctx.candidate.action, GameAction::ChooseTarget { .. })
     {
         return false;
     }

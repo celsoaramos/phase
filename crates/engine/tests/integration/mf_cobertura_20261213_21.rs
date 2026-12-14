@@ -62,8 +62,6 @@ fn gaps(name: &str, keywords: &[&str], types: &[&str], oracle: &str) -> Vec<Stri
 const ONE_RING: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — The Ring tempts you, then each player mills cards equal to your Ring-bearer's power.\nII — Destroy all nonlegendary creatures.\nIII — Each opponent loses 1 life for each creature card in that player's graveyard.";
 const COPPERCOATS: &str = "Strive — This spell costs {1}{W} more to cast for each target beyond the first.\nChoose any number of target opponents. Create X 1/1 white Human Soldier creature tokens, where X is the number of creatures those opponents control.";
 const FAMILIAR: &str = "Activated abilities of creatures you control cost {2} less to activate. This effect can't reduce the mana in that cost to less than one mana.\n{T}: The next time target creature adapts this turn, it adapts as though it had no +1/+1 counters on it.";
-const NAZGUL: &str = "Flying\nWraiths you control have protection from Ring-bearers.\nWhenever you cast an instant or sorcery spell, create a 3/3 black Wraith creature token with menace. Then if you control nine or more Wraiths, Wraiths you control have base power and toughness 9/9 until end of turn.";
-
 /// Pass priority until the stack is empty or a non-priority prompt opens.
 fn settle(runner: &mut GameRunner) {
     for _ in 0..64 {
@@ -205,13 +203,7 @@ fn blocked_cards_keep_their_gaps() {
         COPPERCOATS
     )
     .is_empty());
-    // Fork: v0.145 reads Dire Fleet Daredevil, so it left this list.
+    // Fork: v0.145 reads Dire Fleet Daredevil and Lord of the Nazgûl
+    // (protection from Ring-bearers), so they left this list.
     assert!(!gaps("Biomancer's Familiar", &[], &["Creature"], FAMILIAR).is_empty());
-    assert!(!gaps(
-        "Lord of the Nazg\u{fb}l",
-        &["Flying"],
-        &["Creature"],
-        NAZGUL
-    )
-    .is_empty());
 }

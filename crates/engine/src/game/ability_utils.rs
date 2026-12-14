@@ -8386,13 +8386,12 @@ fn companion_target_player_walk_bounds(
     ability: &ResolvedAbility,
 ) -> Result<(usize, Option<MultiTargetBounds>), EngineError> {
     // Same event batch the builder reads, so both sides count the same players.
-    let legal =
-        companion_target_player_legal_targets(
-            state,
-            ability,
-            &state.pending_trigger_event_batch,
-            ability.controller,
-        );
+    let legal = companion_target_player_legal_targets(
+        state,
+        ability,
+        &state.pending_trigger_event_batch,
+        ability.controller,
+    );
     let bounds = companion_target_player_slot_bounds(state, ability, legal.len())?;
     Ok((bounds.as_ref().map(|b| b.max).unwrap_or(1), bounds))
 }

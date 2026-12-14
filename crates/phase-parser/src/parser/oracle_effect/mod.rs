@@ -2786,13 +2786,12 @@ enum GuardPosition {
 }
 
 /// CR 608.2c: a trailing "<instruction> if <condition>" guards that instruction
-/// alone, so the instruction after it — across ", then" or a sentence break — is
-/// the next independent one, and a following instruction with its own guard
-/// (leading or trailing) is evaluated on that guard even when the earlier one was
-/// false (Glimmer Seeker: "draw a card if you control a Glimmer creature. If you
-/// don't control a Glimmer creature, create a … Glimmer … token." — and Battle
-/// Angels of Tyr: "Draw a card if X. Then you create a Treasure token if Y."). A
-/// leading guard is a sentence-level gate and releases nothing.
+/// alone, so the instruction after ", then" is the next independent one and is
+/// evaluated on its own guard even when the earlier one was false (Battle Angels
+/// of Tyr: "Draw a card if X. Then you create a Treasure token if Y."). Across a
+/// plain sentence break the sibling already evaluates its own guard (Glimmer
+/// Seeker, Belladonna Took). A leading guard is a sentence-level gate and
+/// releases nothing.
 /// `pushed_from` is the clause count before the guarded chunk pushed anything.
 fn settle_trailing_guard(
     clauses: &mut [ClauseIr],
@@ -2818,10 +2817,7 @@ fn settle_trailing_guard(
         clause.sibling_condition = SiblingCondition::ReplicatedOrBranch;
     }
     *released = position == GuardPosition::Trailing
-        && matches!(
-            clause.boundary,
-            Some(ClauseBoundary::Then | ClauseBoundary::Sentence)
-        );
+        && matches!(clause.boundary, Some(ClauseBoundary::Then));
     if *released {
         clause.boundary = Some(ClauseBoundary::Sentence);
     }
@@ -13099,13 +13095,11 @@ fn try_parse_unattach_chosen_attachment(
     if !host_rem.trim().is_empty() || !matches!(host, TargetFilter::Typed(_)) {
         return None;
     }
-    attachment_tf
-        .properties
-        .push(FilterProp::AttachedTo {
-            to: crate::types::ability::AttachmentReferent::Host {
-                filter: Box::new(host.clone()),
-            },
-        });
+    attachment_tf.properties.push(FilterProp::AttachedTo {
+        to: crate::types::ability::AttachmentReferent::Host {
+            filter: Box::new(host.clone()),
+        },
+    });
 
     let unattach = AbilityDefinition::new(
         AbilityKind::Spell,
@@ -53243,12 +53237,29 @@ fn normalize_graveyard_card_cast_permission_grant(def: &mut AbilityDefinition) {
     {
         let mut rewrote = false;
         for static_def in static_abilities.iter_mut() {
-            let [ContinuousModification::AddStaticMode {
-                mode: mode @ StaticMode::GraveyardCastPermission { .. },
-            }] = static_def.modifications.as_slice()
-            else {
-                continue;
+            // Fork: v0.145 lowers the quoted grant as `GrantStaticAbility` of a
+            // self-referential graveyard static (`affected: SelfRef`); older
+            // builds as `AddStaticMode`. Both name the same permission. Only the
+            // "cast" form (Case of the Uneaten Feast, engine-tested) is taken;
+            // "play" (Kethis) stays upstream's honest gap.
+            let mode = match static_def.modifications.as_slice() {
+                [ContinuousModification::AddStaticMode {
+                    mode: mode @ StaticMode::GraveyardCastPermission { .. },
+                }] => mode.clone(),
+                [ContinuousModification::GrantStaticAbility { definition }]
+                    if matches!(
+                        definition.mode,
+                        StaticMode::GraveyardCastPermission {
+                            play_mode: CardPlayMode::Cast,
+                            ..
+                        }
+                    ) && matches!(definition.affected, None | Some(TargetFilter::SelfRef)) =>
+                {
+                    definition.mode.clone()
+                }
+                _ => continue,
             };
+            let mode = &mode;
             let Some(TargetFilter::Typed(typed)) = static_def.affected.as_ref() else {
                 continue;
             };

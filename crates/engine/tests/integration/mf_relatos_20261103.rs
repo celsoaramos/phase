@@ -44,7 +44,11 @@ fn kraven_population_is_that_opponents_creatures() {
         "Kraven the Hunter",
         &["Trample".to_string()],
         &["Creature".to_string()],
-        &["Human".to_string(), "Warrior".to_string(), "Villain".to_string()],
+        &[
+            "Human".to_string(),
+            "Warrior".to_string(),
+            "Villain".to_string(),
+        ],
     );
     let filter = parsed
         .triggers
@@ -230,7 +234,7 @@ mod demon {
         id
     }
 
-    fn demon_trigger(state: &mut GameState, demon: ObjectId) {
+    fn demon_trigger(state: &mut GameState, demon: ObjectId) -> Vec<GameEvent> {
         let parsed = parse_oracle_text(
             DEMON_ORACLE,
             "Desecration Demon",
@@ -246,6 +250,7 @@ mod demon {
         let ability = build_resolved_from_def(execute, demon, P0);
         let mut events = Vec::new();
         resolve_ability_chain(state, &ability, &mut events, 0).unwrap();
+        events
     }
 
     fn log_text(events: &[GameEvent], before: &GameState, after: &GameState) -> Vec<String> {
@@ -313,19 +318,24 @@ mod demon {
         let mut state = GameState::new(FormatConfig::standard(), 2, 42);
         let demon = add_creature(&mut state, 10, P0, "Desecration Demon");
 
-        demon_trigger(&mut state, demon);
-        let result = match state.waiting_for {
+        let trigger_events = demon_trigger(&mut state, demon);
+        let events = match state.waiting_for {
             // Prompted even with nothing to sacrifice: accepting cannot be
             // carried out (CR 608.2d) and reads as a decline.
-            WaitingFor::OpponentMayChoice { .. } => apply(
-                &mut state,
-                P1,
-                GameAction::DecideOptionalEffect { accept: true },
-            )
-            .expect("accept with nothing to sacrifice"),
-            ref other => panic!("expected OpponentMayChoice, got {other:?}"),
+            WaitingFor::OpponentMayChoice { .. } => {
+                apply(
+                    &mut state,
+                    P1,
+                    GameAction::DecideOptionalEffect { accept: true },
+                )
+                .expect("accept with nothing to sacrifice")
+                .events
+            }
+            // Fork: v0.145 does not ask a player who has nothing to sacrifice;
+            // the resolution itself must still narrate the decline.
+            _ => trigger_events,
         };
         assert!(!state.objects[&demon].tapped);
-        assert_declined(&result.events, demon);
+        assert_declined(&events, demon);
     }
 }

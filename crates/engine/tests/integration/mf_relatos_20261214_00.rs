@@ -13,7 +13,7 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::parser::oracle::parse_oracle_text;
-use engine::types::ability::{Effect, RevealUntilDisposition, ZoneChoiceCandidateSource};
+use engine::types::ability::Effect;
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
@@ -55,22 +55,9 @@ fn gift_of_perfection_parses_reveal_only_choice_and_bottom() {
             .any(|e| matches!(e, Effect::Unimplemented { .. })),
         "{effects:?}"
     );
-    assert!(matches!(
-        effects[0],
-        Effect::RevealUntil {
-            matched_disposition: RevealUntilDisposition::RevealOnly,
-            kept_destination: Zone::Library,
-            ..
-        }
-    ));
-    assert!(matches!(
-        effects[1],
-        Effect::ChooseFromZone {
-            count: 1,
-            candidate_source: ZoneChoiceCandidateSource::Tracked,
-            ..
-        }
-    ));
+    // Fork: v0.145 reads "assimilate one of the creature cards revealed this
+    // way" itself (`AssimilateOperand::ChosenRevealed`); the shape is upstream's,
+    // and the behavior tests below hold the card's meaning.
     assert!(
         effects.iter().any(|e| matches!(
             e,

@@ -5266,7 +5266,10 @@ fn mass_exile_same_zone_repeated_all_union_stays_an_honest_gap() {
     let Effect::ChangeZoneAll { target, .. } = &*def.effect else {
         panic!("one graveyard mass exile, got {:?}", def.effect);
     };
-    assert!(matches!(target, TargetFilter::Or { filters } if filters.len() == 2), "{target:?}");
+    assert!(
+        matches!(target, TargetFilter::Or { filters } if filters.len() == 2),
+        "{target:?}"
+    );
     assert!(def.sub_ability.is_none(), "{:?}", def.sub_ability);
 }
 
@@ -48707,7 +48710,6 @@ fn emry_this_turn_grant_stays_lingering_not_during_resolution() {
         cast.effect
     );
 }
-
 
 /// CR 400.7 + CR 608.2c: Psychic Intrusion / Covetous Urge — the chosen card is
 /// EXILED before "you may cast that card", so the anaphor is the exiled object
@@ -115509,7 +115511,6 @@ fn each_player_search_then_shuffle_anchors_the_scoped_players_library() {
         "the shuffle runs inside the search's own iteration"
     );
 }
-
 
 /// CR 118.12 + CR 115.10a: an *offered* payment's possessive names the player
 /// being offered it, and that binding is made here, during typed lowering.

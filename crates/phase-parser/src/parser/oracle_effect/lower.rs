@@ -45,8 +45,8 @@ use crate::parser::oracle_ir::diagnostic::OracleDiagnostic;
 use crate::parser::oracle_ir::effect_chain::{
     AcceptingPlayerBinding, ClauseIr, EffectChainIr, RepeatCount,
 };
-use crate::types::ability::CardCopyTemplate;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::CardCopyTemplate;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AggregateFunction,
     AttackSubject, CardTypeSetSource, CastCostModifier, CastFromZoneDriver,
@@ -11581,7 +11581,9 @@ pub(super) fn strip_any_number_quantifier(text: &str) -> (String, Option<MultiTa
     let untargeted_only = UNTARGETED_CHOICE_ONLY_VERBS.contains(&verb);
     let after_head = match parse_multi_target_verb_head(&lower) {
         Ok((after_head, ())) => after_head,
-        Err(_) if untargeted_only => &lower[verb.len()..],
+        // The verb's trailing space is part of the head, as the shared head
+        // parser consumes it ("transform any number of …").
+        Err(_) if untargeted_only => lower[verb.len()..].trim_start(),
         Err(_) => return (text.to_string(), None),
     };
     let verb_end = lower.len() - after_head.len();

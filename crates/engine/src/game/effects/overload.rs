@@ -43,8 +43,9 @@ use crate::types::statics::StaticMode;
 pub fn transform_ability_def(def: &mut AbilityDefinition) {
     let animates_parent_target = matches!(
         def.effect.as_ref(),
-        Effect::GenericEffect { target: Some(_), static_abilities, .. }
-            if static_abilities
+        Effect::GenericEffect { target: Some(target), static_abilities, .. }
+            if !matches!(target, TargetFilter::ParentTarget)
+                && static_abilities
                 .iter()
                 .any(|s| matches!(s.affected, Some(TargetFilter::ParentTarget)))
     );
@@ -302,9 +303,10 @@ fn transform_effect_in_place(effect: &mut Effect) {
             duration,
             target: Some(target),
             end_cost,
-        } if static_abilities
-            .iter()
-            .any(|def| matches!(def.affected, Some(TargetFilter::ParentTarget))) =>
+        } if !matches!(target, TargetFilter::ParentTarget)
+            && static_abilities
+                .iter()
+                .any(|def| matches!(def.affected, Some(TargetFilter::ParentTarget))) =>
         {
             for def in static_abilities.iter_mut() {
                 if matches!(def.affected, Some(TargetFilter::ParentTarget)) {

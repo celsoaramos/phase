@@ -2177,7 +2177,10 @@ fn parse_single_cast_clause(rest: &str) -> Option<Vec<ManaSpendRestriction>> {
         ))
         .parse(i)
     }) {
-        return Some(vec![ManaSpendRestriction::SpellWithColorCount { comparator, count }]);
+        return Some(vec![ManaSpendRestriction::SpellWithColorCount {
+            comparator,
+            count,
+        }]);
     }
 
     // CR 106.6 + CR 702: "[a spell|spells] [with|that has|that have] <keyword>"

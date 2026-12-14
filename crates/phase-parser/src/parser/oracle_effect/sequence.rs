@@ -7083,26 +7083,33 @@ pub(super) fn apply_clause_continuation(
         }
         ContinuationAst::PutIteratedRemainder { destination } => {
             // CR 118.12 + CR 608.2c: an independent instruction, so it still
-            // runs when the iteration's unless cost was paid (a paid cost
-            // suppresses only the guarded move and its dependent steps).
+            // runs when an iteration's unless cost was paid. Fork (v0.145): the
+            // member loop runs an independent sibling tail ONCE, after the last
+            // member's decision (`strip_sibling_tail_before_last_member`), and
+            // pins the latest-set sentinel to the looked-at cards
+            // (`pin_member_loop_tail_to_set`). The tail therefore moves every
+            // looked-at card still in the library — exactly the remainder.
+            // (Upstream's own reading routes "the rest" through the exile
+            // tracked set and moves nothing.)
             let mut remainder = AbilityDefinition::new(
                 kind,
-                Effect::ChangeZone {
+                Effect::ChangeZoneAll {
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
-                    library_shuffle: Default::default(),
                     origin: Some(Zone::Library),
                     destination,
-                    target: TargetFilter::ParentTarget,
-                    owner_library: false,
-                    enter_transformed: false,
+                    target: TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
                     enters_under: None,
                     enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     enters_attacking: false,
-                    up_to: false,
                     enter_with_counters: vec![],
                     conditional_enter_with_counters: vec![],
                     face_down_profile: None,
-                    enters_modified_if: None,
+                    library_position: None,
+                    library_shuffle: Default::default(),
+                    random_order: false,
+                    host_restriction: None,
                 },
             );
             remainder.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;

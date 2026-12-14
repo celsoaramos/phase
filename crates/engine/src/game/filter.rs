@@ -12747,21 +12747,35 @@ fn resolve_departure_threshold(
         return live;
     };
     let ctx = FilterContext::from_source_with_controller(source.id, controller);
-    let property_of = |power: Option<i32>, toughness: Option<i32>, mana_value: u32| match aggregate
-        .property()
-    {
-        crate::types::ability::ObjectProperty::Power => power,
-        crate::types::ability::ObjectProperty::Toughness => toughness,
-        crate::types::ability::ObjectProperty::ManaValue => {
-            Some(i32::try_from(mana_value).unwrap_or(i32::MAX))
-        }
-        crate::types::ability::ObjectProperty::ManaSymbolCount(_) => None,
-    };
+    let property_of =
+        |power: Option<i32>, toughness: Option<i32>, mana_value: u32| match aggregate.property() {
+            crate::types::ability::ObjectProperty::Power => power,
+            crate::types::ability::ObjectProperty::Toughness => toughness,
+            crate::types::ability::ObjectProperty::ManaValue => {
+                Some(i32::try_from(mana_value).unwrap_or(i32::MAX))
+            }
+            crate::types::ability::ObjectProperty::ManaSymbolCount(_) => None,
+        };
     let mut departed: Vec<i32> = Vec::new();
     if matches_target_filter_on_zone_change_record(state, record, filter, &ctx) {
-        departed.extend(property_of(record.power, record.toughness, record.mana_value));
+        departed.extend(property_of(
+            record.power,
+            record.toughness,
+            record.mana_value,
+        ));
     }
-    for id in &record.co_departed {
+    // Fork: a board wipe's batch stamps `co_departed` on the per-turn ledger
+    // record, not on the event copy the trigger carries.
+    let co_departed: &[ObjectId] = if record.co_departed.is_empty() {
+        state
+            .zone_changes_this_turn
+            .get(record.turn_zone_change_index)
+            .filter(|ledger| ledger.object_id == record.object_id)
+            .map_or(&[][..], |ledger| ledger.co_departed.as_slice())
+    } else {
+        &record.co_departed
+    };
+    for id in co_departed {
         let Some(lki) = state.lki_cache.get(id) else {
             continue;
         };

@@ -16999,12 +16999,8 @@ pub struct TargetSelectionSlot {
 /// signed number so the stored game fact says which way the change goes even
 /// when the magnitude is irrelevant, mirroring [`TapStateChange`] for the
 /// tap/untap axis.
-///
-/// Externally tagged (a bare variant name) on purpose: it only travels inside
-/// the internally tagged [`TargetEffectDetail::Modification`], whose own `type`
-/// tag would collide with an inner `type` tag — the duplicate key collapsed to
-/// `{"type":"Increase"}` on export and the state no longer restored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
 pub enum PtDirection {
     /// CR 613.4: A modification that raises power and/or toughness.
     Increase,

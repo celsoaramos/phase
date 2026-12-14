@@ -58,9 +58,9 @@ use super::oracle_util::{
     first_sentence, merge_or_filters, normalize_card_name_refs, parse_count_expr, parse_number,
     parse_ordinal, rewrite_quantity_expr_rounding, strip_after, strip_reminder_text, TextPair,
 };
-use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::TurnWindow;
+use crate::types::ability::{AbilityCondition, SiblingCondition, ThisWayCause};
 use crate::types::ability::{
     AbilityCost, AbilityDefinition, AbilityKind, CastVariantPaid, ChoiceType, ChooseOneOfKind,
     CoinFlipRun, CombatDamageScope, Comparator, ContinuousModification, ControllerRef,
@@ -12510,7 +12510,15 @@ fn parse_damage_source_subject_filter_with_ctx(
             let names_targeting_spell = filter_contains_filter_prop(&filter, &|prop| {
                 matches!(prop, FilterProp::Targets { filter: _ })
             });
-            Some(if names_targeting_spell {
+            // Fork: the untyped "spell" head noun ("a spell you control",
+            // Hostility) is scoped here too, as in the default variant — read as
+            // a bare `Card` it matched Hostility's own combat damage.
+            let untyped_card = matches!(
+                &filter,
+                TargetFilter::Typed(tf)
+                    if tf.type_filters.iter().all(|ty| matches!(ty, TypeFilter::Card))
+            ) && subject.contains("spell");
+            Some(if names_targeting_spell || untyped_card {
                 scope_target_spell_phrase(filter, subject)
             } else {
                 filter

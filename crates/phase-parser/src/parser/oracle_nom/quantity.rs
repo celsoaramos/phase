@@ -9461,19 +9461,19 @@ fn parse_for_each_blocking_type(
     // SOURCE is blocking (Guardian of the Gateless), the orientation where
     // the source is the blocker.
     let source_is_blocker: OracleResult<'_, FilterProp> = value(
-            FilterProp::CombatRelation {
-                relation: CombatRelation::BlockPairing {
-                    direction: crate::types::ability::BlockPairDirection::SubjectIsBlocker,
-                    scope: None,
-                },
-                subject: CombatRelationSubject::Source,
+        FilterProp::CombatRelation {
+            relation: CombatRelation::BlockPairing {
+                direction: crate::types::ability::BlockPairDirection::SubjectIsBlocker,
+                scope: None,
             },
-            alt((
-                tag(" it's blocking"),
-                tag(" it is blocking"),
-                tag(" ~ is blocking"),
-            )),
-        )
+            subject: CombatRelationSubject::Source,
+        },
+        alt((
+            tag(" it's blocking"),
+            tag(" it is blocking"),
+            tag(" ~ is blocking"),
+        )),
+    )
     .parse(rest);
     let (rest, prop) = match source_is_blocker {
         Ok(found) => found,
@@ -9485,13 +9485,15 @@ fn parse_for_each_blocking_type(
                 | (BlockingReferentWord::It, BlockItSubject::Source) => FilterProp::BlockingSource,
                 // CR 608.2k + CR 509.1g: "it" names the trigger event's subject —
                 // count the candidates blocking THAT object, not the source.
-                (BlockingReferentWord::It, BlockItSubject::EventSubject) => FilterProp::CombatRelation {
-                    relation: CombatRelation::BlockPairing {
-                        direction: BlockPairDirection::CandidateIsBlocker,
-                        scope: None,
-                    },
-                    subject: CombatRelationSubject::EventParentTarget,
-                },
+                (BlockingReferentWord::It, BlockItSubject::EventSubject) => {
+                    FilterProp::CombatRelation {
+                        relation: CombatRelation::BlockPairing {
+                            direction: BlockPairDirection::CandidateIsBlocker,
+                            scope: None,
+                        },
+                        subject: CombatRelationSubject::EventParentTarget,
+                    }
+                }
             };
             (rest, prop)
         }

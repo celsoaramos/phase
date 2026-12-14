@@ -1620,14 +1620,18 @@ fn replay_reveal_entry(
     if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
         return Ok(None);
     }
-    let Some(source) = state.deferred_entry_events.iter().find_map(|parked| match &parked.event {
-        GameEvent::ZoneChanged {
-            object_id,
-            to: Zone::Battlefield,
-            ..
-        } => Some(*object_id),
-        _ => None,
-    }) else {
+    let Some(source) = state
+        .deferred_entry_events
+        .iter()
+        .find_map(|parked| match &parked.event {
+            GameEvent::ZoneChanged {
+                object_id,
+                to: Zone::Battlefield,
+                ..
+            } => Some(*object_id),
+            _ => None,
+        })
+    else {
         return Ok(None);
     };
     crate::game::engine_replacement::replay_deferred_entry_events(state, source, events)

@@ -76,9 +76,10 @@ fn flag_2e46b33e_copied_wild_ride_stays_on_the_robots_side() {
     );
     assert!(
         swiftspears.iter().any(|id| chooses(&actions, *id))
-            || actions
-                .iter()
-                .any(|a| matches!(a, GameAction::KeepAllCopyTargets | GameAction::ChooseTarget { target: None })),
+            || actions.iter().any(|a| matches!(
+                a,
+                GameAction::KeepAllCopyTargets | GameAction::ChooseTarget { target: None }
+            )),
         "manter o alvo ou outra criatura do robô segue possível: {actions:?}"
     );
 }

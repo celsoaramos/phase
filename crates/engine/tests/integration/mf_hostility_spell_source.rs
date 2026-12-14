@@ -56,7 +56,12 @@ fn hostility_prevents_damage_from_a_spell_you_control() {
         .state()
         .objects
         .values()
-        .filter(|o| o.name == "Elemental Shaman" && o.zone == engine::types::zones::Zone::Battlefield)
+        .filter(|o| {
+            o.name == "Elemental Shaman" && o.zone == engine::types::zones::Zone::Battlefield
+        })
         .count();
-    assert_eq!(shamans, 3, "3 damage prevented -> three 3/1 Elemental Shamans");
+    assert_eq!(
+        shamans, 3,
+        "3 damage prevented -> three 3/1 Elemental Shamans"
+    );
 }

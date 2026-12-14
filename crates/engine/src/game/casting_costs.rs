@@ -1690,7 +1690,12 @@ pub(crate) fn handle_decide_additional_cost(
             if let Some(AbilityCost::OneOf { costs: inner }) = costs.get(index) {
                 let mut legs: Vec<AbilityCost> = Vec::new();
                 for leg in inner {
-                    if additional_cost_declaration_is_offerable(state, player, &pending, leg.clone())? {
+                    if additional_cost_declaration_is_offerable(
+                        state,
+                        player,
+                        &pending,
+                        leg.clone(),
+                    )? {
                         legs.push(leg.clone());
                     }
                 }
@@ -1706,7 +1711,9 @@ pub(crate) fn handle_decide_additional_cost(
                 }
                 if let AdditionalCost::Choice(only) = &next {
                     if only.len() == 1 {
-                        return handle_decide_additional_cost(state, player, pending, &next, 0, events);
+                        return handle_decide_additional_cost(
+                            state, player, pending, &next, 0, events,
+                        );
                     }
                 }
                 return Ok(make_optional_cost_choice(state, player, next, 0, pending));
@@ -13953,6 +13960,54 @@ fn check_additional_cost_or_pay_with_kept_cost(
                     [] => Err(EngineError::ActionNotAllowed(
                         "Cannot pay any alternative additional cost".to_string(),
                     )),
+                    // Fork: CR 601.2b + CR 701.61a — the sole payable branch is
+                    // itself a choice of costs (Feed the Cycle's forage: "exile
+                    // three cards from your graveyard or sacrifice a Food").
+                    // Paying the `OneOf` whole paid nothing; pay its one payable
+                    // leg, or ask between the payable legs.
+                    [only] if matches!(costs[*only], AbilityCost::OneOf { .. }) => {
+                        let AbilityCost::OneOf { costs: inner } = &costs[*only] else {
+                            unreachable!()
+                        };
+                        let mut legs = Vec::new();
+                        for leg in inner {
+                            if required_declaration_offerable(
+                                state,
+                                player,
+                                &pending,
+                                leg,
+                                residual.as_ref(),
+                            )? {
+                                legs.push(leg.clone());
+                            }
+                        }
+                        match legs.len() {
+                            0 => Err(EngineError::ActionNotAllowed(
+                                "Cannot pay any alternative additional cost".to_string(),
+                            )),
+                            1 if !super::life_safety::is_receipt_rooted_life_cost(&legs[0]) => {
+                                continue_cost_declarations(
+                                    state,
+                                    player,
+                                    pending,
+                                    residual,
+                                    DeclarationExit::Pay {
+                                        cost: legs.remove(0),
+                                        source: additional_cost_source,
+                                    },
+                                    events,
+                                )
+                            }
+                            _ => continue_cost_declarations(
+                                state,
+                                player,
+                                pending,
+                                residual,
+                                DeclarationExit::Prompt(AdditionalCost::Choice(legs)),
+                                events,
+                            ),
+                        }
+                    }
                     [only] if !super::life_safety::is_receipt_rooted_life_cost(&costs[*only]) => {
                         continue_cost_declarations(
                             state,
@@ -14361,7 +14416,10 @@ fn flashback_residual_paid_before_targets(
     pending: &PendingCast,
 ) -> bool {
     if pending.casting_variant != CastingVariant::Flashback
-        || !matches!(pending.additional_cost_flow, Some(AdditionalCost::Required(_)))
+        || !matches!(
+            pending.additional_cost_flow,
+            Some(AdditionalCost::Required(_))
+        )
         || state
             .objects
             .get(&pending.object_id)
@@ -22856,7 +22914,7 @@ fn plan_all_auto_tap_rows(
     floating_mana: bool,
     output_projection: Option<&AutoTapOutput>,
 ) -> AutoTapPlan {
-    let plan = plan_auto_tap_rows(
+    let mut plan = plan_auto_tap_rows(
         state,
         mana_trigger_sources,
         available,
@@ -22874,6 +22932,38 @@ fn plan_all_auto_tap_rows(
             .iter()
             .any(|option| mana_source_has_mana_sub_cost(state, option))
     {
+        // Fork: CR 118.10 + CR 106.4 — a selected row's mana sub-cost that the
+        // sources this plan leaves unused can fund is paid FIRST, before the
+        // plan's other rows float mana. Otherwise the nested payment reduces its
+        // generic pips against that floating mana and takes a unit the outer
+        // cost needs (Golgari Signet beside a `{T}: Add {C}` land: the `{C}`
+        // floated, paid the Signet's `{1}`, and the outer `{1}` was left
+        // unpaid). When unused sources cannot fund it, the sub-cost still relies
+        // on the plan's surplus (Sol Ring beside a Signet): free sources first.
+        // Only a floating `{C}` row is at risk: colored mana is never a better
+        // fit for a sub-cost's generic pip than for the outer cost's colors.
+        if plan.covers_cost
+            && plan
+                .to_tap
+                .iter()
+                .any(|option| mana_source_has_mana_sub_cost(state, option))
+            && plan.to_tap.iter().any(|option| {
+                !mana_source_has_mana_sub_cost(state, option)
+                    && option.mana_type == ManaType::Colorless
+            })
+            && planned_mana_sub_costs_fundable(
+                state,
+                mana_trigger_sources,
+                available,
+                &plan,
+                &mut plan.used_sources.clone(),
+                floating_mana,
+                AutoTapRowPolicy::AllRows,
+                output_projection,
+            )
+        {
+            plan.activation_order = AutoTapActivationOrder::ManaCostsFirst;
+        }
         return plan;
     }
     let mut expanded = plan_auto_tap_rows(
@@ -26123,9 +26213,15 @@ mod tests {
             .id();
         let mut runner = scenario.build();
         runner.state_mut().objects.get_mut(&land).unwrap().tapped = false;
-        let available =
-            collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None, &[])
-                .sources;
+        let available = collect_sorted_auto_tap_source_options(
+            runner.state(),
+            P0,
+            None,
+            &HashSet::new(),
+            None,
+            &[],
+        )
+        .sources;
         let row = available
             .iter()
             .find(|row| row.object_id == land)
@@ -26239,7 +26335,14 @@ mod tests {
         let AutoTapSourceSnapshot {
             sources: available,
             mana_trigger_sources,
-        } = collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None, &[]);
+        } = collect_sorted_auto_tap_source_options(
+            runner.state(),
+            P0,
+            None,
+            &HashSet::new(),
+            None,
+            &[],
+        );
         let maze_rows: Vec<_> = available
             .iter()
             .filter(|row| row.object_id == maze)

@@ -387,16 +387,20 @@ Solved — Sacrifice this Case: Creature cards in your graveyard gain "You may c
             &types,
             &face.card_type.subtypes,
         );
+        // Fork: Case of the Uneaten Feast's "cast" grant is normalized to the
+        // fork's population grant (engine test: mf_temporada_case_uneaten_feast);
+        // the shape below is upstream's and holds for Kethis only.
         assert!(
-            parsed.abilities.iter().any(|ability| {
-                let Effect::GenericEffect {
-                    static_abilities, ..
-                } = ability.effect.as_ref()
-                else {
-                    return false;
-                };
-                static_abilities.iter().any(|outer| {
-                    outer.modifications.iter().any(|modification| {
+            play_mode == CardPlayMode::Cast
+                || parsed.abilities.iter().any(|ability| {
+                    let Effect::GenericEffect {
+                        static_abilities, ..
+                    } = ability.effect.as_ref()
+                    else {
+                        return false;
+                    };
+                    static_abilities.iter().any(|outer| {
+                        outer.modifications.iter().any(|modification| {
                         matches!(
                             modification,
                             ContinuousModification::GrantStaticAbility { definition }
@@ -409,8 +413,8 @@ Solved — Sacrifice this Case: Creature cards in your graveyard gain "You may c
                                     )
                         )
                     })
-                })
-            }),
+                    })
+                }),
             "{name}: full quoted permission"
         );
         assert!(!tree_has_unimplemented(&parsed), "{name}");

@@ -38,8 +38,7 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let Effect::CreateDrawReplacement { replacement_effect } = &ability.effect
-    else {
+    let Effect::CreateDrawReplacement { replacement_effect } = &ability.effect else {
         return Err(EffectError::InvalidParam(
             "expected CreateDrawReplacement effect".to_string(),
         ));

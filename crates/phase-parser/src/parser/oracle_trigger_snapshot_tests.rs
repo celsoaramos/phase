@@ -1053,7 +1053,10 @@ fn trigger_you_win_a_clash_whenever() {
         execute.effect
     );
     assert_eq!(execute.condition, None, "no resolution-time win gate");
-    assert!(!execute.optional, "the draw is mandatory; only the cast is 'you may'");
+    assert!(
+        !execute.optional,
+        "the draw is mandatory; only the cast is 'you may'"
+    );
 }
 
 #[test]

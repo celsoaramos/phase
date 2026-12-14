@@ -4175,6 +4175,25 @@ fn parse_referent_predicate(
             let (rest, stat) =
                 delimited(tag("its "), parse_reflexive_pt_stat, tag("is ")).parse(input)?;
             let threshold = rest.trim_end_matches('.');
+            // Fork: CR 208.1 + CR 608.2h — against a counted quantity ("less than
+            // or equal to the number of cards in your graveyard": Ghastly Demise,
+            // Desperate Plea, Exert Influence, Titan's Presence).
+            if let Some(("", comparator, threshold)) = parse_dynamic_mana_value_threshold(threshold)
+            {
+                return Ok((
+                    "",
+                    ReferentClause {
+                        polarity: ReferentPolarity::Affirmative,
+                        tense: ReferentTense::Present,
+                        predicate: ReferentPredicate::Stat {
+                            stat,
+                            comparator,
+                            threshold,
+                        },
+                        noun: None,
+                    },
+                ));
+            }
             let (comparator, value) =
                 parse_comparison_suffix(threshold).ok_or_else(|| oracle_err(input))?;
             let threshold = if tag::<_, _, OracleError<'_>>("x").parse(threshold).is_ok() {
@@ -4294,7 +4313,19 @@ fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferen
                 | TargetFilter::Named { .. }
                 | TargetFilter::Owner
                 | TargetFilter::AllPlayers,
-            ) => ItsReferent::CostPaid,
+            ) => {
+                // Fork: CR 115.1 — a gated instruction that names a target the
+                // shared target reader does not resolve as one object (a mode
+                // bullet, a card target in a graveyard: Desperate Plea's
+                // "Return target creature card from your graveyard …") still
+                // makes "its" that target, never the clause-local cost object.
+                let lower = gated_instruction.to_lowercase();
+                if nom_primitives::scan_contains(&lower, "target ") {
+                    ItsReferent::Target
+                } else {
+                    ItsReferent::CostPaid
+                }
+            }
         }
     }
 }

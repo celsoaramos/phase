@@ -101,19 +101,18 @@ fn mask_of_the_schemer_connives_for_the_combat_damage() {
     }
     assert!(discarded_prompt, "connive X must ask for the two discards");
 
-    let hand: Vec<_> = runner
-        .state()
-        .players[0]
-        .hand
-        .iter()
-        .copied()
-        .collect();
+    let hand: Vec<_> = runner.state().players[0].hand.iter().copied().collect();
     assert_eq!(hand, vec![kept_land], "drew 2, discarded the 2 spells");
     let counters = runner
         .state()
         .objects
         .get(&attacker)
-        .map(|o| o.counters.get(&CounterType::Plus1Plus1).copied().unwrap_or(0))
+        .map(|o| {
+            o.counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
         .unwrap_or(0);
     assert_eq!(counters, 2, "one +1/+1 counter per nonland card discarded");
     let in_graveyard = runner

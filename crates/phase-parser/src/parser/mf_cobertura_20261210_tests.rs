@@ -780,10 +780,10 @@ fn typhoid_mary_discard_turns_the_random_mode_into_a_choice() {
         .expect("modal trigger");
     assert_eq!(modal.selection, TargetSelectionMode::Random);
     assert!(
-        modal.constraints.iter().any(|c| matches!(
-            c,
-            ModalSelectionConstraint::ConditionalSelection { .. }
-        )),
+        modal
+            .constraints
+            .iter()
+            .any(|c| matches!(c, ModalSelectionConstraint::ConditionalSelection { .. })),
         "{modal:#?}"
     );
 }

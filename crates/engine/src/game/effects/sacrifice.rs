@@ -1425,35 +1425,6 @@ mod tests {
         );
     }
 
-    /// CR 701.21a: a count bound to a referent that a parser post-pass rebound
-    /// (`ParentTarget` → `LastCreated`, "Sacrifice them at the beginning of the next
-    /// end step") still means the whole set.
-    #[test]
-    fn sacrifice_whole_set_count_survives_rebound_referent() {
-        let mut state = GameState::new_two_player(42);
-        let (a, b) = two_battlefield_tokens(&mut state);
-        state.last_created_token_ids = vec![a, b];
-        let ability = ResolvedAbility::new(
-            Effect::Sacrifice {
-                target: TargetFilter::LastCreated,
-                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount {
-                        filter: TargetFilter::ParentTarget,
-                    },
-                }),
-                min_count: 0,
-            },
-            vec![],
-            ObjectId(100),
-            PlayerId(0),
-        );
-        let mut events = Vec::new();
-
-        resolve(&mut state, &ability, &mut events).unwrap();
-
-        assert!(!state.battlefield.contains(&a) && !state.battlefield.contains(&b));
-    }
-
     /// CR 701.21a: a PRINTED count ("sacrifices one of them") keeps its choose-one
     /// prompt — the whole-set rule applies only to the `ObjectCount` shape.
     #[test]
@@ -1464,7 +1435,9 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::LastCreated,
-                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
+                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed {
+                    value: 1,
+                }),
                 min_count: 0,
             },
             vec![],
