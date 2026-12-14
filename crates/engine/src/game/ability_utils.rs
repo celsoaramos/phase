@@ -271,6 +271,7 @@ pub fn build_resolved_from_def_with_targets(
     resolved.target_constraints = def.target_constraints.clone();
     resolved.target_choice_timing = def.target_choice_timing;
     resolved.repeat_for = def.repeat_for.clone();
+    resolved.repeat_timing = def.repeat_timing;
     // CR 608.2c + CR 107.1c: Carry the loop-continuation predicate through so the
     // `repeat_until` dispatch in `resolve_ability_chain` can re-follow the chain.
     resolved.repeat_until = def.repeat_until.clone();
@@ -373,7 +374,7 @@ pub(crate) fn materialize_coin_branches(resolved: &mut ResolvedAbility) {
 ///
 /// Fields from `sub`: effect, duration, sub_ability, else_ability,
 /// player_scope, optional, optional_for, optional_targeting, multi_target,
-/// target_constraints, target_choice_timing, description, repeat_for,
+/// target_constraints, target_choice_timing, description, repeat_for, repeat_timing,
 /// min_x_value, forward_result, unless_pay, distribution, distribute,
 /// target_selection_mode, entry_onset.
 ///
@@ -429,6 +430,7 @@ pub(crate) fn apply_instead_swap(
     overridden.target_choice_timing = sub.target_choice_timing;
     overridden.description = sub.description.clone();
     overridden.repeat_for = sub.repeat_for.clone();
+    overridden.repeat_timing = sub.repeat_timing;
     overridden.min_x_value = sub.min_x_value;
     overridden.forward_result = sub.forward_result;
     overridden.unless_pay = sub.unless_pay.clone();
@@ -6290,6 +6292,7 @@ fn filter_prop_contains_quantity_scope(prop: &FilterProp, scope: ObjectScope) ->
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
@@ -11052,7 +11055,10 @@ fn assign_targets_recursive(
     // authority produces (`WaitingFor::RetargetChoice::slot_pools`, Invariant
     // SC). Per-node ownership remains the PRECONDITION — an address
     // `(node, slot)` is only meaningful because this block makes each node
-    // hold exactly its own claimed entries.
+    // hold exactly its own claimed entries. Both production routes are pinned
+    // on a two-mode Shifting Grift, whose artifact mode is a SUB node:
+    // `exchange_control_of_a_spell` V12 (the stolen spell, Perplexing Chimera)
+    // and V13 (a CR 707.10c copy, Twincast).
     if paired_subject_filters(&ability.effect).is_some() {
         let claimed = paired_subject_slot_filters(&ability.effect).count();
         // CR 115.6: same authority as collect_target_slots_inner's paired arm.

@@ -299,25 +299,14 @@ pub fn resolve(
         let owned =
             crate::game::announcement_triggers::take_inline_trigger_span(state, events, copied_at);
         if !owned.is_empty() {
-            crate::game::triggers::collect_triggers_into_deferred(
+            crate::game::triggers::collect_triggers_into_deferred(state, &[spell_copied]);
+            // CR 603.2c: collected once, here. Claim the occurrence so no later collector of
+            // this action (the priority pass, the CopyRetarget walk) collects it again.
+            crate::game::announcement_triggers::claim_ordinary_collected_span(
                 state,
-                std::slice::from_ref(&spell_copied),
-            );
-            // CR 603.2c: this occurrence was collected here; claim it so the
-            // post-action scan does not collect it a second time. Without the
-            // claim, a copy made mid-resolution with no retarget pause (Zada,
-            // Hedron Grinder's per-creature copies) fired every copy observer
-            // twice — Kalamax, the Stormsire got two counters per copy.
-            let occurrence = events[..copied_at]
-                .iter()
-                .filter(|event| **event == spell_copied)
-                .count();
-            state.consumed_before_priority_trigger_events.push(
-                crate::game::triggers::ConsumedTriggerEventOccurrence {
-                    event: spell_copied,
-                    occurrence,
-                    scope: crate::game::triggers::ConsumedTriggerEventScope::OrdinaryCollectorsOnly,
-                },
+                events,
+                copied_at,
+                copied_at + 1,
             );
         }
     }
@@ -421,11 +410,13 @@ fn drain_spell_copied_observer_triggers(
     spell_copied_collected: bool,
 ) -> Result<(), EffectError> {
     if spell_copied_collected {
-        if let Some(wf) =
-            crate::game::triggers::drain_deferred_triggers_after_stack_object_announcement(
-                state, events,
-            )
-        {
+        // CR 603.2c: the resolving effect's buffer is the reducer action's, so
+        // the drain's window ranges are claimed for the post-action pipeline.
+        if let Some(wf) = crate::game::triggers::drain_on_action_buffer(
+            state,
+            events,
+            crate::game::triggers::drain_deferred_triggers_after_stack_object_announcement,
+        ) {
             state.waiting_for = wf;
         }
     }
