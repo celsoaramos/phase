@@ -4451,10 +4451,14 @@ pub(super) fn bind_cast_of_created_card_copy(defs: &mut [AbilityDefinition]) {
             continue;
         }
         if let Effect::CastFromZone { target, driver, .. } = &mut *defs[i].effect {
+            // Only a cast of "the copy" (the anaphor) is rebound; a cast clause
+            // naming anything else keeps its own target and window (CR 608.2c).
             if matches!(target, TargetFilter::ParentTarget) {
                 *target = TargetFilter::LastCreated;
             }
-            if matches!(driver, CastFromZoneDriver::LingeringPermission) {
+            if matches!(target, TargetFilter::LastCreated)
+                && matches!(driver, CastFromZoneDriver::LingeringPermission)
+            {
                 *driver = CastFromZoneDriver::DuringResolution;
             }
         }

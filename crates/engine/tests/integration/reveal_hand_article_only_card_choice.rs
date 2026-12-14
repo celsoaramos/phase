@@ -357,8 +357,13 @@ fn pelakka_predation_with_no_eligible_card_discards_nothing() {
         outcome.final_waiting_for()
     );
     // CR 701.20a + CR 701.20b: the hand is still revealed, and revealed cards stay in hand.
-    assert!(outcome.state().revealed_cards.contains(&small));
-    assert!(outcome.state().revealed_cards.contains(&two));
+    // Since v0.126.0 a revealed hand is public information (`public_revealed_cards`).
+    let revealed = |card| {
+        outcome.state().revealed_cards.contains(&card)
+            || outcome.state().public_revealed_cards.contains(&card)
+    };
+    assert!(revealed(small));
+    assert!(revealed(two));
     assert_eq!(outcome.zone_of(table.spell), Zone::Graveyard);
     assert_eq!(outcome.zone_of(small), Zone::Hand);
     assert_eq!(outcome.zone_of(two), Zone::Hand);
