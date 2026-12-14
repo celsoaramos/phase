@@ -4992,6 +4992,7 @@ mod granter_stamp {
             .unwrap()
             .casting_permissions
             .push(CastingPermission::PlayFromExile {
+                graveyard_replacement: None,
                 provenance: PlayFromExileProvenance::Impulse,
                 duration: Duration::UntilEndOfTurn,
                 granted_to: P0,
@@ -4999,6 +5000,7 @@ mod granter_stamp {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
                 card_filter: None,

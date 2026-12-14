@@ -6,8 +6,8 @@
 //! then keep an EVENT-guarded body alive:
 //!
 //! - **O1a** — CR 614.1a + CR 608.2n: a graveyard-redirect rider that is the direct
-//!   `sub_ability` of an `Effect::CastFromZone`. Corpus-backed: V3/V4/V5 are verbatim
-//!   Torrential Gearhulk / Mission Briefing / Power Pack.
+//!   `sub_ability` of an `Effect::CastFromZone`, or metadata on a timed casting grant.
+//!   V3/V4/V5 are verbatim Torrential Gearhulk / Mission Briefing / Power Pack.
 //! - **O1b** — CR 608.2c + CR 614.1a: an exile rider that is the direct `sub_ability`
 //!   of an `Effect::Counter`. **A FORWARD GUARD WITH NO CORPUS MEMBER, and the arm's own
 //!   comment naming Force of Negation and No More Lies does not make it one.** Both print
@@ -43,8 +43,8 @@
 
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
 use engine::types::ability::{
-    AbilityCondition, AbilityDefinition, Effect, SpellStackToGraveyardReplacement, SubAbilityLink,
-    TargetFilter,
+    AbilityCondition, AbilityDefinition, CastingPermission, Effect,
+    SpellStackToGraveyardReplacement, SubAbilityLink, TargetFilter,
 };
 use engine::types::ability_visit::{
     visit_ability_def, visit_replacement, visit_static, visit_trigger,
@@ -340,32 +340,32 @@ fn v3_o1a_rider_under_its_cast_from_zone_owner_survives() {
     assert_no_live_guard_mark(&parsed, "V3");
 }
 
-/// V4. CR 608.2c + CR 614.1a + CR 608.2n: Mission Briefing's "You may cast it this turn"
-/// names the card chosen IN THE GRAVEYARD, so the cast is a lingering
-/// `CastFromZone { ParentTarget }` — the same owner Torrential Gearhulk's rider has — and
-/// the "would be put into your graveyard, exile it instead" rider is consumed by it, as in
-/// V3. (Before the MagicFinder fork's Mission Briefing fix the head was a
-/// `GrantCastingPermission` that consumed nothing and the body gapped; that parse left the
-/// chosen card uncastable and exiled Mission Briefing itself.)
+/// V4. Mission Briefing's grant carries the redirect for a future cast.
 #[test]
-fn v4_o1a_rider_under_mission_briefings_cast_from_zone_owner_survives() {
-    let parsed = parse(MISSION_BRIEFING, "Mission Briefing", &[], &["Sorcery"]);
+fn v4_o1a_body_is_consumed_by_timed_cast_grant() {
+    let parsed = parse(MISSION_BRIEFING, "Mission Briefing", &[], &["Instant"]);
 
-    // Reach-guard: the owning head the fix produces.
     assert!(
-        all_effects(&parsed)
-            .iter()
-            .any(|effect| matches!(effect, Effect::CastFromZone { .. })),
-        "V4 reach-guard: the CastFromZone head must be present"
-    );
-    assert!(
-        has_exile_parent_target_rider(&parsed),
-        "V4: the rider must survive as ChangeZone {{ Exile, ParentTarget }} under its owner"
+        all_effects(&parsed).iter().any(|effect| matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    graveyard_replacement: Some(SpellStackToGraveyardReplacement::Exile),
+                    ..
+                },
+                ..
+            }
+        )),
+        "V4: the grant must carry the exile redirect"
     );
     assert!(
         gaps(&parsed).is_empty(),
-        "V4: an owned body gaps nowhere, got {:?}",
+        "V4: the owned rider gaps nowhere, got {:?}",
         gaps(&parsed)
+    );
+    assert!(
+        !has_exile_parent_target_rider(&parsed),
+        "V4: the rider belongs on the grant, with no immediate move"
     );
     assert_no_live_guard_mark(&parsed, "V4");
 }

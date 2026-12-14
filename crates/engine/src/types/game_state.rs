@@ -1634,6 +1634,10 @@ pub struct NamedChoiceSource {
     pub binding: NamedChoiceSourceBinding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<TriggerSourceContext>,
+    /// CR 605.3b + CR 608.2d: An inline mana ability's already-paid
+    /// activation, when this prompt chooses the player who receives the mana.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_mana_ability: Option<Box<PendingManaAbility>>,
 }
 
 impl NamedChoiceSource {
@@ -1645,6 +1649,7 @@ impl NamedChoiceSource {
             prompt: PromptSourceBinding::from_trigger_source(&context),
             binding,
             context: Some(context),
+            pending_mana_ability: None,
         }
     }
 
@@ -4326,8 +4331,8 @@ pub(crate) struct AttachCompletion {
 /// Private continuation authority for an interactive player-scope instruction
 /// whose detached unscoped tail must wait until every generated APNAP seat leg
 /// has drained. Keeping the tail here makes the generated legs explicit without
-/// adding runtime provenance to `ResolvedAbility`. It carries two channels, each
-/// read only by the consumer that needs it:
+/// adding runtime provenance to `ResolvedAbility`. It carries one optional
+/// channel per consumer, each read only by the consumer that needs it:
 /// - the linked-exile batch (CR 607.2a + CR 608.2f), live when `after_scope`
 ///   holds a linked-exile consumer;
 /// - each seat's pinned creation result (CR 608.2c + CR 608.2e + CR 608.2f +
@@ -4341,11 +4346,17 @@ pub(crate) struct AttachCompletion {
 ///   when `zone_changed_this_way` is `Some`: every object the clause's seats
 ///   moved, across every pause, published as `last_zone_changed_ids` before
 ///   `after_scope` resolves, exactly as a clause that completes without a
-///   pause publishes its whole event span.
+///   pause publishes its whole event span;
+/// - the clause's per-seat arrival counts (CR 608.2c + CR 608.2i), live when
+///   `arrival_counts` is `Some`: each seat's count of the cards that arrived
+///   in `destination` (CR 614.6: a card a replacement put elsewhere instead
+///   never arrived), published as `last_effect_counts_by_player` before
+///   `after_scope` resolves.
 ///
 /// Wire keys are unchanged from the linked-exile-only sidecar; a sidecar
-/// serialized without `created_tokens` decodes as linked-exile-only, and one
-/// without `zone_changed_this_way` carries no ledger channel.
+/// serialized without `created_tokens` decodes as linked-exile-only, one
+/// without `zone_changed_this_way` carries no ledger channel, and one without
+/// `arrival_counts` carries no count channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct PendingPlayerScopeTail {
     pub source_id: ObjectId,
@@ -4356,6 +4367,17 @@ pub(crate) struct PendingPlayerScopeTail {
     pub created_tokens: Option<Vec<SeatCreatedTokens>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone_changed_this_way: Option<Vec<ObjectId>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_counts: Option<ClauseArrivalCounts>,
+}
+
+/// CR 608.2c + CR 608.2i: a paused player-scope move clause's per-seat count of
+/// the cards that arrived in its destination, for a detached "that many" tail.
+/// Ordered by `PlayerId` so the sidecar serializes deterministically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ClauseArrivalCounts {
+    pub destination: Zone,
+    pub by_player: BTreeMap<PlayerId, i32>,
 }
 
 /// CR 608.2e + CR 400.7: one seat's creation result inside a player-scoped
@@ -4674,6 +4696,7 @@ mod player_scope_tail_serde_tests {
             linked_exile_batch: vec![ObjectIncarnationRef::of(ObjectId(11), 2)],
             created_tokens,
             zone_changed_this_way: None,
+            arrival_counts: None,
         }
     }
 
@@ -8031,11 +8054,13 @@ pub struct PendingPlayerScopeSacrificeCompletion {
     /// emit the same per-sacrifice event twice.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub followed_up_sacrifices: Vec<ObjectId>,
-    /// `EffectZoneChoice` starts a fresh selected-object set. Its replacement
-    /// pause must defer that publication until every selected sacrifice has
-    /// settled, so continuation consumers see the full actual set.
-    #[serde(default)]
-    pub publish_fresh_tracked_set: bool,
+    /// The completed sacrifice publishes its sacrificed members into the
+    /// resolution chain's tracked set with the `Sacrificed` cause, exactly as
+    /// the inline route's outer publisher does. A replacement pause defers
+    /// that publication until every selected sacrifice has settled, so
+    /// continuation consumers see the full actual set.
+    #[serde(default, rename = "publish_fresh_tracked_set")]
+    pub publish_tracked_set: bool,
     /// The interactive selection path normally snapshots the completed
     /// sacrifice for a parent-referential continuation. Retain that suffix work
     /// on the same typed batch when the selected sacrifice pauses.
@@ -11950,8 +11975,10 @@ pub enum BatchCompletion {
         /// published member is stamped with this cause so a downstream
         /// `QuantityRef::FilteredTrackedSetSize { caused_by: Some(cause), .. }`
         /// (Dihada's Treasure-per-card-in-graveyard count) can find them.
-        /// `None` for every other publish, including the unchanged
-        /// Zimone's-Experiment-class kept-partition default.
+        /// A single keep's kept partition carries the cause of its kept
+        /// destination (`this_way_cause_for_zone`, CR 701.20e), so "the exiled
+        /// card" finds a card the keep exiled. `None` for every other publish,
+        /// including a two-keep union.
         #[serde(default)]
         publish_tracked_set_cause: Option<ThisWayCause>,
         /// `Some(source_id)` emits `EffectResolved { RevealUntil, source_id }`
@@ -12259,6 +12286,9 @@ pub enum ChangeZoneCountPolicy {
     /// destination.
     TargetedArrivals { selected: Vec<ObjectId> },
     /// Mass `ChangeZoneAll`: every non-abandoned member regardless of terminal.
+    /// This is the synchronous producer's scalar; a population that paused
+    /// publishes each owner's arrivals and their sum instead
+    /// (`publish_paused_change_zone_all_counts`).
     MassAllMembers,
     /// Effect `EffectZoneChoice`: the synchronous producer keeps
     /// `chosen.len()`; the paused completion counts arrivals among the chosen.
@@ -16373,6 +16403,14 @@ impl WaitingFor {
                 context: ManaChoiceContext::ManaAbility(pending),
                 ..
             } => visit_pending_mana_ability_events(pending, f),
+            WaitingFor::NamedChoice {
+                source:
+                    Some(NamedChoiceSource {
+                        pending_mana_ability: Some(pending),
+                        ..
+                    }),
+                ..
+            } => visit_pending_mana_ability_events(pending, f),
             WaitingFor::PayCost {
                 resume: CostResume::ManaAbility { mana_ability },
                 ..
@@ -16667,6 +16705,10 @@ pub struct PendingManaAbility {
     /// chosen-color resume can resolve from LKI even when `source_id` is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ability_snapshot: Option<AbilityDefinition>,
+    /// CR 605.3b + CR 609.4b: The frozen payment context for an announced grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub granted_activation_payment:
+        Option<Box<crate::types::ability::GrantedActivationPaymentSnapshot>>,
     /// CR 400.7 + CR 602.2a + CR 605.3b: the source's incarnation captured at
     /// this mana ability's announcement — before any cost is paid (CR 601.2h).
     /// A mana ability resolves inline rather than through the stack, but its
@@ -17942,12 +17984,39 @@ pub(crate) struct ManaColorChoiceResume {
     pub context: ManaChoiceContext,
 }
 
+/// The paid activation and the recipient options captured before trigger settlement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ManaRecipientChoiceResume {
+    pub pending: PendingManaAbility,
+    pub options: Vec<String>,
+    pub source_context: TriggerSourceContext,
+}
+
+impl ManaRecipientChoiceResume {
+    pub(crate) fn into_prompt(self) -> WaitingFor {
+        let mut source = NamedChoiceSource::from_trigger_source(
+            self.source_context,
+            NamedChoiceSourceBinding::ResolutionContext,
+        );
+        let player = self.pending.player;
+        source.pending_mana_ability = Some(Box::new(self.pending));
+        WaitingFor::NamedChoice {
+            decision_subject_id: None,
+            player,
+            choice_type: ChoiceType::player(),
+            options: self.options,
+            source: Some(source),
+            persist_player: None,
+            free_entry: None,
+        }
+    }
+}
+
 /// CR 605.4a: What resumes once every accepted triggered-mana occurrence in one
 /// completed mana frame has reached a terminal disposition.
 ///
-/// Exactly one of the three shapes a completed frame can own. `Parent` is a
-/// nested child returning to its suspended cursor; `Root` is the completed root
-/// frame's own resume root; `ColorChoice` is the already-built prompt above.
+/// A child returns to its suspended cursor. A root resumes its caller or
+/// restores the choice prompt already built for its own resolution.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub(crate) enum ManaTriggerFixedPointResume {
@@ -17965,6 +18034,8 @@ pub(crate) enum ManaTriggerFixedPointResume {
     },
     /// The root frame's already-built `ChooseManaColor` wait.
     ColorChoice(Box<ManaColorChoiceResume>),
+    /// The root frame's already-built choice of mana recipient.
+    RecipientChoice(Box<ManaRecipientChoiceResume>),
 }
 
 /// CR 605.4a: Which existing interaction the current accepted triggered-mana
@@ -18266,6 +18337,15 @@ pub struct CastingVariantChoiceOption {
     /// alternative cost of their own (CR 118.9a).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_permission: Option<TopOfLibraryCastLatch>,
+    /// CR 601.2a: the exact object-attached grant elected by this option.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casting_permission_index: Option<CastingPermissionIndex>,
+    /// The granting object's identity, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casting_permission_source: Option<ObjectId>,
+    /// Engine-provided label for an object-attached grant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub casting_permission_source_name: Option<String>,
     /// CR 113.2c + CR 601.2b + CR 118.9a: the keyword instance whose
     /// alternative cost this option pays, for a card with more than one
     /// distinct instance of the same graveyard-cast keyword (Deep Analysis'
@@ -25884,6 +25964,7 @@ impl PersistedGameState {
         }
         state.restore_discard_occurrence_owners()?;
         state.restore_or_refuse_legacy_face_down_pending_casts()?;
+        crate::game::casting_costs::restore_legacy_spell_graveyard_replacements(&mut state);
         // The recovery checkpoint becomes the game when its payment settles,
         // so it must pass the same repair or refusal.
         if let Some(checkpoint) = state
@@ -25905,6 +25986,9 @@ impl PersistedGameState {
             checkpoint
                 .state
                 .restore_or_refuse_legacy_face_down_pending_casts()?;
+            crate::game::casting_costs::restore_legacy_spell_graveyard_replacements(
+                &mut checkpoint.state,
+            );
         }
         state.rehydrate_recovered_checkpoint_rng();
         crate::game::engine_casting::restore_legacy_cast_timing_routes(&mut state)?;
@@ -27037,6 +27121,12 @@ pub enum WaitingFor {
         /// construction (the second prompt selects from the remainder).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         prior_kept: Vec<ObjectId>,
+        /// CR 608.2d + CR 202.3: whole-set constraint copied from Effect::Dig; the
+        /// DigChoice handler refuses a selection that breaks it before any card
+        /// moves. None on every prompt not raised from a constrained Effect::Dig
+        /// (including a second keep).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<ChooseFromZoneConstraint>,
     },
     /// CR 401.2 + CR 701.20e + CR 608.2c: After a `DigChoice`'s keep-selection
     /// has been routed to its destination, a Telling Time-class dig partitions
@@ -30902,6 +30992,9 @@ impl WaitingFor {
     /// CR 602.2: the begun mana-ability activation this prompt belongs to.
     pub(crate) fn continued_mana_ability(&self) -> Option<&PendingManaAbility> {
         match self {
+            WaitingFor::NamedChoice { source, .. } => source
+                .as_ref()
+                .and_then(|source| source.pending_mana_ability.as_deref()),
             WaitingFor::ChooseManaColor { context, .. } => match context {
                 ManaChoiceContext::ManaAbility(pending) => Some(pending),
                 ManaChoiceContext::ResolvingEffect(_) => None,
@@ -31009,7 +31102,6 @@ impl WaitingFor {
             | WaitingFor::BetweenGamesChoosePlayDraw { .. }
             | WaitingFor::ChooseStartingPlayer { .. }
             | WaitingFor::ChooseDrawStepOrder { .. }
-            | WaitingFor::NamedChoice { .. }
             | WaitingFor::OpponentGuess { .. }
             | WaitingFor::SpellbookDraft { .. }
             | WaitingFor::DamageSourceChoice { .. }
@@ -38298,6 +38390,9 @@ fn visit_mana_trigger_fixed_point_resume_chains<'a>(
         ManaTriggerFixedPointResume::ColorChoice(choice) => {
             visit_mana_choice_context_chains(&choice.context, f)
         }
+        ManaTriggerFixedPointResume::RecipientChoice(choice) => {
+            visit_pending_mana_ability_chains(&choice.pending, f)
+        }
     }
 }
 
@@ -38690,6 +38785,14 @@ fn visit_waiting_for_chains<'a>(
         WaitingFor::ChooseManaColor { context, .. } => {
             visit_mana_choice_context_chains(context, f)?
         }
+        WaitingFor::NamedChoice { source, .. } => {
+            if let Some(pending) = source
+                .as_ref()
+                .and_then(|source| source.pending_mana_ability.as_deref())
+            {
+                visit_pending_mana_ability_chains(pending, f)?;
+            }
+        }
         WaitingFor::DigRestSplitChoice { completion, .. } => {
             // Only the dig-route arm carries a `BatchCompletion` chain; a
             // batch-owned arrangement's completion lives on its staged batch
@@ -38786,7 +38889,6 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::BetweenGamesChoosePlayDraw { .. }
         | WaitingFor::ChooseStartingPlayer { .. }
         | WaitingFor::ChooseDrawStepOrder { .. }
-        | WaitingFor::NamedChoice { .. }
         | WaitingFor::OpponentGuess { .. }
         | WaitingFor::SpellbookDraft { .. }
         | WaitingFor::DamageSourceChoice { .. }
@@ -47328,14 +47430,32 @@ impl GameState {
         });
     }
 
-    /// CR 117.3d: True when `player` has a standing yield matching the top stack
-    /// entry, meaning they have pre-committed to pass priority while it resolves.
+    /// CR 117.3d + CR 723.5: True when the player who answers for `player`'s
+    /// priority window has a standing yield matching the top stack entry,
+    /// meaning they have pre-committed to pass priority while it resolves.
+    ///
+    /// `player` is the seat whose window is being read, not a storage key. A
+    /// yield is a standing preference stored under the seat that submitted it
+    /// (`SetPriorityYield` is actor-keyed), so this reads the yields of
+    /// `player`'s authorized submitter, as `phase_stop_hit` reads phase stops.
+    /// A caller that wants the raw storage by owner reads `priority_yields`
+    /// directly.
+    ///
     /// Only triggered abilities can be yielded — spells, activated abilities, and
     /// keyword actions never match (a player never pre-declines those). A
     /// `ThisObject` yield matches only while the source keeps the same
     /// incarnation (CR 400.7); an `AllCopies` yield matches any trigger sharing
     /// the latched card identity, even after the original source ceases to exist.
     pub fn is_priority_yielded(&self, player: PlayerId, entry: &StackEntry) -> bool {
+        // CR 723.5: the decision maker owns the preference, so a controlled
+        // seat's window reads its controller's yields and the controlled seat's
+        // own are inert while it is controlled. CR 723.8: the controller's yield
+        // keeps governing their own seat's windows. Translation is idempotent:
+        // `authorized_submitter_for_player` maps the controller's own seat to
+        // itself (including CR 723.9 self-control and a Two-Headed Giant
+        // teammate controller, CR 805.8), so even a pre-translated seat would
+        // read the same yields.
+        let owner = crate::game::turn_control::authorized_submitter_for_player(self, player);
         match &entry.kind {
             StackEntryKind::TriggeredAbility {
                 source_id,
@@ -47343,7 +47463,7 @@ impl GameState {
                 description,
                 ..
             } => self.priority_yields.iter().any(|y| {
-                y.player == player
+                y.player == owner
                     && match &y.target {
                         YieldTarget::ThisObject {
                             source_id: yielded_id,
@@ -51609,6 +51729,9 @@ impl GameState {
                     }
                     ManaChoiceContext::ResolvingEffect(..) => {}
                 },
+                ManaTriggerFixedPointResume::RecipientChoice(choice) => {
+                    visit_pending_mana_ability_events(&mut choice.pending, f);
+                }
             }
         }
         // CR 608.2c + CR 608.2h: a staged resolution payment's captured trigger
@@ -62749,6 +62872,7 @@ mod tests {
                         ability_index: None,
                         rules_execution_node: None,
                         ability_snapshot: None,
+                        granted_activation_payment: None,
                         announced_source_incarnation: None,
                         announced_usage_key: None,
                         color_override: None,
@@ -62868,6 +62992,7 @@ mod tests {
                     ability_index: None,
                     rules_execution_node: None,
                     ability_snapshot: None,
+                    granted_activation_payment: None,
                     announced_source_incarnation: None,
                     announced_usage_key: None,
                     color_override: None,
@@ -70443,6 +70568,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                 ability_index: Some(0),
                 rules_execution_node: None,
                 ability_snapshot: None,
+                granted_activation_payment: None,
                 announced_source_incarnation: None,
                 announced_usage_key: None,
                 color_override: None,
@@ -74844,6 +74970,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             enter_with_counters: vec![],
             second_keep: None,
             prior_kept: vec![],
+            constraint: None,
         }));
         variants.push(Box::new(WaitingFor::new_dig_rest_split(
             PlayerId(0),
@@ -75318,6 +75445,9 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             additional_cost: None,
             authority: None,
             library_permission: None,
+            casting_permission_index: None,
+            casting_permission_source: None,
+            casting_permission_source_name: None,
             alternative_cost_keyword: Some(keyword.clone()),
         };
         let mut json = serde_json::to_value(&option).expect("serialize option");
@@ -75354,6 +75484,49 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             .remove("alternative_cost_keyword");
         let legacy: PendingCast = serde_json::from_value(json).expect("deserialize legacy pending");
         assert_eq!(legacy.alternative_cost_keyword, None);
+    }
+
+    #[test]
+    fn play_grant_attribution_and_graveyard_replacement_survive_save_serde() {
+        use crate::types::ability::{CastingPermission, SpellStackToGraveyardReplacement};
+
+        let mut state = GameState::new_two_player(42);
+        let card = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(0),
+            "Flame Jab".to_string(),
+            Zone::Graveyard,
+        );
+        let mut grant: CastingPermission = serde_json::from_value(serde_json::json!({
+            "type": "PlayFromExile",
+            "duration": "UntilEndOfTurn",
+            "granted_to": 0
+        }))
+        .expect("decode a play grant with default metadata");
+        let CastingPermission::PlayFromExile {
+            graveyard_replacement,
+            source_name,
+            ..
+        } = &mut grant
+        else {
+            panic!("expected a PlayFromExile grant");
+        };
+        *graveyard_replacement = Some(SpellStackToGraveyardReplacement::Exile);
+        *source_name = Some("Mission Briefing".to_string());
+        state
+            .objects
+            .get_mut(&card)
+            .unwrap()
+            .casting_permissions
+            .push(grant.clone());
+
+        let save = serde_json::to_vec(&PersistedGameState::capture(state)).expect("serialize save");
+        let restored: PersistedGameState = serde_json::from_slice(&save).expect("deserialize save");
+        assert_eq!(
+            restored.into_game_state_unchecked().objects[&card].casting_permissions,
+            [grant]
+        );
     }
 
     #[test]
@@ -75510,6 +75683,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
                     ability_index: None,
                     rules_execution_node: None,
                     ability_snapshot: None,
+                    granted_activation_payment: None,
                     announced_source_incarnation: None,
                     announced_usage_key: None,
                     color_override: None,
@@ -75775,6 +75949,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             ability_index: Some(1),
             rules_execution_node: None,
             ability_snapshot: None,
+            granted_activation_payment: None,
             announced_source_incarnation: Some(3),
             announced_usage_key: None,
             color_override: Some(ProductionOverride::SingleColor(ManaType::Blue)),
@@ -75868,6 +76043,7 @@ Go for the Goal! — {3}, {T}: Until end of turn, target creature gains \"Whenev
             ability_index: Some(0),
             rules_execution_node: None,
             ability_snapshot: None,
+            granted_activation_payment: None,
             announced_source_incarnation: None,
             announced_usage_key: None,
             color_override: None,
@@ -81570,6 +81746,7 @@ mod restored_exact_attack_authority_tests {
             ability_index: None,
             rules_execution_node: None,
             ability_snapshot: None,
+            granted_activation_payment: None,
             announced_source_incarnation: None,
             announced_usage_key: None,
             color_override: None,
@@ -81750,6 +81927,7 @@ mod restored_exact_attack_authority_tests {
                         linked_exile_batch: vec![],
                         created_tokens: None,
                         zone_changed_this_way: None,
+                        arrival_counts: None,
                     });
                     state.park_ability_continuation(pending);
                     state.waiting_for.clone()
@@ -83073,6 +83251,7 @@ mod announcement_in_flight_recipient_tests {
             ability_index: None,
             rules_execution_node: None,
             ability_snapshot: None,
+            granted_activation_payment: None,
             announced_source_incarnation: None,
             announced_usage_key: None,
             color_override: None,

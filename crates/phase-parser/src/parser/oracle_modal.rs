@@ -1886,7 +1886,6 @@ fn parse_modal_mode_irs(
                     replace_characteristic_only_mode_effect(&mut ability, effect);
                 }
             }
-            guard_unsupported_mode_qualifiers_ir(&mut ability, kind, &mode_ctx);
             base_ctx.diagnostics.extend(mode_ctx.diagnostics);
             // CR 700.2: the selected modes resolve as one chain, so their declared-player groups must not repeat.
             base_ctx.next_declared_player_group = mode_ctx.next_declared_player_group;
@@ -2772,116 +2771,6 @@ pub(crate) fn try_parse_inline_modal_ir(effect_body: &str, ctx: &ParseContext) -
         modes: parse_modal_mode_irs(None, &modes, AbilityKind::Spell, &mut mode_ctx),
         optionality: header.optionality,
     })
-}
-
-/// Replace a parsed mode ability with `Effect::Unimplemented` when the mode body
-/// contains a filter qualifier that the current parser silently drops, which
-/// would otherwise produce a rules-incorrect (overly-permissive) effect at
-/// resolution time.
-///
-/// CR 700.2 (modal): A mode's effect must faithfully represent the printed
-/// text. If the parser consumes a filter core but discards a restrictive
-/// qualifier (e.g. "with total mana value 4 or less", "that's a creature or
-/// Vehicle"), the resulting effect would execute against a broader class of
-/// objects than the card allows. Marking such modes as Unimplemented is the
-/// rules-safe fallback — the trigger/modal structure is preserved for the
-/// coverage report, but the unsupported mode body does not execute.
-///
-/// The guard is intentionally conservative: it fires only on phrases that the
-/// `parse_target` / `parse_dig_from_among` pipelines do not currently lower
-/// into a typed constraint. When the relevant selection primitives
-/// (e.g. `TotalManaValueAtMost`) or filter extensions (core-type + subtype
-/// disjunction in `that's a X or Y`) are introduced, this guard will be
-/// tightened to only fire on the residual unsupported forms.
-#[cfg(test)]
-#[allow(dead_code)]
-fn guard_unsupported_mode_qualifiers(
-    body: &str,
-    parsed: AbilityDefinition,
-    kind: AbilityKind,
-) -> AbilityDefinition {
-    let lower = body.to_lowercase();
-
-    // Budgeted-selection qualifier on Dig-class modes — currently unsupported.
-    // Example (Ao, the Dawn Sky): "Put any number of nonland permanent cards
-    // with total mana value 4 or less from among them onto the battlefield."
-    // Presence check only (word-boundary scan); not a parsing-dispatch `contains`.
-    let dig_with_total_mv = matches!(&*parsed.effect, Effect::Dig { .. })
-        && nom_primitives::scan_contains(&lower, "with total mana value");
-
-    // "that's a X or Y" relative-clause narrowing on PutCounterAll/PutCounter
-    // targets — parser drops the clause, producing an overly-permissive filter.
-    // Example (Ao mode 2): "Put two +1/+1 counters on each permanent you control
-    // that's a creature or Vehicle."
-    let put_counter_with_thats_a = matches!(
-        &*parsed.effect,
-        Effect::PutCounterAll { .. } | Effect::PutCounter { .. }
-    ) && nom_primitives::scan_contains(&lower, "that's a ");
-
-    if dig_with_total_mv || put_counter_with_thats_a {
-        return AbilityDefinition::new(
-            kind,
-            Effect::unimplemented("modal_mode_unsupported_qualifier", body),
-        )
-        .description(body.to_string());
-    }
-
-    parsed
-}
-
-/// IR-native qualifier guard for the modal migration. It inspects every parsed
-/// clause against its enclosing mode source; it never lowers an `AbilityIr`
-/// merely to decide whether a restrictive qualifier was swallowed.
-fn guard_unsupported_mode_qualifiers_ir(
-    ability: &mut AbilityIr,
-    kind: AbilityKind,
-    ctx: &ParseContext,
-) {
-    let lower = ability.source_text.to_lowercase();
-    let has_unsupported_qualifier = ability.body.clauses.iter().any(|clause| {
-        let dig_with_total_mv = matches!(&clause.parsed.effect, Effect::Dig { .. })
-            && nom_primitives::scan_contains(&lower, "with total mana value");
-        // CR 205.3: a "that's a X or Y" clause the target grammar lowered (a
-        // relative type leg AND-merged onto the base type, or an `Or` per leg)
-        // is represented; only a target that kept just its base type dropped it.
-        let put_counter_with_thats_a = match &clause.parsed.effect {
-            Effect::PutCounterAll { target, .. } | Effect::PutCounter { target, .. } => {
-                nom_primitives::scan_contains(&lower, "that's a ")
-                    && !relative_type_clause_lowered(target)
-            }
-            _ => false,
-        };
-        dig_with_total_mv || put_counter_with_thats_a
-    });
-
-    if !has_unsupported_qualifier {
-        return;
-    }
-
-    let source = ability.source_text.clone();
-    ability.body = EffectChainIr::single_clause(
-        &source,
-        kind,
-        parsed_clause(Effect::unimplemented(
-            "modal_mode_unsupported_qualifier",
-            &source,
-        )),
-        None,
-        ctx.actor.clone(),
-        ctx.in_trigger,
-    );
-}
-
-/// Whether a counter target carries the restriction of a "that's a …"
-/// relative clause: one `Or` leg per listed type, or a typed filter holding a
-/// type beyond its base noun ("permanent … that's a creature" →
-/// `[Permanent, Creature]`).
-fn relative_type_clause_lowered(target: &TargetFilter) -> bool {
-    match target {
-        TargetFilter::Or { filters } => filters.len() > 1,
-        TargetFilter::Typed(typed) => typed.type_filters.len() > 1,
-        _ => false,
-    }
 }
 
 /// Parse the "choose N" count from the modal header line.
@@ -4768,9 +4657,11 @@ mod tests {
     use crate::parser::oracle_ir::doc::OracleNodeIr;
     use crate::parser::oracle_ir::trigger::TriggerNodeIr;
     use crate::types::ability::{
-        ChoiceType, ContinuousModification, ControllerRef, Effect, PtValue, QuantityExpr,
-        QuantityRef, StaticCondition, TargetFilter, TargetSelectionMode, TriggerCondition,
+        ChoiceType, ChooseFromZoneConstraint, Comparator, ContinuousModification, ControllerRef,
+        DigRestOrder, Effect, PtValue, QuantityExpr, QuantityRef, StaticCondition, TargetFilter,
+        TargetSelectionMode, TriggerCondition, TypeFilter, TypedFilter,
     };
+    use crate::types::counter::CounterType;
     use crate::types::keywords::Keyword;
     use crate::types::mana::ManaColor;
     use crate::types::replacements::ReplacementEvent;
@@ -5072,47 +4963,80 @@ mod tests {
     }
 
     #[test]
-    fn ao_mode_bodies_guarded_as_unimplemented() {
-        // Mode 1 carries "with total mana value 4 or less", which the Dig has no
-        // budgeted-selection primitive for: it stays guarded as Unimplemented
-        // (CR 700.2: the mode must not admit unlimited-MV cards).
-        // Mode 2's "that's a creature or Vehicle" is now lowered by the target
-        // grammar (a core-type leg and a subtype leg); it must keep BOTH legs,
-        // never fall back to every permanent you control.
+    fn ao_modes_lower_to_budgeted_dig_and_counters() {
+        // CR 700.2: Ao's dies trigger has two modes.
+        // CR 701.20e + CR 608.2d + CR 202.3: the dig mode (`mode_abilities[0]`)
+        // privately looks at seven cards and keeps any number of nonland
+        // permanent cards whose mana values total 4 or less.
+        // CR 122.1 + CR 205.3g: the counter mode (`mode_abilities[1]`) reads
+        // "each permanent you control that's a creature or Vehicle" as a
+        // permanent that is a creature or has the artifact subtype Vehicle.
         let parsed = parse_oracle_text(AO_ORACLE, "Ao, the Dawn Sky", &[], &[], &[]);
         let execute = parsed.triggers[0]
             .execute
             .as_deref()
             .expect("trigger execute");
-        assert!(
-            matches!(
-                *execute.mode_abilities[0].effect,
-                Effect::Unimplemented { .. }
-            ),
-            "mode 1 should be guarded as Unimplemented: {:?}",
-            execute.mode_abilities[0].effect
-        );
-        let Effect::PutCounterAll { target, .. } = &*execute.mode_abilities[1].effect else {
-            panic!(
-                "mode 2 should lower to PutCounterAll: {:?}",
-                execute.mode_abilities[1].effect
-            );
+        let [dig_mode, counter_mode] = execute.mode_abilities.as_slice() else {
+            panic!("expected two modes, got {:?}", execute.mode_abilities);
         };
-        let TargetFilter::Or { filters } = target else {
-            panic!("mode 2 target should be one Or leg per type: {target:?}");
+        let Effect::Dig {
+            count,
+            destination,
+            keep_count,
+            up_to,
+            filter,
+            rest_destination,
+            rest_order,
+            constraint,
+            ..
+        } = &*dig_mode.effect
+        else {
+            panic!("the dig mode lowers to a Dig: {:?}", dig_mode.effect);
         };
-        let has_leg = |leg: crate::types::ability::TypeFilter| {
-            filters.iter().any(|filter| {
-                matches!(filter, TargetFilter::Typed(typed)
-                    if typed.type_filters.contains(&crate::types::ability::TypeFilter::Permanent)
-                        && typed.type_filters.contains(&leg)
-                        && typed.controller == Some(crate::types::ability::ControllerRef::You))
+        assert_eq!(*count, QuantityExpr::Fixed { value: 7 });
+        assert_eq!(*destination, Some(Zone::Battlefield));
+        assert_eq!(*keep_count, Some(u32::MAX));
+        assert!(*up_to);
+        assert_eq!(
+            *filter,
+            TargetFilter::Typed(TypedFilter {
+                type_filters: vec![
+                    TypeFilter::Permanent,
+                    TypeFilter::Non(Box::new(TypeFilter::Land)),
+                ],
+                controller: None,
+                properties: vec![],
             })
-        };
-        assert!(has_leg(crate::types::ability::TypeFilter::Creature));
-        assert!(has_leg(crate::types::ability::TypeFilter::Subtype(
-            "Vehicle".to_string()
-        )));
+        );
+        assert_eq!(*rest_destination, Some(Zone::Library));
+        assert_eq!(*rest_order, DigRestOrder::Random);
+        assert_eq!(
+            *constraint,
+            Some(ChooseFromZoneConstraint::TotalManaValue {
+                comparator: Comparator::LE,
+                value: 4,
+            })
+        );
+        assert!(dig_mode.target_constraints.is_empty());
+        assert_eq!(
+            *counter_mode.effect,
+            Effect::PutCounterAll {
+                counter_type: CounterType::Plus1Plus1,
+                count: QuantityExpr::Fixed { value: 2 },
+                target: TargetFilter::Typed(TypedFilter {
+                    type_filters: vec![
+                        TypeFilter::AnyOf(vec![
+                            TypeFilter::Creature,
+                            TypeFilter::Subtype("Vehicle".to_string()),
+                        ]),
+                        TypeFilter::Permanent,
+                    ],
+                    controller: Some(ControllerRef::You),
+                    properties: vec![],
+                }),
+            },
+            "the counter mode reads the mixed relative clause"
+        );
     }
 
     const RUINOUS_ORACLE: &str = "The Ruinous Wrecking Crew enters with X +1/+1 counters on it.\n\
