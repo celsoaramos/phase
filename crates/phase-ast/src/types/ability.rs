@@ -4820,6 +4820,15 @@ pub enum RestrictionPlayerScope {
     /// Mirrors `PlayerFilter::ParentObjectTargetController` /
     /// `PlayerScope::ParentObjectTarget` on the sibling enums.
     ParentObjectTargetController,
+    /// CR 108.3 + CR 109.4: The OWNER of the parent object target — "that
+    /// creature's owner can't cast spells with the same name as that creature"
+    /// (Reflector Mage), where the bounced creature may have been controlled by
+    /// someone other than its owner. Resolved to `SpecificPlayer` by
+    /// `add_restriction::fill_runtime_fields` via
+    /// `ability_utils::parent_target_owner`. Owner sibling of
+    /// `ParentObjectTargetController`, mirroring `PlayerFilter`'s
+    /// `ParentObjectTargetController` / `ParentObjectTargetOwner` pair.
+    ParentObjectTargetOwner,
     OpponentsOfSourceController,
     /// CR 508.5 / CR 508.5a: The defending player for the source's attack
     /// ("Whenever ~ attacks, defending player can't cast spells this turn." —
@@ -24974,6 +24983,17 @@ pub enum Effect {
     CastFromZone {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
+        /// CR 601.2 + CR 109.5: the player who casts the card. `Controller` (the
+        /// ability's controller, "you may cast") by default; a subject-anchored
+        /// clause names another player — "They may cast that card without
+        /// paying its mana cost" after "Its controller … exiles cards"
+        /// (Tibalt's Trickery), "That player may cast that card" (Possibility
+        /// Storm). Resolved once at resolution by `cast_from_zone::resolve`.
+        #[serde(
+            default = "default_target_filter_controller",
+            skip_serializing_if = "is_target_filter_controller"
+        )]
+        caster: TargetFilter,
         #[serde(default)]
         without_paying_mana_cost: bool,
         /// CR 601.2 vs CR 305.1: Cast (spells only) vs Play (spells + lands).
@@ -37395,8 +37415,9 @@ impl ContinuousEffectOnset {
 /// `mark_independent_mana_spent_gates` (a clause gated on the mana spent to cast
 /// the spell that directly follows another such clause, CR 601.2h — its gate
 /// reads the payment, never the previous clause), and by `settle_trailing_guard`
-/// (a suffix-guarded instruction after an earlier suffix-guarded one across
-/// ", then", CR 608.2c) — never by ordinary
+/// (a guarded instruction after an earlier suffix-guarded one across ", then"
+/// or a sentence break, CR 608.2c — the suffix guard governs only its own
+/// instruction) — never by ordinary
 /// sentence-boundary `SequentialSibling` stamping — so it cannot leak into a
 /// Thieving-Skydiver-shaped dependent continuation that also happens to carry
 /// `SequentialSibling`.

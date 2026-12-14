@@ -1580,31 +1580,52 @@ pub(crate) fn instead_override_definition(
         .sub_ability(body)
 }
 
-/// CR 608.2c: a trailing "<instruction> if <condition>, then" guards that
-/// instruction alone, so the instruction after it is the next independent one and a
-/// following instruction with its own trailing guard is evaluated on that guard.
+/// Where a chunk's own guard sits relative to its instruction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuardPosition {
+    /// "If <condition>, <instruction>"
+    Leading,
+    /// "<instruction> if <condition>"
+    Trailing,
+}
+
+/// CR 608.2c: a trailing "<instruction> if <condition>" guards that instruction
+/// alone, so the instruction after it — across ", then" or a sentence break — is
+/// the next independent one, and a following instruction with its own guard
+/// (leading or trailing) is evaluated on that guard even when the earlier one was
+/// false (Glimmer Seeker: "draw a card if you control a Glimmer creature. If you
+/// don't control a Glimmer creature, create a … Glimmer … token." — and Battle
+/// Angels of Tyr: "Draw a card if X. Then you create a Treasure token if Y."). A
+/// leading guard is a sentence-level gate and releases nothing.
 /// `pushed_from` is the clause count before the guarded chunk pushed anything.
 fn settle_trailing_guard(
     clauses: &mut [ClauseIr],
-    pushed_from: Option<usize>,
+    pushed_from: Option<(usize, GuardPosition)>,
     released: &mut bool,
 ) {
-    let guarded = pushed_from
-        .and_then(|start| clauses.get_mut(start..))
-        .and_then(<[ClauseIr]>::last_mut)
-        .filter(|clause| {
-            clause.condition.is_some()
-                && !clause.is_optional
-                && matches!(clause.disposition, ClauseDisposition::Emit { .. })
-        });
-    let Some(clause) = guarded else {
+    let guarded = pushed_from.and_then(|(start, position)| {
+        clauses
+            .get_mut(start..)
+            .and_then(<[ClauseIr]>::last_mut)
+            .filter(|clause| {
+                clause.condition.is_some()
+                    && !clause.is_optional
+                    && matches!(clause.disposition, ClauseDisposition::Emit { .. })
+            })
+            .map(|clause| (clause, position))
+    });
+    let Some((clause, position)) = guarded else {
         *released = false;
         return;
     };
     if *released {
         clause.sibling_condition = SiblingCondition::ReplicatedOrBranch;
     }
-    *released = matches!(clause.boundary, Some(ClauseBoundary::Then));
+    *released = position == GuardPosition::Trailing
+        && matches!(
+            clause.boundary,
+            Some(ClauseBoundary::Then | ClauseBoundary::Sentence)
+        );
     if *released {
         clause.boundary = Some(ClauseBoundary::Sentence);
     }
@@ -6178,6 +6199,17 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
                 RestrictionPlayerScope::ParentTargetedPlayer,
                 tag("that player"),
             ),
+            // CR 108.3 + CR 608.2c: "that creature's owner" — the owner of the
+            // parent object target (Reflector Mage's bounced creature), bound at
+            // resolution via add_restriction + parent_target_owner.
+            value(
+                RestrictionPlayerScope::ParentObjectTargetOwner,
+                (
+                    tag("that "),
+                    alt((tag("creature"), tag("permanent"), tag("card"))),
+                    tag("'s owner"),
+                ),
+            ),
             // CR 109.4 + CR 608.2c: "its controller" — the controller of the
             // parent object target (the countered spell). Bound at resolution via
             // add_restriction + parent_target_controller. The sub-ability inherits
@@ -6250,6 +6282,21 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
         return None;
     }
 
+    // CR 201.2: "can't cast spells with the same name as that creature"
+    // (Reflector Mage) — a name-scoped ban whose referent is the parent object
+    // target. `add_restriction` snapshots the name at resolution.
+    let (same_name_prop, remaining, remaining_lower) = match (
+        spell_filter_text.is_none(),
+        crate::parser::oracle_target::parse_same_name_suffix(remaining_lower),
+    ) {
+        (true, Some((prop, consumed))) => (
+            Some(prop),
+            &remaining[consumed..],
+            &remaining_lower[consumed..],
+        ),
+        _ => (None, remaining, remaining_lower),
+    };
+
     // CR 514.2 + CR 500.7 + CR 109.5: a TRAILING "during their next turn" /
     // "during that player's next turn" clause (Sphinx's Decree, Azor) makes the
     // prohibition expire at the affected player's next turn — the cast-branch
@@ -6262,15 +6309,25 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
     // `add_restriction::fill_runtime_fields`, and the `EndOfTurn` placeholder
     // below is overridden there from `ability.duration`).
     let (duration, remaining) = match nom_on_lower(remaining, remaining_lower, |input| {
-        value(
-            Duration::UntilEndOfNextTurnOf {
-                player: PlayerScope::Controller,
-            },
-            alt((
-                tag(" during their next turn"),
-                tag(" during that player's next turn"),
-            )),
-        )
+        alt((
+            value(
+                Duration::UntilEndOfNextTurnOf {
+                    player: PlayerScope::Controller,
+                },
+                alt((
+                    tag(" during their next turn"),
+                    tag(" during that player's next turn"),
+                )),
+            ),
+            // CR 514.2 + CR 611.2a: a TRAILING "until your next turn" (Reflector
+            // Mage) — the ban ends as the controller's next turn begins.
+            value(
+                Duration::UntilNextTurnOf {
+                    player: PlayerScope::Controller,
+                },
+                tag(" until your next turn"),
+            ),
+        ))
         .parse(input)
     }) {
         Some((next_turn_duration, rest)) if rest.trim_matches(['.', ' ']).is_empty() => {
@@ -6280,7 +6337,12 @@ fn try_parse_cant_cast_spells_effect(tp: TextPair<'_>) -> Option<ParsedEffectCla
     };
 
     let spell_filter = match spell_filter_text {
-        None => None,
+        None => same_name_prop.map(|prop| {
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![prop],
+                ..TypedFilter::default()
+            })
+        }),
         Some(text) => {
             let (filter, rem) = parse_type_phrase_folding(text.trim());
             if !rem.trim().is_empty() || matches!(filter, TargetFilter::Any) {
@@ -16678,6 +16740,24 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
         None => crate::parser::oracle_util::parse_count_expr(rest)?,
     };
 
+    // CR 201.2c: "… card with a different name than that spell" (Tibalt's
+    // Trickery) — the name relation is read against the parent object target
+    // (the countered spell, still the same object id in its owner's graveyard).
+    let (rest, different_name_from_parent) = match terminated(
+        take_until::<_, _, OracleError<'_>>(" with a different name than that "),
+        (
+            tag(" with a different name than that "),
+            alt((tag("spell"), tag("card"), tag("creature"), tag("permanent"))),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(rest)
+    {
+        Ok((_, head)) => (head, true),
+        Err(_) => (rest, false),
+    };
+
     // Extract the filter from "nonland card", "creature card", etc. The
     // downstream `parse_target` call does the actual filter parsing with
     // combinators; this is just punctuation/suffix cleanup on the chunk.
@@ -16701,6 +16781,20 @@ fn try_parse_next_matches_until(input: &str) -> Option<UntilCondition> {
         // Delegate to existing target parsing for other filter types
         let (parsed, _) = parse_target(filter_text);
         parsed
+    };
+    let filter = if different_name_from_parent {
+        let TargetFilter::Typed(typed) = filter else {
+            return None;
+        };
+        let mut properties = typed.properties.clone();
+        properties.push(FilterProp::SharesQuality {
+            quality: SharedQuality::Name,
+            reference: Some(Box::new(TargetFilter::ParentTarget)),
+            relation: SharedQualityRelation::DoesNotShare,
+        });
+        TargetFilter::Typed(typed.properties(properties))
+    } else {
+        filter
     };
 
     Some(UntilCondition::NextMatches { filter, count })
@@ -17381,6 +17475,13 @@ fn try_parse_per_grantee_play_grant(
     in_trigger: bool,
 ) -> Option<ParsedEffectClause> {
     let lower = tp.lower;
+    // CR 118.9: "without paying its mana cost" is a free-cast alternative cost,
+    // not a lingering permission — defer to `try_parse_cast_effect`, mirroring
+    // the guard in `try_parse_play_from_exile` (Tibalt's Trickery: "They may
+    // cast that card without paying its mana cost").
+    if scan_contains_phrase(lower, "without paying") {
+        return None;
+    }
 
     let per_owner_mode = parse_per_owner_exiled_this_way(lower)
         .ok()
@@ -23558,6 +23659,25 @@ fn try_parse_verb_and_target<'a>(
                 rem,
             ));
         }
+        // CR 122.1 + CR 608.2c: a typed counter list on one recipient ("put a
+        // +1/+1 counter and a lifelink counter on that creature") — its
+        // remainder may continue with a second recipient ("and a +1/+1 counter
+        // and a lifelink counter on ~", Arwen, Mortal Queen), which the
+        // compound splitter reads as its own instruction.
+        if let Some((entries, target, rem, multi_target)) =
+            counter::try_parse_put_counter_chain(lower, text, ctx)
+        {
+            return Some((
+                TargetedImperativeAst::ZoneCounterProxy(Box::new(
+                    ZoneCounterImperativeAst::PutCounterList {
+                        entries,
+                        target,
+                        multi_target,
+                    },
+                )),
+                rem,
+            ));
+        }
         if let Some((
             Effect::PutCounter {
                 counter_type,
@@ -23744,10 +23864,21 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         return None;
     }
 
-    // Lower the primary AST to an Effect
-    let primary_effect = match primary_ast {
-        TargetedImperativeAst::ZoneCounterProxy(ast) => lower_zone_counter_ast(*ast),
-        other => lower_targeted_action_ast(other),
+    // Lower the primary AST to an Effect. A counter list lowers to a chain of
+    // `PutCounter` links on one recipient; the continuation hangs off its tail.
+    let (primary_effect, primary_list) = match primary_ast {
+        TargetedImperativeAst::ZoneCounterProxy(ast) => match *ast {
+            ZoneCounterImperativeAst::PutCounterList {
+                entries,
+                target,
+                multi_target,
+            } => {
+                let list = imperative::lower_put_counter_list(entries, target, multi_target);
+                (list.effect, Some((list.sub_ability, list.multi_target)))
+            }
+            ast => (lower_zone_counter_ast(ast), None),
+        },
+        other => (lower_targeted_action_ast(other), None),
     };
 
     let sub_lower = sub_text.to_lowercase();
@@ -24096,6 +24227,13 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         ));
     }
 
+    // CR 608.2c: a counter list only splits off a SECOND RECIPIENT of counters
+    // (Arwen). Any other conjunct keeps the whole clause fail-closed as
+    // `put_counter_tail`, so the list never resolves without its tail.
+    if primary_list.is_some() && !matches!(sub_clause.effect, Effect::PutCounter { .. }) {
+        return None;
+    }
+
     // If the remainder contains anaphoric references ("it", "that creature", "them"),
     // replace the sub_effect's target with ParentTarget so it inherits the parent's targets.
     // CR 608.2k carve-out (issue #319): in typed-trigger-subject context the
@@ -24163,6 +24301,9 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // (`ChosenColorQualifierScope` rule 1) — only the recovered `multi` bound
     // is kept, the derived contexts are dropped.
     let primary_multi_target = match &primary_effect {
+        Effect::PutCounter { .. } if primary_list.is_some() => {
+            primary_list.as_ref().and_then(|(_, multi)| multi.clone())
+        }
         Effect::PutCounter { .. } => {
             let primary_clause = &text[..text.len() - remainder.len()];
             let primary_lower = primary_clause.to_ascii_lowercase();
@@ -24186,12 +24327,21 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
         _ => None,
     };
 
+    // CR 608.2c: the continuation follows every counter of the primary list.
+    let sub_ability = match primary_list.and_then(|(chain, _)| chain) {
+        Some(mut chain) => {
+            crate::parser::oracle::append_sub_ability(&mut chain, sub_ability);
+            chain
+        }
+        None => Box::new(sub_ability),
+    };
+
     Some(ParsedEffectClause {
         optional_targeting: false,
         unlowered_guard: None,
         effect: primary_effect,
         duration: None,
-        sub_ability: Some(Box::new(sub_ability)),
+        sub_ability: Some(sub_ability),
         distribute: None,
         multi_target: primary_multi_target,
         condition: None,
@@ -27483,6 +27633,7 @@ fn try_parse_per_opponent_graveyard_free_cast(lower: &str) -> Option<Effect> {
     );
 
     Some(Effect::CastFromZone {
+        caster: TargetFilter::Controller,
         target: filter,
         without_paying_mana_cost: true,
         mode: CardPlayMode::Cast,
@@ -34447,6 +34598,23 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         {
             *player = subject_filter;
         }
+        // CR 701.13a + CR 109.5: "[subject] exiles cards from the top of their
+        // library until …" — whose library is the subject's ("Its controller
+        // mills that many cards, then exiles cards from the top of their
+        // library until …" — Tibalt's Trickery), not the ability controller's.
+        Effect::ExileFromTopUntil { player, .. }
+            if *player == TargetFilter::Controller && subject_names_player =>
+        {
+            *player = subject_filter;
+        }
+        // CR 601.2 + CR 109.5: "[subject] may cast that card …" — the subject
+        // casts the card (Tibalt's Trickery's "They", Possibility Storm's "That
+        // player"), not the ability's controller.
+        Effect::CastFromZone { caster, .. }
+            if *caster == TargetFilter::Controller && subject_names_player =>
+        {
+            *caster = subject_filter;
+        }
         // CR 400.7: "shuffle [subject]'s graveyard into their library" — inject
         // subject target for zone-wide changes and shuffles.
         Effect::ChangeZoneAll { ref mut target, .. }
@@ -35579,6 +35747,7 @@ fn from_among_batch_cast_effect(
         }
     };
     Effect::CastFromZone {
+        caster: TargetFilter::Controller,
         target,
         without_paying_mana_cost: without_paying,
         mode,
@@ -37189,6 +37358,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             TargetFilter::ParentTarget
         };
         return Some(Effect::CastFromZone {
+            caster: TargetFilter::Controller,
             target,
             without_paying_mana_cost: without_paying,
             mode,
@@ -37528,6 +37698,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             _ => TargetFilter::ExiledBySource,
         };
         return Some(Effect::CastFromZone {
+            caster: TargetFilter::Controller,
             target,
             without_paying_mana_cost: without_paying,
             mode,
@@ -37566,6 +37737,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             let mut typed_filter = type_list.unwrap_or(single_type);
             ensure_exile_zone_on_cast_target(&mut typed_filter);
             return Some(Effect::CastFromZone {
+                caster: TargetFilter::Controller,
                 target: TargetFilter::And {
                     filters: vec![typed_filter, TargetFilter::ExiledBySource],
                 },
@@ -37629,6 +37801,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             ],
         };
         return Some(Effect::CastFromZone {
+            caster: TargetFilter::Controller,
             target: TargetFilter::Or {
                 filters: vec![owned_card, lesser_card],
             },
@@ -37723,6 +37896,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             ));
         }
         let mut effect = Effect::CastFromZone {
+            caster: TargetFilter::Controller,
             target: filter,
             without_paying_mana_cost: without_paying,
             mode,
@@ -37750,6 +37924,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
 
     // Branch 3: bare fallback.
     Some(Effect::CastFromZone {
+        caster: TargetFilter::Controller,
         target: TargetFilter::Any,
         without_paying_mana_cost: without_paying,
         mode,
@@ -47516,7 +47691,7 @@ fn parse_effect_chain_ir_body(
     // CR 608.2c: the clause count before the previous chunk's trailing-guarded
     // instruction was pushed, and whether the instruction settled before it
     // released its successor (see `settle_trailing_guard`).
-    let mut pending_trailing_guard: Option<usize> = None;
+    let mut pending_trailing_guard: Option<(usize, GuardPosition)> = None;
     let mut trailing_guard_released = false;
     'chunks: for (chunk_idx, chunk) in chunks.iter().enumerate() {
         // CR 608.2c: consume before every early exit. Only a successfully
@@ -49407,12 +49582,16 @@ fn parse_effect_chain_ir_body(
             );
             continue;
         }
-        if if_you_do.is_none()
-            && guard_condition.is_some()
-            && conditions::parse_leading_conditional_prefix(&normalized_text.to_lowercase())
-                .is_none()
-        {
-            pending_trailing_guard = Some(builder.clauses().len());
+        if if_you_do.is_none() && guard_condition.is_some() {
+            let position =
+                if conditions::parse_leading_conditional_prefix(&normalized_text.to_lowercase())
+                    .is_none()
+                {
+                    GuardPosition::Trailing
+                } else {
+                    GuardPosition::Leading
+                };
+            pending_trailing_guard = Some((builder.clauses().len(), position));
         }
         let condition = match (if_you_do, guard_condition) {
             (Some(reflexive), Some(guard)) if reflexive.has_when_you_do_marker() => {
@@ -53096,7 +53275,18 @@ fn parse_effect_chain_ir_body(
         // either; the owner scope below is its own, unconditional, single-shot
         // local. This rung keeps the extra `is_optional` leg the pin does not
         // need, purely so no shape that armed at base stops arming.
-        if leading_subject_application.as_ref().is_some_and(|app| {
+        // A subject-less ", then <act>" continuation inherits the armed
+        // subject (Tibalt's Trickery: "Its controller mills …, then exiles …"),
+        // so the antecedent survives it for the following sentence's "they".
+        let continues_seeded_subject = seeded_parent_target_controller_this_chunk
+            && leading_subject_application.is_none()
+            && matches!(
+                chunk_idx
+                    .checked_sub(1)
+                    .and_then(|prev| chunks[prev].boundary_after),
+                Some(ClauseBoundary::Then | ClauseBoundary::Comma)
+            );
+        if continues_seeded_subject || leading_subject_application.as_ref().is_some_and(|app| {
             app.affected == TargetFilter::ParentTargetController
                 && (app.is_optional
                     || matches!(
