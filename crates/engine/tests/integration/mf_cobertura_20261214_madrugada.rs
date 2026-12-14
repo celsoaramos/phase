@@ -792,3 +792,57 @@ fn devoted_caretaker_protects_from_instant_and_sorcery_spells() {
     }
     assert!(!protected_from(&runner, caretaker, bear), "creatures still reach it");
 }
+
+// ---------------------------------------------------------------- Hadana's Climb
+
+const HADANAS_CLIMB: &str = "At the beginning of combat on your turn, put a +1/+1 counter on target creature you control. Then if that creature has three or more +1/+1 counters on it, transform this enchantment.";
+
+/// The same gate with a visible body: the threshold reads the targeted creature.
+fn climb_draws(counters_before: u32) -> bool {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Library Card");
+    scenario.add_artifact_from_oracle(
+        P0,
+        "Climb Probe",
+        "At the beginning of combat on your turn, put a +1/+1 counter on target creature you control. Then if that creature has three or more +1/+1 counters on it, draw a card.",
+    );
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let other = scenario.add_creature(P0, "Other", 2, 2).id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state
+        .objects
+        .get_mut(&bear)
+        .unwrap()
+        .counters
+        .insert(CounterType::Plus1Plus1, counters_before);
+    state
+        .objects
+        .get_mut(&other)
+        .unwrap()
+        .counters
+        .insert(CounterType::Plus1Plus1, 5);
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    answer_prompts_picking(&mut runner, bear);
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&bear].counters.get(&CounterType::Plus1Plus1).copied(),
+        Some(counters_before + 1)
+    );
+    runner.state().players[0].hand.len() > hand_before
+}
+
+#[test]
+fn hadanas_climb_gate_reads_the_targeted_creature() {
+    assert!(climb_draws(2), "two plus the new counter is three");
+    assert!(!climb_draws(1), "two counters do not pass, even with a 5-counter creature beside it");
+}
+
+#[test]
+fn hadanas_climb_has_no_coverage_gaps() {
+    let gaps = gaps("Hadana's Climb", &["Legendary", "Enchantment"], HADANAS_CLIMB);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

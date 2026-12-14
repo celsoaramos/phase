@@ -3676,7 +3676,7 @@ pub(super) fn strip_target_comparative_pt_conditional(
         Ok((i, condition))
     });
     let Some((static_condition, body)) = parsed else {
-        return ComparativePtGate::NotOwned;
+        return strip_target_counter_threshold_gate(&lower, text, antecedent_is_target);
     };
     if !antecedent_is_target {
         return ComparativePtGate::Unbound;
@@ -3687,6 +3687,59 @@ pub(super) fn strip_target_comparative_pt_conditional(
             body: body.trim().to_string(),
         },
         None => ComparativePtGate::NotOwned,
+    }
+}
+
+/// CR 122.1 + CR 608.2c + CR 115.1: leading "if that creature|permanent has
+/// [N or more] <type> counter(s) on it, <additive effect>" — the counter sibling
+/// of the comparative gate (Hadana's Climb: "put a +1/+1 counter on target
+/// creature you control. Then if that creature has three or more +1/+1 counters
+/// on it, transform ~"). Same producer contract: the immediately preceding
+/// clause must announce the target. A body carrying "instead" is the
+/// replacement class (Urdnan, Bring Low) and stays `NotOwned`, so it keeps
+/// failing closed in `strip_target_keyword_instead`.
+fn strip_target_counter_threshold_gate(
+    lower: &str,
+    text: &str,
+    antecedent_is_target: bool,
+) -> ComparativePtGate {
+    type E<'a> = OracleError<'a>;
+    let Ok((rest, _)) = (
+        tag::<_, _, E>("if "),
+        alt((tag::<_, _, E>("that creature "), tag("that permanent "))),
+        tag::<_, _, E>("has "),
+    )
+        .parse(lower)
+    else {
+        return ComparativePtGate::NotOwned;
+    };
+    let Some((comparator, threshold, counter_type, consumed)) = parse_counter_threshold(rest)
+    else {
+        return ComparativePtGate::NotOwned;
+    };
+    let Ok((body_lower, _)) = tag::<_, _, E>(", ").parse(&rest[consumed..]) else {
+        return ComparativePtGate::NotOwned;
+    };
+    let body_has_instead = nom_primitives::scan_at_word_boundaries(
+        body_lower.trim_end().trim_end_matches('.'),
+        tag::<_, _, OracleError<'_>>("instead"),
+    )
+    .is_some();
+    if body_has_instead {
+        return ComparativePtGate::NotOwned;
+    }
+    if !antecedent_is_target {
+        return ComparativePtGate::Unbound;
+    }
+    let body = &text[text.len() - body_lower.len()..];
+    ComparativePtGate::Parsed {
+        condition: Box::new(build_counter_condition(
+            comparator,
+            threshold,
+            counter_type,
+            ObjectScope::Target,
+        )),
+        body: body.trim().to_string(),
     }
 }
 
