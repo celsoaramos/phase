@@ -846,3 +846,45 @@ fn hadanas_climb_has_no_coverage_gaps() {
     let gaps = gaps("Hadana's Climb", &["Legendary", "Enchantment"], HADANAS_CLIMB);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------- Hydra Trainer
+
+const HYDRA_TRAINER: &str = "You may exert this creature as it attacks. When you do, target creature gets +X/+X until end of turn, where X is the number of counters on permanents you control. (An exerted creature won't untap during your next untap step.)\n{2}{G}: Adapt 2. (If this creature has no +1/+1 counters on it, put two +1/+1 counters on it.)";
+
+#[test]
+fn hydra_trainer_counts_every_counter_on_your_permanents() {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let trainer = scenario
+        .add_creature_from_oracle(P0, "Hydra Trainer", 3, 3, HYDRA_TRAINER)
+        .id();
+    let pet = scenario.add_creature(P0, "Pet", 1, 1).id();
+    let relic = scenario.add_artifact_from_oracle(P0, "Relic", "").id();
+    let theirs = scenario.add_creature(P1, "Their Hydra", 2, 2).id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&pet).unwrap().counters.insert(CounterType::Plus1Plus1, 2);
+    state.objects.get_mut(&relic).unwrap().counters.insert(CounterType::Generic("charge".into()), 1);
+    state.objects.get_mut(&theirs).unwrap().counters.insert(CounterType::Plus1Plus1, 4);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(trainer, AttackTarget::Player(P1))])
+        .expect("attack");
+    for _ in 0..12 {
+        match &runner.state().waiting_for {
+            WaitingFor::ExertChoice { .. } => {
+                runner.act(GameAction::ChooseExert { exert: true }).expect("exert");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            _ => answer_prompts_picking(&mut runner, pet),
+        }
+        runner.advance_until_stack_empty();
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    // Pet: 1/1 + two +1/+1 counters = 3/3, then +3/+3 (2 + 1 charge; the
+    // opponent's four counters do not count).
+    assert_eq!(runner.state().objects[&pet].power, Some(6));
+    assert_eq!(runner.state().objects[&pet].toughness, Some(6));
+}
