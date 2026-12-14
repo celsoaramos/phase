@@ -1137,7 +1137,7 @@ fn stamp_permission_printed_slot(
             enters_with_modifications,
             ..
         } => stamp_retained_mods(&mut enters_with_modifications.modifications, slot, kind),
-        CastingPermission::AdventureCreature | CastingPermission::ExileWithEnergyCost => {}
+        CastingPermission::AdventureCreature => {}
         CastingPermission::PlayFromExile { .. }
         | CastingPermission::ExileWithAltAbilityCost { .. }
         | CastingPermission::WarpExile { .. }

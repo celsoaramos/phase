@@ -983,6 +983,7 @@ impl EventObjectSnapshot {
                 to: AttachmentReferent::Host { .. },
             }
             | FilterProp::Unpaired
+            | FilterProp::OtherThanEarlierTargets
             | FilterProp::OtherThanTriggerObject
             | FilterProp::MostPrevalentCreatureTypeIn { .. }
             | FilterProp::IsChosenColor
