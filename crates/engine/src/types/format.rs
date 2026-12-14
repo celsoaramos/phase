@@ -1693,8 +1693,11 @@ pub struct FormatConfig {
     /// can never yield an empty emblem that silently plays a normal game.
     /// Like `allow_debug_actions`, a per-session host choice orthogonal to
     /// format. Empty (the serde default) for every payload that predates it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub house_emblems: Vec<String>,
+    ///
+    /// Boxed (8 B inline instead of 24): `FormatConfig` is inline in
+    /// `GameState`, whose stack budget is bounded in `game_state_size.rs`.
+    #[serde(default, skip_serializing_if = "house_emblems_is_empty")]
+    pub house_emblems: Box<Vec<String>>,
     /// Present only for `GameFormat::Horde`: the per-deck Horde rules (which
     /// challenge deck, wave sizing, setup turns, life scaling, forced attackers).
     /// `None` for every other format. Mirrors the optional `archenemy_player`
@@ -4784,7 +4787,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Standard.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -4810,7 +4813,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Commander.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -4853,7 +4856,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::CommanderDraft.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -4951,7 +4954,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::TinyLeaders.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -4981,7 +4984,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Oathbreaker.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5047,7 +5050,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::FreeformCommander.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5076,7 +5079,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Brawl.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5113,7 +5116,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::FreeForAll.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5141,7 +5144,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Limited.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5205,7 +5208,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Momir.default_deck_copy_limit(),
             supplies_fixed_deck: true,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5234,7 +5237,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Dandan.default_deck_copy_limit(),
             supplies_fixed_deck: true,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5260,7 +5263,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::TwoHeadedGiant.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5300,7 +5303,7 @@ impl FormatConfig {
             allow_debug_actions: false,
             horde_ruleset: None,
             custom_rules: None,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             deck_size_origin: Default::default(),
         }
     }
@@ -5327,7 +5330,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Planechase.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5361,7 +5364,7 @@ impl FormatConfig {
             allow_debug_actions: false,
             horde_ruleset: None,
             custom_rules: None,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             deck_size_origin: Default::default(),
         }
     }
@@ -5401,7 +5404,7 @@ impl FormatConfig {
             allow_debug_actions: false,
             horde_ruleset: None,
             custom_rules: None,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             deck_size_origin: Default::default(),
         }
     }
@@ -5430,7 +5433,7 @@ impl FormatConfig {
             default_deck_copy_limit: GameFormat::Archenemy.default_deck_copy_limit(),
             supplies_fixed_deck: false,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: None,
             deck_size_origin: Default::default(),
@@ -5499,7 +5502,7 @@ impl FormatConfig {
             allow_debug_actions: false,
             horde_ruleset: Some(ruleset),
             custom_rules: None,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             deck_size_origin: Default::default(),
         }
     }
@@ -5688,7 +5691,7 @@ impl FormatConfig {
             sideboard_policy: structural.sideboard_policy,
             default_deck_copy_limit: structural.default_deck_copy_limit,
             allow_debug_actions: false,
-            house_emblems: Vec::new(),
+            house_emblems: Box::default(),
             horde_ruleset: None,
             custom_rules: Some(Box::new(rules.clone())),
             deck_size_origin: Default::default(),
@@ -8714,4 +8717,9 @@ mod tests {
             .with_draft_session_minimum(59)
             .is_err());
     }
+}
+
+/// `skip_serializing_if` for the boxed `FormatConfig::house_emblems`.
+fn house_emblems_is_empty(texts: &Box<Vec<String>>) -> bool {
+    texts.is_empty()
 }

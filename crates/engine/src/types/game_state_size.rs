@@ -269,6 +269,10 @@
 //! and the per-resolution counter-kind record widened to `CounterKind`) measured
 //! 16,928 B on aarch64 macOS — 32 B over the upstream ceiling. The fork's
 //! ceiling is that measurement; the wasm32 build the table runs on is unaffected.
+//! On x86_64-unknown-linux-gnu (the fork's CI) the same tree measured 16,944 B:
+//! the v0.145 merge had un-boxed `pending_liminal_entry_resume` (upstream's
+//! inline form came back), so `FormatConfig.house_emblems` is now the boxed
+//! field (`Box<Vec<String>>`, 8 B inline), measured 16,928 B there.
 //!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
