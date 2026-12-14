@@ -650,7 +650,7 @@ pub fn resolve(
         // member of the pool built above (through the tracked-set sentinel
         // binder), not a live-board census of the raw anaphor, which can miss
         // the set entirely.
-        let count = if counts_whole_pool(count_expr, raw_filter) {
+        let count = if selection.is_some_and(|expression| counts_whole_pool(expression, raw_filter)) {
             eligible.len()
         } else {
             count
@@ -941,11 +941,11 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::LastCreated,
-                count: QuantityExpr::Ref {
+                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCount {
                         filter: TargetFilter::LastCreated,
                     },
-                },
+                }),
                 min_count: 0,
             },
             vec![],
@@ -982,11 +982,11 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::LastCreated,
-                count: QuantityExpr::Ref {
+                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Ref {
                     qty: QuantityRef::ObjectCount {
                         filter: TargetFilter::ParentTarget,
                     },
-                },
+                }),
                 min_count: 0,
             },
             vec![],
@@ -1010,7 +1010,7 @@ mod tests {
         let ability = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::LastCreated,
-                count: QuantityExpr::Fixed { value: 1 },
+                count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
                 min_count: 0,
             },
             vec![],

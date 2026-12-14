@@ -6242,28 +6242,6 @@ pub(super) fn match_abandoned(
 /// loss event is recorded. The `valid_target` filter (if set) restricts
 /// which player's loss triggers the ability. Cards: Withengar Unbound,
 /// Ramses Assassin Lord, Blood Tyrant.
-/// CR 615 (Selfless Squire): "Whenever damage that would be dealt to you is
-/// prevented" — a `DamagePrevented` event whose recipient is a player matching
-/// `valid_target`. Object recipients are not modeled here (no parser arm
-/// emits one), so they never match.
-pub(super) fn match_damage_prevented(
-    event: &GameEvent,
-    trigger: &TriggerDefinition,
-    source_context: &TriggerSourceContext,
-    state: &GameState,
-) -> bool {
-    match event {
-        GameEvent::DamagePrevented {
-            target: crate::types::ability::TargetRef::Player(player_id),
-            ..
-        } => {
-            trigger.valid_target.is_some()
-                && valid_player_matches(trigger, state, *player_id, source_context)
-        }
-        _ => false,
-    }
-}
-
 pub(super) fn match_loses_game(
     event: &GameEvent,
     trigger: &TriggerDefinition,

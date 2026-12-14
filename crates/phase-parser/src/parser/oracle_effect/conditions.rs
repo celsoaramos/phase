@@ -919,7 +919,6 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
         )
         .parse(input)
     }) {
-        paid_origin = origin;
         Some(rest.to_string())
     } else if let Some(rest) = strip_alternative_mana_cost_conditional(text, &lower) {
         alternative_mana_cost_conditional = true;
@@ -1116,11 +1115,7 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
                 } else if gift.is_some() {
                     (body, gift_promise_condition(false))
                 } else {
-                    let condition = paid_origin.map_or_else(
-                        AbilityCondition::additional_cost_paid_any,
-                        AbilityCondition::additional_cost_paid_origin,
-                    );
-                    (body, condition)
+                    (body, AbilityCondition::additional_cost_paid_any())
                 }
             };
             (Some(condition), body)
@@ -8713,6 +8708,9 @@ fn static_condition_to_delayed_ability_condition(
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
+        | StaticCondition::DuringYourEndStep
+        | StaticCondition::SourceCaseSolved
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
         | StaticCondition::HasBoon { .. }

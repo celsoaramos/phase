@@ -6234,7 +6234,9 @@ pub(crate) fn is_entry_event_of(event: &GameEvent, source_id: ObjectId) -> bool 
         }
         | GameEvent::LandPlayed { object_id, .. } => *object_id == source_id,
         GameEvent::Attached { attachment_id, .. } => *attachment_id == source_id,
-        GameEvent::GameStarted
+        GameEvent::Explored { .. }
+        | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
         | GameEvent::ExtraTurnCreated { .. }
@@ -6402,7 +6404,9 @@ fn parked_event_holds(parked: &GameEvent, event: &GameEvent) -> bool {
                 if parked_record.recorded_turn_number == record.recorded_turn_number
                     && parked_record.turn_zone_change_index == record.turn_zone_change_index
         ),
-        GameEvent::GameStarted
+        GameEvent::Explored { .. }
+        | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
         | GameEvent::ExtraTurnCreated { .. }
@@ -6849,7 +6853,9 @@ fn parked_entry_is_of_incarnation(event: &GameEvent, entrant: ObjectIncarnationR
             GameEvent::ZoneChanged { record, .. } => {
                 entry_record_is_of_incarnation(record, entrant.incarnation)
             }
-            GameEvent::GameStarted
+            GameEvent::Explored { .. }
+            | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
             | GameEvent::ExtraTurnCreated { .. }
@@ -7332,7 +7338,9 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
                 record,
                 ..
             } if *parked_id == object_id => Some((record.owner, record.arrival.controller)),
-            GameEvent::GameStarted
+            GameEvent::Explored { .. }
+            | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
             | GameEvent::ExtraTurnCreated { .. }
@@ -7500,7 +7508,9 @@ fn parked_entrant_left_the_game(state: &GameState, event: &GameEvent) -> bool {
                 .get(object_id)
                 .map(|obj| (obj.owner, obj.controller))
         }),
-        GameEvent::GameStarted
+        GameEvent::Explored { .. }
+        | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
         | GameEvent::ExtraTurnCreated { .. }
@@ -9211,7 +9221,7 @@ pub(super) fn resume_pending_liminal_token_entry(
     events: &mut Vec<GameEvent>,
 ) -> Option<WaitingFor> {
     let is_resumable_token = matches!(
-        state.pending_liminal_entry_resume.as_deref(),
+        state.pending_liminal_entry_resume.as_ref(),
         Some(crate::types::game_state::PendingLiminalEntryResume::Token { source_id, .. })
             if state.liminal_entries.contains_key(source_id)
     );
@@ -15577,6 +15587,7 @@ mod entry_continuation_release_tests {
                 capture_deferred_entry_events_if_mid_entry_choice(
                     state,
                     Some(&waiting_for),
+                    None,
                     &mut events,
                 );
             }),
@@ -15662,6 +15673,7 @@ mod entry_continuation_release_tests {
         capture_deferred_entry_events_if_mid_entry_choice(
             &mut state,
             Some(&waiting_for),
+            None,
             &mut events,
         );
         assert_eq!(

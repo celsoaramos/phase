@@ -159,7 +159,6 @@ mod shilgengar_return_each_to_battlefield;
 mod shinryu_chosen_player_loses_game_9768;
 mod shirei_still_source_delayed_return;
 mod shoot_the_sheriff_non_outlaw;
-mod shorten_efficacy;
 mod shuffle_that_pile_manifest;
 mod shuffle_them_into_libraries;
 mod shuri_wakandan_inventor_copy_recipient;

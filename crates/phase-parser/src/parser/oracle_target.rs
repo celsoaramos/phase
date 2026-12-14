@@ -11267,6 +11267,8 @@ pub(crate) fn parse_that_clause_suffix<'a>(
 
     if let Some(parsed) = parse_attached_to_host_relative_clause_suffix(trimmed, leading_ws) {
         return Some(parsed);
+    }
+
     // CR 701.26a: "that's|that is|that are|that isn't|that aren't <tapped state>"
     // ("blocking creatures that are tapped", New Master of Arms) — the
     // relative-clause form of the tapped/untapped adjectives; the shared

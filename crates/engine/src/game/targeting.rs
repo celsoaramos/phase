@@ -5117,6 +5117,11 @@ pub(crate) fn pinned_battlefield_target_is_legal(
     let ctx = super::filter::FilterContext::from_source_with_controller(source_id, controller);
     let source = BattlefieldTargetingSource {
         controller,
+        id: source_id,
+        is_spell: state
+            .objects
+            .get(&source_id)
+            .is_some_and(|object| object.zone == Zone::Stack),
         stack_ability_controller: Some(controller),
         characteristics,
         name: None,

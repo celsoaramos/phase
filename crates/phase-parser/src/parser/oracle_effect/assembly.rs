@@ -2468,6 +2468,9 @@ fn is_delayed_source_zone_condition(condition: &StaticCondition) -> bool {
         | StaticCondition::SourceAttackingAlone
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
+        | StaticCondition::DuringYourEndStep
+        | StaticCondition::SourceCaseSolved
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
         | StaticCondition::HasBoon { .. }

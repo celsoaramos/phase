@@ -1780,8 +1780,12 @@ pub(crate) fn parse_static_line_inner(
     // through the shared `ChosenCard` reader; the as-enters chooser is linked to
     // it by `LinkedChoiceKind::RememberChosenObjectHost`.
     if let Some(rest) = nom_tag_tp(&tp, "the chosen creature ") {
-        if let Some(def) = parse_continuous_gets_has(rest.original, TargetFilter::ChosenCard, &text)
-        {
+        if let Some(def) = parse_continuous_gets_has(
+            rest.original,
+            TargetFilter::ChosenCard,
+            &text,
+            PrintedSubject::Other,
+        ) {
             return Some(def);
         }
     }

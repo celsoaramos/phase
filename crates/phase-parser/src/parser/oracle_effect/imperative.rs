@@ -24672,36 +24672,31 @@ mod tests {
             matches!(target, TargetFilter::TrackedSet { .. }),
             "got {target:?}"
         );
-        match count {
-            QuantityExpr::Ref {
-                qty: QuantityRef::ObjectCount { filter },
-            } => assert_eq!(filter, target),
-            other => panic!("\"those tokens\" must count the whole set, got {other:?}"),
-        }
+        assert_eq!(
+            count,
+            crate::types::ability::SacrificeSelection::EntireReferent,
+            "\"those tokens\" must take the whole set"
+        );
 
         // Dalkovan Encampment: plural "them" (later rebound to the created tokens).
         let (_, count) = parse("sacrifice them");
-        assert!(
-            matches!(
-                count,
-                QuantityExpr::Ref {
-                    qty: QuantityRef::ObjectCount { .. }
-                }
-            ),
-            "\"them\" must count the whole set, got {count:?}"
+        assert_eq!(
+            count,
+            crate::types::ability::SacrificeSelection::EntireReferent,
+            "\"them\" must take the whole set"
         );
 
         // A printed count keeps its number; a singular pronoun is unchanged.
         let (_, count) = parse("sacrifice one of them");
         assert_eq!(
             count,
-            QuantityExpr::Fixed { value: 1 },
+            crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
             "\"one of them\" stays 1"
         );
         let (_, count) = parse("sacrifice it");
         assert_eq!(
             count,
-            QuantityExpr::Fixed { value: 1 },
+            crate::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
             "singular \"it\" stays 1"
         );
     }

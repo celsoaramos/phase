@@ -1592,7 +1592,7 @@ fn parse_as_enters_sacrifice_for_counters(
         return None;
     }
     let Effect::Sacrifice {
-        count: QuantityExpr::UpTo { .. },
+        count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::UpTo { .. }),
         min_count: 0,
         ..
     } = &*sacrifice.effect
@@ -23422,7 +23422,9 @@ mod tests {
                 matches!(
                     *execute.effect,
                     Effect::Sacrifice {
-                        count: QuantityExpr::UpTo { .. },
+                        count: crate::types::ability::SacrificeSelection::Count(
+                            QuantityExpr::UpTo { .. }
+                        ),
                         min_count: 0,
                         ..
                     }

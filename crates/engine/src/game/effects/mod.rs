@@ -17464,6 +17464,8 @@ fn node_or_branch_takes_pick_by_target(ability: &ResolvedAbility) -> bool {
         || ability
             .child_links()
             .any(|(_, child)| branch_takes_pick_by_target(Some(child)))
+}
+
 /// CR 608.2c + CR 701.23a: whether the continuation of a library search can
 /// name the FOUND cards through its tracked-set anaphor — the question the
 /// search's own publication is gated on, so a later instruction that reads an

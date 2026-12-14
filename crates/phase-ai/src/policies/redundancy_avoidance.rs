@@ -1410,7 +1410,8 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CanAttackWithDefender => true,
         StaticMode::Other(name) => name == "CantBeSacrificed",
-        // Exhaustive: classify each new StaticMode explicitly here to decide
+        StaticMode::CantBeTargetedBy { .. }
+        | // Exhaustive: classify each new StaticMode explicitly here to decide
         // whether it supports redundancy.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup

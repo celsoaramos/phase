@@ -272,6 +272,7 @@ fn fill_runtime_fields(
             None
             | Some(RestrictionPlayerScope::SourceController)
             | Some(RestrictionPlayerScope::ParentObjectTargetController)
+            | Some(RestrictionPlayerScope::ParentObjectTargetOwner)
             | Some(RestrictionPlayerScope::AllPlayers)
             | Some(RestrictionPlayerScope::OpponentsOfSourceController) => {
                 *protected_player = Some(original_controller);

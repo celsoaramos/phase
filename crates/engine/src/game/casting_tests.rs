@@ -43445,7 +43445,13 @@ mod top_of_library_cast_permission_runtime {
             vec![CoreType::Creature],
         );
         assert_eq!(
-            top_of_library_selected_permission(state, P0, creature).map(|(src, _)| src),
+            top_of_library_grant_for_object(
+                state,
+                P0,
+                creature,
+                crate::types::ability::CardPlayMode::Cast,
+            )
+            .map(|grant| grant.source),
             Some(augur),
             "the coven permission must authorize the creature on top"
         );
@@ -43457,7 +43463,17 @@ mod top_of_library_cast_permission_runtime {
         let land =
             put_card_on_top_of_library(state, P0, CardId(921), "Top Land", vec![CoreType::Land]);
         assert_eq!(
-            top_of_library_land_playable_by_permission(state, P0),
+            top_of_library_lands_playable_by_permission(state, P0)
+                .next()
+                .and_then(|id| {
+                    top_of_library_grant_for_object(
+                        state,
+                        P0,
+                        id,
+                        crate::types::ability::CardPlayMode::Play,
+                    )
+                    .map(|grant| (id, grant.source))
+                }),
             Some((land, augur)),
             "the land permission still plays the land on top"
         );

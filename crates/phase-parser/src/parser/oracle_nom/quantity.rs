@@ -3647,6 +3647,8 @@ fn is_admissible_zone_card_count_property(property: &FilterProp) -> bool {
         | FilterProp::NameMatchesAnyPermanent { .. }
         | FilterProp::IsCommander
         | FilterProp::SharesCreatureTypeWithCommander
+        | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
         | FilterProp::Other { .. } => false,
     }
 }

@@ -758,7 +758,7 @@ fn replay_reveal_entry(
     if !matches!(state.waiting_for, WaitingFor::Priority { .. }) {
         return Ok(None);
     }
-    let Some(source) = state.deferred_entry_events.iter().find_map(|event| match event {
+    let Some(source) = state.deferred_entry_events.iter().find_map(|parked| match &parked.event {
         GameEvent::ZoneChanged {
             object_id,
             to: Zone::Battlefield,

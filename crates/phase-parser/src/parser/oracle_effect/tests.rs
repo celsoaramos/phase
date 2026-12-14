@@ -107175,6 +107175,8 @@ fn reflexive_it_deals_divided_damage_keeps_fresh_any_targets() {
         );
         assert_eq!(damage.multi_target.is_some(), multi, "{text}");
     }
+}
+
 /// The definitions down the `sub_ability` spine of a chain, in order.
 fn reveal_conjunct_spine(root: &AbilityDefinition) -> Vec<&AbilityDefinition> {
     let mut spine = vec![root];
@@ -108868,6 +108870,9 @@ fn drakuseth_second_leg_is_up_to_two_other_targets() {
     assert_eq!(
         second.multi_target,
         Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 })),
+    );
+}
+
 /// CR 118.12 + CR 115.10a: an *offered* payment's possessive names the player
 /// being offered it, and that binding is made here, during typed lowering.
 ///

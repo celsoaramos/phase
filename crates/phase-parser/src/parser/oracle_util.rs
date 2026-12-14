@@ -2980,6 +2980,8 @@ fn bare_counter_recipient_ranges(text: &str, short_name: &str) -> Vec<Range<usiz
         line_start = line_end;
     }
     ranges
+}
+
 /// CR 205.3m + CR 608.2c: "<creatures> of the creature type of your choice
 /// <do something>" (Witch's Vengeance, Extinction, Defensive Maneuvers, Tribal
 /// Unity, Karona, Riptide Chronologist) prints the creature-type choice inside

@@ -938,7 +938,7 @@ struct GroupAttackInputs<'a> {
     latent_blocker_count: usize,
     defender: Option<PlayerId>,
     objective: CombatObjective,
-    slices: &'a BlockLegalitySlices,
+    slices: &'a BlockLegalitySlices<'a>,
     deadline: Option<&'a Deadline>,
 }
 

@@ -848,6 +848,8 @@ fn strip_represented_excess_riders(cleaned: &str, parsed: &ParsedAbilities) -> S
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
 /// CR 106.1 + CR 614.1a: the delta shape `normalize_activated_mana_instead_delta`
 /// leaves behind — a fixed colorless `Mana` root whose `sub_ability` is a GATED,
 /// costless fixed colorless `Mana` (the "instead" amount minus the base). Producing
@@ -3014,6 +3016,7 @@ fn copy_cast_exile_quantifier<'a>(cleaned: &'a str, parsed: &ParsedAbilities) ->
         },
         cost,
         count: None,
+        constraint: None,
     } = &*consumer.effect
     else {
         return None;

@@ -9893,7 +9893,7 @@ fn countered_spell_mana_value_without_event(
     targets: &[TargetRef],
     ability: Option<&ResolvedAbility>,
 ) -> Option<i32> {
-    if object_lookback_event(state, ability).is_some() {
+    if object_lookback_event(state, ability, None).is_some() {
         return None;
     }
     let id = targets.iter().find_map(|t| match t {
@@ -9991,7 +9991,7 @@ fn resolve_object_mana_value(
             // CR 707.10 + CR 707.2: a copy trigger's "that spell" is the copy, which
             // has the copied spell's mana cost; `SpellCopied` names no generic event
             // source (Deekah, Fractal Theorist).
-            object_lookback_event(state, ability)
+            object_lookback_event(state, ability, ctx.stack_trigger_context)
                 .and_then(|event| spell_copied_mana_value_for_event(state, &event))
                 .or_else(|| {
                     read_trigger_event_source_characteristic(

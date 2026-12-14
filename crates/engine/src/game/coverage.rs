@@ -1680,7 +1680,8 @@ fn fmt_player_is_poisoned(player: &PlayerScope) -> String {
         | PlayerScope::SpecificPlayer { .. }
         | PlayerScope::ParentObjectTarget { .. }
         | PlayerScope::Opponent {
-            aggregate: AggregateFunction::Min | AggregateFunction::Sum,
+            aggregate:
+                AggregateFunction::Min | AggregateFunction::Sum | AggregateFunction::DistinctCardTypes,
         }
         | PlayerScope::AllPlayers { .. } => {
             format!("{} is poisoned", fmt_player_scope(player))
@@ -11946,7 +11947,8 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
             player: _,
             window: TurnWindow::ThisTurn | TurnWindow::LastTurn,
         } => Handled,
-        // Every other ref is `Handled` here (their classification is unchanged),
+        QuantityRef::LifeBelowStarting
+        | // Every other ref is `Handled` here (their classification is unchanged),
         // enumerated so a new `QuantityRef` variant must be classified at this
         // support boundary instead of inheriting `Handled`.
         QuantityRef::HandSize { .. }
@@ -12040,7 +12042,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::TimesCostPaidThisResolution
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::ColorsInCommandersColorIdentity
-        | QuantityRef::CommanderCastFromCommandZoneCount
+        | QuantityRef::CommanderCastFromCommandZoneCount { .. }
         | QuantityRef::CommanderManaValue { .. }
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }

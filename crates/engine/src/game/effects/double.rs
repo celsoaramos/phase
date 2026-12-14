@@ -178,6 +178,7 @@ fn resolve_double_player_counters(
             player_id,
             counter_kind: PlayerCounterKind::Poison,
             count: player.poison_counters,
+            cause: CounterCause::ResolvingEffect,
         });
     }
     let mut kinds: Vec<(PlayerCounterKind, u32)> = player
@@ -193,6 +194,7 @@ fn resolve_double_player_counters(
             player_id,
             counter_kind,
             count,
+            cause: CounterCause::ResolvingEffect,
         });
     }
     if player.energy > 0 {
@@ -200,6 +202,7 @@ fn resolve_double_player_counters(
             actor,
             player_id,
             count: player.energy,
+            cause: CounterCause::ResolvingEffect,
         });
     }
 
@@ -211,6 +214,7 @@ fn resolve_double_player_counters(
                 player_id,
                 counter_kind,
                 count,
+                cause,
             } => {
                 super::player_counter::add_player_counter_with_replacement(
                     state,
@@ -218,6 +222,7 @@ fn resolve_double_player_counters(
                     player_id,
                     counter_kind,
                     count,
+                    cause,
                     events,
                 ) != super::player_counter::PlayerCounterAdditionOutcome::NeedsChoice
             }
@@ -225,7 +230,10 @@ fn resolve_double_player_counters(
                 actor,
                 player_id,
                 count,
-            } => super::energy::add_energy_with_replacement(state, actor, player_id, count, events),
+                cause,
+            } => super::energy::add_energy_with_replacement(
+                state, actor, player_id, count, cause, events,
+            ),
             PendingCounterAddition::Object { .. } => true,
         };
         if !completed {

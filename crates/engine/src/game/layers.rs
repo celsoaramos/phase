@@ -5495,7 +5495,8 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         // `PlayerFilter` (e.g. "each opponent dealt damage"); route it.
         QuantityRef::EventContextPlayerCount { filter } => player_filter_reads_life(filter),
 
-        // Payload-free leaves: player-scalar reads other than life, single-object
+        QuantityRef::LifeBelowStarting
+        | // Payload-free leaves: player-scalar reads other than life, single-object
         // characteristics, battlefield-only populations, per-turn accumulators
         // unrelated to life, cost/vote/history records, and format constants.
         // None carry a nested TargetFilter / PlayerFilter / QuantityRef /
@@ -6039,7 +6040,10 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::SourceMatchesFilter { .. }
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::RecipientMatchesFilter { .. } => false,
-        // Payload-free conditions — none read the monarch family. Enumerated
+        StaticCondition::DuringYourEndStep
+        | StaticCondition::SourceCaseSolved
+        | StaticCondition::RecipientBlockingOrBlockedBy { .. }
+        | // Payload-free conditions — none read the monarch family. Enumerated
         // explicitly (no wildcard); mirrors the life walk's leaf list.
         StaticCondition::DevotionGE { .. }
         | StaticCondition::ChosenColorIs { .. }
@@ -11906,7 +11910,8 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         // "you" as that spell's controller (Immortal Obligation: "can't block
         // creatures you control").
         StaticMode::BlockRestriction { filter } => target_filter_controller_is_relative(filter),
-        // Exhaustive: each new StaticMode must decide here whether its "you"
+        StaticMode::CantBeTargetedBy { .. }
+        | // Exhaustive: each new StaticMode must decide here whether its "you"
         // refers to the installing player (CR 109.5).
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup

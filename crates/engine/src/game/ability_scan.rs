@@ -719,7 +719,8 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
         } => {
             let mut acc = match affected_players {
                 RestrictionPlayerScope::ScopedPlayer => Axes::THAT_PLAYER,
-                RestrictionPlayerScope::AllPlayers
+                RestrictionPlayerScope::ParentObjectTargetOwner
+                | RestrictionPlayerScope::AllPlayers
                 | RestrictionPlayerScope::SpecificPlayer(_)
                 | RestrictionPlayerScope::TargetedPlayer
                 | RestrictionPlayerScope::ParentTargetedPlayer
@@ -2181,8 +2182,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             mana_spend_permission: _,
             additional_cost: _,
             cast_cost_modifier: _,
+            caster,
         } => {
             let mut acc = Axes::CONSERVATIVE.or(scan_target_filter(target, target_ctx, mode));
+            // CR 601.2 + CR 109.5: the caster filter names who casts.
+            acc = acc.or(scan_target_filter(caster, target_ctx, mode));
             if let Some(c) = constraint {
                 acc = acc.or(scan_cast_permission_constraint(c, mode));
             }
@@ -3129,7 +3133,8 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
                 acc.or(scan_keyword(keyword, mode))
             })
         }
-        ChoiceType::CreatureType { options: _ }
+        ChoiceType::DieResult
+        | ChoiceType::CreatureType { options: _ }
         | ChoiceType::Color { excluded: _ }
         | ChoiceType::OddOrEven
         | ChoiceType::BasicLandType
@@ -4146,7 +4151,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             CastManaSpentMetric::FromSource { source_filter } => Axes::CONSERVATIVE.or(
                 scan_target_filter(source_filter, FilterReadContext::SnapshotOrEvent, mode),
             ),
-            CastManaSpentMetric::Total
+            CastManaSpentMetric::Colorless
+            | CastManaSpentMetric::Total
             | CastManaSpentMetric::DistinctColors
             | CastManaSpentMetric::OfColor { color: _ } => Axes::CONSERVATIVE,
         },
@@ -5617,7 +5623,7 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             subject: AttackersDeclaredCountSubject::CurrentCombat { exclude_source: _ },
             comparator: _,
             count: _,
-        } => Axes {
+        }
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. } => Axes {
             event: false,
             sibling: SiblingReads::None,
@@ -9157,7 +9163,8 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             activation_source_filter,
             ..
         } => census_opt(spell_filter, mode).or(census_opt(activation_source_filter, mode)),
-        StaticMode::Continuous
+        StaticMode::CantBeTargetedBy { .. }
+        | StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
         | StaticMode::LethalDamageDeterminedByPower
         | StaticMode::CantAttack
@@ -9317,7 +9324,8 @@ fn attack_defended_history(defended: Option<&AttackTargetFilter>) -> HistoryRead
         }
         None
         | Some(
-            AttackTargetFilter::Player
+            AttackTargetFilter::PlaneswalkerWithSubtype { .. }
+            | AttackTargetFilter::Player
             | AttackTargetFilter::Planeswalker { .. }
             | AttackTargetFilter::PlayerOrPlaneswalker
             | AttackTargetFilter::Battle

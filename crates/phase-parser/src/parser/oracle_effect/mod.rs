@@ -779,6 +779,7 @@ fn condition_compares_only_event_amount(condition: &AbilityCondition) -> bool {
         | AbilityCondition::TargetHasKeywordInstead { .. }
         | AbilityCondition::TargetMatchesFilter { .. }
         | AbilityCondition::HasObjectTarget
+        | AbilityCondition::NoPlayerChosen
         | AbilityCondition::TriggeringSpellTargetsFilter { .. }
         | AbilityCondition::SourceMatchesFilter { .. }
         | AbilityCondition::PostReplacementDamageSourceMatchesFilter { .. }
@@ -3289,6 +3290,8 @@ pub(crate) fn graveyard_arrival_return_spec(
             recipient: ControllerRef::You,
         },
     ))
+}
+
 /// True when the parsed filter carries `FilterProp::IsAnyChosenCreatureType`.
 fn filter_has_any_chosen_creature_type(target: &TargetFilter) -> bool {
     match target {
@@ -7712,6 +7715,7 @@ fn try_parse_temporary_player_cost_modification(tp: TextPair<'_>) -> Option<Pars
         optional: false,
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
+        linked_exile_return: None,
         history: Vec::new(),
         head_text: None,
     })
@@ -13186,8 +13190,9 @@ fn parse_lost_life_this_turn_player_predicate(
         rest,
         PlayerFilter::PlayerAttribute {
             relation: head_relation,
-            attr: Box::new(QuantityRef::LifeLostThisTurn {
+            attr: Box::new(QuantityRef::LifeLost {
                 player: PlayerScope::ScopedPlayer,
+                window: Default::default(),
             }),
             comparator: Comparator::GT,
             value: Box::new(QuantityExpr::Fixed { value: 0 }),

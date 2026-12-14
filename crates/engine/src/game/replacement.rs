@@ -15829,7 +15829,7 @@ fn candidate_materiality(
     // event. Anything else keeps the conservative default; printed
     // object-hosted shields keep their classification below.
     if rid.source == ObjectId(0) {
-        if let Some(def) = state.pending_damage_replacements.get(rid.index) {
+        if let Some(def) = state.pending_damage_replacements.get(rid.index as usize) {
             if is_pure_prevent_all_shield(state, def) {
                 return CandidateMateriality::Writes {
                     field: EventField::Damage,
@@ -34600,6 +34600,7 @@ mod tests {
                 actor: PlayerId(1),
                 object_id,
                 counter_type,
+                cause: crate::types::proposed_event::CounterCause::Other,
             },
             count: 1,
             applied: HashSet::new(),

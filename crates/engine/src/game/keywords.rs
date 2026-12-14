@@ -1641,8 +1641,6 @@ fn matching_filter_fingerprint(
         for byte in threshold.to_le_bytes() {
             hash = fnv1a_feed(hash, byte);
         }
-        // CR 702.16a: "instant spells" — the source must be a spell.
-        FilterProp::InZone { zone } => source.zone == *zone,
         // Future: other intrinsic properties (HasColor, PowerLE/GE, etc.)
         // can be added here as the class of filter-based protection grows.
     }

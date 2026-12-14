@@ -303,7 +303,8 @@ fn finish_combat_damage_sub_step(
     // restored the caller's wait over the batch's `GameOver`, so restore it from `game_end`.
     if state.game_end.is_some() {
         crate::game::elimination::ensure_game_over_if_terminal(state, events);
-        return pending_combat_damage_waiting(state);
+        let waiting_before = state.waiting_for.clone();
+        return pending_combat_damage_waiting(state, &waiting_before);
     }
 
     // CR 500.6: "at the beginning of that step" abilities trigger when the step

@@ -17959,7 +17959,7 @@ impl AutoTapSourceCache {
 pub(super) fn auto_tap_sources_beyond_mana(state: &GameState, player: PlayerId) -> Vec<ObjectId> {
     let every_tap_has_effects = mana_sources::taps_for_mana_trigger_has_non_mana_effect(state);
     let mut seen: HashSet<ObjectId> = HashSet::new();
-    collect_sorted_auto_tap_source_options(state, player, None, &HashSet::new(), None)
+    collect_sorted_auto_tap_source_options(state, player, None, &HashSet::new(), None, &[])
         .iter()
         .filter(|option| {
             every_tap_has_effects || mana_sources::mana_source_option_has_drawback(state, option)
@@ -18802,6 +18802,7 @@ fn auto_tap_mana_sources_inner(
                 resume,
                 parent,
                 nested_row_policy,
+                payment_targets,
             );
             state.active_auto_tap_row_policy = enclosing_row_policy;
             return;
@@ -22671,6 +22672,7 @@ mod tests {
                 None,
                 &HashSet::new(),
                 None,
+                &[],
             );
             let selected: Vec<_> = available
                 .into_iter()
@@ -22769,7 +22771,14 @@ mod tests {
         let mut runner = scenario.build();
         runner.state_mut().objects.get_mut(&land).unwrap().tapped = false;
         let available =
-            collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None);
+            collect_sorted_auto_tap_source_options(
+                runner.state(),
+                P0,
+                None,
+                &HashSet::new(),
+                None,
+                &[],
+            );
         let row = available
             .iter()
             .find(|row| row.object_id == land)
@@ -22881,7 +22890,14 @@ mod tests {
         );
         let context = activation.as_payment_context();
         let available =
-            collect_sorted_auto_tap_source_options(runner.state(), P0, None, &HashSet::new(), None);
+            collect_sorted_auto_tap_source_options(
+                runner.state(),
+                P0,
+                None,
+                &HashSet::new(),
+                None,
+                &[],
+            );
         let maze_rows: Vec<_> = available
             .iter()
             .filter(|row| row.object_id == maze)
@@ -23099,6 +23115,7 @@ mod tests {
                 None,
                 &HashSet::new(),
                 None,
+                &[],
             );
             assert_eq!(available.len(), if with_fertile { 5 } else { 1 });
             let output = auto_tap_output_projection(runner.state(), &available, None).unwrap();

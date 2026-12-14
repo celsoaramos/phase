@@ -31,6 +31,8 @@ fn hostility_does_not_prevent_its_own_combat_damage() {
             target: TargetRef::Player(P1),
             amount: 6,
             is_combat: true,
+            source_name: None,
+            source_incarnation: None,
             applied: Default::default(),
         },
         &mut events,

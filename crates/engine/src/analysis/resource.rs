@@ -5718,6 +5718,18 @@ impl<K, V: HistoryTally, S> HistoryTally for im::HashMap<K, V, S> {
     }
 }
 
+impl<K, V: HistoryTally> HistoryTally for std::collections::BTreeMap<K, V> {
+    fn size(&self) -> u64 {
+        self.values().map(HistoryTally::size).sum()
+    }
+}
+
+impl<T> HistoryTally for std::collections::BTreeSet<T> {
+    fn size(&self) -> u64 {
+        self.len() as u64
+    }
+}
+
 impl HistoryTally for u32 {
     fn size(&self) -> u64 {
         u64::from(*self)

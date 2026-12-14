@@ -12180,7 +12180,9 @@ fn as_enters_roller(roll: &GameEvent) -> Option<ObjectId> {
         GameEvent::DieRolled {
             pre_entry_source, ..
         } => *pre_entry_source,
-        GameEvent::GameStarted
+        GameEvent::Explored { .. }
+        | GameEvent::OptionalEffectDeclined { .. }
+        | GameEvent::GameStarted
         | GameEvent::HiddenSearchViewed { .. }
         | GameEvent::TurnStarted { .. }
         | GameEvent::ExtraTurnCreated { .. }

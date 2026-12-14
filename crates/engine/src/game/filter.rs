@@ -6889,6 +6889,7 @@ pub fn matches_target_filter_on_battlefield_entry(
                     ctx.recipient_id,
                     ctx.scoped_iteration_player,
                     ctx.triggering_object,
+                    ctx.stack_trigger_context,
                     ctx.declared_slot_view,
                     ctx.granting_object,
                     ControllerLookup::LiveOrLki,
@@ -9852,10 +9853,12 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
         match prop {
             FilterProp::PtComparison { .. }
             | FilterProp::ToughnessGTPower
+            | FilterProp::PowerEqualsToughness
             | FilterProp::PowerExceedsBase => true,
             FilterProp::Not { prop } => reads_pt(prop),
             FilterProp::AnyOf { props } => props.iter().any(reads_pt),
-            FilterProp::Token
+            FilterProp::IsAnyChosenCreatureType
+            | FilterProp::Token
             | FilterProp::NonToken
             | FilterProp::RepresentedByCard
             | FilterProp::ControllerChoseLabel { .. }
@@ -13718,7 +13721,9 @@ fn attachment_modifies_permanent(
     permanent_controller: PlayerId,
 ) -> bool {
     match kind {
-        AttachmentKind::Equipment => true,
+        // CR 205.3g: a subtype-named attachment (Communicator) attaches like
+        // Equipment, under any controller.
+        AttachmentKind::Equipment | AttachmentKind::Subtype(_) => true,
         AttachmentKind::Aura => attachment_controller == permanent_controller,
     }
 }

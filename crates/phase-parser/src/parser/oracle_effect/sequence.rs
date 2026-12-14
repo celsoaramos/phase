@@ -3821,10 +3821,10 @@ fn starts_clause_text_lower(s: &str) -> bool {
         value((), tag("they ")),
         // CR 701.33a-b + CR 608.2c: "abandon ..." starts its own clause (', then abandon this scheme' tails on ongoing schemes). Placed in this 20-arm group to stay within nom's 21-tuple limit.
         value((), tag("abandon ")),
-        // CR 701.30a + CR 608.2c: "..., then clash with an opponent"
-        // (Hoarder's Greed) is its own instruction.
-        value((), tag("clash with ")),
     )))
+    // CR 701.30a + CR 608.2c: "..., then clash with an opponent"
+    // (Hoarder's Greed) is its own instruction.
+    .or(value((), tag("clash with ")))
     .parse(s)
     .is_ok()
 }

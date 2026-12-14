@@ -2682,7 +2682,8 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedByMoreThan { .. }
         | StaticMode::CanAttackWithDefender => true,
-        // Exhaustive: classify each new StaticMode explicitly here to decide
+        StaticMode::CantBeTargetedBy { .. }
+        | // Exhaustive: classify each new StaticMode explicitly here to decide
         // whether it rides a trick.
         StaticMode::Continuous
         | StaticMode::DamageNotRemovedDuringCleanup
@@ -6862,6 +6863,8 @@ mod host_trigger_aura_polarity_tests {
             EffectPolarity::Harmful
         );
     }
+}
+
 #[test]
 fn full_steam_ahead_reaches_the_combat_rider_reader() {
     let parsed = engine::parser::oracle::parse_oracle_text(

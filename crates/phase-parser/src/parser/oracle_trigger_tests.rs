@@ -14008,10 +14008,8 @@ fn force_of_rage_delayed_sacrifice_counts_every_token() {
     assert!(
         matches!(
             count,
-            QuantityExpr::Ref {
-                qty: QuantityRef::ObjectCount { filter }
-            } if filter == target
-        ),
+            crate::types::ability::SacrificeSelection::EntireReferent
+        ) && matches!(target, TargetFilter::TrackedSet { .. }),
         "\"Sacrifice those tokens\" must count the whole set, got target {target:?} count {count:?}"
     );
 }

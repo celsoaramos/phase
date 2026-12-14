@@ -1542,7 +1542,8 @@ pub(crate) fn static_condition(condition: &$($mut_)? StaticCondition, v: &mut im
         | StaticCondition::DefendingPlayerControls { filter: f }
         | StaticCondition::SourceMatchesFilter { filter: f }
         | StaticCondition::TopOfLibraryMatches { filter: f }
-        | StaticCondition::RecipientMatchesFilter { filter: f } => filter(f, v),
+        | StaticCondition::RecipientMatchesFilter { filter: f }
+        | StaticCondition::RecipientBlockingOrBlockedBy { filter: f } => filter(f, v),
         StaticCondition::Not { condition: c } => static_condition(c, v),
         StaticCondition::And { conditions } | StaticCondition::Or { conditions } => {
             for c in conditions {
@@ -1567,6 +1568,8 @@ pub(crate) fn static_condition(condition: &$($mut_)? StaticCondition, v: &mut im
         | StaticCondition::SourceIsBlocking
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
+        | StaticCondition::DuringYourEndStep
+        | StaticCondition::SourceCaseSolved
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }
         | StaticCondition::IsInitiative

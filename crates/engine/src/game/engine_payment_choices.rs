@@ -655,6 +655,8 @@ fn advance_opponent_may_offer(
 /// may" choice (see `GameEvent::OptionalEffectDeclined`).
 fn push_declined(events: &mut Vec<GameEvent>, player: PlayerId, source_id: ObjectId) {
     events.push(GameEvent::OptionalEffectDeclined { player, source_id });
+}
+
 /// CR 101.4: Arms a parked any-player poll cursor — the offer for the responder
 /// after an acceptance whose action suspended on a prompt of its own.
 ///

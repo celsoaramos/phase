@@ -652,6 +652,8 @@ fn runtime_granted_off_battlefield_activated_abilities(
             _ => None,
         })
         .collect()
+}
+
 /// CR 406.3a: a face-down card in exile has no printed characteristics.
 /// Abilities granted independently to that object retain their own provenance.
 fn printed_activation_is_hidden(obj: &GameObject, ability: &AbilityDefinition) -> bool {
@@ -15587,10 +15589,12 @@ impl<'a> SpellCostView<'a> {
                     ..
                 }
                 | FilterProp::ToughnessGTPower
+                | FilterProp::PowerEqualsToughness
                 | FilterProp::PowerExceedsBase => true,
                 FilterProp::Not { prop } => fixed_pt_gate(prop),
                 FilterProp::AnyOf { props } => props.iter().all(fixed_pt_gate),
-                // A dynamic threshold can change when the spell leaves its
+                FilterProp::IsAnyChosenCreatureType
+                | // A dynamic threshold can change when the spell leaves its
                 // origin, and every other property keeps the projection.
                 FilterProp::PtComparison { .. }
                 | FilterProp::Token
@@ -28279,6 +28283,8 @@ fn apply_mana_spell_grants(
                     controller: caster,
                     object_id: spell_id,
                     cast_mana_value: None,
+                    cast_mana_spent: None,
+                    cast_incarnation: Some(spell.incarnation),
                 });
             super::triggers::defer_pending_trigger(
                 state,
