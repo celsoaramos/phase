@@ -106,6 +106,16 @@ pub(crate) fn expand_protection_parts<'a>(parts: &[&'a str]) -> Vec<Cow<'a, str>
                 // CR 702.16g: ", and from Zombies" or ", from Werewolves" —
                 // an explicit "from"-prefixed continuation of the prior prefix.
                 push_quality_entry(&mut expanded, pfx, rest);
+            } else if let Some(last) = tag::<_, _, OracleError<'_>>("and ")
+                .parse(lower.as_str())
+                .ok()
+                .map(|(rest, _)| rest)
+                .filter(|rest| is_bare_protection_quality(rest))
+            {
+                // CR 702.11f + CR 702.16i: the closing member of a serial list
+                // ("hexproof from artifacts, creatures, and enchantments" —
+                // Nevinyrral, Urborg Tyrant).
+                push_quality_entry(&mut expanded, pfx, last);
             } else if is_bare_protection_quality(&lower) {
                 // CR 702.16i: bare comma-list member — a simple subtype/color/
                 // quality noun phrase that continues the shorthand list

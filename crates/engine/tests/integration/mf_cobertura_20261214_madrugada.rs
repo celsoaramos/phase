@@ -489,3 +489,48 @@ fn giants_grasp_steals_a_nonland_permanent_while_it_stays() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     assert_eq!(runner.state().objects[&their_bear].controller, P1);
 }
+
+// ---------------------------------------------------------------- Nevinyrral, Urborg Tyrant
+
+const NEVINYRRAL: &str = "Hexproof from artifacts, creatures, and enchantments\nWhen Nevinyrral enters, destroy all other artifacts, creatures, and enchantments with mana value 3 or less.\nWhen Nevinyrral dies, you may exile it. If you do, put any number of target artifact, creature, and/or enchantment cards from your graveyard on top of your library in any order.";
+
+#[test]
+fn nevinyrral_has_hexproof_from_each_listed_type() {
+    use engine::game::targeting::find_legal_targets;
+    use engine::types::ability::{TargetFilter, TypedFilter};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let nevinyrral = scenario
+        .add_creature(P0, "Nevinyrral, Urborg Tyrant", 3, 6)
+        .from_oracle_text_with_keywords(&["Hexproof"], NEVINYRRAL)
+        .id();
+    let their_creature = scenario.add_creature(P1, "Pinger", 1, 1).id();
+    let their_artifact = scenario.add_creature(P1, "Rod", 0, 0).as_artifact().id();
+    let their_enchantment = scenario
+        .add_creature(P1, "Curse", 0, 0)
+        .as_enchantment()
+        .id();
+    let their_instant = scenario
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    let runner = scenario.build();
+    let hexproof: Vec<_> = runner.state().objects[&nevinyrral]
+        .keywords
+        .iter()
+        .filter(|k| matches!(k, Keyword::HexproofFrom(_)))
+        .collect();
+    assert_eq!(hexproof.len(), 3, "{hexproof:?}");
+    let can_target = |source| {
+        find_legal_targets(
+            runner.state(),
+            &TargetFilter::Typed(TypedFilter::creature()),
+            P1,
+            source,
+        )
+        .contains(&TargetRef::Object(nevinyrral))
+    };
+    assert!(!can_target(their_creature));
+    assert!(!can_target(their_artifact));
+    assert!(!can_target(their_enchantment));
+    assert!(can_target(their_instant));
+}
