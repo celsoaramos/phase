@@ -1,8 +1,16 @@
 //! Cartas da fila de cobertura do motor (sessão manual de 13–14/12/2026, 23h30–1h30).
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
 
 #[allow(dead_code)]
 fn answer_prompts(runner: &mut GameRunner) {
@@ -95,7 +103,6 @@ fn play_land(runner: &mut GameRunner, land: engine::types::identifiers::ObjectId
     runner.advance_until_stack_empty();
 }
 
-
 // ---------------------------------------------------------------- Deepway Navigator
 
 const DEEPWAY_NAVIGATOR: &str = "Flash\nWhen this creature enters, untap each other Merfolk you control.\nAs long as you attacked with three or more Merfolk this turn, Merfolk you control get +1/+0.";
@@ -150,7 +157,286 @@ fn deepway_navigator_pumps_merfolk_after_three_merfolk_attack() {
 #[test]
 fn deepway_navigator_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Deepway Navigator", &["Creature", "Merfolk", "Wizard"], &["Flash"], DEEPWAY_NAVIGATOR),
+        gaps_with_keywords(
+            "Deepway Navigator",
+            &["Creature", "Merfolk", "Wizard"],
+            &["Flash"],
+            DEEPWAY_NAVIGATOR
+        ),
         Vec::<String>::new()
     );
+}
+
+// ---------------------------------------------------------------- Enchant restrictions
+
+/// Adds an Aura with the printed Enchant keyword to P0's hand, costed {0}.
+fn add_aura(scenario: &mut GameScenario, name: &str, oracle: &str) -> ObjectId {
+    scenario
+        .add_spell_to_hand(P0, name, false)
+        .from_oracle_text_with_keywords(&["Enchant"], oracle)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(ManaCost::generic(0))
+        .id()
+}
+
+/// Starts casting `aura` and returns the objects offered as its target.
+fn aura_targets(runner: &mut GameRunner, aura: ObjectId) -> Vec<ObjectId> {
+    assert!(
+        runner.state().objects[&aura]
+            .keywords
+            .iter()
+            .any(|k| matches!(k, Keyword::Enchant(_))),
+        "the Aura must carry a parsed Enchant keyword"
+    );
+    let card_id = runner.state().objects[&aura].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: aura,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast the Aura");
+    match &runner.state().waiting_for {
+        WaitingFor::TargetSelection { target_slots, .. } => target_slots
+            .iter()
+            .flat_map(|s| s.legal_targets.iter())
+            .filter_map(|t| match t {
+                TargetRef::Object(o) => Some(*o),
+                _ => None,
+            })
+            .collect(),
+        other => panic!("expected Aura target selection, got {other:?}"),
+    }
+}
+
+fn colored_creature(
+    scenario: &mut GameScenario,
+    player: PlayerId,
+    name: &str,
+    color: ManaColor,
+) -> ObjectId {
+    scenario
+        .add_creature(player, name, 2, 2)
+        .with_color(vec![color])
+        .id()
+}
+
+const CALL_TO_SERVE: &str = "Enchant nonblack creature\nEnchanted creature gets +1/+2, has flying, and is an Angel in addition to its other types.";
+
+#[test]
+fn call_to_serve_enchants_only_nonblack_creatures() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let black = colored_creature(&mut scenario, P1, "Black Bear", ManaColor::Black);
+    let white = colored_creature(&mut scenario, P1, "White Bear", ManaColor::White);
+    let blue = colored_creature(&mut scenario, P0, "Blue Bear", ManaColor::Blue);
+    let aura = add_aura(&mut scenario, "Call to Serve", CALL_TO_SERVE);
+    let mut runner = scenario.build();
+    let legal = aura_targets(&mut runner, aura);
+    assert!(legal.contains(&white) && legal.contains(&blue), "{legal:?}");
+    assert!(!legal.contains(&black), "{legal:?}");
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(white)],
+        })
+        .expect("target the white creature");
+    runner.advance_until_stack_empty();
+    let host = &runner.state().objects[&white];
+    assert_eq!((host.power, host.toughness), (Some(3), Some(4)));
+    assert!(host.card_types.subtypes.iter().any(|s| s == "Angel"));
+    assert!(host.has_keyword(&Keyword::Flying));
+}
+
+const WURMWEAVER_COIL: &str = "Enchant green creature\nEnchanted creature gets +6/+6.\n{G}{G}{G}, Sacrifice this Aura: Create a 6/6 green Wurm creature token.";
+
+#[test]
+fn wurmweaver_coil_enchants_only_green_creatures() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let green = colored_creature(&mut scenario, P0, "Green Bear", ManaColor::Green);
+    let red = colored_creature(&mut scenario, P0, "Red Bear", ManaColor::Red);
+    let other_green = colored_creature(&mut scenario, P1, "Their Green Bear", ManaColor::Green);
+    let aura = add_aura(&mut scenario, "Wurmweaver Coil", WURMWEAVER_COIL);
+    let mut runner = scenario.build();
+    let legal = aura_targets(&mut runner, aura);
+    assert!(
+        legal.contains(&green) && legal.contains(&other_green),
+        "{legal:?}"
+    );
+    assert!(!legal.contains(&red), "{legal:?}");
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(green)],
+        })
+        .expect("target the green creature");
+    runner.advance_until_stack_empty();
+    let host = &runner.state().objects[&green];
+    assert_eq!((host.power, host.toughness), (Some(8), Some(8)));
+}
+
+const MINIMUS_CONTAINMENT: &str = "Enchant nonland permanent\nEnchanted permanent is a Treasure artifact with \"{T}, Sacrifice this artifact: Add one mana of any color,\" and it loses all other abilities. (If it was a creature, it's no longer a creature.)";
+
+#[test]
+fn minimus_containment_enchants_nonland_permanents_only() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let creature = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let land = scenario.add_basic_land(P1, ManaColor::Green);
+    let artifact = scenario
+        .add_creature(P0, "Trinket", 0, 0)
+        .as_artifact()
+        .id();
+    let aura = add_aura(&mut scenario, "Minimus Containment", MINIMUS_CONTAINMENT);
+    let mut runner = scenario.build();
+    let legal = aura_targets(&mut runner, aura);
+    assert!(
+        legal.contains(&creature) && legal.contains(&artifact),
+        "{legal:?}"
+    );
+    assert!(!legal.contains(&land), "{legal:?}");
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(creature)],
+        })
+        .expect("target the creature");
+    runner.advance_until_stack_empty();
+    let host = &runner.state().objects[&creature];
+    assert!(!host.card_types.core_types.contains(&CoreType::Creature));
+    assert!(host.card_types.core_types.contains(&CoreType::Artifact));
+    assert!(host.card_types.subtypes.iter().any(|s| s == "Treasure"));
+}
+
+const SOUL_TITHE: &str = "Enchant nonland permanent\nAt the beginning of the upkeep of enchanted permanent's controller, that player sacrifices it unless they pay {X}, where X is its mana value.";
+
+#[test]
+fn soul_tithe_enchants_nonland_and_sacrifices_unpaid() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let creature = scenario
+        .add_creature(P1, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let land = scenario.add_basic_land(P1, ManaColor::Green);
+    let artifact = scenario
+        .add_creature(P0, "Trinket", 0, 0)
+        .as_artifact()
+        .id();
+    let aura = add_aura(&mut scenario, "Soul Tithe", SOUL_TITHE);
+    let mut runner = scenario.build();
+    let legal = aura_targets(&mut runner, aura);
+    assert!(
+        legal.contains(&creature) && legal.contains(&artifact),
+        "{legal:?}"
+    );
+    assert!(!legal.contains(&land), "{legal:?}");
+
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(creature)],
+        })
+        .expect("target the creature");
+    runner.advance_until_stack_empty();
+    // P0's own upkeep never asks: the trigger is the HOST controller's upkeep.
+    // P1 declines to pay {2} (the Bear's mana value): the Bear is sacrificed and
+    // the Aura, not the Bear's controller's other permanents, follows it.
+    answer_upkeep_unless(&mut runner, P1, false);
+    assert_eq!(runner.state().objects[&creature].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&artifact].zone, Zone::Battlefield);
+}
+
+#[test]
+fn soul_tithe_keeps_the_permanent_when_paid() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let creature = scenario
+        .add_creature(P1, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    scenario.add_basic_land(P1, ManaColor::Green);
+    scenario.add_basic_land(P1, ManaColor::Green);
+    let artifact = scenario
+        .add_creature(P0, "Trinket", 0, 0)
+        .as_artifact()
+        .id();
+    let aura = add_aura(&mut scenario, "Soul Tithe", SOUL_TITHE);
+    let mut runner = scenario.build();
+    let _ = aura_targets(&mut runner, aura);
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(creature)],
+        })
+        .expect("target the creature");
+    runner.advance_until_stack_empty();
+    answer_upkeep_unless(&mut runner, P1, true);
+    assert_eq!(runner.state().objects[&creature].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&aura].zone, Zone::Battlefield);
+    let untapped_forests = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.name == "Forest" && o.zone == Zone::Battlefield && !o.tapped)
+        .count();
+    assert_eq!(untapped_forests, 0, "X = 2 was paid with both Forests");
+    let _ = artifact;
+}
+
+/// Passes priority until `player`'s upkeep trigger asks for its "unless" payment,
+/// answers it with `pay`, and returns once that upkeep's stack is empty.
+fn answer_upkeep_unless(runner: &mut GameRunner, player: PlayerId, pay: bool) {
+    for _ in 0..200 {
+        let state = runner.state();
+        if let WaitingFor::UnlessPayment { player: payer, .. } = &state.waiting_for {
+            assert_eq!(*payer, player, "the host's controller pays");
+            assert_eq!(state.phase, Phase::Upkeep);
+            runner
+                .act(GameAction::PayUnlessCost { pay })
+                .expect("answer the unless cost");
+            answer_prompts(runner);
+            return;
+        }
+        assert!(
+            !(state.active_player == player && state.phase == Phase::Draw),
+            "the upkeep passed without asking for the payment"
+        );
+        if matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            runner.pass_both_players();
+        } else {
+            answer_prompts(runner);
+        }
+    }
+    panic!("never reached {player:?}'s upkeep");
+}
+
+const GIANTS_GRASP: &str = "Enchant Giant you control\nWhen this Aura enters, gain control of target nonland permanent for as long as this Aura remains on the battlefield.";
+
+#[test]
+fn giants_grasp_enchants_only_your_giants() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let my_giant = scenario
+        .add_creature(P0, "Hill Giant", 3, 3)
+        .with_subtypes(vec!["Giant"])
+        .id();
+    let their_giant = scenario
+        .add_creature(P1, "Other Giant", 3, 3)
+        .with_subtypes(vec!["Giant"])
+        .id();
+    let my_bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let my_other_giant = scenario
+        .add_creature(P0, "Stone Giant", 3, 4)
+        .with_subtypes(vec!["Giant"])
+        .id();
+    let aura = add_aura(&mut scenario, "Giant's Grasp", GIANTS_GRASP);
+    let mut runner = scenario.build();
+    let mut legal = aura_targets(&mut runner, aura);
+    legal.sort();
+    let mut mine = vec![my_giant, my_other_giant];
+    mine.sort();
+    assert_eq!(legal, mine, "only P0's Giants: {legal:?}");
+    assert!(!legal.contains(&their_giant) && !legal.contains(&my_bear));
 }

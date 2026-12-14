@@ -1214,8 +1214,23 @@ pub fn parse_enchant_type_leg(input: &str) -> OracleResult<'_, TypeFilter> {
         value(TypeFilter::Subtype("Island".to_string()), tag("island")),
         value(TypeFilter::Subtype("Swamp".to_string()), tag("swamp")),
         value(TypeFilter::Subtype("Mountain".to_string()), tag("mountain")),
+        // CR 205.3m + CR 702.5a: a creature type ("Enchant Giant you control" —
+        // Giant's Grasp; "Enchant Wall" — Animate Wall).
+        parse_creature_subtype_enchant_leg,
     ))
     .parse(input)
+}
+
+fn parse_creature_subtype_enchant_leg(input: &str) -> OracleResult<'_, TypeFilter> {
+    match parse_subtype(input) {
+        Some((subtype, consumed)) if noncreature_subtype_set(&subtype).is_none() => {
+            Ok((&input[consumed..], TypeFilter::Subtype(subtype)))
+        }
+        _ => Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        ))),
+    }
 }
 
 fn parse_artifact_subtype_enchant_leg(input: &str) -> OracleResult<'_, TypeFilter> {
@@ -1253,6 +1268,24 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
         },
     ))
     .parse(input)?;
+    // CR 105.2 + CR 702.5a: a color adjective ("green creature", "nonblack
+    // creature" — Wurmweaver Coil, Call to Serve).
+    let (input, color) = opt(terminated(
+        alt((
+            map(preceded(parse_non_prefix, parse_color), |color| {
+                FilterProp::NotColor { color }
+            }),
+            map(parse_color, |color| FilterProp::HasColor { color }),
+        )),
+        space1,
+    ))
+    .parse(input)?;
+    // CR 205.4a: "nonbasic land".
+    let (input, not_supertype) = opt(terminated(
+        preceded(parse_non_prefix, parse_supertype_word),
+        space1,
+    ))
+    .parse(input)?;
     let (input, supertype) = opt(parse_supertype_prefix).parse(input)?;
     let (input, excluded_subtype) = opt(parse_enchant_negated_subtype_prefix).parse(input)?;
     let (input, type_filter) = parse_enchant_type_leg(input)?;
@@ -1262,6 +1295,8 @@ pub fn parse_enchant_qualified_type_leg(input: &str) -> OracleResult<'_, TypedFi
     }
     let properties = status
         .into_iter()
+        .chain(color)
+        .chain(not_supertype.map(|value| FilterProp::NotSupertype { value }))
         .chain(supertype.map(|value| FilterProp::HasSupertype { value }))
         .collect();
     Ok((input, typed.properties(properties)))
@@ -1274,7 +1309,14 @@ fn parse_enchant_negated_subtype_prefix(input: &str) -> OracleResult<'_, TypeFil
     map_opt(
         terminated(preceded(parse_non_prefix, parse_type_filter_word), space1),
         |type_filter| match type_filter {
-            subtype @ TypeFilter::Subtype(_) => Some(TypeFilter::Non(Box::new(subtype))),
+            // CR 205.2a: "nonland permanent" (Soul Tithe, Minimus Containment)
+            // excludes a core type the same way.
+            excluded @ (TypeFilter::Subtype(_)
+            | TypeFilter::Land
+            | TypeFilter::Creature
+            | TypeFilter::Artifact
+            | TypeFilter::Enchantment
+            | TypeFilter::Planeswalker) => Some(TypeFilter::Non(Box::new(excluded))),
             _ => None,
         },
     )
@@ -1286,6 +1328,8 @@ fn parse_enchant_negated_subtype_prefix(input: &str) -> OracleResult<'_, TypeFil
 pub fn parse_enchant_controller_suffix(input: &str) -> OracleResult<'_, ControllerRef> {
     alt((
         value(ControllerRef::You, tag(" you control")),
+        // CR 109.4: "you don't control" — any other player's.
+        value(ControllerRef::Opponent, tag(" you don't control")),
         value(ControllerRef::Opponent, tag(" an opponent controls")),
         value(ControllerRef::Opponent, tag(" opponent controls")),
     ))

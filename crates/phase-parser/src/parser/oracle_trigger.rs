@@ -14647,6 +14647,17 @@ fn trigger_object_pronoun_ref_for_condition(
         return Some(TargetFilter::SelfRef);
     }
 
+    // CR 303.4e + CR 608.2k: "at the beginning of the upkeep of enchanted
+    // permanent's controller, that player sacrifices it" (Soul Tithe) — the only
+    // object the condition introduces is the enchanted permanent, so a bare "it"
+    // names it, not the Aura. `ParentTarget` is the binding "that creature" gets
+    // in the same frame (Slow Motion): for an Aura's phase trigger it resolves to
+    // the attached permanent.
+    if nom_primitives::scan_at_word_boundaries(&lower, parse_enchanted_controller_phrase).is_some()
+    {
+        return Some(TargetFilter::ParentTarget);
+    }
+
     // CR 509.3a + CR 608.2k + CR 603.7e: a self-subject block condition that names
     // no other object ("~ blocks" / "~ attacks or blocks") introduces only the
     // source, so a bare "it" in the body names it. Without the pin, `ParentTarget`
