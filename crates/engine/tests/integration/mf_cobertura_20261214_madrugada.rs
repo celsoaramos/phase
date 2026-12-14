@@ -534,3 +534,48 @@ fn nevinyrral_has_hexproof_from_each_listed_type() {
     assert!(!can_target(their_enchantment));
     assert!(can_target(their_instant));
 }
+
+// ---------------------------------------------------------------- Shadows' Verdict
+
+const SHADOWS_VERDICT: &str = "Exile all creatures and planeswalkers with mana value 3 or less from the battlefield and all creature and planeswalker cards with mana value 3 or less from all graveyards.";
+
+#[test]
+fn shadows_verdict_exiles_both_populations() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let small = scenario
+        .add_creature(P1, "Small", 2, 2)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let big = scenario
+        .add_creature(P1, "Big", 4, 4)
+        .with_mana_cost(ManaCost::generic(4))
+        .id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P1, "Walker", "Test", 3, "[+1]: You gain 1 life.")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let dead_small = scenario
+        .add_creature_to_graveyard(P0, "Dead Small", 1, 1)
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let dead_big = scenario
+        .add_creature_to_graveyard(P1, "Dead Big", 5, 5)
+        .with_mana_cost(ManaCost::generic(5))
+        .id();
+    let land = scenario.add_basic_land(P1, ManaColor::Green);
+    let verdict = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shadows' Verdict", false, SHADOWS_VERDICT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(verdict).resolve();
+    runner.advance_until_stack_empty();
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    assert_eq!(zone(small), Zone::Exile);
+    assert_eq!(zone(walker), Zone::Exile);
+    assert_eq!(zone(dead_small), Zone::Exile);
+    assert_eq!(zone(big), Zone::Battlefield);
+    assert_eq!(zone(dead_big), Zone::Graveyard);
+    assert_eq!(zone(land), Zone::Battlefield);
+}

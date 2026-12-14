@@ -23244,6 +23244,25 @@ fn try_parse_verb_and_target<'a>(
             ));
         }
         let (parsed_target, rem) = parse_target_with_ctx(rest, ctx);
+        // CR 406.2 + CR 608.2c: "exile all <A> from <zone> and all <B> from
+        // <zone>" (Shadows' Verdict) is ONE exile over two zoned populations;
+        // claim the whole clause so the second is not split off verb-less.
+        if let Some(target) =
+            imperative::try_parse_second_zoned_population(&parsed_target, rem, ctx)
+        {
+            return Some((
+                TargetedImperativeAst::ZoneCounterProxy(Box::new(
+                    ZoneCounterImperativeAst::Exile {
+                        origin: None,
+                        target,
+                        all: true,
+                        enter_with_counters: vec![],
+                        multi_target: None,
+                    },
+                )),
+                "",
+            ));
+        }
         // CR 701.5a: "exile all spells" must constrain to the stack.
         let target = if scan_contains_phrase(rest_lower, "spell") {
             constrain_filter_to_stack(parsed_target)

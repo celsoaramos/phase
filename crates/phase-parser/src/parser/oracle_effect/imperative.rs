@@ -3489,6 +3489,67 @@ pub(super) fn try_parse_multi_zone_player_exile(
 /// AND the operand is fully consumed (only trailing punctuation may remain), so
 /// pure type unions ("all creatures and artifacts") keep the existing type-union
 /// path and no trailing fragment is ever silently dropped.
+/// CR 406.2 + CR 608.2c: "exile all <A> from <zone> and all <B> from <zone>"
+/// (Shadows' Verdict: "… from the battlefield and all creature and planeswalker
+/// cards with mana value 3 or less from all graveyards") — one exile over the
+/// union of two populations, each carrying its own zone. Both legs must name a
+/// zone and the second must consume the rest of the clause; anything else
+/// declines so the caller keeps its existing reading.
+fn legs_span_several_zones(filter: &TargetFilter) -> bool {
+    fn collect(f: &TargetFilter, out: &mut Vec<Zone>) {
+        match f {
+            TargetFilter::Typed(tf) => {
+                for p in &tf.properties {
+                    match p {
+                        FilterProp::InZone { zone } => out.push(*zone),
+                        FilterProp::InAnyZone { zones } => out.extend(zones.iter().copied()),
+                        _ => {}
+                    }
+                }
+            }
+            TargetFilter::Or { filters } => filters.iter().for_each(|f| collect(f, out)),
+            _ => {}
+        }
+    }
+    let mut zones = Vec::new();
+    collect(filter, &mut zones);
+    zones.sort_by_key(|z| format!("{z:?}"));
+    zones.dedup();
+    zones.len() > 1
+}
+
+pub(super) fn try_parse_second_zoned_population(
+    first: &TargetFilter,
+    rem: &str,
+    ctx: &mut ParseContext,
+) -> Option<TargetFilter> {
+    let rem_lower = rem.to_ascii_lowercase();
+    let (after, _) = tag::<_, _, OracleError<'_>>(" and all ")
+        .parse(rem_lower.as_str())
+        .ok()?;
+    let second_text = &rem[rem.len() - after.len()..];
+    let (second, rem2) = parse_mass_type_union(second_text, ctx);
+    if !rem2.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let zoned = |f: &TargetFilter| {
+        fn every_leg_zoned(f: &TargetFilter) -> bool {
+            match f {
+                TargetFilter::Typed(tf) => tf.properties.iter().any(|p| {
+                    matches!(p, FilterProp::InZone { .. } | FilterProp::InAnyZone { .. })
+                }),
+                TargetFilter::Or { filters } => filters.iter().all(every_leg_zoned),
+                _ => false,
+            }
+        }
+        every_leg_zoned(f)
+    };
+    if !zoned(first) || !zoned(&second) {
+        return None;
+    }
+    Some(merge_or_filters(first.clone(), second))
+}
+
 pub(super) fn try_parse_mass_exile_permanents_and_zones(
     rest: &str,
     rest_lower: &str,
@@ -12294,6 +12355,15 @@ pub(super) fn parse_exile_ast(
         // "all B"/"all C" legs into verb-less sub-abilities (Everything Comes to
         // Dust). Union legs span card types (205.2a) and subtypes (205.3a).
         let (parsed_target, _rem) = parse_mass_type_union(rest, ctx);
+        if let Some(target) = try_parse_second_zoned_population(&parsed_target, _rem, ctx) {
+            return Some(ZoneCounterImperativeAst::Exile {
+                origin: None,
+                target,
+                all: true,
+                enter_with_counters: vec![],
+                multi_target: None,
+            });
+        }
         #[cfg(debug_assertions)]
         assert_no_compound_remainder(_rem, text);
         // CR 109.2b + CR 701.13a: "exile all spells" must scope to the stack, but
@@ -12321,6 +12391,14 @@ pub(super) fn parse_exile_ast(
             ctx,
             EffectScope::All,
         );
+        // CR 406.2 + CR 400.1: legs scoped to different zones (Shadows' Verdict:
+        // the battlefield and all graveyards) leave the origin open, so the scan
+        // covers every zone the legs name.
+        let origin = if legs_span_several_zones(&target) {
+            None
+        } else {
+            origin
+        };
         // CR 400.1 + CR 608.2c: "… from that player's hand" names ONE player's
         // zone. A filter that bound no owner/controller would sweep every
         // player's zone (Elder Brain: "exile all cards from that player's hand"),
