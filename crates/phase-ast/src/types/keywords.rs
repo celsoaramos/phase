@@ -3572,9 +3572,18 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
         rest = after;
     }
     let (after, core) = alt((
-        value(TypeFilter::Creature, alt((tag::<_, _, E<'_>>("creatures"), tag("creature")))),
-        value(TypeFilter::Artifact, alt((tag("artifacts"), tag("artifact")))),
-        value(TypeFilter::Enchantment, alt((tag("enchantments"), tag("enchantment")))),
+        value(
+            TypeFilter::Creature,
+            alt((tag::<_, _, E<'_>>("creatures"), tag("creature"))),
+        ),
+        value(
+            TypeFilter::Artifact,
+            alt((tag("artifacts"), tag("artifact"))),
+        ),
+        value(
+            TypeFilter::Enchantment,
+            alt((tag("enchantments"), tag("enchantment"))),
+        ),
         value(TypeFilter::Instant, tag("instant")),
         value(TypeFilter::Sorcery, tag("sorcery")),
     ))
@@ -4637,7 +4646,10 @@ mod tests {
             typed("creatures your opponents control").controller,
             Some(ControllerRef::Opponent)
         );
-        assert_eq!(typed("instant spells").type_filters, vec![TypeFilter::Instant]);
+        assert_eq!(
+            typed("instant spells").type_filters,
+            vec![TypeFilter::Instant]
+        );
         for bare in ["creatures", "dragons", "instants", "artifacts"] {
             assert!(
                 matches!(parse_protection_target(bare), ProtectionTarget::CardType(_)),

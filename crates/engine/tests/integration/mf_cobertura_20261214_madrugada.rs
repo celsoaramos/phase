@@ -473,7 +473,10 @@ fn giants_grasp_steals_a_nonland_permanent_while_it_stays() {
         .flat_map(|s| s.legal_targets.iter())
         .collect();
     assert!(legal.contains(&&TargetRef::Object(their_bear)), "{legal:?}");
-    assert!(!legal.contains(&&TargetRef::Object(their_land)), "{legal:?}");
+    assert!(
+        !legal.contains(&&TargetRef::Object(their_land)),
+        "{legal:?}"
+    );
     runner
         .act(GameAction::SelectTargets {
             targets: vec![TargetRef::Object(their_bear)],
@@ -601,7 +604,12 @@ fn plus_two_mace_gives_plus_two_plus_two() {
     state.objects.get_mut(&bear).unwrap().attachments.push(mace);
     state.layers_dirty.mark_full();
     engine::game::layers::evaluate_layers(runner.state_mut());
-    let p_t = |id: ObjectId| (runner.state().objects[&id].power, runner.state().objects[&id].toughness);
+    let p_t = |id: ObjectId| {
+        (
+            runner.state().objects[&id].power,
+            runner.state().objects[&id].toughness,
+        )
+    };
     assert_eq!(p_t(bear), (Some(4), Some(4)));
     assert_eq!(p_t(other), (Some(2), Some(2)));
 }
@@ -677,7 +685,10 @@ fn raggadragga_untaps_attackers_with_a_mana_ability() {
 
 fn protected_from(runner: &GameRunner, target: ObjectId, source: ObjectId) -> bool {
     let state = runner.state();
-    engine::game::keywords::protection_prevents_from(&state.objects[&target], &state.objects[&source])
+    engine::game::keywords::protection_prevents_from(
+        &state.objects[&target],
+        &state.objects[&source],
+    )
 }
 
 #[test]
@@ -728,7 +739,10 @@ fn spare_from_evil_protects_from_non_human_creatures() {
     runner.cast(spare).resolve();
     runner.advance_until_stack_empty();
     assert!(protected_from(&runner, mine, beast));
-    assert!(!protected_from(&runner, mine, human), "Humans still reach it");
+    assert!(
+        !protected_from(&runner, mine, human),
+        "Humans still reach it"
+    );
 }
 
 #[test]
@@ -751,8 +765,14 @@ fn crypsis_protects_from_creatures_opponents_control() {
     runner.cast(crypsis).target_object(mine).resolve();
     runner.advance_until_stack_empty();
     assert!(protected_from(&runner, mine, theirs));
-    assert!(!protected_from(&runner, mine, my_other), "own creatures are not opponents'");
-    assert!(!protected_from(&runner, my_other, theirs), "only the target gains it");
+    assert!(
+        !protected_from(&runner, mine, my_other),
+        "own creatures are not opponents'"
+    );
+    assert!(
+        !protected_from(&runner, my_other, theirs),
+        "only the target gains it"
+    );
 }
 
 #[test]
@@ -790,7 +810,10 @@ fn devoted_caretaker_protects_from_instant_and_sorcery_spells() {
         runner.state_mut().objects.get_mut(&spell).unwrap().zone = Zone::Stack;
         assert!(protected_from(&runner, caretaker, spell));
     }
-    assert!(!protected_from(&runner, caretaker, bear), "creatures still reach it");
+    assert!(
+        !protected_from(&runner, caretaker, bear),
+        "creatures still reach it"
+    );
 }
 
 // ---------------------------------------------------------------- Hadana's Climb
@@ -829,7 +852,10 @@ fn climb_draws(counters_before: u32) -> bool {
     answer_prompts_picking(&mut runner, bear);
     runner.advance_until_stack_empty();
     assert_eq!(
-        runner.state().objects[&bear].counters.get(&CounterType::Plus1Plus1).copied(),
+        runner.state().objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied(),
         Some(counters_before + 1)
     );
     runner.state().players[0].hand.len() > hand_before
@@ -838,12 +864,19 @@ fn climb_draws(counters_before: u32) -> bool {
 #[test]
 fn hadanas_climb_gate_reads_the_targeted_creature() {
     assert!(climb_draws(2), "two plus the new counter is three");
-    assert!(!climb_draws(1), "two counters do not pass, even with a 5-counter creature beside it");
+    assert!(
+        !climb_draws(1),
+        "two counters do not pass, even with a 5-counter creature beside it"
+    );
 }
 
 #[test]
 fn hadanas_climb_has_no_coverage_gaps() {
-    let gaps = gaps("Hadana's Climb", &["Legendary", "Enchantment"], HADANAS_CLIMB);
+    let gaps = gaps(
+        "Hadana's Climb",
+        &["Legendary", "Enchantment"],
+        HADANAS_CLIMB,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -865,9 +898,24 @@ fn hydra_trainer_counts_every_counter_on_your_permanents() {
     let theirs = scenario.add_creature(P1, "Their Hydra", 2, 2).id();
     let mut runner = scenario.build();
     let state = runner.state_mut();
-    state.objects.get_mut(&pet).unwrap().counters.insert(CounterType::Plus1Plus1, 2);
-    state.objects.get_mut(&relic).unwrap().counters.insert(CounterType::Generic("charge".into()), 1);
-    state.objects.get_mut(&theirs).unwrap().counters.insert(CounterType::Plus1Plus1, 4);
+    state
+        .objects
+        .get_mut(&pet)
+        .unwrap()
+        .counters
+        .insert(CounterType::Plus1Plus1, 2);
+    state
+        .objects
+        .get_mut(&relic)
+        .unwrap()
+        .counters
+        .insert(CounterType::Generic("charge".into()), 1);
+    state
+        .objects
+        .get_mut(&theirs)
+        .unwrap()
+        .counters
+        .insert(CounterType::Plus1Plus1, 4);
     runner.advance_to_combat();
     runner
         .declare_attackers(&[(trainer, AttackTarget::Player(P1))])
@@ -875,7 +923,9 @@ fn hydra_trainer_counts_every_counter_on_your_permanents() {
     for _ in 0..12 {
         match &runner.state().waiting_for {
             WaitingFor::ExertChoice { .. } => {
-                runner.act(GameAction::ChooseExert { exert: true }).expect("exert");
+                runner
+                    .act(GameAction::ChooseExert { exert: true })
+                    .expect("exert");
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
             _ => answer_prompts_picking(&mut runner, pet),
@@ -906,7 +956,11 @@ fn crimson_end_step_life(mine: bool, theirs: bool) -> i32 {
     let mut runner = scenario.build();
     let state = runner.state_mut();
     state.objects.get_mut(&my_commander).unwrap().is_commander = mine;
-    state.objects.get_mut(&their_commander).unwrap().is_commander = theirs;
+    state
+        .objects
+        .get_mut(&their_commander)
+        .unwrap()
+        .is_commander = theirs;
     let before = runner.state().players[0].life;
     runner.advance_to_combat();
     runner.declare_attackers(&[]).expect("no attack");
@@ -973,7 +1027,6 @@ fn withercrown_costs_a_life_unless_the_creature_is_sacrificed() {
     );
 }
 
-
 // ---------------------------------------------------------------- Skyfire Phoenix
 
 const SKYFIRE_PHOENIX: &str = "Flying, haste\nWhen you cast your commander, return this card from your graveyard to the battlefield.";
@@ -990,7 +1043,12 @@ fn skyfire_returns_when_casting(commander: bool) -> Zone {
         .with_mana_cost(ManaCost::generic(0))
         .id();
     let mut runner = scenario.build();
-    runner.state_mut().objects.get_mut(&spell).unwrap().is_commander = commander;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&spell)
+        .unwrap()
+        .is_commander = commander;
     runner.cast(spell).resolve();
     answer_prompts(&mut runner);
     runner.advance_until_stack_empty();
@@ -1034,7 +1092,11 @@ fn jon_draws_when_attacked_by(lent: bool) -> usize {
 
 #[test]
 fn jon_irenicus_draws_when_a_creature_you_own_attacks_for_someone_else() {
-    assert_eq!(jon_draws_when_attacked_by(false), 0, "the opponent's own creature");
+    assert_eq!(
+        jon_draws_when_attacked_by(false),
+        0,
+        "the opponent's own creature"
+    );
     assert_eq!(jon_draws_when_attacked_by(true), 1);
 }
 
@@ -1112,5 +1174,8 @@ fn evin_makes_one_treasure_per_turn_for_creature_sacrifices() {
         1,
         "two sacrifices in one turn make one Treasure"
     );
-    assert_eq!(evin_treasures(&["Each opponent sacrifices an artifact."]), 0);
+    assert_eq!(
+        evin_treasures(&["Each opponent sacrifices an artifact."]),
+        0
+    );
 }

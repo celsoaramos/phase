@@ -21579,12 +21579,14 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
             let mut def = make_base();
             def.mode = TriggerMode::SpellCast;
             def.valid_target = Some(TargetFilter::Controller);
-            def.valid_card = Some(TargetFilter::Typed(TypedFilter::default().properties(vec![
-                FilterProp::IsCommander,
-                FilterProp::Owned {
-                    controller: ControllerRef::You,
-                },
-            ])));
+            def.valid_card = Some(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![
+                    FilterProp::IsCommander,
+                    FilterProp::Owned {
+                        controller: ControllerRef::You,
+                    },
+                ],
+            )));
             return Some((TriggerMode::SpellCast, def));
         }
     }
@@ -24975,17 +24977,16 @@ fn try_parse_sacrifice_trigger(
     }
     // CR 603.2c + CR 701.21: "one or more players sacrifice one or more
     // <filter>" (Evin, Waterdeep Opportunist) — any player, batched.
-    let (after_verb, actor, batched) = match tag::<_, _, OracleError<'_>>(
-        "one or more players sacrifice one or more ",
-    )
-    .parse(event)
-    {
-        Ok((rest, _)) => (rest, None, true),
-        Err(_) => {
-            let (rest, actor) = parse_sacrifice_actor.parse(event).ok()?;
-            (rest, actor, false)
-        }
-    };
+    let (after_verb, actor, batched) =
+        match tag::<_, _, OracleError<'_>>("one or more players sacrifice one or more ")
+            .parse(event)
+        {
+            Ok((rest, _)) => (rest, None, true),
+            Err(_) => {
+                let (rest, actor) = parse_sacrifice_actor.parse(event).ok()?;
+                (rest, actor, false)
+            }
+        };
 
     let (filter, remainder) = parse_trigger_subject(after_verb, &mut ParseContext::default());
 

@@ -3535,9 +3535,10 @@ pub(super) fn try_parse_second_zoned_population(
     let zoned = |f: &TargetFilter| {
         fn every_leg_zoned(f: &TargetFilter) -> bool {
             match f {
-                TargetFilter::Typed(tf) => tf.properties.iter().any(|p| {
-                    matches!(p, FilterProp::InZone { .. } | FilterProp::InAnyZone { .. })
-                }),
+                TargetFilter::Typed(tf) => tf
+                    .properties
+                    .iter()
+                    .any(|p| matches!(p, FilterProp::InZone { .. } | FilterProp::InAnyZone { .. })),
                 TargetFilter::Or { filters } => filters.iter().all(every_leg_zoned),
                 _ => false,
             }
