@@ -1063,3 +1063,54 @@ fn divine_sacrament_adds_the_threshold_bonus() {
     assert_eq!(divine_sacrament_powers(6), (Some(3), Some(2)));
     assert_eq!(divine_sacrament_powers(7), (Some(4), Some(2)));
 }
+
+// ---------------------------------------------------------------- Evin, Waterdeep Opportunist
+
+const EVIN: &str = "Menace\nWard—Sacrifice a creature.\nEvin gets +2/+0 for each Treasure you control.\nWhenever one or more players sacrifice one or more creatures, you create a tapped Treasure token. This ability triggers only once each turn.";
+
+/// Casts each of `spells` (P0's, resolved in order) and returns P0's tapped Treasures.
+fn evin_treasures(spells: &[&str]) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Evin, Waterdeep Opportunist", 2, 3, EVIN);
+    scenario.add_creature(P1, "Bear", 2, 2);
+    scenario.add_creature(P1, "Other Bear", 2, 2);
+    scenario.add_artifact_from_oracle(P1, "Trinket", "");
+    let ids: Vec<ObjectId> = spells
+        .iter()
+        .enumerate()
+        .map(|(i, text)| {
+            scenario
+                .add_spell_to_hand_from_oracle(P0, &format!("Edict {i}"), false, text)
+                .with_mana_cost(ManaCost::generic(0))
+                .id()
+        })
+        .collect();
+    let mut runner = scenario.build();
+    for id in ids {
+        runner.cast(id).resolve();
+        answer_prompts(&mut runner);
+        runner.advance_until_stack_empty();
+    }
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| {
+            o.zone == Zone::Battlefield && o.controller == P0 && o.name == "Treasure" && o.tapped
+        })
+        .count()
+}
+
+#[test]
+fn evin_makes_one_treasure_per_turn_for_creature_sacrifices() {
+    assert_eq!(
+        evin_treasures(&[
+            "Each opponent sacrifices a creature.",
+            "Each opponent sacrifices a creature.",
+        ]),
+        1,
+        "two sacrifices in one turn make one Treasure"
+    );
+    assert_eq!(evin_treasures(&["Each opponent sacrifices an artifact."]), 0);
+}

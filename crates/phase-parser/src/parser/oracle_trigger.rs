@@ -24973,7 +24973,19 @@ fn try_parse_sacrifice_trigger(
         ))
         .parse(input)
     }
-    let (after_verb, actor) = parse_sacrifice_actor.parse(event).ok()?;
+    // CR 603.2c + CR 701.21: "one or more players sacrifice one or more
+    // <filter>" (Evin, Waterdeep Opportunist) — any player, batched.
+    let (after_verb, actor, batched) = match tag::<_, _, OracleError<'_>>(
+        "one or more players sacrifice one or more ",
+    )
+    .parse(event)
+    {
+        Ok((rest, _)) => (rest, None, true),
+        Err(_) => {
+            let (rest, actor) = parse_sacrifice_actor.parse(event).ok()?;
+            (rest, actor, false)
+        }
+    };
 
     let (filter, remainder) = parse_trigger_subject(after_verb, &mut ParseContext::default());
 
@@ -24992,8 +25004,13 @@ fn try_parse_sacrifice_trigger(
         return None;
     }
 
+    let mode = if batched {
+        TriggerMode::SacrificedOnce
+    } else {
+        TriggerMode::Sacrificed
+    };
     let mut def = make_base();
-    def.mode = TriggerMode::Sacrificed;
+    def.mode = mode.clone();
     def.valid_card = Some(match actor {
         Some(cr) => add_controller(filter, cr),
         None => filter,
@@ -25001,7 +25018,7 @@ fn try_parse_sacrifice_trigger(
     if let Some(constraint) = turn_constraint {
         def.constraint = Some(constraint);
     }
-    Some((TriggerMode::Sacrificed, def))
+    Some((mode, def))
 }
 
 // ---------------------------------------------------------------------------
