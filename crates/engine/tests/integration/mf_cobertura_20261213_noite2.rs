@@ -60,7 +60,11 @@ fn indestructible_counters(runner: &GameRunner, id: engine::types::identifiers::
     runner.state().objects[&id]
         .counters
         .iter()
-        .filter(|(kind, _)| format!("{kind:?}").to_lowercase().contains("indestructible"))
+        .filter(|(kind, _)| {
+            format!("{kind:?}")
+                .to_lowercase()
+                .contains("indestructible")
+        })
         .map(|(_, n)| *n)
         .sum()
 }
@@ -131,7 +135,11 @@ fn risona_after_being_attacked(block: bool) -> u32 {
             }
         }
     }
-    let assignments = if block { vec![(wall, attacker)] } else { vec![] };
+    let assignments = if block {
+        vec![(wall, attacker)]
+    } else {
+        vec![]
+    };
     runner
         .act(GameAction::DeclareBlockers { assignments })
         .expect("block");
@@ -213,7 +221,10 @@ fn pack_attack_counts_the_players_being_attacked() {
 
 #[test]
 fn pack_attack_has_no_coverage_gaps() {
-    assert_eq!(gaps("Pack Attack", &["Instant"], PACK_ATTACK), Vec::<String>::new());
+    assert_eq!(
+        gaps("Pack Attack", &["Instant"], PACK_ATTACK),
+        Vec::<String>::new()
+    );
 }
 
 /// Answers every pending prompt, preferring an action that names `pick`.
@@ -328,8 +339,15 @@ fn temur_war_shaman(accept: bool) -> (u32, bool) {
     }
     runner.cast(shaman).free_cast().resolve();
     runner.advance_until_stack_empty();
-    assert!(runner.state().battlefield.contains(&ogre), "the Ogre was manifested");
-    assert_eq!(runner.state().objects[&ogre].power, Some(2), "face down it is a 2/2");
+    assert!(
+        runner.state().battlefield.contains(&ogre),
+        "the Ogre was manifested"
+    );
+    assert_eq!(
+        runner.state().objects[&ogre].power,
+        Some(2),
+        "face down it is a 2/2"
+    );
     runner
         .act(GameAction::TurnFaceUp {
             object_id: ogre,
@@ -427,7 +445,10 @@ fn ichor_after_proliferate(zone: engine::types::zones::Zone) -> (bool, i32) {
     runner.cast(ichor).resolve();
     runner.advance_until_stack_empty();
     assert!(runner.state().battlefield.contains(&ichor));
-    (true, runner.state().objects[&ichor].power.unwrap_or_default())
+    (
+        true,
+        runner.state().objects[&ichor].power.unwrap_or_default(),
+    )
 }
 
 #[test]
@@ -483,7 +504,12 @@ fn ichor_aberration_attacks_only_at_seven_power() {
 #[test]
 fn ichor_aberration_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Ichor Aberration", &["Creature"], &["Flying", "Defender"], ICHOR_ABERRATION),
+        gaps_with_keywords(
+            "Ichor Aberration",
+            &["Creature"],
+            &["Flying", "Defender"],
+            ICHOR_ABERRATION
+        ),
         Vec::<String>::new()
     );
 }
@@ -594,7 +620,11 @@ fn cloister_gargoyle_grows_and_flies_once_you_complete_a_dungeon() {
         let power = runner.state().objects[&gargoyle].power;
         assert_eq!(
             (power, has_flying(&runner, gargoyle)),
-            if finish { (Some(3), true) } else { (Some(0), false) }
+            if finish {
+                (Some(3), true)
+            } else {
+                (Some(0), false)
+            }
         );
     }
 }
@@ -620,9 +650,21 @@ fn nadaar_pumps_your_other_creatures_once_you_complete_a_dungeon() {
 
 #[test]
 fn completed_a_dungeon_cards_have_no_coverage_gaps() {
-    assert_eq!(gaps("Cloister Gargoyle", &["Artifact", "Creature"], CLOISTER_GARGOYLE), Vec::<String>::new());
     assert_eq!(
-        gaps_with_keywords("Nadaar, Selfless Paladin", &["Legendary", "Creature"], &["Vigilance"], NADAAR),
+        gaps(
+            "Cloister Gargoyle",
+            &["Artifact", "Creature"],
+            CLOISTER_GARGOYLE
+        ),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        gaps_with_keywords(
+            "Nadaar, Selfless Paladin",
+            &["Legendary", "Creature"],
+            &["Vigilance"],
+            NADAAR
+        ),
         Vec::<String>::new()
     );
 }
@@ -673,7 +715,12 @@ fn rilsa_rael_adds_the_dungeon_bonus_only_after_a_completed_dungeon() {
 #[test]
 fn rilsa_rael_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Rilsa Rael, Kingpin", &["Legendary", "Creature"], &["Deathtouch"], RILSA_RAEL),
+        gaps_with_keywords(
+            "Rilsa Rael, Kingpin",
+            &["Legendary", "Creature"],
+            &["Deathtouch"],
+            RILSA_RAEL
+        ),
         Vec::<String>::new()
     );
 }
@@ -710,7 +757,11 @@ fn umbris_counts_only_cards_your_opponents_own_in_exile() {
 #[test]
 fn umbris_has_no_coverage_gaps() {
     assert_eq!(
-        gaps("Umbris, Fear Manifest", &["Legendary", "Creature", "Nightmare", "Horror"], UMBRIS),
+        gaps(
+            "Umbris, Fear Manifest",
+            &["Legendary", "Creature", "Nightmare", "Horror"],
+            UMBRIS
+        ),
         Vec::<String>::new()
     );
 }
@@ -733,7 +784,13 @@ fn gideon_champion_zero_makes_a_creature_as_big_as_his_loyalty() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let gideon = scenario
-        .add_planeswalker_from_oracle(P0, "Gideon, Champion of Justice", "Gideon", 6, GIDEON_CHAMPION)
+        .add_planeswalker_from_oracle(
+            P0,
+            "Gideon, Champion of Justice",
+            "Gideon",
+            6,
+            GIDEON_CHAMPION,
+        )
         .id();
     let mut runner = scenario.build();
     assert_eq!(runner.state().objects[&gideon].power, None);
@@ -741,7 +798,10 @@ fn gideon_champion_zero_makes_a_creature_as_big_as_his_loyalty() {
     runner.advance_until_stack_empty();
     let o = &runner.state().objects[&gideon];
     assert_eq!((o.power, o.toughness), (Some(6), Some(6)));
-    assert!(o.keywords.iter().any(|k| matches!(k, Keyword::Indestructible)));
+    assert!(o
+        .keywords
+        .iter()
+        .any(|k| matches!(k, Keyword::Indestructible)));
 }
 
 #[test]
@@ -749,7 +809,13 @@ fn gideon_champion_plus_one_counts_the_target_opponents_creatures() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let gideon = scenario
-        .add_planeswalker_from_oracle(P0, "Gideon, Champion of Justice", "Gideon", 4, GIDEON_CHAMPION)
+        .add_planeswalker_from_oracle(
+            P0,
+            "Gideon, Champion of Justice",
+            "Gideon",
+            4,
+            GIDEON_CHAMPION,
+        )
         .id();
     for i in 0..3 {
         scenario.add_creature(P1, &format!("Rival {i}"), 1, 1);
@@ -765,7 +831,11 @@ fn gideon_champion_plus_one_counts_the_target_opponents_creatures() {
 #[test]
 fn gideon_champion_has_no_coverage_gaps() {
     assert_eq!(
-        gaps("Gideon, Champion of Justice", &["Legendary", "Planeswalker", "Gideon"], GIDEON_CHAMPION),
+        gaps(
+            "Gideon, Champion of Justice",
+            &["Legendary", "Planeswalker", "Gideon"],
+            GIDEON_CHAMPION
+        ),
         Vec::<String>::new()
     );
 }
@@ -826,12 +896,16 @@ fn clowning_around_compares_the_roll_with_your_robot_count() {
 
 #[test]
 fn clowning_around_has_no_coverage_gaps() {
-    assert_eq!(gaps("Clowning Around", &["Sorcery"], CLOWNING_AROUND), Vec::<String>::new());
+    assert_eq!(
+        gaps("Clowning Around", &["Sorcery"], CLOWNING_AROUND),
+        Vec::<String>::new()
+    );
 }
 
 // ---------------------------------------------------------------- Bebop & Rocksteady
 
-const BEBOP_AND_ROCKSTEADY: &str = "Whenever Bebop & Rocksteady attack or block, sacrifice a permanent unless you discard a card.";
+const BEBOP_AND_ROCKSTEADY: &str =
+    "Whenever Bebop & Rocksteady attack or block, sacrifice a permanent unless you discard a card.";
 
 /// P1 attacks P0 with a 2/2; Bebop & Rocksteady (P0) blocks it when `block`.
 /// P0 holds one card and answers every prompt by discarding. Returns (P0 hand
@@ -861,7 +935,11 @@ fn bebop_blocks(block: bool) -> (usize, usize) {
             }
         }
     }
-    let assignments = if block { vec![(bebop, attacker)] } else { vec![] };
+    let assignments = if block {
+        vec![(bebop, attacker)]
+    } else {
+        vec![]
+    };
     runner
         .act(GameAction::DeclareBlockers { assignments })
         .expect("block");
@@ -886,7 +964,11 @@ fn bebop_blocks(block: bool) -> (usize, usize) {
     let state = runner.state();
     (
         state.players[0].hand.len(),
-        state.battlefield.iter().filter(|id| state.objects[id].controller == P0).count(),
+        state
+            .battlefield
+            .iter()
+            .filter(|id| state.objects[id].controller == P0)
+            .count(),
     )
 }
 
@@ -900,7 +982,11 @@ fn bebop_and_rocksteady_trigger_when_they_block() {
 #[test]
 fn bebop_and_rocksteady_have_no_coverage_gaps() {
     assert_eq!(
-        gaps("Bebop & Rocksteady", &["Legendary", "Creature", "Boar", "Rhino", "Mutant"], BEBOP_AND_ROCKSTEADY),
+        gaps(
+            "Bebop & Rocksteady",
+            &["Legendary", "Creature", "Boar", "Rhino", "Mutant"],
+            BEBOP_AND_ROCKSTEADY
+        ),
         Vec::<String>::new()
     );
 }
@@ -941,7 +1027,9 @@ fn vengeful_pharaoh(case: PharaohCase) -> (bool, bool) {
     } else {
         AttackTarget::Player(P0)
     };
-    runner.declare_attackers(&[(raider, target)]).expect("attack");
+    runner
+        .declare_attackers(&[(raider, target)])
+        .expect("attack");
     for _ in 0..32 {
         match &runner.state().waiting_for {
             WaitingFor::DeclareBlockers { .. } => break,
@@ -961,7 +1049,10 @@ fn vengeful_pharaoh(case: PharaohCase) -> (bool, bool) {
     for _ in 0..24 {
         let waiting = format!("{:?}", runner.state().waiting_for);
         if waiting.starts_with("Priority") && runner.state().stack.is_empty() {
-            if matches!(runner.state().phase, Phase::EndCombat | Phase::PostCombatMain) {
+            if matches!(
+                runner.state().phase,
+                Phase::EndCombat | Phase::PostCombatMain
+            ) {
                 break;
             }
             runner.act(GameAction::PassPriority).expect("pass");
@@ -988,14 +1079,22 @@ fn vengeful_pharaoh(case: PharaohCase) -> (bool, bool) {
 #[test]
 fn vengeful_pharaoh_answers_combat_damage_to_you_or_your_planeswalker() {
     assert_eq!(vengeful_pharaoh(PharaohCase::HitsYou), (true, true));
-    assert_eq!(vengeful_pharaoh(PharaohCase::HitsYourPlaneswalker), (true, true));
+    assert_eq!(
+        vengeful_pharaoh(PharaohCase::HitsYourPlaneswalker),
+        (true, true)
+    );
     assert_eq!(vengeful_pharaoh(PharaohCase::Blocked), (false, false));
 }
 
 #[test]
 fn vengeful_pharaoh_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_keywords("Vengeful Pharaoh", &["Creature", "Zombie"], &["Deathtouch"], VENGEFUL_PHARAOH),
+        gaps_with_keywords(
+            "Vengeful Pharaoh",
+            &["Creature", "Zombie"],
+            &["Deathtouch"],
+            VENGEFUL_PHARAOH
+        ),
         Vec::<String>::new()
     );
 }

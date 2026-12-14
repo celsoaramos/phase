@@ -6205,10 +6205,9 @@ fn parse_for_each_owned_cards_in_zones(input: &str) -> OracleResult<'_, Quantity
         [zone] => FilterProp::InZone { zone: *zone },
         _ => FilterProp::InAnyZone { zones },
     };
-    let population = TargetFilter::Typed(TypedFilter::card().properties(vec![
-        FilterProp::Owned { controller: owner },
-        zone_prop,
-    ]));
+    let population = TargetFilter::Typed(
+        TypedFilter::card().properties(vec![FilterProp::Owned { controller: owner }, zone_prop]),
+    );
     let filter = match description {
         None => population,
         Some(mut descriptions) => {

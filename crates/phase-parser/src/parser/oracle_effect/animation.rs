@@ -466,7 +466,11 @@ fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr,
         None => Vec::new(),
         Some(text) => {
             let items = split_token_keyword_list(text.trim());
-            let keywords: Vec<Keyword> = items.iter().copied().filter_map(map_token_keyword).collect();
+            let keywords: Vec<Keyword> = items
+                .iter()
+                .copied()
+                .filter_map(map_token_keyword)
+                .collect();
             if items.is_empty() || keywords.len() != items.len() {
                 return Err(oracle_err(input));
             }

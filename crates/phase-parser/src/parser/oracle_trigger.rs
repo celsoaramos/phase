@@ -16862,7 +16862,9 @@ fn try_parse_event(
         tag::<_, _, OracleError<'_>>("blocks"),
         terminated(
             tag("block"),
-            peek(not(nom::character::complete::satisfy(|c: char| c.is_ascii_alphabetic()))),
+            peek(not(nom::character::complete::satisfy(|c: char| {
+                c.is_ascii_alphabetic()
+            }))),
         ),
     ))
     .parse(rest)
