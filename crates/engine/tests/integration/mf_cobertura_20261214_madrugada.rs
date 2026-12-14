@@ -605,3 +605,39 @@ fn plus_two_mace_gives_plus_two_plus_two() {
     assert_eq!(p_t(bear), (Some(4), Some(4)));
     assert_eq!(p_t(other), (Some(2), Some(2)));
 }
+
+// ---------------------------------------------------------------- The Balrog, Durin's Bane
+
+const THE_BALROG: &str = "This spell costs {1} less to cast for each permanent sacrificed this turn.\nHaste\nThe Balrog can't be blocked except by legendary creatures.\nWhen The Balrog dies, destroy target artifact or creature an opponent controls.";
+
+#[test]
+fn the_balrog_costs_less_for_each_permanent_any_player_sacrificed() {
+    use engine::game::casting::effective_spell_cost;
+    use engine::types::mana::ManaCostShard;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P0, "My Bear", 2, 2);
+    scenario.add_creature(P1, "Their Bear", 2, 2);
+    let balrog = scenario
+        .add_creature_to_hand_from_oracle(P0, "The Balrog, Durin's Bane", 7, 5, THE_BALROG)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 5,
+            shards: vec![ManaCostShard::Black, ManaCostShard::Red],
+        })
+        .id();
+    let edict = scenario
+        .add_spell_to_hand_from_oracle(P0, "Edict", false, "Each player sacrifices a creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let generic = |runner: &GameRunner| match effective_spell_cost(runner.state(), P0, balrog) {
+        Some(ManaCost::Cost { generic, .. }) => generic,
+        other => panic!("unexpected cost {other:?}"),
+    };
+    assert_eq!(generic(&runner), 5, "nothing sacrificed yet");
+    runner.cast(edict).resolve();
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(generic(&runner), 3, "one permanent from each player");
+}
