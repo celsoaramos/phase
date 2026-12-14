@@ -5041,7 +5041,13 @@ fn parse_type_phrase_folding_unbound<'a>(
     {
         let after_ws = lower[pos..].trim_start();
         let ws = lower[pos..].len() - after_ws.len();
-        if let Some((prop, consumed)) = parse_attached_to_indefinite_host_suffix(after_ws, ctx) {
+        // The host form is POSTNOMINAL: a bare "attached to a creature" with no
+        // noun before it is a predicate ("If that Equipment was attached to a
+        // creature" — Unforge, an attachment-history clause), not this suffix.
+        if let Some((prop, consumed)) = (pos > 0)
+            .then(|| parse_attached_to_indefinite_host_suffix(after_ws, ctx))
+            .flatten()
+        {
             properties.push(prop);
             pos += ws + consumed;
         }
@@ -5753,8 +5759,13 @@ fn parse_type_phrase_folding_unbound<'a>(
             };
             match (name, negated_len > 0) {
                 (Some(name), false) => properties.push(FilterProp::Named { name }),
+                // CR 201.2: names compare case-insensitively; the negated
+                // exclusion carries the lowercase spelling the upstream
+                // not-named suffix emits.
                 (Some(name), true) => properties.push(FilterProp::Not {
-                    prop: Box::new(FilterProp::Named { name }),
+                    prop: Box::new(FilterProp::Named {
+                        name: name.to_lowercase(),
+                    }),
                 }),
                 // Unreachable: guarded by `unclaimed_negation` above.
                 (None, _) => {}
@@ -9747,19 +9758,6 @@ fn parse_mana_value_suffix_with_referent(
                     after,
                 )
             }
-        } else if let Ok((a2, _)) =
-            tag::<_, _, Vbe>("the number of cards in its controller's graveyard").parse(a)
-        {
-            // CR 404.1 + CR 202.3: "its" is the object being filtered (Drown in
-            // the Loch: "target spell with mana value less than or equal to the
-            // number of cards in its controller's graveyard") — the count reads
-            // the candidate's controller, resolved per candidate by the filter.
-            (
-                QuantityRef::GraveyardSize {
-                    player: crate::types::ability::PlayerScope::RecipientController,
-                },
-                a2,
-            )
         } else if let Some((rest, qty)) =
             nom_quantity::parse_quantity_ref
                 .parse(a)

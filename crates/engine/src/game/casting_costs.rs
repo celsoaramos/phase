@@ -37428,7 +37428,7 @@ its replicate cost was paid.)\nDraw a card.";
     fn replicate_paid_twice_creates_two_copies() {
         use crate::types::GameAction;
         let (mut runner, spell_id, card_id) = replicate_draw_scenario();
-        fund_colorless(&mut runner, 3); // {1} + {1} paid, plus a payable third offer to decline.
+        fund_colorless(&mut runner, 2); // {1} + {1} for two replicate payments
 
         runner
             .act(GameAction::CastSpell {
@@ -37496,7 +37496,7 @@ its replicate cost was paid.)\nDraw a card.";
     fn granted_replicate_paid_twice_creates_two_copies() {
         use crate::types::GameAction;
         let (mut runner, spell_id, card_id) = granted_replicate_draw_scenario();
-        fund_colorless(&mut runner, 3); // Two payments, plus a payable third offer to decline.
+        fund_colorless(&mut runner, 2);
 
         runner
             .act(GameAction::CastSpell {

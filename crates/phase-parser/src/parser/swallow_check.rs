@@ -1161,18 +1161,6 @@ fn detect_duration_until_eot(
     {
         return;
     }
-    // CR 514.2: a floating replacement installed by a resolving ability
-    // (`AddTargetReplacement`) carries its "until end of turn" as
-    // `expiry: EndOfTurn` on the ReplacementDefinition (Hallowed Moonlight) —
-    // the same structural leg the "this turn" detector accepts.
-    if evidence.any_at::<RestrictionExpiry>(&["expiry"], |e| {
-        matches!(
-            e,
-            RestrictionExpiry::EndOfTurn | RestrictionExpiry::EndOfCombat
-        )
-    }) {
-        return;
-    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::DurationUntilEndOfTurn.detector_label(),
         truncate(original, 140),
@@ -2106,42 +2094,6 @@ fn def_tree_has_graveyard_cast_from_zone(def: &AbilityDefinition) -> bool {
         .any(def_tree_has_graveyard_cast_from_zone)
 }
 
-fn def_tree_has_keyword_gated_excess(def: &AbilityDefinition) -> bool {
-    if let Effect::DealDamage {
-        excess:
-            Some(crate::types::ability::ExcessRecipient::TargetController {
-                source_keyword: Some(_),
-            }),
-        ..
-    } = &*def.effect
-    {
-        return true;
-    }
-    def.sub_ability
-        .as_deref()
-        .is_some_and(def_tree_has_keyword_gated_excess)
-        || def
-            .else_ability
-            .as_deref()
-            .is_some_and(def_tree_has_keyword_gated_excess)
-        || def
-            .mode_abilities
-            .iter()
-            .any(def_tree_has_keyword_gated_excess)
-}
-
-fn any_ability_has_keyword_gated_excess(parsed: &ParsedAbilities) -> bool {
-    parsed
-        .abilities
-        .iter()
-        .any(def_tree_has_keyword_gated_excess)
-        || parsed.triggers.iter().any(|t| {
-            t.execute
-                .as_deref()
-                .is_some_and(def_tree_has_keyword_gated_excess)
-        })
-}
-
 fn any_ability_has_graveyard_cast_from_zone(parsed: &ParsedAbilities) -> bool {
     parsed
         .abilities
@@ -2259,12 +2211,6 @@ fn effect_is_replacement_carrier(effect: &Effect) -> bool {
         Effect::FreeCastFromZones {
             graveyard_replacement: Some(_),
             ..
-        } => true,
-        // CR 120.4a + CR 614.1a: "excess damage is dealt to that creature's
-        // controller instead" (Ram Through) rides the damage effect's `excess`
-        // recipient — the redirect IS the replacement.
-        Effect::DealDamage {
-            excess: Some(_), ..
         } => true,
         // CR 614.1a: a resolution-created permission whose granted static carries
         // the replacement ("If a spell cast this way would be put into a
@@ -3798,43 +3744,6 @@ fn detect_dynamic_qty(
     {
         return;
     }
-    //   CR 707.2 + CR 601.2h  "with mana value less than or equal to the amount of
-    //              mana spent to cast this creature" (Mockingbird) — the copy's
-    //              `mana_value_limit: AmountSpentToCastSource`.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains("the amount of mana spent to cast")
-        && evidence.any_at::<crate::types::ability::CopyManaValueLimit>(
-            &["mana_value_limit"],
-            |l| {
-                matches!(
-                    l,
-                    crate::types::ability::CopyManaValueLimit::AmountSpentToCastSource
-                )
-            },
-        )
-    {
-        return;
-    }
-    //   CR 705.2  "For each flip you win/won" and "for each coin that comes up
-    //              heads" (Goblin Traprunner, Mirror March, both Ral Zareks) —
-    //              `FlipCoins { win_effect }` runs once per won flip.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    if (cleaned.contains("for each flip you win")
-        || cleaned.contains("for each flip you won")
-        || cleaned.contains("for each coin that comes up heads")
-        || cleaned.contains("the number of coins that came up heads"))
-        && evidence.any_effect(|e| {
-            matches!(
-                e,
-                Effect::FlipCoins {
-                    win_effect: Some(_),
-                    ..
-                }
-            )
-        })
-    {
-        return;
-    }
     //   CR 701.38a  "For each <choice> vote" (Council's dilemma, Expropriate) —
     //              `Vote { tally_mode: PerVote }` fans each choice's effect out
     //              per vote.
@@ -3868,23 +3777,6 @@ fn detect_dynamic_qty(
             }
         )
     }) {
-        return;
-    }
-    //   CR 707.12 + CR 608.2c  "For each card exiled this way, copy it" (Mizzix's
-    //              Mastery) — `CastCopyOfCard` over the exile's tracked set, which
-    //              the resolver iterates card by card.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains("for each card exiled this way")
-        && evidence.any_effect(|e| {
-            matches!(
-                e,
-                Effect::CastCopyOfCard {
-                    target: TargetFilter::TrackedSet { .. },
-                    ..
-                }
-            )
-        })
-    {
         return;
     }
     //   CR 115.1d + CR 707.2  "Choose any number of target creatures … For each of
@@ -5759,12 +5651,6 @@ fn detect_condition_if(
     if any_ability_has_graveyard_cast_from_zone(parsed) {
         return;
     }
-    // CR 120.4a + CR 608.2c + CR 702: "If the creature you control has trample,
-    // excess damage is dealt to that creature's controller instead" (Ram
-    // Through) — the "if" is the `source_keyword` gate on the excess recipient.
-    if any_ability_has_keyword_gated_excess(parsed) {
-        return;
-    }
     // CR 106.6 + CR 101.6: "If that mana is spent on <spell>, that spell can't be
     // countered" (Boseiju, Who Shelters All) — the gate is the mana's spend
     // grant, carried on `Effect::Mana { grants }`.
@@ -5786,40 +5672,6 @@ fn detect_condition_if(
                         card_filter: Some(_),
                         ..
                     },
-                    ..
-                }
-            )
-        })
-    {
-        return;
-    }
-    // CR 701.38a: "If <choice> gets more votes" (Will of the council) — the
-    // winner selection is `Vote { tally_mode: TopVotes }`.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains(" gets more votes")
-        && evidence.any_effect(|e| {
-            matches!(
-                e,
-                Effect::Vote {
-                    tally_mode: crate::types::ability::VoteTally::TopVotes { .. },
-                    ..
-                }
-            )
-        })
-    {
-        return;
-    }
-    // CR 122.1 + CR 107.1b: "If target player has fewer than nine poison counters,
-    // they get a number of poison counters equal to the difference" (Vraska,
-    // Betrayal's Sting) — the guard is the floor of the clamped difference
-    // `max(0, 9 − poison)`: at nine or more the player gets none.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    if cleaned.contains("poison counters equal to the difference")
-        && evidence.any_effect(|e| {
-            matches!(
-                e,
-                Effect::GivePlayerCounter {
-                    count: QuantityExpr::ClampMin { .. },
                     ..
                 }
             )
@@ -6882,19 +6734,6 @@ fn detect_duration_this_turn(
         .map(|line| line.matches(" this turn").count())
         .sum();
     if total_this_turn > 0 && total_this_turn == case_solve_this_turn {
-        return;
-    }
-    // CR 701.43a + CR 508.1g: "If ~ hasn't been exerted this turn, you may exert
-    // it as it attacks" (Combat Celebrant) — "this turn" is the exert-history
-    // gate the trigger carries as `attack_cost_condition:
-    // Not(SourceExertedThisTurn)`, not an effect duration. Exempt only when
-    // every "this turn" is that phrase and the AST carries the condition.
-    // allow-noncombinator: swallow detector marker scan on classified text
-    let exerted_this_turn = cleaned.matches("been exerted this turn").count();
-    if total_this_turn > 0
-        && total_this_turn == exerted_this_turn
-        && evidence.any::<StaticCondition>(|c| matches!(c, StaticCondition::SourceExertedThisTurn))
-    {
         return;
     }
     // CR 603.4 / CR 307.5: "Activate only if ... this turn" routes the clause
@@ -8329,9 +8168,7 @@ mod tests {
         assert!(
             matches!(
                 definition.mode,
-                StaticMode::CastWithKeyword {
-                    keyword: crate::types::keywords::Keyword::Flash
-                }
+                StaticMode::CastWithFlash
             ),
             "the head must grant flash TIMING, not a CastFromZone card pick: {:?}",
             definition.mode
@@ -8513,7 +8350,7 @@ mod tests {
                 crate::types::ability::ContinuousModification::GrantStaticAbility { definition }
                     if matches!(
                         definition.mode,
-                        StaticMode::CastWithKeyword { keyword: crate::types::keywords::Keyword::Flash }
+                        StaticMode::CastWithFlash
                     )
             ))),
             "the head must still be the flash grant: {static_abilities:?}"
@@ -8888,8 +8725,8 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
         // would produce a different string.
         let parsed = parse_named(
             "Each opponent gets a poison counter. Then each creature your opponents control \
-             gets -1/-1 until end of turn for each poison counter its controller has.",
-            "Phyresis Outbreak",
+             gets -1/-1 until end of turn for each storm rune its controller has.",
+            "Test Outbreak",
             &["Sorcery"],
         );
         let warning = only_swallow(&parsed, "DynamicQty");
@@ -8897,9 +8734,23 @@ this way, shuffle if you sang a song the whole time you were searching and shuff
         assert_eq!(
             warning.gap(),
             Some(&ClauseGap::Quantity {
-                operand: "poison counter its controller has".to_string()
+                operand: "storm rune its controller has".to_string()
             }),
             "full warning: {warning:?}"
+        );
+
+        // Phyresis Outbreak itself: the fork reads "poison counter its controller
+        // has" (CR 608.2h), so the printed card carries no DynamicQty swallow.
+        let printed = parse_named(
+            "Each opponent gets a poison counter. Then each creature your opponents control \
+             gets -1/-1 until end of turn for each poison counter its controller has.",
+            "Phyresis Outbreak",
+            &["Sorcery"],
+        );
+        assert!(
+            swallows_for(&printed, "DynamicQty").is_empty(),
+            "{:?}",
+            printed.parse_warnings
         );
     }
 
@@ -9757,8 +9608,8 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     fn dynamic_qty_counter_census_operand_is_represented() {
         let parsed = parse_named(
             "Whenever one or more Bards you control attack, creatures you control get \
-             +1/+0 until end of turn for each lore chapter among Sagas you control.",
-            "Test Nomads",
+             +1/+0 until end of turn for each lore counter among Sagas you control.",
+            "Chong and Lily, Nomads",
             &["Creature"],
         );
         // Reach guard: the line parsed without an unimplemented effect, so the
@@ -12001,13 +11852,15 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
     // graveyard cap. Drown in the Loch is the closest printed card. Adding
     // "creature" leaves the count unsupported, so the test can verify that
     // modal bullets still report a dropped quantity.
+    /// The fork reads Drown in the Loch's "creature cards in its controller's
+    /// graveyard", so the dropped operand is a quantity no grammar reads.
     fn parse_modal_with_dropped_graveyard_count() -> crate::parser::oracle::ParsedAbilities {
         parse_named(
             "Choose one \u{2014}\n\
              \u{2022} Counter target spell with mana value less than or equal to the number of \
-             creature cards in its controller's graveyard.\n\
+             moons in its controller's sky.\n\
              \u{2022} Destroy target creature with mana value less than or equal to the number of \
-             creature cards in its controller's graveyard.",
+             moons in its controller's sky.",
             "Test Modal",
             &["Instant"],
         )
@@ -21542,13 +21395,6 @@ mod name_flip_vote_exemption_tests {
         subtypes: &[],
         keywords: &[],
     };
-    const MANA_REFLECTION: Printed = Printed {
-        name: "Mana Reflection",
-        text: "If you tap a permanent for mana, it produces twice as much of that mana instead.",
-        types: &["Enchantment"],
-        subtypes: &[],
-        keywords: &[],
-    };
 
     fn parse(card: &Printed) -> ParsedAbilities {
         let to_strings = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
@@ -21864,7 +21710,15 @@ mod name_flip_vote_exemption_tests {
         assert!(audit_ran(&parsed));
         assert!(!warns(&parsed, "DynamicQty"), "{:?}", parsed.parse_warnings);
         // The same word is rules text on a card whose name does not carry it.
-        let other = parse(&MANA_REFLECTION);
+        // (Mana Reflection is represented in the fork — `ManaModification::Multiply`
+        // — so the control is a printed shape whose "twice" no carrier claims.)
+        let other = parse(&Printed {
+            name: "Test Echo",
+            text: "Target creature gets +2/+2 until end of turn, then twice as much.",
+            types: &["Instant"],
+            subtypes: &[],
+            keywords: &[],
+        });
         assert!(audit_ran(&other));
         assert!(warns(&other, "DynamicQty"));
     }

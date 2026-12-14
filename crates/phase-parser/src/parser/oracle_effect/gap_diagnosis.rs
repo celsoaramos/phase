@@ -1595,7 +1595,20 @@ mod tests {
 
     #[test]
     fn swallowed_gap_reports_the_rejected_quantity_operand() {
-        // Phyresis Outbreak.
+        // An operand no quantity grammar reads is reported by name.
+        assert_eq!(
+            swallowed_clause_gap(
+                SwallowedAxis::Quantity,
+                "each opponent gets a poison counter. then each creature your opponents \
+                 control gets -1/-1 until end of turn for each storm rune its controller \
+                 has."
+            ),
+            Some(ClauseGap::Quantity {
+                operand: "storm rune its controller has".to_string()
+            })
+        );
+        // Phyresis Outbreak: the fork reads "poison counter its controller has"
+        // (CR 608.2h, the recipient's controller), so it reports no gap.
         assert_eq!(
             swallowed_clause_gap(
                 SwallowedAxis::Quantity,
@@ -1603,16 +1616,14 @@ mod tests {
                  control gets -1/-1 until end of turn for each poison counter its controller \
                  has."
             ),
-            Some(ClauseGap::Quantity {
-                operand: "poison counter its controller has".to_string()
-            })
+            None
         );
         // Chong and Lily, Nomads: the counter census over Sagas now parses, so the
         // operand is accepted and no gap is reported.
         assert_eq!(
             swallowed_clause_gap(
                 SwallowedAxis::Quantity,
-                "creatures you control get +1/+0 until end of turn for each lore chapter \
+                "creatures you control get +1/+0 until end of turn for each lore counter \
                  among sagas you control."
             ),
             None

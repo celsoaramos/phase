@@ -6257,10 +6257,9 @@ mod tests {
     /// dropping the clause (Illuminated Folio: "that share a color").
     #[test]
     fn cost_reveal_unrepresentable_forms_are_unimplemented() {
-        for text in [
-            "Reveal two cards from your hand that share a color",
-            "Reveal this creature card from your hand",
-        ] {
+        // "two cards from your hand that share a color" is represented
+        // (`shared_quality`, Illuminated Folio), so it is not listed here.
+        for text in ["Reveal this creature card from your hand"] {
             assert!(
                 matches!(parse_oracle_cost(text), AbilityCost::Unimplemented { .. }),
                 "{text} must be Unimplemented, got {:?}",
