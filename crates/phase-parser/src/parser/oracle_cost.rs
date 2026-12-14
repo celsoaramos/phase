@@ -1477,12 +1477,19 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
     // opponent gain N life" to the SAME `GainLife { Typed(Opponent) }` value, silently
     // turning a target into a payer's choice; refuse instead. Scoped to the gain-life
     // verb so other "have target opponent <verb>" costs are untouched.
+    // "have each other player gain N life" (Reverent Silence) is the same
+    // all-recipients shape: the cost payer has no arm that gives every other
+    // player life, so it is refused rather than accepted and silently skipped.
     if nom_on_lower(text, &lower, |i| {
         value(
             (),
             (
                 tag("have "),
-                alt((tag("target opponent "), tag("each opponent "))),
+                alt((
+                    tag("target opponent "),
+                    tag("each opponent "),
+                    tag("each other player "),
+                )),
                 alt((tag("gains "), tag("gain "))),
             ),
         )
@@ -6438,6 +6445,7 @@ mod tests {
         for text in [
             "have target opponent gain 3 life",
             "have each opponent gain 3 life",
+            "have each other player gain 6 life",
         ] {
             let parsed = parse_oracle_cost(text);
             assert!(

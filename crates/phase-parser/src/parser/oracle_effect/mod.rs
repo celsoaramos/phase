@@ -40636,9 +40636,24 @@ fn granted_graveyard_permission_awaits_mana_spend_permission(effect: &Effect) ->
 
 /// CR 106.4 + CR 514.2: Recognise mana-retention riders that modify the mana
 /// produced by the previous clause rather than creating a standalone effect.
+///
+/// "Until end of turn, … as steps and phases end" keeps the mana for the rest
+/// of the turn (`EndOfTurn`). "Until end of combat, … as steps end" (Avatar
+/// Roku, Fire Lord Ozai) keeps it through the combat phase's steps and lets it
+/// drain when the combat phase ends (`EndOfCombat`, CR 506.1). The bare "as
+/// steps end" suffix is accepted only with the end-of-combat duration: with
+/// "until end of turn" it would still drain at each phase's end, which
+/// `EndOfTurn` does not model.
 fn try_parse_mana_retention_rider(text: &str) -> Option<ManaExpiry> {
     nom_on_lower(text, &text.to_lowercase(), |input| {
-        let (input, _) = tag::<_, _, OracleError<'_>>("until end of turn, ").parse(input)?;
+        let (input, expiry) = alt((
+            value(
+                ManaExpiry::EndOfTurn,
+                tag::<_, _, OracleError<'_>>("until end of turn, "),
+            ),
+            value(ManaExpiry::EndOfCombat, tag("until end of combat, ")),
+        ))
+        .parse(input)?;
         let (input, _) = alt((tag("you "), tag("they "))).parse(input)?;
         let (input, _) = alt((tag("don't lose "), tag("don\u{2019}t lose "))).parse(input)?;
         let (input, _) = alt((
@@ -40653,10 +40668,17 @@ fn try_parse_mana_retention_rider(text: &str) -> Option<ManaExpiry> {
             ),
         ))
         .parse(input)?;
-        let (input, _) = tag(" as steps and phases end").parse(input)?;
+        let (input, _) = match expiry {
+            ManaExpiry::EndOfCombat => {
+                alt((tag(" as steps and phases end"), tag(" as steps end"))).parse(input)?
+            }
+            ManaExpiry::EndOfTurn | ManaExpiry::EndOfPhaseGroup => {
+                tag(" as steps and phases end").parse(input)?
+            }
+        };
         let (input, _) = nom::combinator::opt(tag(".")).parse(input)?;
         nom::combinator::eof(input)?;
-        Ok((input, ManaExpiry::EndOfTurn))
+        Ok((input, expiry))
     })
     .map(|(expiry, _)| expiry)
 }
