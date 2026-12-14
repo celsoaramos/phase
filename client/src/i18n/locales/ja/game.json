@@ -1587,7 +1587,9 @@
       "titleReveal": "手札から公開",
       "titleOpponentHand": "対戦相手の手札",
       "subtitleReveal": "公開するカードを選択するか、断る",
-      "subtitleChoose": "カードを選択"
+      "subtitleChoose": "カードを選択",
+      "subtitleRevealAnyNumber": "公開するカードを好きな枚数選択",
+      "subtitleChooseCount": "{{count}}枚のカードを選択"
     },
     "search": {
       "title": "ライブラリーを検索",
@@ -2533,6 +2535,7 @@
       "discard": "{{count}}{{cards}}を捨てる",
       "exile": "{{zone}}から{{count}}{{cards}}を追放",
       "haveOpponentGainLife": "対戦相手1人に{{amount}}点のライフを得させる",
+      "haveEachOtherPlayerGainLife": "他の各プレイヤーに{{amount}}点のライフを得させる",
       "reveal": "{{zone}}から{{count}}{{cards}}を公開する"
     }
   },

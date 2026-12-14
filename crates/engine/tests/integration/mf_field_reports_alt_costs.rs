@@ -72,7 +72,7 @@ fn ensnare_alternative_cost_returns_two_islands() {
         runner.state().waiting_for
     );
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("take the alternative cost");
     match &runner.state().waiting_for {
         WaitingFor::PayCost {

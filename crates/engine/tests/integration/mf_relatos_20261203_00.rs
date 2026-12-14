@@ -68,7 +68,7 @@ fn drive(runner: &mut GameRunner, creatures: &[ObjectId], sacrifices: usize, pai
             WaitingFor::OptionalCostChoice { .. } => {
                 let pay = *paid < sacrifices;
                 runner
-                    .act(GameAction::DecideOptionalCost { pay })
+                    .act(GameAction::DecideOptionalCost { index: usize::from(!pay) })
                     .expect("optional cost decision");
             }
             WaitingFor::PayCost { .. } => {

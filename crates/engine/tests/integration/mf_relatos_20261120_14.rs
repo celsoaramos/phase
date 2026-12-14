@@ -71,7 +71,7 @@ fn cast_feed(
         if matches!(w, WaitingFor::OptionalCostChoice { .. }) {
             let pay = decisions.next().expect("pergunta de custo a mais");
             runner
-                .act(GameAction::DecideOptionalCost { pay })
+                .act(GameAction::DecideOptionalCost { index: usize::from(!pay) })
                 .expect("decisão de custo aceita");
             continue;
         }

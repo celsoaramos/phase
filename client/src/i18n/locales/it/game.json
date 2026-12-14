@@ -1549,7 +1549,9 @@
       "titleReveal": "Rivela dalla mano",
       "titleOpponentHand": "Mano dell'avversario",
       "subtitleReveal": "Scegli una carta da rivelare, o rifiuta",
-      "subtitleChoose": "Scegli una carta"
+      "subtitleChoose": "Scegli una carta",
+      "subtitleRevealAnyNumber": "Scegli un numero qualsiasi di carte da rivelare",
+      "subtitleChooseCount": "Scegli {{count}} carte"
     },
     "search": {
       "title": "Cerca nel grimorio",
@@ -2495,6 +2497,7 @@
       "discard": "Scarta {{count}} {{cards}}",
       "exile": "Esilia {{count}} {{cards}} da {{zone}}",
       "haveOpponentGainLife": "Fai guadagnare {{amount}} punti vita a un avversario",
+      "haveEachOtherPlayerGainLife": "Fai guadagnare {{amount}} punti vita a ogni altro giocatore",
       "reveal": "Rivela {{count}} {{cards}} da {{zone}}"
     }
   },

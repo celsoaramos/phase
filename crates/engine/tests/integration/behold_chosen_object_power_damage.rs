@@ -184,7 +184,7 @@ fn cast_dragons_fire(pay: bool) -> (GameRunner, ObjectId) {
         match runner.state().waiting_for.clone() {
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay })
+                    .act(GameAction::DecideOptionalCost { index: usize::from(!pay) })
                     .expect("deciding the optional behold cost must succeed");
             }
             WaitingFor::PayCost { choices, .. } => {

@@ -11,7 +11,7 @@
 
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::TargetRef;
+use engine::types::ability::{ReplacementMode, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
@@ -190,11 +190,9 @@ fn counter_modifier_does_not_change_mill_amount() {
     let szadek = scenario
         .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
         .id();
-    scenario.add_creature_from_oracle(
+    scenario.add_enchantment_from_oracle(
         P0,
-        "Hardened Scales Bearer",
-        0,
-        1,
+        "Hardened Scales",
         "If one or more +1/+1 counters would be put on a creature you control, that many \
          plus one +1/+1 counters are put on it instead.",
     );
@@ -222,8 +220,9 @@ fn mill_amount_holds_when_no_counter_can_be_put() {
         .id();
     scenario.add_enchantment_from_oracle(
         P1,
-        "Counter Ban",
-        "Counters can't be put on artifacts, creatures, enchantments, or lands.",
+        "Solemnity",
+        "Players can't get counters.\nCounters can't be put on artifacts, creatures, \
+         enchantments, or lands.",
     );
     scenario.with_library_top(P1, &["C1", "C2", "C3", "C4", "C5", "C6", "C7"]);
 
@@ -284,7 +283,9 @@ fn two_szadeks_in_one_damage_batch_are_each_replaced() {
 
 const FURNACE_ORACLE: &str = "If a source would deal damage to a permanent or player, it \
 deals double that damage to that permanent or player instead.";
-const COMBAT_WARD_ORACLE: &str = "Prevent all combat damage that would be dealt to you.";
+const SOLITARY_CONFINEMENT_ORACLE: &str = "At the beginning of your upkeep, sacrifice this \
+enchantment unless you discard a card.\nSkip your draw step.\nYou have shroud. (You can't be \
+the target of spells or abilities.)\nPrevent all damage that would be dealt to you.";
 const HARDENED_SCALES_ORACLE: &str = "If one or more +1/+1 counters would be put on a \
 creature you control, that many plus one +1/+1 counters are put on it instead.";
 const DOUBLING_SEASON_ORACLE: &str = "If an effect would create one or more tokens under \
@@ -505,9 +506,9 @@ fn defender_orders_szadek_first_five_counters_and_mill_five() {
     assert_eq!(runner.state().players[1].life, 16);
 }
 
-/// CR 616.1 + CR 615: against "Prevent all combat damage that would be dealt
-/// to you" the defending player orders the two. Prevention first: nothing is
-/// dealt and nothing is substituted. Substitution first: five counters, mill
+/// CR 616.1 + CR 615: against Solitary Confinement's "Prevent all damage that
+/// would be dealt to you" the defending player orders the two. Prevention
+/// first: nothing is dealt and nothing is substituted. Substitution first: five counters, mill
 /// five, and the prevention has no damage left to prevent.
 #[test]
 fn defender_orders_prevention_and_substitution_both_ways() {
@@ -517,8 +518,10 @@ fn defender_orders_prevention_and_substitution_both_ways() {
         let szadek = scenario
             .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
             .id();
+        // Only combat advances, stopping before upkeep/draw; no spell or
+        // ability targets P1, so the full card's other abilities are idle.
         let ward = scenario
-            .add_enchantment_from_oracle(P1, "Combat Ward", COMBAT_WARD_ORACLE)
+            .add_enchantment_from_oracle(P1, "Solitary Confinement", SOLITARY_CONFINEMENT_ORACLE)
             .id();
         with_p1_library(&mut scenario, 7);
         let mut runner = scenario.build();
@@ -765,84 +768,104 @@ fn first_strike_batch_parks_and_the_regular_sub_step_still_runs_once() {
 /// batch waits in its replacement pass. Its lifelink blocker's gain has not
 /// been computed yet (Phase C derives it from the parked entry), so the
 /// departure must drop it there: the departed seat gains no life, and the
-/// defender's answer still completes the batch once.
+/// defender's answer still completes the batch once. The same board without
+/// the concession is the positive control: the answer gains P2 exactly the 1
+/// life its lifelink wall's damage owes (CR 702.15b).
 #[test]
 fn departed_seat_gains_no_life_from_a_batch_parked_in_its_replacement_pass() {
-    let mut scenario = GameScenario::new_n_player(3, 42);
-    scenario.at_phase(Phase::PreCombatMain);
-    let szadek = scenario
-        .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
-        .id();
-    let bear = scenario.add_creature(P0, "Bear", 1, 1).id();
-    let p2 = PlayerId(2);
-    let lifelinker = {
-        let mut builder = scenario.add_creature(p2, "Lifelink Wall", 1, 4);
-        builder.with_keyword(engine::types::keywords::Keyword::Lifelink);
-        builder.id()
-    };
-    scenario.add_enchantment_from_oracle(P1, "Combat Ward", COMBAT_WARD_ORACLE);
-    with_p1_library(&mut scenario, 7);
-    let mut runner = scenario.build();
-    runner.advance_to_combat();
-    runner
-        .declare_attackers(&[
-            (szadek, AttackTarget::Player(P1)),
-            (bear, AttackTarget::Player(p2)),
-        ])
-        .expect("declare attackers");
-    for _ in 0..16 {
-        match &runner.state().waiting_for {
-            WaitingFor::DeclareBlockers { player, .. } if *player == p2 => {
-                runner
-                    .declare_blockers(&[(lifelinker, bear)])
-                    .expect("P2 blocks the bear");
-            }
-            WaitingFor::DeclareBlockers { .. } => {
-                runner.declare_blockers(&[]).expect("no blocks");
-            }
-            WaitingFor::ReplacementChoice { .. } => break,
-            WaitingFor::Priority { .. } => {
-                runner.act(GameAction::PassPriority).expect("pass priority");
-            }
-            other => panic!("unexpected prompt {other:?}"),
-        }
-    }
-    let WaitingFor::ReplacementChoice { player, .. } = runner.state().waiting_for else {
-        panic!(
-            "expected P1's CR 616.1 prompt, got {:?}",
-            runner.state().waiting_for
+    for concede in [true, false] {
+        let mut scenario = GameScenario::new_n_player(3, 42);
+        scenario.at_phase(Phase::PreCombatMain);
+        let szadek = scenario
+            .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
+            .id();
+        let bear = scenario.add_creature(P0, "Bear", 1, 1).id();
+        let p2 = PlayerId(2);
+        let lifelinker = {
+            let mut builder = scenario.add_creature(p2, "Lifelink Wall", 1, 4);
+            builder.with_keyword(engine::types::keywords::Keyword::Lifelink);
+            builder.id()
+        };
+        // This row ends in combat, before upkeep/draw, and never targets P1
+        // with a spell or ability. All proposed damage to P1 is combat damage.
+        scenario.add_enchantment_from_oracle(
+            P1,
+            "Solitary Confinement",
+            SOLITARY_CONFINEMENT_ORACLE,
         );
-    };
-    assert_eq!(
-        player, P1,
-        "reach guard: the batch parks on the defender's choice"
-    );
-    assert!(
+        with_p1_library(&mut scenario, 7);
+        let mut runner = scenario.build();
+        runner.advance_to_combat();
         runner
-            .state()
-            .combat
-            .as_ref()
-            .is_some_and(|combat| combat.blocker_to_attacker.contains_key(&lifelinker)),
-        "reach guard: the lifelink wall blocks"
-    );
-    let p2_life = runner.state().players[2].life;
+            .declare_attackers(&[
+                (szadek, AttackTarget::Player(P1)),
+                (bear, AttackTarget::Player(p2)),
+            ])
+            .expect("declare attackers");
+        for _ in 0..16 {
+            match &runner.state().waiting_for {
+                WaitingFor::DeclareBlockers { player, .. } if *player == p2 => {
+                    runner
+                        .declare_blockers(&[(lifelinker, bear)])
+                        .expect("P2 blocks the bear");
+                }
+                WaitingFor::DeclareBlockers { .. } => {
+                    runner.declare_blockers(&[]).expect("no blocks");
+                }
+                WaitingFor::ReplacementChoice { .. } => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("pass priority");
+                }
+                other => panic!("unexpected prompt {other:?}"),
+            }
+        }
+        let WaitingFor::ReplacementChoice { player, .. } = runner.state().waiting_for else {
+            panic!(
+                "expected P1's CR 616.1 prompt, got {:?}",
+                runner.state().waiting_for
+            );
+        };
+        assert_eq!(
+            player, P1,
+            "reach guard: the batch parks on the defender's choice"
+        );
+        assert!(
+            runner
+                .state()
+                .combat
+                .as_ref()
+                .is_some_and(|combat| combat.blocker_to_attacker.contains_key(&lifelinker)),
+            "reach guard: the lifelink wall blocks"
+        );
+        let p2_life = runner.state().players[2].life;
 
-    runner
-        .act(GameAction::Concede { player_id: p2 })
-        .expect("CR 800.4: a player may leave at any time");
-    choose_replacement_from(&mut runner, P1, szadek);
-    assert_batch_completed_by_the_answer(&runner);
+        if concede {
+            runner
+                .act(GameAction::Concede { player_id: p2 })
+                .expect("CR 800.4: a player may leave at any time");
+        }
+        choose_replacement_from(&mut runner, P1, szadek);
+        assert_batch_completed_by_the_answer(&runner);
 
-    assert_eq!(
-        runner.state().players[2].life,
-        p2_life,
-        "CR 800.4a: the departed seat gains no life"
-    );
-    assert_eq!(
-        counters_on(&runner, szadek),
-        5,
-        "the defender's answer still applies"
-    );
+        if concede {
+            assert_eq!(
+                runner.state().players[2].life,
+                p2_life,
+                "CR 800.4a: the departed seat gains no life"
+            );
+        } else {
+            assert_eq!(
+                runner.state().players[2].life,
+                p2_life + 1,
+                "positive control: the seat that stays gains its lifelink life"
+            );
+        }
+        assert_eq!(
+            counters_on(&runner, szadek),
+            5,
+            "the defender's answer still applies"
+        );
+    }
 }
 
 const TORBRAN_ORACLE: &str = "If a red source you control would deal damage to an opponent or \
@@ -868,7 +891,7 @@ fn surviving_event_ordered_by_defender_keeps_combat_bookkeeping() {
             builder.id()
         };
         let torbran = scenario
-            .add_creature_from_oracle(P0, "Torbran Stand-In", 6, 4, TORBRAN_ORACLE)
+            .add_creature_from_oracle(P0, "Torbran, Thane of Red Fell", 2, 4, TORBRAN_ORACLE)
             .id();
         let furnace = scenario
             .add_enchantment_from_oracle(P1, "Furnace of Rath", FURNACE_ORACLE)
@@ -901,4 +924,122 @@ fn surviving_event_ordered_by_defender_keeps_combat_bookkeeping() {
             "CR 704.6c: Phase C books the chosen amount as commander damage"
         );
     }
+}
+
+/// CR 614.6 + CR 614.1a: an optional Szadek substitution (the typed
+/// `ReplacementMode::Optional` boundary), accepted, performs its WHOLE
+/// substitute — five +1/+1 counters on Szadek AND the damaged player mills
+/// five — instead of the combat damage. Declined, the damage is dealt and
+/// nothing is substituted.
+#[test]
+fn optional_substitution_accept_performs_counters_and_mill_decline_deals_damage() {
+    for accept in [true, false] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let szadek = scenario
+            .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
+            .id();
+        with_p1_library(&mut scenario, 8);
+        let mut runner = scenario.build();
+        {
+            let optional = ReplacementMode::Optional { decline: None };
+            let obj = runner.state_mut().objects.get_mut(&szadek).expect("Szadek");
+            for index in 0..obj.replacement_definitions.len() {
+                obj.replacement_definitions[index].mode = optional.clone();
+            }
+            let mut base = (*obj.base_replacement_definitions).clone();
+            for definition in &mut base {
+                definition.mode = optional.clone();
+            }
+            obj.base_replacement_definitions = std::sync::Arc::new(base);
+        }
+        attack_and_run_to_prompt(&mut runner, &[szadek]);
+        assert!(
+            matches!(
+                runner.state().waiting_for,
+                WaitingFor::ReplacementChoice { .. }
+            ),
+            "accept={accept}: the optional substitution is offered, got {:?}",
+            runner.state().waiting_for
+        );
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: if accept { 0 } else { 1 },
+            })
+            .expect("answer the optional substitution");
+        assert_batch_completed_by_the_answer(&runner);
+
+        if accept {
+            assert_eq!(counters_on(&runner, szadek), 5, "counters on Szadek");
+            assert_eq!(
+                zone_len(&runner, Zone::Graveyard),
+                5,
+                "the player mills five"
+            );
+            assert_eq!(runner.life(P1), 20, "the replaced damage never happens");
+        } else {
+            assert_eq!(counters_on(&runner, szadek), 0);
+            assert_eq!(zone_len(&runner, Zone::Graveyard), 0);
+            assert_eq!(runner.life(P1), 15, "declined: the damage is dealt");
+        }
+    }
+}
+
+/// CR 616.1 + CR 101.4 + CR 510.2: three players, P0 attacks. The attacks are
+/// declared in REVERSE seat order — Szadek at P2 first, a red 2/2 at P1 second
+/// — so assignment order would raise P2's prompt first. Both defenders have a
+/// real CR 616.1 choice (Furnace of Rath against Szadek's substitution for P2;
+/// Furnace of Rath against Torbran's +2 for P1), and "if two or more players
+/// have to make these choices at the same time, choices are made in APNAP
+/// order": P1 (next in turn order after the active player) is asked before P2.
+/// Each answer is applied to its own seat's hit and the batch completes.
+#[test]
+fn simultaneous_replacement_prompts_follow_apnap_by_affected_seat() {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let szadek = scenario
+        .add_creature_from_oracle(P0, SZADEK_NAME, 5, 5, SZADEK_ORACLE)
+        .id();
+    let red_bear = {
+        let mut builder = scenario.add_creature(P0, "Red Bear", 2, 2);
+        builder.with_color(vec![engine::types::mana::ManaColor::Red]);
+        builder.id()
+    };
+    let torbran = scenario
+        .add_creature_from_oracle(P0, "Torbran, Thane of Red Fell", 2, 4, TORBRAN_ORACLE)
+        .id();
+    let furnace = scenario
+        .add_enchantment_from_oracle(P1, "Furnace of Rath", FURNACE_ORACLE)
+        .id();
+    let p2 = PlayerId(2);
+    let names = library_of(12);
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    scenario.with_library_top(p2, &names);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (szadek, AttackTarget::Player(p2)),
+            (red_bear, AttackTarget::Player(P1)),
+        ])
+        .expect("declare attackers");
+    run_to_prompt(&mut runner);
+
+    // P1 is asked first even though P2's hit was assigned first.
+    choose_replacement_from(&mut runner, P1, torbran);
+    assert!(
+        runner.state().pending_combat_lifelink.is_some(),
+        "the batch is still parked on P2's prompt"
+    );
+    choose_replacement_from(&mut runner, p2, furnace);
+    assert_batch_completed_by_the_answer(&runner);
+    finish_combat(&mut runner);
+
+    // Torbran first: (2 + 2) x 2 = 8 to P1.
+    assert_eq!(runner.state().players[1].life, 12, "P1's own answer");
+    // Furnace first: Szadek's 5 becomes 10 before it is substituted.
+    assert_eq!(counters_on(&runner, szadek), 10, "P2's own answer");
+    assert_eq!(runner.state().players[2].life, 20);
+    assert_eq!(runner.state().players[2].graveyard.len(), 10);
+    assert_eq!(runner.state().players[2].library.len(), 2);
 }

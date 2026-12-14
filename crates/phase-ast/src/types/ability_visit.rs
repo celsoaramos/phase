@@ -612,9 +612,9 @@ where
     match effect {
         Effect::Intensify { .. } => {}
         Effect::ApplyPerpetual { .. } => {}
-        // CR 614.11: A one-shot draw replacement nests its substitute Effect
-        // (Words of Worship/Wilding). Walk it so any conjure name it carries is
-        // surfaced (GainLife/Token carry none today, but it is a nested carrier).
+        // CR 614.11: A one-shot draw replacement nests its substitute
+        // definition (the Words cycle). Walk it so any conjure name it carries
+        // is surfaced (the Words payloads carry none, but it is a nested carrier).
         //
         // BOUNDARY CARRIER (CR 614.1 primary / CR 614.15 secondary): this
         // registers a replacement that applies to a LATER event. CR 614.1:
@@ -625,15 +625,9 @@ where
         // effect of a resolving spell or ability replacing "that spell or
         // ability's own effect(s)"), so CR 605.1a's closing carve-out does not
         // reach it and the substitute effect is not part of THIS resolution.
-        Effect::CreateDrawReplacement {
-            replacement_effect,
-            then,
-        } => {
+        Effect::CreateDrawReplacement { replacement_effect } => {
             if scope == ResolutionScope::IncludeRegisteredLater {
-                visit_effect_scoped(replacement_effect, scope, visit)?;
-                if let Some(then) = then {
-                    visit_ability_def_scoped(then, scope, visit)?
-                }
+                visit_ability_def_scoped(replacement_effect, scope, visit)?
             }
         }
         // CR 614.1a: A planeswalk replacement nests its substitute Effect (Fixed

@@ -97,7 +97,7 @@ fn reach_declare_attackers(runner: &mut GameRunner) -> bool {
                 asked = true;
                 runner
                     .act(GameAction::DecideOptionalEffect { accept: false })
-                    .or_else(|_| runner.act(GameAction::DecideOptionalCost { pay: false }))
+                    .or_else(|_| runner.act(GameAction::DecideOptionalCost { index: 1 }))
                     .expect("declining the {2} is legal");
             }
             WaitingFor::UnlessPayment { .. } => {

@@ -1348,7 +1348,7 @@ fn starfall_battlefield(promise: bool) -> Vec<(String, engine::types::player::Pl
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .act(GameAction::DecideOptionalCost { index: usize::from(!promise) })
                     .expect("gift decision");
             }
             WaitingFor::ChooseGiftRecipient { candidates, .. } => {
@@ -2657,7 +2657,7 @@ fn resolve_with_gift(runner: &mut engine::game::scenario::GameRunner, promise: b
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .act(GameAction::DecideOptionalCost { index: usize::from(!promise) })
                     .expect("gift decision");
             }
             WaitingFor::ChooseGiftRecipient { candidates, .. } => {

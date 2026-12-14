@@ -14,7 +14,7 @@
 //! is the top-ranked candidate in the diagnostic receipt), and that whatever it
 //! samples is a legal candidate that completes the cast.
 
-use engine::ai_support::legal_actions;
+use engine::ai_support::{legal_actions, AiDecisionContract};
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
@@ -74,7 +74,7 @@ fn state_at_recipient_prompt() -> (GameState, ObjectId) {
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: true })
+                    .act(GameAction::DecideOptionalCost { index: 0 })
                     .expect("accept the alternative cost");
             }
             WaitingFor::ChooseGiftRecipient {
@@ -146,8 +146,8 @@ fn ai_gives_the_life_to_the_less_threatening_opponent() {
     // and completes the cast.
     let config = create_config(AiDifficulty::Medium, Platform::Native);
     let session = AiSession::arc_from_game(&state);
+    let contract = AiDecisionContract::issue(&state, P0);
     for seed in SEEDS {
-        let contract = engine::ai_support::AiDecisionContract::issue(&state, P0);
         let selection = choose_action_with_session_diagnostic(
             &state,
             &config,

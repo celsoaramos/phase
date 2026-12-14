@@ -1082,6 +1082,8 @@ pub enum ResolutionStackError {
     },
     #[error("a parent frame requires an active child")]
     NoActiveChild,
+    #[error("no parked BatchDelivery owner carries logical group {0:?}")]
+    NoBatchDeliveryOwner(crate::types::identifiers::LogicalZoneChangeGroupId),
     #[error(
         "child-stack boundary {child_stack_start} is not below the active child stack of length {stack_len}"
     )]
@@ -2013,6 +2015,67 @@ impl ResolutionStack {
             Some(ResolutionFrame::BatchDelivery(batch)) => Some(batch),
             Some(_) | None => None,
         }
+    }
+
+    fn batch_delivery_slot_for_group(
+        &self,
+        group: crate::types::identifiers::LogicalZoneChangeGroupId,
+    ) -> Option<FrameSlot> {
+        let mut slot = self.frames.top();
+        while let Some(current) = slot {
+            if matches!(
+                self.frames.get(current),
+                Some(ResolutionFrame::BatchDelivery(batch))
+                    if batch.logical_zone_change_group.logical_group_id == group
+            ) {
+                return Some(current);
+            }
+            slot = self.frames.below(current);
+        }
+        None
+    }
+
+    /// The BatchDelivery owner of one logical zone-change group, found by that
+    /// group's identity rather than stack position: a replacement pause can leave
+    /// child frames above its owner, and the owner is still the one frame that
+    /// holds the batch's tail and pre-entry snapshot.
+    pub fn batch_delivery_for_group(
+        &self,
+        group: crate::types::identifiers::LogicalZoneChangeGroupId,
+    ) -> Option<&PendingBatchDeliveries> {
+        let slot = self.batch_delivery_slot_for_group(group)?;
+        match self.frames.get(slot) {
+            Some(ResolutionFrame::BatchDelivery(batch)) => Some(batch),
+            Some(_) | None => None,
+        }
+    }
+
+    /// Mutable form of [`Self::batch_delivery_for_group`].
+    pub fn batch_delivery_for_group_mut(
+        &mut self,
+        group: crate::types::identifiers::LogicalZoneChangeGroupId,
+    ) -> Option<&mut PendingBatchDeliveries> {
+        let slot = self.batch_delivery_slot_for_group(group)?;
+        match self.frames.get_mut(slot) {
+            Some(ResolutionFrame::BatchDelivery(batch)) => Some(batch),
+            Some(_) | None => None,
+        }
+    }
+
+    /// Re-park a batch's owner in place, addressed by its own logical group
+    /// identity (see [`Self::batch_delivery_for_group`]); any child frames above
+    /// it stay exactly where they are.
+    pub fn replace_batch_delivery_for_group(
+        &mut self,
+        pending: PendingBatchDeliveries,
+    ) -> Result<(), ResolutionStackError> {
+        let group = pending.logical_zone_change_group.logical_group_id;
+        let slot = self
+            .batch_delivery_slot_for_group(group)
+            .ok_or(ResolutionStackError::NoBatchDeliveryOwner(group))?;
+        self.frames
+            .replace(slot, ResolutionFrame::BatchDelivery(Box::new(pending)));
+        Ok(())
     }
 
     /// Consume exactly the active BatchDelivery owner after its logical group
@@ -3551,6 +3614,22 @@ impl ResolutionStack {
         }
     }
 
+    /// The active BatchDelivery owner, or the one a post-replacement child
+    /// raised by its current member's move sits directly on. Mirrors
+    /// [`Self::active_change_zone_or_post_replacement_child`]; no deeper search.
+    pub fn active_batch_delivery_or_post_replacement_child(
+        &self,
+    ) -> Option<&PendingBatchDeliveries> {
+        match self.last() {
+            Some(ResolutionFrame::BatchDelivery(batch)) => Some(batch),
+            Some(ResolutionFrame::PostReplacement(_)) => match self.active_predecessor() {
+                Some(ResolutionFrame::BatchDelivery(batch)) => Some(batch),
+                Some(_) | None => None,
+            },
+            Some(_) | None => None,
+        }
+    }
+
     /// Consumes exactly the active general post-replacement frame.
     pub fn take_active_post_replacement(
         &mut self,
@@ -3628,6 +3707,45 @@ impl ResolutionStack {
             return false;
         }
         true
+    }
+
+    /// CR 608.2c: The continuation that owns the later instructions of the
+    /// Attach-choice child that was the active top when `child_boundary` was
+    /// captured. The child keeps its slot while the selected Attach runs: every
+    /// frame its attach-time choices raise (the post-replacement frame, and a
+    /// second choice's parked continuation above it, Psychic Paper) is pushed
+    /// or inserted at or above `child_boundary`. Fails closed (`None`) unless
+    /// that slot still holds an Attach-choice child and the slot beneath it an
+    /// ability continuation.
+    ///
+    /// The marked-child check is a shape check, not an identity check, so the
+    /// depth is sound only when it was captured in the same synchronous call
+    /// that spends it; never store it or carry it across a pause.
+    pub fn ability_continuation_outside_attachment_choice_child_mut(
+        &mut self,
+        child_boundary: ChildStackDepth,
+    ) -> Option<&mut AbilityContinuationFrame> {
+        // The child was the top when the depth was captured: it is still the
+        // top when nothing was raised above it, else directly beneath the
+        // first frame raised at the captured depth.
+        let child = if self.capture_child_boundary() == child_boundary {
+            self.frames.top()?
+        } else {
+            self.frames
+                .below(self.frames.slot_at_captured_depth(child_boundary)?)?
+        };
+        if !matches!(
+            self.frames.get(child),
+            Some(ResolutionFrame::AbilityContinuation(frame))
+                if frame.pending.attachment_choice.is_some()
+        ) {
+            return None;
+        }
+        let outer = self.frames.below(child)?;
+        match self.frames.get_mut(outer) {
+            Some(ResolutionFrame::AbilityContinuation(frame)) => Some(frame),
+            Some(_) | None => None,
+        }
     }
 
     /// Retires the exact empty post-replacement/Attach-choice pair at the
@@ -7051,6 +7169,7 @@ mod tests {
             attempted: Vec::new(),
             zone_change_record_start: state.zone_changes_this_turn.len(),
             deferred_events: Vec::new(),
+            pre_entry_battlefield: None,
         }))
     }
 
@@ -9213,6 +9332,7 @@ mod tests {
             attempted: Vec::new(),
             zone_change_record_start: batch.zone_changes_this_turn.len(),
             deferred_events: Vec::new(),
+            pre_entry_battlefield: None,
         };
         let mut batch = restore_v1_batch_delivery_fixture(batch, pending.clone());
         crate::game::zone_pipeline::drain_pending_batch_deliveries(&mut batch, &mut Vec::new());
