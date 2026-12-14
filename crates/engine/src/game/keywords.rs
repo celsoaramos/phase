@@ -1037,19 +1037,14 @@ fn source_matches_protection_filter(
     }
     // CR 702.16a: "creatures your opponents control" — relative to the
     // protected permanent's controller.
-    match &typed.controller {
-        None => {}
-        Some(ControllerRef::Opponent) => {
-            if source.controller_or_owner() == protected_controller {
-                return false;
-            }
-        }
-        Some(ControllerRef::You) => {
-            if source.controller_or_owner() != protected_controller {
-                return false;
-            }
-        }
-        Some(_) => return false,
+    let controller_ok = match &typed.controller {
+        None => true,
+        Some(ControllerRef::Opponent) => source.controller_or_owner() != protected_controller,
+        Some(ControllerRef::You) => source.controller_or_owner() == protected_controller,
+        Some(_) => false,
+    };
+    if !controller_ok {
+        return false;
     }
     // All FilterProp predicates must match (conjunction).
     typed.properties.iter().all(|prop| match prop {
