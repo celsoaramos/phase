@@ -714,3 +714,58 @@ fn umbris_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Gideon, Champion of Justice
+
+const GIDEON_CHAMPION: &str = "[+1]: Put a loyalty counter on Gideon for each creature target opponent controls.\n[0]: Until end of turn, Gideon becomes a Human Soldier creature with power and toughness each equal to the number of loyalty counters on him and gains indestructible. He's still a planeswalker. Prevent all damage that would be dealt to him this turn.\n[−15]: Exile all other permanents.";
+
+fn loyalty(runner: &GameRunner, id: engine::types::identifiers::ObjectId) -> u32 {
+    runner.state().objects[&id]
+        .counters
+        .get(&engine::types::counter::CounterType::Loyalty)
+        .copied()
+        .unwrap_or_default()
+}
+
+#[test]
+fn gideon_champion_zero_makes_a_creature_as_big_as_his_loyalty() {
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let gideon = scenario
+        .add_planeswalker_from_oracle(P0, "Gideon, Champion of Justice", "Gideon", 6, GIDEON_CHAMPION)
+        .id();
+    let mut runner = scenario.build();
+    assert_eq!(runner.state().objects[&gideon].power, None);
+    runner.activate(gideon, 1).resolve();
+    runner.advance_until_stack_empty();
+    let o = &runner.state().objects[&gideon];
+    assert_eq!((o.power, o.toughness), (Some(6), Some(6)));
+    assert!(o.keywords.iter().any(|k| matches!(k, Keyword::Indestructible)));
+}
+
+#[test]
+fn gideon_champion_plus_one_counts_the_target_opponents_creatures() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let gideon = scenario
+        .add_planeswalker_from_oracle(P0, "Gideon, Champion of Justice", "Gideon", 4, GIDEON_CHAMPION)
+        .id();
+    for i in 0..3 {
+        scenario.add_creature(P1, &format!("Rival {i}"), 1, 1);
+    }
+    scenario.add_creature(P0, "Ally", 1, 1);
+    let mut runner = scenario.build();
+    runner.activate(gideon, 0).target_player(P1).resolve();
+    runner.advance_until_stack_empty();
+    // 4 + 1 (the cost) + 3 (P1's creatures; P0's own creature does not count).
+    assert_eq!(loyalty(&runner, gideon), 8);
+}
+
+#[test]
+fn gideon_champion_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Gideon, Champion of Justice", &["Legendary", "Planeswalker", "Gideon"], GIDEON_CHAMPION),
+        Vec::<String>::new()
+    );
+}

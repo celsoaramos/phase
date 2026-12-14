@@ -119,9 +119,10 @@ pub(crate) fn parse_animation_spec(text: &str, _ctx: &mut ParseContext) -> Optio
         // Only apply split_animation_dynamic_pt_clause if dynamic P/T wasn't already
         // set by "where X is" pattern detection above. This prevents overwriting
         // SourcePower with other quantity references.
-        if let Some((descriptor, value)) = split_animation_dynamic_pt_clause(rest) {
+        if let Some((descriptor, value, keywords)) = split_animation_dynamic_pt_clause(rest) {
             spec.dynamic_power = Some(value.clone());
             spec.dynamic_toughness = Some(value);
+            spec.keywords.extend(keywords);
             rest = descriptor;
         }
     }
@@ -433,7 +434,7 @@ fn parse_base_pt_trailing_keywords(input: &str) -> OracleResult<'_, Vec<Keyword>
     Ok((rest, keywords))
 }
 
-fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr)> {
+fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr, Vec<Keyword>)> {
     let (rest, descriptor) = alt((take_until(" with "), take_until(" and has "))).parse(input)?;
     let (rest, _) = alt((tag(" with "), tag(" and has "))).parse(rest)?;
     let (rest, _) = alt((
@@ -452,16 +453,36 @@ fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr)
         parse_count_expr_combinator,
     ))
     .parse(rest)?;
+    // CR 613.1f: a trailing "and gains <keywords>" (Gideon, Champion of
+    // Justice: "... equal to the number of loyalty counters on him and gains
+    // indestructible") is part of the same animation. Every listed keyword must
+    // map, so an unknown word declines the whole clause.
+    let (rest, tail) = opt(preceded(
+        alt((tag(" and gains "), tag(" and gain "))),
+        take_till(|c| c == '.' || c == '"'),
+    ))
+    .parse(rest)?;
+    let keywords = match tail {
+        None => Vec::new(),
+        Some(text) => {
+            let items = split_token_keyword_list(text.trim());
+            let keywords: Vec<Keyword> = items.iter().copied().filter_map(map_token_keyword).collect();
+            if items.is_empty() || keywords.len() != items.len() {
+                return Err(oracle_err(input));
+            }
+            keywords
+        }
+    };
     let (rest, _) = opt(tag(".")).parse(rest)?;
     let (rest, _) = eof.parse(rest)?;
-    Ok((rest, (descriptor, qty)))
+    Ok((rest, (descriptor, qty, keywords)))
 }
 
-fn split_animation_dynamic_pt_clause(text: &str) -> Option<(&str, QuantityExpr)> {
+fn split_animation_dynamic_pt_clause(text: &str) -> Option<(&str, QuantityExpr, Vec<Keyword>)> {
     let lower = text.to_lowercase();
-    let (_, (descriptor_lower, value)) = parse_dynamic_pt_clause(lower.as_str()).ok()?;
+    let (_, (descriptor_lower, value, keywords)) = parse_dynamic_pt_clause(lower.as_str()).ok()?;
     let descriptor = text[..descriptor_lower.len()].trim_end_matches(',').trim();
-    Some((descriptor, value))
+    Some((descriptor, value, keywords))
 }
 
 /// Classification of a single token within a "becomes [type expression]" noun
