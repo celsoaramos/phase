@@ -13914,6 +13914,30 @@ fn parse_assimilate_target(lower: &str, ctx: &mut ParseContext) -> Option<Target
     (target.extract_in_zone() == Some(Zone::Graveyard)).then_some(target)
 }
 
+/// CR 608.2c + CR 608.2d: "assimilate one of the <type> cards revealed this
+/// way" (Gift of Perfection: "Each opponent reveals cards from the top of their
+/// library until they reveal a creature card. Assimilate one of the creature
+/// cards revealed this way."). The card is not a target: it is chosen at
+/// resolution from the cards the preceding reveal-until loop(s) revealed. The
+/// chain pass `patch_reveal_until_for_revealed_choice` leaves those cards in the
+/// library so the choice can read them. Returns the type filter of the choice.
+fn parse_assimilate_one_revealed(lower: &str) -> Option<TargetFilter> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("assimilate one of the ")
+        .parse(lower.trim())
+        .ok()?;
+    let (filter, after) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("revealed this way"),
+        opt(tag(".")),
+    ))
+    .parse(after.trim())
+    .ok()?;
+    Some(filter)
+}
+
 /// CR 701.71a: recognize the `empower Jace N` keyword action.
 ///
 /// Anchored on `tag("empower jace ")` — the trailing space is the word
@@ -14728,8 +14752,17 @@ pub(super) fn parse_imperative_family_ast(
     // `recruit`, rather than as a `match first_word` arm: a new string-literal
     // match arm is exactly what `scripts/check-parser-combinators.sh` family (B)
     // forbids.
+    if let Some(filter) = parse_assimilate_one_revealed(lower) {
+        return Some(ImperativeFamilyAst::Assimilate {
+            target: TargetFilter::Any,
+            choose_revealed: Some(filter),
+        });
+    }
     if let Some(target) = parse_assimilate_target(lower, ctx) {
-        return Some(ImperativeFamilyAst::Assimilate { target });
+        return Some(ImperativeFamilyAst::Assimilate {
+            target,
+            choose_revealed: None,
+        });
     }
 
     // CR 701.71a: `empower Jace N` is a standalone keyword action. Anchored nom
@@ -17273,7 +17306,10 @@ pub(super) fn lower_imperative_family_ast(ast: ImperativeFamilyAst) -> ParsedEff
         // targeted graveyard card to the battlefield under the instruction's
         // controller with a +1/+1 counter, then install a Duration::Permanent
         // layer-4 type override on that same object.
-        ImperativeFamilyAst::Assimilate { target } => {
+        ImperativeFamilyAst::Assimilate {
+            target,
+            choose_revealed,
+        } => {
             // CR 205.1b: "becomes a '[creature type or types] artifact
             // creature'" RETAINS every prior card type, supertype, and
             // non-creature subtype and REPLACES only the creature types.
@@ -17393,7 +17429,34 @@ pub(super) fn lower_imperative_family_ast(ast: ImperativeFamilyAst) -> ParsedEff
             // "is" form). Residual: the observation is the resolution's end, so
             // observers also see any later instruction's change.
             clause.sub_ability = Some(Box::new(override_step));
-            clause
+            let Some(filter) = choose_revealed else {
+                return clause;
+            };
+            // CR 608.2c + CR 608.2d: "one of the <type> cards revealed this way"
+            // — the controller chooses ONE matching card among the revealed cards
+            // still in a library (the chain's tracked set), then that card is
+            // assimilated. The move reads the chosen card as its forwarded target.
+            if let Effect::ChangeZone { origin, .. } = &mut clause.effect {
+                *origin = Some(Zone::Library);
+            }
+            let mut assimilate = AbilityDefinition::new(AbilityKind::Spell, clause.effect.clone());
+            assimilate.sub_ability = clause.sub_ability.take();
+            let mut choose = parsed_clause(Effect::ChooseFromZone {
+                count: 1,
+                zone: Zone::Library,
+                additional_zones: Vec::new(),
+                zone_owner: ZoneOwner::Controller,
+                filter: Some(filter),
+                chooser: Chooser::Controller.into(),
+                candidate_source: ZoneChoiceCandidateSource::Tracked,
+                reciprocal_role: None,
+                gather_role: None,
+                up_to: false,
+                selection: CardSelectionMode::Chosen,
+                constraint: None,
+            });
+            choose.sub_ability = Some(Box::new(assimilate));
+            choose
         }
         // CR 118.12: A Counter with an "unless [player] pays [cost]" modifier
         // — intercepted here so the modifier propagates to

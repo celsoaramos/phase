@@ -229,7 +229,24 @@ fn resolve_reveal(
     });
 
     // Store revealed IDs for downstream reference.
-    state.last_revealed_ids = all_revealed.clone();
+    //
+    // CR 701.20b + CR 608.2c: a reveal-only loop leaves its cards in the library
+    // for a later instruction. When the same resolution chain already revealed
+    // cards (one reveal per opponent — Gift of Perfection's "each opponent
+    // reveals …"), "the other cards they revealed this way" names every reveal
+    // of the chain, so the reveal-only result extends the chain's revealed cards
+    // instead of replacing them, exactly as `publish_tracked_set` unifies them.
+    if matches!(matched_disposition, RevealUntilDisposition::RevealOnly)
+        && state.chain_tracked_set_id.is_some()
+    {
+        for id in &all_revealed {
+            if !state.last_revealed_ids.contains(id) {
+                state.last_revealed_ids.push(*id);
+            }
+        }
+    } else {
+        state.last_revealed_ids = all_revealed.clone();
+    }
     // CR 608.2c + CR 701.20a: "[quantity] revealed this way" names the cards this
     // reveal revealed — every card looked at until the until-condition was met,
     // matching or not. Publish them as the chain's tracked set so a downstream
