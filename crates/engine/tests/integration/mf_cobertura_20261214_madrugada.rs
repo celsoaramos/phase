@@ -973,3 +973,32 @@ fn withercrown_costs_a_life_unless_the_creature_is_sacrificed() {
     );
 }
 
+
+// ---------------------------------------------------------------- Skyfire Phoenix
+
+const SKYFIRE_PHOENIX: &str = "Flying, haste\nWhen you cast your commander, return this card from your graveyard to the battlefield.";
+
+fn skyfire_returns_when_casting(commander: bool) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let phoenix = scenario
+        .add_creature_to_graveyard(P0, "Skyfire Phoenix", 4, 4)
+        .from_oracle_text_with_keywords(&["Flying", "Haste"], SKYFIRE_PHOENIX)
+        .id();
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Legend", 3, 3, "")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&spell).unwrap().is_commander = commander;
+    runner.cast(spell).resolve();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().objects[&phoenix].zone
+}
+
+#[test]
+fn skyfire_phoenix_returns_when_you_cast_your_commander() {
+    assert_eq!(skyfire_returns_when_casting(true), Zone::Battlefield);
+    assert_eq!(skyfire_returns_when_casting(false), Zone::Graveyard);
+}

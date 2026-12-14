@@ -21570,6 +21570,25 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Countered, def));
     }
 
+    // CR 601.2 + CR 903.3: "When you cast your commander" (Skyfire Phoenix) — a
+    // spell you cast that is a commander you own.
+    if let Some((_, _, after)) = scan_preceded(lower, |i| {
+        tag::<_, _, OracleError<'_>>("you cast your commander").parse(i)
+    }) {
+        if after.trim().trim_end_matches(',').is_empty() {
+            let mut def = make_base();
+            def.mode = TriggerMode::SpellCast;
+            def.valid_target = Some(TargetFilter::Controller);
+            def.valid_card = Some(TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::IsCommander,
+                FilterProp::Owned {
+                    controller: ControllerRef::You,
+                },
+            ])));
+            return Some((TriggerMode::SpellCast, def));
+        }
+    }
+
     // CR 601.2: "Whenever you cast a/an [type] spell [post-spell modifier]" — extract
     // the spell filter. Handles pre-spell type qualifier, post-spell modifier
     // (e.g. "with {X} in its mana cost", CR 107.3 + CR 202.1), or both.
