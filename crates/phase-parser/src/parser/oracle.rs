@@ -73,7 +73,7 @@ use super::oracle_classifier::{
     strip_entry_this_way_riders,
 };
 use super::oracle_condition::parse_restriction_condition;
-use super::oracle_cost::{parse_oracle_cost, parse_single_cost, try_parse_cost_reduction};
+use super::oracle_cost::{parse_activation_cost, parse_single_cost, try_parse_cost_reduction};
 use super::oracle_dispatch::{dispatch_line_nom, NomDispatchIr};
 use super::oracle_effect::gap_diagnosis;
 use super::oracle_effect::imperative::{
@@ -134,7 +134,7 @@ use super::oracle_replacement::{
     as_long_as_gate_is_unparsed, damage_prevention_fails_closed, enters_with_fails_closed,
     find_copy_verb_present, is_as_self_enters_frame, lower_as_enters_becomes_choice_modal,
     lower_as_enters_or_face_up_counters, lower_replacement_ir,
-    CastEntersWithOutcome, EntersWithGap, parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance, parse_bidirectional_damage_prevention, parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir, parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
+    CastEntersWithOutcome, EntersWithGap, parse_as_enters_discard_keyword_counters, parse_as_enters_one_shot_replacement_with_provenance, parse_escape_entry_counter_override, parse_bidirectional_damage_prevention, parse_oneshot_damage_replacement, parse_replacement_line, parse_replacement_line_ir, parse_whenever_you_cast_enters_with_outcome, parse_windowed_graveyard_redirect_install,
 };
 use super::oracle_saga::{is_saga_chapter, parse_saga_chapters};
 use super::oracle_spacecraft::parse_spacecraft_threshold_lines;
@@ -332,9 +332,19 @@ fn parse_replacement_sentence_sequence_ir(
     }
 
     let mut replacements = Some(Vec::with_capacity(sentences.len()));
-    for sentence in sentences {
+    let mut sentences = sentences.into_iter().peekable();
+    while let Some(sentence) = sentences.next() {
         if !is_replacement_pattern(&sentence.to_lowercase()) {
             return Ok(None);
+        }
+        if let Some(next) = sentences.peek().copied() {
+            if let Some(pair) = parse_escape_entry_counter_override(sentence, next, card_name) {
+                sentences.next();
+                if let Some(parsed) = replacements.as_mut() {
+                    parsed.extend(pair);
+                }
+                continue;
+            }
         }
         match parse_replacement_line_ir(sentence, card_name) {
             Some(ir) => {
@@ -2517,6 +2527,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
+        | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::LifeGainedThisTurn { .. }
@@ -5890,6 +5901,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
+        conditional_enter_with_counters: Vec::new(),
         face_down_profile: None,
         library_position: None,
         library_shuffle: Default::default(),
@@ -6897,7 +6909,7 @@ fn parse_normalized_oracle_ir(
             let effect_text = ability_text[colon_pos + 1..].trim();
             let (effect_text, constraints) = strip_activated_constraints(effect_text);
             let normalized_cost_text = normalize_self_refs_for_static(cost_text, card_name);
-            let cost = parse_oracle_cost(&normalized_cost_text);
+            let cost = parse_activation_cost(&normalized_cost_text);
 
             ctx.subject = None;
             ctx.actor = None;
@@ -7658,7 +7670,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest[..colon_pos].trim();
                 let effect_text = rest[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
 
                 // The `ParseContext` reset is a parser side effect, not part of
                 // the CR 602.1 envelope: it must keep firing here, before the
@@ -7730,7 +7742,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest_original[..colon_pos].trim();
                 let effect_text = rest_original[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
                 ctx.subject = None;
                 ctx.actor = None;
                 let mut ir =
@@ -7778,7 +7790,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest_original[..colon_pos].trim();
                 let effect_text = rest_original[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
                 ctx.subject = None;
                 ctx.actor = None;
                 let mut ir =
@@ -7825,7 +7837,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest_original[..colon_pos].trim();
                 let effect_text = rest_original[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
                 ctx.subject = None;
                 ctx.actor = None;
                 let mut ir =
@@ -7863,7 +7875,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest_original[..colon_pos].trim();
                 let effect_text = rest_original[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
                 ctx.subject = None;
                 ctx.actor = None;
                 let mut ir =
@@ -7919,7 +7931,7 @@ fn parse_normalized_oracle_ir(
                 let cost_text = rest_original[..colon_pos].trim();
                 let effect_text = rest_original[colon_pos + 1..].trim();
                 let (effect_text, constraints) = strip_activated_constraints(effect_text);
-                let cost = parse_oracle_cost(cost_text);
+                let cost = parse_activation_cost(cost_text);
                 ctx.subject = None;
                 ctx.actor = None;
                 let mut ir =
@@ -10309,7 +10321,7 @@ fn parse_activated_ability_ir(
     // (Priority-6b path) or absent.
     let cost_text = strip_activated_cost_label(cost_text).unwrap_or(cost_text);
     let normalized_cost_text = normalize_self_refs_for_static(cost_text, card_name);
-    let cost = parse_oracle_cost(&normalized_cost_text);
+    let cost = parse_activation_cost(&normalized_cost_text);
 
     // CR 608.2k: expose this ability's exile-cost source zone so the effect
     // parser can disambiguate "the exiled card" as a cost-paid-object
@@ -11596,6 +11608,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -12731,6 +12744,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -13745,7 +13759,7 @@ fn parse_equip_cost(cost_text: &str) -> AbilityCost {
             }
         }
     }
-    let cost = parse_oracle_cost(cost_text);
+    let cost = parse_activation_cost(cost_text);
     if !matches!(cost, AbilityCost::Unimplemented { .. }) {
         return cost;
     }

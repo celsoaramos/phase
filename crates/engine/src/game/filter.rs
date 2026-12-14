@@ -18,6 +18,7 @@ use crate::game::quantity::{
     resolve_quantity_with_ctx, QuantityContext,
 };
 use crate::game::targeting::{DeclaredSlotBinding, SlotReferent};
+use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     filter_contains, filter_grammar_any, filter_prop_grammar_any, player_filter_grammar_any,
     quantity_expr_grammar_any, quantity_ref_grammar_any, rewrite_filter_prop, rewrite_filter_props,
@@ -226,7 +227,7 @@ pub(crate) fn affected_filter_uses_object_population(filter: &TargetFilter) -> b
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -498,7 +499,7 @@ pub(crate) fn affected_filter_requires_attachment_relation(filter: &TargetFilter
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -665,7 +666,7 @@ pub(crate) fn target_filter_characteristic_reads_at(
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::Owner
         | TargetFilter::AffectedObjectOwner
@@ -1076,7 +1077,7 @@ pub(crate) fn entered_object_perturbs_affected_filter(
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -2532,15 +2533,19 @@ pub(crate) fn controller_ref_player(
         // controller sacrifices a noncreature, nonland permanent").
         ControllerRef::EventTargetController => event_target_controller_player(state, ability),
         ControllerRef::ParentTargetOwner => parent_target_owner_player(state, ability),
-        // CR 508.5 + CR 113.7a: route through the single defending-player
+        // CR 508.5 + CR 113.7a: route through the single attack-relation
         // authority with the ability's captured trigger context, so a source
         // removed from combat (or from the battlefield) after its ability
         // triggered still names the player it was attacking. With no trigger
-        // context the authority falls back to the live per-attacker lookup.
-        ControllerRef::DefendingPlayer => crate::game::combat::defending_player_cr508_5(
+        // context the `Current` reading falls back to the live per-attacker
+        // lookup. CR 508.7a: the `AsDeclared` reading names the player the
+        // triggering attack declared; a reselection does not change it, and it
+        // never falls back to live combat.
+        ControllerRef::DefendingPlayer { reading } => crate::game::combat::attack_defender_cr508(
             state,
             source_id,
             ability.and_then(|ability| ability.trigger_source.as_ref()),
+            *reading,
         ),
         // CR 608.2c + CR 109.4: The player chosen by the Nth `Choose(Player)`
         // in this resolution — read from the resolution-scoped list.
@@ -2969,7 +2974,7 @@ fn filter_contains_input(
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::Named { .. }
@@ -3596,6 +3601,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen
         | QuantityRef::CrimesCommittedThisTurn
+        | QuantityRef::RingTemptCount
         | QuantityRef::EnergyPaidOrLostThisTurn
         | QuantityRef::BendTypesThisTurn
         | QuantityRef::LifeGainedThisTurn { .. }
@@ -4483,7 +4489,7 @@ fn absent_search_predicate_truth(filter: &TargetFilter) -> Option<bool> {
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -5106,8 +5112,11 @@ fn stack_entry_controller_matches(
         }
         Some(ControllerRef::ParentTargetOwner) => parent_target_owner_player(state, ctx.ability)
             .is_some_and(|pid| pid == entry_controller),
-        Some(ControllerRef::DefendingPlayer) => {
-            source_defending_player(state, &source_ctx).is_some_and(|pid| pid == entry_controller)
+        // CR 508.5 / CR 508.7a: the player the source's attack relates to,
+        // under the leaf's reading.
+        Some(ControllerRef::DefendingPlayer { reading }) => {
+            source_defending_player(state, &source_ctx, *reading)
+                .is_some_and(|pid| pid == entry_controller)
         }
         Some(ControllerRef::SourceChosenPlayer) => {
             source_chosen_player(&source_ctx).is_some_and(|pid| pid == entry_controller)
@@ -6447,7 +6456,7 @@ fn filter_verdict_is_identity_only(filter: &TargetFilter) -> bool {
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -7922,7 +7931,13 @@ fn filter_inner_for_object(
                     // fizzling (issue #6678). A bespoke `.map().unwrap_or_else()`
                     // here collapsed the captured `None` into `Some(None)` and
                     // suppressed that fallback.
-                    ControllerRef::DefendingPlayer => {
+                    //
+                    // CR 508.7a: under the `AsDeclared` reading, "creature that
+                    // player controls" after an attack-declaration head matches
+                    // the object's controller against the player the attack was
+                    // declared against (Gornog, the Red Reaper), through the
+                    // same source context.
+                    ControllerRef::DefendingPlayer { reading } => {
                         let source_ctx = source_context_from_filter(
                             state,
                             source_id,
@@ -7933,7 +7948,7 @@ fn filter_inner_for_object(
                             triggering_object,
                             granting_object,
                         );
-                        match source_defending_player(state, &source_ctx) {
+                        match source_defending_player(state, &source_ctx, *reading) {
                             Some(pid) if pid == obj_ctrl => {}
                             _ => return false,
                         }
@@ -8401,7 +8416,7 @@ fn filter_inner_for_object(
         | TargetFilter::TriggeringSourceController
         | TargetFilter::EventTargetController
         | TargetFilter::TriggeringPlayer
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker => false,
         // CR 608.2k: `TriggeringSource` IS object-valued (unlike its player-axis
         // siblings above — types/ability.rs documents it as "the source object
@@ -8861,7 +8876,7 @@ fn zone_change_filter_inner(
                     | ControllerRef::Opponent
                     | ControllerRef::SpecificPlayer { .. }
                     | ControllerRef::ParentTargetOwner
-                    | ControllerRef::DefendingPlayer
+                    | ControllerRef::DefendingPlayer { .. }
                     | ControllerRef::SourceChosenPlayer
                     | ControllerRef::TriggeringPlayer
                     | ControllerRef::ActivePlayer => {}
@@ -9042,7 +9057,7 @@ fn zone_change_filter_inner(
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::StackAbility { .. }
         | TargetFilter::StackSpell
@@ -9328,7 +9343,7 @@ pub fn spell_record_matches_filter(
                     ControllerRef::ParentTargetController => return false,
                     // CR 120.1 + CR 109.4: the damage recipient's controller.
                     ControllerRef::EventTargetController => return false,
-                    ControllerRef::DefendingPlayer => return false,
+                    ControllerRef::DefendingPlayer { .. } => return false,
                     // CR 613.1: "the chosen player" has no meaning for a
                     // spell-history record. Fail closed.
                     ControllerRef::SourceChosenPlayer => return false,
@@ -9440,7 +9455,7 @@ pub fn spell_record_matches_filter(
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -9733,7 +9748,7 @@ fn spell_object_matches_filter_inner(
                     ControllerRef::ParentTargetController => return false,
                     // CR 120.1 + CR 109.4: the damage recipient's controller.
                     ControllerRef::EventTargetController => return false,
-                    ControllerRef::DefendingPlayer => return false,
+                    ControllerRef::DefendingPlayer { .. } => return false,
                     // CR 109.4: Chosen-player scope is undefined for spell-cast
                     // history (no resolution context). Fail closed.
                     ControllerRef::ChosenPlayer { .. } => return false,
@@ -9836,7 +9851,7 @@ fn spell_object_matches_filter_inner(
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -10017,7 +10032,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
         | TargetFilter::Named { .. }
@@ -10253,7 +10268,7 @@ fn spell_object_matches_property(
                         | ControllerRef::ParentTargetController
                         | ControllerRef::EventTargetController
                         | ControllerRef::ParentTargetOwner
-                        | ControllerRef::DefendingPlayer
+                        | ControllerRef::DefendingPlayer { .. }
                         | ControllerRef::ChosenPlayer { index: _ }
                         | ControllerRef::DeclaredPlayer { group: _ }
                         | ControllerRef::SourceChosenPlayer
@@ -10656,7 +10671,7 @@ impl<'a> SourceContext<'a> {
 ///
 /// Identical call, identical arguments, identical rule as the two quantity
 /// doors. The binding decision is NOT made here — see
-/// `combat::defending_player_cr508_5`, which owns it so one anaphor read once
+/// `combat::attack_defender_cr508`, which owns it so one anaphor read once
 /// as a `PlayerScope` and once as a `ControllerRef` cannot bind two different
 /// players.
 ///
@@ -10670,8 +10685,17 @@ impl<'a> SourceContext<'a> {
 /// door remains byte-identical to its previous `resolve_defending_player`
 /// behaviour and no unrelated in-flight combat can leak into continuous-effect
 /// filter evaluation.
-fn source_defending_player(state: &GameState, source: &SourceContext<'_>) -> Option<PlayerId> {
-    crate::game::combat::defending_player_cr508_5(state, source.id, source.trigger_source)
+///
+/// CR 508.7a: `reading` selects the attack relation. The
+/// [`AttackRelationReading::AsDeclared`] reading names the player the
+/// triggering attack declared, through the same authority and captured trigger
+/// context; a reselection does not change it.
+fn source_defending_player(
+    state: &GameState,
+    source: &SourceContext<'_>,
+    reading: AttackRelationReading,
+) -> Option<PlayerId> {
+    crate::game::combat::attack_defender_cr508(state, source.id, source.trigger_source, reading)
 }
 
 /// Drive the production `ControllerRef::DefendingPlayer` door from the
@@ -10694,7 +10718,7 @@ pub(crate) fn source_defending_player_for_test(
         None,
         None,
     );
-    source_defending_player(state, &context)
+    source_defending_player(state, &context, AttackRelationReading::Current)
 }
 
 fn source_enchanted_player(source: &SourceContext<'_>) -> Option<PlayerId> {
@@ -10707,7 +10731,9 @@ fn source_controller_ref_player(
     controller: &ControllerRef,
 ) -> Option<PlayerId> {
     match controller {
-        ControllerRef::DefendingPlayer => source_defending_player(state, source),
+        ControllerRef::DefendingPlayer { reading } => {
+            source_defending_player(state, source, *reading)
+        }
         ControllerRef::SourceChosenPlayer => source_chosen_player(source),
         ControllerRef::EnchantedPlayer => source_enchanted_player(source),
         _ => controller_ref_player(
@@ -10888,8 +10914,9 @@ fn source_context_from_filter<'a>(
         // would still see the pre-resolution choice). While the source is
         // still the exact observed incarnation in its expected zone, the
         // live object is authoritative for that one attribute: drop any
-        // `Card` copied from the context and layer the live entry over the
-        // snapshot. The overlay keys on `source_read`'s exact
+        // `Card` copied from the context and layer the live entries over the
+        // snapshot (every entry: an accumulated linked record holds one per
+        // affected object). The overlay keys on `source_read`'s exact
         // incarnation/zone gate, so a departed source keeps the latched
         // snapshot on the CR 603.10a look-back path; the layered `Card`
         // value itself is an incarnation pin (CR 400.7), so a returned
@@ -10897,13 +10924,13 @@ fn source_context_from_filter<'a>(
         if let crate::types::game_state::TriggerSourceRead::ExactLive(object) = read {
             lki.chosen_attributes
                 .retain(|attribute| !matches!(attribute, ChosenAttribute::Card(_)));
-            if let Some(card) = object
-                .chosen_attributes
-                .iter()
-                .find(|attribute| matches!(attribute, ChosenAttribute::Card(_)))
-            {
-                lki.chosen_attributes.push(card.clone());
-            }
+            lki.chosen_attributes.extend(
+                object
+                    .chosen_attributes
+                    .iter()
+                    .filter(|attribute| matches!(attribute, ChosenAttribute::Card(_)))
+                    .cloned(),
+            );
         }
         (
             lki,
@@ -11888,8 +11915,10 @@ pub(crate) fn owned_axis_admits(
         ControllerRef::ParentTargetOwner => {
             parent_target_owner_player(state, source.ability).is_some_and(|pid| pid == owner)
         }
-        ControllerRef::DefendingPlayer => {
-            source_defending_player(state, source).is_some_and(|pid| pid == owner)
+        // CR 508.5 / CR 508.7a: ownership relative to the player the source's
+        // attack relates to, under the leaf's reading.
+        ControllerRef::DefendingPlayer { reading } => {
+            source_defending_player(state, source, *reading).is_some_and(|pid| pid == owner)
         }
         // CR 613.1: Ownership relative to the source's persisted chosen player.
         ControllerRef::SourceChosenPlayer => {
@@ -12279,7 +12308,9 @@ fn matches_filter_prop(
                         perm.controller == pid
                     }
                     (Some(ControllerRef::ParentTargetOwner), Some(pid)) => perm.owner == pid,
-                    (Some(ControllerRef::DefendingPlayer), Some(pid)) => perm.controller == pid,
+                    (Some(ControllerRef::DefendingPlayer { .. }), Some(pid)) => {
+                        perm.controller == pid
+                    }
                     (Some(ControllerRef::SourceChosenPlayer), Some(pid)) => perm.controller == pid,
                     (Some(ControllerRef::ChosenPlayer { .. }), Some(pid)) => perm.controller == pid,
                     // CR 603.2 + CR 109.4: triggering-player-scoped name match.
@@ -12316,7 +12347,7 @@ fn matches_filter_prop(
                 false
             } else {
                 phased_in_attachments(state, obj)
-                    .any(|att| att.card_types.subtypes.iter().any(|s| s == "Aura"))
+                    .any(|att| attachment_kind_matches(att, &AttachmentKind::Aura))
             }
         }
         // CR 301.5 + CR 301.5f: Same reasoning as `EnchantedBy` — source-relative
@@ -12334,7 +12365,7 @@ fn matches_filter_prop(
                 false
             } else {
                 phased_in_attachments(state, obj)
-                    .any(|att| att.card_types.subtypes.iter().any(|s| s == "Equipment"))
+                    .any(|att| attachment_kind_matches(att, &AttachmentKind::Equipment))
             }
         }
         // CR 301.5 + CR 303.4: Inverse of `EnchantedBy`/`EquippedBy` — matches
@@ -12415,37 +12446,21 @@ fn matches_filter_prop(
             kind,
             controller,
             exclude_source,
-        } => phased_in_attachments(state, obj).any(|att| {
+        } => phased_in_attachment_of_kinds(state, obj, std::slice::from_ref(kind)).any(|att| {
             if exclude_source.is_exclude() && att.id == source.id {
-                return false;
-            }
-            let kind_matches = att
-                .card_types
-                .subtypes
-                .iter()
-                .any(|s| s == kind.subtype_name());
-            if !kind_matches {
                 return false;
             }
             attachment_controller_matches(controller.as_ref(), att.controller, state, source)
         }),
         // CR 303.4 + CR 301.5: Disjunctive attachment predicate — matches when the
-        // object has at least one attachment whose subtype is in `kinds` and whose
+        // object has at least one attachment whose kind is in `kinds` and whose
         // controller satisfies the optional `ControllerRef`. Generalization of
         // `HasAttachment` to the "enchanted or equipped" compound-subject class.
-        FilterProp::HasAnyAttachmentOf { kinds, controller } => phased_in_attachments(state, obj)
-            .any(|att| {
-                let kind_matches = kinds.iter().any(|kind| {
-                    att.card_types
-                        .subtypes
-                        .iter()
-                        .any(|s| s == kind.subtype_name())
-                });
-                if !kind_matches {
-                    return false;
-                }
+        FilterProp::HasAnyAttachmentOf { kinds, controller } => {
+            phased_in_attachment_of_kinds(state, obj, kinds).any(|att| {
                 attachment_controller_matches(controller.as_ref(), att.controller, state, source)
-            }),
+            })
+        }
         // CR 613.4c: In per-recipient layer contexts, "other" is relative to
         // the affected object. Outside those contexts, it remains source-relative.
         // A shared-quality reference scan binds the compared object as the
@@ -12641,9 +12656,9 @@ fn matches_filter_prop(
         FilterProp::Modified => {
             let has_counter = obj.counters.values().any(|&n| n > 0);
             let has_qualifying_attachment = phased_in_attachments(state, obj).any(|att| {
-                let kind = if att.card_types.subtypes.iter().any(|s| s == "Equipment") {
+                let kind = if attachment_kind_matches(att, &AttachmentKind::Equipment) {
                     AttachmentKind::Equipment
-                } else if att.card_types.subtypes.iter().any(|s| s == "Aura") {
+                } else if attachment_kind_matches(att, &AttachmentKind::Aura) {
                     AttachmentKind::Aura
                 } else {
                     return false;
@@ -13076,7 +13091,11 @@ pub(crate) fn object_has_no_abilities(obj: &GameObject) -> bool {
     obj.keywords.is_empty()
         && obj.abilities.is_empty()
         && obj.trigger_definitions.is_empty()
-        && obj.replacement_definitions.is_empty()
+        // CR 701.19a + CR 611.2c: a resolving Regenerate's shield is a rule
+        // effect on the permanent, not an ability it has.
+        && obj.replacement_definitions.iter_all().all(
+            crate::types::ability::ReplacementDefinition::is_resolution_installed,
+        )
         // CR 109.3 + CR 611.2c: Installed rule effects do not count as abilities.
         && obj.static_definitions.iter_all().all(
             crate::types::ability::StaticDefinition::is_resolution_installed,
@@ -13797,6 +13816,30 @@ pub(crate) fn phased_in_attachments<'a>(
         .filter(|att| !att.is_phased_out())
 }
 
+/// CR 303.4b + CR 301.5a: the attachment's own subtype decides the relation — an
+/// Aura enchants, an Equipment equips. Shared predicate for the attachment-of-host
+/// readers in this file and `layers.rs`; other subtype checks elsewhere (e.g.
+/// `zones.rs`) are untouched.
+pub(crate) fn attachment_kind_matches(att: &GameObject, kind: &AttachmentKind) -> bool {
+    let subtype = match kind {
+        AttachmentKind::Aura => "Aura",
+        AttachmentKind::Equipment => "Equipment",
+    };
+    att.card_types.subtypes.iter().any(|s| s == subtype)
+}
+
+/// CR 702.26b: the phased-in attachments of any of `kinds`, the disjunctive form
+/// of [`phased_in_attachments`]. Back-pointer and controller checks stay with the
+/// caller, which owns the predicate's remaining axes.
+pub(crate) fn phased_in_attachment_of_kinds<'a>(
+    state: &'a GameState,
+    host: &'a GameObject,
+    kinds: &'a [AttachmentKind],
+) -> impl Iterator<Item = &'a GameObject> + 'a {
+    phased_in_attachments(state, host)
+        .filter(move |att| kinds.iter().any(|kind| attachment_kind_matches(att, kind)))
+}
+
 /// CR 700.9: Equipment qualifies under any controller (CR 301.5).
 /// An Aura qualifies only under the attached permanent's controller (CR 303.4).
 fn attachment_modifies_permanent(
@@ -13847,8 +13890,11 @@ fn attachment_controller_matches(
         }
         Some(ControllerRef::ParentTargetOwner) => parent_target_owner_player(state, source.ability)
             .is_some_and(|pid| pid == attachment_controller),
-        Some(ControllerRef::DefendingPlayer) => {
-            source_defending_player(state, source).is_some_and(|pid| pid == attachment_controller)
+        // CR 508.5 / CR 508.7a: attachment controller relative to the player
+        // the source's attack relates to, under the leaf's reading.
+        Some(ControllerRef::DefendingPlayer { reading }) => {
+            source_defending_player(state, source, *reading)
+                .is_some_and(|pid| pid == attachment_controller)
         }
         // CR 613.1: Attachment controller relative to the source's chosen player.
         Some(ControllerRef::SourceChosenPlayer) => {
@@ -14789,7 +14835,7 @@ pub(crate) fn single_target_count(filter: &TargetFilter) -> Option<SingleTargetC
         | TargetFilter::PostReplacementDamageSource
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -14942,7 +14988,7 @@ fn player_matches_target_filter_with(
             // CR 120.1 + CR 109.4: the damage recipient's controller.
             Some(ControllerRef::EventTargetController) => false,
             Some(ControllerRef::ParentTargetOwner) => false,
-            Some(ControllerRef::DefendingPlayer) => false,
+            Some(ControllerRef::DefendingPlayer { .. }) => false,
             // CR 613.1: "the chosen player" has no meaning in this name-filter
             // context. Fail closed (mirrors `TargetPlayer`).
             Some(ControllerRef::SourceChosenPlayer) => false,
@@ -19577,6 +19623,7 @@ mod tests {
         let triggered = add_creature(&mut state, PlayerId(0), "Triggered");
         let replacement = add_creature(&mut state, PlayerId(0), "Replacement");
         let static_ability = add_creature(&mut state, PlayerId(0), "Static");
+        let resolution_replacement = add_creature(&mut state, PlayerId(0), "Resolution Shield");
 
         state
             .objects
@@ -19611,12 +19658,45 @@ mod tests {
             .unwrap()
             .static_definitions
             .push(StaticDefinition::new(StaticMode::Continuous));
+        // CR 701.19a + CR 611.2c: a Regenerate shield created by a resolving
+        // spell is a rule effect on the permanent, not an ability it has, so it
+        // stays in the no-abilities population. Install through the production
+        // authority the Regenerate effect uses (origin `Resolution`, EndOfTurn
+        // expiry).
+        state
+            .objects
+            .get_mut(&resolution_replacement)
+            .unwrap()
+            .install_resolution_replacement(
+                ReplacementDefinition::new(ReplacementEvent::Destroy)
+                    .valid_card(TargetFilter::SelfRef)
+                    .description("Regenerate".to_string())
+                    .regeneration_shield(),
+            );
 
         let filter = TargetFilter::Typed(
             TypedFilter::creature().properties(vec![FilterProp::HasNoAbilities]),
         );
 
+        let shield_defs = &state.objects[&resolution_replacement].replacement_definitions;
+        assert_eq!(
+            shield_defs.len(),
+            1,
+            "reach guard: exactly the one installed Regenerate shield"
+        );
+        assert!(
+            shield_defs
+                .iter_all()
+                .all(ReplacementDefinition::is_resolution_installed),
+            "reach guard: the Regenerate shield is installed as a resolution-origin replacement"
+        );
         assert!(matches_target_filter(&state, vanilla, &filter, source));
+        assert!(matches_target_filter(
+            &state,
+            resolution_replacement,
+            &filter,
+            source
+        ));
         assert!(!matches_target_filter(&state, keyworded, &filter, source));
         assert!(!matches_target_filter(&state, activated, &filter, source));
         assert!(!matches_target_filter(&state, triggered, &filter, source));

@@ -94,6 +94,8 @@
 
 use crate::analysis::resource::{HistoryMember, HistoryReads};
 use crate::game::filter::{shared_quality_characteristic_reads, CharacteristicKinds};
+#[cfg(test)]
+use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AttachCardinality, AttachSelection,
     AttachmentReferent, AttackSubject, AttackersDeclaredCountSubject, CardTypeSetSource,
@@ -1241,6 +1243,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             target,
             enters_under,
             enter_with_counters,
+            conditional_enter_with_counters,
             face_down_profile,
             origin: _,
             destination: _,
@@ -1259,6 +1262,10 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
                     acc = acc.or(scan_controller_ref(controller));
                 }
                 for (_counter_type, qty) in enter_with_counters {
+                    acc = acc.or(scan_quantity_expr(qty, mode));
+                }
+                for (_filter, _counter_type, qty) in conditional_enter_with_counters {
+                    acc = acc.or(scan_target_filter(_filter, target_ctx, mode));
                     acc = acc.or(scan_quantity_expr(qty, mode));
                 }
                 if face_down_profile.is_some() {
@@ -2041,6 +2048,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
+        Effect::ReselectAttackTarget { target } => {
+            let mut acc = Axes::NONE;
+            acc = acc.or(scan_target_filter(target, target_ctx, mode));
+            acc
+        }
         Effect::SetClassLevel { level: _ } => Axes::NONE,
         // CR 732.2a is the OPERATIVE rule for this arm, and the mode split is the same one
         // the sibling descending arms already ship: under `Conservative` this stays the
@@ -2439,7 +2451,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         // veto is RELOCATED to obligation (ii): a grown object bearing a
         // RememberCard-carrying ability is non-inert (`object_is_inert` rejects
         // Activated/triggered defs), so a relax can never mint a false certificate.
-        Effect::RememberCard { target } => {
+        Effect::RememberCard { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
                 target,
@@ -3840,7 +3852,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             ));
             acc
         }
-        QuantityRef::CrimesCommittedThisTurn => Axes::NONE,
+        QuantityRef::CrimesCommittedThisTurn | QuantityRef::RingTemptCount => Axes::NONE,
         // CR 107.14 + CR 122.1: controller energy-spent journal; a projected
         // per-turn resource tracker like `LifeLost`.
         QuantityRef::EnergyPaidOrLostThisTurn => Axes {
@@ -5186,7 +5198,7 @@ fn scan_target_filter(x: &TargetFilter, ctx: FilterReadContext, mode: ScanMode) 
             history: HistoryReads::NONE,
             that_player: false,
         },
-        TargetFilter::DefendingPlayer => Axes::NONE,
+        TargetFilter::DefendingPlayer { .. } => Axes::NONE,
         // CR 506.3: reads the bound attack event (event) and live combat and
         // battlefield state (a planeswalker's loyalty is changed by the damage it
         // receives, so a sibling trigger can interact: sibling). Not DefendingPlayer's NONE.
@@ -5261,6 +5273,7 @@ fn scan_object_scope(x: &ObjectScope) -> Axes<'_> {
         // CR 120.1: per-iteration batch source — a resolution-filtered object
         // with no event/sibling axis (mirrors Source/Target).
         ObjectScope::BatchSource => Axes::NONE,
+        ObjectScope::RingBearer => Axes::NONE,
         // CR 601.2c: the chain-root spell's own declared target, carried on the
         // resolving ability's context — no event/sibling projected axis
         // (mirrors Target/Demonstrative).
@@ -5833,9 +5846,9 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // CR 508.5: the defending-player identity predicate reads no axis
         // itself; BOTH scopes — the subject and the defending anchor —
         // classify through the shared `PlayerScope` classifier.
-        TriggerCondition::IsDefendingPlayer { player } => {
-            scan_player_scope(player).or(scan_player_scope(&PlayerScope::DefendingPlayer))
-        }
+        TriggerCondition::IsDefendingPlayer { player } => scan_player_scope(player).or(
+            scan_player_scope(&crate::types::ability::DEFENDING_PLAYER_SCOPE),
+        ),
         // Digital-only Alchemy (no CR entry): "if you have a boon" — the
         // subject scope classifies exactly like the monarch's.
         TriggerCondition::HasBoon { player } => scan_player_scope(player),
@@ -6338,9 +6351,9 @@ fn scan_static_condition(x: &StaticCondition, mode: ScanMode) -> Axes<'_> {
         StaticCondition::IsMonarch { player } => scan_player_scope(player),
         // CR 508.5: see the `TriggerCondition::IsDefendingPlayer` arm — both
         // the subject and the defending anchor classify.
-        StaticCondition::IsDefendingPlayer { player } => {
-            scan_player_scope(player).or(scan_player_scope(&PlayerScope::DefendingPlayer))
-        }
+        StaticCondition::IsDefendingPlayer { player } => scan_player_scope(player).or(
+            scan_player_scope(&crate::types::ability::DEFENDING_PLAYER_SCOPE),
+        ),
         StaticCondition::HasBoon { player } => scan_player_scope(player),
         // CR 122.1f: the poison predicate reads the scoped player's poison
         // total, a projected player resource — same axes as the
@@ -6957,6 +6970,7 @@ fn scan_player_filter(x: &PlayerFilter, mode: ScanMode) -> Axes<'_> {
 
 fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<'_> {
     match x {
+        ReplacementCondition::Not { condition } => scan_replacement_condition(condition, mode),
         ReplacementCondition::And { conditions } => {
             let mut acc = Axes::NONE;
             for x in conditions {
@@ -7056,7 +7070,11 @@ fn scan_replacement_condition(x: &ReplacementCondition, mode: ScanMode) -> Axes<
         }
         ReplacementCondition::HasMaxSpeed => Axes::NONE,
         ReplacementCondition::OnlyIfStatic { condition } => scan_static_condition(condition, mode),
-        ReplacementCondition::CastViaEscape => Axes::NONE,
+        // CR 702.138b: entry eligibility reads the exact resolving spell for this event.
+        ReplacementCondition::CastViaEscape => Axes {
+            event: true,
+            ..Axes::NONE
+        },
         ReplacementCondition::CastVariantPaid { variant: _ } => {
             Axes::history_of(HistoryMember::TurnNumber)
         }
@@ -7157,7 +7175,7 @@ fn scan_player_scope(x: &PlayerScope) -> Axes<'_> {
             acc
         }
         PlayerScope::RecipientController => Axes::NONE,
-        PlayerScope::DefendingPlayer => Axes::NONE,
+        PlayerScope::DefendingPlayer { .. } => Axes::NONE,
         PlayerScope::ParentObjectTarget { .. } => Axes {
             event: true,
             sibling: SiblingReads::None,
@@ -7244,7 +7262,7 @@ fn scan_controller_ref(x: &ControllerRef) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
-        ControllerRef::DefendingPlayer => Axes::NONE,
+        ControllerRef::DefendingPlayer { .. } => Axes::NONE,
         ControllerRef::ChosenPlayer { index: _ } => Axes::NONE,
         ControllerRef::SourceChosenPlayer => Axes::NONE,
         ControllerRef::TriggeringPlayer => Axes {
@@ -7591,6 +7609,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::GiveControl { .. }
             | Effect::RemoveFromCombat { .. }
             | Effect::BecomeBlocked { .. }
+            | Effect::ReselectAttackTarget { .. }
             | Effect::Conjure { .. }
             | Effect::CreateCardCopyByName { .. }
             | Effect::ApplyPerpetual { .. }
@@ -7897,6 +7916,7 @@ pub(crate) fn replacement_condition_reads_sibling_mutable(
 /// fail-closed for every other consumer.
 pub(crate) fn replacement_condition_reads_event(condition: &ReplacementCondition) -> bool {
     match condition {
+        ReplacementCondition::Not { condition } => replacement_condition_reads_event(condition),
         ReplacementCondition::And { conditions } => {
             conditions.iter().any(replacement_condition_reads_event)
         }
@@ -8914,6 +8934,12 @@ fn scan_resolved_continuous_static(
             history: attack_defended_history(attack_defended.as_ref()),
             ..Axes::CONSERVATIVE
         },
+        // CR 701.21a: a sacrifice prohibition reads history only through the
+        // permanent filter it names; every other axis stays fail-closed.
+        crate::types::statics::StaticMode::CantSacrifice { filter: _, who: _ } => Axes {
+            history: static_mode_axes(static_mode, mode).history,
+            ..Axes::CONSERVATIVE
+        },
         // CR 601.2f: a cost modification reads the spells it applies to and its count; a
         // fixed amount reads nothing.
         crate::types::statics::StaticMode::ModifyCost {
@@ -9167,6 +9193,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
             BlockExceptionKind::MinBlockers { .. } => Axes::NONE,
         },
         StaticMode::CantBeBlockedBy { filter }
+        | StaticMode::CantSacrifice { filter, who: _ }
         | StaticMode::AttachmentRestriction { filter }
         | StaticMode::BlockRestriction { filter }
         | StaticMode::MaxUntapPerType { filter, .. } => census(filter, mode),
@@ -9905,6 +9932,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::BecomeUnprepared { scope: EffectScope::Single, .. }
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10339,6 +10367,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         }
         | Effect::BecomeSaddled { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::SetClassLevel { .. }
         | Effect::CreateDelayedTrigger { .. }
         | Effect::CreateBoon { .. }
@@ -10455,6 +10484,49 @@ mod tests {
     use crate::types::statics::StaticMode;
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
+
+    /// CR 701.21a: a sacrifice prohibition reads history only through its
+    /// permanent filter, judged through the production reader the draw-loop
+    /// certificate consults.
+    #[test]
+    fn sacrifice_prohibition_reads_the_history_in_its_permanent_filter() {
+        // Quark, Humble Proprietor — printed {2}{R}, Legendary Creature —
+        // Ferengi Rogue, 1/2 (integration fixture `q.jsonl`). Full printed
+        // Oracle text; the upkeep trigger parses alongside the static.
+        let mut quark = printed_creature(
+            "Quark, Humble Proprietor",
+            "You can't sacrifice Treasure tokens.\nAt the beginning of each upkeep, create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")",
+        )
+        .statics;
+        assert_eq!(quark.len(), 1, "{quark:?}");
+        let quark = quark.remove(0);
+        assert!(
+            matches!(quark.mode, StaticMode::CantSacrifice { .. }),
+            "{quark:?}"
+        );
+        assert_eq!(
+            static_definition_history(&quark),
+            HistoryReads::NONE,
+            "{quark:?}"
+        );
+
+        // A prohibition whose filter reads the history still reports it.
+        let history = |filter| {
+            let def = StaticDefinition::new(StaticMode::CantSacrifice {
+                who: crate::types::statics::ProhibitionScope::Controller,
+                filter: TargetFilter::Typed(filter),
+            });
+            static_definition_history(&def)
+        };
+        assert_eq!(history(TypedFilter::creature()), HistoryReads::NONE);
+        assert_eq!(
+            history(TypedFilter::creature().properties(vec![FilterProp::EnteredThisTurn])),
+            HistoryReads::of(HistoryMember::TurnNumber)
+        );
+
+        // The arm keeps every non-history axis fail-closed.
+        assert!(scan_resolved_continuous_static(&quark, ScanMode::LoopFirewall).projected);
+    }
 
     #[test]
     fn loyalty_event_count_is_event_read_not_projected_live_resource() {
@@ -11613,7 +11685,9 @@ mod tests {
         ] {
             let unnamed = scan_effect(&build(None), ScanMode::LoopFirewall).detached();
             let defending = scan_effect(
-                &build(Some(ControllerRef::DefendingPlayer)),
+                &build(Some(ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                })),
                 ScanMode::LoopFirewall,
             )
             .detached();
@@ -11796,6 +11870,7 @@ mod tests {
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             face_down_profile: None,
             library_position: None,
             library_shuffle: Default::default(),
@@ -15901,7 +15976,9 @@ mod attacked_referent_scan_tests {
                 "{mode:?}"
             );
             let none = scan_target_filter(
-                &TargetFilter::DefendingPlayer,
+                &TargetFilter::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
                 FilterReadContext::SnapshotOrEvent,
                 mode,
             );
@@ -15927,7 +16004,12 @@ mod poison_condition_scan_tests {
         for player in [
             PlayerScope::Controller,
             PlayerScope::ScopedPlayer,
-            PlayerScope::DefendingPlayer,
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::AsDeclared,
+            },
             PlayerScope::Opponent {
                 aggregate: AggregateFunction::Max,
             },
