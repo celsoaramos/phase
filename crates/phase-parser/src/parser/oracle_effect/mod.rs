@@ -17770,6 +17770,7 @@ fn try_parse_cast_self_from_graveyard_this_turn(lower: &str) -> Option<ParsedEff
     }
     let effect = Effect::CastFromZone {
         target: TargetFilter::SelfRef,
+        caster: TargetFilter::Controller,
         without_paying_mana_cost: false,
         mode: CardPlayMode::Cast,
         cast_transformed: false,
