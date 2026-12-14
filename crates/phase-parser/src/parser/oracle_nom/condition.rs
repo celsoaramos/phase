@@ -8621,9 +8621,37 @@ fn parse_you_attacked_with_quantity(input: &str) -> OracleResult<'_, StaticCondi
     let (rest, _) = tag("you attacked with ").parse(input)?;
     alt((
         parse_attacked_with_creature_count,
+        parse_attacked_with_typed_count,
         parse_attacked_with_typed_filter,
     ))
     .parse(rest)
+}
+
+/// CR 508.1a: "N or more <type>[ this turn]" — the numeric threshold over a typed
+/// attacker filter (Deepway Navigator: "you attacked with three or more Merfolk
+/// this turn"). The qualifier must be a real type phrase and the phrase must be
+/// consumed in full, as in the typed arm below.
+fn parse_attacked_with_typed_count(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, n) = parse_number(input)?;
+    let (rest, _) = tag(" or more ").parse(rest)?;
+    let (filter, leftover) = parse_type_phrase_folding(rest);
+    if matches!(filter, TargetFilter::Any) {
+        return Err(oracle_err(input));
+    }
+    let (rest, _) = opt(tag("this turn")).parse(leftover.trim_start())?;
+    if !rest.trim().is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::AttackedThisTurn {
+                scope: CountScope::Controller,
+                filter: Some(filter),
+            },
+            n,
+        ),
+    ))
 }
 
 /// CR 508.1a: "[N | N or more] creatures this turn" — the untyped numeric
