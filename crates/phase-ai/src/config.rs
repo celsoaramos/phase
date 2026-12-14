@@ -954,6 +954,8 @@ fn default_card_name_own_penalty() -> f64 {
 /// `Default` and `#[serde(default)]` for artifact compatibility.
 fn default_card_name_known_in_hand() -> f64 {
     2.5
+}
+
 /// Three cards of swing each way: strong band, because naming a card that
 /// misses exiles the library. Shared by `Default` and `#[serde(default)]`
 /// so a tuning artifact written before this field existed still deserializes.
@@ -1496,6 +1498,8 @@ pub const UNTUNED_POLICY_PENALTY_FIELDS: &[(&str, &str)] = &[
     (
         "card_name_known_in_hand",
         "CardNameChoicePolicy weight for a name revealed in the opponent's hand; must stay above the capped shown evidence, and no paired-seed calibration exists",
+    ),
+    (
         "reveal_until_name_choice_weight",
         "RevealUntilNameChoicePolicy name weight; load-bearing for correctness (a wrong name exiles the library and loses the game), and the duel suite never raises a Demonic Consultation name prompt, so ai-gate carries no gradient for it",
     ),

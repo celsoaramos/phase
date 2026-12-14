@@ -6083,7 +6083,7 @@ fn detect_condition_if(
         matches!(
             m,
             ModalSelectionConstraint::ConditionalMaxChoices { .. }
-                | ModalSelectionConstraint::ConditionalChosenSelection { .. }
+                | ModalSelectionConstraint::ConditionalSelection { .. }
         )
     }) {
         return;

@@ -1634,6 +1634,8 @@ mod tests {
             cant_spend_mana: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
+            caster_relation: Default::default(),
+            has_no_abilities: false,
         };
         assert!(pool
             .spend_for(ManaType::Red, &PaymentContext::Spell(&torbran))
@@ -1661,6 +1663,8 @@ mod tests {
             cant_spend_mana: false,
             spend_only_on_x_colors: None,
             spend_only_on_x_generic_count: 0,
+            caster_relation: Default::default(),
+            has_no_abilities: false,
         };
         assert!(pool
             .spend_for(ManaType::Red, &PaymentContext::Spell(&bolt))

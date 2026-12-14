@@ -686,6 +686,7 @@ fn raggadragga_untaps_attackers_with_a_mana_ability() {
 fn protected_from(runner: &GameRunner, target: ObjectId, source: ObjectId) -> bool {
     let state = runner.state();
     engine::game::keywords::protection_prevents_from(
+        state,
         &state.objects[&target],
         &state.objects[&source],
     )

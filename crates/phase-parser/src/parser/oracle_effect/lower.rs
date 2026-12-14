@@ -11089,12 +11089,6 @@ enum EachOfTargetNoun {
     /// `[other |another ]target ⟨type⟩` — NOT consumed; `parse_target_with_ctx`
     /// needs the full phrase including the `target ` article.
     Typed,
-    /// Bare plural `other targets` / `another targets` — CONSUMED. CR 115.4:
-    /// "any other target" — any target, distinct from the targets already
-    /// announced for this spell/ability (Drakuseth, Maw of Flames). The caller
-    /// supplies the engine's "any other target" shape (`Typed` with no type and
-    /// `FilterProp::Another`), the same one "any other target" lowers to.
-    AnyOtherTargets,
 }
 
 /// CR 601.2c: Bounded announced count ("one or two", "one, two, or three").

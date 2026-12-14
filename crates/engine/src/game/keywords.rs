@@ -1902,7 +1902,9 @@ fn protection_prop_matches(
             .iter()
             .any(|inner| protection_prop_matches(inner, source)),
         FilterProp::Not { prop } => !protection_prop_matches(prop, source),
-        FilterProp::Cmc { .. }
+        FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
+        | FilterProp::Cmc { .. }
         | FilterProp::CardTypeCount { .. }
         | FilterProp::Token
         | FilterProp::NonToken

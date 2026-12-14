@@ -73,7 +73,9 @@ use super::oracle_classifier::{
     strip_entry_this_way_riders,
 };
 use super::oracle_condition::parse_restriction_condition;
-use super::oracle_cost::{parse_activation_cost, parse_single_cost, try_parse_cost_reduction};
+use super::oracle_cost::{
+    parse_activation_cost, parse_oracle_cost, parse_single_cost, try_parse_cost_reduction,
+};
 use super::oracle_dispatch::{dispatch_line_nom, NomDispatchIr};
 use super::oracle_effect::gap_diagnosis;
 use super::oracle_effect::imperative::{
@@ -109,7 +111,7 @@ use super::oracle_ir::effect_chain::{
 };
 use super::oracle_ir::feature::ItemIdTracks;
 use super::oracle_ir::relation::{
-    DocumentRelationIr, LinkedChoiceKind, LinkedExileOutcome, LinkedReturnOutcome, OverrideReach,
+    DocumentRelationIr, LinkedChoiceKind, LinkedExileOutcome, OverrideReach,
 };
 use super::oracle_ir::replacement::ReplacementIr;
 use super::oracle_ir::static_ir::StaticIr;
@@ -5292,6 +5294,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                             target: TargetFilter::TrackedSet {
                                 id: crate::types::identifiers::TrackedSetId(0),
                             },
+                            retention: crate::types::ability::RememberRetention::Replace,
                         },
                     )),
                 };
@@ -9001,6 +9004,10 @@ fn parse_normalized_oracle_ir(
         // alternative-cost rider.
         if let Some(kw) = super::oracle_special::parse_printed_escape_line(&line) {
             emitter.keyword_at(item_line, kw);
+            i += 1;
+            continue;
+        }
+
         if let Some(option) = parse_conditional_self_payment(&line) {
             emitter.casting_option_at(item_line, option);
             i += 1;

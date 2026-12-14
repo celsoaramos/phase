@@ -6444,6 +6444,7 @@ fn parse_tapped_creature_property_ref(input: &str) -> OracleResult<'_, QuantityR
         value(
             QuantityRef::Power {
                 scope: ObjectScope::CostPaidObject,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
             tag("power"),
         ),
@@ -6468,6 +6469,7 @@ fn parse_returned_card_property_ref(input: &str) -> OracleResult<'_, QuantityRef
         value(
             QuantityRef::Power {
                 scope: ObjectScope::Demonstrative,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
             tag("power"),
         ),

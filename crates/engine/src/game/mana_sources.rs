@@ -5182,8 +5182,7 @@ fn emit_source_rows(
         // planner then declared a two-mana spell unpayable from that land alone.
         ManaProduction::AnyOneColor { .. }
         | ManaProduction::AnyOneColorAmongPermanents { .. }
-        | ManaProduction::OpponentLandColors { .. }
-        | ManaProduction::AnyTypeProduceableBy { .. }
+        | ManaProduction::AnyProduceableBy { .. }
         | ManaProduction::AnyInCommandersColorIdentity { .. } => {
             let resolved =
                 super::ability_utils::build_resolved_from_def(ability, object_id, controller);

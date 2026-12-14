@@ -1307,7 +1307,9 @@ fn captured_cast_name_property(prop: &FilterProp) -> bool {
         FilterProp::AnyOf { props } => {
             !props.is_empty() && props.iter().all(captured_cast_name_property)
         }
-        FilterProp::Token
+        FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
+        | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
@@ -31307,6 +31309,7 @@ fn apply_mana_spell_grants(
                     cast_mana_value: None,
                     cast_mana_spent: None,
                     cast_incarnation: Some(spell.incarnation),
+                    linked_exile: Vec::new(),
                 });
             super::triggers::defer_pending_trigger(
                 state,

@@ -12172,6 +12172,7 @@ fn drana_and_linvala_grant_and_mana_concession_rider_via_standard_dispatch() {
                 spell_filter: None,
                 activation_source_filter: Some(TargetFilter::SelfRef),
                 concession: ManaSpendPermission::AnyColor,
+                ..
             }
         ),
         "expected the host-scoped any-color concession, got {:?}",

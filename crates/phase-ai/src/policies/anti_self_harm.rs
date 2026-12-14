@@ -315,7 +315,10 @@ fn required_creature_sacrifices(ctx: &PolicyContext<'_>) -> usize {
     else {
         return 0;
     };
-    let SacrificeRequirement::Count { count } = sacrifice.requirement else {
+    let SacrificeRequirement::ObjectCount {
+        bounds: engine::types::ability::CostObjectCount::Exactly { count },
+    } = sacrifice.requirement
+    else {
         return 0;
     };
     let TargetFilter::Typed(typed) = &sacrifice.target else {

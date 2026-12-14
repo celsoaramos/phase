@@ -48322,7 +48322,9 @@ fn granted_casting_permission_indicated_action_strict_fails() {
             &*execute.effect,
             Effect::CastFromZone {
                 target: TargetFilter::SelfRef,
-                driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+                driver: crate::types::ability::CastFromZoneDriver::LingeringPermission {
+                    budget: crate::types::ability::LingeringCastBudget::PerObject,
+                },
                 ..
             }
         ),

@@ -302,6 +302,8 @@ fn hawkeye_attack_trigger_through_the_stack_resolves_its_reflexive() {
         runner.state().resolving_stack_entry.is_none(),
         "the parent's carrier was released"
     );
+}
+
 // No printed card yet pairs a repeated payment with a NON-modal reflexive (the
 // "any number of times" Adversary cycle is not a fixed-count parse), so these
 // fixtures use the Hawkeye/Frillback payment clause with a plain rider.

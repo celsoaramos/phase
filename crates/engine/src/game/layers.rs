@@ -1728,7 +1728,7 @@ fn static_condition_has_unanswerable_designation_anchor(
         // monarch" is simply false while no one is the monarch — a vacant
         // designation does not leave the proposed attack unanswered.
         context.binds_designation_scope(scope)
-            && (matches!(scope, PlayerScope::DefendingPlayer)
+            && (matches!(scope, PlayerScope::DefendingPlayer { .. })
                 || designation_is_held(state, designation))
     })
 }
@@ -2322,7 +2322,7 @@ fn condition_uses_recipient_context(condition: &StaticCondition) -> bool {
         StaticCondition::IsMonarch { player } => {
             matches!(
                 player,
-                PlayerScope::RecipientController | PlayerScope::DefendingPlayer
+                PlayerScope::RecipientController | PlayerScope::DefendingPlayer { .. }
             )
         }
         // Digital-only Alchemy (no CR entry): same recipient-anchored

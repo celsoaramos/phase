@@ -19421,6 +19421,11 @@ mod tests {
             enter_tapped: false,
             enters_attacking: false,
             rest_remainder: Default::default(),
+            public_keep_count: None,
+            enter_with_counters: Vec::new(),
+            second_keep: None,
+            prior_kept: Vec::new(),
+            constraint: None,
         };
 
         let contract = AiDecisionContract::issue(&state, ai);
@@ -19472,6 +19477,8 @@ mod tests {
             best.iter().all(|id| applied.players[0].hand.contains(id)),
             "the kept cards must reach the hand"
         );
+    }
+
     /// A library card for the budgeted dig below: `power` is `Some` for a
     /// creature (positive `intrinsic_value`), `None` for an artifact.
     fn budget_library_card(state: &mut GameState, mana_value: u32, power: Option<i32>) -> ObjectId {

@@ -181,7 +181,8 @@ fn dies_trigger_scales_with_own_power(definition: &TriggerDefinition) -> bool {
         Effect::Token {
             count: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::Source
+                    scope: ObjectScope::Source,
+                    ..
                 }
             },
             ..

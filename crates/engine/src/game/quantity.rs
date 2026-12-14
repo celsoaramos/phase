@@ -1763,8 +1763,7 @@ fn cast_permission_constraint_is_cast_stable_for_pre_cast(
 fn modal_constraint_is_cast_stable_for_pre_cast(constraint: &ModalSelectionConstraint) -> bool {
     match constraint {
         ModalSelectionConstraint::DifferentTargetPlayers => true,
-        ModalSelectionConstraint::ConditionalMaxChoices { condition, .. }
-        | ModalSelectionConstraint::ConditionalChosenSelection { condition } => match condition {
+        ModalSelectionConstraint::ConditionalMaxChoices { condition, .. } => match condition {
             ModalSelectionCondition::Static { condition } => {
                 static_condition_is_cast_stable_for_pre_cast(condition)
             }
@@ -11941,13 +11940,20 @@ fn filtered_tracked_set_members(
             // unrelated departure.
             let read_live =
                 |oid| crate::game::filter::matches_target_filter(state, oid, filter, filter_ctx);
-            let read_snapshot = |oid, lki| {
-                crate::game::filter::matches_target_filter_on_lki_snapshot(
-                    state, oid, lki, filter, filter_ctx,
+            let read_snapshot = |oid, lki, incarnation| {
+                crate::game::filter::matches_target_filter_on_lki_snapshot_for_incarnation(
+                    state,
+                    oid,
+                    lki,
+                    filter,
+                    filter_ctx,
+                    incarnation,
                 )
             };
             let matches_filter = match tracked_member_read_authority(state, Some(*set_id), oid) {
-                TrackedMemberRead::Snapshot(lki) => read_snapshot(oid, lki),
+                TrackedMemberRead::Snapshot(lki, incarnation) => {
+                    read_snapshot(oid, lki, incarnation)
+                }
                 TrackedMemberRead::Live => read_live(oid),
                 TrackedMemberRead::Legacy
                     if state.battlefield.contains(&oid)
@@ -11960,10 +11966,14 @@ fn filtered_tracked_set_members(
                 }
                 // CR 608.2h: an unstamped member that left the
                 // battlefield is filtered by last-known information.
-                TrackedMemberRead::Legacy => state
-                    .lki_cache
-                    .get(&oid)
-                    .map_or_else(|| read_live(oid), |lki| read_snapshot(oid, lki)),
+                TrackedMemberRead::Legacy => state.lki_cache.get(&oid).map_or_else(
+                    || read_live(oid),
+                    |lki| {
+                        crate::game::filter::matches_target_filter_on_lki_snapshot(
+                            state, oid, lki, filter, filter_ctx,
+                        )
+                    },
+                ),
             };
             // CR 614.6 + CR 701.17c: "put into a graveyard this way" counts only
             // members that actually arrived there (same rule as the count).

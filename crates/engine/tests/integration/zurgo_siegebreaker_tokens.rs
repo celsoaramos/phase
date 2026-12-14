@@ -112,6 +112,7 @@ fn siegebreaker_attack_copies_the_exiled_creature_attacking() {
             kind: ExileLinkKind::UntilSourceLeaves {
                 return_zone: Zone::Battlefield,
             },
+            supplier: None,
         });
     }
 

@@ -1352,13 +1352,6 @@ pub fn modal_choice_for_player(
             | ModalSelectionConstraint::NoRepeatThisTurn
             | ModalSelectionConstraint::NoRepeatThisGame => {}
         }
-        // CR 700.2: "choose one at random. If <condition>, you choose one
-        // instead" — the condition turns the random pick into the chooser's.
-        if let ModalSelectionConstraint::ConditionalChosenSelection { condition } = constraint {
-            if modal_selection_condition_matches(state, player, source_id, condition, context) {
-                effective.selection = crate::types::ability::TargetSelectionMode::Chosen;
-            }
-        }
     }
     // CR 107.3m + CR 700.2d: dynamic modal max ("choose up to X") resolves the
     // cast {X} live and clamps to mode_count (a player can't choose more modes
@@ -2492,7 +2485,8 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         }
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { .. }
-        | TargetSelectionConstraint::SameZoneOwner { .. } => true,
+        | TargetSelectionConstraint::SameZoneOwner { .. }
+        | TargetSelectionConstraint::DistinctCardTypes => true,
     }
 }
 
@@ -10678,13 +10672,6 @@ fn target_filter_has_target_marker(
 /// it to over-share. This is a deliberate scoping choice, not an enforcement
 /// gap: distinctness lives in the spec-aware lattice that the multi_target path
 /// (Mothman et al.) actually flows through.
-#[cfg(test)]
-thread_local! {
-    /// How many times [`legal_targets_for_selected_slot`] built a slot's list —
-    /// the unit [`SharedSlotTargets`] keeps linear (test-only).
-    static SELECTED_SLOT_TARGET_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 fn legal_targets_for_selected_slot(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -12471,14 +12458,13 @@ impl<'a, V: CompletionVisitor> TargetCompletionWalk<'a, V> {
             return WalkOutcome::BudgetExhausted;
         }
         record_walk_work(WalkOp::LeafValidation);
-        if validate_selected_slots_with_specs_shared(
+        if validate_selected_slots_with_specs(
             self.state,
             self.ability,
             self.specs,
             self.target_slots,
             completed_slots,
             self.constraints,
-            self.shared.as_deref_mut(),
         )
         .is_err()
         {
@@ -12588,7 +12574,6 @@ fn target_completion_outcome(
             index,
             selected_slots,
         );
-        SELECTED_SLOT_TARGET_BUILDS.with(|c| c.set(builds_before));
         tests::record_existence_walk_differential();
         assert_eq!(
             outcome == WalkOutcome::Accepted,
@@ -12759,28 +12744,6 @@ fn validate_selected_slots_with_specs(
     selected_slots: &[Option<TargetRef>],
     constraints: &[TargetSelectionConstraint],
 ) -> Result<(), EngineError> {
-    validate_selected_slots_with_specs_shared(
-        state,
-        ability,
-        specs,
-        target_slots,
-        selected_slots,
-        constraints,
-        None,
-    )
-}
-
-/// [`validate_selected_slots_with_specs`] that answers the per-slot membership
-/// of the shared levels from `shared` ([`SharedSlotTargets`]).
-fn validate_selected_slots_with_specs_shared(
-    state: &GameState,
-    ability: &ResolvedAbility,
-    specs: &[TargetSlotSpec],
-    target_slots: &[TargetSelectionSlot],
-    selected_slots: &[Option<TargetRef>],
-    constraints: &[TargetSelectionConstraint],
-    mut shared: Option<&mut SharedSlotTargets>,
-) -> Result<(), EngineError> {
     if selected_slots.len() > target_slots.len() {
         return Err(EngineError::InvalidAction(
             "Too many targets selected".to_string(),
@@ -12790,30 +12753,23 @@ fn validate_selected_slots_with_specs_shared(
     for (index, (selected_slot, slot)) in selected_slots.iter().zip(target_slots).enumerate() {
         match selected_slot {
             Some(target) => {
-                let is_legal = match (specs.get(index), shared.as_deref_mut()) {
-                    (Some(_), Some(memo)) if index <= memo.max_index => memo.contains(
-                        state,
-                        ability,
-                        specs,
-                        index,
-                        &selected_slots[..index],
-                        target,
-                    ),
-                    // CR 601.2c + CR 115.3: `&specs[..index]` (prior specs)
-                    // lines up one-for-one with `&selected_slots[..index]`
-                    // (prior selections), so validation enforces the same
-                    // per-instance distinctness as the offered-set path.
-                    (Some(spec), _) => legal_targets_for_selected_slot(
-                        state,
-                        ability,
-                        spec,
-                        &specs[..index],
-                        &selected_slots[..index],
-                    )
-                    .contains(target),
-                    (None, _) => slot.legal_targets.contains(target),
-                };
-                if !is_legal {
+                let legal_targets = specs
+                    .get(index)
+                    .map(|spec| {
+                        // CR 601.2c + CR 115.3: `&specs[..index]` (prior specs)
+                        // lines up one-for-one with `&selected_slots[..index]`
+                        // (prior selections), so validation enforces the same
+                        // per-instance distinctness as the offered-set path.
+                        legal_targets_for_selected_slot(
+                            state,
+                            ability,
+                            spec,
+                            &specs[..index],
+                            &selected_slots[..index],
+                        )
+                    })
+                    .unwrap_or_else(|| slot.legal_targets.clone());
+                if !legal_targets.contains(target) {
                     return Err(EngineError::InvalidAction(
                         "Illegal target selected".to_string(),
                     ));
@@ -14194,6 +14150,30 @@ fn validate_occurrence_constraints(
                         ));
                     }
                     SharedQualityRelation::DoesNotShare | SharedQualityRelation::Shares => {}
+                }
+            }
+            // CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card
+            // type" (Uldaros Theorix) — the chosen objects need an injective
+            // assignment to distinct card types. Checked on every prefix, so a third
+            // creature-only card is refused as soon as it is picked.
+            TargetSelectionConstraint::DistinctCardTypes => {
+                let Some(state) = state else {
+                    continue;
+                };
+                let type_sets: Vec<Vec<crate::types::card_type::CoreType>> = occurrences
+                    .iter()
+                    .filter_map(|(target, _)| match target {
+                        TargetRef::Object(id) => state
+                            .objects
+                            .get(id)
+                            .map(|obj| obj.card_types.core_types.clone()),
+                        TargetRef::Player(_) => None,
+                    })
+                    .collect();
+                if !admits_distinct_card_type_assignment(&type_sets) {
+                    return Err(EngineError::InvalidAction(
+                        "Selected targets must each have a different card type".to_string(),
+                    ));
                 }
             }
             TargetSelectionConstraint::SameZoneOwner { zone } => {
@@ -32020,63 +32000,6 @@ mod tests {
             source,
             PlayerId(0),
         )
-    }
-
-    /// MagicFinder 2026-11-04 (Brash Taunter, "fights another target creature",
-    /// against ~465 permanents): offering a slot's targets must build that slot's
-    /// legal list a fixed number of times, not once per candidate. Before
-    /// `SharedSlotTargets`, every candidate rebuilt the full list twice (prefix
-    /// validation + completion leaf) to confirm it was in it — O(N²) filter
-    /// matches, seconds per AI decision on a token board.
-    #[test]
-    fn offering_one_slot_builds_its_legal_targets_a_fixed_number_of_times() {
-        let mut state = GameState::new_two_player(42);
-        let mut creatures = Vec::new();
-        for i in 0..60u64 {
-            let id = create_object(
-                &mut state,
-                CardId(1000 + i),
-                PlayerId((i % 2) as u8),
-                format!("Token {i}"),
-                Zone::Battlefield,
-            );
-            state
-                .objects
-                .get_mut(&id)
-                .unwrap()
-                .card_types
-                .core_types
-                .push(CoreType::Creature);
-            creatures.push(id);
-        }
-        let ability = ResolvedAbility::new(
-            Effect::DealDamage {
-                amount: QuantityExpr::Fixed { value: 1 },
-                target: TargetFilter::Typed(TypedFilter::creature()),
-                damage_source: None,
-                excess: None,
-            },
-            vec![],
-            ObjectId(900),
-            PlayerId(0),
-        );
-        let target_slots = build_target_slots(&state, &ability).expect("slot builds");
-        let specs = target_slot_specs(&state, &ability);
-
-        SELECTED_SLOT_TARGET_BUILDS.with(|c| c.set(0));
-        let offered =
-            legal_targets_for_slot_with_specs(&state, &ability, &specs, &target_slots, &[], 0, &[]);
-        let builds = SELECTED_SLOT_TARGET_BUILDS.with(|c| c.get());
-
-        let offered: std::collections::HashSet<_> = offered.into_iter().collect();
-        let expected: std::collections::HashSet<_> =
-            creatures.iter().map(|id| TargetRef::Object(*id)).collect();
-        assert_eq!(offered, expected, "every creature stays a legal target");
-        assert!(
-            builds <= 2,
-            "the slot's legal list was built {builds} times for {} candidates",
-            creatures.len()
-        );
     }
 
     /// T2 (Units A+B): the static union's fix for symptom 1 — slot B must

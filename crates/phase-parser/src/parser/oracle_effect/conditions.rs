@@ -1364,6 +1364,7 @@ pub(super) fn strip_if_you_do_conditional_with_head(
                 return (
                     Some(AbilityCondition::WhenYouDo),
                     None,
+                    None,
                     text[offset..].to_string(),
                 );
             }
@@ -1438,6 +1439,7 @@ fn strip_this_way_head(
         return (
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Typed(TypedFilter::creature()),
+                arrival_controller: None,
                 destination: Some(Zone::Battlefield),
             }),
             Some(nom_cond::ThisWayHead {
@@ -2099,8 +2101,8 @@ pub(super) fn card_type_condition_as_entry_this_way(
     };
     Some(AbilityCondition::ZoneChangedThisWay {
         filter: TargetFilter::Typed(TypedFilter::new(type_filter)),
-        destination: Some(Zone::Battlefield),
         arrival_controller: None,
+        destination: Some(Zone::Battlefield),
     })
 }
 
@@ -2209,8 +2211,8 @@ pub(super) fn anaphoric_entry_counter_gate(
     {
         return Some(AbilityCondition::ZoneChangedThisWay {
             filter: second_filter,
-            destination: Some(Zone::Battlefield),
             arrival_controller: None,
+            destination: Some(Zone::Battlefield),
         });
     }
     nom_parse_lower(&body.trim().to_lowercase(), |i| {
@@ -2832,6 +2834,7 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
                 AbilityCondition::ZoneChangedThisWay {
                     filter,
                     destination: None,
+                    arrival_controller: None,
                 },
                 Effect::SetTapState {
                     target: TargetFilter::SelfRef,
@@ -5560,6 +5563,7 @@ pub(super) fn strip_another_creature_died_conditional(
     };
     let died_this_way = AbilityCondition::ZoneChangedThisWay {
         filter: creature.clone(),
+        arrival_controller: None,
         destination: Some(Zone::Graveyard),
     };
     Some((
@@ -10529,8 +10533,8 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(AbilityCondition::Not {
             condition: Box::new(AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Any,
-                destination: None,
                 arrival_controller: None,
+                destination: None,
             }),
         });
     }
@@ -12755,8 +12759,8 @@ mod tests {
             // Zone-change "this way" heads.
             AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::ParentTarget,
-                destination: None,
                 arrival_controller: None,
+                destination: None,
             },
             // `And` compositions, even ones CONTAINING the outcome signal.
             AbilityCondition::And {
@@ -13381,8 +13385,8 @@ mod tests {
         assert_eq!(body, "you gain 4 life");
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { type_filters, .. }),
-            destination: Some(Zone::Battlefield),
             arrival_controller: None,
+            destination: Some(Zone::Battlefield),
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Artifact, got {cond:?}");
@@ -13401,8 +13405,8 @@ mod tests {
         assert_eq!(body, "you gain 2 life");
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { type_filters, .. }),
-            destination: Some(Zone::Hand),
             arrival_controller: None,
+            destination: Some(Zone::Hand),
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Town, got {cond:?}");
@@ -13462,8 +13466,8 @@ mod tests {
         assert_eq!(body, "surveil 1");
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { properties, .. }),
-            destination: None,
             arrival_controller: None,
+            destination: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay, got {cond:?}");
@@ -13483,8 +13487,8 @@ mod tests {
         );
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Or { filters },
-            destination: None,
             arrival_controller: None,
+            destination: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Or, got {cond:?}");
@@ -16712,8 +16716,8 @@ mod tests {
                 Some(AbilityCondition::Not {
                     condition: Box::new(AbilityCondition::ZoneChangedThisWay {
                         filter: TargetFilter::Any,
-                        destination: None,
                         arrival_controller: None,
+                        destination: None,
                     }),
                 }),
                 "expected Not {{ ZoneChangedThisWay {{ Any }} }} for {text:?}",
@@ -21311,8 +21315,8 @@ mod tests {
             card_type_condition_as_entry_this_way(&revealed(vec![CoreType::Creature])),
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
-                destination: Some(Zone::Battlefield),
                 arrival_controller: None,
+                destination: Some(Zone::Battlefield),
             })
         );
         assert_eq!(
@@ -21361,8 +21365,8 @@ mod tests {
         assert_eq!(
             card_type_condition_as_entry_this_way(&AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
-                destination: Some(Zone::Battlefield),
                 arrival_controller: None,
+                destination: Some(Zone::Battlefield),
             }),
             None
         );

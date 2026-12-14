@@ -1560,6 +1560,7 @@ fn rewrite_discarded_this_way_across_draw(
     let Some(AbilityCondition::ZoneChangedThisWay {
         filter,
         destination: None,
+        ..
     }) = &condition
     else {
         return condition;
@@ -4273,10 +4274,6 @@ fn try_parse_whenever_this_turn_from<'a>(
     } else {
         inner
     };
-    // CR 603.7 + CR 608.2c: a body that counts the creating chain's set ("for
-    // each creature card put into your graveyard this way") must make the
-    // producer publish it; see `ability_definition_uses_tracked_set`.
-    let uses_tracked_set = ability_definition_uses_tracked_set(&inner);
 
     if trigger_def.mode == TriggerMode::Blocks {
         super::oracle_trigger::rebind_delayed_block_controller(&mut inner);
@@ -8281,6 +8278,7 @@ fn try_parse_temporary_player_cost_modification(tp: TextPair<'_>) -> Option<Pars
         unless_pay: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
         linked_exile_return: None,
+        damage_source_subject: None,
         history: Vec::new(),
         head_text: None,
     })
@@ -8650,21 +8648,6 @@ fn parse_cant_cast_predicate(
     {
         return None;
     }
-
-    // CR 201.2: "can't cast spells with the same name as that creature"
-    // (Reflector Mage) — a name-scoped ban whose referent is the parent object
-    // target. `add_restriction` snapshots the name at resolution.
-    let (same_name_prop, remaining, remaining_lower) = match (
-        spell_filter_text.is_none(),
-        crate::parser::oracle_target::parse_same_name_suffix(remaining_lower),
-    ) {
-        (true, Some((prop, consumed))) => (
-            Some(prop),
-            &remaining[consumed..],
-            &remaining_lower[consumed..],
-        ),
-        _ => (None, remaining, remaining_lower),
-    };
 
     // CR 514.2 + CR 500.7 + CR 109.5: a TRAILING "during their next turn" /
     // "during that player's next turn" clause (Sphinx's Decree, Azor) makes the
@@ -21359,7 +21342,9 @@ fn try_parse_cast_self_from_graveyard_this_turn(lower: &str) -> Option<ParsedEff
         alt_ability_cost: None,
         constraint: None,
         duration: None,
-        driver: CastFromZoneDriver::LingeringPermission,
+        driver: CastFromZoneDriver::LingeringPermission {
+            budget: crate::types::ability::LingeringCastBudget::PerObject,
+        },
         mana_spend_permission: None,
         additional_cost: None,
         cast_cost_modifier: None,
@@ -21464,6 +21449,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
                     duration,
                     PlayFromExileProvenance::GraveyardAdventure,
                     TargetFilter::SelfRef,
+                    None,
                     None,
                 ));
             }
@@ -21680,6 +21666,7 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
             None => tracked_set_filter(),
         },
         invalidation,
+        card_filter,
     );
 
     Some(match explicit_duration {
@@ -21763,6 +21750,7 @@ fn object_play_permission_clause(
     provenance: PlayFromExileProvenance,
     target: TargetFilter,
     invalidation: Option<PlayPermissionInvalidation>,
+    card_filter: Option<TargetFilter>,
 ) -> ParsedEffectClause {
     parsed_clause(Effect::GrantCastingPermission {
         permission: CastingPermission::PlayFromExile {
@@ -26991,6 +26979,8 @@ fn try_parse_return_each_put_into_graveyard_this_way(text: &str) -> Option<Effec
         enter_tapped: crate::types::zones::EtbTapState::Unspecified,
         enters_attacking: false,
         enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        host_restriction: None,
         face_down_profile: None,
         library_position: None,
         library_shuffle: Default::default(),

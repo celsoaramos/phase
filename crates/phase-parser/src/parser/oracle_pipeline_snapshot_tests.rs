@@ -940,6 +940,7 @@ fn plumb_the_forbidden_repeatable_sacrifice_and_copy_trigger() {
             Some(crate::types::ability::AdditionalCost::Optional {
                 cost: crate::types::ability::AbilityCost::Sacrifice(_),
                 repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
+                ..
             })
         ),
         "{p:#?}"

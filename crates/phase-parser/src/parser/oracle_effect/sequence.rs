@@ -7656,6 +7656,9 @@ pub(super) fn apply_clause_continuation(
                         enters_attacking,
                         source: DigSource::PriorDigRemainder,
                         rest_remainder: Default::default(),
+                        enter_with_counters: vec![],
+                        second_keep: None,
+                        constraint: None,
                     },
                 ));
                 return;

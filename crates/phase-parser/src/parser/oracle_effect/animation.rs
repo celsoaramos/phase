@@ -124,7 +124,7 @@ pub(crate) fn parse_animation_spec(text: &str, _ctx: &mut ParseContext) -> Optio
         if let Some((descriptor, value, keywords)) = split_animation_dynamic_pt_clause(rest) {
             spec.dynamic_power = Some(value.clone());
             spec.dynamic_toughness = Some(value);
-            spec.keywords.extend(keywords);
+            spec.grants.extend(keywords.into_iter().map(AnimationGrant::Keyword));
             rest = descriptor;
         }
     }
@@ -480,7 +480,9 @@ fn parse_base_pt_trailing_grants(input: &str) -> OracleResult<'_, Vec<AnimationG
     Ok((rest, grants))
 }
 
-fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr, Vec<Keyword>)> {
+fn parse_dynamic_pt_clause(
+    input: &str,
+) -> OracleResult<'_, (&str, QuantityExpr, Vec<crate::types::keywords::Keyword>)> {
     let (rest, descriptor) = alt((take_until(" with "), take_until(" and has "))).parse(input)?;
     let (rest, _) = alt((tag(" with "), tag(" and has "))).parse(rest)?;
     let (rest, _) = alt((
@@ -512,7 +514,7 @@ fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr,
         None => Vec::new(),
         Some(text) => {
             let items = split_token_keyword_list(text.trim());
-            let keywords: Vec<Keyword> = items
+            let keywords: Vec<crate::types::keywords::Keyword> = items
                 .iter()
                 .copied()
                 .filter_map(map_token_keyword)
@@ -528,7 +530,9 @@ fn parse_dynamic_pt_clause(input: &str) -> OracleResult<'_, (&str, QuantityExpr,
     Ok((rest, (descriptor, qty, keywords)))
 }
 
-fn split_animation_dynamic_pt_clause(text: &str) -> Option<(&str, QuantityExpr, Vec<Keyword>)> {
+fn split_animation_dynamic_pt_clause(
+    text: &str,
+) -> Option<(&str, QuantityExpr, Vec<crate::types::keywords::Keyword>)> {
     let lower = text.to_lowercase();
     let (_, (descriptor_lower, value, keywords)) = parse_dynamic_pt_clause(lower.as_str()).ok()?;
     let descriptor = text[..descriptor_lower.len()].trim_end_matches(',').trim();

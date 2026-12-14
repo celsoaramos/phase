@@ -6728,6 +6728,7 @@ mod resolution_cast_face_policy_serde_tests {
     fn cast_from_zone_serde_preserves_only_the_nondefault_budget() {
         let cast_from_zone = |driver| Effect::CastFromZone {
             target: TargetFilter::ExiledBySource,
+            caster: TargetFilter::Controller,
             without_paying_mana_cost: true,
             mode: CardPlayMode::Cast,
             cast_transformed: false,
@@ -20082,7 +20083,7 @@ impl StaticCondition {
                     // monarch" (Crown-Hunter Hireling) reads the proposed
                     // attack's defending player.
                     | StaticCondition::IsMonarch {
-                        player: PlayerScope::DefendingPlayer
+                        player: PlayerScope::DefendingPlayer { .. }
                     }
             )
         })
@@ -32298,6 +32299,8 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::PowerGTSource
         | FilterProp::ManaSymbolCount { .. }
         | FilterProp::IsChosenCreatureType
+        | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
         | FilterProp::MostPrevalentCreatureTypeIn { .. }
         | FilterProp::IsChosenColor
         | FilterProp::IsChosenCardType
@@ -40275,12 +40278,6 @@ pub enum ModalSelectionConstraint {
     /// CR 700.2: Each mode may only be chosen once per turn for this source.
     /// Oracle text: "choose one that hasn't been chosen this turn"
     NoRepeatThisTurn,
-    /// CR 700.2 + CR 700.2b: "Choose one at random. If <condition>, you choose
-    /// one instead." (Typhoid Mary, Fractured) — when the condition holds as
-    /// the modes are chosen, the controller picks the mode instead of the game.
-    ConditionalChosenSelection {
-        condition: ModalSelectionCondition,
-    },
     /// CR 700.2: Each mode may only be chosen once total for this source.
     /// Oracle text: "choose one that hasn't been chosen"
     NoRepeatThisGame,
@@ -45133,6 +45130,11 @@ impl TriggerCondition {
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
             | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
+            | TriggerCondition::SourceIsMonstrous
+            | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
+            | TriggerCondition::ControllerLostLifeLastTurn
+            | TriggerCondition::ControlsNoRingBearer
             | TriggerCondition::DefendingPlayerControlsNone { .. }
             | TriggerCondition::TributeNotPaid
             | TriggerCondition::CastDuringPhase { .. }

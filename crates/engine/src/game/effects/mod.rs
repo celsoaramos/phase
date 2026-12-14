@@ -6163,6 +6163,7 @@ fn filtered_reflexive_this_way_count(
     let AbilityCondition::ZoneChangedThisWay {
         filter,
         destination,
+        ..
     } = condition.zone_changed_this_way_head()?
     else {
         return None;
@@ -26029,7 +26030,9 @@ fn settle_discard_result(state: &mut GameState, source: ObjectId, events: &[Game
                     public_departure,
                 });
             }
-            GameEvent::GameStarted
+            GameEvent::Explored { .. }
+            | GameEvent::OptionalEffectDeclined { .. }
+            | GameEvent::GameStarted
             | GameEvent::HiddenSearchViewed { .. }
             | GameEvent::TurnStarted { .. }
             | GameEvent::ExtraTurnCreated { .. }
@@ -26992,9 +26995,6 @@ fn target_choice_positions_read_created_referent(
                         condition: ModalSelectionCondition::AdditionalCostPaid { .. },
                         max_choices: _,
                         otherwise_max_choices: _,
-                    }
-                    | ModalSelectionConstraint::ConditionalChosenSelection {
-                        condition: ModalSelectionCondition::AdditionalCostPaid { .. },
                     }
                     | ModalSelectionConstraint::DifferentTargetPlayers
                     | ModalSelectionConstraint::NoRepeatThisTurn
@@ -60825,6 +60825,7 @@ mod tests {
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),
             },
+            caster: TargetFilter::Controller,
             without_paying_mana_cost: true,
             mode: CardPlayMode::Cast,
             cast_transformed: false,

@@ -2118,7 +2118,7 @@ fn parse_demonstrative_power_toughness_sum(
         QuantityExpr::Sum {
             exprs: vec![
                 QuantityExpr::Ref {
-                    qty: QuantityRef::Power { scope },
+                    qty: QuantityRef::Power { scope, target_slot: crate::types::ability::PowerTargetSlot::Derived },
                 },
                 QuantityExpr::Ref {
                     qty: QuantityRef::Toughness { scope },

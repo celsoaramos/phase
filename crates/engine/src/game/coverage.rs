@@ -13541,7 +13541,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
             player:
                 PlayerScope::Controller
                 | PlayerScope::RecipientController
-                | PlayerScope::DefendingPlayer,
+                | PlayerScope::DefendingPlayer { .. },
         } => ("IsMonarch", Handled),
         StaticCondition::IsMonarch { .. } => ("IsMonarch", Unhandled),
         // CR 122.1f: same subject rule as the monarch arm above — the layer
@@ -24049,6 +24049,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         TargetFilter::ExiledBySource,
                     ],
                 },
+                caster: TargetFilter::Controller,
                 without_paying_mana_cost: true,
                 mode: crate::types::ability::CardPlayMode::Cast,
                 cast_transformed: false,
@@ -30290,13 +30291,19 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
         // declaration (Crown-Hunter Hireling).
         assert_eq!(
             static_condition_feature(&StaticCondition::IsMonarch {
-                player: PlayerScope::DefendingPlayer,
+                player: PlayerScope::DefendingPlayer {
+                    reading: crate::types::ability::AttackRelationReading::Current,
+                },
             })
             .1,
             FeatureSupport::Handled,
         );
-        assert!(StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer));
-        assert!(!StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer));
+        assert!(StaticMode::CantAttack.binds_designation_scope(&PlayerScope::DefendingPlayer {
+            reading: crate::types::ability::AttackRelationReading::Current,
+        }));
+        assert!(!StaticMode::CantUntap.binds_designation_scope(&PlayerScope::DefendingPlayer {
+            reading: crate::types::ability::AttackRelationReading::Current,
+        }));
         for scope in [
             PlayerScope::ScopedPlayer,
             PlayerScope::DefendingPlayer {

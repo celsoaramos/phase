@@ -118,7 +118,9 @@ pub fn resolve(
         // kind, so only its branches are offered.
         None => {
             if let Some(chosen) = super::choose_counter_kind::chosen_counter_kind(state) {
-                kinds.retain(|kind| *kind == chosen);
+                kinds.retain(|kind| {
+                    matches!(&chosen, crate::types::counter::CounterKind::Object(c) if c == kind)
+                });
             }
             for kind in kinds {
                 if adjustment.allows_remove() {

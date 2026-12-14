@@ -1097,6 +1097,7 @@ pub(super) fn fold_grant_mana_concession_rider(
             spell_filter: None,
             activation_source_filter: Some(crate::types::ability::TargetFilter::SelfRef),
             concession,
+            input_type: None,
         })
         .affected(crate::types::ability::TargetFilter::Player)
         .description(segment.trim().to_string()),

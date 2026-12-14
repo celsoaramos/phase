@@ -17168,9 +17168,13 @@ impl From<TargetEffectDetailWire> for TargetEffectDetail {
         match wire {
             TargetEffectDetailWire::None => Self::None,
             TargetEffectDetailWire::Destination(zone) => Self::Destination(zone),
-            TargetEffectDetailWire::Modification(direction) => Self::Modification(direction),
-            TargetEffectDetailWire::Increase => Self::Modification(PtDirection::Increase),
-            TargetEffectDetailWire::Decrease => Self::Modification(PtDirection::Decrease),
+            TargetEffectDetailWire::Modification(direction) => Self::Modification { direction },
+            TargetEffectDetailWire::Increase => Self::Modification {
+                direction: PtDirection::Increase,
+            },
+            TargetEffectDetailWire::Decrease => Self::Modification {
+                direction: PtDirection::Decrease,
+            },
         }
     }
 }

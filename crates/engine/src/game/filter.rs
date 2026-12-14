@@ -7370,6 +7370,8 @@ pub fn matches_target_filter_on_battlefield_entry(
                     ctx.granting_object,
                     ControllerLookup::LiveOrLki,
                     ctx.ability_targets,
+                    ctx.linked_pile,
+                    ctx.threshold_binding,
                     HeldObject::Detached,
                 )
             } else {
@@ -7535,7 +7537,9 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::Counters { count: value, .. } => quantity_expr_reads_direct_recipient(value),
         FilterProp::AnyOf { props } => props.iter().any(record_property_threshold_reads_candidate),
         FilterProp::Not { prop } => record_property_threshold_reads_candidate(prop),
-        FilterProp::Token
+        FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
+        | FilterProp::Token
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
         | FilterProp::ControllerChoseLabel { .. }
@@ -12775,7 +12779,7 @@ fn resolve_departure_threshold(
             filter: filter.clone(),
         },
     };
-    if resolve_filter_threshold(state, &census, source) > 0 {
+    if resolve_filter_threshold(state, &census, source, None) > 0 {
         departed.push(live);
     }
     match function {
@@ -14863,10 +14867,7 @@ pub(crate) fn phased_in_attachments<'a>(
 /// readers in this file and `layers.rs`; other subtype checks elsewhere (e.g.
 /// `zones.rs`) are untouched.
 pub(crate) fn attachment_kind_matches(att: &GameObject, kind: &AttachmentKind) -> bool {
-    let subtype = match kind {
-        AttachmentKind::Aura => "Aura",
-        AttachmentKind::Equipment => "Equipment",
-    };
+    let subtype = kind.subtype_name();
     att.card_types.subtypes.iter().any(|s| s == subtype)
 }
 

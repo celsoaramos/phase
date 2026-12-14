@@ -210,7 +210,7 @@ fn threats_stopped(
                 matches!(effect_polarity(&reach.node.effect), EffectPolarity::Harmful)
                     && protected_objs.iter().any(|obj| {
                         reach.acted_on.contains(&TargetRef::Object(obj.id))
-                            && source_matches_protection_target(protection, obj, source)
+                            && source_matches_protection_target(state, protection, obj, source)
                     })
             })
         })
@@ -227,7 +227,7 @@ fn threats_stopped(
             .filter(|creature| {
                 protected_objs
                     .iter()
-                    .any(|obj| source_matches_protection_target(protection, obj, creature))
+                    .any(|obj| source_matches_protection_target(state, protection, obj, creature))
             })
             .count()
             .min(BOARD_CAP)

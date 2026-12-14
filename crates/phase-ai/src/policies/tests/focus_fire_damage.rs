@@ -109,6 +109,7 @@ fn fiend_trigger(source: ObjectId) -> PendingTrigger {
         may_trigger_origin: None,
         subject_match_count: None,
         die_result: None,
+        damage_total: None,
         provenance: None,
     }
 }
@@ -135,6 +136,7 @@ fn push_ping_on_stack(state: &mut GameState, source: ObjectId, target: ObjectId)
             source_name: "Footlight Fiend".to_string(),
             subject_match_count: None,
             die_result: None,
+            damage_total: None,
             provenance: None,
         },
     });

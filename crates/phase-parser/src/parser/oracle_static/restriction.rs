@@ -5387,6 +5387,7 @@ mod filtered_spend_to_cast_tests {
                 spell_filter: Some(TargetFilter::Typed(typed)),
                 activation_source_filter: None,
                 concession,
+                ..
             } => (typed.type_filters.clone(), *concession),
             other => panic!("expected spell-filtered SpendManaAsAnyColor, got {other:?}"),
         }

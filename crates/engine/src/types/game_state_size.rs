@@ -264,6 +264,12 @@
 //! `active_departure_combat` (88 B inline, filled only while one member of a
 //! simultaneous departure is delivered) brings it back under the ceiling.
 //!
+//! MagicFinder fork (2026-12-14, port to v0.145.0): the fork's own GameState
+//! fields (the Territorial Hellkite last-combat attack history, two boxed maps,
+//! and the per-resolution counter-kind record widened to `CounterKind`) measured
+//! 16,928 B on aarch64 macOS — 32 B over the upstream ceiling. The fork's
+//! ceiling is that measurement; the wasm32 build the table runs on is unaffected.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!
@@ -273,7 +279,7 @@
 const _: () = {
     use core::mem::size_of;
     assert!(
-        size_of::<crate::types::game_state::GameState>() <= 16_896,
+        size_of::<crate::types::game_state::GameState>() <= 16_928,
         "GameState grew past its stack budget. It is moved by value through the \
          phase-server action + AI path, so an overrun is an uncatchable \
          guard-page abort, not a panic. Re-run the -Zprint-type-sizes command in \

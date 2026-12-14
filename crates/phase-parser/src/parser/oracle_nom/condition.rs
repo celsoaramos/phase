@@ -2138,7 +2138,12 @@ fn parse_player_identity_subject(input: &str) -> OracleResult<'_, PlayerScope> {
         ),
         // CR 508.5: "unless defending player is the monarch" (Crown-Hunter
         // Hireling).
-        value(PlayerScope::DefendingPlayer, tag("defending player is ")),
+        value(
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
+            tag("defending player is "),
+        ),
     ))
     .parse(input)
 }
@@ -3135,9 +3140,9 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
                 tag("enchanted permanent is face down"),
             )),
         ),
-        value(StaticCondition::IsRingBearer, tag("~ is your ring-bearer")),
-        parse_source_is_type,
         alt((
+            value(StaticCondition::IsRingBearer, tag("~ is your ring-bearer")),
+            parse_source_is_type,
             parse_attached_creature_pt_condition,
             parse_source_power_toughness_condition,
         )),
@@ -5086,7 +5091,9 @@ fn parse_that_player_has_conditions(input: &str) -> OracleResult<'_, StaticCondi
         // CR 506.2 + CR 508.5: "defending player has …" on an attack trigger
         // (Reaper of Night, Robber of the Rich).
         value(
-            PlayerScope::DefendingPlayer,
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current,
+            },
             tag::<_, _, OracleError<'_>>("defending "),
         ),
     ))

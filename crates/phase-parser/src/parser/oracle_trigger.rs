@@ -16714,7 +16714,7 @@ fn trigger_object_pronoun_ref_for_condition(
     // the attached permanent.
     if nom_primitives::scan_at_word_boundaries(&lower, parse_enchanted_controller_phrase).is_some()
     {
-        return Some(TargetFilter::ParentTarget);
+        return Some((TargetFilter::ParentTarget, ObjectPronounRole::SubjectAndObject));
     }
 
     // CR 509.3a + CR 608.2k + CR 603.7e: a self-subject block condition that names

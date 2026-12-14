@@ -8694,7 +8694,7 @@ fn parse_attached_to_indefinite_host_suffix(
         .ok()?;
     let (host, rest) = parse_type_phrase_folding_with_ctx(host_text, ctx);
     if rest.len() == host_text.len()
-        || !super::oracle_effect::imperative::is_object_host_filter(&host)
+        || !is_object_host_filter(&host)
     {
         return None;
     }

@@ -2275,7 +2275,7 @@ pub(super) fn handle_unless_payment(
                         };
                         *resume = crate::types::game_state::CostResume::UnlessPayment {
                             unless: Box::new(crate::types::game_state::UnlessCostResume {
-                                pending_effect: pending_effect.as_ref().clone(),
+                                pending_effect: pending_effect.ability.clone(),
                                 trigger_event: trigger_event.clone(),
                             }),
                         };
@@ -2409,7 +2409,9 @@ pub(super) fn finish_unless_tap_payment(
     // event range is handed over.
     finish_successful_unless_payment(
         state,
-        &unless.pending_effect,
+        Box::new(crate::types::game_state::PendingUnlessEffect::from(
+            unless.pending_effect.clone(),
+        )),
         &unless.trigger_event,
         events,
         None,
