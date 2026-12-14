@@ -29083,7 +29083,10 @@ fn resolve_unless_payer(
                     })
                 })
         }
-        TargetFilter::Controller => Some(state.active_player),
+        // CR 109.5: "you" in an "unless you <cost>" rider is the ability's
+        // controller — not the active player, which differs for a trigger
+        // resolving during another player's turn (Bebop & Rocksteady block).
+        TargetFilter::Controller => Some(ability.controller),
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.

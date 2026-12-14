@@ -828,3 +828,79 @@ fn clowning_around_compares_the_roll_with_your_robot_count() {
 fn clowning_around_has_no_coverage_gaps() {
     assert_eq!(gaps("Clowning Around", &["Sorcery"], CLOWNING_AROUND), Vec::<String>::new());
 }
+
+// ---------------------------------------------------------------- Bebop & Rocksteady
+
+const BEBOP_AND_ROCKSTEADY: &str = "Whenever Bebop & Rocksteady attack or block, sacrifice a permanent unless you discard a card.";
+
+/// P1 attacks P0 with a 2/2; Bebop & Rocksteady (P0) blocks it when `block`.
+/// P0 holds one card and answers every prompt by discarding. Returns (P0 hand
+/// size, P0 permanents).
+fn bebop_blocks(block: bool) -> (usize, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bebop = scenario
+        .add_creature_from_oracle(P0, "Bebop & Rocksteady", 7, 5, BEBOP_AND_ROCKSTEADY)
+        .id();
+    let attacker = scenario.add_creature(P1, "Raider", 2, 2).id();
+    scenario.with_cards_in_hand(P0, &["Island"]);
+    let mut runner = scenario.build();
+    hand_turn_to(&mut runner, P1);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("attack");
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    let assignments = if block { vec![(bebop, attacker)] } else { vec![] };
+    runner
+        .act(GameAction::DeclareBlockers { assignments })
+        .expect("block");
+    for _ in 0..16 {
+        let waiting = format!("{:?}", runner.state().waiting_for);
+        if waiting.starts_with("Priority") && runner.state().stack.is_empty() {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = actions
+            .iter()
+            .find(|a| {
+                let s = format!("{a:?}");
+                s.contains("true") || s.contains("Discard")
+            })
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = action else { break };
+        runner.act(action).expect("answer");
+    }
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        state.players[0].hand.len(),
+        state.battlefield.iter().filter(|id| state.objects[id].controller == P0).count(),
+    )
+}
+
+#[test]
+fn bebop_and_rocksteady_trigger_when_they_block() {
+    // Blocking: the card is discarded instead of a permanent being sacrificed.
+    assert_eq!(bebop_blocks(true), (0, 1));
+    assert_eq!(bebop_blocks(false), (1, 1));
+}
+
+#[test]
+fn bebop_and_rocksteady_have_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Bebop & Rocksteady", &["Legendary", "Creature", "Boar", "Rhino", "Mutant"], BEBOP_AND_ROCKSTEADY),
+        Vec::<String>::new()
+    );
+}
