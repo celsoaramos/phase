@@ -19221,14 +19221,20 @@ fn try_parse_event(
     // "a <filter> creature" attacker-side qualifier so a filtered "blocks"
     // trigger fires only against a matching attacker.
     // "block" is the plural verb of a multi-name subject ("Whenever Bebop &
-    // Rocksteady attack or block"), matching the plural "attack" arm.
+    // Rocksteady attack or block"), matching the plural "attack" arm. A player
+    // subject ("Whenever you block with both ~ and its partner", Sol) is not an
+    // object that blocks, so the plural arm never reads it.
+    let plural_block_subject = !matches!(subject, TargetFilter::Controller | TargetFilter::Player);
     if let Ok((after_blocks, _)) = alt((
         tag::<_, _, OracleError<'_>>("blocks"),
-        terminated(
-            tag("block"),
-            peek(not(nom::character::complete::satisfy(|c: char| {
-                c.is_ascii_alphabetic()
-            }))),
+        nom::combinator::verify(
+            terminated(
+                tag("block"),
+                peek(not(nom::character::complete::satisfy(|c: char| {
+                    c.is_ascii_alphabetic()
+                }))),
+            ),
+            |_: &str| plural_block_subject,
         ),
     ))
     .parse(rest)

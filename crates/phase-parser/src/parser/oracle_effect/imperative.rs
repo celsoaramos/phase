@@ -2940,9 +2940,22 @@ pub(super) fn parse_targeted_action_ast(
                 return None;
             }
             let original_rest = &text[text.len() - rest.len()..];
-            let filter = parse_discard_noun_filter(
+            let filter = match parse_discard_noun_filter(
                 crate::parser::oracle_util::normalize_count_slot_text(original_rest),
-            )??;
+            ) {
+                Some(Some(filter)) => filter,
+                // CR 105.4 + CR 608.2c: "discards all cards of that color" (Persecute)
+                // — the noun grammar above does not read the chosen-color tail, so
+                // the fork's reader supplies it. Only the chosen-color form is taken
+                // from it; every other noun keeps the upstream verdict.
+                _ => parse_discard_all_filter(rest.trim_end_matches('.'))
+                    .flatten()
+                    .filter(|filter| {
+                        crate::types::ability::filter_contains_filter_prop(filter, &|prop| {
+                            matches!(prop, FilterProp::IsChosenColor)
+                        })
+                    })?,
+            };
             if !discard_all_filter_is_representable(&filter) {
                 return None;
             }
@@ -30273,14 +30286,10 @@ mod tests {
         let strings =
             |items: &[&str]| -> Vec<String> { items.iter().map(|item| item.to_string()).collect() };
         for (name, text, keywords, types, subtypes, remainder) in [
-            (
-                "Jhoira's Timebug",
-                "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a time counter from it or put another time counter on it.",
-                strings(&[]),
-                strings(&["Artifact", "Creature"]),
-                strings(&["Insect"]),
-                "or suspended card you own",
-            ),
+            // Fork: Jhoira's Timebug's "or suspended card you own" leg is read as
+            // an exile-zone target (relato de 08/12), so it is not listed here;
+            // its "If that permanent or card has a time counter" guard stays a
+            // reported Condition_If gap.
             (
                 "Surgical Extraction",
                 "({B/P} can be paid with either {B} or 2 life.)\nChoose target card in a graveyard other than a basic land card. Search its owner's graveyard, hand, and library for any number of cards with the same name as that card and exile them. Then that player shuffles.",

@@ -2041,13 +2041,15 @@ fn animation_module_choose_counter_chain_keeps_its_give_clause_unimplemented() {
         choice.effect
     );
 
-    fn has_unimpl(def: &AbilityDefinition) -> bool {
-        matches!(def.effect.as_ref(), Effect::Unimplemented { .. })
-            || def.sub_ability.as_deref().is_some_and(has_unimpl)
-    }
+    // Fork: the give sentence is read (`try_parse_give_chosen_counter`) as the
+    // placement of the kind chosen ONCE above — no second choice.
+    let give = choice
+        .sub_ability
+        .as_deref()
+        .expect("the placement follows the choice");
     assert!(
-        has_unimpl(ability),
-        "the give-another-counter sentence has no parser and must stay a gap: {ability:?}"
+        matches!(give.effect.as_ref(), Effect::PutChosenCounter { .. }),
+        "{ability:?}"
     );
 }
 

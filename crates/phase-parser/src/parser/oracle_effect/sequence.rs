@@ -7610,59 +7610,6 @@ pub(super) fn apply_clause_continuation(
             let Some(dig_pos) = dig_pos else {
                 return;
             };
-            // CR 608.2c + CR 701.20e: a SECOND "from among them" selection over
-            // the same looked-at cards (Choco, Seeker of Paradise: "You may put
-            // one of them into your hand. Then put any number of land cards from
-            // among them onto the battlefield tapped and the rest into your
-            // graveyard"). The anchor Dig was already patched by the first
-            // clause into a single keep to hand that said nothing about the rest;
-            // overwriting it here silently dropped the hand step (the last clause
-            // won). Written order is real: keep the first selection, and chain a
-            // `PriorDigRemainder` Dig that chooses among the cards the first one
-            // left in the library and owns the remainder.
-            let second_selection = matches!(
-                &*defs[dig_pos].effect,
-                Effect::Dig {
-                    destination: Some(Zone::Hand),
-                    keep_count: Some(prev_keep),
-                    keep_count_expr: None,
-                    rest_destination: None,
-                    rest_split_top_count: None,
-                    source: DigSource::Library,
-                    ..
-                } if *prev_keep != u32::MAX
-            ) && kept_dest.is_some_and(|zone| zone != Zone::Hand);
-            if second_selection {
-                debug_assert!(
-                    face_down_profile.is_none() && enters_under.is_none(),
-                    "Dig-remainder from-among form does not carry face-down/under-control"
-                );
-                let (keep, keep_expr, up_to) = quantity.to_dig_keep();
-                defs.push(AbilityDefinition::new(
-                    kind,
-                    Effect::Dig {
-                        player: TargetFilter::Controller,
-                        count: QuantityExpr::Fixed { value: 0 },
-                        keep_count: keep,
-                        keep_count_expr: keep_expr,
-                        up_to,
-                        filter: card_filter,
-                        destination: kept_dest,
-                        rest_destination: rest_dest,
-                        rest_split_top_count: rest_split_top.map(|boxed| *boxed),
-                        rest_order: continuation_rest_order,
-                        reveal: reveal_verb,
-                        enter_tapped,
-                        enters_attacking,
-                        source: DigSource::PriorDigRemainder,
-                        rest_remainder: Default::default(),
-                        enter_with_counters: vec![],
-                        second_keep: None,
-                        constraint: None,
-                    },
-                ));
-                return;
-            }
             let previous = &mut defs[dig_pos];
             let mut unsupported_split = false;
             let mut unsupported_double_keep = false;

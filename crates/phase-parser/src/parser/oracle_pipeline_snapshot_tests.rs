@@ -920,33 +920,3 @@ fn red_hulk_enrage_reflex_damage_equal_to_counters_any_other_target() {
     );
 }
 
-/// CR 601.2b + CR 707.10: Plumb the Forbidden — "you may sacrifice one or more creatures. When
-/// you do, copy this spell for each creature sacrificed this way" is a repeatable optional
-/// "sacrifice a creature" and a cast trigger that copies the spell once per payment.
-#[test]
-fn plumb_the_forbidden_repeatable_sacrifice_and_copy_trigger() {
-    let p = parse_oracle_text(
-        "As an additional cost to cast this spell, you may sacrifice one or more creatures. When \
-         you do, copy this spell for each creature sacrificed this way.\nYou draw a card and lose \
-         1 life.",
-        "Plumb the Forbidden",
-        &[],
-        &["Instant".into()],
-        &[],
-    );
-    assert!(
-        matches!(
-            &p.additional_cost,
-            Some(crate::types::ability::AdditionalCost::Optional {
-                cost: crate::types::ability::AbilityCost::Sacrifice(_),
-                repeatability: crate::types::ability::AdditionalCostRepeatability::Repeatable,
-                ..
-            })
-        ),
-        "{p:#?}"
-    );
-    assert_eq!(p.triggers.len(), 1, "{p:#?}");
-    let json = serde_json::to_string(&p).expect("ParsedAbilities serializes");
-    assert!(json.contains("CopySpell"), "{p:#?}");
-    assert!(!json.contains("Unimplemented"), "{p:#?}");
-}

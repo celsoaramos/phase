@@ -49863,14 +49863,14 @@ fn self_trigger_bare_its_attachment_state_hoists_the_intervening_if() {
         "Warchanter Skald",
     );
     assert_eq!(skald.mode, TriggerMode::Taps);
+    // Fork: the compound gate hoists as an `Or` of the two attachment-state
+    // gates on the source (relato 13/12, `warchanter_skald_makes_a_dwarf_only_when_suited_up`).
     assert!(
-        skald.condition.is_none(),
-        "the compound attachment-state gate must not hoist: {:?}",
+        matches!(&skald.condition, Some(TriggerCondition::Or { conditions }) if conditions.len() == 2),
+        "the compound attachment-state gate hoists as an Or: {:?}",
         skald.condition
     );
-    // CR 603.4: the unhoisted gate fails the trigger closed instead of firing
-    // on attachment state read after the resolution.
-    assert!(matches!(
+    assert!(!matches!(
         skald
             .execute
             .as_deref()

@@ -20415,11 +20415,20 @@ mod where_x_tests {
     fn where_x_damage_dealt_explicit_grammar_requires_printed_subject() {
         use crate::parser::oracle_nom::quantity::parse_quantity_ref_complete;
 
+        // Fork: the single-source subjects are read as the damage event's own
+        // amount (Mask of the Schemer, Desmond Miles, Venerable Warsinger), so
+        // only a qualified tail stays a miss.
         for subject in ["they", "it", "this creature"] {
             let expression = format!("the amount of damage {subject} dealt to that player");
-            assert!(
-                parse_quantity_ref_complete(&expression).is_err(),
+            assert_eq!(
+                parse_quantity_ref_complete(&expression),
+                Ok(("", QuantityRef::EventContextAmount)),
                 "{expression}"
+            );
+            let qualified = format!("{expression} this turn");
+            assert!(
+                parse_quantity_ref_complete(&qualified).is_err(),
+                "{qualified}"
             );
         }
         assert_eq!(

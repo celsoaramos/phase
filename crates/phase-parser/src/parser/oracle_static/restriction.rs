@@ -4685,9 +4685,10 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
         StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
             spell_filter: Some(filter),
             activation_source_filter: None,
-            // CR 118.14: "mana of any type" — colorless included.
+            // CR 118.14: "mana of any type" — colorless included; "as though it
+            // were mana of any color" relaxes only colored requirements.
             input_type: None,
-            concession: crate::types::ability::ManaSpendPermission::AnyTypeOrColor,
+            concession,
         })
         // For the filtered (`Some`) path `affected` is documentation-only:
         // controller-scoping is enforced at runtime by the explicit

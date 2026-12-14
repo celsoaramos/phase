@@ -4729,7 +4729,9 @@ mod structural_marker_tests {
     #[test]
     fn inverted_self_restriction_declines_unsupported_prefix_before_quoted_grant() {
         let continuation = r#"has "{T}: Draw a card." and is goaded."#;
-        let prefix = "can't be the target of blue spells";
+        // Fork: a color-qualified spell restriction ("blue spells") is read
+        // (`CantBeTargetedBy`), so the unparsed prefix is a source-qualified one.
+        let prefix = "can't be the target of spells or abilities from nongreen sources";
         assert!(parse_restriction_modes(prefix).is_none());
         assert!(parse_continuous_modifications(continuation)
             .iter()

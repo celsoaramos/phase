@@ -470,8 +470,12 @@ fn domri_creature_spells_cant_be_countered_this_turn() {
         &["Domri"],
     );
     let json = serde_json::to_string(&parsed.abilities).unwrap();
+    // CR 101.2 + CR 601.2: the spells on the stack that are creature spells
+    // you cast this turn.
     assert!(
-        json.contains(r#""mode":"CantBeCountered","affected":{"type":"Typed","type_filters":["Creature"],"controller":"You""#)
+        json.contains(r#""mode":"CantBeCountered""#)
+            && json.contains(r#""type":"StackSpell""#)
+            && json.contains(r#"{"type":"CastThisTurn","caster":"You"}"#)
             && !json.contains("Unimplemented"),
         "{json}"
     );

@@ -1856,9 +1856,13 @@ fn insert_counter_kind_choice_after_target_designation(
         defs.last().map(|prev| &*prev.effect),
         Some(Effect::TargetOnly { .. })
     );
-    let chain_chooses_kind = defs
-        .iter()
-        .any(|prev| matches!(&*prev.effect, Effect::ChooseCounterKind { .. }));
+    // The designation clause may already carry its own choice as a nested
+    // sub-ability (upstream lowers "Choose a counter on target …" to
+    // `TargetOnly` → `ChooseCounterKind`), so look down each chain too.
+    let chain_chooses_kind = defs.iter().any(|prev| {
+        std::iter::successors(Some(prev), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::ChooseCounterKind { .. }))
+    });
     if !places_chosen_kind_on_target || !follows_designation || chain_chooses_kind {
         return;
     }

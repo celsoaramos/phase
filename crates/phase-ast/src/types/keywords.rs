@@ -4147,9 +4147,8 @@ fn parse_protection_referent_colors(s: &str) -> Option<ProtectionColorSet> {
 /// CR 702.16a + CR 202.3: Parse "mana value N or less/greater" into a
 /// `TypedFilter` with a `Cmc` property. Uses nom combinators for structured
 /// extraction. Returns `None` if the input doesn't match.
-/// CR 702.16a + CR 205.3: "[non-<subtype>] [<subtype>…] <core type>[ spells][
-/// your opponents control]" — a protection quality that names a core type with at
-/// least one qualifier. A bare core type ("creatures") or a bare subtype
+/// CR 702.16a + CR 205.3: "[non-<subtype>] [<subtype>…] <core type>" — a
+/// protection quality that names a core type with at least one subtype qualifier. A bare core type ("creatures") or a bare subtype
 /// ("Dragons") stays on the `CardType` catch-all, which already matches it.
 /// Every word must be consumed, so an unrecognized tail falls through untouched.
 fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
@@ -4185,38 +4184,20 @@ fn parse_protection_typed_phrase(s: &str) -> Option<TypedFilter> {
             TypeFilter::Enchantment,
             alt((tag("enchantments"), tag("enchantment"))),
         ),
-        value(TypeFilter::Instant, tag("instant")),
-        value(TypeFilter::Sorcery, tag("sorcery")),
     ))
     .parse(rest)
     .ok()?;
-    type_filters.push(core.clone());
-    rest = after;
-    let mut properties = Vec::new();
-    // CR 702.16a: "instant spells" — the quality names a spell, so the source
-    // must be on the stack.
-    let mut qualified = !matches!(type_filters.as_slice(), [_]);
-    if let Ok((after, _)) = tag::<_, _, E<'_>>(" spells").parse(rest) {
-        properties.push(FilterProp::InZone {
-            zone: super::zones::Zone::Stack,
-        });
-        rest = after;
-        qualified = true;
-    } else if matches!(core, TypeFilter::Instant | TypeFilter::Sorcery) {
+    type_filters.push(core);
+    // A spell-scoped ("instant spells") or controller-scoped ("creatures your
+    // opponents control") quality is not read here: the protection matcher
+    // decides it from state the source does not carry (stack zone, team), so it
+    // stays the raw quality and coverage keeps flagging it
+    // (`lower_protection_card_type` makes the same call).
+    if !after.is_empty() || matches!(type_filters.as_slice(), [_]) {
         return None;
     }
-    let mut controller = None;
-    if let Ok((after, _)) = tag::<_, _, E<'_>>(" your opponents control").parse(rest) {
-        controller = Some(super::ability::ControllerRef::Opponent);
-        rest = after;
-        qualified = true;
-    }
-    if !rest.is_empty() || !qualified {
-        return None;
-    }
-    let mut filter = TypedFilter::default().properties(properties);
+    let mut filter = TypedFilter::default();
     filter.type_filters = type_filters;
-    filter.controller = controller;
     Some(filter)
 }
 
@@ -5245,15 +5226,16 @@ mod tests {
             typed("god creatures").type_filters,
             vec![TypeFilter::Subtype("God".into()), TypeFilter::Creature]
         );
-        assert_eq!(
-            typed("creatures your opponents control").controller,
-            Some(ControllerRef::Opponent)
-        );
-        assert_eq!(
-            typed("instant spells").type_filters,
-            vec![TypeFilter::Instant]
-        );
-        for bare in ["creatures", "dragons", "instants", "artifacts"] {
+        // Spell- and controller-scoped qualities stay raw (the matcher cannot
+        // read the stack zone or the team from the source).
+        for bare in [
+            "creatures",
+            "dragons",
+            "instants",
+            "artifacts",
+            "creatures your opponents control",
+            "instant spells",
+        ] {
             assert!(
                 matches!(parse_protection_target(bare), ProtectionTarget::CardType(_)),
                 "{bare} keeps the catch-all"

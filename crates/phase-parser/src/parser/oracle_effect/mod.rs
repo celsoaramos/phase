@@ -26312,10 +26312,6 @@ fn lower_imperative_clause(
         return clause;
     }
 
-    if let Some(clause) = try_parse_exile_until_rest_to_bottom(text, ctx) {
-        return clause;
-    }
-
     // CR 106.1 + CR 109.1: "For each color among [X], add one mana of that color"
     // (Faeburrow Elder). Must run before the generic for-each-prefix strip path,
     // because "that color" anaphors a per-iteration color rather than the
@@ -26640,60 +26636,6 @@ fn lower_imperative_clause(
     clause
 }
 
-/// CR 608.2c + CR 401.4: "They put the rest on the bottom in a random order." after
-/// a same-chain exile-until loop (The Borg Queen: "target opponent exiles cards from
-/// the top of their library until they exile a creature card. Assimilate that card.
-/// They put the rest on the bottom in a random order."). "The rest" is every card the
-/// loop exiled that is still in exile — the found card has already left (assimilated,
-/// cast or put into a hand) — which is the same `ExiledBySource` set Chaos Wand /
-/// Gríma's "the exiled cards that weren't cast this way" names. The library is the
-/// one the cards came from (CR 400.3: the owner's), so "of their library" may be
-/// omitted.
-fn try_parse_exile_until_rest_to_bottom(
-    text: &str,
-    ctx: &ParseContext,
-) -> Option<ParsedEffectClause> {
-    let found = ctx.chain_prior_exile_until_match.clone()?;
-    let lower = text.to_lowercase();
-    (
-        multispace0::<_, OracleError<'_>>,
-        opt(alt((tag("they "), tag("that player "), tag("then they ")))),
-        alt((tag("puts "), tag("put "))),
-        tag("the rest on the bottom"),
-        opt(preceded(
-            tag(" of "),
-            alt((
-                tag("their library"),
-                tag("that library"),
-                tag("that player's library"),
-                tag("its owner's library"),
-            )),
-        )),
-        opt(tag(" in a random order")),
-        opt(tag(".")),
-        multispace0,
-        eof,
-    )
-        .parse(lower.as_str())
-        .ok()?;
-    // The loop stops on its match, so "the rest" are the exiled cards NOT matching
-    // its filter (the same shape as "the other cards exiled this way" in
-    // `refine_put_at_library_position`); a found card still in exile stays there.
-    Some(parsed_clause(Effect::PutAtLibraryPosition {
-        target: TargetFilter::And {
-            filters: vec![
-                TargetFilter::ExiledBySource,
-                TargetFilter::Not {
-                    filter: Box::new(found),
-                },
-            ],
-        },
-        count: QuantityExpr::Fixed { value: 0 },
-        position: crate::types::ability::LibraryPosition::Bottom,
-        arranger: None,
-    }))
-}
-
 /// CR 608.2c + CR 608.2d: "Put one of them into your hand." after an earlier
 /// instruction of the same chain exiled a batch (Invasion of Alara: "exile
 /// cards … until you exile two nonland cards …. You may cast one of those two
@@ -26878,29 +26820,21 @@ fn try_parse_return_one_put_into_graveyard_this_way(
 ) -> Option<ParsedEffectClause> {
     ctx.chain_prior_mass_population.as_ref()?;
     let lower = text.to_lowercase();
-    let (_, (card, graveyard)) = all_consuming((
+    let (_, card) = all_consuming((
         tag::<_, _, OracleError<'_>>("return "),
         alt((tag("a creature card"), tag("a card"))),
         tag(" put into "),
-        alt((tag("a graveyard"), tag("your graveyard"))),
+        // "put into YOUR graveyard" (Starfall Invocation) is upstream's
+        // `declares_return_result` binding; only "a graveyard" (Necromantic
+        // Selection, Zero Point Ballad) is read here.
+        tag("a graveyard"),
         tag(" this way to the battlefield under your control"),
         opt(tag(".")),
     ))
     .parse(lower.trim())
-    .map(|(rest, (_, card, _, graveyard, _, _))| (rest, (card, graveyard)))
+    .map(|(rest, (_, card, _, _, _, _))| (rest, card))
     .ok()?;
-    // CR 404.2 + CR 108.3: "put into YOUR graveyard" (Starfall Invocation)
-    // narrows the destroyed set to the cards you own.
-    let mut typed = (card == "a creature card").then(TypedFilter::creature);
-    if graveyard == "your graveyard" {
-        typed
-            .get_or_insert_with(TypedFilter::default)
-            .properties
-            .push(FilterProp::Owned {
-                controller: ControllerRef::You,
-            });
-    }
-    let filter = typed.map(TargetFilter::Typed);
+    let filter = (card == "a creature card").then(|| TargetFilter::Typed(TypedFilter::creature()));
     let mut clause = parsed_clause(Effect::ChooseFromZone {
         count: 1,
         zone: Zone::Graveyard,
@@ -35087,48 +35021,12 @@ fn chain_prior_chosen_target(clauses: &[ClauseIr]) -> Option<&TargetFilter> {
 /// from, paired with that filter, for callers that also need the clause's
 /// declared target count.
 fn chain_prior_chosen_target_clause(clauses: &[ClauseIr]) -> Option<(&ClauseIr, &TargetFilter)> {
-    let mut moved_chosen_card = false;
     for prev in clauses.iter().rev() {
         if prev.condition.is_some() {
             return None;
         }
         if let Effect::TargetOnly { target } = &prev.parsed.effect {
             return Some((prev, target));
-        }
-        // CR 608.2c + CR 601.2a: a resolution-time CHOICE of a card left in a
-        // non-exile zone ("choose an instant or sorcery card in your graveyard.
-        // You may cast it this turn." — Mission Briefing) selects its referent
-        // exactly like Emry's `TargetOnly`: the chosen card stays where it is and
-        // the anaphor must bind to it (`CastFromZone { ParentTarget }`, whose
-        // choice resumes with the pick as the chain's targets). A choice made
-        // among cards in EXILE (End-Blaze Epiphany, Author of Shadows) keeps the
-        // tracked exile set its `PlayFromExile { TrackedSet }` grant reads.
-        //
-        // CR 400.7: if a later clause already MOVED the chosen card ("choose a
-        // nonland card from that player's graveyard or hand and exile it. You may
-        // cast that card …" — Psychic Intrusion), the card is a new object in
-        // exile and the anaphor is that exile publish, so the tracked-set grant
-        // stays; `moved_chosen_card` records that the walk passed such a move.
-        if let Effect::ChooseFromZone {
-            zone,
-            additional_zones,
-            filter,
-            ..
-        } = &prev.parsed.effect
-        {
-            let chooses_outside_exile = std::iter::once(zone)
-                .chain(additional_zones)
-                .all(|zone| !matches!(zone, Zone::Exile));
-            if !chooses_outside_exile || moved_chosen_card {
-                return None;
-            }
-            return Some((prev, filter.as_ref().unwrap_or(&TargetFilter::Any)));
-        }
-        if matches!(
-            prev.parsed.effect,
-            Effect::ChangeZone { .. } | Effect::ChangeZoneAll { .. }
-        ) {
-            moved_chosen_card = true;
         }
         if has_typed_target_widened(&prev.parsed.effect) {
             // A typed referent that is not a bare target selection (an exile/
@@ -71789,8 +71687,10 @@ mod die_result_anaphor_tests {
             .sub_ability
             .as_deref()
             .expect("\"You may roll again.\" stays a sub-ability");
+        // Fork: "You may roll again." is read (`mf_dice.rs`) as the optional
+        // repeat of the roll.
         assert!(
-            matches!(&*again.effect, Effect::Unimplemented { .. }),
+            matches!(&*again.effect, Effect::RuntimeHandled { .. }),
             "{:?}",
             again.effect
         );

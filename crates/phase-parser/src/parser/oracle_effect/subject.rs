@@ -609,20 +609,6 @@ fn try_parse_subject_additive_type_clause(text: &str, ctx: &mut ParseContext) ->
         return Some(clause);
     }
 
-    // CR 205.1b: the plural contraction "They're black Zombies in addition to
-    // their other colors and types" (Grimoire of the Dead) is the copula "they
-    // are …" — re-read it in the expanded form the additive path below owns.
-    if let Ok((rest, _)) = alt((
-        tag::<_, _, VE>("they're "),
-        tag("they’re "),
-        tag("They're "),
-        tag("They’re "),
-    ))
-    .parse(text)
-    {
-        return try_parse_subject_additive_type_clause(&format!("They are {rest}"), ctx);
-    }
-
     let lower = text.to_lowercase();
     let (subject_lower, predicate_lower) = nom_primitives::scan_split_at_phrase(&lower, |i| {
         alt((tag::<_, _, VE>("are "), tag::<_, _, VE>("is "))).parse(i)

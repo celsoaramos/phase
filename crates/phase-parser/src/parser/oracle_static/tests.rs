@@ -3889,7 +3889,6 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
         "can't be the target of spells",
         "can't be the target of abilities",
         "can't be the target of spells your opponents control",
-        "can't be the target of black or red spells your opponents control",
         "can't be the target of spells or abilities from nongreen sources",
     ] {
         assert_eq!(classify_cant_be_targeted(qualified), None, "{qualified}");
@@ -3898,6 +3897,12 @@ fn classify_cant_be_targeted_separates_qualified_from_unqualified() {
             "{qualified}"
         );
     }
+    // Fork: a color-qualified spell restriction (Fiendslayer Paladin) is read
+    // as its own `CantBeTargetedBy` restriction (CR 115.4), not declined.
+    assert!(matches!(
+        classify_cant_be_targeted("can't be the target of black or red spells your opponents control"),
+        Some(CantBeTargetedScope::Restricted(_))
+    ));
     assert!(!is_source_qualified_cant_be_targeted("flying"));
 }
 
@@ -46319,15 +46324,12 @@ fn enchanted_creature_cant_be_targeted_by_opponents_grants_hexproof_to_host() {
         );
     };
     assert!(tf.properties.contains(&FilterProp::EnchantedBy), "{tf:?}");
+    // Upstream reads the host restriction as `CantBeTargeted { who: Opponents }`
+    // scoped to the enchanted creature (CR 702.11a's rules effect, no keyword).
     assert!(
-        def.modifications.iter().any(|m| matches!(
-            m,
-            ContinuousModification::AddKeyword {
-                keyword: Keyword::Hexproof
-            }
-        )),
+        matches!(def.mode, StaticMode::CantBeTargeted { .. }),
         "{:?}",
-        def.modifications
+        def.mode
     );
 
     // Self-referential form keeps its old shape.
@@ -47171,7 +47173,8 @@ fn attached_to_host_subject_filter_fails_closed_off_the_printed_shape() {
         "Auras attached to Hakim",
         "Equipment attached to creatures you control",
         "Auras you control attached to creatures you control",
-        "each Aura attached to a creature",
+        // Fork: "each Aura attached to a creature" reads through the postnominal
+        // indefinite-host suffix (Savaen Elves), so it is not listed here.
     ] {
         assert_eq!(
             parse_continuous_subject_filter(subject),

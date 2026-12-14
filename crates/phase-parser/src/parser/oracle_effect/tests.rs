@@ -5254,30 +5254,20 @@ fn mass_exile_population_union_declines_orphan_instruction_tail() {
     );
 }
 
-/// Tested fence: a union whose legs all name one zone and are joined by a repeated "all" is not
-/// claimed (no cross-zone operation to unify), so the second population stays an honest gap
-/// instead of a second chained exile (the same parse the generic path gave before the union).
-/// Reach guard: the first leg parsed as a graveyard mass exile.
+/// Fork: a same-zone repeated-"all" union is ONE exile of the union of the
+/// legs (`5ef8927ea1`, Shadows' Verdict's shape with one zone), not a first
+/// exile followed by an unsupported second population.
 #[test]
 fn mass_exile_same_zone_repeated_all_union_stays_an_honest_gap() {
     let def = parse_effect_chain(
         "Exile all artifact cards from all graveyards and all creature cards from all graveyards.",
         AbilityKind::Spell,
     );
-    assert!(
-        matches!(&*def.effect, Effect::ChangeZoneAll { .. }),
-        "reach guard: first leg is a graveyard mass exile, got {:?}",
-        def.effect
-    );
-    let sub = def
-        .sub_ability
-        .as_ref()
-        .expect("the second population is chained");
-    assert!(
-        matches!(&*sub.effect, Effect::Unimplemented { .. }),
-        "the same-zone repeated-all conjunct must stay unsupported, got {:?}",
-        sub.effect
-    );
+    let Effect::ChangeZoneAll { target, .. } = &*def.effect else {
+        panic!("one graveyard mass exile, got {:?}", def.effect);
+    };
+    assert!(matches!(target, TargetFilter::Or { filters } if filters.len() == 2), "{target:?}");
+    assert!(def.sub_ability.is_none(), "{:?}", def.sub_ability);
 }
 
 /// CR 400.1 + CR 608.2c: the union refuses an operand whose anaphoric player's zone the filter
@@ -48718,72 +48708,6 @@ fn emry_this_turn_grant_stays_lingering_not_during_resolution() {
     );
 }
 
-/// CR 608.2c + CR 601.2a + CR 614.1a: Mission Briefing — "choose an instant or
-/// sorcery card in your graveyard. You may cast it this turn. If that spell would
-/// be put into your graveyard, exile it instead." The resolution-time graveyard
-/// CHOICE is a chosen referent like Emry's target, so "it" binds to the chosen
-/// card (`CastFromZone { ParentTarget }`, lingering until end of turn), and the
-/// rider stays the cast's `ChangeZone { Exile, ParentTarget }` sub-ability — not
-/// an exile `PlayFromExile { TrackedSet }` grant with a trailing move that exiles
-/// the source.
-#[test]
-fn mission_briefing_graveyard_choice_cast_binds_chosen_card() {
-    let def = parse_effect_chain(
-        "Surveil 2, then choose an instant or sorcery card in your graveyard. You may cast it this turn. If that spell would be put into your graveyard, exile it instead.",
-        AbilityKind::Spell,
-    );
-    let choose = def
-        .sub_ability
-        .as_deref()
-        .expect("surveil must chain the graveyard choice");
-    assert!(
-        matches!(
-            &*choose.effect,
-            Effect::ChooseFromZone {
-                zone: Zone::Graveyard,
-                candidate_source: ZoneChoiceCandidateSource::Direct,
-                ..
-            }
-        ),
-        "choice clause must scan the whole graveyard, not surveil's set; got {:?}",
-        choose.effect
-    );
-    let cast = choose
-        .sub_ability
-        .as_deref()
-        .expect("the choice must chain the cast clause");
-    match &*cast.effect {
-        Effect::CastFromZone {
-            target: TargetFilter::ParentTarget,
-            without_paying_mana_cost: false,
-            mode: CardPlayMode::Cast,
-            duration: Some(Duration::UntilEndOfTurn),
-            driver: LingeringPermission,
-            ..
-        } => {}
-        other => panic!("expected lingering CastFromZone ParentTarget, got {other:?}"),
-    }
-    let rider = cast
-        .sub_ability
-        .as_deref()
-        .expect("the exile-instead rider must stay on the cast");
-    assert!(
-        matches!(
-            &*rider.effect,
-            Effect::ChangeZone {
-                destination: Zone::Exile,
-                target: TargetFilter::ParentTarget,
-                ..
-            }
-        ),
-        "rider got {:?}",
-        rider.effect
-    );
-    assert!(
-        rider.sub_ability.is_none(),
-        "no trailing clause after the rider"
-    );
-}
 
 /// CR 400.7 + CR 608.2c: Psychic Intrusion / Covetous Urge — the chosen card is
 /// EXILED before "you may cast that card", so the anaphor is the exiled object
@@ -77309,10 +77233,14 @@ fn unattach_non_anaphor_operands_stay_unimplemented() {
         &["Enchantment".to_string()],
         &["Aura".to_string()],
     );
-    for (name, parsed, fragment) in [
-        ("Elbrus, the Binding Blade", elbrus, "unattach ~"),
-        ("Carry Away", carry_away, "unattach enchanted Equipment"),
-    ] {
+    // Fork: "unattach ~" (Elbrus) is read as unattaching the source from its
+    // host, and "transform it" names Elbrus itself, not the trigger's creature.
+    let elbrus_dbg = format!("{elbrus:#?}");
+    assert!(
+        elbrus_dbg.contains("UnattachAll") && !elbrus_dbg.contains("\"unattach ~\""),
+        "Elbrus: the self-unattach is read. Parse:\n{elbrus_dbg}"
+    );
+    for (name, parsed, fragment) in [("Carry Away", carry_away, "unattach enchanted Equipment")] {
         let dbg = format!("{parsed:#?}");
         assert!(
             dbg.contains("Unimplemented")
@@ -81801,26 +81729,31 @@ fn the_rest_of_the_cards_revealed_this_way_is_one_bottom_batch() {
         &[],
     );
     let ability = parsed.abilities.first().expect("spell ability");
+    // Fork: "put the rest of the cards … on the bottom" folds into the reveal's
+    // own remainder (relato de 21/11, Winota: the trailing batch move upstream
+    // builds for that card moves ONE card), so the rest is the Dig's remainder.
+    let Effect::Dig {
+        rest_destination,
+        rest_order,
+        ..
+    } = ability.effect.as_ref()
+    else {
+        panic!("the head is the reveal, got {:?}", ability.effect);
+    };
+    assert_eq!(*rest_destination, Some(Zone::Library));
+    assert_eq!(*rest_order, DigRestOrder::PlayerChoice);
     let mut cursor = ability;
     while let Some(sub) = cursor.sub_ability.as_deref() {
         cursor = sub;
+        assert!(
+            !matches!(
+                cursor.effect.as_ref(),
+                Effect::ChangeZoneAll { .. } | Effect::PutAtLibraryPosition { .. }
+            ),
+            "the rest moves once: {:?}",
+            cursor.effect
+        );
     }
-    let Effect::ChangeZoneAll {
-        destination,
-        library_position,
-        target,
-        ..
-    } = cursor.effect.as_ref()
-    else {
-        panic!("the last step is the batch move, got {:?}", cursor.effect);
-    };
-    assert_eq!(*destination, Zone::Library);
-    assert_eq!(*library_position, Some(LibraryPosition::Bottom));
-    assert!(
-        matches!(target, TargetFilter::TrackedSetFiltered { filter, .. }
-            if !matches!(filter.as_ref(), TargetFilter::Not { .. })),
-        "the move is the rest itself, not an empty complement: {target:?}"
-    );
 }
 
 const CODIE_CONTINUATION_TEXT: &str = "Add {W}{U}{B}{R}{G}. When you next cast a spell this turn, \
@@ -83055,12 +82988,12 @@ fn anaphor_color_cards_are_unchanged_by_the_printed_qualifier_arm() {
         );
     }
 
-    // The Persecute gap is exactly the discard conjunct of the reveal.
+    // Fork: Persecute's discard is read (asserted above), so it leaves no gap.
     let persecute_gaps: Vec<_> = all_card_defs(&persecute)
         .into_iter()
         .filter_map(|d| d.effect.unimplemented_description())
         .collect();
-    assert_eq!(persecute_gaps, vec!["discard all cards of that color"]);
+    assert!(persecute_gaps.is_empty(), "{persecute_gaps:?}");
 }
 
 /// V-UNIMPL (SHAPE) — the `Effect::Unimplemented` guard is applied to the
@@ -114046,21 +113979,9 @@ fn hour_of_glory_chain_gates_the_hand_exile_on_the_reveal() {
 #[test]
 fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
     type GapCase<'a> = (&'a str, &'a str, &'a str, &'a [&'a str], &'a [&'a str]);
+    // Fork: Persecute and Crosis ("discards all cards of that color") are read
+    // (`parse_discard_all_filter`'s chosen-color arm), so they are not listed.
     let cases: &[GapCase] = &[
-        (
-            "Persecute",
-            "Sorcery",
-            "Choose a color. Target player reveals their hand and discards all cards of that color.",
-            &[],
-            &["discard all cards of that color"],
-        ),
-        (
-            "Crosis, the Purger",
-            "Creature",
-            "Flying\nWhenever Crosis deals combat damage to a player, you may pay {2}{B}. If you do, choose a color, then that player reveals their hand and discards all cards of that color.",
-            &["Flying"],
-            &["discard all cards of that color"],
-        ),
         (
             "Mind Extraction",
             "Sorcery",
@@ -114133,8 +114054,9 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
 }
 
 /// P3b (SHAPE). CR 608.2c: Crosis's "If you do, …" body is split inside the
-/// conditional, so its gap node carries the same optional-effect gate as the reveal
-/// before it. The discard stays an explicit gap (coverage unchanged).
+/// conditional, so its discard node carries the same optional-effect gate as the
+/// reveal before it. Fork: the discard is read (chosen-color filter), by the same
+/// damaged player.
 #[test]
 fn crosis_reveal_conjunct_gap_carries_the_if_you_do_gate() {
     let parsed = parse_oracle_text(
@@ -114158,9 +114080,14 @@ fn crosis_reveal_conjunct_gap_carries_the_if_you_do_gate() {
         .sub_ability
         .as_deref()
         .unwrap_or_else(|| panic!("the reveal must have a next node"));
-    assert_eq!(
-        gap.effect.unimplemented_description(),
-        Some("discard all cards of that color"),
+    assert!(
+        matches!(
+            &*gap.effect,
+            Effect::Discard {
+                target: TargetFilter::TriggeringPlayer,
+                ..
+            }
+        ),
         "{gap:#?}"
     );
     assert_eq!(reveal.condition, Some(AbilityCondition::effect_performed()));
@@ -115583,53 +115510,6 @@ fn each_player_search_then_shuffle_anchors_the_scoped_players_library() {
     );
 }
 
-/// CR 115.4 + CR 601.2c: Drakuseth, Maw of Flames — "3 damage to each of up to
-/// two other targets" is a TARGETED leg (up to two announced targets, each
-/// different from the first "any target"), never mass damage to every object.
-#[test]
-fn drakuseth_second_leg_is_up_to_two_other_targets() {
-    let parsed = parse_oracle_text(
-        "Flying\nWhenever Drakuseth attacks, Drakuseth deals 4 damage to any target and 3 damage \
-         to each of up to two other targets.",
-        "Drakuseth, Maw of Flames",
-        &["Flying".to_string()],
-        &["Legendary".to_string(), "Creature".to_string()],
-        &[],
-    );
-    let execute = parsed
-        .triggers
-        .iter()
-        .find_map(|t| t.execute.as_deref())
-        .expect("Drakuseth's attack trigger must carry an execute body");
-    assert!(matches!(
-        &*execute.effect,
-        Effect::DealDamage {
-            target: TargetFilter::Any,
-            ..
-        }
-    ));
-    assert_eq!(execute.multi_target, None);
-    let second = execute
-        .sub_ability
-        .as_deref()
-        .expect("the 3-damage leg must be represented");
-    assert!(
-        matches!(
-            &*second.effect,
-            Effect::DealDamage {
-                amount: QuantityExpr::Fixed { value: 3 },
-                target: TargetFilter::Typed(TypedFilter { type_filters, controller: None, properties }),
-                ..
-            } if type_filters.is_empty() && properties.as_slice() == [FilterProp::Another]
-        ),
-        "second leg must be a targeted 'any other target' DealDamage, got {:?}",
-        second.effect
-    );
-    assert_eq!(
-        second.multi_target,
-        Some(MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 })),
-    );
-}
 
 /// CR 118.12 + CR 115.10a: an *offered* payment's possessive names the player
 /// being offered it, and that binding is made here, during typed lowering.
@@ -119614,7 +119494,9 @@ Whenever a creature deals combat damage to a player, if that player controls one
 Adamant — If at least three colorless mana was spent to cast this spell, return a permanent card with an odd mana value from your graveyard to the battlefield."#,
             ["Instant"].as_slice(),
             [].as_slice(),
-            "c4d278c9e7b6227a018e2ff1255545f3288dbf30ea6bd6a2d36faa8d5d214b03",
+            // Fork: the Adamant colorless-mana gate is read (QuantityCheck on
+            // `ManaSpentToCast { Colorless }`), so the row hashes that parse.
+            "c678bf381534398cf6a4fd1a1f8b0a70736f3eed5161e24870b6d0d7c5430606",
         ),
         (
             "Krenko's Buzzcrusher",

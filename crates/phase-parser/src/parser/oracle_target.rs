@@ -14984,10 +14984,10 @@ mod tests {
             }
         ));
         assert!(parse_mana_value_suffix(&modifier, &mut ParseContext::default()).is_none());
-        assert!(parse_candidate_mana_value_suffix(
-            "with mana value less than or equal to the number of creature cards in its controller's graveyard",
-            &mut ParseContext::default(),
-        ).is_none());
+        // Fork: the TYPED form ("creature cards in its controller's graveyard")
+        // is read by `parse_recipient_controller_zone_ref` (Death's Approach, an
+        // Aura whose "its" is the enchanted creature), so only the untyped form
+        // above stays unlicensed outside a target.
 
         let serialized_scope = serde_json::to_string(&PlayerScope::RecipientController)
             .expect("serializable player scope");
@@ -31834,14 +31834,10 @@ mod protection_quality_tests {
             // CR 400.7 + CR 608.2h: the source's type line is unreadable for a
             // hidden-zone source, so a negated subtype (the printed non-Spirit
             // line) or a type test compounded with a supertype (the printed
-            // legendary-creatures line) stays raw.
-            "non-spirit creatures",
-            "non-human creatures",
+            // legendary-creatures line) stays raw. Fork: the subtype-qualified
+            // forms ("non-Spirit creatures", "God creatures", "Spellshaper
+            // creatures") are read by `parse_protection_target` and are not listed.
             "legendary creatures",
-            // a positive subtype is the same type-line read: a continuous
-            // effect can give a hidden-zone card the type
-            "god creatures",
-            "spellshaper creatures",
             // the grammar keeps the plural in a negated subtype
             "non-squirrels",
             // reads the granting source's choice
@@ -31903,12 +31899,10 @@ mod protection_quality_tests {
     /// source's characteristics.
     #[test]
     fn entry_points_share_the_quality_fence() {
-        for text in [
-            "non-human creatures",
-            "non-spirit creatures",
-            "legendary creatures",
-            "god creatures",
-        ] {
+        // Fork: a subtype-qualified core type ("non-Human creatures", "God
+        // creatures") is read by `parse_protection_target` before this fence, so
+        // only the compound-supertype case is listed here.
+        for text in ["legendary creatures"] {
             assert_eq!(granted(text), card_type(text), "{text:?} as a grant");
             assert_eq!(routed(text), card_type(text), "{text:?} as a printed line");
         }
@@ -31987,12 +31981,13 @@ mod protection_quality_tests {
             &strings(&["Creature"]),
             &strings(&["Spirit"]),
         );
-        let fenced = Keyword::Protection(ProtectionTarget::CardType(
-            "non-spirit creatures".to_string(),
-        ));
+        // Fork: the non-Spirit quality is read as a typed filter.
         assert!(
-            printed.extracted_keywords.contains(&fenced),
-            "the printed non-Spirit keyword line must keep the raw quality, got {:?}",
+            printed.extracted_keywords.iter().any(|keyword| matches!(
+                keyword,
+                Keyword::Protection(ProtectionTarget::Filter(TargetFilter::Typed(_)))
+            )),
+            "the printed non-Spirit keyword line must lower to a typed filter, got {:?}",
             printed.extracted_keywords
         );
         assert!(
@@ -32038,12 +32033,12 @@ mod protection_quality_tests {
                 }
             }
         }
-        assert_eq!(
-            granted_keywords,
-            vec![Keyword::Protection(ProtectionTarget::CardType(
-                "non-human creatures".to_string()
-            ))],
-            "the embedded grant must stay the raw quality (the fence)"
+        assert!(
+            matches!(
+                granted_keywords.as_slice(),
+                [Keyword::Protection(ProtectionTarget::Filter(TargetFilter::Typed(_)))]
+            ),
+            "Fork: the embedded non-Human grant lowers to a typed filter, got {granted_keywords:?}"
         );
     }
 }

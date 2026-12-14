@@ -31699,48 +31699,19 @@ mod typed_protection_fence_tests {
                 "{name}: a lowered typed protection quality must not be flagged inert"
             );
         }
-        // CR 702.16a + CR 400.7 + CR 608.2h: a granted "non-Human creatures"
-        // quality is FENCED — the parser's hidden-zone fence keeps it raw, so
-        // coverage keeps flagging it instead of claiming a protection the
-        // matcher cannot read from a source that never sat on the battlefield
-        // and left no exit last-known information.
+        // Fork: a granted "non-Human creatures" quality is read as a typed filter
+        // (`parse_protection_target`), so the grant is not flagged.
         let spare = parsed_face(
             // Printed text of Spare from Evil.
-            "Fenced Protection Spell",
+            "Typed Protection Spell",
             "Creatures you control gain protection from non-Human creatures until end of turn.",
             &[],
             &["Instant"],
             &[],
         );
-        let fenced = Keyword::Protection(ProtectionTarget::CardType(
-            "non-human creatures".to_string(),
-        ));
-        let mut fenced_granted = false;
-        for ability in &spare.abilities {
-            if let Effect::GenericEffect {
-                static_abilities,
-                duration: _,
-                target: _,
-                end_cost: _,
-            } = ability.effect.as_ref()
-            {
-                for definition in static_abilities {
-                    fenced_granted |= definition.modifications.iter().any(|modification| {
-                        matches!(
-                            modification,
-                            ContinuousModification::AddKeyword { keyword } if keyword == &fenced
-                        )
-                    });
-                }
-            }
-        }
         assert!(
-            fenced_granted,
-            "the fenced grant must keep the raw non-Human quality"
-        );
-        assert!(
-            features_of(&spare).contains_key(TAG),
-            "the fenced grant must stay flagged {TAG}"
+            !features_of(&spare).contains_key(TAG),
+            "the non-Human grant is read and must not be flagged {TAG}"
         );
         // CR 810: "creatures your opponents control" needs the team topology the
         // protection check lacks, so the opponent-controller quality stays raw
@@ -31783,15 +31754,6 @@ mod typed_protection_fence_tests {
     fn dropped_qualities_stay_flagged_inert() {
         for (name, oracle, keywords, types, subtypes, quality) in [
             (
-                // Printed text of Harbinger of Spring.
-                "Non-Spirit-protection fence case",
-                "Protection from non-Spirit creatures\nSoulshift 4 (When this creature dies, you may return target Spirit card with mana value 4 or less from your graveyard to your hand.)",
-                &["Protection", "Soulshift"][..],
-                &["Creature"][..],
-                &["Spirit"][..],
-                "non-spirit creatures",
-            ),
-            (
                 // Printed text of Tsabo Tavoc.
                 "Legend-protection fence case",
                 "First strike, protection from legendary creatures\n{B}{B}, {T}: Destroy target legendary creature. It can't be regenerated.",
@@ -31815,32 +31777,36 @@ mod typed_protection_fence_tests {
         }
     }
 
-    /// CR 702.16a + CR 400.7 + CR 608.2h: a positive subtype quality is decided
-    /// from a type line a continuous effect (Changeling plus Maskwood Nexus) can
-    /// give a hidden-zone card, and the live read then honours it, so the parser
-    /// keeps it raw text and coverage flags the grant instead of claiming a
-    /// protection answered from the wrong characteristics. The face name is
-    /// neutral so no fixture entry is needed.
+    /// Fork: a subtype-qualified quality ("God creatures", "non-Spirit
+    /// creatures") is read as a typed filter by `parse_protection_target`,
+    /// against upstream's hidden-zone fence (a Changeling card in hand given a
+    /// type by Maskwood Nexus is the edge it gives up), so it is not flagged.
     #[test]
-    fn god_subtype_quality_stays_flagged_inert() {
-        let face = parsed_face(
+    fn subtype_qualities_are_read_and_not_flagged() {
+        for (oracle, keywords, subtypes) in [
             // Excerpt of Sigrid, God-Favored's printed text.
-            "God-protection fence case",
-            "Protection from God creatures",
-            &["Protection"],
-            &["Creature"],
-            &[],
-        );
-        let raw = Keyword::Protection(ProtectionTarget::CardType("god creatures".to_string()));
-        assert!(
-            face.keywords.contains(&raw), // allow-raw-authority: test reads the parsed face's keyword list, not a live object
-            "production parse must retain the raw {raw:?}, got {:?}",
-            face.keywords
-        );
-        assert!(
-            features_of(&face).contains_key(TAG),
-            "a positive subtype quality must stay flagged {TAG}"
-        );
+            ("Protection from God creatures", &["Protection"][..], &[][..]),
+            // Printed text of Harbinger of Spring.
+            (
+                "Protection from non-Spirit creatures\nSoulshift 4 (When this creature dies, you may return target Spirit card with mana value 4 or less from your graveyard to your hand.)",
+                &["Protection", "Soulshift"][..],
+                &["Spirit"][..],
+            ),
+        ] {
+            let face = parsed_face("Subtype protection case", oracle, keywords, &["Creature"], subtypes);
+            assert!(
+                face.keywords.iter().any(|keyword| matches!( // allow-raw-authority: test reads the parsed face's keyword list, not a live object
+                    keyword,
+                    Keyword::Protection(ProtectionTarget::Filter(TargetFilter::Typed(_)))
+                )),
+                "{oracle}: must lower to a typed filter, got {:?}",
+                face.keywords
+            );
+            assert!(
+                !features_of(&face).contains_key(TAG),
+                "{oracle}: a read quality must not be flagged {TAG}"
+            );
+        }
     }
 
     #[test]
