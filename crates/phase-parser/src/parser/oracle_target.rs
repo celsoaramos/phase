@@ -4846,7 +4846,10 @@ fn parse_type_phrase_folding_unbound<'a>(
     }
 
     // Check "with power N or less/greater" suffix
-    if let Some((prop, consumed)) =
+    if let Some((props, consumed)) = parse_distinct_bounded_mana_value_suffix(&lower[pos..]) {
+        properties.extend(props);
+        pos += consumed;
+    } else if let Some((prop, consumed)) =
         parse_mana_value_suffix_with_referent(&lower[pos..], ctx, referent, &mut properties)
     {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
@@ -5456,7 +5459,10 @@ fn parse_type_phrase_folding_unbound<'a>(
     // `game/ability_utils.rs`: `collect_target_slots_inner` +
     // `additional_cost_instead_spell_has_legal_targets`; `game/casting.rs`'s
     // pre-target deferral gates.
-    if let Some((prop, consumed)) =
+    if let Some((props, consumed)) = parse_distinct_bounded_mana_value_suffix(&lower[pos..]) {
+        properties.extend(props);
+        pos += consumed;
+    } else if let Some((prop, consumed)) =
         parse_mana_value_suffix_with_referent(&lower[pos..], ctx, referent, &mut properties)
     {
         let prop = rebind_that_player_population(prop, &controller, &lower[pos..pos + consumed]);
@@ -9359,6 +9365,30 @@ fn parse_suffix_subject_head(input: &str) -> OracleResult<'_, ()> {
         )),
     )
     .parse(input)
+}
+
+/// CR 202.3 + CR 601.2c: the relative qualifier supplies both a
+/// declaration-wide relation and a per-card mana-value bound.
+fn parse_distinct_bounded_mana_value_suffix(text: &str) -> Option<([FilterProp; 2], usize)> {
+    let (rest, _) = (parse_suffix_subject_head, tag("a different "))
+        .parse(text.trim_start())
+        .ok()?;
+    let (rest, quality) = parse_shared_quality(rest).ok()?;
+    if quality != SharedQuality::ManaValue {
+        return None;
+    }
+    let (rest, bound) = nom_filter::parse_mana_value_comparison_tail(rest.trim_start()).ok()?;
+    Some((
+        [
+            FilterProp::SharesQuality {
+                quality,
+                reference: None,
+                relation: SharedQualityRelation::DoesNotShare,
+            },
+            bound,
+        ],
+        text.len() - rest.len(),
+    ))
 }
 
 /// Parse "with/that have/that each have mana value N or less" / "… or greater"
@@ -18649,6 +18679,16 @@ mod tests {
     }
 
     #[test]
+    fn each_creature_each_opponent_controls_is_typed() {
+        let (filter, rest) = parse_type_phrase_folding("each creature each opponent controls");
+        assert!(rest.trim().is_empty(), "remainder: '{rest}'");
+        assert_eq!(
+            filter,
+            TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::Opponent))
+        );
+    }
+
+    #[test]
     fn red_spell() {
         let (f, _) = parse_type_phrase_folding("red spell");
         assert_eq!(
@@ -20046,12 +20086,7 @@ mod tests {
             panic!("expected Or filter, got {f:?}");
         };
         assert_eq!(filters.len(), 4);
-        for keyword in [
-            Keyword::Deathtouch,
-            Keyword::Hexproof,
-            Keyword::Reach,
-            Keyword::Trample,
-        ] {
+        for keyword in [Keyword::Deathtouch, Keyword::Reach, Keyword::Trample] {
             assert!(
                 filters.iter().any(|filter| matches!(
                     filter,
@@ -20064,6 +20099,17 @@ mod tests {
                 "missing {keyword:?} in {filters:?}"
             );
         }
+        assert!(
+            filters.iter().any(|filter| matches!(
+                filter,
+                TargetFilter::Typed(TypedFilter { type_filters, properties, .. })
+                    if type_filters.contains(&TypeFilter::Creature)
+                        && properties.contains(&FilterProp::HasKeywordKind {
+                            value: crate::types::keywords::KeywordKind::Hexproof
+                        })
+            )),
+            "CR 702.11e: missing HasKeywordKind(Hexproof) in {filters:?}"
+        );
     }
 
     #[test]
