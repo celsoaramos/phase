@@ -4,4 +4,5 @@
 # 15/11/2026: fixada em v0.125.0 (a v0.126.0 conflitava em código com 13 branches).
 # 14/12/2026: as 259 branches viraram uma só, magicfinder/base (ver magicfinder/base.md),
 # que recebeu a v0.126.0. Subir o pino = mesclar a tag seguinte na base, no mesmo PR.
-v0.126.0
+# 14/12/2026 (noite): a base recebeu as tags v0.127.0 a v0.145.0, uma de cada vez.
+v0.145.0

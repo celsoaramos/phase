@@ -302,8 +302,8 @@
   },
   {
    "carta": "Misleading Signpost",
-   "estado": "bloqueada",
-   "motivo": "o gatilho 'enters during the declare attackers step' já é lido, mas 'reselect which player or permanent target attacking creature is attacking' pede um efeito que troca o alvo de ataque de um atacante já declarado; o motor não tem esse efeito (mesma lacuna da Portal Mage)"
+   "estado": "aberta",
+   "motivo": "14/12: o v0.145 parou de marcar lacuna; a triagem confere em jogo"
   },
   {
    "carta": "Pippin, Guard of the Citadel",
@@ -2357,8 +2357,8 @@
   },
   {
    "carta": "Crypsis",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261214-madrugada"
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"criaturas que seus oponentes controlam\" (filtro de controlador relativo); lacuna honesta"
   },
   {
    "carta": "Custodi Squire",
@@ -3653,8 +3653,8 @@
   },
   {
    "carta": "Devoted Caretaker",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261214-madrugada"
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"mágicas instantâneas e feitiços\" (filtro da pilha); lacuna honesta"
   },
   {
    "carta": "Diligent Zookeeper",
@@ -5878,6 +5878,21 @@
    "carta": "Paroxysm",
    "estado": "bloqueada",
    "motivo": "A condição 'if that card is a land card' confere a criatura encantada, não a carta revelada, e o +3/+3 não chega a ela. Não tinha lacuna; registrada para não passar por suportada."
+  },
+  {
+   "carta": "Cabal Therapy",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 cerca o descarte pelo nome escolhido (discard_chosen_name_characteristic); lacuna honesta"
+  },
+  {
+   "carta": "Cabal Therapist",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: mesmo cercado do Cabal Therapy no v0.145; lacuna honesta"
+  },
+  {
+   "carta": "Gyome, Master Chef",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não cobre BattlefieldEntriesThisTurn de ficha/não-ficha (CR 611.3c); o jogo conta, a cobertura marca lacuna"
   }
  ]
 }
