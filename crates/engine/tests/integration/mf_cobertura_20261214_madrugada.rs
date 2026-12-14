@@ -672,3 +672,123 @@ fn raggadragga_untaps_attackers_with_a_mana_ability() {
     assert!(state.objects[&bear].tapped, "the Bear stays tapped");
     assert_eq!(state.objects[&elf].power, Some(3));
 }
+
+// ---------------------------------------------------------------- protection from a qualified type
+
+fn protected_from(runner: &GameRunner, target: ObjectId, source: ObjectId) -> bool {
+    let state = runner.state();
+    engine::game::keywords::protection_prevents_from(&state.objects[&target], &state.objects[&source])
+}
+
+#[test]
+fn sigrid_has_protection_from_god_creatures_only() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let sigrid = scenario
+        .add_creature(P0, "Sigrid, God-Favored", 2, 2)
+        .from_oracle_text_with_keywords(
+            &["Flash", "First strike", "Protection"],
+            "Flash\nFirst strike, protection from God creatures",
+        )
+        .id();
+    let god = scenario
+        .add_creature(P1, "Some God", 5, 5)
+        .with_subtypes(vec!["God"])
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let runner = scenario.build();
+    assert!(protected_from(&runner, sigrid, god));
+    assert!(!protected_from(&runner, sigrid, bear));
+}
+
+#[test]
+fn spare_from_evil_protects_from_non_human_creatures() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Knight", 2, 2).id();
+    let beast = scenario
+        .add_creature(P1, "Beast", 3, 3)
+        .with_subtypes(vec!["Beast"])
+        .id();
+    let human = scenario
+        .add_creature(P1, "Villager", 1, 1)
+        .with_subtypes(vec!["Human"])
+        .id();
+    let spare = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Spare from Evil",
+            true,
+            "Creatures you control gain protection from non-Human creatures until end of turn.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    assert!(!protected_from(&runner, mine, beast));
+    runner.cast(spare).resolve();
+    runner.advance_until_stack_empty();
+    assert!(protected_from(&runner, mine, beast));
+    assert!(!protected_from(&runner, mine, human), "Humans still reach it");
+}
+
+#[test]
+fn crypsis_protects_from_creatures_opponents_control() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario.add_creature(P0, "Scout", 1, 1).id();
+    let my_other = scenario.add_creature(P0, "Ally", 2, 2).id();
+    let theirs = scenario.add_creature(P1, "Raider", 3, 3).id();
+    let crypsis = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Crypsis",
+            true,
+            "Target creature you control gains protection from creatures your opponents control until end of turn. Untap it.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(crypsis).target_object(mine).resolve();
+    runner.advance_until_stack_empty();
+    assert!(protected_from(&runner, mine, theirs));
+    assert!(!protected_from(&runner, mine, my_other), "own creatures are not opponents'");
+    assert!(!protected_from(&runner, my_other, theirs), "only the target gains it");
+}
+
+#[test]
+fn devoted_caretaker_protects_from_instant_and_sorcery_spells() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let caretaker = scenario
+        .add_creature_from_oracle(
+            P0,
+            "Devoted Caretaker",
+            1,
+            2,
+            "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
+        )
+        .id();
+    scenario.add_basic_land(P0, ManaColor::White);
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
+        .id();
+    let rite = scenario
+        .add_spell_to_hand_from_oracle(P1, "Rite", false, "Rite deals 3 damage to any target.")
+        .id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    let activate = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == caretaker))
+        .expect("the ability is offered");
+    runner.act(activate).expect("activate");
+    answer_prompts_picking(&mut runner, caretaker);
+    runner.advance_until_stack_empty();
+    // In hand the cards are not spells yet.
+    assert!(!protected_from(&runner, caretaker, shock));
+    for spell in [shock, rite] {
+        runner.state_mut().objects.get_mut(&spell).unwrap().zone = Zone::Stack;
+        assert!(protected_from(&runner, caretaker, spell));
+    }
+    assert!(!protected_from(&runner, caretaker, bear), "creatures still reach it");
+}
