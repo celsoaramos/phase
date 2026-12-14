@@ -1424,11 +1424,14 @@ pub(crate) fn parse_static_line_inner(
         return Some(result);
     }
 
-    // CR 406.6 + CR 122.1: counter-marked exile-play permission — "During your
-    // turn, you may play cards you don't own with stash counters on them from
-    // exile, …" (Tinybones, Bauble Burglar). The counter is the only link to
-    // the cards, so the pool is the whole exile and the filter carries it.
-    if let Some(result) = try_parse_counter_marked_exile_play_permission(&text, &lower) {
+    // CR 406.2 + CR 122.1 + CR 611.3a: Counter-linked exile-play permission —
+    // "[During your turn, ]you may play|cast <filter> with <counter> counters
+    // on them from exile" (Tinybones, Bauble Burglar). Lowers to
+    // `ExileCastPermission { pool: CounterLinked }`. Runs after the
+    // once-per-turn provenance-gated collection arm above (Evelyn keeps its
+    // marker: this constructor declines that line's prefix regardless), and
+    // after the source-anchored persistent arm (disjoint anchors).
+    if let Some(result) = try_parse_counter_linked_exile_play_permission(&text, &lower) {
         return Some(result);
     }
 
