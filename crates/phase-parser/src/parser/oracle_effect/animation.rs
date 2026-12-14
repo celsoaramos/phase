@@ -1361,9 +1361,10 @@ mod test_den_bugbear {
     fn animation_dynamic_pt_rejects_incomplete_or_unsupported_numeric_expressions() {
         let prefix = "a green Fractal with base power and toughness each equal to ";
         let accepted = format!("{prefix}X plus 1");
-        let (_, (descriptor, quantity)) = parse_dynamic_pt_clause(&accepted)
+        let (_, (descriptor, quantity, keywords)) = parse_dynamic_pt_clause(&accepted)
             .expect("the complete X plus 1 control must reach the dynamic P/T parser");
         assert_eq!(descriptor, "a green Fractal");
+        assert!(keywords.is_empty());
         assert_eq!(
             quantity,
             QuantityExpr::Offset {
