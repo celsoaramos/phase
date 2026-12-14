@@ -52209,6 +52209,76 @@ fn effect_grants_chosen_color_keyword(effect: &Effect) -> bool {
     })
 }
 
+/// CR 205.2a + CR 702.16 + CR 608.2d: "gains protection from the card type of
+/// your choice" (Pippin, Guard of the Citadel) prints the grant as one clause
+/// with no separate "choose a card type" sentence, so the parser injects the
+/// choice ahead of the grant — the card-type sibling of
+/// `inject_chosen_color_choice_grant`.
+///
+/// Only called when the chain's own printed text says "card type of your
+/// choice" (`assembly.rs`); "the chosen card type" is an anaphor whose choice
+/// is printed elsewhere and must not be asked twice. The choice is
+/// `persist: false`: the answer lives in `state.last_named_choice` while the
+/// grant resolves, and `effects/effect.rs::snapshot_transient_modifications`
+/// latches it into a concrete `ProtectionTarget::CardType`, so a second
+/// activation with a different answer never rewrites the first grant.
+pub(crate) fn inject_chosen_card_type_choice_grant(
+    def: &mut AbilityDefinition,
+    parent_is_card_type_choice: bool,
+) {
+    if !parent_is_card_type_choice && effect_grants_chosen_card_type_protection(&def.effect) {
+        let displaced_effect = std::mem::replace(
+            &mut def.effect,
+            Box::new(Effect::Choose {
+                chooser: crate::types::ability::ControllerRef::You,
+                choice_type: ChoiceType::card_type(),
+                persist: false,
+                selection: crate::types::ability::TargetSelectionMode::Chosen,
+            }),
+        );
+        let prior_sub = def.sub_ability.take();
+        let mut displaced_ability = AbilityDefinition::new(AbilityKind::Spell, *displaced_effect);
+        displaced_ability.sub_ability = prior_sub;
+        def.sub_ability = Some(Box::new(displaced_ability));
+        if let Some(sub) = def.sub_ability.as_mut() {
+            inject_chosen_card_type_choice_grant(sub, true);
+        }
+        return;
+    }
+    let child_under_choice = matches!(
+        &*def.effect,
+        Effect::Choose {
+            choice_type: ChoiceType::CardType { .. },
+            ..
+        }
+    );
+    if let Some(sub) = def.sub_ability.as_mut() {
+        inject_chosen_card_type_choice_grant(sub, child_under_choice);
+    }
+}
+
+/// True when `effect` is a `GenericEffect` granting protection from the chosen
+/// card type via a continuous `AddKeyword` modification (CR 702.16).
+fn effect_grants_chosen_card_type_protection(effect: &Effect) -> bool {
+    use crate::types::keywords::{Keyword, ProtectionTarget};
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = effect
+    else {
+        return false;
+    };
+    static_abilities.iter().any(|s| {
+        s.modifications.iter().any(|m| {
+            matches!(
+                m,
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Protection(ProtectionTarget::ChosenCardType)
+                }
+            )
+        })
+    })
+}
+
 fn parse_that_type_mana_count(text: &str) -> Option<QuantityExpr> {
     let lower = text.to_lowercase();
     nom_on_lower(text, &lower, |input| {

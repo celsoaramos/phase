@@ -20,6 +20,7 @@ pub mod mass_spell_spares_opponents_repro;
 pub mod mill_payoff;
 pub mod mulligan_input_lint;
 pub mod own_board_only_activation_repro;
+pub mod regeneration_window_repro;
 pub mod own_board_only_spell_repro;
 pub mod poison;
 pub mod reanimator_payoff;

@@ -93,7 +93,8 @@ use super::{
     def_is_bare_private_peek, def_is_damage_dealer, def_is_dig_look, def_is_dig_or_mill,
     def_is_generic_effect_head, def_is_keyword_counter_placement, def_is_perpetual_keyword_grant,
     demote_unbindable_batch_aggregate, draw_object_count_filter, fold_cast_copy_of_card_defs,
-    has_explicit_player_target, inject_chosen_color_choice_grant,
+    has_explicit_player_target, inject_chosen_card_type_choice_grant,
+    inject_chosen_color_choice_grant,
     inject_printed_color_choice_filter, instead_override_body_mut, intrinsic_continuation_effect,
     nearest_self_move_destination, parse_spell_graveyard_replacement_rider,
     parse_spells_cast_this_way_graveyard_replacement_rider, plural_library_shuffle_recall,
@@ -5770,6 +5771,19 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // inside one chain — it arrives as `ir.injected_color_choice`, stamped before
     // lowering from `LinkedChoiceKind::LinkedColorChoice`.
     inject_chosen_color_choice_grant(&mut result, false, ir.injected_color_choice);
+    // CR 205.2a + CR 702.16: the card-type sibling — only when the chain's own
+    // printed text makes the choice ("the card type of your choice"), never for
+    // the "the chosen card type" anaphor of a choice printed elsewhere.
+    if surviving.iter().any(|clause| {
+        clause
+            .source
+            .fragment()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains("card type of your choice")
+    }) {
+        inject_chosen_card_type_choice_grant(&mut result, false);
+    }
     rewrite_that_type_mana_instead(&mut result);
 
     fold_token_it_has_grants_into_token_statics(&mut result);
