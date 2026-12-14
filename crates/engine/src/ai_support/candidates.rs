@@ -4719,11 +4719,13 @@ pub fn retarget_actions(
     )
     .into_iter()
     .filter(|new_targets| {
+        let Some(entry) = state.stack.get(stack_entry_index) else {
+            return false;
+        };
         crate::game::engine::validate_retarget_submission(
             state,
+            entry,
             &crate::game::engine::RetargetProposal {
-                stack_entry_index,
-                stack_entry_id: state.stack.get(stack_entry_index).map(|entry| entry.id),
                 scope,
                 current_targets,
                 slots,
@@ -4762,11 +4764,13 @@ pub(crate) fn retarget_response_exists(
     )
     .iter()
     .any(|new_targets| {
+        let Some(entry) = state.stack.get(stack_entry_index) else {
+            return false;
+        };
         crate::game::engine::validate_retarget_submission(
             state,
+            entry,
             &crate::game::engine::RetargetProposal {
-                stack_entry_index,
-                stack_entry_id: state.stack.get(stack_entry_index).map(|entry| entry.id),
                 scope,
                 current_targets,
                 slots,
@@ -9551,6 +9555,7 @@ mod tests {
         let mut state = GameState::new_two_player(42);
         let cards: Vec<ObjectId> = (1..=30).map(ObjectId).collect();
         state.waiting_for = WaitingFor::ChooseFromZoneChoice {
+            prior_choices: Default::default(),
             player: PlayerId(0),
             cards,
             count: 4,

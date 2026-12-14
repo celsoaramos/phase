@@ -1,4 +1,9 @@
 {
+  "priorZoneChoices": {
+    "heading": "Poprzednie wybory",
+    "declined": "Nie wybrano obiektu",
+    "object": "Obiekt nr {{id}}"
+  },
   "playerLatency": {
     "host": "Host",
     "waiting": "Oczekiwanie",
@@ -392,6 +397,7 @@
   },
   "player": {
     "opponent": "Przec {{seat}}",
+    "seat": "Miejsce {{seat}}",
     "cardsInHand": "Karty w ręce",
     "hand": "Ręka",
     "creaturesAbbr": "Stw",
@@ -1738,6 +1744,7 @@
       "labelConfirm": "Potwierdź ({{selected}}/{{count}})"
     },
     "sacrifice": {
+      "subtitleRange": "Wybierz od {{min}} do {{max}} trwałych do poświęcenia",
       "title": "Poświęć",
       "subtitle_one": "Wybierz {{count}} trwałego do poświęcenia",
       "subtitle_other": "Wybierz {{count}} trwałych do poświęcenia"
@@ -1849,7 +1856,8 @@
     },
     "spellCopyOrder": {
       "title": "Ustal kolejność kopii",
-      "subtitle": "Wybierz czar, którego kopia trafi teraz na stos"
+      "subtitle": "Wybierz czar lub zdolność, której kopia trafi teraz na stos",
+      "unknownEntry": "Czar lub zdolność"
     },
     "memberOrder": {
       "title": "Ustal kolejność kart",
@@ -2241,7 +2249,7 @@
     "title": "Wybierz przeciwnika",
     "subtitle": "Wybierz, który przeciwnik dokonuje wyboru.",
     "orderTitle": "Wybierz następnego gracza",
-    "orderSubtitle": "Wybierz, dla kogo dokonać następnego wyboru.",
+    "orderSubtitle": "Wskaż gracza, którego wybór będzie następny.",
     "substituteTitle": "Wybierz gracza",
     "substituteSubtitle": "Wybierz, kto dokona tego wyboru."
   },

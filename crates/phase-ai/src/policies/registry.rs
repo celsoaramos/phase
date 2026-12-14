@@ -207,6 +207,7 @@ pub enum PolicyId {
     /// Overseer class) until the opponent's combat is over, so the creature
     /// stays available to block.
     CreatureTapPatience,
+    RevealUntilNameChoice,
 }
 
 /// Coarse routing kind for a candidate decision. Each policy declares which
@@ -481,6 +482,7 @@ impl Default for PolicyRegistry {
             Box::new(super::pile_partition::PilePartitionPolicy),
             Box::new(super::ritual_sink::RitualSinkPolicy),
             Box::new(super::creature_tap_patience::CreatureTapPatiencePolicy),
+            Box::new(super::reveal_until_name_choice::RevealUntilNameChoicePolicy),
         ];
         Self::from_policies(policies)
     }

@@ -332,24 +332,57 @@ pub struct PriorZoneChoicePartition {
 /// (a speculative probe, a branch alternative). Both reset this field; a plain
 /// `.clone()` continues the same body.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct TriggerZoneChangeProvenance(Option<(Zone, Zone)>);
+pub struct TriggerZoneChangeProvenance {
+    head_phrase_pair: Option<(Zone, Zone)>,
+    parsed_pair: Option<(Zone, Zone)>,
+}
 
 impl TriggerZoneChangeProvenance {
     /// No enclosing zone-change authority.
     pub(crate) fn none() -> Self {
-        Self(None)
+        Self::default()
     }
 
-    /// The enclosing trigger head PROVED this origin → destination pair.
+    /// The enclosing trigger head's phrase proves this origin → destination pair.
     pub(crate) fn established(origin: Zone, destination: Zone) -> Self {
-        Self(Some((origin, destination)))
+        Self {
+            head_phrase_pair: Some((origin, destination)),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_parsed_pair(mut self, pair: Option<(Zone, Zone)>) -> Self {
+        self.parsed_pair = pair;
+        self
+    }
+
+    /// Pair shared by every event limb in the parsed head.
+    pub(crate) fn parsed_pair(&self) -> Option<(Zone, Zone)> {
+        self.parsed_pair
     }
 
     /// The proven `(origin, destination)` pair, or `None` when this parse has no
     /// enclosing zone-change authority.
     pub(crate) fn as_pair(&self) -> Option<(Zone, Zone)> {
-        self.0
+        self.head_phrase_pair
     }
+}
+
+/// The demonstrative nouns supported by the departure counter-count grammar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DepartureSubjectNoun {
+    Creature,
+    Permanent,
+}
+
+/// CR 115.1d + CR 608.2c: whether an earlier instruction in the current
+/// trigger body declared an object target, which competes with the departure
+/// noun as the antecedent of "that creature".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PriorTriggerBodyTargets {
+    #[default]
+    NoObjectTarget,
+    ObjectTargetDeclared,
 }
 
 /// Parser-only provenance: which objects the enclosing trigger's CONDITION
@@ -573,6 +606,23 @@ pub enum ConditionObjectAntecedent {
     BlockedAttacker,
 }
 
+/// CR 608.2k: which grammatical positions `ParseContext::object_pronoun_ref`
+/// may bind.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ObjectPronounRole {
+    /// Antecedent may bind both subject-position ("it deals ...") and
+    /// object-position ("destroy it") pronouns.
+    #[default]
+    SubjectAndObject,
+    /// Antecedent is strictly the trigger's grammatical object recipient
+    /// (active-voice "Whenever ~ deals combat damage to a creature", e.g. Phage;
+    /// the planeswalker-recipient form is a synthetic parser control whose
+    /// nearest printed clause is Questing Beast's "deals combat damage to an
+    /// opponent"): object-position pronouns bind to it, while subject-position
+    /// "it" falls through to `ctx.subject` (the dealer).
+    ObjectOnly,
+}
+
 /// Unified parsing context — threaded through all parser branches for
 /// pronoun/reference resolution ("it", "that creature", "that many").
 ///
@@ -744,6 +794,19 @@ pub struct ParseContext {
     /// set this to `TriggeringSource` so "Whenever you cast a spell, put it ..."
     /// moves the spell on the stack, not the trigger source or a parent target.
     pub object_pronoun_ref: Option<TargetFilter>,
+    /// CR 608.2c: the member of the per-member iteration ("For each of those
+    /// tokens, …") the clause being parsed runs under — `Some(ParentTarget)`
+    /// only inside a clause peeled by the published-population for-each arm of
+    /// the effect-chain chunk loop, `None` everywhere else. Deliberately NOT
+    /// derived from `object_pronoun_ref` or a chain's prior typed referent: it
+    /// names exactly the iterated member, so a consumer gated on it (the
+    /// put-onto-the-battlefield "attached to it" host) cannot capture a
+    /// self-reference or an earlier chain referent. Never serialized.
+    pub iterated_member_ref: Option<TargetFilter>,
+    /// CR 608.2k: Grammatical positions that `object_pronoun_ref` may bind
+    /// (`SubjectAndObject` by default; `ObjectOnly` for active-voice damage
+    /// triggers so subject-position "it deals ..." still binds to the dealer).
+    pub object_pronoun_role: ObjectPronounRole,
     /// CR 509.3c + CR 608.2k: what `object_pronoun_ref` names, when the pinned
     /// `TargetFilter` alone doesn't say it. `ParentTarget` is also the ordinary
     /// "it" of a spell's earlier target; under a bare "becomes blocked" trigger
@@ -832,16 +895,11 @@ pub struct ParseContext {
     /// again before every chunk, so a value left by the last chunk is never read;
     /// never serialized.
     pub clause_subject_chooser: Option<ClauseChooser>,
-    /// CR 608.2c + CR 701.16a: Transient per-chunk `repeat_for` lifted from a
-    /// fieldless-effect subject-predicate that carries a "for each <filter> …
-    /// this way" SUFFIX count (Declaration in Stone's "investigate for each
-    /// nontoken creature exiled this way"). `Effect::Investigate` has no count
-    /// slot and the suffix `for each` handler is CopySpell-only, so the count is
-    /// otherwise dropped. `lower_subject_predicate_ast` records it here; the
-    /// effect-chain loop folds it into the chunk's `repeat_for` (→
-    /// `AbilityDefinition.repeat_for`), composing with `player_scope` via the
-    /// resolver's outermost-repeat driver. Set and consumed within a single
-    /// chunk parse; never serialized.
+    /// CR 608.2c + CR 608.2h: Transient repeat count for an instruction whose
+    /// effect has no count field. Includes Investigate's "for each ... this
+    /// way" suffix and CopySpell's "copy all" stack population. The effect-chain
+    /// loop consumes this value into `AbilityDefinition.repeat_for` for the
+    /// current chunk. Never serialized.
     pub pending_repeat_for: Option<QuantityExpr>,
     /// CR 701.38a + CR 608.2c: A count a re-parsing caller already bound for a
     /// count head whose binder it stripped before re-parsing (the vote tally's
@@ -1103,6 +1161,9 @@ pub struct ParseContext {
     pub source_becomes_attachment_in_chain: bool,
     /// CR 400.7j + CR 608.2c: the chain's most recent emitted instruction put a card onto the battlefield, so a following "it" can name that moved card.
     pub prior_clause_moves_to_battlefield: bool,
+    /// CR 608.2c + CR 611.2e: the preceding instruction's battlefield arrivals, which a plural
+    /// "they're … in addition to their other types" rider names as it applies with their entry.
+    pub prior_battlefield_arrivals: Option<TargetFilter>,
     /// CR 608.2c: Full lowercased effect-chain text for cross-clause features
     /// like cultivate/Final-Parting split-destination detection on a search
     /// clause that does not include the put-destination phrase in its chunk.
@@ -1359,6 +1420,9 @@ pub struct ParseContext {
     /// [`Self::clone_for_independent_body`] or [`Self::clone_throwaway`]. See
     /// [`TriggerZoneChangeProvenance`].
     pub trigger_zone_change: TriggerZoneChangeProvenance,
+    /// Comparand for a bare relative mana-value suffix in the return target
+    /// currently being parsed. Only the return grammar establishes it.
+    pub return_mana_value_comparand: Option<ObjectScope>,
     /// CR 603.1 + CR 608.2k: which objects the enclosing trigger's condition
     /// names. Set once, when the trigger body's effect context is built
     /// (`parse_trigger_line_with_index_ir`); `Unestablished` via
@@ -1367,6 +1431,11 @@ pub struct ParseContext {
     /// reads "it" as the ability's own object only under `SourceOnly`. See
     /// [`TriggerConditionObjects`].
     pub trigger_condition_objects: TriggerConditionObjects,
+
+    /// The singular noun named by a proven battlefield-departure trigger.
+    pub departure_subject_noun: Option<DepartureSubjectNoun>,
+    /// Whether earlier instructions in this trigger body declared an object target.
+    pub prior_trigger_body_object_target: PriorTriggerBodyTargets,
     /// CR 608.2k: the owner a possessive PRONOUN ("its"/"his"/"her"/"their")
     /// characteristic binds to while this context is active. Set ONLY by
     /// quantity interpreters parsing a clause whose subject position is known:
@@ -1457,17 +1526,22 @@ impl ParseContext {
         self.diagnostics.push(d);
     }
 
-    /// CR 608.2c: a context carrying only the caller's player
-    /// antecedents — the fields `player_antecedents` reads for "that player" /
-    /// "they" — for a sub-parse that must bind an anaphoric controller phrase the
-    /// way its caller would, without re-reading object anaphors (`subject`,
-    /// `object_pronoun_ref`, …) or inheriting any other caller state.
+    pub(crate) fn departure_subject_noun(&self) -> Option<DepartureSubjectNoun> {
+        self.departure_subject_noun.filter(|_| {
+            self.prior_trigger_body_object_target == PriorTriggerBodyTargets::NoObjectTarget
+        })
+    }
+
+    /// CR 608.2c: carry the caller's player antecedents and the proven singular
+    /// departure noun for the counter-threshold grammar. Do not carry the
+    /// caller's general object anaphors or other mutable clause state.
     pub(crate) fn clone_player_antecedents(&self) -> Self {
         Self {
             relative_player_scope: self.relative_player_scope.clone(),
             declared_player_scope: self.declared_player_scope.clone(),
             prior_player_declaration: self.prior_player_declaration,
             trigger_condition_scope: self.trigger_condition_scope,
+            departure_subject_noun: self.departure_subject_noun(),
             ..Self::default()
         }
     }
@@ -1531,6 +1605,8 @@ impl ParseContext {
             // enclosing condition, so that condition's object classification
             // does not describe it.
             trigger_condition_objects: TriggerConditionObjects::Unestablished,
+            departure_subject_noun: None,
+            return_mana_value_comparand: None,
             ..self.clone()
         }
     }
@@ -1549,6 +1625,7 @@ impl ParseContext {
     /// the chunk's own context, whose other state that chunk keeps.
     pub fn enter_delayed_trigger_body(&mut self) {
         self.trigger_condition_objects = TriggerConditionObjects::Unestablished;
+        self.departure_subject_noun = None;
     }
 
     /// CR 608.2c + CR 608.2k: the binding a bare "that spell" anaphor takes here.
@@ -1652,9 +1729,14 @@ impl ParseContext {
         f: impl FnOnce(&mut Self) -> R,
     ) -> R {
         let prev = self.object_pronoun_ref.replace(antecedent);
+        let prev_role = std::mem::replace(
+            &mut self.object_pronoun_role,
+            ObjectPronounRole::SubjectAndObject,
+        );
         let prev_antecedent = self.condition_object_antecedent.take();
         let result = f(self);
         self.object_pronoun_ref = prev;
+        self.object_pronoun_role = prev_role;
         self.condition_object_antecedent = prev_antecedent;
         result
     }
@@ -1724,6 +1806,7 @@ mod tests {
         for enclosing in [None, Some(TargetFilter::TriggeringSource)] {
             let mut ctx = ParseContext {
                 object_pronoun_ref: enclosing.clone(),
+                object_pronoun_role: ObjectPronounRole::ObjectOnly,
                 condition_object_antecedent: Some(ConditionObjectAntecedent::BlockedAttacker),
                 ..ParseContext::default()
             };
@@ -1731,6 +1814,7 @@ mod tests {
                 (
                     ctx.object_pronoun_ref.clone(),
                     ctx.condition_object_antecedent,
+                    ctx.object_pronoun_role,
                 )
             });
             assert_eq!(
@@ -1744,6 +1828,11 @@ mod tests {
                 "the companion antecedent label is cleared for the span"
             );
             assert_eq!(
+                seen.2,
+                ObjectPronounRole::SubjectAndObject,
+                "the companion pronoun role resets to SubjectAndObject for the nearer pin"
+            );
+            assert_eq!(
                 ctx.object_pronoun_ref, enclosing,
                 "the enclosing antecedent must be restored, including when it was None"
             );
@@ -1751,6 +1840,11 @@ mod tests {
                 ctx.condition_object_antecedent,
                 Some(ConditionObjectAntecedent::BlockedAttacker),
                 "and so must its companion label"
+            );
+            assert_eq!(
+                ctx.object_pronoun_role,
+                ObjectPronounRole::ObjectOnly,
+                "and so must its companion pronoun role"
             );
         }
     }

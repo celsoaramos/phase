@@ -1,4 +1,9 @@
 {
+  "priorZoneChoices": {
+    "heading": "Choix précédents",
+    "declined": "A décliné",
+    "object": "Objet n° {{id}}"
+  },
   "playerLatency": {
     "host": "Hôte",
     "waiting": "En attente",
@@ -392,6 +397,7 @@
   },
   "player": {
     "opponent": "Adv {{seat}}",
+    "seat": "Siège {{seat}}",
     "cardsInHand": "Cartes en main",
     "hand": "Main",
     "creaturesAbbr": "Cré",
@@ -1738,6 +1744,7 @@
       "labelConfirm": "Confirmer ({{selected}}/{{count}})"
     },
     "sacrifice": {
+      "subtitleRange": "Choisissez entre {{min}} et {{max}} permanents à sacrifier",
       "title": "Sacrifier",
       "subtitle_one": "Choisissez {{count}} permanent à sacrifier",
       "subtitle_other": "Choisissez {{count}} permanents à sacrifier"
@@ -1849,7 +1856,8 @@
     },
     "spellCopyOrder": {
       "title": "Ordonner les copies",
-      "subtitle": "Choisissez le sort dont la copie va ensuite sur la pile"
+      "subtitle": "Choisissez le sort ou la capacité dont la copie va ensuite sur la pile",
+      "unknownEntry": "Sort ou capacité"
     },
     "memberOrder": {
       "title": "Ordonnez les cartes",
@@ -2241,7 +2249,7 @@
     "title": "Choisir un adversaire",
     "subtitle": "Choisissez quel adversaire fait le choix.",
     "orderTitle": "Choisir le joueur suivant",
-    "orderSubtitle": "Choisissez pour qui faire la prochaine sélection.",
+    "orderSubtitle": "Choisissez à qui revient la prochaine sélection.",
     "substituteTitle": "Choisir un joueur",
     "substituteSubtitle": "Choisissez qui fait ce choix."
   },

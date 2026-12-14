@@ -93,7 +93,7 @@ fn ugin_labyrinth_with_imprinted_card_produces_two_colorless() {
                 inner.as_ref(),
                 AbilityCondition::QuantityCheck {
                     lhs: QuantityExpr::Ref {
-                        qty: QuantityRef::CardsExiledBySource,
+                        qty: QuantityRef::CardsExiledBySource { .. },
                     },
                     ..
                 }

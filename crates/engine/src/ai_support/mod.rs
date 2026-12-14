@@ -4766,7 +4766,7 @@ mod tests {
                     cost: AbilityCost::Mana {
                         cost: ManaCost::generic(1),
                     },
-                    pending_effect: Box::new(empty_effect(ObjectId(0))),
+                    pending_effect: Box::new(empty_effect(ObjectId(0)).into()),
                     trigger_event: None,
                     effect_description: None,
                     remaining: Vec::new(),
@@ -4864,6 +4864,7 @@ mod tests {
             for count in [0, 2] {
                 for cards in [choices.clone(), vec![]] {
                     state.waiting_for = WaitingFor::ChooseFromZoneChoice {
+                        prior_choices: Default::default(),
                         player: PlayerId(0),
                         cards,
                         count,
@@ -6622,6 +6623,7 @@ mod tests {
                 Effect::DamageEachPlayer {
                     amount: QuantityExpr::Fixed { value: 1 },
                     player_filter: PlayerFilter::Opponent,
+                    damage_source: None,
                 },
             ))
             .valid_card(TargetFilter::SelfRef)
@@ -6932,7 +6934,7 @@ mod tests {
             cost: AbilityCost::Mana {
                 cost: ManaCost::generic(1),
             },
-            pending_effect: Box::new(empty_effect(sac)),
+            pending_effect: Box::new(empty_effect(sac).into()),
             trigger_event: None,
             effect_description: Some("counter target spell".to_string()),
             remaining: vec![],
@@ -7615,6 +7617,7 @@ mod tests {
                 current_slot: 0,
                 selected_slots: Vec::new(),
                 current_legal_targets: vec![target],
+                repair: None,
             },
         };
 
@@ -7677,6 +7680,7 @@ mod tests {
                 current_slot: 0,
                 selected_slots: Vec::new(),
                 current_legal_targets: targets,
+                repair: None,
             },
         };
 
@@ -8111,6 +8115,7 @@ mod tests {
                 current_slot: 0,
                 selected_slots: Vec::new(),
                 current_legal_targets: Vec::new(),
+                repair: None,
             },
         };
 

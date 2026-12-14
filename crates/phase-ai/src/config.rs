@@ -728,6 +728,14 @@ pub struct PolicyPenalties {
     /// outranks a playset in the graveyard. Consumed by `CardNameChoicePolicy`.
     #[serde(default = "default_card_name_known_in_hand")]
     pub card_name_known_in_hand: f64,
+    /// Score swing between a card name certain to do what the AI needs at a
+    /// "choose a card name, then reveal your library until that name" prompt
+    /// (Demonic Consultation) and one certain not to. A wrong answer exiles the
+    /// whole library, and the next draw loses the game (CR 121.4), or fails to
+    /// win, so it sits in the strong band.
+    /// Consumed by `RevealUntilNameChoicePolicy`.
+    #[serde(default = "default_reveal_until_name_choice_weight")]
+    pub reveal_until_name_choice_weight: f64,
     /// Card-equivalent value of ONE colored pip the AI's near-term
     /// hand demands, that its battlefield lands cannot yet produce, and that the
     /// land being played does produce. Counted per unmet color and capped by the
@@ -854,6 +862,7 @@ impl Default for PolicyPenalties {
             card_name_shown_unit: default_card_name_shown_unit(),
             card_name_own_penalty: default_card_name_own_penalty(),
             card_name_known_in_hand: default_card_name_known_in_hand(),
+            reveal_until_name_choice_weight: default_reveal_until_name_choice_weight(),
             land_color_demand_unit: default_land_color_demand_unit(),
             land_tempo_rider_penalty: default_land_tempo_rider_penalty(),
             self_cost_material_life: default_self_cost_material_life(),
@@ -945,6 +954,11 @@ fn default_card_name_own_penalty() -> f64 {
 /// `Default` and `#[serde(default)]` for artifact compatibility.
 fn default_card_name_known_in_hand() -> f64 {
     2.5
+/// Three cards of swing each way: strong band, because naming a card that
+/// misses exiles the library. Shared by `Default` and `#[serde(default)]`
+/// so a tuning artifact written before this field existed still deserializes.
+fn default_reveal_until_name_choice_weight() -> f64 {
+    3.0
 }
 
 /// Half a card per unmet color the land covers, so the capped
@@ -1482,6 +1496,8 @@ pub const UNTUNED_POLICY_PENALTY_FIELDS: &[(&str, &str)] = &[
     (
         "card_name_known_in_hand",
         "CardNameChoicePolicy weight for a name revealed in the opponent's hand; must stay above the capped shown evidence, and no paired-seed calibration exists",
+        "reveal_until_name_choice_weight",
+        "RevealUntilNameChoicePolicy name weight; load-bearing for correctness (a wrong name exiles the library and loses the game), and the duel suite never raises a Demonic Consultation name prompt, so ai-gate carries no gradient for it",
     ),
     (
         "land_color_demand_unit",

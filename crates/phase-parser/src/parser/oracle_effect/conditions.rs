@@ -1804,6 +1804,41 @@ fn parse_negated_spell_cast_origin_condition(input: &str) -> OracleResult<'_, Ab
     ))
 }
 
+/// CR 601.2a + CR 707.10 (resolved in BB-FU4): "was cast from anywhere other
+/// than X" is a positive-cast presupposition — it asserts (∃cast ∧ origin≠X),
+/// NOT merely origin≠X. The single shared constructor for that And-wrap
+/// encoding, called by both producers (`strip_cast_from_zone_conditional`'s
+/// passive arm and `parse_cast_origin_instead_condition_fragment`) so the two
+/// cannot drift apart. A spell COPY (`cast_from_zone == None` — a copy isn't
+/// cast) short-circuits the `WasCast{None}` conjunct to false instead of
+/// over-firing via `Not(false)=true`.
+pub(super) fn and_wrapped_cast_origin(zone: Zone) -> AbilityCondition {
+    AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::WasCast { zone: None },
+            AbilityCondition::Not {
+                condition: Box::new(AbilityCondition::WasCast { zone: Some(zone) }),
+            },
+        ],
+    }
+}
+
+/// The single cast-origin zone alternation — `your hand` / `your graveyard` /
+/// `exile` — shared by the zone-literal `strip_cast_from_zone_conditional` arms (didn't-cast, cast-it-from, this-spell-was-cast-from) and
+/// `parse_cast_origin_instead_condition_fragment`. `parse_zone_word`'s word
+/// set lacks `your hand`/`your graveyard` and `parse_enters_origin_zone`'s
+/// bundled `from `-prefix does not fit the `cast it from` / `was cast from
+/// [anywhere other than]` lead-ins, so this bespoke alternation stands per
+/// that docstring's rule.
+fn cast_origin_zone(input: &str) -> OracleResult<'_, Zone> {
+    alt((
+        value(Zone::Hand, tag("your hand")),
+        value(Zone::Graveyard, tag("your graveyard")),
+        value(Zone::Exile, tag("exile")),
+    ))
+    .parse(input)
+}
+
 pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
     if let Some((condition, rest)) = nom_on_lower(text, &lower, |input| {
@@ -1841,12 +1876,7 @@ pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCon
             tag("if you didn’t cast it from "),
         ))
         .parse(input)?;
-        alt((
-            value(Zone::Hand, tag("your hand")),
-            value(Zone::Graveyard, tag("your graveyard")),
-            value(Zone::Exile, tag("exile")),
-        ))
-        .parse(input)
+        cast_origin_zone(input)
     }) {
         let rest = remainder_after_optional_comma(rest);
         return (
@@ -1858,12 +1888,7 @@ pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCon
     }
     // CR 603.4 + CR 601.2: Positive form — "if you cast it from your hand/exile/graveyard".
     if let Some((zone, rest)) = nom_on_lower(text, &lower, |input| {
-        alt((
-            value(Zone::Hand, tag("if you cast it from your hand")),
-            value(Zone::Exile, tag("if you cast it from exile")),
-            value(Zone::Graveyard, tag("if you cast it from your graveyard")),
-        ))
-        .parse(input)
+        preceded(tag("if you cast it from "), cast_origin_zone).parse(input)
     }) {
         let rest = remainder_after_optional_comma(rest);
         return (
@@ -1883,13 +1908,6 @@ pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCon
     if let Some((condition, rest)) = nom_on_lower(text, &lower, |input| {
         let (input, _) = opt(tag("then ")).parse(input)?;
         let (input, _) = tag("if this spell was cast from ").parse(input)?;
-        let zone = || {
-            alt((
-                value(Zone::Hand, tag("your hand")),
-                value(Zone::Graveyard, tag("your graveyard")),
-                value(Zone::Exile, tag("exile")),
-            ))
-        };
         alt((
             // CR 601.2a + CR 707.10 (resolved in BB-FU4): "was cast from anywhere
             // other than X" is a positive-cast presupposition — it asserts
@@ -1901,17 +1919,13 @@ pub(super) fn strip_cast_from_zone_conditional(text: &str) -> (Option<AbilityCon
             // The `∃cast` conjunct is applied ONLY to this "anywhere other than"
             // producer; the "you didn't cast it from X" arm (:1049) is the opposite
             // presupposition and deliberately stays a bare `Not` (see its comment).
-            map(preceded(tag("anywhere other than "), zone()), |z| {
-                AbilityCondition::And {
-                    conditions: vec![
-                        AbilityCondition::WasCast { zone: None },
-                        AbilityCondition::Not {
-                            condition: Box::new(AbilityCondition::WasCast { zone: Some(z) }),
-                        },
-                    ],
-                }
+            map(
+                preceded(tag("anywhere other than "), cast_origin_zone),
+                and_wrapped_cast_origin,
+            ),
+            map(cast_origin_zone, |z| AbilityCondition::WasCast {
+                zone: Some(z),
             }),
-            map(zone(), |z| AbilityCondition::WasCast { zone: Some(z) }),
         ))
         .parse(input)
     }) {
@@ -7633,6 +7647,7 @@ pub(super) fn try_parse_generic_instead_clause(
     kind: AbilityKind,
     ctx: &mut ParseContext,
     parent_target_available: bool,
+    body_pronoun_override: Option<TargetFilter>,
 ) -> InsteadLowering {
     // Forward form: "If <cond>, [body] instead." — split on the leading "If, "
     // and strip a trailing/leading "instead" from the body.
@@ -7643,6 +7658,7 @@ pub(super) fn try_parse_generic_instead_clause(
             kind,
             ctx,
             parent_target_available,
+            body_pronoun_override,
             order,
         );
     }
@@ -7659,6 +7675,7 @@ pub(super) fn try_parse_generic_instead_clause(
             kind,
             ctx,
             parent_target_available,
+            body_pronoun_override,
             InsteadClauseOrder::Inverted,
         );
     }
@@ -7793,7 +7810,11 @@ pub(crate) fn lower_instead_condition(
     cond_text: &str,
     ctx: &mut ParseContext,
 ) -> Option<AbilityCondition> {
-    parse_target_color_condition_text(cond_text)
+    // CR 608.2c + CR 614.1a: the negated cast-origin fragment rides pole
+    // position — its anywhere-phrase vocabulary is disjoint from every other
+    // rung, so first is behaviorally equivalent to any position.
+    parse_cast_origin_instead_condition_fragment(cond_text)
+        .or_else(|| parse_target_color_condition_text(cond_text))
         .or_else(|| parse_search_library_this_way_condition_text(cond_text))
         .or_else(|| try_nom_condition_as_ability_condition(cond_text, ctx))
         .or_else(|| parse_condition_text_in(cond_text, ctx))
@@ -7812,6 +7833,7 @@ fn build_instead_def(
     kind: AbilityKind,
     ctx: &mut ParseContext,
     parent_target_available: bool,
+    body_pronoun_override: Option<TargetFilter>,
     order: InsteadClauseOrder,
 ) -> InsteadLowering {
     // CR 608.2c: An additional-cost-paid "instead" fold ("if it/this spell was
@@ -7852,12 +7874,25 @@ fn build_instead_def(
         };
     };
 
-    let instead_def = super::parse_child_ability_with_parent_target(
-        &effect_text,
-        kind,
-        parent_target_available,
-        ctx,
-    );
+    // CR 201.5 + CR 608.2c: Keep `ctx` untouched for `lower_instead_condition`
+    // above so condition pronouns still read the trigger's referent, and scope
+    // any self-antecedent override strictly to the replacement body parse.
+    let instead_def = match body_pronoun_override {
+        Some(antecedent) => ctx.with_object_pronoun_ref(antecedent, |body_ctx| {
+            super::parse_child_ability_with_parent_target(
+                &effect_text,
+                kind,
+                parent_target_available,
+                body_ctx,
+            )
+        }),
+        None => super::parse_child_ability_with_parent_target(
+            &effect_text,
+            kind,
+            parent_target_available,
+            ctx,
+        ),
+    };
     let mut result = super::instead_override_definition(
         instead_def,
         AbilityCondition::ConditionInstead {
@@ -7929,6 +7964,8 @@ pub(crate) fn try_parse_dig_instead_alternative(
         rest_split_top_count: prev_rest_split_top_count,
         rest_order: prev_rest_order,
         reveal: prev_reveal,
+        enter_with_counters: prev_enter_with_counters,
+        second_keep: prev_second_keep,
         ..
     } = &*prev.effect
     else {
@@ -8121,6 +8158,11 @@ pub(crate) fn try_parse_dig_instead_alternative(
         enter_tapped: alt_enter_tapped,
         enters_attacking: alt_enters_attacking,
         source: DigSource::Library,
+        // CR 701.20e + CR 608.2c: the alternative is the same selection with
+        // different keep params — entry counters and a second keep ride along
+        // from the base branch it replaces.
+        enter_with_counters: prev_enter_with_counters.clone(),
+        second_keep: prev_second_keep.clone(),
     };
 
     Some(AbilityIr {
@@ -8147,7 +8189,10 @@ fn parse_instead_alternative_condition(
     cond_text: &str,
     ctx: &mut ParseContext,
 ) -> Option<AbilityCondition> {
-    parse_additional_cost_instead_condition_fragment(cond_text)
+    // CR 608.2c + CR 614.1a: the negated cast-origin fragment rides pole
+    // position — its anywhere-phrase vocabulary is disjoint from every other rung.
+    parse_cast_origin_instead_condition_fragment(cond_text)
+        .or_else(|| parse_additional_cost_instead_condition_fragment(cond_text))
         .or_else(|| try_nom_condition_as_ability_condition(cond_text, ctx))
         .or_else(|| parse_condition_text_in(cond_text, ctx))
         .or_else(|| parse_control_count_as_ability_condition(cond_text))
@@ -8248,6 +8293,30 @@ fn quantity_ceiling(count: &QuantityExpr) -> Option<i32> {
         QuantityExpr::UpTo { max } => quantity_ceiling(max),
         _ => None,
     }
+}
+
+/// CR 601.2a + CR 707.10 + CR 400.7: negated-only cast-origin fragment for the
+/// instead-condition ladders — "this spell was cast from anywhere other than
+/// {your hand|your graveyard|exile}", mapping through the shared
+/// [`and_wrapped_cast_origin`] encoding. Negated-only by construction: bare
+/// cond_texts ("this spell was cast from exile" — Delayed Blast Fireball)
+/// return `None` here and fall through to `parse_condition_text`'s bare arm,
+/// the single bare-form authority. All-consuming; partial matches cannot leak.
+pub(super) fn parse_cast_origin_instead_condition_fragment(text: &str) -> Option<AbilityCondition> {
+    let lower = text.trim().to_lowercase();
+    nom_parse_lower(&lower, |input| {
+        all_consuming(map(
+            preceded(
+                (
+                    tag("this spell was cast from "),
+                    tag("anywhere other than "),
+                ),
+                cast_origin_zone,
+            ),
+            and_wrapped_cast_origin,
+        ))
+        .parse(input)
+    })
 }
 
 pub(crate) fn parse_additional_cost_instead_condition_fragment(
@@ -19321,6 +19390,7 @@ mod tests {
             AbilityKind::Spell,
             &mut ParseContext::default(),
             false,
+            None,
         ) else {
             panic!("instead clause must lower to a conditional branch");
         };
@@ -19336,6 +19406,143 @@ mod tests {
             inner.as_ref(),
             AbilityCondition::Or { conditions } if conditions.len() == 2
         ));
+    }
+
+    /// CR 201.5 + CR 608.2c: `body_pronoun_override` applies strictly to the
+    /// replacement body so condition pronouns still read the untouched enclosing
+    /// trigger context, and `ctx` is restored after the call.
+    ///
+    /// Primary case grounded verbatim on **The Destined Black Mage** (FIC):
+    /// `"If you have a full party, it deals 3 damage to each opponent instead."`
+    ///
+    /// Second helper probe: no printed card simultaneously pairs a `TriggeringSource`
+    /// condition-side `"it"` pronoun (as in **Electrostatic Bolt**'s `"If it's an
+    /// artifact creature, ..."`) with a `SelfRef` `DamageEachPlayer` instead-override
+    /// body (as in **The Destined Black Mage**). We exercise the helper directly on
+    /// that minimal composition to verify `lower_instead_condition` still reads the
+    /// untouched enclosing trigger context (`ObjectScope::EventSource`) while the
+    /// override body obeys `body_pronoun_override`.
+    #[test]
+    fn try_parse_generic_instead_clause_scopes_body_pronoun_override_without_touching_condition() {
+        use crate::types::ability::{DamageSource, PlayerFilter};
+
+        let mut ctx = ParseContext {
+            in_trigger: true,
+            object_pronoun_ref: Some(TargetFilter::TriggeringSource),
+            ..ParseContext::default()
+        };
+
+        // (1) Printed card verbatim sentence — The Destined Black Mage (FIC).
+        let black_mage_clause =
+            "If you have a full party, it deals 3 damage to each opponent instead.";
+        let InsteadLowering::Branch(bm_overridden) = try_parse_generic_instead_clause(
+            black_mage_clause,
+            AbilityKind::Spell,
+            &mut ctx,
+            false,
+            Some(TargetFilter::SelfRef),
+        ) else {
+            panic!("The Destined Black Mage instead clause must lower to a branch");
+        };
+        assert_eq!(
+            ctx.object_pronoun_ref,
+            Some(TargetFilter::TriggeringSource),
+            "with_object_pronoun_ref must restore enclosing ctx.object_pronoun_ref"
+        );
+        assert!(
+            matches!(
+                bm_overridden.condition.as_ref(),
+                Some(AbilityCondition::ConditionInstead { .. })
+            ),
+            "expected ConditionInstead for full party, got {:?}",
+            bm_overridden.condition
+        );
+        assert!(
+            matches!(
+                bm_overridden.effect.as_ref(),
+                Effect::DamageEachPlayer {
+                    amount: QuantityExpr::Fixed { value: 3 },
+                    player_filter: PlayerFilter::Opponent,
+                    damage_source: None,
+                }
+            ),
+            "The Destined Black Mage override with Some(SelfRef) must bind 'it' to self (damage_source: None), got {:?}",
+            bm_overridden.effect
+        );
+
+        // Paired control on The Destined Black Mage's verbatim sentence: with
+        // `body_pronoun_override: None`, the exact same enclosing SpellCast ctx binds
+        // "it" in the override body to `TriggeringSource`.
+        let InsteadLowering::Branch(bm_unoverridden) = try_parse_generic_instead_clause(
+            black_mage_clause,
+            AbilityKind::Spell,
+            &mut ctx,
+            false,
+            None,
+        ) else {
+            panic!("control instead clause must lower to a branch");
+        };
+        assert!(
+            matches!(
+                bm_unoverridden.effect.as_ref(),
+                Effect::DamageEachPlayer {
+                    amount: QuantityExpr::Fixed { value: 3 },
+                    player_filter: PlayerFilter::Opponent,
+                    damage_source: Some(DamageSource::TriggeringSource),
+                }
+            ),
+            "control with None override must bind 'it' to TriggeringSource, got {:?}",
+            bm_unoverridden.effect
+        );
+
+        // (2) Direct helper probe combining condition-side "it" (cf. Electrostatic Bolt)
+        // with SelfRef DamageEachPlayer body override (cf. The Destined Black Mage) to
+        // verify condition lowering reads the untouched enclosing TriggeringSource context.
+        let probe_clause = "If it's a Saga spell, it deals 3 damage to each opponent instead.";
+        let InsteadLowering::Branch(probe_overridden) = try_parse_generic_instead_clause(
+            probe_clause,
+            AbilityKind::Spell,
+            &mut ctx,
+            false,
+            Some(TargetFilter::SelfRef),
+        ) else {
+            panic!("helper probe with body_pronoun_override must lower to a branch");
+        };
+        assert_eq!(
+            ctx.object_pronoun_ref,
+            Some(TargetFilter::TriggeringSource),
+            "with_object_pronoun_ref must restore enclosing ctx.object_pronoun_ref"
+        );
+        let Some(AbilityCondition::ConditionInstead { inner }) =
+            probe_overridden.condition.as_ref()
+        else {
+            panic!(
+                "expected ConditionInstead, got {:?}",
+                probe_overridden.condition
+            );
+        };
+        assert!(
+            matches!(
+                inner.as_ref(),
+                AbilityCondition::TargetMatchesFilter {
+                    subject: ObjectScope::EventSource,
+                    ..
+                }
+            ),
+            "lower_instead_condition must read untouched enclosing trigger context, got {inner:?}"
+        );
+        assert!(
+            matches!(
+                probe_overridden.effect.as_ref(),
+                Effect::DamageEachPlayer {
+                    amount: QuantityExpr::Fixed { value: 3 },
+                    player_filter: PlayerFilter::Opponent,
+                    damage_source: None,
+                }
+            ),
+            "override body with Some(SelfRef) must bind 'it' to self (damage_source: None), got {:?}",
+            probe_overridden.effect
+        );
     }
 
     /// L02 BB-FU4 narrowing fence (CR 601.2a + CR 707.10): the copy-correct
@@ -19380,6 +19587,144 @@ mod tests {
                 }),
             }),
             "the 'didn't cast it from X' arm must stay a bare Not (no ∃cast conjunct)"
+        );
+    }
+
+    /// CR 601.2a + CR 707.10 + CR 400.7: the negated-only cast-origin
+    /// instead-condition fragment — 3 positive vectors (each asserting the
+    /// literal And-wrap, so a constructor regression flips them red) + 6
+    /// negative vectors (each naming its owner).
+    #[test]
+    fn cast_origin_instead_fragment_vectors() {
+        for (text, zone) in [
+            (
+                "this spell was cast from anywhere other than your hand",
+                Zone::Hand,
+            ),
+            (
+                "this spell was cast from anywhere other than your graveyard",
+                Zone::Graveyard,
+            ),
+            (
+                "this spell was cast from anywhere other than exile",
+                Zone::Exile,
+            ),
+        ] {
+            assert_eq!(
+                parse_cast_origin_instead_condition_fragment(text),
+                Some(AbilityCondition::And {
+                    conditions: vec![
+                        AbilityCondition::WasCast { zone: None },
+                        AbilityCondition::Not {
+                            condition: Box::new(AbilityCondition::WasCast { zone: Some(zone) }),
+                        },
+                    ],
+                }),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment("this spell was cast from your hand"),
+            None,
+            "bare hand: owned by parse_condition_text's bare arm"
+        );
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment("this spell was cast from exile"),
+            None,
+            "bare exile (Fireball's cond): owned by parse_condition_text's bare arm"
+        );
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment("you gained life"),
+            None,
+            "disjoint: no cast-origin phrase at all"
+        );
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment(
+                "this spell was cast from anywhere other than your hand, draw a card"
+            ),
+            None,
+            "partial-trailing: all_consuming refuses the tail"
+        );
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment(
+                "this spell was cast from anywhere other than a graveyard"
+            ),
+            None,
+            "article mismatch: only your hand / your graveyard / exile"
+        );
+        assert_eq!(
+            parse_cast_origin_instead_condition_fragment(
+                "it was cast from anywhere other than your hand"
+            ),
+            None,
+            "subject mismatch: only this spell"
+        );
+    }
+
+    /// `cast_origin_zone` is the single cast-origin zone alternation: the zone-literal
+    /// `strip_cast_from_zone_conditional` arms and the instead fragment accept
+    /// the same three zone phrases and map each to the same `Zone`, with the
+    /// stripper arms keeping the original-case remainder after ", ".
+    #[test]
+    fn cast_origin_zone_shared_by_stripper_arms_and_instead_fragment() {
+        for (phrase, zone) in [
+            ("your hand", Zone::Hand),
+            ("your graveyard", Zone::Graveyard),
+            ("exile", Zone::Exile),
+        ] {
+            assert_eq!(cast_origin_zone(phrase).ok(), Some(("", zone)), "{phrase}");
+
+            let not_cast_from = AbilityCondition::Not {
+                condition: Box::new(AbilityCondition::WasCast { zone: Some(zone) }),
+            };
+            for prefix in ["if you didn't cast it from ", "if you didn’t cast it from "] {
+                assert_eq!(
+                    strip_cast_from_zone_conditional(&format!("{prefix}{phrase}, Draw a card")),
+                    (Some(not_cast_from.clone()), "Draw a card".to_string()),
+                    "{prefix}{phrase}"
+                );
+            }
+            assert_eq!(
+                strip_cast_from_zone_conditional(&format!(
+                    "if you cast it from {phrase}, Draw a card"
+                )),
+                (
+                    Some(AbilityCondition::WasCast { zone: Some(zone) }),
+                    "Draw a card".to_string()
+                ),
+                "cast it from {phrase}"
+            );
+            assert_eq!(
+                strip_cast_from_zone_conditional(&format!(
+                    "then if this spell was cast from {phrase}, Draw a card"
+                )),
+                (
+                    Some(AbilityCondition::WasCast { zone: Some(zone) }),
+                    "Draw a card".to_string()
+                ),
+                "this spell was cast from {phrase}"
+            );
+            assert_eq!(
+                strip_cast_from_zone_conditional(&format!(
+                    "if this spell was cast from anywhere other than {phrase}, Draw a card"
+                )),
+                (
+                    Some(and_wrapped_cast_origin(zone)),
+                    "Draw a card".to_string()
+                ),
+                "this spell was cast from anywhere other than {phrase}"
+            );
+            assert_eq!(
+                parse_cast_origin_instead_condition_fragment(&format!(
+                    "this spell was cast from anywhere other than {phrase}"
+                )),
+                Some(and_wrapped_cast_origin(zone)),
+                "instead fragment: {phrase}"
+            );
+        }
+        assert!(
+            cast_origin_zone("a graveyard").is_err(),
+            "only your hand / your graveyard / exile"
         );
     }
 
@@ -20825,6 +21170,7 @@ fn its_a_subtype_spell_in_a_cast_trigger_binds_the_event_spell() {
     let Effect::DamageEachPlayer {
         amount,
         player_filter,
+        ..
     } = &*printed_rider.effect
     else {
         panic!("expected DamageEachPlayer, got {:?}", printed_rider.effect);

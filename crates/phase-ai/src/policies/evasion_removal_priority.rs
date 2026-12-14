@@ -1224,6 +1224,7 @@ mod tests {
                 picks: None,
                 can_keep_rest: true,
                 announcer_election: None,
+                announcement_repair: None,
             },
             candidates: vec![candidate_for(high)],
         };

@@ -880,6 +880,7 @@ mod tests {
             is_combat: true,
             excess: 0,
             source_incarnation: Some(source_epoch),
+            target_incarnation: None,
         });
         (state, source, recipient)
     }

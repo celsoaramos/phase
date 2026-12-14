@@ -867,6 +867,19 @@ describe("WasmAdapter", () => {
       );
     });
 
+    it.each(["Resolved", "AllTargetsIllegal", "InterveningIfFalse", "NoLegalTarget", "Countered", undefined] as const)(
+      "preserves StackResolved outcome %s without inferring legacy success", async (outcome) => {
+        await adapter.initialize();
+        const events: GameEvent[] = [{
+          type: "StackResolved",
+          data: { object_id: 17, ...(outcome === undefined ? {} : { outcome }) },
+        }];
+        mockWorkerClient.submitAction.mockResolvedValueOnce({ events, log_entries: [] });
+        const result = await adapter.submitAction({ type: "PassPriority" }, 0);
+        expect(result.events).toEqual(events);
+      },
+    );
+
     it("submits a zero-count debug create without loading the card database", async () => {
       await adapter.initialize();
 
@@ -1412,7 +1425,7 @@ describe("releaseHostSession", () => {
     expect(mockWorkerClient.dispose).not.toHaveBeenCalled();
   });
 
-  it("disposes a private host engine outright, as teardown always did", async () => {
+  it("releases a private worker in queue order before disposing it", async () => {
     const host = new WasmAdapter();
     await host.initialize();
 
@@ -1420,8 +1433,10 @@ describe("releaseHostSession", () => {
 
     expect(mockWorkerClient.dispose).toHaveBeenCalledOnce();
     await expect(host.getState()).rejects.toThrow(AdapterError);
-    // A private release must never post the shared engine's flag clear.
-    expect(mockWorkerClient.setMultiplayerMode).not.toHaveBeenCalled();
+    expect(mockWorkerClient.setMultiplayerMode).toHaveBeenCalledWith(false);
+    expect(mockWorkerClient.resetGame).toHaveBeenCalledOnce();
+    expect(mockWorkerClient.resetGame.mock.invocationCallOrder[0])
+      .toBeLessThan(mockWorkerClient.dispose.mock.invocationCallOrder[0]);
   });
 
   it("clears a claimed private main-thread fallback before disposing it", async () => {

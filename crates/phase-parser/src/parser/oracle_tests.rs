@@ -7564,8 +7564,9 @@ fn rottenmouth_viper_parses_optional_sacrifice_and_cost_reduction() {
     match r.additional_cost {
         Some(AdditionalCost::Optional {
             cost: AbilityCost::Sacrifice(ref sac),
+            printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
-        }) if sac.requirement.fixed_count() == Some(u32::MAX) => {}
+        }) if sac.requirement == SacrificeRequirement::Variable => {}
         other => panic!("expected optional any-number sacrifice, got {other:?}"),
     }
     assert!(
@@ -7625,6 +7626,7 @@ fn redemptor_dreadnought_flavor_word_line_is_its_additional_cost() {
                         }]),
                 )),
             },
+            printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
         })
     );
@@ -8234,7 +8236,10 @@ fn immoral_bargain_full_oracle_parses_exact_x_targets_and_required_x_sacrifice()
     assert_eq!(
         r.additional_cost,
         Some(AdditionalCost::Required(AbilityCost::Sacrifice(
-            SacrificeCost::count(TargetFilter::Typed(TypedFilter::creature()), u32::MAX)
+            SacrificeCost::new(
+                TargetFilter::Typed(TypedFilter::creature()),
+                SacrificeRequirement::Variable
+            )
         )))
     );
     assert_eq!(r.abilities.len(), 1);
@@ -13558,7 +13563,7 @@ fn parses_ugin_labyrinth_exiled_card_mana_as_swap() {
         AbilityCondition::QuantityCheck {
             lhs:
                 QuantityExpr::Ref {
-                    qty: QuantityRef::CardsExiledBySource,
+                    qty: QuantityRef::CardsExiledBySource { .. },
                 },
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: 1 },
@@ -23977,6 +23982,53 @@ fn glamdring_foe_hammer_equipped_power_cost_reduction_and_equip_parse() {
 }
 
 #[test]
+fn unless_sacrifice_does_not_license_candidate_graveyard_threshold() {
+    use crate::types::ability::{
+        filter_grammar_any, AbilityCost, Comparator, FilterGrammarNode, FilterProp, QuantityExpr,
+    };
+
+    let parse_sacrifice = |threshold| {
+        let text = format!(
+            "Draw X cards. For each card drawn this way, discard a card unless you sacrifice a creature with mana value {threshold}."
+        );
+        parse(&text, "Sacrifice Test", &[], &["Instant"], &[])
+    };
+    let control = parse_sacrifice("2 or less");
+    let cost = &control.abilities[0]
+        .sub_ability
+        .as_ref()
+        .expect("the draw has a discard rider")
+        .unless_pay
+        .as_ref()
+        .expect("the discard rider has a sacrifice alternative")
+        .cost;
+    let AbilityCost::Sacrifice(cost) = cost else {
+        panic!("expected a sacrifice cost, got {cost:?}");
+    };
+    assert!(filter_grammar_any(&cost.target, &|node| matches!(
+        node,
+        FilterGrammarNode::Prop(FilterProp::Cmc {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 2 },
+        })
+    )));
+
+    let unsupported =
+        parse_sacrifice("less than or equal to the number of cards in its controller's graveyard");
+    for root in &unsupported.abilities {
+        let mut ability = Some(root);
+        while let Some(current) = ability {
+            assert!(
+                current.unless_pay.is_none(),
+                "synthetic targeting must not license the threshold: {:?}",
+                current.unless_pay
+            );
+            ability = current.sub_ability.as_deref();
+        }
+    }
+}
+
+#[test]
 fn read_the_runes_draw_discard_unless_sacrifice_permanent_parse() {
     let r = parse(
             "Draw X cards. For each card drawn this way, discard a card unless you sacrifice a permanent.",
@@ -26580,6 +26632,7 @@ fn analyze_the_pollen_parses_collect_evidence_search_override() {
         result.additional_cost,
         Some(AdditionalCost::Optional {
             cost: AbilityCost::CollectEvidence { amount: 8 },
+            printed_additional_cost_ordinal: None,
             repeatability: crate::types::ability::AdditionalCostRepeatability::Once,
         })
     );
@@ -30169,6 +30222,314 @@ fn journey_to_nowhere_ltb_returns_exiled_by_source() {
     );
 
     assert_ltb_returns_exiled_by_source(&result, "Journey to Nowhere");
+}
+
+const DEFINITE_COPY: &str =
+    "{X}, {T}: Create a token that's a copy of the exiled card. X is the mana value of that card.";
+
+#[test]
+fn definite_exile_copy_binds_the_printed_trigger_slot_and_its_defined_price() {
+    use crate::types::ability::{
+        AggregateFunction, CardTypeSetSource, LinkedExileRole, ObjectProperty,
+        PrintedTriggerLocator, TargetChoiceTiming,
+    };
+    use crate::types::mana::ManaCostShard;
+    for (name, noun, ty, prefix, index) in [
+        (
+            "Prototype Portal",
+            "an artifact",
+            TypeFilter::Artifact,
+            "",
+            0,
+        ),
+        ("Soul Foundry", "a creature", TypeFilter::Creature, "", 0),
+        // Synthetic Prototype Portal with an unrelated trigger before imprint.
+        // The two printed cards both put the supplier at index zero.
+        (
+            "Probe",
+            "an artifact",
+            TypeFilter::Artifact,
+            "At the beginning of your upkeep, draw a card.\n",
+            1,
+        ),
+    ] {
+        let oracle = format!("{prefix}Imprint — When this artifact enters, you may exile {noun} card from your hand.\n{DEFINITE_COPY}");
+        let parsed = parse(&oracle, name, &[], &["Artifact"], &[]);
+        let trigger = &parsed.triggers[index];
+        let supplier = trigger.execute.as_deref().unwrap();
+        assert_eq!(trigger.valid_card, Some(TargetFilter::SelfRef));
+        assert!(trigger.optional && supplier.optional);
+        assert_eq!(
+            supplier.target_choice_timing,
+            TargetChoiceTiming::Resolution
+        );
+        assert!(
+            matches!(supplier.effect.as_ref(), Effect::ChangeZone { origin: Some(Zone::Hand), destination: Zone::Exile, target: TargetFilter::Typed(f), .. } if f.type_filters == [ty])
+        );
+        assert_eq!(supplier.linked_exile_role, Some(LinkedExileRole::Supplier));
+        let reader = &parsed.abilities[0];
+        assert!(matches!(
+            reader.effect.as_ref(),
+            Effect::CopyTokenOf {
+                target: TargetFilter::ExiledBySource,
+                ..
+            }
+        ));
+        assert_eq!(
+            reader.linked_exile_role,
+            Some(LinkedExileRole::Reader {
+                supplier: PrintedTriggerLocator {
+                    face_name: name.to_owned(),
+                    printed_index: index
+                }
+            })
+        );
+        let Some(AbilityCost::Composite { costs }) = &reader.cost else {
+            panic!("expected printed activation cost")
+        };
+        let [AbilityCost::ManaDynamic {
+            printed: Some(ManaCost::Cost { shards, generic: 0 }),
+            quantity:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::PropertyAggregate(price),
+                },
+        }, AbilityCost::Tap] = costs.as_slice()
+        else {
+            panic!("unexpected cost {costs:?}")
+        };
+        assert_eq!(shards, &[ManaCostShard::X]);
+        assert_eq!(price.function(), AggregateFunction::Sum);
+        assert_eq!(price.property(), ObjectProperty::ManaValue);
+        assert_eq!(
+            price.source(),
+            &CardTypeSetSource::Objects {
+                filter: TargetFilter::ExiledBySource
+            }
+        );
+        assert!(reader.sub_ability.is_none());
+        let wire = serde_json::to_value(reader).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AbilityDefinition>(wire).unwrap(),
+            *reader
+        );
+    }
+}
+
+#[test]
+fn definite_exile_copy_price_retains_mixed_shards_and_requires_a_printed_x() {
+    use crate::types::mana::ManaCostShard::{Blue, X};
+    let supplier = "When this artifact enters, you may exile an artifact card from your hand.";
+    let copy = "Create a token that's a copy of the exiled card.";
+    let definition = " X is the mana value of that card.";
+    // No printed card combines this linked price with repeated X and a colored shard.
+    // Prototype Portal is the nearest printed example, with a single {X} and {T}.
+    for (symbols, tail) in [
+        ("{2}{X}{X}{U}", definition),
+        ("{2}", definition),
+        ("{X}", ""),
+    ] {
+        let parsed = parse(
+            &format!("{supplier}\n{symbols}, {{T}}: {copy}{tail}"),
+            "Probe",
+            &[],
+            &["Artifact"],
+            &[],
+        );
+        let reader = &parsed.abilities[0];
+        assert!(matches!(
+            reader.effect.as_ref(),
+            Effect::CopyTokenOf {
+                target: TargetFilter::ExiledBySource,
+                ..
+            }
+        ));
+        let Some(AbilityCost::Composite { costs }) = &reader.cost else {
+            panic!("missing mana and tap cost")
+        };
+        let [mana, AbilityCost::Tap] = costs.as_slice() else {
+            panic!("unexpected costs {costs:?}")
+        };
+        match symbols {
+            "{2}{X}{X}{U}" => {
+                let AbilityCost::ManaDynamic {
+                    printed: Some(ManaCost::Cost { generic: 2, shards }),
+                    ..
+                } = mana
+                else {
+                    panic!("missing defined price {mana:?}")
+                };
+                assert_eq!(shards, &[X, X, Blue]);
+                let wire = serde_json::to_value(mana).unwrap();
+                assert!(wire.get("printed").is_some());
+                assert_eq!(&serde_json::from_value::<AbilityCost>(wire).unwrap(), mana);
+                assert!(reader.sub_ability.is_none());
+            }
+            "{2}" => {
+                assert!(
+                    matches!(mana, AbilityCost::Mana { cost: ManaCost::Cost { generic: 2, shards } } if shards.is_empty())
+                );
+                let marker = reader
+                    .sub_ability
+                    .as_deref()
+                    .expect("unbound price stays strict");
+                assert_eq!(
+                    marker.effect.unimplemented_description(),
+                    Some("X is the mana value of that card")
+                );
+            }
+            _ => {
+                assert!(
+                    matches!(mana, AbilityCost::Mana { cost: ManaCost::Cost { generic: 0, shards } } if shards == &[X])
+                );
+                assert!(reader.sub_ability.is_none());
+            }
+        }
+    }
+    let legacy = serde_json::json!({"type":"ManaDynamic","quantity":{"type":"Fixed","value":3}});
+    let parsed: AbilityCost = serde_json::from_value(legacy.clone()).unwrap();
+    assert!(matches!(
+        parsed,
+        AbilityCost::ManaDynamic { printed: None, .. }
+    ));
+    assert_eq!(serde_json::to_value(parsed).unwrap(), legacy);
+}
+
+#[test]
+fn definite_exile_copy_requires_one_direct_self_etb_and_a_complete_reader() {
+    let supplier = "When this artifact enters, you may exile an artifact card from your hand.";
+    // These deliberate mutations of Prototype Portal remove its sole supplier,
+    // introduce competing or indirect exiles, or change the reader's wording.
+    // Only the complete printed relation may acquire a supplier slot.
+    for (producers, suffix) in [
+        (String::new(), ""),
+        (format!("{supplier}\n{supplier}\n"), ""),
+        (format!("{supplier}\n{{T}}: Exile target creature.\n"), ""),
+        ("Whenever a creature enters, you may exile an artifact card from your hand.\n".into(), ""),
+        ("When this artifact enters, draw a card. Then you may exile an artifact card from your hand.\n".into(), ""),
+        ("When this artifact enters, at the beginning of the next end step, exile target creature.\n".into(), ""),
+        (format!("{supplier}\n"), " An unsupported sentence follows."),
+    ] {
+        let oracle = format!("{producers}{DEFINITE_COPY}{suffix}");
+        let parsed = parse(&oracle, "Probe", &[], &["Artifact"], &[]);
+        let reader = parsed.abilities.last().expect("printed activation remains");
+        assert!(reader.kind == AbilityKind::Activated && reader.linked_exile_role.is_none(), "{oracle}");
+        assert!(matches!(reader.effect.as_ref(), Effect::Unimplemented { .. }), "{oracle}: {:?}", reader.effect);
+        assert!(parsed.triggers.iter().all(|t| t.execute.as_deref().is_none_or(|ex| ex.linked_exile_role.is_none())));
+    }
+    let wrong_referent = DEFINITE_COPY.replace("of that card", "of this artifact");
+    let parsed = parse(
+        &format!("{supplier}\n{wrong_referent}"),
+        "Probe",
+        &[],
+        &["Artifact"],
+        &[],
+    );
+    let reader = &parsed.abilities[0];
+    assert!(matches!(
+        reader.effect.as_ref(),
+        Effect::Unimplemented { .. }
+    ));
+    assert!(reader.linked_exile_role.is_none());
+    assert!(
+        matches!(reader.cost.as_ref(), Some(AbilityCost::Composite { costs }) if matches!(&costs[..], [AbilityCost::Mana { cost }, AbilityCost::Tap] if cost.has_x()))
+    );
+}
+
+#[test]
+fn definite_exile_copy_preserves_independent_operands_and_copy_modifiers() {
+    let supplier = "When this artifact enters, you may exile an artifact card from your hand.";
+    // Each synthetic Prototype Portal has a competing operand: a graveyard
+    // exile cost as on Dollhouse of Horrors, a same-resolution reference as on
+    // Nexus of Becoming, or an explicit target as on Cackling Counterpart.
+    // The otherwise unused ETB must not capture any of those references.
+    for (cost, target, expected) in [
+        (
+            "Exile a creature card from your graveyard",
+            "the exiled card",
+            Some(TargetFilter::CostPaidObject),
+        ),
+        (
+            "{T}",
+            "the card exiled this way",
+            Some(TargetFilter::CostPaidObject),
+        ),
+        ("{T}", "target creature", None),
+    ] {
+        let text = format!("{supplier}\n{cost}: Create a token that's a copy of {target}.");
+        let parsed = parse(&text, "Probe", &[], &["Artifact"], &[]);
+        let reader = &parsed.abilities[0];
+        assert!(
+            matches!(reader.effect.as_ref(), Effect::CopyTokenOf { target, .. } if expected.as_ref().is_none_or(|want| want == target) && *target != TargetFilter::ExiledBySource)
+        );
+        assert!(reader.linked_exile_role.is_none());
+    }
+    let text = "Imprint — Whenever a nontoken creature dies, you may exile that card. If you do, return each other card exiled with this artifact to its owner's graveyard.\n{3}, {T}: Create a token that's a copy of a card exiled with this artifact. It gains haste. Exile it at the beginning of the next end step.";
+    let parsed = parse(text, "Mimic Vat", &[], &["Artifact"], &[]);
+    let reader = &parsed.abilities[0];
+    assert!(reader.linked_exile_role.is_none());
+    assert!(matches!(
+        reader.effect.as_ref(),
+        Effect::ChooseFromZone {
+            zone: Zone::Exile,
+            count: 1,
+            up_to: false,
+            filter: Some(TargetFilter::And { filters }),
+            ..
+        } if filters.contains(&TargetFilter::ExiledBySource)
+    ));
+    let copy = reader
+        .sub_ability
+        .as_deref()
+        .expect("copy of the chosen donor");
+    assert!(matches!(
+        copy.effect.as_ref(),
+        Effect::CopyTokenOf {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert!(copy.linked_exile_role.is_none());
+
+    let text = "At the beginning of combat on your turn, draw a card. Then you may exile an artifact or creature card from your hand. If you do, create a token that's a copy of the exiled card, except it's a 3/3 Golem artifact creature in addition to its other types.";
+    let parsed = parse(text, "Nexus of Becoming", &[], &["Artifact"], &[]);
+    let mut copies = Vec::new();
+    let _ = visit_ability_def_scoped(
+        parsed.triggers[0].execute.as_deref().unwrap(),
+        ResolutionScope::OwnResolutionOnly,
+        &mut |effect| {
+            if matches!(effect, Effect::CopyTokenOf { .. }) {
+                copies.push(serde_json::to_value(effect).unwrap());
+            }
+            ControlFlow::Continue(())
+        },
+    );
+    assert_eq!(
+        copies,
+        [serde_json::json!({
+            "type":"CopyTokenOf", "target":{"type":"CostPaidObject"}, "owner":{"type":"Controller"},
+            "enters_attacking":false, "tapped":false, "count":{"type":"Fixed","value":1},
+            "additional_modifications":[{"type":"SetPower","value":3},{"type":"SetToughness","value":3},{"type":"AddSubtype","subtype":"Golem"},{"type":"AddType","core_type":"Artifact"},{"type":"AddType","core_type":"Creature"}]
+        })]
+    );
+}
+
+#[test]
+fn linked_exile_return_with_an_entry_rider_preserves_the_unsupported_marker() {
+    let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
+    let parsed = parse(text, "Realm Razer", &[], &["Creature"], &[]);
+    let ltb = parsed
+        .triggers
+        .iter()
+        .find(|trigger| trigger.mode == TriggerMode::LeavesBattlefield)
+        .expect("LTB");
+    let gap = ltb
+        .execute
+        .as_deref()
+        .unwrap()
+        .sub_ability
+        .as_deref()
+        .expect("entry rider gap");
+    assert!(gap.effect.unimplemented_description().is_some());
 }
 
 fn assert_ltb_returns_exiled_by_source(result: &ParsedAbilities, name: &str) {
@@ -35524,6 +35885,7 @@ fn render_net_reaches_every_nested_description_carrier() {
             rider: crate::types::ability::PendingEntersModifications {
                 modifications: vec![granted("add_pending_enters")],
                 cast_filter: None,
+                duration: None,
             },
         }));
     tags.push("add_pending_enters");
@@ -35721,6 +36083,7 @@ fn render_net_reaches_every_nested_description_carrier() {
                 enters_with_modifications: crate::types::ability::PendingEntersModifications {
                     modifications: vec![granted("grant_casting_permission")],
                     cast_filter: None,
+                    duration: None,
                 },
                 mana_spend_permission: None,
                 cast_cost_modifier: None,
@@ -35952,6 +36315,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                 rider: crate::types::ability::PendingEntersModifications {
                     modifications: vec![marked()],
                     cast_filter: None,
+                    duration: None,
                 },
             },
         ),
@@ -35983,6 +36347,7 @@ fn guard_walk_reaches_every_continuous_modification_carrier() {
                     enters_with_modifications: crate::types::ability::PendingEntersModifications {
                         modifications: vec![marked()],
                         cast_filter: None,
+                        duration: None,
                     },
                     mana_spend_permission: None,
                     cast_cost_modifier: None,
@@ -40901,4 +41266,308 @@ fn hallowed_respite_owns_both_entry_controller_branches() {
     ));
     assert!(rider.sub_ability.is_none());
     assert!(other.sub_ability.is_none());
+}
+
+/// CR 608.2c + CR 615.12 + CR 611.2a: Flames of the Blood Hand is one spell
+/// ability. The source-scoped "The damage can't be prevented." rider is ordered
+/// ahead of the damage it modifies, and the turn-scoped life-gain replacement
+/// rider stays in the chain as a gap that names exactly its printed clause.
+#[test]
+fn flames_of_the_blood_hand_parses_as_spell_ability_with_damage() {
+    use crate::parser::oracle_ir::diagnostic::ClauseGapKind;
+    use crate::parser::parse_oracle_text;
+    use crate::types::ability::{GameRestriction, RestrictionExpiry, RestrictionScope};
+
+    let text = "Flames of the Blood Hand deals 4 damage to target player or planeswalker. The damage can't be prevented. If that player or that planeswalker's controller would gain life this turn, that player gains no life instead.";
+    let parsed = parse_oracle_text(
+        text,
+        "Flames of the Blood Hand",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+
+    assert_eq!(parsed.abilities.len(), 1, "one spell ability");
+    assert!(
+        parsed.replacements.is_empty(),
+        "the life-gain rider is created by the spell's resolution, not hosted by the card"
+    );
+    let ability = &parsed.abilities[0];
+
+    // Root: the rider, scoped to the resolving source and installed first.
+    let Effect::AddRestriction {
+        restriction:
+            GameRestriction::DamagePreventionDisabled {
+                expiry,
+                scope: Some(RestrictionScope::SpecificSource(_)),
+                ..
+            },
+    } = ability.effect.as_ref()
+    else {
+        panic!(
+            "root must be the source-scoped prevention-disabled rider, got {:?}",
+            ability.effect
+        );
+    };
+    assert_eq!(*expiry, RestrictionExpiry::EndOfTurn);
+
+    // Then the damage it modifies.
+    let damage = ability.sub_ability.as_deref().expect("damage instruction");
+    assert_eq!(damage.sub_link, SubAbilityLink::SequentialSibling);
+    let Effect::DealDamage {
+        amount: QuantityExpr::Fixed { value: 4 },
+        target: TargetFilter::Or { filters },
+        damage_source: None,
+        ..
+    } = damage.effect.as_ref()
+    else {
+        panic!(
+            "expected 4 damage from Flames itself, got {:?}",
+            damage.effect
+        );
+    };
+    let [TargetFilter::Player, TargetFilter::Typed(planeswalker)] = filters.as_slice() else {
+        panic!("expected target player or planeswalker, got {filters:?}");
+    };
+    assert_eq!(planeswalker.type_filters, [TypeFilter::Planeswalker]);
+
+    // Then the life-gain rider: recorded as the replacement-clause gap over its
+    // exact printed clause, so the card reports it as unsupported.
+    let rider = damage.sub_ability.as_deref().expect("life-gain rider");
+    let Effect::Unimplemented { name, description } = rider.effect.as_ref() else {
+        panic!("expected the life-gain rider gap, got {:?}", rider.effect);
+    };
+    assert_eq!(name, ClauseGapKind::Replacement.unimplemented_name());
+    assert_eq!(
+        description.as_deref(),
+        Some(
+            "If that player or that planeswalker's controller would gain life this turn, \
+             that player gains no life instead"
+        )
+    );
+    assert!(rider.sub_ability.is_none());
+}
+
+/// CR 608.2c + CR 113.6b + CR 611.2a: only a spell line that LEADS with an
+/// instruction and carries a later replacement rider leaves the replacement
+/// routes; every line whose head sentence is the replacement keeps its route.
+#[test]
+fn spell_replacement_lines_keep_their_routes_and_riders_join_the_spell() {
+    use crate::parser::oracle_classifier::is_instruction_led_replacement_rider;
+    use crate::parser::parse_oracle_text;
+    use crate::types::ability::RestrictionExpiry;
+    use crate::types::replacements::ReplacementEvent;
+
+    // Classifier, sentence by sentence.
+    for rider in [
+        "~ deals 4 damage to target player or planeswalker. the damage can't be prevented. \
+         if that player or that planeswalker's controller would gain life this turn, that \
+         player gains no life instead.",
+        "all creatures lose trample until end of turn. if a creature would deal combat damage \
+         to a creature this turn, it deals double that damage to that creature instead.",
+    ] {
+        assert!(is_instruction_led_replacement_rider(rider), "{rider}");
+    }
+    for own_route in [
+        "if ~ would be put into a graveyard from anywhere, reveal ~ and shuffle it into its \
+         owner's library instead.",
+        "if a card would be put into your graveyard from anywhere this turn, exile that card \
+         instead.",
+        "until end of turn, if target player would draw a card, instead that player skips \
+         that draw and you draw a card.",
+        "take an extra turn after this one.",
+    ] {
+        assert!(
+            !is_instruction_led_replacement_rider(own_route),
+            "{own_route}"
+        );
+    }
+
+    let instant = ["Instant".to_string()];
+    let sorcery = ["Sorcery".to_string()];
+
+    // Standalone replacement line (Nexus of Fate): the card-hosted Moved
+    // replacement, beside the extra-turn spell ability.
+    let nexus = parse_oracle_text(
+        "Take an extra turn after this one.\nIf Nexus of Fate would be put into a graveyard from anywhere, reveal Nexus of Fate and shuffle it into its owner's library instead.",
+        "Nexus of Fate",
+        &[],
+        &instant,
+        &[],
+    );
+    assert!(
+        nexus
+            .replacements
+            .iter()
+            .any(|r| r.event == ReplacementEvent::Moved),
+        "Nexus keeps its self-scoped Moved replacement: {:?}",
+        nexus.replacements
+    );
+    assert_eq!(nexus.abilities.len(), 1);
+    assert!(matches!(
+        nexus.abilities[0].effect.as_ref(),
+        Effect::ExtraTurn { .. }
+    ));
+
+    // Windowed installer (Yawgmoth's Will): the redirect is installed by the
+    // resolution, with its stated turn window.
+    let will = parse_oracle_text(
+        "Until end of turn, you may play lands and cast spells from your graveyard.\nIf a card would be put into your graveyard from anywhere this turn, exile that card instead.",
+        "Yawgmoth's Will",
+        &[],
+        &sorcery,
+        &[],
+    );
+    assert!(will.replacements.is_empty(), "{:?}", will.replacements);
+    let installed = will
+        .abilities
+        .iter()
+        .flat_map(|a| std::iter::successors(Some(a), |d| d.sub_ability.as_deref()))
+        .find_map(|d| match d.effect.as_ref() {
+            Effect::AddTargetReplacement { replacement, .. } => Some(replacement),
+            _ => None,
+        })
+        .expect("the Will installs its graveyard redirect at resolution");
+    assert_eq!(installed.event, ReplacementEvent::Moved);
+    assert_eq!(installed.expiry, Some(RestrictionExpiry::EndOfTurn));
+
+    // Durational lead (Plagiarize): the draw replacement route.
+    let plagiarize = parse_oracle_text(
+        "Until end of turn, if target player would draw a card, instead that player skips that draw and you draw a card.",
+        "Plagiarize",
+        &[],
+        &instant,
+        &[],
+    );
+    assert!(
+        plagiarize
+            .replacements
+            .iter()
+            .any(|r| r.event == ReplacementEvent::Draw),
+        "Plagiarize keeps its draw replacement route: {:?}",
+        plagiarize.replacements
+    );
+
+    // Instruction + rider (Blind Fury): both halves on the spell, the doubler
+    // installed by the resolution for the stated turn.
+    let blind_fury = parse_oracle_text(
+        "All creatures lose trample until end of turn. If a creature would deal combat damage to a creature this turn, it deals double that damage to that creature instead.",
+        "Blind Fury",
+        &[],
+        &instant,
+        &[],
+    );
+    assert!(blind_fury.replacements.is_empty());
+    assert_eq!(blind_fury.abilities.len(), 1);
+    let lose_trample = &blind_fury.abilities[0];
+    assert!(matches!(
+        lose_trample.effect.as_ref(),
+        Effect::GenericEffect { .. }
+    ));
+    let doubler = lose_trample
+        .sub_ability
+        .as_deref()
+        .expect("the doubler rider follows");
+    let Effect::AddTargetReplacement { replacement, .. } = doubler.effect.as_ref() else {
+        panic!("expected the turn-scoped doubler, got {:?}", doubler.effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::DamageDone);
+    assert_eq!(replacement.expiry, Some(RestrictionExpiry::EndOfTurn));
+}
+
+/// CR 608.2c + CR 615.12: the anaphoric "The damage can't be prevented." rider
+/// is scoped to the resolving source and ordered ahead of the damage it
+/// modifies; the unscoped "Damage can't be prevented this turn." keeps its
+/// global scope and printed position.
+#[test]
+fn damage_cant_be_prevented_rider_is_source_scoped_and_precedes_its_damage() {
+    use crate::parser::parse_oracle_text;
+    use crate::types::ability::{GameRestriction, RestrictionScope};
+
+    let instant = ["Instant".to_string()];
+    for (name, text, amount) in [
+        (
+            "Combust",
+            "This spell can't be countered.\nCombust deals 5 damage to target white or blue creature. The damage can't be prevented.",
+            5,
+        ),
+        (
+            "Pinpoint Avalanche",
+            "Pinpoint Avalanche deals 4 damage to target creature. The damage can't be prevented.",
+            4,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, name, &[], &instant, &[]);
+        assert_eq!(parsed.abilities.len(), 1, "{name}");
+        let rider = &parsed.abilities[0];
+        assert!(
+            matches!(
+                rider.effect.as_ref(),
+                Effect::AddRestriction {
+                    restriction: GameRestriction::DamagePreventionDisabled {
+                        scope: Some(RestrictionScope::SpecificSource(_)),
+                        ..
+                    },
+                }
+            ),
+            "{name}: root must be the source-scoped rider, got {:?}",
+            rider.effect
+        );
+        let damage = rider.sub_ability.as_deref().expect("damage follows");
+        assert!(
+            matches!(
+                damage.effect.as_ref(),
+                Effect::DealDamage {
+                    amount: QuantityExpr::Fixed { value },
+                    damage_source: None,
+                    ..
+                } if *value == amount
+            ),
+            "{name}: got {:?}",
+            damage.effect
+        );
+        assert!(damage.sub_ability.is_none(), "{name}");
+    }
+
+    // SYNTHETIC: two consecutive damage instructions before one rider. The rider
+    // moves ahead of the whole run. No printed card has this shape; the nearest is
+    // Volcano Hellion, whose single instruction has two recipients.
+    let run = parse_effect_chain(
+        "~ deals 2 damage to target creature. ~ deals 2 damage to you. The damage can't be prevented.",
+        AbilityKind::Spell,
+    );
+    assert!(matches!(
+        run.effect.as_ref(),
+        Effect::AddRestriction {
+            restriction: GameRestriction::DamagePreventionDisabled {
+                scope: Some(RestrictionScope::SpecificSource(_)),
+                ..
+            },
+        }
+    ));
+    let first = run.sub_ability.as_deref().expect("first damage");
+    assert!(matches!(first.effect.as_ref(), Effect::DealDamage { .. }));
+    let second = first.sub_ability.as_deref().expect("second damage");
+    assert!(matches!(second.effect.as_ref(), Effect::DealDamage { .. }));
+    assert!(second.sub_ability.is_none());
+
+    // The unscoped turn-wide form is a different restriction: global, printed order.
+    let stomp = parse_oracle_text(
+        "Damage can't be prevented this turn. Stomp deals 2 damage to any target.",
+        "Stomp",
+        &[],
+        &instant,
+        &[],
+    );
+    let root = &stomp.abilities[0];
+    assert!(matches!(
+        root.effect.as_ref(),
+        Effect::AddRestriction {
+            restriction: GameRestriction::DamagePreventionDisabled { scope: None, .. },
+        }
+    ));
+    assert!(matches!(
+        root.sub_ability.as_deref().map(|d| d.effect.as_ref()),
+        Some(Effect::DealDamage { .. })
+    ));
 }
