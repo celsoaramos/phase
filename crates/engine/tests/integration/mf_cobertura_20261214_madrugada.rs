@@ -440,3 +440,52 @@ fn giants_grasp_enchants_only_your_giants() {
     assert_eq!(legal, mine, "only P0's Giants: {legal:?}");
     assert!(!legal.contains(&their_giant) && !legal.contains(&my_bear));
 }
+
+#[test]
+fn giants_grasp_steals_a_nonland_permanent_while_it_stays() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let my_giant = scenario
+        .add_creature(P0, "Hill Giant", 3, 3)
+        .with_subtypes(vec!["Giant"])
+        .id();
+    scenario
+        .add_creature(P0, "Stone Giant", 3, 4)
+        .with_subtypes(vec!["Giant"]);
+    let their_bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let their_land = scenario.add_basic_land(P1, ManaColor::Green);
+    let aura = add_aura(&mut scenario, "Giant's Grasp", GIANTS_GRASP);
+    let mut runner = scenario.build();
+    let _ = aura_targets(&mut runner, aura);
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(my_giant)],
+        })
+        .expect("target the Giant");
+    runner.advance_until_stack_empty();
+    // The enters trigger targets a nonland permanent: never the Forest.
+    let WaitingFor::TriggerTargetSelection { target_slots, .. } = &runner.state().waiting_for
+    else {
+        panic!("expected the enters trigger's target prompt");
+    };
+    let legal: Vec<_> = target_slots
+        .iter()
+        .flat_map(|s| s.legal_targets.iter())
+        .collect();
+    assert!(legal.contains(&&TargetRef::Object(their_bear)), "{legal:?}");
+    assert!(!legal.contains(&&TargetRef::Object(their_land)), "{legal:?}");
+    runner
+        .act(GameAction::SelectTargets {
+            targets: vec![TargetRef::Object(their_bear)],
+        })
+        .expect("target the Bear");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().objects[&their_bear].controller, P0);
+
+    // The Aura leaves: the control effect ends.
+    let mut events = Vec::new();
+    engine::game::zones::move_to_zone(runner.state_mut(), aura, Zone::Graveyard, &mut events);
+    runner.state_mut().layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(runner.state().objects[&their_bear].controller, P1);
+}
