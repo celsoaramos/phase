@@ -11595,8 +11595,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         // `combat.attackers` set. Every static-condition consumer (layers, combat's
         // `evaluate_condition_with_recipient` callers, `functioning_abilities`)
         // routes through that evaluator, and combat membership edits mark layers
-        // dirty. `CompletedADungeon` stays `Unhandled`: dungeon-completion
-        // writes do not mark layers dirty (poison writes do — see below).
+        // dirty.
         StaticCondition::SourceAttackingAlone => ("SourceAttackingAlone", Handled),
         // CR 508.1k / 509.1g / 509.1h: runtime-evaluated against the live combat
         // attacker/blocker sets (conditions.rs:81 / layers.rs:1118 / layers.rs:1123).
@@ -11629,7 +11628,10 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::NoMonarch => ("NoMonarch", Handled),
         StaticCondition::HasCityBlessing => ("HasCityBlessing", Handled),
         StaticCondition::HasEnduringStory => ("HasEnduringStory", Handled),
-        StaticCondition::CompletedADungeon => ("CompletedADungeon", Unhandled),
+        // CR 309.7: `layers::evaluate_condition_inner` reads
+        // `dungeon_progress[controller].completed`; the SBA that completes a
+        // dungeon (`sba::check_dungeon_completion`) marks layers dirty.
+        StaticCondition::CompletedADungeon => ("CompletedADungeon", Handled),
         // CR 103.1: bridges to Ability/Trigger `WasStartingPlayer`, both runtime-handled.
         StaticCondition::WasStartingPlayer { .. } => ("WasStartingPlayer", Handled),
         // CR 702.185c: "a spell was warped this turn"; bridges to Ability/Trigger

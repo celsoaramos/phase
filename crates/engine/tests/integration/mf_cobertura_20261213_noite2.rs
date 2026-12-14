@@ -539,3 +539,90 @@ fn skyclave_shade_is_castable_from_the_graveyard_after_landfall() {
     assert!(skyclave_castable_after_landfall(true));
     assert!(!skyclave_castable_after_landfall(false));
 }
+
+// ------------------------------------- Cloister Gargoyle / Nadaar (completed a dungeon)
+
+const CLOISTER_GARGOYLE: &str = "When this creature enters, venture into the dungeon. (Enter the first room or advance to the next room.)\nAs long as you've completed a dungeon, this creature gets +3/+0 and has flying.";
+const NADAAR: &str = "Vigilance\nWhenever Nadaar enters or attacks, venture into the dungeon. (Enter the first room or advance to the next room.)\nOther creatures you control get +1/+1 as long as you've completed a dungeon.";
+
+/// Puts P0's venture marker in Lost Mine of Phandelver's Storeroom (room 3,
+/// whose only exit is the last room) and, when `finish`, casts a plain "Venture
+/// into the dungeon." spell, which completes the dungeon. Returns the runner.
+fn complete_lost_mine(scenario: GameScenario, finish: bool) -> GameRunner {
+    let mut scenario = scenario;
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Delve Deeper", false, "Venture into the dungeon.")
+        .id();
+    scenario.with_library_top(P0, &["Island", "Island", "Island"]);
+    let mut runner = scenario.build();
+    runner.state_mut().dungeon_progress.insert(
+        P0,
+        engine::game::dungeon::DungeonProgress {
+            current_dungeon: Some(engine::game::dungeon::DungeonId::LostMineOfPhandelver),
+            current_room: 3,
+            completed: Default::default(),
+        },
+    );
+    if finish {
+        runner.cast(spell).free_cast().resolve();
+        answer_prompts(&mut runner);
+        runner.advance_until_stack_empty();
+        assert!(
+            !runner.state().dungeon_progress[&P0].completed.is_empty(),
+            "the dungeon was completed"
+        );
+    }
+    runner
+}
+
+fn has_flying(runner: &GameRunner, id: engine::types::identifiers::ObjectId) -> bool {
+    runner.state().objects[&id]
+        .keywords
+        .iter()
+        .any(|k| matches!(k, engine::types::keywords::Keyword::Flying))
+}
+
+#[test]
+fn cloister_gargoyle_grows_and_flies_once_you_complete_a_dungeon() {
+    for finish in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let gargoyle = scenario
+            .add_creature_from_oracle(P0, "Cloister Gargoyle", 0, 4, CLOISTER_GARGOYLE)
+            .id();
+        let runner = complete_lost_mine(scenario, finish);
+        let power = runner.state().objects[&gargoyle].power;
+        assert_eq!(
+            (power, has_flying(&runner, gargoyle)),
+            if finish { (Some(3), true) } else { (Some(0), false) }
+        );
+    }
+}
+
+#[test]
+fn nadaar_pumps_your_other_creatures_once_you_complete_a_dungeon() {
+    for finish in [false, true] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        let nadaar = scenario
+            .add_creature_from_oracle(P0, "Nadaar, Selfless Paladin", 3, 3, NADAAR)
+            .id();
+        let mine = scenario.add_creature(P0, "Squire", 1, 1).id();
+        let theirs = scenario.add_creature(P1, "Rival", 1, 1).id();
+        let runner = complete_lost_mine(scenario, finish);
+        let p = |id| runner.state().objects[&id].power.unwrap_or_default();
+        assert_eq!(
+            (p(nadaar), p(mine), p(theirs)),
+            if finish { (3, 2, 1) } else { (3, 1, 1) }
+        );
+    }
+}
+
+#[test]
+fn completed_a_dungeon_cards_have_no_coverage_gaps() {
+    assert_eq!(gaps("Cloister Gargoyle", &["Artifact", "Creature"], CLOISTER_GARGOYLE), Vec::<String>::new());
+    assert_eq!(
+        gaps_with_keywords("Nadaar, Selfless Paladin", &["Legendary", "Creature"], &["Vigilance"], NADAAR),
+        Vec::<String>::new()
+    );
+}
