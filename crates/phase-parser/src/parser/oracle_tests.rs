@@ -28735,11 +28735,6 @@ fn unknown_keyword_gate_fails_closed() {
             &["Instant"][..],
         ),
         (
-            "Hadana's Climb",
-            "At the beginning of combat on your turn, put a +1/+1 counter on target creature you control. Then if that creature has three or more +1/+1 counters on it, transform Hadana's Climb.",
-            &["Enchantment"][..],
-        ),
-        (
             "Urdnan, Dromoka Warrior",
             "When Urdnan enters, put a +1/+1 counter on target creature.\nWhenever you attack, target attacking creature with a +1/+1 counter on it gains first strike until end of turn. If that creature has two or more +1/+1 counters on it, it gains double strike until end of turn instead.",
             &["Creature"][..],
@@ -28756,6 +28751,22 @@ fn unknown_keyword_gate_fails_closed() {
             "{name}: no inert keyword gate may survive: {r:#?}"
         );
     }
+    // CR 122.1 + CR 608.2c: an ADDITIVE counter-threshold gate right after the
+    // clause that announced the target is owned by the comparative-gate route
+    // (Hadana's Climb), not by the keyword stripper.
+    let climb = parse(
+        "At the beginning of combat on your turn, put a +1/+1 counter on target creature you control. Then if that creature has three or more +1/+1 counters on it, transform Hadana's Climb.",
+        "Hadana's Climb",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let rendered = format!("{climb:?}");
+    assert!(
+        !has_unimplemented_mentioning(&climb, "target_has_unknown_keyword_condition")
+            && rendered.contains("CountersOn"),
+        "Hadana's Climb gates on the target's counters: {climb:#?}"
+    );
     for (name, text, types, keyword_matches) in [
         (
             "Porcelain Zealot",

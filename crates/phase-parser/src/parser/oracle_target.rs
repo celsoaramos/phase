@@ -9052,6 +9052,20 @@ fn parse_ownership_or_controller_suffix(
         });
         return own_ctrl_offset + "you own and control".len();
     }
+    // CR 108.3 + CR 110.2: "you own but don't control" (Jon Irenicus) — owned by
+    // you, controlled by someone else.
+    if let Ok((_, matched)) = nom::combinator::recognize((
+        tag::<_, _, OracleError<'_>>("you own but "),
+        alt((tag("don't control"), tag("do not control"))),
+    ))
+    .parse(own_ctrl)
+    {
+        *controller = Some(ControllerRef::Opponent);
+        properties.push(FilterProp::Owned {
+            controller: ControllerRef::You,
+        });
+        return own_ctrl_offset + matched.len();
+    }
     if tag::<_, _, OracleError<'_>>("you own")
         .parse(own_ctrl)
         .is_ok()

@@ -6328,10 +6328,17 @@ mod tests {
             );
         }
 
-        assert!(
-            super::try_parse_multi_type_enchant("Enchant creature or Goblin").is_none(),
-            "creature subtypes must not be accepted as artifact enchant target legs"
-        );
+        // CR 303.4a: a bare creature subtype is its own enchant leg (Animate
+        // Wall's "Enchant Wall"), not an artifact-subtype leg.
+        let Some(Keyword::Enchant(TargetFilter::Or { filters })) =
+            super::try_parse_multi_type_enchant("Enchant creature or Goblin")
+        else {
+            panic!("creature-subtype leg must parse");
+        };
+        assert!(matches!(
+            &filters[1],
+            TargetFilter::Typed(tf) if tf.type_filters == vec![TypeFilter::Subtype("Goblin".to_string())]
+        ));
     }
 
     // ── Cumulative upkeep display (CR 702.24a) ──

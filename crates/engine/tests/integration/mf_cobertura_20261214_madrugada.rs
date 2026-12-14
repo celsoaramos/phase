@@ -1002,3 +1002,38 @@ fn skyfire_phoenix_returns_when_you_cast_your_commander() {
     assert_eq!(skyfire_returns_when_casting(true), Zone::Battlefield);
     assert_eq!(skyfire_returns_when_casting(false), Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------- Jon Irenicus, Shattered One
+
+const JON_IRENICUS: &str = "At the beginning of your end step, target opponent gains control of up to one target creature you control. Put two +1/+1 counters on it and tap it. It's goaded for the rest of the game and it gains \"This creature can't be sacrificed.\" (It attacks each combat if able and attacks a player other than you if able.)\nWhenever a creature you own but don't control attacks, you draw a card.";
+
+/// P1 attacks P0 with a creature P0 owns (`lent`) or with one P1 owns.
+/// Returns how many cards P0 drew.
+fn jon_draws_when_attacked_by(lent: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Jon Irenicus, Shattered One", 3, 3, JON_IRENICUS);
+    scenario.add_card_to_library_top(P0, "Library Card");
+    let attacker = scenario.add_creature(P1, "Borrowed", 2, 2).id();
+    let mut runner = scenario.build();
+    if lent {
+        // CR 108.3: P0 owns it; P1 controls it.
+        runner.state_mut().objects.get_mut(&attacker).unwrap().owner = P0;
+    }
+    hand_turn_to(&mut runner, P1);
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("attack");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().players[0].hand.len() - hand_before
+}
+
+#[test]
+fn jon_irenicus_draws_when_a_creature_you_own_attacks_for_someone_else() {
+    assert_eq!(jon_draws_when_attacked_by(false), 0, "the opponent's own creature");
+    assert_eq!(jon_draws_when_attacked_by(true), 1);
+}

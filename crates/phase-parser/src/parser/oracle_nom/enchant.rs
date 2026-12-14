@@ -197,6 +197,11 @@ mod tests {
             "snow land you control",
             "creature or food",
             "vehicle or creature",
+            // CR 303.4a: Animate Wall's "Enchant Wall".
+            "wall",
+            // CR 205.2a: a negated core type (Minimus Containment's "nonland
+            // permanent" class).
+            "nonartifact enchantment",
         ] {
             assert!(
                 nom::combinator::all_consuming(parse_enchant_target_full)
@@ -210,11 +215,9 @@ mod tests {
             "non-Aurora enchantment",
             "non- enchantment",
             "non-aura",
-            "nonartifact enchantment",
             "non-aura enchantment if you control a creature",
             "artifact or non-aura",
             "artifact non-aura enchantment",
-            "goblin",
         ] {
             assert!(
                 nom::combinator::all_consuming(parse_enchant_target_full)
