@@ -641,3 +641,34 @@ fn the_balrog_costs_less_for_each_permanent_any_player_sacrificed() {
     runner.advance_until_stack_empty();
     assert_eq!(generic(&runner), 3, "one permanent from each player");
 }
+
+// ---------------------------------------------------------------- Raggadragga, Goreguts Boss
+
+const RAGGADRAGGA: &str = "Each creature you control with a mana ability gets +2/+2.\nWhenever a creature you control with a mana ability attacks, untap it.\nWhenever you cast a spell, if at least seven mana was spent to cast it, untap target creature. It gets +7/+7 and gains trample until end of turn.";
+
+#[test]
+fn raggadragga_untaps_attackers_with_a_mana_ability() {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Raggadragga, Goreguts Boss", 5, 5, RAGGADRAGGA);
+    let elf = scenario
+        .add_creature_from_oracle(P0, "Mana Elf", 1, 1, "{T}: Add {G}.")
+        .id();
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (elf, AttackTarget::Player(P1)),
+            (bear, AttackTarget::Player(P1)),
+        ])
+        .expect("attack");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    assert!(!state.objects[&elf].tapped, "the mana creature untaps");
+    assert!(state.objects[&bear].tapped, "the Bear stays tapped");
+    assert_eq!(state.objects[&elf].power, Some(3));
+}
