@@ -1037,3 +1037,29 @@ fn jon_irenicus_draws_when_a_creature_you_own_attacks_for_someone_else() {
     assert_eq!(jon_draws_when_attacked_by(false), 0, "the opponent's own creature");
     assert_eq!(jon_draws_when_attacked_by(true), 1);
 }
+
+// ---------------------------------------------------------------- Divine Sacrament
+
+const DIVINE_SACRAMENT: &str = "White creatures get +1/+1.\nThreshold — White creatures get an additional +1/+1 as long as there are seven or more cards in your graveyard.";
+
+/// (white creature power, green creature power) with `graveyard` cards in P0's graveyard.
+fn divine_sacrament_powers(graveyard: usize) -> (Option<i32>, Option<i32>) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_artifact_from_oracle(P0, "Divine Sacrament", DIVINE_SACRAMENT);
+    let white = colored_creature(&mut scenario, P0, "Knight", ManaColor::White);
+    let green = colored_creature(&mut scenario, P0, "Bear", ManaColor::Green);
+    for i in 0..graveyard {
+        scenario.add_creature_to_graveyard(P0, &format!("Dead {i}"), 1, 1);
+    }
+    let mut runner = scenario.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    (state.objects[&white].power, state.objects[&green].power)
+}
+
+#[test]
+fn divine_sacrament_adds_the_threshold_bonus() {
+    assert_eq!(divine_sacrament_powers(6), (Some(3), Some(2)));
+    assert_eq!(divine_sacrament_powers(7), (Some(4), Some(2)));
+}

@@ -405,6 +405,12 @@ const STATIC_CONTAINS_PATTERNS: &[&str] = &[
     "gets -",
     "get +",
     "get -",
+    // CR 613.4c: "get an additional +N/+N" (Divine Sacrament's threshold line) is
+    // the same continuous P/T modification as "get +N/+N".
+    "gets an additional +",
+    "gets an additional -",
+    "get an additional +",
+    "get an additional -",
     "have ",
     "has ",
     "can't be blocked",
