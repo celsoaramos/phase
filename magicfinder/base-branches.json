@@ -777,6 +777,14 @@
     },
     {
       "branch": "card/mf-relatos-20261214-00"
+    },
+    {
+      "branch": "card/mf-relatos-20261214-14",
+      "folded": "2026-12-14 (v0.145)"
+    },
+    {
+      "branch": "card/mf-cobertura-20261214-16",
+      "folded": "2026-12-14 (v0.145)"
     }
   ]
 }

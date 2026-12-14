@@ -26,3 +26,24 @@ branch só, cada tag nova conflita no máximo uma vez, e o conflito se resolve o
 
 - `magicfinder/base-branches.json` lista as branches que viraram a base (para conferir se uma
   correção antiga está no build).
+
+## v0.127.0 → v0.145.0 (14/12/2026)
+
+A base recebeu as 19 tags de uma vez, uma de cada vez (`git merge vX.Y.0` por tag), e a suíte inteira
+dos quatro crates passou no topo. O que mudou de lado:
+
+- **Cedido ao upstream** (ele passou a ler a carta, e a nossa produção saiu): Kíli (equipar grátis),
+  Gift of Perfection, Lord of the Nazgûl, Thundermane, Mission Briefing, Choco, Mardu Siegebreaker,
+  Borg Queen, Starfall Invocation, Canopy Cover, Drakuseth, Plumb, Grimoire of the Dead, Dragon's Fire,
+  Kytheon, Typhoid Mary, Mistcaller/Hallowed Moonlight.
+- **Mantido do fork** (lê mais, e certo; testes do upstream adaptados com nota "Fork:"): proteção
+  contra subtipo, Persecute/Crosis, Oath of Nissa, Fiendslayer Paladin, Karsus Depthguard (`~'s power`),
+  Zurgo, Harmless Offering, Death's Approach, Case of the Uneaten Feast (só "cast"; Kethis segue lacuna).
+- **Corrigido no topo** (a v0.145 deixava calado o errado): Moonlight Bargain (o "resto" lia o exílio e
+  não movia nada), Kraven (varredura em massa), Sleep e Wings of Hubris, Feed the Cycle, Desecration
+  Demon (recusa narrada), Q, Golgari Signet ao lado de terreno incolor, Vexing Shusher, Hostility.
+- **Lacuna honesta reaberta na fila**: Cabal Therapy, Cabal Therapist, Gyome, Crypsis, Devoted Caretaker.
+- Dobradas na base junto com a v0.145: `card/mf-relatos-20261214-14` (Welding Jar) e
+  `card/mf-cobertura-20261214-16` (Pippin; Gix).
+- **Perdido**: o memo de alvos da mesa gigante (`ai/bigboard-target-offers`) não sobreviveu à reescrita
+  da caminhada de alvos do upstream; medir a mesa gigante de novo antes de recolocar.
