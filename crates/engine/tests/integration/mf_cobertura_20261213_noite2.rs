@@ -904,3 +904,98 @@ fn bebop_and_rocksteady_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Vengeful Pharaoh
+
+const VENGEFUL_PHARAOH: &str = "Deathtouch (Any amount of damage this deals to a creature is enough to destroy it.)\nWhenever combat damage is dealt to you or a planeswalker you control, if this card is in your graveyard, destroy target attacking creature, then put this card on top of your library.";
+
+#[derive(Clone, Copy, PartialEq)]
+enum PharaohCase {
+    HitsYou,
+    HitsYourPlaneswalker,
+    Blocked,
+}
+
+/// Vengeful Pharaoh in P0's graveyard; P1 attacks with a 2/2 per `case`.
+/// Returns (attacker destroyed, Pharaoh on top of P0's library).
+fn vengeful_pharaoh(case: PharaohCase) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::actions::GameAction;
+    use engine::types::game_state::WaitingFor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let pharaoh = scenario
+        .add_creature_to_graveyard(P0, "Vengeful Pharaoh", 5, 4)
+        .from_oracle_text(VENGEFUL_PHARAOH)
+        .id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Probe Walker", "Probe", 5, "[+1]: You gain 1 life.")
+        .id();
+    let wall = scenario.add_creature(P0, "Wall", 0, 5).id();
+    let raider = scenario.add_creature(P1, "Raider", 2, 2).id();
+    let mut runner = scenario.build();
+    hand_turn_to(&mut runner, P1);
+    runner.advance_to_combat();
+    let target = if case == PharaohCase::HitsYourPlaneswalker {
+        AttackTarget::Planeswalker(walker)
+    } else {
+        AttackTarget::Player(P0)
+    };
+    runner.declare_attackers(&[(raider, target)]).expect("attack");
+    for _ in 0..32 {
+        match &runner.state().waiting_for {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+        }
+    }
+    let assignments = if case == PharaohCase::Blocked {
+        vec![(wall, raider)]
+    } else {
+        vec![]
+    };
+    runner
+        .act(GameAction::DeclareBlockers { assignments })
+        .expect("block");
+    for _ in 0..24 {
+        let waiting = format!("{:?}", runner.state().waiting_for);
+        if waiting.starts_with("Priority") && runner.state().stack.is_empty() {
+            if matches!(runner.state().phase, Phase::EndCombat | Phase::PostCombatMain) {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let want = format!("{raider:?}");
+        let action = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains(&want))
+            .cloned()
+            .or_else(|| actions.into_iter().next());
+        let Some(action) = action else { break };
+        runner.act(action).expect("answer");
+    }
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    (
+        !state.battlefield.contains(&raider),
+        state.players[0].library.front() == Some(&pharaoh),
+    )
+}
+
+#[test]
+fn vengeful_pharaoh_answers_combat_damage_to_you_or_your_planeswalker() {
+    assert_eq!(vengeful_pharaoh(PharaohCase::HitsYou), (true, true));
+    assert_eq!(vengeful_pharaoh(PharaohCase::HitsYourPlaneswalker), (true, true));
+    assert_eq!(vengeful_pharaoh(PharaohCase::Blocked), (false, false));
+}
+
+#[test]
+fn vengeful_pharaoh_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Vengeful Pharaoh", &["Creature", "Zombie"], &["Deathtouch"], VENGEFUL_PHARAOH),
+        Vec::<String>::new()
+    );
+}

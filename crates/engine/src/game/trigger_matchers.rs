@@ -4764,8 +4764,11 @@ pub(super) fn damage_received_filters_match(
             }
             TargetRef::Player(pid) => {
                 // CR 120.3: Object-scoped triggers ("~ is dealt damage", Enrage) must
-                // not fire when the controller takes damage.
-                if trigger.valid_card.is_some() {
+                // not fire when the controller takes damage. A trigger with both a
+                // player and an object recipient ("combat damage is dealt to you or
+                // a planeswalker you control" — Vengeful Pharaoh) reads the player
+                // half here.
+                if trigger.valid_card.is_some() && trigger.valid_target.is_none() {
                     return false;
                 }
                 // Player target: check the damaged player matches valid_target

@@ -21963,6 +21963,24 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::DamageReceived, def));
     }
 
+    // CR 120.2a + CR 120.3: "combat damage is dealt to you or a planeswalker
+    // you control" (Vengeful Pharaoh) — the player recipient is `valid_target`,
+    // the planeswalker recipient `valid_card`.
+    if matches!(
+        lower,
+        "whenever combat damage is dealt to you or a planeswalker you control"
+            | "when combat damage is dealt to you or a planeswalker you control"
+    ) {
+        let mut def = make_base();
+        def.mode = TriggerMode::DamageReceived;
+        def.damage_kind = DamageKindFilter::CombatOnly;
+        def.valid_target = Some(TargetFilter::Controller);
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::new(TypeFilter::Planeswalker).controller(ControllerRef::You),
+        ));
+        return Some((TriggerMode::DamageReceived, def));
+    }
+
     // CR 120.1: "whenever you're dealt damage"
     if matches!(
         lower,
