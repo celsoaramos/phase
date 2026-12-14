@@ -27,8 +27,8 @@ use engine::ai_support::{ActionMetadata, AiDecisionContext, CandidateAction, Tac
 use crate::config::{create_config, AiConfig, AiDifficulty, Platform};
 use crate::context::AiContext;
 use crate::policies::context::{PolicyContext, SearchDepth};
-use crate::policies::registry::{PolicyVerdict, TacticalPolicy};
 use crate::policies::regeneration_window::RegenerationWindowPolicy;
+use crate::policies::registry::{PolicyVerdict, TacticalPolicy};
 use crate::score_candidates;
 use crate::session::AiSession;
 
@@ -40,7 +40,13 @@ struct Board {
     jar: ObjectId,
 }
 
-fn artifact(state: &mut GameState, card: u64, name: &str, oracle: &str, creature: bool) -> ObjectId {
+fn artifact(
+    state: &mut GameState,
+    card: u64,
+    name: &str,
+    oracle: &str,
+    creature: bool,
+) -> ObjectId {
     let id = create_object(state, CardId(card), AI, name.to_string(), Zone::Battlefield);
     let mut types = vec!["Artifact".to_string()];
     if creature {
@@ -73,7 +79,13 @@ fn build(attacking: bool) -> Board {
     if attacking {
         state.phase = Phase::DeclareBlockers;
         state.active_player = AI;
-        let blocker = create_object(&mut state, CardId(9303), OPP, "Bear".to_string(), Zone::Battlefield);
+        let blocker = create_object(
+            &mut state,
+            CardId(9303),
+            OPP,
+            "Bear".to_string(),
+            Zone::Battlefield,
+        );
         {
             let b = state.objects.get_mut(&blocker).unwrap();
             b.card_types.core_types.push(CoreType::Creature);
@@ -159,7 +171,10 @@ fn jar_score(board: &Board, search: bool) -> (usize, Option<f64>) {
 #[test]
 fn welding_jar_is_not_spent_with_nothing_to_stop() {
     let board = build(false);
-    assert_eq!(reject_kind(&verdict(&board)), Some("regeneration_window_no_threat"));
+    assert_eq!(
+        reject_kind(&verdict(&board)),
+        Some("regeneration_window_no_threat")
+    );
     for search in [false, true] {
         let (offered, score) = jar_score(&board, search);
         assert!(offered > 0, "fixture must offer the Welding Jar activation");

@@ -102,7 +102,8 @@ impl TacticalPolicy for RegenerationWindowPolicy {
         }
 
         PolicyVerdict::reject(
-            PolicyReason::new("regeneration_window_no_threat").with_fact("phase", state.phase as i64),
+            PolicyReason::new("regeneration_window_no_threat")
+                .with_fact("phase", state.phase as i64),
         )
     }
 }
@@ -128,12 +129,17 @@ fn chain_regenerates_only(ability: &AbilityDefinition, targets: &mut Vec<TargetF
             .is_none_or(|sub| chain_regenerates_only(sub, targets))
 }
 
-fn shield_can_reach_combatant(state: &GameState, source_id: ObjectId, filter: &TargetFilter) -> bool {
+fn shield_can_reach_combatant(
+    state: &GameState,
+    source_id: ObjectId,
+    filter: &TargetFilter,
+) -> bool {
     let Some(combat) = state.combat.as_ref() else {
         return false;
     };
     let in_combat = |id: ObjectId| {
-        combat.attackers.iter().any(|a| a.object_id == id) || combat.blocker_to_attacker.contains_key(&id)
+        combat.attackers.iter().any(|a| a.object_id == id)
+            || combat.blocker_to_attacker.contains_key(&id)
     };
     if matches!(filter, TargetFilter::SelfRef) {
         return in_combat(source_id);
