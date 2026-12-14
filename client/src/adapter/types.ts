@@ -2825,8 +2825,9 @@ export interface TargetSelectionProgress {
 
 export type TargetSelectionConstraint =
   | { type: "DifferentTargetPlayers" }
-  // CR 115.1 + CR 601.2c: object targets must be controlled by different players.
-  | { type: "DifferentObjectControllers" }
+  // CR 115.1 + CR 601.2c: how the chosen object targets' controllers relate
+  // (different players, or all the same player).
+  | { type: "ObjectControllers"; relation: "DoesNotShare" | "Shares" }
   // CR 115.1 + CR 601.2c + CR 400.1: object targets must come from the same
   // player-owned zone of the given kind.
   | { type: "SameZoneOwner"; zone: Zone }
@@ -3362,10 +3363,10 @@ export type WaitingFor =
     }
   | { type: "CollectEvidenceChoice"; data: { player: PlayerId; minimum_mana_value: number; cards: ObjectId[]; resume: CollectEvidenceResume } }
   | { type: "HarmonizeTapChoice"; data: { player: PlayerId; eligible_creatures: ObjectId[]; pending_cast: PendingCast } }
-  | { type: "OptionalEffectChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; description?: string; may_trigger_key?: MayTriggerAutoChoiceKey; same_card_may_trigger_choice_available?: boolean } }
+  | { type: "OptionalEffectChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; source_display_name?: string; description?: string; may_trigger_key?: MayTriggerAutoChoiceKey; same_card_may_trigger_choice_available?: boolean } }
   | { type: "ResolutionOptionalPaymentChoice"; data: { player: PlayerId; source_id: ObjectId; costs: Array<{ index: number; cost: SerializedAbilityCost }> } }
   | { type: "PairChoice"; data: { player: PlayerId; source_id: ObjectId; choices: ObjectId[] } }
-  | { type: "OpponentMayChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; description?: string; remaining: PlayerId[] } }
+  | { type: "OpponentMayChoice"; data: { player: PlayerId; decision_subject_id?: ObjectId; source_id: ObjectId; source_display_name?: string; description?: string; remaining: PlayerId[] } }
   | { type: "LoopShortcut"; data: { proposer: PlayerId; predicted_winner: PlayerId | null; certificate: LoopCertificate; schema: ShortcutDecisionSchema } }
   | { type: "RespondToShortcut"; data: { player: PlayerId; remaining_players?: PlayerId[]; proposal: ShortcutProposal } }
   | { type: "PrecastCopyShortcutOffer"; data: { proposer: PlayerId; epoch: number; route_count: number } }
@@ -3992,9 +3993,7 @@ export type GameAction =
   | {
       type: "SetAutoPass";
       data: {
-        mode:
-          | { type: "UntilStackEmpty" }
-          | { type: "UntilTurnBoundary"; until: TurnBoundary };
+        mode: AutoPassRequest;
       };
     }
   | { type: "CancelAutoPass" }
@@ -4842,12 +4841,24 @@ export interface TurnView {
   owner: TurnOwner | null;
 }
 
+/** Why the viewer's own Resolve All run waits on the viewer's pass. */
+export type StackRunPause = "FullControl";
+
 export interface DerivedViews {
   /** Where the viewer's next pass leads. `null` is the engine withholding it
    *  (an explicit null on the wire); absent means a writer that predates it. */
   pass_destination?: PassDestination | null;
   /** The engine's own pass, as the exact interaction submission. */
   pass_submission?: InteractionSubmission;
+  /** The engine's reaction-aware Pass turn for the viewer's decision, as the
+   *  exact interaction submission. `null` or absent: nothing to send. */
+  pass_turn_submission?: InteractionSubmission | null;
+  /** CR 117.1 + CR 117.4: the viewer's own Resolve All run waits on their
+   *  explicit pass at a window they answer (absent otherwise). Visibility only:
+   *  `pass_destination` says whether the pass can be sent now. */
+  stack_run_pause?: StackRunPause;
+  /** A shortened-shortcut refusal for the eligible viewer, or a server frame without a decision. */
+  auto_pass_refusal?: "ShortenedShortcut" | "NoDecision";
   stack_library_pile_seats?: Record<ObjectId, PlayerId>;
   /** Chooser-private printed creature types, ranked by deck frequency. */
   named_choice_suggestions?: string[];
@@ -4867,6 +4878,13 @@ export interface DerivedViews {
   scry_prompt_id?: InteractionId;
   /** Opaque engine-issued identity of this viewer's prompt, excluding display-only data. */
   waiting_for_identity?: string;
+  /**
+   * The engine's count of priority windows opened, the same for every viewer:
+   * it advances at every applied action boundary that opens a new ordinary
+   * priority window and stays through display-only actions. Absent outside an
+   * ordinary priority window. Compare only for equality.
+   */
+  priority_window_identity?: number;
   /** Authoritative transition count; compare only for equality, including decreases. */
   state_revision?: number;
   /** Viewer-visible object ids in each player's exile pile, keyed by PlayerId. */
@@ -5414,7 +5432,7 @@ export interface GameState {
   auto_pass?: Record<number, AutoPassMode>;
   phase_stops?: Record<number, PhaseStop[]>;
   priority_passing_modes?: Record<number, PriorityPassingMode>;
-  /** Viewer-private interruption of standing AutoPass, retained across reconnects. */
+  /** Legacy viewer-private AutoPass interruption restored from older saves; new stack activity never sets it. */
   priority_passing_interrupted?: PlayerId[];
   /** CR 117.3d: the viewer's standing priority-yield preferences. */
   priority_yields?: PriorityYield[];
@@ -5801,6 +5819,11 @@ export function persistedGameStateView(state: PersistedGameState): GameState {
 
 export type TurnBoundary = "EndOfCurrentTurn" | "MyNextTurnStart";
 
+/** Mirrors the engine's `FirstPass` (wire key `first_pass`, omitted when
+ *  `Unconditional`). `UnlessResponse` is the request's own intent: the engine
+ *  keeps it for the request's lifetime, whatever the seat's mode becomes. */
+export type FirstPass = "Unconditional" | "UnlessResponse";
+
 /** Mirrors the engine's per-window stack-resolution policy. A missing policy
  * on UntilStackEmpty is the legacy committed behavior. */
 export type StackResolutionPolicy =
@@ -5814,6 +5837,11 @@ export type AutoPassMode =
       policy?: StackResolutionPolicy;
     }
   | { type: "UntilTurnBoundary"; until: TurnBoundary };
+
+/** What `SetAutoPass` asks for; the engine stores it as an `AutoPassMode`. */
+export type AutoPassRequest =
+  | { type: "UntilStackEmpty" }
+  | { type: "UntilTurnBoundary"; until: TurnBoundary; first_pass?: FirstPass };
 
 /**
  * CR 732.2a: user-controllable opt-in gate for the live combo (infinite-loop)

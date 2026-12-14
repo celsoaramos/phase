@@ -2707,6 +2707,25 @@ fn declared_player(
     crate::game::targeting::resolve_live_declared_player(state, ability?, group)
 }
 
+/// CR 608.2b + CR 608.2c: a population's direct controller reference names
+/// the same declared group when its quantity resumes from parked targets.
+fn declared_member_player(
+    state: &GameState,
+    ability: Option<&ResolvedAbility>,
+    parked: Option<ParkedTargets<'_>>,
+    group: crate::types::ability::ChosenGroupId,
+) -> Option<PlayerId> {
+    if ability.is_some() {
+        return declared_player(state, ability, group);
+    }
+    parked?
+        .declared_capture?
+        .declared_players
+        .iter()
+        .find_map(|&(declared, player)| (declared == group).then_some(player))
+        .filter(|&player| super::players::is_alive(state, player))
+}
+
 /// CR 115.1 + CR 608.2b: what an ability's first declared player target names
 /// as the ability resolves.
 ///
@@ -5398,6 +5417,91 @@ pub fn matches_target_filter_against_face_scoped(
     target_filter_face_state(face, filter, scope) == Some(true)
 }
 
+/// Whether `target_filter_face_state` answers a filter without reading the face.
+#[derive(Clone, Copy)]
+pub(crate) enum FaceFilterRead {
+    /// The evaluator answers this filter without reading the face, and the answer is a
+    /// match: every face is admitted.
+    AdmitsEveryFace,
+    /// The face must be typed and handed to the evaluator, which stays the single
+    /// authority (including for filters it rejects without reading the face, such as
+    /// `TargetFilter::None` and the live-object forms).
+    ReadsFace,
+}
+
+/// How `target_filter_face_state` answers `filter`: independently of the face, or by
+/// reading it. The match is exhaustive so a new `TargetFilter` variant must be
+/// classified here.
+pub(crate) fn face_filter_read(filter: &TargetFilter) -> FaceFilterRead {
+    match filter {
+        // Restates `target_filter_face_state`'s `TargetFilter::Any => Some(true)` arm:
+        // the evaluator answers `Any` without reading the face.
+        TargetFilter::Any => FaceFilterRead::AdmitsEveryFace,
+        // Every other filter defers to `target_filter_face_state` on the typed face.
+        TargetFilter::None
+        | TargetFilter::Player
+        | TargetFilter::Controller
+        | TargetFilter::SourceController
+        | TargetFilter::ControllerAndControlledPermanents { .. }
+        | TargetFilter::Opponent
+        | TargetFilter::SelfRef
+        | TargetFilter::GrantingObject { .. }
+        | TargetFilter::SourceOrPaired
+        | TargetFilter::Typed(_)
+        | TargetFilter::Not { .. }
+        | TargetFilter::Or { .. }
+        | TargetFilter::And { .. }
+        | TargetFilter::StackAbility { .. }
+        | TargetFilter::StackSpell
+        | TargetFilter::CastingSpell
+        | TargetFilter::SpecificObject { .. }
+        | TargetFilter::SpecificPlayer { .. }
+        | TargetFilter::PlayerWhoChoseLabel { .. }
+        | TargetFilter::PlayerMatching { .. }
+        | TargetFilter::Neighbor { .. }
+        | TargetFilter::ScopedPlayer
+        | TargetFilter::AttachedTo
+        | TargetFilter::LastCreated
+        | TargetFilter::LastRevealed
+        | TargetFilter::LastZoneChanged
+        | TargetFilter::CostPaidObject
+        | TargetFilter::AmassedArmy
+        | TargetFilter::ChosenCard
+        | TargetFilter::TrackedSet { .. }
+        | TargetFilter::TrackedSetFiltered { .. }
+        | TargetFilter::ChoiceAssignment { .. }
+        | TargetFilter::ExiledBySource
+        | TargetFilter::ExiledCardByIndex { .. }
+        | TargetFilter::TriggeringSpellController
+        | TargetFilter::TriggeringSpellOwner
+        | TargetFilter::TriggeringPlayer
+        | TargetFilter::TriggeringSource
+        | TargetFilter::AttackedPlayerOrPlaneswalker
+        | TargetFilter::EventTarget
+        | TargetFilter::TriggeringSourceController
+        | TargetFilter::EventTargetController
+        | TargetFilter::ParentTarget
+        | TargetFilter::ParentTargetSlot { .. }
+        | TargetFilter::DeclaredPlayer { .. }
+        | TargetFilter::ParentTargetController
+        | TargetFilter::ParentTargetOwner
+        | TargetFilter::AffectedObjectOwner
+        | TargetFilter::SourceChosenPlayer
+        | TargetFilter::OriginalController
+        | TargetFilter::OriginalSource
+        | TargetFilter::PostReplacementSourceController
+        | TargetFilter::PostReplacementDamageSource
+        | TargetFilter::PostReplacementDamageTarget
+        | TargetFilter::PostReplacementDamageTargetOwner
+        | TargetFilter::DefendingPlayer { .. }
+        | TargetFilter::HasChosenName
+        | TargetFilter::ChosenDamageSource { .. }
+        | TargetFilter::Named { .. }
+        | TargetFilter::Owner
+        | TargetFilter::AllPlayers => FaceFilterRead::ReadsFace,
+    }
+}
+
 /// Three-state evaluation of a `TargetFilter` against a bare `CardFace`.
 ///
 /// `Some(true)`/`Some(false)` = definitely matches / definitely does not.
@@ -7875,6 +7979,7 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
         keywords: lki.keywords.clone(),
         trigger_definitions: Vec::new(),
         trigger_source_context: None,
+        departure_copy: None,
         power: lki.power,
         toughness: lki.toughness,
         // CR 208.4b + CR 613.4b: Carry base P/T into the synthesized record so
@@ -8430,7 +8535,7 @@ fn filter_inner_for_object(
                     // CR 608.2c + CR 608.2b: "that player controls" after a declared
                     // player; no one when that target is illegal.
                     ControllerRef::DeclaredPlayer { group } => {
-                        match declared_player(state, ability, *group) {
+                        match declared_member_player(state, ability, ability_targets, *group) {
                             Some(pid) if pid == obj_ctrl => {}
                             _ => return false,
                         }
@@ -9423,7 +9528,7 @@ fn zone_change_filter_inner(
                     }
                     // CR 608.2c + CR 608.2b: the announced player, or no one once gone.
                     ControllerRef::DeclaredPlayer { group } => {
-                        match declared_player(state, ability, *group) {
+                        match declared_member_player(state, ability, ctx.ability_targets, *group) {
                             Some(pid) if pid == obj_ctrl => {}
                             _ => return false,
                         }
@@ -13345,10 +13450,14 @@ fn matches_filter_prop(
         // restricted card-type choice ("Choose creature or land"), as a
         // capitalized `Label` that names a card type — `chosen_card_type_of`
         // resolves both forms to a `CoreType`.
-        FilterProp::IsChosenCardType => {
-            crate::game::game_object::chosen_card_type_of(&source.chosen_attributes)
-                .is_some_and(|chosen| obj.card_types.core_types.contains(&chosen))
-        }
+        FilterProp::IsChosenCardType => source
+            .ability
+            .and_then(|ability| ability.instruction_card_type)
+            .map_or_else(
+                || crate::game::game_object::chosen_card_type_of(&source.chosen_attributes),
+                |binding| binding.answer,
+            )
+            .is_some_and(|chosen| obj.card_types.core_types.contains(&chosen)),
         FilterProp::MatchesLastChosenCardPredicate => matches_last_chosen_card_predicate(
             &state.last_named_choice,
             &obj.card_types.core_types,
@@ -29689,6 +29798,7 @@ mod tests {
             keywords: vec![Keyword::Changeling],
             trigger_definitions: Vec::new(),
             trigger_source_context: None,
+            departure_copy: None,
             power: Some(2),
             toughness: Some(3),
             base_power: Some(2),
@@ -33761,6 +33871,7 @@ mod attached_set_host_filter_tests {
         let source = creature(&mut state, PlayerId(0), "Trigger source");
         state.current_trigger_event = Some(GameEvent::BlockersDeclared {
             assignments: vec![(source, host)],
+            blocker_incarnations: Vec::new(),
         });
         let filter = host_filter(TargetFilter::ParentTarget);
         let mut ability = ability(destroyed(), vec![]);
@@ -34232,6 +34343,7 @@ mod attached_set_host_filter_tests {
         // fire).
         state.current_trigger_event = Some(GameEvent::BlockersDeclared {
             assignments: vec![(blocker, attacker)],
+            blocker_incarnations: Vec::new(),
         });
         let source_ctx = FilterContext::from_source_with_controller(blocker, PlayerId(0));
         assert!(matches_target_filter(

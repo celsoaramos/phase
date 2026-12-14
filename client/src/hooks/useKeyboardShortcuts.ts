@@ -5,9 +5,13 @@ import {
   isAuthorityRemote,
   useGameStore,
 } from "../stores/gameStore";
+import { holdsFullControl, usePreferencesStore } from "../stores/preferencesStore";
 import { useUiStore } from "../stores/uiStore";
-import { dispatchAction, undoLastAction } from "../game/dispatch";
+import { actionsEqual, dispatchAction, reportActionError, undoLastAction } from "../game/dispatch";
+import { dispatchPassTurn } from "../game/passTurnRequest";
+import { isPassWithheld } from "../viewmodel/passAdmission";
 import { getCanActForWaitingState, getPlayerId } from "./usePlayerId";
+import { isSpectatorModeNow } from "./useSpectatorMode";
 import { useAltToggle } from "./useAltToggle";
 import { useShiftHeld } from "./useShiftHeld";
 import {
@@ -85,6 +89,8 @@ export function useKeyboardShortcuts({
     // not fall through to the game shortcuts. Cleared only by that key's
     // keyup or by window blur.
     const suppressedKeys = new Set<string>();
+    let mounted = true;
+    let tapping = false;
 
     const handler = (e: KeyboardEvent) => {
       // Don't fire shortcuts when typing in input fields
@@ -101,11 +107,12 @@ export function useKeyboardShortcuts({
       // Capture already cancelled any native activation of a held key.
       if (suppressedKeys.has(e.code || e.key)) return;
 
-      // Nested dialog/stack controls must not also invoke global game shortcuts.
+      // Nested dialog/stack controls must not also invoke global game shortcuts. A stack
+      // ability's callout is portaled to <body>, outside its entry, so it is named too.
       if (
         isActivationKey(e.key) &&
         target instanceof Element &&
-        target.closest("[role=dialog], [data-stack-entry]") !== null
+        target.closest("[role=dialog], [data-stack-entry], [data-stack-callout]") !== null
       ) {
         return;
       }
@@ -117,7 +124,31 @@ export function useKeyboardShortcuts({
         gameMode,
         manaPaymentShortcutActions,
         adapter,
+        gameSessionGeneration,
+        pendingUndoId,
+        viewerInteraction,
       } = useGameStore.getState();
+      // CR 723.5: the engine publishes whether this viewer's CancelAutoPass
+      // would withdraw a turn-boundary request (its own, or one it installed
+      // for a seat it controls). The viewer's filtered `auto_pass` carries only
+      // its own entry, so it cannot answer that for a controller.
+      // That list covers turn-boundary requests only: the seat's own Resolve All
+      // (`UntilStackEmpty`) is always its own to cancel, and with no interaction
+      // published the seat's own entry answers, as before.
+      const ownAutoPass = gameState?.auto_pass?.[getPlayerId()];
+      const canCancelAutoPass = viewerInteraction
+        ? (viewerInteraction.passTurnCancelSeats?.length ?? 0) > 0
+          || ownAutoPass?.type === "UntilStackEmpty"
+        : ownAutoPass != null;
+      // `SetAutoPass` is not a preference action: the engine accepts it only
+      // from an authorized submitter of the window. The viewer's interaction
+      // carries that fact (`canSubmit` + `authorizedSubmitters`, as the pass
+      // admission reads it); a viewer a controller replaced (CR 723.5) cannot
+      // arm one, so Enter does nothing for it. With no interaction published
+      // there is nothing to refuse on, and the engine decides as before.
+      const mayArmPassTurn = viewerInteraction
+        ? viewerInteraction.canSubmit && viewerInteraction.authorizedSubmitters.includes(getPlayerId())
+        : true;
       const uiState = useUiStore.getState();
 
       // The contest overlay is modal and owns the activation keys (Space / Enter click
@@ -170,33 +201,39 @@ export function useKeyboardShortcuts({
 
         case " ":
           if (waitingFor?.type === "Priority" && getCanActForWaitingState()) {
+            // Space stays claimed so it cannot activate a focused button instead.
             e.preventDefault();
-            dispatchAction({ type: "PassPriority" });
+            // Same one answer as the pass buttons: nothing is sent while the pass is withheld.
+            if (!isPassWithheld(useGameStore.getState())) dispatchAction({ type: "PassPriority" });
           }
           break;
 
         case "Enter": {
           e.preventDefault();
-          // Toggle auto-pass: if any auto-pass is active, cancel it; otherwise
-          // set an UntilTurnBoundary session ending at the current turn's end.
-          // Read the LOCAL seat's entry — auto_pass is keyed by the player who
-          // armed it, and in multiplayer the local seat is rarely the active player.
-          const currentAutoPass = gameState?.auto_pass?.[getPlayerId()];
-          if (currentAutoPass) {
+          // Toggle auto-pass: if the engine says a request can be cancelled,
+          // cancel it; otherwise set an UntilTurnBoundary session ending at the
+          // current turn's end.
+          if (canCancelAutoPass) {
             dispatchAction({ type: "CancelAutoPass" });
-          } else {
-            dispatchAction({
-              type: "SetAutoPass",
-              data: { mode: { type: "UntilTurnBoundary", until: "EndOfCurrentTurn" } },
-            });
+          } else if (mayArmPassTurn && !gameState?.derived?.auto_pass_refusal) {
+            // The same engine answer as the Pass turn button, not the manual-pass one: a seat that already passed may
+            // still arm its own auto-pass.
+            void dispatchPassTurn();
           }
           break;
         }
 
         case "f":
         case "F":
+          // The mode is saved per player: a spectator has no priority, no
+          // control on screen, and no business rewriting the one they play with.
+          if (isSpectatorModeNow()) break;
           e.preventDefault();
-          uiState.toggleFullControl();
+          // The selected priority mode is the single source: F flips between
+          // Full Control and Standard (the engine is told through the sync).
+          usePreferencesStore.getState().setPriorityPassingMode(
+            holdsFullControl(usePreferencesStore.getState()) ? "Standard" : "FullControl",
+          );
           break;
 
         case "z":
@@ -215,18 +252,31 @@ export function useKeyboardShortcuts({
         case "T":
           if (waitingFor?.type === "ManaPayment") {
             e.preventDefault();
+            // One run at a time, and never while an undo is pending: a held key
+            // must not queue a second pass over the same offered payments.
+            if (tapping || pendingUndoId != null) break;
+            tapping = true;
             void (async () => {
               for (const action of manaPaymentShortcutActions) {
-                await dispatch(action);
+                // Each step re-reads the live offer. A session, prompt or cast
+                // that moved on during the previous await ends the run, and only
+                // an action the engine still offers is submitted.
+                const live = useGameStore.getState();
+                if (!mounted || live.gameSessionGeneration !== gameSessionGeneration
+                  || live.pendingUndoId !== pendingUndoId || live.waitingFor?.type !== "ManaPayment"
+                  || live.waitingFor.data.player !== waitingFor.data.player
+                  || live.gameState?.pending_cast?.object_id !== gameState?.pending_cast?.object_id) break;
+                const offered = live.manaPaymentShortcutActions.find(candidate => actionsEqual(candidate, action));
+                if (offered) await dispatch(offered);
               }
-            })();
+            })().catch(error => reportActionError(error)).finally(() => { tapping = false; });
           }
           break;
 
         case "Escape": {
           e.preventDefault();
-          // Local seat's own session — see the Enter handler note.
-          if (gameState?.auto_pass?.[getPlayerId()]) {
+          // The same engine-published answer as Enter.
+          if (canCancelAutoPass) {
             dispatchAction({ type: "CancelAutoPass" });
           } else if (waitingFor?.type === "ManaPayment") {
             dispatch({ type: "CancelCast" });
@@ -356,6 +406,7 @@ export function useKeyboardShortcuts({
     window.addEventListener("blur", blurHandler);
     window.addEventListener("keydown", handler);
     return () => {
+      mounted = false;
       window.removeEventListener("keydown", captureHeldKeyHandler, true);
       window.removeEventListener("keydown", handler);
       window.removeEventListener("keyup", keyupHandler, true);

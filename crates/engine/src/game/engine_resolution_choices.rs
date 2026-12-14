@@ -1239,6 +1239,7 @@ pub(crate) fn settle_player_choice_after_departure(
         return Ok(DepartureSettlement::NotSettled);
     };
     if !choice_type.chooses_player()
+        || (source.is_none() && effects::scoped_library_search::awaits_team_order(state))
         || source.as_ref().is_some_and(|source| {
             source.binding == crate::types::game_state::NamedChoiceSourceBinding::PendingEntry
         })
@@ -8205,6 +8206,7 @@ pub(super) fn handle_resolution_choice(
                 up_to,
                 unless_filter,
                 discard_frame,
+                occurrence_owner,
             },
             GameAction::SelectCards { cards: chosen },
         ) => {
@@ -8346,6 +8348,12 @@ pub(super) fn handle_resolution_choice(
                             cause: crate::types::game_state::DiscardCause::Effect,
                             fan_out: None,
                             preceding_events: events[events_before_effect..].to_vec(),
+                            // CR 608.2f + CR 603.2c: the owner latched when
+                            // the prompt was raised. A standalone instruction
+                            // holds the cards already discarded through this
+                            // and any later pause, and its completion queues
+                            // every selected card as one occurrence.
+                            occurrence_owner,
                         },
                     ));
                     super::triggers::defer_observer_triggers_for_paused_choice(
@@ -8365,6 +8373,7 @@ pub(super) fn handle_resolution_choice(
             effects::finalize_discard_choice_completion(
                 state,
                 &completion,
+                source_id,
                 discard_frame,
                 &events[events_before_effect..],
             );
@@ -10452,12 +10461,13 @@ pub(super) fn handle_resolution_choice(
                 ..
             },
             GameAction::ChooseOption { choice },
-        ) if state.pending_cleanup_discards.is_some()
-            && (state
+        ) if effects::scoped_discard::awaits_team_order(state)
+            || effects::scoped_library_search::awaits_team_order(state)
+            || state
                 .pending_cleanup_discards
                 .as_ref()
                 .is_some_and(|batch| !batch.choices.is_empty())
-                || zone_pipeline::cleanup_replacement_order_pending(state)) =>
+            || zone_pipeline::staged_discard_replacement_order_pending(state) =>
         {
             let seat = choice
                 .parse::<u8>()
@@ -10469,10 +10479,26 @@ pub(super) fn handle_resolution_choice(
                         "Choose a player with an outstanding decision".into(),
                     )
                 })?;
+            if effects::scoped_discard::awaits_team_order(state) {
+                effects::scoped_discard::choose_team_order(state, seat)
+                    .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    state.waiting_for.clone(),
+                ));
+            }
+            if effects::scoped_library_search::awaits_team_order(state) {
+                effects::scoped_library_search::choose_team_order(state, seat)
+                    .map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+                return Ok(ResolutionChoiceOutcome::WaitingFor(
+                    state.waiting_for.clone(),
+                ));
+            }
             let next = turns::choose_cleanup_discarder(state, seat)
-                .or_else(|| zone_pipeline::choose_cleanup_replacement_player(state, seat, events))
+                .or_else(|| {
+                    zone_pipeline::choose_staged_discard_replacement_player(state, seat, events)
+                })
                 .ok_or_else(|| {
-                    EngineError::InvalidAction("No cleanup decision for that player".into())
+                    EngineError::InvalidAction("No discard decision for that player".into())
                 })?;
             public_state::sync_waiting_for(state, &next);
             ResolutionChoiceOutcome::WaitingFor(next)
@@ -10597,6 +10623,7 @@ pub(super) fn handle_resolution_choice(
                 &choice,
                 source.as_mut(),
                 persist_player,
+                None,
             );
             // CR 101.4 + CR 608.2d: additionally record a chosen NUMBER on the
             // player who chose it, so a later clause can read every player's
@@ -10781,7 +10808,7 @@ pub(super) fn handle_resolution_choice(
             // last-committed read) guesser-free. Only meaningful for a committed
             // number guess; propositions carry no downstream guessed-value read.
             if proposition_truth.is_none() {
-                effects::choose::bind_named_choice(state, &choice_type, &choice, None, None);
+                effects::choose::bind_named_choice(state, &choice_type, &choice, None, None, None);
             }
 
             // (d) Stamp the outcome across the stashed continuation chain so each

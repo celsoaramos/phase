@@ -237,7 +237,8 @@
     "resolveAll": "Rozpatrz wszystko",
     "resolveAllTooltip": "Przekazuj priorytet, dopóki stos się rozpatruje. Wymagany wybór lub zatrzymanie może to przerwać.",
     "priorityTooltip": "Przekaż priorytet. Jeśli stos jest pusty, spowoduje to przejście przez bieżące okno priorytetu. Skrót: Spacja.",
-    "pass": "Przekaż",
+    "pass": "Przekaż turę",
+    "stopPassing": "Zatrzymaj przekazywanie",
     "passToEndTooltip": "Automatycznie przekazuj priorytet aż do kroku końcowego, chyba że przerwie to wybór, zatrzymanie lub Pełna kontrola. Skrót: Enter.",
     "autoPassing": "Automatyczne przekazywanie do kroku końcowego...",
     "resolvingStack": "Rozpatrywanie stosu..."
@@ -456,16 +457,6 @@
     "targetTotal_many": "{{count}} atakujących · obrażenia: {{damage}}",
     "targetTotal_one": "{{count}} atakujący · obrażenia: {{damage}}",
     "targetTotal_other": "{{count}} atakujących · obrażenia: {{damage}}"
-  },
-  "fullControl": {
-    "label": "Kontrola",
-    "on": "Pełna kontrola włączona",
-    "off": "Pełna kontrola wyłączona",
-    "tooltip": "Zatrzymuj okna priorytetu zamiast pozwalać na automatyczne przekazywanie w spokojnych momentach. Skrót: F."
-  },
-  "passButton": {
-    "resolve": "Rozpatrz",
-    "done": "Gotowe"
   },
   "lifeTotal": {
     "playerLabel": "G{{seat}}",
@@ -890,6 +881,8 @@
     "dockLeft": "Zadokuj stos po lewej",
     "dockRight": "Zadokuj stos po prawej",
     "casting": "Rzucanie…",
+    "hideAbilityText": "Ukryj tekst zdolności",
+    "showAbilityText": "Pokaż tekst zdolności",
     "selectedModes": "Wybrane tryby",
     "next": "Dalej",
     "activated": "Aktywowana",
@@ -2776,8 +2769,7 @@
   "advance": {
     "resolve": "Rozpatrz",
     "passPriority": "Przekaż priorytet",
-    "toPhase": "Do {{phase}}",
-    "toNextTurn": "Do następnej tury"
+    "toNextTurn": "Następna tura"
   },
   "outsideGame": {
     "fromExile": "Z wygnania",
@@ -3190,5 +3182,19 @@
   },
   "triggerTag": {
     "more": "+{{n}} więcej"
+  },
+  "priorityControl": {
+    "info": "Co robią tryby priorytetu",
+    "label": "Przekazywanie priorytetu",
+    "FullControl": "Pełna kontrola",
+    "Standard": "Normalnie",
+    "SkipLowUseWindows": "Mniej zatrzymań",
+    "AutoPass": "Automatycznie",
+    "description": {
+      "FullControl": "Zatrzymuje grę za każdym razem, gdy otrzymujesz priorytet.",
+      "Standard": "Zatrzymuje grę, gdy możesz coś zrobić, oraz w wybranych przez ciebie krokach.",
+      "SkipLowUseWindows": "Dodatkowo pomija przy pustym stosie krok utrzymania, dobierania i końcowy w każdej turze, nawet gdy masz natychmiastowy czar lub zdolność do użycia. Twoje zatrzymania nadal działają.",
+      "AutoPass": "Przekazuje priorytet w każdym oknie, także w odpowiedzi na czary i zdolności przeciwników. Zatrzymuje się tylko przy decyzjach, których gra wymaga od ciebie, albo do wyłączenia trybu."
+    }
   }
 }

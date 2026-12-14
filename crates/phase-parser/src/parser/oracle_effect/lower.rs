@@ -53,18 +53,20 @@ use crate::types::ability::{
     CastPermissionConstraint, CastingPermission, ChoiceType, CoinFlipRun, CombatHistoryScope,
     Comparator, ConjureSource, ContinuousEffectOnset, ContinuousModification, ControllerRef,
     CountBinding, DamageChannel, DamageSource, DelayedTriggerCondition, Duration, Effect,
-    EffectScope, ExiledSpellRider, FilterProp, GameRestriction, LibraryPosition,
-    LingeringCastBudget, MultiTargetSpec, NameStickerSet, ObjectProperty, ObjectScope,
-    PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount, PreventionScope,
-    PropertyAggregate, PtValue, QuantityExpr, QuantityRef, RepeatForTiming, RestrictionPlayerScope,
-    RestrictionScope, RoundingMode, SpellStackToGraveyardReplacement, StaticCondition,
-    StaticDefinition, SubAbilityLink, TargetChoiceTiming, TargetFilter, TargetSelectionMode,
-    TokenCreationMember, TypeFilter, TypedFilter,
+    EffectScope, ExiledSpellRider, FilterProp, GameRestriction, LibraryInstructionActor,
+    LibraryPosition, LingeringCastBudget, MultiTargetSpec, NameStickerSet, ObjectProperty,
+    ObjectScope, PermissionGrantee, PlayerFilter, PlayerRelation, PreventionAmount,
+    PreventionScope, PropertyAggregate, PtValue, QuantityExpr, QuantityRef, RepeatForTiming,
+    ResolutionCastPool, RestrictionPlayerScope, RestrictionScope, RoundingMode,
+    SpellStackToGraveyardReplacement, StaticCondition, StaticDefinition, SubAbilityLink,
+    TargetChoiceTiming, TargetFilter, TargetSelectionMode, TokenCreationMember, TypeFilter,
+    TypedFilter,
 };
 use crate::types::ability_visit::nodes_mut::visit_ability_def;
 use crate::types::ability_visit::DefinitionNodeMut;
 use crate::types::counter::CounterType;
 use crate::types::game_state_kinds::{DistributionUnit, TargetSelectionConstraint};
+use crate::types::identifiers::TrackedSetId;
 use crate::types::phase::Phase;
 use crate::types::statics::{CostModifyMode, StaticMode};
 use crate::types::zones::{EtbTapState, Zone};
@@ -941,21 +943,75 @@ mod self_ref_tap_anaphor_tests {
     }
 }
 
-/// CR 608.2c + CR 401.4: After an optional `CastFromZone` from a linked-exile
-/// pool (Sanwell, Chaos Wand class), a trailing "put the rest / put the exiled
-/// cards … on the bottom" clause must route uncards still linked to the source
-/// through `ExiledBySource`, not a `TrackedSet` of library cards.
-pub(super) fn normalize_linked_exile_cast_bottom_cleanup(effect: &mut Effect) {
-    if let Effect::PutAtLibraryPosition {
-        ref mut target,
-        ref mut count,
-        position,
-        arranger: _,
-    } = effect
-    {
-        if matches!(position, LibraryPosition::Bottom) {
-            *target = TargetFilter::ExiledBySource;
-            *count = QuantityExpr::Fixed { value: 0 };
+/// CR 608.2c + CR 400.7j + CR 401.4: "put the exiled cards [not cast this way]
+/// / the rest on the bottom … in a random order" after a current-resolution
+/// exile — every card of THIS resolution's batch still in exile, randomized; a
+/// cast card on the stack (CR 608.2g) and older same-source exiles are not
+/// members. The runtime binds the sentinel to the producer's concrete set
+/// (exile_from_top_until / resolve_chain_body).
+pub(super) fn exiled_batch_random_bottom_cleanup() -> Effect {
+    Effect::ChangeZoneAll {
+        actor: LibraryInstructionActor::Controller,
+        origin: Some(Zone::Exile),
+        destination: Zone::Library,
+        target: TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        },
+        enters_under: None,
+        enter_tapped: EtbTapState::Unspecified,
+        enters_attacking: false,
+        enter_with_counters: vec![],
+        conditional_enter_with_counters: vec![],
+        face_down_profile: None,
+        library_position: Some(LibraryPosition::Bottom),
+        library_shuffle: Default::default(),
+        random_order: true,
+        host_restriction: None,
+    }
+}
+
+/// CR 608.2c + CR 401.4: After a linked-exile `CastFromZone` admitted by
+/// [`is_linked_exile_cast_bottom_cleanup`], choose the form of the trailing
+/// "put the rest / put the exiled cards … on the bottom" clause by the cast's
+/// pool:
+/// - a `ResolutionWindow` over the current resolution's batch
+///   (`ResolutionCastPool::CurrentResolution` — Uhura, Herald of Amity,
+///   Collected Conjuring) takes the batch move
+///   [`exiled_batch_random_bottom_cleanup`];
+/// - a source-linked window, or a resolution-time optional cast (Kiora,
+///   Aetherworks Marvel, Possibility Storm class), routes the cards still linked to the
+///   source through `ExiledBySource`, not a `TrackedSet` of library cards.
+pub(super) fn normalize_linked_exile_cast_bottom_cleanup(
+    cast: &AbilityDefinition,
+    effect: &mut Effect,
+) {
+    let Effect::CastFromZone { driver, .. } = &*cast.effect else {
+        return;
+    };
+    if !matches!(
+        effect,
+        Effect::PutAtLibraryPosition {
+            position: LibraryPosition::Bottom,
+            ..
+        }
+    ) {
+        return;
+    }
+    match driver.window_bounds().map(|bounds| bounds.pool) {
+        // CR 607.2a + CR 608.2c + CR 400.7j: a current-resolution window cast
+        // from this resolution's batch — "the rest" is that batch, never the
+        // source's older links. The engine pins it to the producer's set.
+        Some(ResolutionCastPool::CurrentResolution) => {
+            *effect = exiled_batch_random_bottom_cleanup();
+        }
+        // CR 607.2a: a source-linked pool, or a resolution-time optional cast
+        // (look-then-cast's last_revealed fallback, Possibility Storm's
+        // "all cards exiled with this enchantment"): unchanged ledger form.
+        Some(ResolutionCastPool::SourceLinked) | None => {
+            if let Effect::PutAtLibraryPosition { target, count, .. } = effect {
+                *target = TargetFilter::ExiledBySource;
+                *count = QuantityExpr::Fixed { value: 0 };
+            }
         }
     }
 }
@@ -1469,30 +1525,54 @@ pub(super) fn attach_land_enters_tapped_to_previous_play_from_exile(
     true
 }
 
+/// CR 608.2g + CR 608.2c + CR 400.7j: the single admission gate for the
+/// "cast from among the exiled cards, then put the rest on the bottom" pair.
+/// True when all three hold:
+/// - the cast choice is made while this ability resolves (CR 608.2g) — an
+///   `OptionalEffectChoice` (`optional`) or the resolution-scoped free-cast
+///   window, whose own `CastOffer` carries the printed "may";
+/// - the cleanup is a Bottom placement that names the exiled pile (CR 608.2c +
+///   CR 400.7j) — "the rest" (the chain tracked-set sentinel) or an explicit
+///   linked-exile population;
+/// - the cast or the cleanup references the source's linked exile.
 pub(super) fn is_linked_exile_cast_bottom_cleanup(
-    cast_effect: &Effect,
+    cast: &AbilityDefinition,
     cleanup_effect: &Effect,
 ) -> bool {
-    let Effect::CastFromZone { target, .. } = cast_effect else {
+    let Effect::CastFromZone { target, driver, .. } = &*cast.effect else {
         return false;
     };
+    // CR 608.2g: the cast choice is made while this ability resolves — an
+    // `OptionalEffectChoice` (`optional`) or the resolution-scoped free-cast
+    // window, whose own `CastOffer` carries the printed "may".
+    if !(cast.optional || driver.window_bounds().is_some()) {
+        return false;
+    }
     let Effect::PutAtLibraryPosition {
         target: cleanup_target,
-        position,
+        position: LibraryPosition::Bottom,
         ..
     } = cleanup_effect
     else {
         return false;
     };
-    matches!(position, LibraryPosition::Bottom)
+    // CR 608.2c + CR 400.7j: the cleanup names the exiled pile — "the rest"
+    // (the chain tracked-set sentinel) or an explicit linked-exile population;
+    // an unclassified noun phrase (`Any`) is never rewritten to the pile.
+    let names_pile = matches!(
+        cleanup_target,
+        TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+    ) || cleanup_target.references_exiled_by_source();
+    names_pile
         && (target.references_exiled_by_source() || cleanup_target.references_exiled_by_source())
 }
 
 #[cfg(test)]
 mod linked_exile_cleanup_tests {
     use super::*;
+    use crate::types::ability::ResolutionCastWindow;
 
-    fn cast_from_zone(target: TargetFilter) -> Effect {
+    fn cast_from_zone_with(target: TargetFilter, driver: CastFromZoneDriver) -> Effect {
         Effect::CastFromZone {
             caster: TargetFilter::Controller,
             target,
@@ -1502,41 +1582,328 @@ mod linked_exile_cleanup_tests {
             alt_ability_cost: None,
             constraint: None,
             duration: None,
-            driver: CastFromZoneDriver::PER_OBJECT_LINGERING,
+            driver,
             mana_spend_permission: None,
             additional_cost: None,
             cast_cost_modifier: None,
         }
     }
 
-    fn bottom_cleanup() -> Effect {
+    fn cast_def(
+        target: TargetFilter,
+        driver: CastFromZoneDriver,
+        optional: bool,
+    ) -> AbilityDefinition {
+        let mut def =
+            AbilityDefinition::new(AbilityKind::Spell, cast_from_zone_with(target, driver));
+        def.optional = optional;
+        def
+    }
+
+    fn window(pool: ResolutionCastPool) -> CastFromZoneDriver {
+        CastFromZoneDriver::ResolutionWindow {
+            bounds: ResolutionCastWindow {
+                pool,
+                max_casts: Some(1),
+                max_total_mv: None,
+            },
+        }
+    }
+
+    fn typed_exiled_by_source() -> TargetFilter {
+        TargetFilter::And {
+            filters: vec![
+                TargetFilter::Typed(TypedFilter::default()),
+                TargetFilter::ExiledBySource,
+            ],
+        }
+    }
+
+    fn cleanup(target: TargetFilter, position: LibraryPosition) -> Effect {
         Effect::PutAtLibraryPosition {
-            target: TargetFilter::Any,
+            target,
             count: QuantityExpr::Fixed { value: 1 },
+            position,
+            arranger: None,
+        }
+    }
+
+    fn the_rest() -> TargetFilter {
+        TargetFilter::TrackedSet {
+            id: TrackedSetId(0),
+        }
+    }
+
+    fn ledger_cleanup() -> Effect {
+        Effect::PutAtLibraryPosition {
+            target: TargetFilter::ExiledBySource,
+            count: QuantityExpr::Fixed { value: 0 },
             position: LibraryPosition::Bottom,
             arranger: None,
         }
     }
 
+    /// P1: the gate admits a cast whose choice is made during this resolution
+    /// (optional, or a resolution window) followed by a Bottom cleanup that
+    /// names the exiled pile, with a linked-exile reference on either side.
     #[test]
-    fn linked_exile_cleanup_accepts_cast_target_or_cleanup_target_exile_link() {
-        let mut cleanup = bottom_cleanup();
-
-        assert!(is_linked_exile_cast_bottom_cleanup(
-            &cast_from_zone(TargetFilter::ExiledBySource),
-            &cleanup
-        ));
-        if let Effect::PutAtLibraryPosition { ref mut target, .. } = cleanup {
-            *target = TargetFilter::ExiledBySource;
+    fn linked_exile_cleanup_gate_admission_table() {
+        let admitted = [
+            (
+                "optional during-resolution cast from the linked pile + the rest",
+                cast_def(
+                    TargetFilter::ExiledBySource,
+                    CastFromZoneDriver::DuringResolution,
+                    true,
+                ),
+                cleanup(the_rest(), LibraryPosition::Bottom),
+            ),
+            (
+                "optional cast of the parent target + linked-pile cleanup",
+                cast_def(
+                    TargetFilter::ParentTarget,
+                    CastFromZoneDriver::DuringResolution,
+                    true,
+                ),
+                cleanup(TargetFilter::ExiledBySource, LibraryPosition::Bottom),
+            ),
+            (
+                "current-resolution window over the batch + the rest",
+                cast_def(
+                    typed_exiled_by_source(),
+                    window(ResolutionCastPool::CurrentResolution),
+                    false,
+                ),
+                cleanup(the_rest(), LibraryPosition::Bottom),
+            ),
+            (
+                "source-linked window + linked-pile cleanup",
+                cast_def(
+                    TargetFilter::ExiledBySource,
+                    window(ResolutionCastPool::SourceLinked),
+                    false,
+                ),
+                cleanup(TargetFilter::ExiledBySource, LibraryPosition::Bottom),
+            ),
+        ];
+        for (label, cast, cleanup) in &admitted {
+            assert!(
+                is_linked_exile_cast_bottom_cleanup(cast, cleanup),
+                "expected admission: {label}"
+            );
         }
-        assert!(is_linked_exile_cast_bottom_cleanup(
-            &cast_from_zone(TargetFilter::ParentTarget),
-            &cleanup
-        ));
-        assert!(!is_linked_exile_cast_bottom_cleanup(
-            &cast_from_zone(TargetFilter::Any),
-            &bottom_cleanup()
-        ));
+
+        let refused = [
+            (
+                "lingering permission: the cast is not made during this resolution",
+                cast_def(
+                    TargetFilter::ExiledBySource,
+                    CastFromZoneDriver::PER_OBJECT_LINGERING,
+                    false,
+                ),
+                cleanup(the_rest(), LibraryPosition::Bottom),
+            ),
+            (
+                "no linked-exile reference on either side",
+                cast_def(
+                    TargetFilter::Any,
+                    CastFromZoneDriver::DuringResolution,
+                    true,
+                ),
+                cleanup(the_rest(), LibraryPosition::Bottom),
+            ),
+            (
+                "cleanup names no pile (Muse Vortex shape)",
+                cast_def(
+                    typed_exiled_by_source(),
+                    window(ResolutionCastPool::CurrentResolution),
+                    false,
+                ),
+                cleanup(TargetFilter::Any, LibraryPosition::Bottom),
+            ),
+            (
+                "top placement",
+                cast_def(
+                    typed_exiled_by_source(),
+                    window(ResolutionCastPool::CurrentResolution),
+                    false,
+                ),
+                cleanup(the_rest(), LibraryPosition::Top),
+            ),
+        ];
+        for (label, cast, cleanup) in &refused {
+            assert!(
+                !is_linked_exile_cast_bottom_cleanup(cast, cleanup),
+                "expected refusal: {label}"
+            );
+        }
+    }
+
+    /// P2: the cast's pool selects the cleanup form — the current-resolution
+    /// window takes the batch move, every other admitted cast the ledger form.
+    #[test]
+    fn linked_exile_cleanup_form_follows_the_cast_pool() {
+        let mut batch = cleanup(the_rest(), LibraryPosition::Bottom);
+        normalize_linked_exile_cast_bottom_cleanup(
+            &cast_def(
+                typed_exiled_by_source(),
+                window(ResolutionCastPool::CurrentResolution),
+                false,
+            ),
+            &mut batch,
+        );
+        assert_eq!(batch, exiled_batch_random_bottom_cleanup());
+        assert!(batch.is_random_bottom_from_exile());
+
+        for (label, cast) in [
+            (
+                "source-linked window",
+                cast_def(
+                    TargetFilter::ExiledBySource,
+                    window(ResolutionCastPool::SourceLinked),
+                    false,
+                ),
+            ),
+            (
+                "optional during-resolution cast",
+                cast_def(
+                    TargetFilter::ExiledBySource,
+                    CastFromZoneDriver::DuringResolution,
+                    true,
+                ),
+            ),
+        ] {
+            let mut ledger = cleanup(the_rest(), LibraryPosition::Bottom);
+            normalize_linked_exile_cast_bottom_cleanup(&cast, &mut ledger);
+            assert_eq!(ledger, ledger_cleanup(), "{label}");
+        }
+    }
+
+    /// Every node on the definition's `sub_ability` / `else_ability` spine.
+    fn chain_nodes(def: &AbilityDefinition) -> Vec<&AbilityDefinition> {
+        let mut nodes = vec![def];
+        let mut index = 0;
+        while let Some(node) = nodes.get(index).copied() {
+            nodes.extend(node.sub_ability.as_deref());
+            nodes.extend(node.else_ability.as_deref());
+            index += 1;
+        }
+        nodes
+    }
+
+    /// The window cast node and the node chained under it, after asserting the
+    /// reach-guard: a current-resolution window over a linked-exile pool, and
+    /// no unimplemented node anywhere in the chain.
+    fn window_cast_and_cleanup(
+        def: &AbilityDefinition,
+    ) -> (&AbilityDefinition, &AbilityDefinition) {
+        let nodes = chain_nodes(def);
+        assert!(
+            !nodes
+                .iter()
+                .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. })),
+            "chain carries an unimplemented node: {def:?}"
+        );
+        let cast = nodes
+            .into_iter()
+            .find(|node| matches!(&*node.effect, Effect::CastFromZone { .. }))
+            .expect("chain carries a CastFromZone node");
+        let Effect::CastFromZone { target, driver, .. } = &*cast.effect else {
+            unreachable!();
+        };
+        assert_eq!(
+            driver.window_bounds().map(|bounds| bounds.pool),
+            Some(ResolutionCastPool::CurrentResolution),
+            "cast is a current-resolution window: {driver:?}"
+        );
+        assert!(target.references_exiled_by_source(), "{target:?}");
+        let cleanup = cast
+            .sub_ability
+            .as_deref()
+            .expect("cleanup chained under the window cast");
+        (cast, cleanup)
+    }
+
+    fn parse(text: &str, name: &str, types: &[&str]) -> crate::parser::oracle::ParsedAbilities {
+        let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+        crate::parser::parse_oracle_text(text, name, &[], &types, &[])
+    }
+
+    const UHURA: &str = "Strange new worlds — {4}, {T}: Target opponent exiles the top X cards of their library, where X is the number of differently named lands you control. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest on the bottom of their library in a random order.";
+    const HERALD: &str = "Flying\nWhen this creature enters, exile the top eight cards of your library. You may cast an Aura spell from among them without paying its mana cost. Then put the rest on the bottom of your library in a random order.\nWhenever this creature attacks, it gets +X/+X until end of turn, where X is the number of Auras you control.";
+    const COLLECTED_CONJURING: &str = "Exile the top six cards of your library. You may cast up to two sorcery spells with mana value 3 or less from among them without paying their mana costs. Put the exiled cards not cast this way on the bottom of your library in a random order.";
+    const CHAOS_WAND: &str = "{4}, {T}: Target opponent exiles cards from the top of their library until they exile an instant or sorcery card. You may cast that card without paying its mana cost. Then put the exiled cards that weren't cast this way on the bottom of that library in a random order.";
+    const MUSE_VORTEX: &str = "Exile the top X cards of your library. You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost. Then put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom of your library in a random order.";
+
+    /// P3 (SHAPE): the printed current-resolution window cards carry the batch
+    /// move under the window cast, with no decline branch.
+    #[test]
+    fn window_cast_cards_carry_the_batch_bottom_cleanup() {
+        let uhura = parse(UHURA, "Lieutenant Nyota Uhura", &["Creature"]);
+        let herald = parse(HERALD, "Herald of Amity", &["Creature"]);
+        let conjuring = parse(COLLECTED_CONJURING, "Collected Conjuring", &["Sorcery"]);
+        let herald_trigger = herald
+            .triggers
+            .iter()
+            .find_map(|trigger| trigger.execute.as_deref())
+            .expect("Herald's ETB trigger");
+        for (label, def) in [
+            ("Lieutenant Nyota Uhura", &uhura.abilities[0]),
+            ("Herald of Amity", herald_trigger),
+            ("Collected Conjuring", &conjuring.abilities[0]),
+        ] {
+            let (cast, cleanup) = window_cast_and_cleanup(def);
+            assert_eq!(
+                *cleanup.effect,
+                exiled_batch_random_bottom_cleanup(),
+                "{label}: cleanup is the current-batch random-bottom move"
+            );
+            assert!(cast.else_ability.is_none(), "{label}: no decline branch");
+        }
+    }
+
+    /// P3 (SHAPE): Chaos Wand's exile-until cleanup is the same constructor.
+    #[test]
+    fn chaos_wand_cleanup_uses_the_batch_bottom_constructor() {
+        let wand = parse(CHAOS_WAND, "Chaos Wand", &["Artifact"]);
+        let cleanup = chain_nodes(&wand.abilities[0])
+            .into_iter()
+            .find(|node| node.effect.is_random_bottom_from_exile())
+            .expect("Chaos Wand carries a random-bottom cleanup");
+        assert_eq!(*cleanup.effect, exiled_batch_random_bottom_cleanup());
+    }
+
+    /// H3 (SHAPE): Muse Vortex's partition tail ("… into your hand and the rest
+    /// on the bottom") names no pile, so the gate leaves it alone.
+    #[test]
+    fn muse_vortex_partition_tail_is_not_rewritten() {
+        let vortex = parse(MUSE_VORTEX, "Muse Vortex", &["Sorcery"]);
+        let def = &vortex.abilities[0];
+        let cast = chain_nodes(def)
+            .into_iter()
+            .find(|node| matches!(&*node.effect, Effect::CastFromZone { .. }))
+            .expect("Muse Vortex carries a CastFromZone node");
+        let Effect::CastFromZone { target, driver, .. } = &*cast.effect else {
+            unreachable!();
+        };
+        assert_eq!(
+            driver.window_bounds().map(|bounds| bounds.pool),
+            Some(ResolutionCastPool::CurrentResolution)
+        );
+        assert!(target.references_exiled_by_source(), "{target:?}");
+        assert!(
+            chain_nodes(def).into_iter().any(|node| matches!(
+                &*node.effect,
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::Any,
+                    ..
+                }
+            )),
+            "Muse Vortex's tail stays PutAtLibraryPosition {{ Any }}: {def:?}"
+        );
+        assert!(!chain_nodes(def)
+            .into_iter()
+            .any(|node| node.effect.is_random_bottom_from_exile()));
     }
 }
 
@@ -1856,10 +2223,8 @@ fn restore_accepting_frame_operands(
 /// PRESENCE (not `min >= 2`) so a future "any number of target players each …"
 /// host (`Some { max: None }`, `min: 0`) is not false-negatived; the runtime
 /// resolved-to-<2-players case is handled separately by the by-exclusion
-/// fail-closed read (→ 0). Parker Luck (`multi_target` present) keeps its parsed
-/// `LoseLife`; Keen Duelist ("you and target opponent each", lowered to
-/// `RevealTop { player: Any }`, no `multi_target`) stays honest-red until its
-/// compound-subject distribution is built.
+/// fail-closed read (→ 0). A coordinated reveal can also prove its pair with
+/// the controller-and-declared-player scope shared by its crosswise consumer.
 pub(super) fn gate_other_revealed_card_on_multiplayer_reveal(def: &mut AbilityDefinition) {
     if chain_has_multiplayer_reveal(def) {
         return;
@@ -2110,9 +2475,19 @@ pub(super) fn refuse_unenforced_aggregate_resolution_selection(def: &mut Ability
     });
 }
 
-/// True when any def in the chain is a `RevealTop` carrying a `multi_target` spec.
+/// Find a targeted reveal fan-out or a coordinated reveal with its scoped reader.
 fn chain_has_multiplayer_reveal(def: &AbilityDefinition) -> bool {
-    if matches!(&*def.effect, Effect::RevealTop { .. }) && def.multi_target.is_some() {
+    if matches!(&*def.effect, Effect::RevealTop { .. })
+        && (def.multi_target.is_some()
+            || matches!(
+                &def.player_scope,
+                Some(PlayerFilter::AnyOf { filters })
+                    if filters.as_slice() == [PlayerFilter::Controller, PlayerFilter::TargetPlayer]
+            ) && def.sub_ability.as_deref().is_some_and(|reader| {
+                reader.player_scope == def.player_scope
+                    && effect_reads_other_revealed_card(&reader.effect)
+            }))
+    {
         return true;
     }
     def.sub_ability
@@ -7471,11 +7846,23 @@ pub(crate) fn strip_player_scope_subject(
     text: &str,
     target_anchor_in_scope: bool,
 ) -> (Option<PlayerFilter>, String) {
+    strip_player_scope_subject_with_discard_antecedent(text, target_anchor_in_scope, false)
+}
+
+pub(super) fn strip_player_scope_subject_with_discard_antecedent(
+    text: &str,
+    target_anchor_in_scope: bool,
+    discard_antecedent_in_scope: bool,
+) -> (Option<PlayerFilter>, String) {
     let (scope, stripped) = strip_linked_exile_owner_subject(text);
     if scope.is_some() {
         return (scope, stripped);
     }
-    strip_each_player_subject(text, target_anchor_in_scope)
+    strip_each_player_subject_with_discard_antecedent(
+        text,
+        target_anchor_in_scope,
+        discard_antecedent_in_scope,
+    )
 }
 
 /// CR 101.4 + CR 608.2c + CR 109.5: Strip a prepositional player-scoped
@@ -7563,6 +7950,14 @@ pub(crate) fn parse_each_of_triggering_players_opponents(
 pub(super) fn strip_each_player_subject(
     text: &str,
     target_anchor_in_scope: bool,
+) -> (Option<PlayerFilter>, String) {
+    strip_each_player_subject_with_discard_antecedent(text, target_anchor_in_scope, false)
+}
+
+fn strip_each_player_subject_with_discard_antecedent(
+    text: &str,
+    target_anchor_in_scope: bool,
+    discard_antecedent_in_scope: bool,
 ) -> (Option<PlayerFilter>, String) {
     // CR 701.9a + CR 608.2c: Reserve only the exact Kroxa/Strongarm
     // mandatory-FILTERED decline-tail grammar — with or without the "this
@@ -7766,7 +8161,8 @@ pub(super) fn strip_each_player_subject(
     // draw or had an empty library is excluded). Like the "who controls" /
     // attribute clauses above, the relative clause MUST be consumed and reflected
     // in the scope; dropping it would over-apply the effect to every player.
-    if let Some((action_scope, after_clause)) = strip_performed_action_this_way_clause(&scope, rest)
+    if let Some((action_scope, after_clause)) =
+        strip_performed_action_this_way_clause(&scope, rest, discard_antecedent_in_scope)
     {
         let deconjugated = subject::deconjugate_verb(&after_clause);
         return (Some(action_scope), deconjugated);
@@ -8717,6 +9113,7 @@ fn strip_chosen_number_clause(base: &PlayerFilter, rest: &str) -> Option<(Player
 fn strip_performed_action_this_way_clause(
     base: &PlayerFilter,
     rest: &str,
+    discard_antecedent_in_scope: bool,
 ) -> Option<(PlayerFilter, String)> {
     use crate::types::ability::PlayerRelation;
     let relation = match base {
@@ -8754,6 +9151,11 @@ fn strip_performed_action_this_way_clause(
     };
     let (remainder, action) =
         crate::parser::oracle_quantity::parse_who_action_this_way(rest).ok()?;
+    if action == crate::types::event_kinds::PlayerActionKind::Discard
+        && !discard_antecedent_in_scope
+    {
+        return None;
+    }
     let verb_phrase = remainder.trim_start();
     if verb_phrase.is_empty() {
         return None;
@@ -10362,6 +10764,7 @@ pub(crate) fn extract_verb_up_to_multi_target(text: &str) -> Option<MultiTargetS
 /// stripper (`strip_controlled_by_different_players` →
 /// `try_parse_exchange_control_targets`).
 pub(crate) const CONTROLLED_BY_DIFFERENT_PLAYERS: &str = " controlled by different players";
+pub(crate) const CONTROLLED_BY_SAME_PLAYER: &str = " controlled by the same player";
 
 /// Locate the `CONTROLLED_BY_DIFFERENT_PLAYERS` constraint with a `take_until`
 /// combinator and return the span BEFORE it (trimmed). Returns `None` when the
@@ -10424,6 +10827,15 @@ pub(super) fn parse_distinct_card_types_target_constraint(
         .ok()?;
     nom_primitives::scan_contains(before, "up to one target")
         .then_some(TargetSelectionConstraint::DistinctCardTypes)
+}
+
+pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let mut parser = preceded(
+        take_until::<_, _, OracleError<'_>>(CONTROLLED_BY_SAME_PLAYER),
+        tag(CONTROLLED_BY_SAME_PLAYER),
+    );
+    parser.parse(lower.as_str()).is_ok()
 }
 
 /// CR 115.1 + CR 601.2c + CR 400.1: Detect target-set constraints that require
@@ -11855,7 +12267,7 @@ pub(super) fn try_parse_distribute_damage(
     };
     let (_, after_tp) = tp.split_at(pos + verb_len);
 
-    let (amount, rest_tp) = if let Some((qty, rem)) = parse_count_expr(after_tp.lower) {
+    let (amount, rest_tp) = if let Some((qty, rem)) = parse_count_expr(after_tp.lower).ok()? {
         // Pattern A: "[qty] damage divided … among …"
         if tag::<_, _, OracleError<'_>>("damage").parse(rem).is_ok() {
             let skip = after_tp.lower.len() - rem.len() + "damage".len();
@@ -11958,10 +12370,10 @@ pub(super) fn try_parse_distribute_counters(lower: &str, text: &str) -> Option<P
     };
     let (count_expr, rest_lower) =
         if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("up to ").parse(after_lower) {
-            let (inner, rest) = parse_count_expr(rest)?;
+            let (inner, rest) = parse_count_expr(rest).ok()??;
             (QuantityExpr::up_to(inner), rest)
         } else {
-            parse_count_expr(after_lower)?
+            parse_count_expr(after_lower).ok()??
         };
 
     // CR 122.1 + CR 122.1b: shared counter-type combinator handles multi-word
@@ -12389,7 +12801,7 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
     let after = &text[pos + verb_len..];
     let after_lower = &lower[pos + verb_len..];
 
-    let (amount, after_target) = if let Some((qty, rest)) = parse_count_expr(after_lower) {
+    let (amount, after_target) = if let Some((qty, rest)) = parse_count_expr(after_lower).ok()? {
         if tag::<_, _, OracleError<'_>>("damage").parse(rest).is_ok() {
             (qty, &after[after.len() - rest.len() + "damage".len()..])
         } else {
@@ -12464,12 +12876,32 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
             // the amount (Anathemancer). Classified by the target grammar on a
             // throwaway context, so the classification parse writes nothing into
             // `ctx`.
-            let declared_recipient_scope = {
-                let (filter, rest, syntax) =
-                    parse_target_with_syntax(target_phrase, &mut ctx.clone_throwaway());
-                (syntax == TargetSyntax::TargetKeyword && rest.trim().is_empty())
-                    .then(|| declared_player_controller_ref(&filter))
-                    .flatten()
+            let (recipient, recipient_rest, syntax) =
+                parse_target_with_syntax(target_phrase, &mut ctx.clone_throwaway());
+            let declared_recipient_scope = (syntax == TargetSyntax::TargetKeyword
+                && recipient_rest.trim().is_empty())
+            .then(|| declared_player_controller_ref(&recipient))
+            .flatten();
+            let (recipient, recipient_rest) =
+                refine_damage_target_remainder(recipient, recipient_rest);
+            // CR 608.2c: "that player" in the count names the parent target's
+            // controller named by the damage recipient.
+            let recipient_zone_count = if recipient == TargetFilter::ParentTargetController
+                && recipient_rest.trim().is_empty()
+            {
+                let antecedents = PlayerAntecedents {
+                    third_person: Some(ControllerRef::ParentTargetController),
+                    ..Default::default()
+                };
+                let mut parse_count = all_consuming(preceded(tag("the number of "), |input| {
+                    nom_quantity::parse_contextual_zone_card_count(input, &antecedents)
+                }));
+                parse_count
+                    .parse(amount_phrase)
+                    .ok()
+                    .map(|(_, qty)| QuantityExpr::Ref { qty })
+            } else {
+                None
             };
             // CR 508.5 / CR 115.1 + CR 608.2c: the amount's third-person anaphors
             // bind to the recipient the scope chain names (the defending player,
@@ -12489,11 +12921,12 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
                 parse_event_context_quantity_with_context(amount_phrase, amount_ctx)
                     .or_else(|| parse_cda_quantity_with_context(amount_phrase, amount_ctx))
             };
-            let qty = match scope {
-                Some(scope) => ctx.with_player_scope(scope, parse_amount),
-                None => parse_amount(ctx),
-            }
-            .or_else(|| parse_contextual_bare_card_aggregate(amount_phrase, ctx));
+            let qty = recipient_zone_count
+                .or_else(|| match scope {
+                    Some(scope) => ctx.with_player_scope(scope, parse_amount),
+                    None => parse_amount(ctx),
+                })
+                .or_else(|| parse_contextual_bare_card_aggregate(amount_phrase, ctx));
             if let Some(qty) = qty {
                 // Route based on target phrase
                 if target_phrase == "itself" {
@@ -14071,6 +14504,19 @@ impl<'a> WhereXBinding<'a> {
         Some(QuantityExpr::Ref { qty })
     }
 
+    #[inline(never)]
+    pub(crate) fn resolve_player_population(
+        &self,
+        expression: &str,
+    ) -> Option<Result<QuantityExpr, nom_quantity::InvalidWhereXPlayerPopulation>> {
+        let empty = PlayerAntecedents::default();
+        nom_quantity::bind_where_x_player_population(
+            &expression.to_lowercase(),
+            self.antecedents.unwrap_or(&empty),
+        )
+        .map(|bound| bound.map(|qty| self.slot.bind(QuantityExpr::Ref { qty })))
+    }
+
     /// CR 107.3c: parse a where-X definition under this binding's antecedents.
     ///
     /// The single authority for "turn where-X text into a quantity" — every leaf
@@ -14186,6 +14632,13 @@ fn parse_where_x_quantity_with_owner(
 ) -> Option<QuantityExpr> {
     let expression = where_x.trim().trim_end_matches('.');
     let expression_lower = expression.to_ascii_lowercase();
+    // A recognized player population must bind before the generic readers
+    // can apply an implicit controller or drop the zone's owner.
+    if let Some(bound) =
+        nom_quantity::bind_where_x_player_population(&expression_lower, player_antecedents)
+    {
+        return bound.ok().map(|qty| QuantityExpr::Ref { qty });
+    }
     // CR 701.54a + CR 208.1: the ability controller's current Ring-bearer.
     if all_consuming((
         tag::<_, _, OracleError<'_>>("your ring-bearer"),
@@ -16160,6 +16613,36 @@ pub(super) fn apply_where_x_ability_expression(
         apply_where_x_to_target_constraint(constraint, where_x, &mut unbound_where_x);
     }
     apply_where_x_effect_expression(def.effect.as_mut(), where_x);
+    // CR 115.1c + CR 608.2c: a direct single-player mill can count its own
+    // target's unfiltered zone through the established target-zone quantity.
+    // A count inherited from a different declaration still needs its group.
+    if let (
+        Some(group),
+        None,
+        Effect::Mill {
+            count:
+                QuantityExpr::Ref {
+                    qty: qty @ QuantityRef::ObjectCount { .. },
+                },
+            target: TargetFilter::Player,
+            ..
+        },
+    ) = (
+        def.declares_chosen_group,
+        &def.multi_target,
+        def.effect.as_mut(),
+    ) {
+        let same_player = where_x.antecedents.is_some_and(|antecedents| {
+            antecedents.declared_that_player == Some(ControllerRef::DeclaredPlayer { group })
+        });
+        if let Some(legacy) = where_x
+            .expression
+            .filter(|_| same_player)
+            .and_then(nom_quantity::legacy_anaphoric_target_zone_count)
+        {
+            *qty = legacy;
+        }
+    }
     // CR 107.3c: the clause defines X, but we cannot represent that definition.
     // Report the gap instead of keeping a raw-text placeholder that resolves to
     // 0 while still reading as a supported dynamic quantity.
@@ -18893,10 +19376,7 @@ mod tests {
     /// snake_case CATEGORY key belonging to a named producer, not a clause-gap
     /// verdict and not the clause's first word.
     ///
-    /// This producer has no corpus witness at the phase base (Parker Luck keeps its
-    /// lowered `LoseLife` because `multi_target` is present; Keen Duelist fails
-    /// closed further upstream), so the gate is driven directly here — the only
-    /// venue where the rewritten node is observable at all.
+    /// Exercise the gate directly with an anaphor whose reveal proof is absent.
     #[test]
     fn other_revealed_card_gap_uses_a_category_key_not_a_clause_gap_verdict() {
         const CLASS_FRAGMENT: &str =
@@ -19381,7 +19861,8 @@ mod where_x_tests {
     use crate::types::ability::{
         AbilityDefinition, AbilityKind, Comparator, ContinuousModification, ControllerRef,
         DigSource, Duration, Effect, FilterProp, ObjectScope, PlayerScope, PtValue, QuantityExpr,
-        QuantityRef, StaticDefinition, TargetFilter, TriggerDefinition, TypeFilter, TypedFilter,
+        QuantityRef, SharedQualityRelation, StaticDefinition, TargetFilter, TriggerDefinition,
+        TypeFilter, TypedFilter,
     };
     use crate::types::counter::CounterType;
     use crate::types::triggers::TriggerMode;
@@ -20417,7 +20898,9 @@ mod where_x_tests {
     fn apply_where_x_to_target_constraint_leaves_non_quantity_unchanged() {
         use crate::types::game_state_kinds::TargetSelectionConstraint;
 
-        let mut constraint = TargetSelectionConstraint::DifferentObjectControllers;
+        let mut constraint = TargetSelectionConstraint::ObjectControllers {
+            relation: SharedQualityRelation::DoesNotShare,
+        };
         let mut unbound = None;
         super::apply_where_x_to_target_constraint(
             &mut constraint,
@@ -20426,7 +20909,9 @@ mod where_x_tests {
         );
         assert_eq!(
             constraint,
-            TargetSelectionConstraint::DifferentObjectControllers
+            TargetSelectionConstraint::ObjectControllers {
+                relation: SharedQualityRelation::DoesNotShare
+            }
         );
     }
 
@@ -22070,5 +22555,32 @@ mod earthbend_after_token_tests {
         assert_eq!(*target, TargetFilter::TriggeringSource);
         assert_eq!(*origin, None);
         assert_eq!(*destination, Zone::Battlefield);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn where_x_entries_reject_unbound_player_populations() {
+    for expression in [
+        "the greatest power among creatures they control",
+        "the number of creatures they control of the chosen type",
+        "the number of instant and sorcery cards in that player's graveyard",
+    ] {
+        assert!(
+            parse_where_x_quantity_expression(expression).is_none(),
+            "{expression}"
+        );
+        assert!(
+            parse_where_x_quantity_core(expression).is_none(),
+            "{expression}"
+        );
+        assert!(
+            parse_where_x_quantity_expression_with_antecedents(
+                expression,
+                &PlayerAntecedents::default(),
+            )
+            .is_none(),
+            "{expression}"
+        );
     }
 }

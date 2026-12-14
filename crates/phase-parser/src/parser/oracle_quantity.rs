@@ -3287,8 +3287,13 @@ pub(crate) fn parse_who_action_this_way(
     input: &str,
 ) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {
     let (input, _) = tag("who ").parse(input)?;
-    let (input, action) =
-        alt((parse_searched_arm, parse_investigated_arm, parse_drew_arm)).parse(input)?;
+    let (input, action) = alt((
+        parse_searched_arm,
+        parse_investigated_arm,
+        parse_drew_arm,
+        parse_discarded_arm,
+    ))
+    .parse(input)?;
     let (input, _) = tag(" this way").parse(input)?;
     Ok((input, action))
 }
@@ -3347,6 +3352,11 @@ fn parse_drew_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleErr
     let (input, _) = alt((tag("draws"), tag("drew"), tag("draw"))).parse(input)?;
     let (input, _) = tag(" a card").parse(input)?;
     Ok((input, PlayerActionKind::Draw))
+}
+
+fn parse_discarded_arm(input: &str) -> nom::IResult<&str, PlayerActionKind, OracleError<'_>> {
+    let (input, _) = tag("discarded ").parse(input)?;
+    value(PlayerActionKind::Discard, tag("a card")).parse(input)
 }
 
 /// Normalize the two existing "<object phrase> <verb> this way" tails to a
@@ -3962,10 +3972,9 @@ fn parse_for_each_clause_with_they_controller(
         return Some(qty);
     }
 
-    if let Ok((rest, qty)) = nom_quantity::parse_for_each_clause_ref_with_context(
-        clause,
-        &for_each_anaphor_context(ctx, &antecedents),
-    ) {
+    if let Ok((rest, qty)) =
+        nom_quantity::parse_for_each_clause_ref_with_antecedents(clause, ctx, &antecedents)
+    {
         if rest.is_empty() {
             return Some(qty);
         }
@@ -8801,6 +8810,14 @@ mod tests {
         assert_eq!(
             parse_action_this_way("opponent who drew a card this way"),
             Ok(("", (PlayerRelation::Opponent, PlayerActionKind::Draw)))
+        );
+    }
+
+    #[test]
+    fn discarded_this_way_preserves_the_consequent() {
+        assert_eq!(
+            parse_who_action_this_way("who discarded a card this way draws a card"),
+            Ok((" draws a card", PlayerActionKind::Discard))
         );
     }
 

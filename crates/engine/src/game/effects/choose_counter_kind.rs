@@ -150,6 +150,7 @@ pub fn resolve(
             &drawn,
             source.as_mut(),
             persist_player,
+            None,
         );
         events.push(resolved());
         return Ok(());
@@ -164,6 +165,7 @@ pub fn resolve(
             &only,
             source.as_mut(),
             persist_player,
+            None,
         );
         events.push(resolved());
         return Ok(());

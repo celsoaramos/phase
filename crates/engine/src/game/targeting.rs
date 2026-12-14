@@ -2,8 +2,8 @@ use crate::game::game_object::{ObjectIdentityBindingExt, ObjectIncarnationRefExt
 use crate::game::keywords::ProtectionSourceRef;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    ControllerRef, FilterProp, ResolvedAbility, TargetChoiceTiming, TargetFilter, TargetRef,
-    TypeFilter, TypedFilter,
+    ChosenGroupId, ControllerRef, FilterProp, ResolvedAbility, TargetChoiceTiming, TargetFilter,
+    TargetRef, TypeFilter, TypedFilter,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -2301,6 +2301,7 @@ pub(crate) struct ParkedSlotCapture {
     pub local_pins: Vec<Option<ObjectIncarnationRef>>,
     pub keyed_target_incarnations: Vec<ObjectIncarnationRef>,
     pub declared_player: super::filter::DeclaredPlayerTarget,
+    pub declared_players: Vec<(ChosenGroupId, PlayerId)>,
 }
 
 /// Capture the slot context for `ability` suspending mid-resolution. With no
@@ -2327,6 +2328,7 @@ pub(crate) fn capture_parked_slot_context(
         // have read without the pause — capture the live verdict itself,
         // not the inputs to re-derive it from a mode-relative list.
         declared_player: super::filter::declared_target_player(state, Some(ability)),
+        declared_players: live_declared_players(state, ability),
     }
 }
 
@@ -2340,6 +2342,7 @@ impl From<&ParkedSlotCapture> for CapturedDeclarationPayload {
             targets: captured.declared_targets.clone(),
             target_pins: captured.declared_pins.clone(),
             ahead: captured.declared_ahead,
+            declared_players: captured.declared_players.clone(),
         }
     }
 }
@@ -3236,6 +3239,13 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
         });
     }
     let id = extract_source_from_event(event)?;
+    // CR 400.7 + CR 509.3a: a narrowed block firing carries the blocker
+    // incarnation alongside its object id. Resolve only that exact object, so
+    // a blink between the declaration and resolution cannot substitute the
+    // returned object. Legacy events without metadata take the fallback below.
+    if let Some((blocker_id, incarnation)) = blocker_incarnation_from_event(event) {
+        return crate::game::ability_utils::incarnation_controller(state, blocker_id, incarnation);
+    }
     // CR 400.7 + CR 608.2h: a tap event names the incarnation that became
     // tapped. If that permanent left and returned (a blink), the returned
     // permanent is a new object; "that permanent's controller" is the departed
@@ -3257,6 +3267,32 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
             .or_else(|| crate::game::ability_utils::last_known_permanent_controller(state, id));
     }
     crate::game::ability_utils::last_known_permanent_controller(state, id)
+}
+
+/// CR 509.1 + CR 603.2c: return the exact blocker referent when a narrowed
+/// `BlockersDeclared` event contains one blocker identity and its declaration
+/// incarnation. Legacy and synthetic events intentionally return `None`.
+fn blocker_incarnation_from_event(event: &GameEvent) -> Option<(ObjectId, u64)> {
+    let GameEvent::BlockersDeclared {
+        assignments,
+        blocker_incarnations,
+    } = event
+    else {
+        return None;
+    };
+    let (first_index, (first_blocker, _)) = assignments.iter().enumerate().next()?;
+    if assignments
+        .iter()
+        .all(|(blocker, _)| blocker == first_blocker)
+    {
+        blocker_incarnations
+            .get(first_index)
+            .copied()
+            .flatten()
+            .map(|incarnation| (*first_blocker, incarnation))
+    } else {
+        None
+    }
 }
 
 /// CR 109.4 + CR 608.2h: the controller of the spell `announcement` names:
@@ -3797,7 +3833,7 @@ pub(crate) fn blocked_attacker_from_event(
     if let crate::types::events::GameEvent::AttackerBecameBlocked { attacker, .. } = event {
         return Some(*attacker);
     }
-    let crate::types::events::GameEvent::BlockersDeclared { assignments } = event else {
+    let crate::types::events::GameEvent::BlockersDeclared { assignments, .. } = event else {
         return None;
     };
     // CR 509.1 + CR 608.2c: For a `Blocks` trigger ("Whenever ~ blocks a
@@ -4118,7 +4154,7 @@ pub(crate) fn extract_source_from_event(
         // per attacker, all sharing the same blocker — still an unambiguous
         // source. The source is only ambiguous when distinct blockers were
         // declared, in which case no single triggering object exists.
-        GameEvent::BlockersDeclared { assignments } => {
+        GameEvent::BlockersDeclared { assignments, .. } => {
             let mut blockers = assignments.iter().map(|(blocker, _)| *blocker);
             let first = blockers.next()?;
             blockers.all(|blocker| blocker == first).then_some(first)
@@ -6720,6 +6756,7 @@ mod tests {
                 event_target: None,
                 event_amount: None,
                 controller: None,
+                enclosing_discard_receipt: None,
                 parked_entrants: Vec::new(),
             },
             ResidentDrainPolicy::Replace,
@@ -6769,6 +6806,7 @@ mod tests {
                 event_source: None,
                 event_amount: None,
                 controller: None,
+                enclosing_discard_receipt: None,
                 parked_entrants: Vec::new(),
             },
             ResidentDrainPolicy::Replace,
@@ -10207,6 +10245,7 @@ mod tests {
         let (mut state, blocker, attacker) = setup_with_creatures();
         state.current_trigger_event = Some(crate::types::events::GameEvent::BlockersDeclared {
             assignments: vec![(blocker, attacker)],
+            blocker_incarnations: Vec::new(),
         });
         let ability = make_resolved_with_targets(vec![], blocker);
 
@@ -10231,6 +10270,7 @@ mod tests {
         let (mut state, source, host) = setup_with_creatures();
         state.current_trigger_event = Some(GameEvent::BlockersDeclared {
             assignments: vec![(source, host)],
+            blocker_incarnations: Vec::new(),
         });
         let mut untap_state = state.clone();
         untap_state.current_trigger_event = Some(GameEvent::PermanentUntapped { object_id: host });
