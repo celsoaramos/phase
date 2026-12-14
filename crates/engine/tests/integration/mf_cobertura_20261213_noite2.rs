@@ -769,3 +769,62 @@ fn gideon_champion_has_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Clowning Around
+
+const CLOWNING_AROUND: &str = "Create two 1/1 white Clown Robot artifact creature tokens, then roll a six-sided die. If the result is equal to or less than the number of Robots you control, create a 1/1 white Clown Robot artifact creature token.";
+
+/// P0 controls `robots` Robots and casts Clowning Around with RNG `seed`.
+/// Returns (Clown Robots created, die result, Robots controlled after the first two).
+fn clowning_around(robots: usize, seed: u64) -> (usize, u8, usize) {
+    let mut scenario = GameScenario::new_n_player(2, seed);
+    scenario.at_phase(Phase::PreCombatMain);
+    for i in 0..robots {
+        scenario
+            .add_creature(P0, &format!("Robot {i}"), 1, 1)
+            .with_subtypes(vec!["Robot"]);
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Clowning Around", false, CLOWNING_AROUND)
+        .id();
+    let mut runner = scenario.build();
+    let out = runner.cast(spell).free_cast().resolve();
+    runner.advance_until_stack_empty();
+    let roll = out
+        .events()
+        .iter()
+        .find_map(|e| match e {
+            engine::types::events::GameEvent::DieRolled { result, .. } => *result,
+            _ => None,
+        })
+        .expect("a die was rolled");
+    let state = runner.state();
+    let clowns = state
+        .battlefield
+        .iter()
+        .filter(|id| state.objects[id].name.contains("Clown Robot"))
+        .count();
+    (clowns, roll, robots + 2)
+}
+
+#[test]
+fn clowning_around_compares_the_roll_with_your_robot_count() {
+    // Six Robots after the first two: every result is at most 6.
+    for seed in 1..4 {
+        assert_eq!(clowning_around(4, seed).0, 3);
+    }
+    // Two Robots: the third Clown only on a 1 or 2.
+    let mut saw = [false, false];
+    for seed in 1..40 {
+        let (clowns, roll, robots) = clowning_around(0, seed);
+        let third = roll as usize <= robots;
+        assert_eq!(clowns, if third { 3 } else { 2 }, "roll {roll}");
+        saw[third as usize] = true;
+    }
+    assert_eq!(saw, [true, true], "both outcomes happened");
+}
+
+#[test]
+fn clowning_around_has_no_coverage_gaps() {
+    assert_eq!(gaps("Clowning Around", &["Sorcery"], CLOWNING_AROUND), Vec::<String>::new());
+}
