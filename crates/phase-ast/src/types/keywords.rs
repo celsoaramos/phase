@@ -3527,7 +3527,13 @@ pub fn parse_protection_target(s: &str) -> ProtectionTarget {
         | "color of your choice" => ProtectionTarget::ChosenColor,
         // CR 702.16 + CR 205.2: "the chosen card type" resolves at
         // runtime from the source permanent's chosen `CardType` attribute.
-        "the chosen card type" | "chosen card type" => ProtectionTarget::ChosenCardType,
+        // "the card type of your choice" is the as-resolved phrasing (Pippin,
+        // Guard of the Citadel); the parser injects the card-type choice ahead
+        // of the grant, mirroring "the color of your choice".
+        "the chosen card type"
+        | "chosen card type"
+        | "the card type of your choice"
+        | "card type of your choice" => ProtectionTarget::ChosenCardType,
         // CR 702.16a + CR 201.2: "the chosen card name" resolves at runtime
         // from the source permanent's chosen `CardName` attribute.
         "the chosen card name" | "chosen card name" | "the chosen name" | "chosen name" => {

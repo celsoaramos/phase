@@ -1462,6 +1462,37 @@ pub(crate) fn snapshot_transient_modifications(
                 // `game/layers.rs`'s existing unresolved handling applies.
                 None => modification.clone(),
             },
+            // CR 608.2h + CR 702.16 + CR 205.2a: the card-type sibling of the
+            // colour latch above. "Protection from the card type of your choice"
+            // (Pippin, Guard of the Citadel) announces its answer `persist: false`,
+            // so it lives only in `state.last_named_choice` while the grant
+            // resolves; latch it so each activation carries its own answer. With
+            // no answer this resolution, fall back to the source's linked choice
+            // (CR 607.2d) and else leave the payload for the live layer read.
+            ContinuousModification::AddKeyword {
+                keyword:
+                    crate::types::keywords::Keyword::Protection(
+                        crate::types::keywords::ProtectionTarget::ChosenCardType,
+                    ),
+            } => {
+                let chosen = match &state.last_named_choice {
+                    Some(crate::types::ability::ChoiceValue::CardType(core_type)) => {
+                        Some(*core_type)
+                    }
+                    _ => state
+                        .objects
+                        .get(&ability.source_id)
+                        .and_then(|src| src.chosen_card_type()),
+                };
+                match chosen.and_then(|core_type| core_type.protection_quality_str()) {
+                    Some(quality) => ContinuousModification::AddKeyword {
+                        keyword: crate::types::keywords::Keyword::Protection(
+                            crate::types::keywords::ProtectionTarget::CardType(quality.to_string()),
+                        ),
+                    },
+                    None => modification.clone(),
+                }
+            }
             ContinuousModification::AddKeyword {
                 keyword:
                     crate::types::keywords::Keyword::HexproofFrom(
