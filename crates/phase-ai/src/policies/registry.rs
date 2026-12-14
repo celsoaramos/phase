@@ -170,6 +170,9 @@ pub enum PolicyId {
     /// Campus's scry) for the opponent's end step instead of spending the
     /// mana the AI's own turn needs.
     ManaSinkWindow,
+    /// CR 701.19a + CR 117.3c: a regeneration shield waits for something that
+    /// can destroy the permanent (stack threat or combat damage).
+    RegenerationWindow,
     /// CR 601.2f: deploy a "spells you cast cost less" engine before the spells
     /// it discounts.
     CostReduction,
@@ -469,6 +472,7 @@ impl Default for PolicyRegistry {
             Box::new(LoopShortcutPolicy),
             Box::new(super::self_bounce_target::SelfBounceTargetPolicy),
             Box::new(super::mana_sink_window::ManaSinkWindowPolicy),
+            Box::new(super::regeneration_window::RegenerationWindowPolicy),
             Box::new(super::cost_reduction::CostReductionPolicy),
             Box::new(super::draw_payoff::DrawPayoffPolicy),
             Box::new(super::color_choice::ColorChoicePolicy),
