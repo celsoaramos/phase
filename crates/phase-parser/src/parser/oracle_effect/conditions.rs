@@ -1466,6 +1466,34 @@ fn try_nom_condition_as_unless(
 ) -> Option<AbilityCondition> {
     use crate::parser::oracle_nom::condition::parse_inner_condition;
 
+    // CR 903.3d + CR 109.4: "unless they control a commander" (Crimson Honor
+    // Guard) — "they" is the player the enclosing "each player's" scope names;
+    // a commander is any player's commander.
+    if all_consuming(terminated(
+        alt((
+            tag::<_, _, OracleError<'_>>("they control a commander"),
+            tag("that player controls a commander"),
+        )),
+        opt(char('.')),
+    ))
+    .parse(condition_text.trim())
+    .is_ok()
+    {
+        let mut commanders = TypedFilter::permanent().properties(vec![FilterProp::IsCommander]);
+        commanders.controller = Some(ControllerRef::ScopedPlayer);
+        return Some(AbilityCondition::Not {
+            condition: Box::new(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCount {
+                        filter: TargetFilter::Typed(commanders),
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 1 },
+            }),
+        });
+    }
+
     let (rest, inner) = parse_inner_condition(condition_text).ok()?;
     if !rest.trim().is_empty() {
         return None;

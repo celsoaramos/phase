@@ -888,3 +888,42 @@ fn hydra_trainer_counts_every_counter_on_your_permanents() {
     assert_eq!(runner.state().objects[&pet].power, Some(6));
     assert_eq!(runner.state().objects[&pet].toughness, Some(6));
 }
+
+// ---------------------------------------------------------------- Crimson Honor Guard
+
+const CRIMSON_HONOR_GUARD: &str = "Trample\nAt the beginning of each player's end step, this creature deals 4 damage to that player unless they control a commander.";
+
+/// Life of the player whose end step it is, after the trigger, when that player
+/// (`mine`) or the other player (`theirs`) controls a commander.
+fn crimson_end_step_life(mine: bool, theirs: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_creature(P1, "Crimson Honor Guard", 4, 4)
+        .from_oracle_text_with_keywords(&["Trample"], CRIMSON_HONOR_GUARD);
+    let my_commander = scenario.add_creature(P0, "My Commander", 2, 2).id();
+    let their_commander = scenario.add_creature(P1, "Their Commander", 2, 2).id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&my_commander).unwrap().is_commander = mine;
+    state.objects.get_mut(&their_commander).unwrap().is_commander = theirs;
+    let before = runner.state().players[0].life;
+    runner.advance_to_combat();
+    runner.declare_attackers(&[]).expect("no attack");
+    runner.advance_to_end_step();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().phase, Phase::End);
+    runner.state().players[0].life - before
+}
+
+#[test]
+fn crimson_honor_guard_spares_a_player_who_controls_a_commander() {
+    assert_eq!(crimson_end_step_life(false, false), -4);
+    assert_eq!(crimson_end_step_life(true, false), 0);
+    assert_eq!(
+        crimson_end_step_life(false, true),
+        -4,
+        "the other player's commander does not spare the active player"
+    );
+}
