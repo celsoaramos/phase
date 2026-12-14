@@ -17158,7 +17158,7 @@ mod target_effect_detail_serde_tests {
 enum TargetEffectDetailWire {
     None,
     Destination(Zone),
-    Modification(PtDirection),
+    Modification { direction: PtDirection },
     Increase,
     Decrease,
 }
@@ -17168,7 +17168,7 @@ impl From<TargetEffectDetailWire> for TargetEffectDetail {
         match wire {
             TargetEffectDetailWire::None => Self::None,
             TargetEffectDetailWire::Destination(zone) => Self::Destination(zone),
-            TargetEffectDetailWire::Modification(direction) => Self::Modification { direction },
+            TargetEffectDetailWire::Modification { direction } => Self::Modification { direction },
             TargetEffectDetailWire::Increase => Self::Modification {
                 direction: PtDirection::Increase,
             },

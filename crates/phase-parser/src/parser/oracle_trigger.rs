@@ -10213,19 +10213,6 @@ fn extract_if_condition_with_card_name(
                 "if an opponent lost life during their last turn",
                 TriggerCondition::LostLifeLastTurn,
             ),
-            // CR 500.1: "last turn" is the previous turn of the game, which is
-            // exactly what `life_lost_last_turn` snapshots at each turn start
-            // (Feast on the Fallen).
-            (
-                "if an opponent lost life last turn",
-                TriggerCondition::LostLifeLastTurn,
-            ),
-            // CR 500.1: the controller's own previous-turn life loss (First
-            // Response, Paladin of Atonement).
-            (
-                "if you lost life last turn",
-                TriggerCondition::ControllerLostLifeLastTurn,
-            ),
             // CR 701.54a: Dúnedain Rangers.
             (
                 "if you don't control a ring-bearer",

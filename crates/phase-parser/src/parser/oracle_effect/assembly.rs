@@ -1814,10 +1814,14 @@ fn bind_that_many_to_chosen_number(def: &mut AbilityDefinition, prev: Option<&Ab
     let Some(prev) = prev else {
         return;
     };
+    // Only a number the CONTROLLER chose is `PlayerChosenNumber { Controller }`;
+    // a number another player chooses (Choice of Damnations: "Target opponent
+    // chooses a number") keeps upstream's binding.
     if !matches!(
         &*prev.effect,
         Effect::Choose {
             choice_type: ChoiceType::NumberRange { .. },
+            chooser: ControllerRef::You,
             ..
         }
     ) {

@@ -4925,6 +4925,9 @@ mod tests {
         let objective_at = |my_life: i32| {
             let mut state = setup();
             let attacker = add_creature(&mut state, PlayerId(0), "Hill Giant", 3, 3, vec![]);
+            // Fork: the race clock subtracts what our best block absorbs, so the
+            // opponent needs a second 2/2 for one to get through.
+            add_creature(&mut state, PlayerId(1), "Grizzly Bears", 2, 2, vec![]);
             add_creature(&mut state, PlayerId(1), "Grizzly Bears", 2, 2, vec![]);
             state.players[0].life = my_life;
             state.players[1].life = i32::MAX;

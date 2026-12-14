@@ -57,6 +57,9 @@ fn chooses(actions: &[GameAction], id: ObjectId) -> bool {
 }
 
 #[test]
+#[ignore = "the position was saved mid-resolution before v0.145 recorded resolution \
+            metadata on the stack entry; v0.145 refuses to restore it by rule, so the \
+            flag must be recaptured from a new game before this test can run again"]
 fn flag_2e46b33e_copied_wild_ride_stays_on_the_robots_side() {
     let state =
         inflate(&include_bytes!("fixtures/scenarios/mf-flag-2e46b33e-wild-ride-copy.json.gz")[..]);

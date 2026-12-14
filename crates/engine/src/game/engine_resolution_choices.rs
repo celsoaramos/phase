@@ -3226,7 +3226,11 @@ fn finalize_standard_search_selection(
                 .map(|continuation| &continuation.pending)
         })
         .is_some_and(|continuation| {
+            // CR 608.2c + CR 701.23d: a later step that only reads an earlier
+            // set (Sword of Hearth and Home's return from exile) keeps it; the
+            // search does not take the chain over.
             effects::search_continuation_reads_found_set(&continuation.chain)
+                && effects::continuation_reads_search_result(&continuation.chain)
         });
     if continuation_consumes_tracked_set {
         effects::publish_fresh_tracked_set(state, chosen.to_vec());

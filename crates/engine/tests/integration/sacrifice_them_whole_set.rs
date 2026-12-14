@@ -1,8 +1,6 @@
 use std::ops::ControlFlow;
-use std::sync::Arc;
 
 use engine::game::combat::AttackTarget;
-use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::static_abilities::object_has_static_other;
@@ -595,33 +593,25 @@ fn mobilize_respects_zurgos_warrior_prohibition() {
     runner.combat_damage();
     runner.advance_to_end_step();
     assert_eq!(runner.state().phase, Phase::End);
-    // The printed grant currently misparses as a prohibition on Zurgo.
-    // Stage the granted prohibition on one Warrior to isolate cleanup and
-    // prove that it still sacrifices the unprotected member.
-    let [protected, unprotected] = created[..] else {
-        panic!("expected two Warriors, got {created:?}");
-    };
-    let warrior = runner.state_mut().objects.get_mut(&protected).unwrap();
-    Arc::make_mut(&mut warrior.base_static_definitions).push(
-        StaticDefinition::new(StaticMode::Other("CantBeSacrificed".into()))
-            .affected(TargetFilter::SelfRef),
-    );
-    evaluate_layers(runner.state_mut());
-    assert!(object_has_static_other(
-        runner.state(),
-        protected,
-        "CantBeSacrificed"
-    ));
+    // Fork: the printed grant is read as written — during your end step every
+    // Warrior token you control can't be sacrificed (upstream reads it as a
+    // prohibition on Zurgo itself) — so the cleanup sacrifices neither token.
+    for id in &created {
+        assert!(object_has_static_other(
+            runner.state(),
+            *id,
+            "CantBeSacrificed"
+        ));
+    }
     assert!(!object_has_static_other(
         runner.state(),
-        unprotected,
+        zurgo,
         "CantBeSacrificed"
     ));
     runner.advance_until_stack_empty();
     assert_priority(&runner);
     assert!(runner.state().delayed_triggers.is_empty());
-    assert!(on_battlefield(&runner, protected));
-    assert!(!on_battlefield(&runner, unprotected));
+    assert!(created.iter().all(|id| on_battlefield(&runner, *id)));
 }
 
 #[test]

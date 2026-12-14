@@ -39851,7 +39851,18 @@ fn resolve_unless_payer(
         // CR 109.5: "you" in an "unless you <cost>" rider is the ability's
         // controller — not the active player, which differs for a trigger
         // resolving during another player's turn (Bebop & Rocksteady block).
-        TargetFilter::Controller => Some(ability.controller),
+        // CR 503.1a + CR 603.2: the parser also encodes the phase-scoped
+        // "that player … unless they <cost>" as `Controller`
+        // (`infer_pronoun_unless_payer`); that trigger is stamped with the
+        // phase's active player as its scoped player, and that player pays
+        // (Mogis, at each opponent's upkeep).
+        TargetFilter::Controller => Some(
+            if ability.scoped_player == Some(state.active_player) {
+                state.active_player
+            } else {
+                ability.controller
+            },
+        ),
         // CR 702.21a + CR 603.7c: Ward firing on `BecomesTarget` produces a
         // counter ability whose unless-payer is the controller of the
         // offending spell — resolved via the trigger event's source object.

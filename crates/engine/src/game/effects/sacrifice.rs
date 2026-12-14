@@ -684,32 +684,6 @@ fn sacrifice_filter_shape(filter: &TargetFilter) -> SacrificeFilterShape {
 }
 
 /// CR 701.21a: To sacrifice a permanent, its controller moves it to its owner's graveyard.
-/// CR 608.2c: a filter that names a referent set or pronoun rather than a
-/// population ("those tokens", "the rest", "them", the just-created tokens).
-fn is_referent_filter(filter: &TargetFilter) -> bool {
-    matches!(
-        filter,
-        TargetFilter::TrackedSet { .. }
-            | TargetFilter::TrackedSetFiltered { .. }
-            | TargetFilter::LastCreated
-            | TargetFilter::ParentTarget
-            | TargetFilter::TriggeringSource
-    )
-}
-
-/// CR 701.21a: the count is "all of them" — an `ObjectCount` over the
-/// sacrifice's own filter. Parser post-passes may rebind a pronoun target
-/// (`ParentTarget` → `LastCreated`) without touching the count, so two
-/// referent filters are treated as the same referent.
-fn counts_whole_pool(count: &QuantityExpr, filter: &TargetFilter) -> bool {
-    match count {
-        QuantityExpr::Ref {
-            qty: crate::types::ability::QuantityRef::ObjectCount { filter: counted },
-        } => counted == filter || (is_referent_filter(counted) && is_referent_filter(filter)),
-        _ => false,
-    }
-}
-
 pub fn resolve(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -1120,17 +1094,6 @@ pub fn resolve(
         let chooser = affected[0];
         let eligible: Vec<ObjectId> =
             sacrifice_candidates(state, ability, filter, chooser).collect();
-
-        // CR 701.21a + CR 608.2c: "sacrifice those tokens" / "sacrifices the rest" /
-        // "sacrifice all <filter>" count the sacrifice's OWN referent — every
-        // member of the pool built above (through the tracked-set sentinel
-        // binder), not a live-board census of the raw anaphor, which can miss
-        // the set entirely.
-        let count = if selection.is_some_and(|expression| counts_whole_pool(expression, raw_filter)) {
-            eligible.len()
-        } else {
-            count
-        };
 
         if count == 0 {
             // CR 107.3a: A dynamic count that resolves to zero is a legal

@@ -681,8 +681,16 @@ fn pending_combat_damage_waiting(
         WaitingFor::OrderTriggers { .. } | WaitingFor::GameOver { .. } => {
             Some(state.waiting_for.clone())
         }
+        // Only a zone-move ("would die") ordering parks the SBAs; a counter
+        // placement ordering (Vorinclex + Winding Constrictor) is settled in its
+        // default order by the combat-damage batch and never stalls.
         WaitingFor::ReplacementChoice { .. }
-            if state.pending_replacement.is_some() && state.waiting_for != *waiting_before =>
+            if state.pending_replacement.as_ref().is_some_and(|pending| {
+                matches!(
+                    pending.proposed,
+                    crate::types::proposed_event::ProposedEvent::ZoneChange { .. }
+                )
+            }) && state.waiting_for != *waiting_before =>
         {
             Some(state.waiting_for.clone())
         }
