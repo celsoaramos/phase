@@ -244,7 +244,7 @@ pub(crate) fn split_leading_conditional(text: &str) -> Option<(String, String)> 
 /// The single leading-guard prefix authority. Also the diagnoser's:
 /// `gap_diagnosis::diagnose_clause_gap` strips a split-off guard's prefix through this
 /// function, so both callers see the same vocabulary.
-pub(super) fn parse_leading_conditional_prefix(lower: &str) -> Option<&str> {
+pub(crate) fn parse_leading_conditional_prefix(lower: &str) -> Option<&str> {
     alt((
         tag::<_, _, OracleError<'_>>("then, if "),
         tag("then if "),
@@ -832,6 +832,38 @@ pub(super) fn strip_target_declaring_chosen_type_conditional(
     ))
 }
 
+/// CR 602.2a + CR 608.2c + CR 113.7a + CR 400.7: An activated ability that opens
+/// with "If <this object> is <zone>, …" checks at resolution whether the object
+/// it was activated from is still there.
+///
+/// The ability exists on the stack independently of its source (CR 113.7a), and
+/// a source that changed zones is a new object (CR 400.7), so the gate reads the
+/// source incarnation stamped when the ability was activated (CR 602.2a). The
+/// caller admits the first instruction of a fresh `Activated` body (in printed
+/// cards, an ability root): there no earlier instruction of the same resolution
+/// can have moved the source, so the activation-epoch `SourceMatchesFilter`
+/// answers exactly. Every other position stays an explicit gap through the
+/// general ladder (#11269: a later instruction would still read the announced
+/// incarnation after an earlier one moved the source).
+///
+/// Frenetic Sliver ("{0}: If this permanent is on the battlefield, flip a
+/// coin. …"; ruling: "For any given Sliver, this ability can be activated
+/// numerous times in response to itself, but the end result is that only one
+/// coin will be flipped for that Sliver."), Durkwood Tracker ("{1}{G}, {T}: If
+/// this creature is on the battlefield, it deals damage …") and Chaos Orb are
+/// the printed members. Returns the gate and the gated body, or `None` when the
+/// leading clause is not a pure source-zone condition.
+pub(super) fn strip_activated_head_source_zone_gate(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let (_, condition) = all_consuming(preceded(tag("if "), nom_condition::parse_inner_condition))
+        .parse(condition_lower.trim())
+        .ok()?;
+    Some((source_zone_ability_condition(&condition)?, body))
+}
+
 pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
 
@@ -1391,6 +1423,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: Some(Zone::Battlefield),
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1414,6 +1447,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: Some(Zone::Graveyard),
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1437,6 +1471,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: None,
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1454,6 +1489,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination,
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1476,6 +1512,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: None,
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1496,6 +1533,7 @@ fn strip_this_way_head(
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: None,
+                arrival_controller: None,
             }),
             Some(head),
             text[offset..].to_string(),
@@ -1989,6 +2027,7 @@ pub(super) fn card_type_condition_as_entry_this_way(
     Some(AbilityCondition::ZoneChangedThisWay {
         filter: TargetFilter::Typed(TypedFilter::new(type_filter)),
         destination: Some(Zone::Battlefield),
+        arrival_controller: None,
     })
 }
 
@@ -2011,6 +2050,7 @@ pub(super) fn parse_compound_anaphoric_entry_counter_body(
         AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: Some(Zone::Battlefield),
+            ..
         } => filter.clone(),
         _ => card_type_condition_as_entry_this_way(cond).and_then(|condition| {
             let AbilityCondition::ZoneChangedThisWay { filter, .. } = condition else {
@@ -2097,6 +2137,7 @@ pub(super) fn anaphoric_entry_counter_gate(
         return Some(AbilityCondition::ZoneChangedThisWay {
             filter: second_filter,
             destination: Some(Zone::Battlefield),
+            arrival_controller: None,
         });
     }
     nom_parse_lower(&body.trim().to_lowercase(), |i| {
@@ -2740,6 +2781,7 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
     let condition = AbilityCondition::ZoneChangedThisWay {
         filter,
         destination: None,
+        arrival_controller: None,
     };
     let attach = Effect::Attach {
         attachment: TargetFilter::SelfRef,
@@ -2752,6 +2794,26 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
     Some((condition, attach, is_optional))
 }
 
+/// CR 705.2 + CR 608.2c: The head of an inline coin-flip outcome, "if you win
+/// the flip, " / "if you lose the flip, ", on lowercase text.
+///
+/// This is the single grammar for that head. The chain splitter reads it to keep
+/// an outcome's whole sentence in one chunk, the chunk-loop coin fold reads it
+/// (through `try_parse_coin_flip_branch`) to build the outcome stub, and the
+/// repeat-directive gate reads it (through `strip_coin_flip_conditional`), so
+/// the three can never disagree about what opens an outcome.
+pub(super) fn parse_coin_flip_branch_head(input: &str) -> OracleResult<'_, CoinFlipResult> {
+    delimited(
+        tag("if you "),
+        alt((
+            value(CoinFlipResult::Won, tag("win the flip")),
+            value(CoinFlipResult::Lost, tag("lose the flip")),
+        )),
+        tag(", "),
+    )
+    .parse(input)
+}
+
 /// CR 705.2 + CR 608.2c: Strip a resolution-scoped "if you {win|lose} the flip,"
 /// gate that precedes a "repeat this process" directive, mapping it to
 /// `AbilityCondition::CoinFlipOutcome`. Scoped to the repeat-directive context
@@ -2761,15 +2823,9 @@ pub(super) fn try_parse_moved_card_subtype_attach_followup(
 /// original text unchanged when no flip gate is present.
 pub(super) fn strip_coin_flip_conditional(text: &str) -> (Option<AbilityCondition>, String) {
     let lower = text.to_lowercase();
-    match nom_on_lower(text, &lower, |i| {
-        let (i, _) = tag::<_, _, OracleError<'_>>("if you ").parse(i)?;
-        let (i, result) = alt((
-            value(CoinFlipResult::Won, tag("win the flip")),
-            value(CoinFlipResult::Lost, tag("lose the flip")),
-        ))
-        .parse(i)?;
-        let (i, _) = tag(", ").parse(i)?;
-        Ok((i, AbilityCondition::CoinFlipOutcome { result }))
+    match nom_on_lower(text, &lower, |input| {
+        parse_coin_flip_branch_head(input)
+            .map(|(rest, result)| (rest, AbilityCondition::CoinFlipOutcome { result }))
     }) {
         Some((condition, remainder)) => (Some(condition), remainder.to_string()),
         None => (None, text.to_string()),
@@ -3519,6 +3575,42 @@ fn parse_entered_this_turn_subject(input: &str) -> OracleResult<'_, TargetFilter
     }
     let (rest, _) = parse_target_anaphoric_subject(input)?;
     Ok((rest, TargetFilter::Typed(TypedFilter::creature())))
+}
+
+#[cfg(test)]
+#[test]
+fn arrival_controller_condition_is_distinct_from_entry_history() {
+    for text in [
+        "it entered under your control",
+        "that card entered under your control",
+    ] {
+        assert!(matches!(
+            parse_condition_text(text),
+            Some(AbilityCondition::ZoneChangedThisWay {
+                arrival_controller: Some(ControllerRef::You),
+                ..
+            })
+        ));
+    }
+    assert!(parse_target_entered_this_turn_condition_text("it entered this turn").is_some());
+    assert!(all_consuming(parse_target_entered_under_control_condition)
+        .parse("it entered this turn")
+        .is_err());
+}
+
+/// CR 110.2 + CR 608.2c: the preceding entry supplies the controller being tested.
+fn parse_target_entered_under_control_condition(input: &str) -> OracleResult<'_, AbilityCondition> {
+    let (rest, _) = (parse_target_anaphoric_subject, tag(" entered")).parse(input)?;
+    let (rest, controller) =
+        super::super::oracle_nom::quantity::parse_entry_event_controller(rest)?;
+    Ok((
+        rest,
+        AbilityCondition::ZoneChangedThisWay {
+            filter: TargetFilter::Any,
+            destination: Some(Zone::Battlefield),
+            arrival_controller: Some(controller),
+        },
+    ))
 }
 
 /// CR 400.7 + CR 608.2c: per-target "if <subject> entered this turn" gate — the
@@ -4923,7 +5015,7 @@ impl CounterConditionalContext {
     pub(super) fn zone_change_pair(&self) -> Option<(Zone, Zone)> {
         match self {
             Self::OutsideTrigger => None,
-            Self::TriggerBody { zone_change } => zone_change.as_pair(),
+            Self::TriggerBody { zone_change, .. } => zone_change.as_pair(),
         }
     }
 
@@ -6935,6 +7027,12 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
 pub(super) fn parse_condition_text(text: &str) -> Option<AbilityCondition> {
     let text = text.trim().trim_end_matches('.');
 
+    if let Some(condition) = nom_parse_lower(&text.to_lowercase(), |input| {
+        all_consuming(parse_target_entered_under_control_condition).parse(input)
+    }) {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_no_mana_spent_to_cast_target_condition_text(text) {
         return Some(condition);
     }
@@ -7662,6 +7760,15 @@ pub(super) fn condition_names_an_event(cond_text: &str) -> bool {
     nom_primitives::scan_contains(&cond_text.to_lowercase(), "would")
 }
 
+/// CR 701.23a + CR 608.2c: the whole guard text is "you search your library this way" (a plain
+/// leading guard of a `Shuffle`, with no "instead"); `lower_instead_condition` is the one authority
+/// that lowers leading guard text of this kind.
+fn parse_search_library_this_way_condition_text(cond_text: &str) -> Option<AbilityCondition> {
+    nom_parse_lower(&cond_text.trim().to_lowercase(), |input| {
+        all_consuming(nom_condition::parse_you_search_library_this_way_condition).parse(input)
+    })
+}
+
 /// CR 608.2c + CR 614.15: the SINGLE AUTHORITY for lowering the condition of an
 /// "instead" self-replacement override — wherever that override is printed.
 ///
@@ -7679,11 +7786,15 @@ pub(super) fn condition_names_an_event(cond_text: &str) -> bool {
 /// and was published as an UNCONDITIONAL sibling ability — the engine ran the base
 /// effect AND the replacement, every time (CR 614.6). One authority, one
 /// vocabulary, so the two paths cannot drift apart again.
+///
+/// `parse_clause_ast` also reaches it for a plain leading guard that carries no "instead"
+/// ("If you search your library this way, shuffle.").
 pub(crate) fn lower_instead_condition(
     cond_text: &str,
     ctx: &mut ParseContext,
 ) -> Option<AbilityCondition> {
     parse_target_color_condition_text(cond_text)
+        .or_else(|| parse_search_library_this_way_condition_text(cond_text))
         .or_else(|| try_nom_condition_as_ability_condition(cond_text, ctx))
         .or_else(|| parse_condition_text_in(cond_text, ctx))
         .or_else(|| parse_control_count_as_ability_condition(cond_text))
@@ -8709,7 +8820,9 @@ pub(crate) fn static_condition_to_ability_condition(
                 conditions: mapped?,
             })
         }
-        // CR 122.1 + CR 608.2c: Counter-threshold gate on the source object.
+        // CR 122.1 + CR 608.2c: Counter-threshold gate on the source object —
+        // or on the trigger event's object when the body binds the spell
+        // anaphor to an established event subject (see above).
         // Maps to `QuantityCheck { CountersOn(Self|AnyCountersOnSelf), Comparator, Fixed }`
         // so the existing sub-ability condition evaluator handles it without
         // new runtime support. `CounterMatch::OfType(ct)` reads a single typed
@@ -8720,14 +8833,26 @@ pub(crate) fn static_condition_to_ability_condition(
             minimum,
             maximum,
         } => {
+            // CR 608.2k: in a body whose context explicitly binds the spell
+            // anaphor to an established event subject (a delayed death/leaves/
+            // enters payload), bare "it" reads the trigger event's object,
+            // not the source (Xira's "if it has an egg counter on it" reads
+            // the dying creature). Everywhere else the source reading stands.
+            let scope = if ctx.spell_anaphor_binding == SpellAnaphorBinding::EventSource
+                && ctx.subject.is_some()
+            {
+                ObjectScope::EventSource
+            } else {
+                ObjectScope::Source
+            };
             let qty = QuantityExpr::Ref {
                 qty: match counters {
                     CounterMatch::OfType(ct) => QuantityRef::CountersOn {
-                        scope: ObjectScope::Source,
+                        scope,
                         counter_type: Some(ct.clone()),
                     },
                     CounterMatch::Any => QuantityRef::CountersOn {
-                        scope: ObjectScope::Source,
+                        scope,
                         counter_type: None,
                     },
                 },
@@ -8869,8 +8994,10 @@ pub(crate) fn static_condition_to_ability_condition(
 /// CR 603.4 + CR 603.7c + CR 603.7e + CR 400.7: a delayed ability's
 /// source-zone intervening-if is checked when the delayed object is put on the
 /// stack and again as it resolves, against the source incarnation that created
-/// it. Keep this bridge scoped to delayed-trigger bodies; ordinary effect
-/// conditions must remain strict gaps when no effect-time equivalent exists.
+/// it. This bridge and `strip_activated_head_source_zone_gate` (an activated
+/// ability's first instruction) are the only scopes that lower a source-zone
+/// condition; every other effect condition stays a strict gap when no
+/// effect-time equivalent exists.
 fn static_condition_to_delayed_ability_condition(
     sc: &StaticCondition,
     ctx: &mut ParseContext,
@@ -8878,7 +9005,21 @@ fn static_condition_to_delayed_ability_condition(
     if !matches!(ctx.trigger_condition_scope, TriggerConditionScope::Delayed) {
         return None;
     }
+    source_zone_ability_condition(sc)
+}
 
+/// CR 400.7 + CR 608.2c: Lower a pure source-zone condition tree ("~ is on the
+/// battlefield", its negation, and `and`/`or` compositions of those) to
+/// `AbilityCondition::SourceMatchesFilter` over the source's zone.
+///
+/// The engine answers `SourceMatchesFilter` against the source incarnation the
+/// ability was created or activated from, so a source that changed zones reads
+/// false. That is exact only where no earlier instruction of the same resolution
+/// can have moved the source, which is why the two scoped callers
+/// (`static_condition_to_delayed_ability_condition` and
+/// `strip_activated_head_source_zone_gate`) own the decision of where this
+/// conversion may run. Any other leaf returns `None`.
+fn source_zone_ability_condition(sc: &StaticCondition) -> Option<AbilityCondition> {
     match sc {
         StaticCondition::SourceInZone { zone } => Some(AbilityCondition::SourceMatchesFilter {
             filter: TargetFilter::Typed(TypedFilter {
@@ -8887,27 +9028,25 @@ fn static_condition_to_delayed_ability_condition(
             }),
         }),
         StaticCondition::Not { condition } => {
-            static_condition_to_delayed_ability_condition(condition, ctx).map(|condition| {
-                AbilityCondition::Not {
-                    condition: Box::new(condition),
-                }
+            source_zone_ability_condition(condition).map(|condition| AbilityCondition::Not {
+                condition: Box::new(condition),
             })
         }
         StaticCondition::And { conditions } => Some(AbilityCondition::And {
             conditions: conditions
                 .iter()
-                .map(|condition| static_condition_to_delayed_ability_condition(condition, ctx))
+                .map(source_zone_ability_condition)
                 .collect::<Option<Vec<_>>>()?,
         }),
         StaticCondition::Or { conditions } => Some(AbilityCondition::Or {
             conditions: conditions
                 .iter()
-                .map(|condition| static_condition_to_delayed_ability_condition(condition, ctx))
+                .map(source_zone_ability_condition)
                 .collect::<Option<Vec<_>>>()?,
         }),
         // Only source-zone leaves and Boolean composition are admitted here.
         // Every other leaf is explicit so a future StaticCondition variant
-        // forces a deliberate decision about delayed source-zone semantics.
+        // forces a deliberate decision about source-zone semantics.
         StaticCondition::DevotionGE { .. }
         | StaticCondition::IsPresent { .. }
         | StaticCondition::ChosenColorIs { .. }
@@ -9985,6 +10124,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
             condition: Box::new(AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Any,
                 destination: None,
+                arrival_controller: None,
             }),
         });
     }
@@ -11173,6 +11313,7 @@ fn parse_effect_discard_instant_or_sorcery_condition(lower: &str) -> Option<Abil
             TypeFilter::Sorcery,
         ]))),
         destination: None,
+        arrival_controller: None,
     })
 }
 
@@ -11545,6 +11686,7 @@ fn parse_outcome_this_way_condition(lower: &str) -> Option<AbilityCondition> {
         AbilityCondition::ZoneChangedThisWay {
             filter,
             destination,
+            arrival_controller: None,
         },
         negated,
     ))
@@ -12028,6 +12170,7 @@ mod tests {
             AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::ParentTarget,
                 destination: None,
+                arrival_controller: None,
             },
             // `And` compositions, even ones CONTAINING the outcome signal.
             AbilityCondition::And {
@@ -12653,6 +12796,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { type_filters, .. }),
             destination: Some(Zone::Battlefield),
+            arrival_controller: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Artifact, got {cond:?}");
@@ -12672,6 +12816,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { type_filters, .. }),
             destination: Some(Zone::Hand),
+            arrival_controller: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Town, got {cond:?}");
@@ -12732,6 +12877,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Typed(TypedFilter { properties, .. }),
             destination: None,
+            arrival_controller: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay, got {cond:?}");
@@ -12752,6 +12898,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter: TargetFilter::Or { filters },
             destination: None,
+            arrival_controller: None,
         }) = cond
         else {
             panic!("expected ZoneChangedThisWay Or, got {cond:?}");
@@ -15747,6 +15894,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: None,
+            ..
         }) = condition
         else {
             panic!("expected ZoneChangedThisWay condition, got {condition:?}");
@@ -15773,6 +15921,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: Some(Zone::Battlefield),
+            ..
         }) = condition
         else {
             panic!("expected ZoneChangedThisWay condition, got {condition:?}");
@@ -15800,6 +15949,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: Some(Zone::Battlefield),
+            ..
         }) = condition.zone_changed_this_way_head().cloned()
         else {
             panic!("expected ZoneChangedThisWay event, got {condition:?}");
@@ -15833,6 +15983,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: Some(Zone::Battlefield),
+            ..
         }) = condition
         else {
             panic!("expected ZoneChangedThisWay condition, got {condition:?}");
@@ -15862,6 +16013,7 @@ mod tests {
         let AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: Some(Zone::Battlefield),
+            ..
         } = condition
         else {
             panic!("expected ZoneChangedThisWay condition, got {condition:?}");
@@ -15898,6 +16050,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: None,
+            ..
         }) = condition.zone_changed_this_way_head().cloned()
         else {
             panic!("expected ZoneChangedThisWay event, got {condition:?}");
@@ -15929,6 +16082,7 @@ mod tests {
         let Some(AbilityCondition::ZoneChangedThisWay {
             filter,
             destination: None,
+            ..
         }) = condition
         else {
             panic!("expected ZoneChangedThisWay condition, got {condition:?}");
@@ -15972,6 +16126,7 @@ mod tests {
                     condition: Box::new(AbilityCondition::ZoneChangedThisWay {
                         filter: TargetFilter::Any,
                         destination: None,
+                        arrival_controller: None,
                     }),
                 }),
                 "expected Not {{ ZoneChangedThisWay {{ Any }} }} for {text:?}",
@@ -17289,6 +17444,64 @@ mod tests {
         }
     }
 
+    /// CR 608.2k: a bare-"it" counter gate bridged in a body whose context
+    /// explicitly binds the spell anaphor to an established event subject
+    /// reads the trigger event's object (Xira's egg gate reads the dying
+    /// creature); the same gate in a default context keeps the source
+    /// reading.
+    #[test]
+    fn bridge_has_counters_scopes_it_to_event_subject_when_bound() {
+        let sc = StaticCondition::HasCounters {
+            counters: CounterMatch::OfType(crate::types::counter::CounterType::Generic(
+                "egg".to_string(),
+            )),
+            minimum: 1,
+            maximum: None,
+        };
+        let mut bound = crate::parser::oracle_ir::context::ParseContext {
+            spell_anaphor_binding:
+                crate::parser::oracle_ir::context::SpellAnaphorBinding::EventSource,
+            subject: Some(crate::types::ability::TargetFilter::ParentTarget),
+            ..crate::parser::oracle_ir::context::ParseContext::default()
+        };
+        let bridged = static_condition_to_ability_condition(&sc, &mut bound).expect("must bridge");
+        assert!(
+            matches!(
+                bridged,
+                AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn {
+                            scope: ObjectScope::EventSource,
+                            ..
+                        },
+                    },
+                    ..
+                }
+            ),
+            "event-subject body scopes to the event object, got {bridged:?}",
+        );
+        let bridged = static_condition_to_ability_condition(
+            &sc,
+            &mut crate::parser::oracle_ir::context::ParseContext::default(),
+        )
+        .expect("must bridge");
+        assert!(
+            matches!(
+                bridged,
+                AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CountersOn {
+                            scope: ObjectScope::Source,
+                            ..
+                        },
+                    },
+                    ..
+                }
+            ),
+            "default body keeps the source reading, got {bridged:?}",
+        );
+    }
+
     /// `"~ has a counter on it"` (Demon Wall): minimum=1, maximum=None →
     /// `AnyCountersOnSelf >= 1`.
     #[test]
@@ -18506,6 +18719,7 @@ mod tests {
             AbilityCondition::ZoneChangedThisWay {
                 filter,
                 destination: None,
+                ..
             } => match filter {
                 TargetFilter::Typed(t) => assert!(
                     t.type_filters.iter().any(|f| matches!(
@@ -19763,6 +19977,7 @@ mod tests {
             Some(AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
                 destination: Some(Zone::Battlefield),
+                arrival_controller: None,
             })
         );
         assert_eq!(
@@ -19795,6 +20010,7 @@ mod tests {
                     TypeFilter::Creature,
                 ]))),
                 destination: Some(Zone::Battlefield),
+                arrival_controller: None,
             })
         );
         assert_eq!(
@@ -19811,6 +20027,7 @@ mod tests {
             card_type_condition_as_entry_this_way(&AbilityCondition::ZoneChangedThisWay {
                 filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
                 destination: Some(Zone::Battlefield),
+                arrival_controller: None,
             }),
             None
         );

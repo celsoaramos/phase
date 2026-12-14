@@ -29,7 +29,7 @@ use super::target::{
 };
 use crate::parser::oracle_ir::ast::AnaphorNumber;
 use crate::parser::oracle_ir::context::{
-    bind_controller_phrase, BareCardAggregateBinding, PlayerAntecedents,
+    bind_controller_phrase, BareCardAggregateBinding, BlockItSubject, PlayerAntecedents,
 };
 use crate::parser::oracle_target::{
     parse_counter_suffix, parse_shared_quality, parse_shared_quality_clause,
@@ -40,13 +40,13 @@ use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    AggregateFunction, AttachmentReferent, CardTypeSetSource, CastManaObjectScope,
-    CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator, ControllerRef,
-    CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors, FilterProp,
-    LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation,
-    PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef, RoundingMode, SharedQuality,
-    SubtypeExclusion, TargetFilter, ThisWayCause, TrackedAnaphorSource, TurnJournalKind,
-    TypeFilter, TypedFilter, ZoneRef,
+    AggregateFunction, AttachmentReferent, BlockPairDirection, CardTypeSetSource,
+    CastManaObjectScope, CastManaSpentMetric, CombatRelation, CombatRelationSubject, Comparator,
+    ControllerRef, CountBinding, CountScope, DamageChannel, DamageKindFilter, DevotionColors,
+    FilterProp, LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter,
+    PlayerRelation, PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef,
+    RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter, ThisWayCause,
+    TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -6536,6 +6536,9 @@ pub fn parse_for_each_clause_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     parse_for_each_clause_ref_with_they_controller(
         input,
         &PlayerAntecedents::for_each_iteration_unscoped(),
+        // Context-free entry: a default context keeps the legacy source
+        // reading for "blocking it" (see `ParseContext::blocking_it_subject`).
+        ParseContext::default().blocking_it_subject(),
     )
 }
 
@@ -6628,6 +6631,7 @@ pub(crate) fn parse_for_each_clause_ref_with_context<'a>(
     parse_for_each_clause_ref_with_they_controller(
         input,
         &PlayerAntecedents::for_each_iteration(ctx),
+        ctx.blocking_it_subject(),
     )
 }
 
@@ -6752,7 +6756,9 @@ pub(crate) fn parse_for_each_population_union(input: &str) -> OracleResult<'_, Q
         return Ok(found);
     }
     let antecedents = PlayerAntecedents::for_each_iteration_unscoped();
-    let single = |i| parse_for_each_clause_ref_with_they_controller(i, &antecedents);
+    // Context-free entry: the default context keeps the legacy source reading.
+    let blocking = ParseContext::default().blocking_it_subject();
+    let single = |i| parse_for_each_clause_ref_with_they_controller(i, &antecedents, blocking);
     let (rest, first) = single(input)?;
     let (rest, legs) = many1(preceded(tag(" and each "), single)).parse(rest)?;
     let filters = std::iter::once(&first)
@@ -7069,6 +7075,7 @@ fn parse_population_player_anaphor(input: &str) -> OracleResult<'_, ()> {
 fn parse_for_each_clause_ref_with_they_controller<'a>(
     input: &'a str,
     antecedents: &PlayerAntecedents,
+    blocking_subject: BlockItSubject,
 ) -> OracleResult<'a, QuantityRef> {
     // CR 107.1: a QuantityRef cannot express "complete groups of N"; a leading
     // group size belongs to the for-each expression grammar, so ref-only
@@ -7188,7 +7195,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
         |input| parse_for_each_combat_creature_controlled(input, antecedents),
         parse_for_each_combat_creature_other_than_source,
         parse_for_each_attacking_controller_type,
-        parse_for_each_blocking_source_type,
+        |input| parse_for_each_blocking_type(input, blocking_subject),
         parse_for_each_recipient_shared_quality,
         // CR 604.1 + CR 611.3a + CR 613.4c: "<type> on the battlefield with
         // <keyword>" — must precede `parse_for_each_battlefield_type`, whose
@@ -7452,7 +7459,7 @@ fn parse_entered_this_turn_clause(input: &str) -> OracleResult<'_, (&str, Entere
                 pair(tag(" that entered"), opt(tag(" the battlefield"))),
                 alt((
                     map(
-                        parse_entry_event_controller,
+                        parse_entry_event_controller_this_turn,
                         EnteredControlBinding::EntryEvent,
                     ),
                     value(EnteredControlBinding::SubjectNoun, tag(" this turn")),
@@ -7464,7 +7471,7 @@ fn parse_entered_this_turn_clause(input: &str) -> OracleResult<'_, (&str, Entere
             preceded(
                 pair(tag(" you had enter"), opt(tag(" the battlefield"))),
                 map(
-                    parse_entry_event_controller,
+                    parse_entry_event_controller_this_turn,
                     EnteredControlBinding::EntryEvent,
                 ),
             ),
@@ -7484,12 +7491,13 @@ fn parse_entered_this_turn_clause(input: &str) -> OracleResult<'_, (&str, Entere
 // keeps `controller: You` on the ledger filter, and game/quantity.rs:3324/:3328 scopes records by
 // `scoped_player.id` while passing the ABILITY controller to the matcher, so a surviving `You`
 // contradicts a non-`Controller` scope and reads a constant 0.
-fn parse_entry_event_controller(input: &str) -> OracleResult<'_, PlayerScope> {
-    terminated(
-        value(PlayerScope::Controller, tag(" under your control")),
-        tag(" this turn"),
-    )
-    .parse(input)
+pub(crate) fn parse_entry_event_controller(input: &str) -> OracleResult<'_, ControllerRef> {
+    value(ControllerRef::You, tag(" under your control")).parse(input)
+}
+
+fn parse_entry_event_controller_this_turn(input: &str) -> OracleResult<'_, PlayerScope> {
+    let (rest, _) = terminated(parse_entry_event_controller, tag(" this turn")).parse(input)?;
+    Ok((rest, PlayerScope::Controller))
 }
 
 /// CR 111.2: Parse "[type] tokens you created this turn" into the shared
@@ -9052,14 +9060,15 @@ fn parse_for_each_attacking_controller_type(input: &str) -> OracleResult<'_, Qua
     ))
 }
 
-fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, QuantityRef> {
+fn parse_for_each_blocking_type(
+    input: &str,
+    subject: BlockItSubject,
+) -> OracleResult<'_, QuantityRef> {
     let (rest, tf) = parse_type_filter_word(input)?;
-    let (rest, prop) = alt((
-        parse_blocking_source_referent,
-        // CR 509.1g: "for each creature it's blocking" — the attackers the
-        // SOURCE is blocking (Guardian of the Gateless), the orientation where
-        // the source is the blocker.
-        value(
+    // CR 509.1g: "for each creature it's blocking" — the attackers the
+    // SOURCE is blocking (Guardian of the Gateless), the orientation where
+    // the source is the blocker.
+    let source_is_blocker: OracleResult<'_, FilterProp> = value(
             FilterProp::CombatRelation {
                 relation: CombatRelation::BlockPairing {
                     direction: crate::types::ability::BlockPairDirection::SubjectIsBlocker,
@@ -9072,9 +9081,29 @@ fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, Quantity
                 tag(" it is blocking"),
                 tag(" ~ is blocking"),
             )),
-        ),
-    ))
-    .parse(rest)?;
+        )
+    .parse(rest);
+    let (rest, prop) = match source_is_blocker {
+        Ok(found) => found,
+        Err(_) => {
+            let (rest, word) = parse_blocking_referent_word(rest)?;
+            let prop = match (word, subject) {
+                // Source-explicit surfaces bind the source whatever the context says.
+                (BlockingReferentWord::SourceName, _)
+                | (BlockingReferentWord::It, BlockItSubject::Source) => FilterProp::BlockingSource,
+                // CR 608.2k + CR 509.1g: "it" names the trigger event's subject —
+                // count the candidates blocking THAT object, not the source.
+                (BlockingReferentWord::It, BlockItSubject::EventSubject) => FilterProp::CombatRelation {
+                    relation: CombatRelation::BlockPairing {
+                        direction: BlockPairDirection::CandidateIsBlocker,
+                        scope: None,
+                    },
+                    subject: CombatRelationSubject::EventParentTarget,
+                },
+            };
+            (rest, prop)
+        }
+    };
     Ok((
         rest,
         QuantityRef::ObjectCount {
@@ -9087,22 +9116,37 @@ fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, Quantity
     ))
 }
 
-/// CR 509.1g: the " blocking <source>" referent — " blocking it" /
-/// " blocking ~" / " blocking this creature" → `FilterProp::BlockingSource`
-/// (a creature blocking the ability's SOURCE object). The single authority for
-/// this referent, shared by the "for each creature blocking it" quantity and
-/// the "<count> creature(s) is/are blocking it" condition. "it" binds the
-/// source; a host-relative "it" (an Aura's enchanted creature) is not modeled.
-pub(crate) fn parse_blocking_source_referent(input: &str) -> OracleResult<'_, FilterProp> {
-    value(
-        FilterProp::BlockingSource,
-        alt((
-            tag(" blocking it"),
-            tag(" blocking ~"),
-            tag(" blocking this creature"),
-        )),
-    )
+/// Which surface form named the referent of " blocking <it|~|this creature>".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlockingReferentWord {
+    /// Bare "it" — bound by context (`ParseContext::blocking_it_subject`).
+    It,
+    /// "~" / "this creature" — source-explicit, always the source.
+    SourceName,
+}
+
+/// CR 509.1g: word-level parse of the " blocking <it|~|this creature>"
+/// referent. The single authority for the TEXT, shared by the "for each
+/// creature blocking it" quantity (which binds "it" by context) and the
+/// "<count> creature(s) is/are blocking it" condition (which binds the source).
+pub(crate) fn parse_blocking_referent_word(input: &str) -> OracleResult<'_, BlockingReferentWord> {
+    alt((
+        value(BlockingReferentWord::It, tag(" blocking it")),
+        value(
+            BlockingReferentWord::SourceName,
+            alt((tag(" blocking ~"), tag(" blocking this creature"))),
+        ),
+    ))
     .parse(input)
+}
+
+/// CR 509.1g: the " blocking <source>" referent for the combat-state
+/// condition ("<count> creature(s) is/are blocking it" — Rampaging Cyclops).
+/// Source-bound unconditionally; the quantity path binds "it" by context
+/// through [`parse_blocking_referent_word`] instead. "it" binds the source
+/// here; a host-relative "it" (an Aura's enchanted creature) is not modeled.
+pub(crate) fn parse_blocking_source_referent(input: &str) -> OracleResult<'_, FilterProp> {
+    value(FilterProp::BlockingSource, parse_blocking_referent_word).parse(input)
 }
 
 fn parse_for_each_recipient_shared_quality(input: &str) -> OracleResult<'_, QuantityRef> {
