@@ -9,7 +9,7 @@ use crate::types::game_state::{
 };
 use crate::types::identifiers::ObjectId;
 use crate::types::player::{PlayerCounterType, PlayerId};
-use crate::types::proposed_event::ProposedEvent;
+use crate::types::proposed_event::{CounterCause, ProposedEvent};
 use crate::types::resolution::PendingProliferateActions;
 
 /// CR 122.1: The pending addition that gives `player_id` `count` counters of
@@ -27,11 +27,15 @@ pub(crate) fn player_counter_addition(
             player_id,
             counter_kind,
             count,
+            // CR 614.16: proliferate and "put a counter of the chosen kind" are
+            // resolving effect instructions.
+            cause: CounterCause::ResolvingEffect,
         },
         PlayerCounterType::Energy => PendingCounterAddition::Energy {
             actor,
             player_id,
             count,
+            cause: CounterCause::ResolvingEffect,
         },
     }
 }
@@ -386,6 +390,9 @@ fn proliferate_addition_plan(
                         object_id: *obj_id,
                         counter_type: ct,
                         count: 1,
+                        // CR 614.16: proliferate (CR 701.34a) is a resolving
+                        // effect instruction.
+                        cause: CounterCause::ResolvingEffect,
                     });
                 }
             }
@@ -417,12 +424,14 @@ fn apply_counter_addition_plan_item(
             object_id,
             counter_type,
             count,
+            cause,
         } => super::counters::add_counter_with_replacement(
             state,
             actor,
             object_id,
             counter_type,
             count,
+            cause,
             events,
         ),
         PendingCounterAddition::Player {
@@ -430,6 +439,7 @@ fn apply_counter_addition_plan_item(
             player_id,
             counter_kind,
             count,
+            cause,
         } => {
             super::player_counter::add_player_counter_with_replacement(
                 state,
@@ -437,6 +447,7 @@ fn apply_counter_addition_plan_item(
                 player_id,
                 counter_kind,
                 count,
+                cause,
                 events,
             ) != super::player_counter::PlayerCounterAdditionOutcome::NeedsChoice
         }
@@ -444,7 +455,10 @@ fn apply_counter_addition_plan_item(
             actor,
             player_id,
             count,
-        } => super::energy::add_energy_with_replacement(state, actor, player_id, count, events),
+            cause,
+        } => super::energy::add_energy_with_replacement(
+            state, actor, player_id, count, cause, events,
+        ),
     }
 }
 

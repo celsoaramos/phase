@@ -463,6 +463,7 @@ fn importance(event: &GameEvent) -> LogImportance {
         | GameEvent::PlayerPhasedIn { .. }
         | GameEvent::BecomesPlotted { .. }
         | GameEvent::StackPushed { .. }
+        | GameEvent::AbilityTriggered { .. }
         | GameEvent::StackResolved { .. }
         // CR 714.2: bookkeeping the engine publishes so meta-triggers can
         // observe a chapter ability finishing; the chapter's own effects carry
@@ -637,6 +638,7 @@ fn tone(event: &GameEvent) -> LogTone {
         | GameEvent::BecomesPlotted { .. }
         | GameEvent::LandPlayed { .. }
         | GameEvent::StackPushed { .. }
+        | GameEvent::AbilityTriggered { .. }
         | GameEvent::StackResolved { .. }
         // CR 714.2: neither good nor bad news on its own — the drain or token
         // the observing trigger produces is what carries tone.
@@ -751,8 +753,11 @@ fn should_exclude_event(event: &GameEvent) -> bool {
             ..
         } => true,
         // StackPushed/StackResolved are low-signal bookkeeping —
-        // the meaningful info is in SpellCast/AbilityActivated and EffectResolved
-        GameEvent::StackPushed { .. } | GameEvent::StackResolved { .. } => true,
+        // the meaningful info is in SpellCast/AbilityActivated and EffectResolved.
+        // AbilityTriggered is the observer-matcher bookkeeping beside StackPushed.
+        GameEvent::StackPushed { .. }
+        | GameEvent::AbilityTriggered { .. }
+        | GameEvent::StackResolved { .. } => true,
         // ReplacementApplied is engine bookkeeping. The resulting life,
         // counter, zone, or damage event carries the player-facing outcome.
         GameEvent::ReplacementApplied { .. } => true,
@@ -971,6 +976,7 @@ fn categorize(event: &GameEvent) -> LogCategory {
         | GameEvent::NinjutsuActivated { .. }
         | GameEvent::KeywordAbilityActivated { .. }
         | GameEvent::StackPushed { .. }
+        | GameEvent::AbilityTriggered { .. }
         | GameEvent::StackResolved { .. }
         // CR 714.2: a chapter ability finishing resolution is a stack event.
         | GameEvent::SagaChapterAbilityResolved { .. }
@@ -1305,6 +1311,10 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
 
         GameEvent::StackPushed { object_id } => {
             vec![card_seg(state, *object_id), text(" added to stack")]
+        }
+
+        GameEvent::AbilityTriggered { source_id, .. } => {
+            vec![card_seg(state, *source_id), text("'s ability triggered")]
         }
 
         GameEvent::StackResolved { object_id } => {
@@ -2015,6 +2025,7 @@ fn format_segments(event: &GameEvent, state: &GameState) -> Vec<LogSegment> {
             player_id,
             sides,
             result,
+            ..
         } => match result {
             // CR 706: a numeric die roll renders its face value.
             Some(r) => vec![
@@ -3392,6 +3403,7 @@ mod tests {
                 player_id: PlayerId(0),
                 sides: 20,
                 result: Some(17),
+                pre_entry_source: None,
             },
             GameEvent::StartingPlayerContest {
                 rounds: vec![crate::types::events::ContestRound {
