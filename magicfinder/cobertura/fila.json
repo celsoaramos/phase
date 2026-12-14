@@ -801,7 +801,8 @@
   },
   {
    "carta": "Commander Spock",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "erro calado: 'that spell's mana value' lê o valor de mana do próprio Spock (fonte do evento), a carta revelada não é conjurada, e 'If that card is still on top of your library, draw a card' perdeu a condição (compra sempre). A comparação 'equal to or less than' já é lida."
   },
   {
    "carta": "Elrond of the White Council",
@@ -853,7 +854,8 @@
   },
   {
    "carta": "Nadaar, Selfless Paladin",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Netherese Puzzle-Ward",
@@ -1253,7 +1255,8 @@
   },
   {
    "carta": "Robber of the Rich",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "erro calado em duas partes: o 'exile the top card of their library' usa o alvo da cadeia (vazio), não o defensor, e 'During any turn you attacked with a Rogue, you may cast that card' vira uma conjuração durante a resolução em vez de permissão que dura enquanto a carta estiver exilada."
   },
   {
    "carta": "Sen Triplets",
@@ -1928,7 +1931,8 @@
   },
   {
    "carta": "Cloister Gargoyle",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Command the Stage",
@@ -2147,7 +2151,8 @@
   },
   {
    "carta": "Rilsa Rael, Kingpin",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Ruric Thar, Magecrusher",
@@ -2731,7 +2736,8 @@
   },
   {
    "carta": "Vengeful Pharaoh",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Volo, Itinerant Scholar",
@@ -2803,7 +2809,8 @@
   },
   {
    "carta": "Bebop & Rocksteady",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Become Anonymous",
@@ -2848,7 +2855,8 @@
   },
   {
    "carta": "Clowning Around",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Collision of Realms",
@@ -3056,7 +3064,8 @@
   },
   {
    "carta": "Invader Parasite",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Iroh, Tea Master",
@@ -3729,7 +3738,8 @@
   },
   {
    "carta": "Gideon, Champion of Justice",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Glimpse the Cosmos",
@@ -4051,7 +4061,8 @@
   },
   {
    "carta": "Risona, Asari Commander",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Rogues' Gallery",
@@ -4189,7 +4200,8 @@
   },
   {
    "carta": "Temur War Shaman",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "The Ghoul, Gunslinger",
@@ -4999,7 +5011,8 @@
   },
   {
    "carta": "Ichor Aberration",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Immortal Coil",
@@ -5262,7 +5275,8 @@
   },
   {
    "carta": "Pack Attack",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Pattern Buffer Preservation",
@@ -5476,7 +5490,8 @@
   },
   {
    "carta": "Shadow Urchin",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'with one or more counters on it' não é lido no gatilho de morte; ao lê-lo, o 'exile that many cards' vira EventContextAmount e exila 0 — precisa ler os marcadores da criatura que morreu (LKI) antes de fechar a lacuna."
   },
   {
    "carta": "Shadow of Doubt",
@@ -5694,7 +5709,8 @@
   },
   {
    "carta": "Umbris, Fear Manifest",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261213-noite2"
   },
   {
    "carta": "Unblinking Observer",
