@@ -4261,6 +4261,7 @@ mod tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         }
     }
 
@@ -5643,6 +5644,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             ObjectId(100),
@@ -5902,6 +5904,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             ObjectId(100),
@@ -6453,6 +6456,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             ObjectId(100),

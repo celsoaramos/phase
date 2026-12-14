@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::str::FromStr;
 
 use crate::parser::oracle_nom::bridge::nom_on_lower;
 use crate::parser::oracle_nom::error::OracleError;
@@ -2201,14 +2200,11 @@ pub(super) fn map_token_keyword(text: &str) -> Option<Keyword> {
     if trimmed.eq_ignore_ascii_case("all creature types") {
         return Some(Keyword::Changeling);
     }
-    match Keyword::from_str(trimmed) {
-        Ok(Keyword::Unknown(_)) => {
+    match super::super::oracle_keyword::parse_oracle_keyword_from_str(trimmed) {
+        Some(Keyword::Unknown(_)) => {
             super::super::oracle_keyword::parse_granted_keyword_fragment(&trimmed.to_lowercase())
         }
-        Ok(keyword) => Some(keyword),
-        Err(_) => {
-            super::super::oracle_keyword::parse_granted_keyword_fragment(&trimmed.to_lowercase())
-        }
+        keyword => keyword,
     }
 }
 
@@ -2442,7 +2438,7 @@ mod tests {
                 "Create an X/X green Ooze creature token, where X is the sacrificed creature's power.",
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: ObjectScope::CostPaidObject,
+                        scope: ObjectScope::CostPaidObject, target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
             ),
@@ -2450,7 +2446,7 @@ mod tests {
                 "Create an X/X green Ooze creature token, where X is this card's power.",
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: ObjectScope::Source,
+                        scope: ObjectScope::Source, target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
             ),
@@ -3303,8 +3299,8 @@ mod tests {
 
     /// Issue #1424 — The Scarab God activated: 4/4 black Zombie copy exceptions.
     /// CR 707.9d: with no "in addition to its other types" carve-out, color and
-    /// creature subtypes REPLACE the copied values — `SetColor` (not `AddColor`)
-    /// and `RemoveAllSubtypes { Creature }` + `AddType { Creature }`.
+    /// creature subtypes replace the copied values via `SetColor`,
+    /// `RemoveAllSubtypes { Creature }`, and `AddSubtype("Zombie")`.
     #[test]
     fn scarab_god_copy_token_carries_pt_color_and_zombie_modifications() {
         let effect = try_parse_token(
@@ -3335,7 +3331,7 @@ mod tests {
                 set: crate::types::card_type::SubtypeSet::Creature
             }
         )));
-        assert!(additional_modifications.iter().any(|m| matches!(
+        assert!(!additional_modifications.iter().any(|m| matches!(
             m,
             ContinuousModification::AddType {
                 core_type: CoreType::Creature
@@ -3387,7 +3383,7 @@ mod tests {
                 inner.as_ref(),
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: ObjectScope::Source
+                        scope: ObjectScope::Source, ..
                     }
                 }
             )

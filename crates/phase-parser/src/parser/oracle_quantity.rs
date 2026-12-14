@@ -26,7 +26,8 @@ use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
 use super::oracle_ir::context::{
-    DepartureSubjectNoun, ParseContext, PlayerAntecedents, TriggerConditionObjects,
+    DemonstrativeObjectPin, DepartureSubjectNoun, ParseContext, PlayerAntecedents,
+    TriggerConditionObjects,
 };
 use super::oracle_nom::bridge::nom_on_lower;
 use super::oracle_nom::condition::{
@@ -742,6 +743,7 @@ pub(crate) fn parse_quantity_ref_with_context(
         if remainder.trim().is_empty()
             && !matches!(filter, TargetFilter::Any)
             && !is_empty_typed_filter(&filter)
+            && !nom_quantity::has_opponents_zone_card_count_scope(rest)
         {
             return Some(QuantityRef::ObjectCount { filter });
         }
@@ -2047,6 +2049,7 @@ fn anaphoric_power_expr() -> QuantityExpr {
     QuantityExpr::Ref {
         qty: QuantityRef::Power {
             scope: ObjectScope::Anaphoric,
+            target_slot: crate::types::ability::PowerTargetSlot::Derived,
         },
     }
 }
@@ -2128,6 +2131,19 @@ fn parse_demonstrative_power_toughness_sum(
     ))
 }
 
+/// Bind the mana-value grammar to the trigger's demonstrative pin if the
+/// current instruction has no nearer object antecedent.
+pub(crate) fn parse_event_context_mana_value<'a>(
+    input: &'a str,
+    ctx: &ParseContext,
+) -> OracleResult<'a, (QuantityRef, Option<ObjectProperty>)> {
+    let Some(DemonstrativeObjectPin::EventManaValue(subject_types)) = ctx.event_mana_value_pin()
+    else {
+        return Err(super::oracle_nom::error::oracle_err(input));
+    };
+    nom_quantity::parse_event_subject_mana_value(input, subject_types)
+}
+
 /// Parse event-context quantity references from Oracle text fragments.
 /// Returns None for unrecognized patterns (caller falls back to Variable).
 /// CR 706.2 + CR 608.2d: the die result the player chose with
@@ -2144,12 +2160,10 @@ pub(crate) fn parse_event_context_quantity(text: &str) -> Option<QuantityExpr> {
     parse_event_context_quantity_with_context(text, &ParseContext::default())
 }
 
-/// `parse_event_context_quantity` under the caller's player antecedents. The
-/// composite branch and the named-quantity fallbacks each parse under an
-/// antecedent-only clone of `ctx` (`clone_player_antecedents`), so a "that
-/// player" / "they" inside the amount binds the player the caller's scope names
-/// (CR 608.2c) and nothing else of the caller's context reaches the sub-parse;
-/// the clone's diagnostics are dropped with it.
+/// `parse_event_context_quantity` under the caller's player antecedents and
+/// singular event mana-value pin. The composite and named-quantity fallbacks
+/// parse under an antecedent-only clone so relative player pronouns can bind
+/// (CR 608.2c). The clone's diagnostics are dropped with it.
 pub(crate) fn parse_event_context_quantity_with_context(
     text: &str,
     ctx: &ParseContext,
@@ -2320,6 +2334,7 @@ pub(crate) fn parse_event_context_quantity_with_context(
             return Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::Anaphoric,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             })
         }
@@ -2365,6 +2380,11 @@ pub(crate) fn parse_event_context_quantity_with_context(
     if let Ok(("", qty)) = nom_quantity::parse_event_mana_produced_amount(lower) {
         return Some(QuantityExpr::Ref { qty });
     }
+    if let Ok((_, (qty, Some(_)))) =
+        all_consuming(|i| parse_event_context_mana_value(i, ctx)).parse(lower)
+    {
+        return Some(QuantityExpr::Ref { qty });
+    }
 
     // CR 608.2k / CR 608.2c: Decompose possessive noun phrases: "{referent}'s {property}".
     // The prefix classifier (`classify_possessive_referent`) picks the
@@ -2393,7 +2413,13 @@ pub(crate) fn parse_event_context_quantity_with_context(
                         tag("converted mana cost"),
                     )),
                 ),
-                value(QuantityRef::Power { scope }, tag("power")),
+                value(
+                    QuantityRef::Power {
+                        scope,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                    },
+                    tag("power"),
+                ),
                 value(QuantityRef::Toughness { scope }, tag("toughness")),
             ))
             .parse(suffix)
@@ -2448,7 +2474,8 @@ pub(crate) fn parse_event_context_quantity_with_context(
         if !matches!(
             qty,
             QuantityRef::Power {
-                scope: crate::types::ability::ObjectScope::Target
+                scope: crate::types::ability::ObjectScope::Target,
+                ..
             } | QuantityRef::LifeTotal {
                 player: PlayerScope::Target
             }
@@ -4432,6 +4459,21 @@ pub(crate) fn parse_for_each_object_filter_clause_with_context(
         QuantityRef::EnteredThisTurn { filter } => {
             Some(add_filter_property(filter, FilterProp::EnteredThisTurn))
         }
+        qty @ QuantityRef::ZoneCardCount {
+            zone: ZoneRef::Graveyard,
+            scope: CountScope::Controller,
+            ..
+        } => {
+            // CR 108.2b + CR 608.2c: Use the controller's graveyard population
+            // as the copy sources. Keep its zone, holder, and qualifier predicates,
+            // and require each source object to be represented by a card.
+            let population = nom_quantity::population_count_filter(&qty)?;
+            let represented =
+                TypedFilter::default().properties(vec![FilterProp::RepresentedByCard]);
+            Some(TargetFilter::And {
+                filters: vec![population, TargetFilter::Typed(represented)],
+            })
+        }
         _ => None,
     }
 }
@@ -4761,6 +4803,7 @@ mod tests {
             left: Box::new(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::Recipient,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             }),
             right: Box::new(QuantityExpr::Ref {
@@ -4878,7 +4921,7 @@ mod tests {
                 expr,
                 Some(QuantityExpr::Difference { ref left, ref right })
                     if matches!(**left, QuantityExpr::Ref { qty: QuantityRef::Toughness { scope: ObjectScope::Recipient } })
-                    && matches!(**right, QuantityExpr::Ref { qty: QuantityRef::Power { scope: ObjectScope::Recipient } })
+                    && matches!(**right, QuantityExpr::Ref { qty: QuantityRef::Power { scope: ObjectScope::Recipient, .. } })
             ),
             "reversed ordering should still parse to a Difference, got {expr:?}"
         );
@@ -4893,7 +4936,7 @@ mod tests {
             matches!(
                 expr,
                 Some(QuantityExpr::Difference { ref left, ref right })
-                    if matches!(**left, QuantityExpr::Ref { qty: QuantityRef::Power { scope: ObjectScope::Demonstrative } })
+                    if matches!(**left, QuantityExpr::Ref { qty: QuantityRef::Power { scope: ObjectScope::Demonstrative, .. } })
                     && matches!(**right, QuantityExpr::Ref { qty: QuantityRef::Toughness { scope: ObjectScope::Demonstrative } })
             ),
             "bare demonstrative referent must use Demonstrative, got {expr:?}"
@@ -6434,9 +6477,16 @@ mod tests {
         for phrase in [
             "the greatest number of cards an opponent has drawn this turn among cards in your opponents' graveyards",
             "the greatest number of cards an opponent has drawn this turn among cards in opponents' graveyards",
-            "the number of cards in your opponents' graveyards that were put there from the battlefield this turn",
         ] {
             assert_eq!(parse_cda_quantity(phrase), None, "{phrase}");
+        }
+        for preposition in ["in", "from"] {
+            for apostrophe in ["'", "’"] {
+                let phrase = format!(
+                    "the number of cards {preposition} your opponents{apostrophe} graveyards that were put there from the battlefield this turn"
+                );
+                assert_eq!(parse_cda_quantity(&phrase), None, "{phrase}");
+            }
         }
     }
 
@@ -6946,7 +6996,8 @@ mod tests {
             qty,
             QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: crate::types::ability::ObjectScope::Source
+                    scope: crate::types::ability::ObjectScope::Source,
+                    ..
                 }
             }
         ));
@@ -7780,7 +7831,8 @@ mod tests {
             parse_event_context_quantity("its power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::Anaphoric
+                    scope: ObjectScope::Anaphoric,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -7821,6 +7873,7 @@ mod tests {
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::Anaphoric,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
                 QuantityExpr::Ref {
@@ -7894,7 +7947,8 @@ mod tests {
             parse_event_context_quantity("that permanent's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::Demonstrative
+                    scope: ObjectScope::Demonstrative,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8023,7 +8077,8 @@ mod tests {
             parse_event_context_quantity("the sacrificed creature's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::CostPaidObject
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8082,7 +8137,8 @@ mod tests {
             parse_event_context_quantity("the discarded creature's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::CostPaidObject
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8094,7 +8150,8 @@ mod tests {
             parse_event_context_quantity("the destroyed creature's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::CostPaidObject
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8191,7 +8248,8 @@ mod tests {
             parse_event_context_quantity("the sacrificed legendary creature's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::CostPaidObject
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8206,7 +8264,8 @@ mod tests {
             parse_event_context_quantity("the sacrificed token's power"),
             Some(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::CostPaidObject
+                    scope: ObjectScope::CostPaidObject,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             })
         );
@@ -8269,6 +8328,74 @@ mod tests {
                 scope: CountScope::Controller,
                 filter: None,
             }
+        );
+    }
+
+    #[test]
+    fn grist_copy_uses_its_controllers_graveyard_population() {
+        use crate::parser::oracle::parse_oracle_text;
+        use crate::types::ability::{AbilityCost, ContinuousModification, Effect};
+        use crate::types::card_type::SubtypeSet;
+
+        let parsed = parse_oracle_text(
+            "[−6]: For each creature card in your graveyard, create a token that's a copy of it, except it's a 1/1 black and green Insect.",
+            "Grist, the Plague Swarm",
+            &[],
+            &["Planeswalker".into()],
+            &["Grist".into()],
+        );
+        let [ability] = parsed.abilities.as_slice() else {
+            panic!("expected one loyalty ability, got {:?}", parsed.abilities);
+        };
+        assert_eq!(ability.cost, Some(AbilityCost::Loyalty { amount: -6 }));
+        let Effect::CopyTokenOf {
+            target,
+            owner,
+            source_filter,
+            count,
+            additional_modifications,
+            ..
+        } = &*ability.effect
+        else {
+            panic!("expected a copy-token effect, got {:?}", ability.effect);
+        };
+        let population = TypedFilter::new(TypeFilter::Creature).properties(vec![
+            FilterProp::InZone {
+                zone: ZoneRef::Graveyard.zone(),
+            },
+            FilterProp::Owned {
+                controller: ControllerRef::You,
+            },
+        ]);
+        let represented = TypedFilter::default().properties(vec![FilterProp::RepresentedByCard]);
+        assert_eq!(*target, TargetFilter::None);
+        assert_eq!(*owner, TargetFilter::Controller);
+        assert_eq!(
+            *source_filter,
+            Some(TargetFilter::And {
+                filters: vec![
+                    TargetFilter::Typed(population),
+                    TargetFilter::Typed(represented),
+                ],
+            })
+        );
+        assert_eq!(*count, QuantityExpr::Fixed { value: 1 });
+        assert_eq!(ability.repeat_for, None);
+        assert_eq!(
+            additional_modifications.as_slice(),
+            [
+                ContinuousModification::SetPower { value: 1 },
+                ContinuousModification::SetToughness { value: 1 },
+                ContinuousModification::SetColor {
+                    colors: vec![ManaColor::Black, ManaColor::Green],
+                },
+                ContinuousModification::RemoveAllSubtypes {
+                    set: SubtypeSet::Creature,
+                },
+                ContinuousModification::AddSubtype {
+                    subtype: "Insect".into(),
+                },
+            ]
         );
     }
 

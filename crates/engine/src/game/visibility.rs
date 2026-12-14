@@ -1914,6 +1914,7 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     // ID of a card still in a hand (a hidden zone), and Library of Leng can
     // send it to another hidden zone. Server-only for every viewer.
     filtered.pending_single_discard = None;
+    filtered.pending_cleanup_discards = None;
     // CR 101.4 + CR 101.4a: the picks earlier players have already made for a
     // simultaneous instruction stay unrevealed until it is delivered, so no
     // viewer — a later chooser above all — receives them. The projected
@@ -2708,12 +2709,27 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
             // CR 400.2: definition snapshots can disclose hidden-origin source identities.
             *remember_identity = None;
             for candidate in candidates {
+                // CR 400.2 + CR 402.3: a self-replacement source (madness) can
+                // itself be a selected hand card. Knowing its face does not
+                // entitle an observer to learn that it was selected.
+                let source_in_private_zone =
+                    state
+                        .objects
+                        .get(&candidate.source_id)
+                        .is_some_and(|object| {
+                            matches!(object.zone, Zone::Hand | Zone::Library)
+                                && !can_view_private_for_player(object.owner)
+                        });
                 let source_is_hidden = candidate.source_id != ObjectId(0)
                     && (hidden_replacement_candidate_source_ids.contains(&candidate.source_id)
-                        || !filtered.objects.contains_key(&candidate.source_id));
+                        || !filtered.objects.contains_key(&candidate.source_id)
+                        || source_in_private_zone);
                 if source_is_hidden {
                     candidate.source_id = ObjectId(0);
                     candidate.source_name = HIDDEN_CARD_NAME.to_string();
+                    if source_in_private_zone {
+                        candidate.description = HIDDEN_CARD_NAME.to_string();
+                    }
                 }
             }
         }
@@ -3594,13 +3610,14 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
         }
     }
 
-    // CR 400.2 + CR 401.2 + CR 616.1: a replacement-order prompt names exactly the
-    // members of a staged population that hold competing replacement decisions. For a
-    // population leaving a hidden zone (a mill, a discard) that set is a property of
-    // cards nobody may see, and so is its size, so a viewer who may not see the
-    // chooser's private zones receives only the members whose identity is visible to
-    // them. The chooser keeps the real ids to answer, and a public population (the
-    // battlefield) is unchanged.
+    // CR 400.2 + CR 402.3: a revealed hand/library card is still in a hidden
+    // zone. Publishing its membership in a staged selection leaks the choice,
+    // independently of whether the viewer already knows its identity.
+    // Sibling ReplacementChoice also scrubs private-zone sources above: a
+    // self-replacement source can be the selected member itself.
+    // Cleanup's team-order NamedChoice carries only seat ids. Held decisions,
+    // staged batch members and cleanup picks live in server-only cursors cleared
+    // above. Public-zone order populations still use the identity visibility gate.
     if let WaitingFor::ReplacementDecisionOrder {
         player,
         ref objects,
@@ -3612,7 +3629,12 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
                 objects: objects
                     .iter()
                     .copied()
-                    .filter(|id| interaction_object_identity_is_visible(&filtered, *id))
+                    .filter(|id| {
+                        !state.objects.get(id).is_some_and(|object| {
+                            matches!(object.zone, Zone::Hand | Zone::Library)
+                                && !can_view_private_for_player(object.owner)
+                        }) && interaction_object_identity_is_visible(&filtered, *id)
+                    })
                     .collect(),
             };
         }
@@ -3986,6 +4008,10 @@ fn filter_state_for_scope(state: &GameState, viewer: Option<PlayerId>) -> GameSt
     filtered
         .priority_passing_modes
         .retain(|pid, _| viewer.is_some_and(|viewer| *pid == viewer));
+    // The interruption latch is private to the actor it interrupted.
+    filtered
+        .priority_passing_interrupted
+        .retain(|pid| viewer.is_some_and(|viewer| *pid == viewer));
     filtered
         .replacement_auto_choices
         .retain(|record| viewer == Some(record.key.player));
@@ -5220,7 +5246,8 @@ fn redact_ability_triggered_causes(event: &mut GameEvent, hidden_ids: &HashSet<O
 ///
 /// Not carriers because no viewer receives them: `pending_cost_move_resume`,
 /// `pending_deferred_life_cost_resume`, `pending_triggered_mana_resume`,
-/// `pending_discard_batch`, `pending_single_discard`, `resolution_stack` and the other private resume cursors
+/// `pending_discard_batch`, `pending_single_discard`, `pending_cleanup_discards`,
+/// `resolution_stack` and the other private resume cursors
 /// cleared above, `payment_transaction` (`None` in every projection); not serialized:
 /// `pending_discard_for_cost`, `resolving_player_scope_tail`,
 /// `resolving_created_token_seats`;
@@ -5449,6 +5476,10 @@ fn redact_mana_ability_resume_payment(
         | ManaAbilityResume::ManaPayment { .. }
         | ManaAbilityResume::ManaSourceSelection { .. }
         | ManaAbilityResume::CombatTaxPayment { .. }
+        // CR 608.2d: the parked optional-effect prompt carries only its
+        // display fields — the resolution authority stays in the parked
+        // `OptionalEffectFrame` on the resolution stack.
+        | ManaAbilityResume::OptionalEffectPayment { .. }
         | ManaAbilityResume::PhyrexianCastPayment { .. }
         | ManaAbilityResume::FinalizePendingManaPayment { .. } => {}
     }
@@ -6334,6 +6365,7 @@ fn redact_face_down_identity_from_observer(obj: &mut crate::game::game_object::G
 /// "opponent is ordering N triggers" indicator.
 fn redact_pending_trigger_for_observer(pending: &mut crate::game::triggers::PendingTrigger) {
     pending.trigger_event = None;
+    pending.damage_total = None;
     pending.modal = None;
     pending.distribute = None;
     pending.mode_abilities.clear();
@@ -6823,6 +6855,7 @@ mod tests {
                 description: None,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -7261,6 +7294,7 @@ mod tests {
                 description: None,
                 source_name: "Paid Permanent".to_string(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -7501,6 +7535,7 @@ mod tests {
                     description: None,
                     source_name: "Paid Permanent".to_string(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -9500,6 +9535,23 @@ mod tests {
                 }
             ));
         }
+        let mut state = fixture.state.clone();
+        state.pending_cleanup_discards = Some(Box::default());
+        let authoritative = serde_json::to_value(&state).expect("authoritative state serializes");
+        assert!(authoritative.get("pending_cleanup_discards").is_some());
+        for view in state
+            .players
+            .iter()
+            .map(|p| filter_state_for_viewer(&state, p.id))
+            .chain(std::iter::once(filter_state_for_unseated_viewer(&state)))
+        {
+            assert!(view.pending_cleanup_discards.is_none());
+            assert!(serde_json::to_value(&view)
+                .unwrap()
+                .get("pending_cleanup_discards")
+                .is_none());
+        }
+        assert_eq!(serde_json::to_value(&state).unwrap(), authoritative);
     }
 
     /// CR 702.50a + CR 707.10 + CR 400.2: an in-flight Epic upkeep copy names its
@@ -9818,6 +9870,27 @@ mod tests {
             p0.priority_passing_mode(PlayerId(1)),
             PriorityPassingMode::Standard
         );
+    }
+
+    #[test]
+    fn interrupted_auto_pass_window_is_visible_only_to_its_owner() {
+        use crate::types::game_state::PriorityPassingMode;
+
+        let mut state = GameState::new(FormatConfig::standard(), 3, 42);
+        for player in [PlayerId(0), PlayerId(1)] {
+            state
+                .priority_passing_modes
+                .insert(player, PriorityPassingMode::AutoPass);
+            state.priority_passing_interrupted.insert(player);
+        }
+
+        let p0 = filter_state_for_viewer(&state, PlayerId(0));
+        assert_eq!(
+            p0.priority_passing_interrupted,
+            std::collections::BTreeSet::from([PlayerId(0)])
+        );
+        let spectator = filter_state_for_unseated_viewer(&state);
+        assert!(spectator.priority_passing_interrupted.is_empty());
     }
 
     fn dummy_pending_cast(
@@ -10726,6 +10799,7 @@ mod tests {
                     description: None,
                     source_name: "Birgi, God of Storytelling".to_string(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -14713,8 +14787,10 @@ mod tests {
                         trigger_event: None,
                         trigger_events: Vec::new(),
                         trigger_match_count: None,
+                        damage_total: None,
                         return_result_occurrence: None,
                         replacement_action: None,
+                        prompt_owner: crate::types::OptionalEffectPromptOwner::Frame,
                     }),
                     selected: vec![ObjectIncarnationRef::from_object(&state.objects[&hidden])],
                 },
@@ -17466,6 +17542,7 @@ mod tests {
                     description: None,
                     source_name: String::new(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -17504,6 +17581,7 @@ mod tests {
                         description: None,
                         source_name: String::new(),
                         subject_match_count: None,
+                        damage_total: None,
                         die_result: None,
                         provenance: None,
                     },

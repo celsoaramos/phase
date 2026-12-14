@@ -6782,8 +6782,10 @@ pub(crate) mod tests {
             trigger_event: Some(optional_event),
             trigger_events: Vec::new(),
             trigger_match_count: None,
+            damage_total: None,
             return_result_occurrence: None,
             replacement_action: None,
+            prompt_owner: engine::types::OptionalEffectPromptOwner::Frame,
         });
         state.stack.push_back(StackEntry {
             id: ObjectId(600),
@@ -6797,6 +6799,7 @@ pub(crate) mod tests {
                 description: None,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },

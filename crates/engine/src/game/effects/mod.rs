@@ -618,6 +618,13 @@ pub fn matches_player_scope(
                         .as_ref()
                         .and_then(|e| crate::game::targeting::extract_player_from_event(e, state))
                         .is_some_and(|pid| pid == p.id),
+                    // CR 608.2k + CR 608.2h + CR 109.4: the trigger event object's
+                    // controller, live or last-known; names nobody outside a trigger.
+                    PlayerFilter::TriggeringSourceController => state
+                        .current_trigger_event
+                        .as_ref()
+                        .and_then(|e| crate::game::targeting::event_referent_controller(state, e))
+                        .is_some_and(|pid| pid == p.id),
                     // CR 120.3 + CR 603.2c: Each opponent other than the triggering opponent.
                     // Falls back to plain Opponent semantics when no trigger event is in scope.
                     PlayerFilter::OpponentOtherThanTriggering => {
@@ -3324,6 +3331,7 @@ fn drain_pending_change_zone_iteration(state: &mut GameState, events: &mut Vec<G
             mut moved_count,
             face_down_profile,
             with_entry_effect,
+            host_restriction,
             library_placement,
             library_reorder,
             library_shuffle,
@@ -3459,6 +3467,8 @@ fn drain_pending_change_zone_iteration(state: &mut GameState, events: &mut Vec<G
                 // CR 611.2e + CR 614.12: restore the with-entry effect derived at
                 // the instruction's resolver entry; never re-derived.
                 with_entry_effect: with_entry_effect.clone(),
+                // CR 303.4f: restore the instruction's host restriction; never re-derived.
+                host_restriction: host_restriction.clone(),
                 library_placement: library_placement.clone(),
                 library_shuffle,
                 enter_attached_to,
@@ -3563,6 +3573,7 @@ fn drain_pending_change_zone_iteration(state: &mut GameState, events: &mut Vec<G
                             // across a further pause so resumed members stay face down.
                             face_down_profile: ctx.face_down_profile.clone(),
                             with_entry_effect: ctx.with_entry_effect.clone(),
+                            host_restriction: ctx.host_restriction.clone(),
                             library_placement: ctx.library_placement.clone(),
                             library_shuffle: ctx.library_shuffle,
                             enter_attached_to: ctx.enter_attached_to,
@@ -3621,6 +3632,7 @@ fn drain_pending_change_zone_iteration(state: &mut GameState, events: &mut Vec<G
                             // across a further pause so resumed members stay face down.
                             face_down_profile: ctx.face_down_profile.clone(),
                             with_entry_effect: ctx.with_entry_effect.clone(),
+                            host_restriction: ctx.host_restriction.clone(),
                             library_placement: ctx.library_placement.clone(),
                             library_shuffle: ctx.library_shuffle,
                             enter_attached_to: ctx.enter_attached_to,
@@ -5294,7 +5306,7 @@ fn effect_reads_instruction_referent(effect: &Effect) -> bool {
         reads |= quantity.any_ref(&mut |qty| {
             matches!(
                 qty,
-                QuantityRef::Power { scope }
+                QuantityRef::Power { scope, .. }
                 | QuantityRef::Toughness { scope }
                 | QuantityRef::ObjectManaValue { scope }
                     if matches!(scope, ObjectScope::Demonstrative | ObjectScope::Anaphoric)
@@ -5927,6 +5939,7 @@ fn build_reflexive_pending_trigger(
         description,
         may_trigger_origin: ability.may_trigger_origin.clone(),
         subject_match_count: freeze_reflexive_event_count(state, controller, source_id),
+        damage_total: None,
         die_result: state.die_result_this_resolution,
         provenance: None,
         ability: Box::new(ability),
@@ -6187,7 +6200,7 @@ fn try_materialize_reflexive_trigger_inner(
             damage_source: Some(crate::types::ability::DamageSource::Referent { object }),
             amount:
                 QuantityExpr::Ref {
-                    qty: QuantityRef::Power { scope },
+                    qty: QuantityRef::Power { scope, .. },
                 },
             ..
         } = &mut pinned.effect
@@ -6383,6 +6396,7 @@ fn try_materialize_reflexive_trigger_inner(
         // into the later fresh-`apply()` target-assign instead of collapsing
         // to 0.
         subject_match_count: freeze_reflexive_event_count(state, controller, source_id),
+        damage_total: None,
         // CR 706.2 + CR 603.12: capture the live die-roll result from the
         // creating ability so the reflexive entry can re-stamp it when it
         // resolves as its own stack object.
@@ -9502,9 +9516,11 @@ fn resolve_optional_effect_decision_step(
     // answer, a remembered answer, a payment-branch choice — lands here before
     // optionality lowers and any head component is spent, so an option no
     // probed funding confirms resolves declined, never partially paid.
+    // CR 608.2d: recheck the optional loss when accepting a restored choice.
     if choice == AutoMayChoice::Accept
         && ability.optional
-        && !accepted_conjunction_commits(state, &ability)
+        && (!accepted_conjunction_commits(state, &ability)
+            || life::optional_loss_is_infeasible(state, &ability, None))
     {
         return resolve_optional_effect_decision_step(
             state,
@@ -10332,7 +10348,10 @@ fn declined_search_quantity_ref_dependency(
     }
     match reference {
         QuantityRef::CountersOn { scope, .. }
-        | QuantityRef::Power { scope }
+        | QuantityRef::Power {
+            scope,
+            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+        }
         | QuantityRef::BasePower { scope }
         | QuantityRef::Intensity { scope }
         | QuantityRef::Toughness { scope }
@@ -10354,7 +10373,11 @@ fn declined_search_quantity_ref_dependency(
         | QuantityRef::FilteredTrackedSetSize {
             caused_by: None, ..
         } => true,
-        QuantityRef::TargetObjectManaValue { filter } => {
+        QuantityRef::Power {
+            target_slot: crate::types::ability::PowerTargetSlot::Announces(filter),
+            ..
+        }
+        | QuantityRef::TargetObjectManaValue { filter } => {
             !information || declined_search_filter_dependency(state, filter, information, context)
         }
         QuantityRef::TargetControllerCounter { .. } => !context
@@ -15903,6 +15926,7 @@ fn scope_keeps_scoped_whole_hand_shuffle_local(scope: &PlayerFilter) -> bool {
         // Event-context and trigger anchors.
         | PlayerFilter::DefendingPlayer
         | PlayerFilter::TriggeringPlayer
+        | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -16080,7 +16104,7 @@ fn quantity_ref_references_demonstrative(qty: &QuantityRef) -> bool {
     let scope = match qty {
         QuantityRef::ObjectManaValue { scope }
         | QuantityRef::BasePower { scope }
-        | QuantityRef::Power { scope }
+        | QuantityRef::Power { scope, .. }
         | QuantityRef::Toughness { scope }
         | QuantityRef::CountersOn { scope, .. }
         | QuantityRef::ObjectColorCount { scope }
@@ -16848,7 +16872,7 @@ fn collect_clause_minimum_refs<'a>(expr: &'a QuantityExpr, out: &mut Vec<&'a Qua
         QuantityExpr::Ref { qty } => {
             if matches!(
                 qty,
-                QuantityRef::Power { scope: ObjectScope::RingBearer }
+                QuantityRef::Power { scope: ObjectScope::RingBearer, .. }
                     | QuantityRef::ControlledByEachPlayer { .. }
                     | QuantityRef::HandSize {
                         player: PlayerScope::AllPlayers { .. }
@@ -19328,6 +19352,7 @@ fn player_filter_references_tracked_set(filter: &PlayerFilter) -> bool {
         | PlayerFilter::HighestSpeed
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
+        | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -22828,7 +22853,7 @@ fn optional_conjunction_head(
                 // undecided until that choice and the hand is not decided.
                 (_, true)
                 // An unresolvable payer falls to the PayCost affordability arm
-                // of [`optional_effect_is_infeasible`].
+                // of [`OptionalFeasibility::optional_effect_is_infeasible`].
                 | (None, _) => {
                     prefix.hand_may_grow = true;
                     Some((prefix, ConjunctionHeadFunding::Unfunded))
@@ -23089,24 +23114,8 @@ fn conjunct_steps_are_infeasible(
     false
 }
 
-/// CR 608.2d: "A player can't choose an impossible option." An optional effect
-/// whose only reachable outcome is a no-op must not be offered as a "you may"
-/// prompt at all. Each arm below proves infeasibility through its authoritative
-/// typed state: a missing chosen counter kind, no removable matching counter,
-/// an exact `ParentTarget` hand-off (including a `ParentTarget` `Bounce`) that
-/// records no produced object, a self-referent or event-referent move whose
-/// object can no longer move, an untargeted "it" whose inferred referent is a
-/// source the ability can no longer find (CR 400.7), a resolution-time zone pick
-/// with no eligible object, a reveal of a library top that would reveal no card,
-/// a blight with no creature that can take the counters, a sacrifice with no
-/// legal candidate permanent (CR 701.21a), an unbound linked-exile referent
-/// ("the exiled card") with no card in exile, or a conjoined step that can't be
-/// performed in full
-/// ([`optional_conjunction_is_infeasible`]). Suppressing the prompt lets the
-/// effect resolve as its defined no-op instead.
-fn optional_effect_is_infeasible(state: &GameState, ability: &ResolvedAbility) -> bool {
-    optional_effect_infeasibility(state, ability).is_some()
-}
+#[cfg(test)]
+use tests::optional_effect_is_infeasible;
 
 /// Why an optional instruction can't be chosen
 /// ([`optional_effect_infeasibility`]).
@@ -23119,11 +23128,12 @@ enum OptionalInfeasibility {
     Instruction,
 }
 
-/// [`optional_effect_is_infeasible`] with the reason, so a caller that routes
+/// [`OptionalFeasibility::optional_effect_is_infeasible`] with the reason, so a caller that routes
 /// on it judges the conjunction once.
 fn optional_effect_infeasibility(
     state: &GameState,
     ability: &ResolvedAbility,
+    pending: Option<&crate::types::game_state::StackEntry>,
 ) -> Option<OptionalInfeasibility> {
     // CR 603.5 + CR 608.2d: an optional instruction on the source's
     // "enchanted/equipped X" is decided as it resolves; with no live host to
@@ -23141,12 +23151,18 @@ fn optional_effect_infeasibility(
     if optional_conjunction_is_infeasible(state, ability) {
         return Some(OptionalInfeasibility::Conjunction);
     }
-    optional_instruction_is_infeasible(state, ability).then_some(OptionalInfeasibility::Instruction)
+    optional_instruction_is_infeasible(state, ability, pending)
+        .then_some(OptionalInfeasibility::Instruction)
 }
 
-/// The instruction-level arms of [`optional_effect_is_infeasible`].
-fn optional_instruction_is_infeasible(state: &GameState, ability: &ResolvedAbility) -> bool {
+/// The instruction-level arms of [`OptionalFeasibility::optional_effect_is_infeasible`].
+fn optional_instruction_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    pending: Option<&crate::types::game_state::StackEntry>,
+) -> bool {
     match &ability.effect {
+        Effect::LoseLife { .. } => life::optional_loss_is_infeasible(state, ability, pending),
         // CR 101.2 + CR 608.2d: declining a prohibited search also skips its
         // optional delivery and shuffle.
         Effect::SearchLibrary { .. } => {
@@ -23892,22 +23908,46 @@ pub(crate) fn declined_by_every_seat_branch(ability: &ResolvedAbility) -> Option
 /// `resolve_chain_body` has ALREADY run the probe by the time it reaches the gate — it needs
 /// the value for the `CastFromZone` decline early-return that precedes both the CR 101.4
 /// fan-out and the gate — so it passes [`OptionalFeasibility::Known`] and production never
-/// probes twice. That matters: [`optional_effect_is_infeasible`]'s `CastFromZone` arm clones
+/// probes twice. That matters: [`OptionalFeasibility::optional_effect_is_infeasible`]'s `CastFromZone` arm clones
 /// the whole `GameState` per bound object and runs a full `cast_from_zone::resolve` dry-run.
-/// Every other caller passes [`OptionalFeasibility::Probe`], which runs only after the cheap
-/// conjuncts have all passed.
-///
-/// A TWO-VARIANT DOMAIN ENUM RATHER THAN `Option<bool>`, and the reason is naming, not
-/// CLAUDE.md's `bool` prohibition (`Option<T>` is on its approved list): `Known(bool)` says
-/// *"the caller already ran the probe and this is its answer"* while `Probe` says *"run it
-/// here, after the cheap conjuncts"*. With `Option<bool>`, `None` would mean "probe here" only
-/// by convention — undocumented at every call site and indistinguishable from "no opinion".
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OptionalFeasibility {
-    /// The caller ran [`optional_effect_is_infeasible`] and hands its answer over.
+/// The shortcut enumerator probes a specific pending entry after the cheaper gate
+/// checks. Its trigger event supplies the prospective recipient before resolution.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OptionalFeasibility<'a> {
+    /// The caller ran [`OptionalFeasibility::optional_effect_is_infeasible`] and hands its answer over.
     Known(bool),
     /// Run the probe here, LAST — after every cheap conjunct has passed.
+    #[cfg(test)]
     Probe,
+    /// Judge the trigger against the event carried by this particular stack entry.
+    ProbeEntry(&'a crate::types::game_state::StackEntry),
+}
+
+impl OptionalFeasibility<'_> {
+    /// CR 608.2d: "A player can't choose an impossible option." An optional effect
+    /// whose only reachable outcome is a no-op must not be offered as a "you may"
+    /// prompt at all. Each arm below proves infeasibility through its authoritative
+    /// typed state: a missing chosen counter kind, no removable matching counter,
+    /// an exact `ParentTarget` hand-off (including a `ParentTarget` `Bounce`) that
+    /// records no produced object, a self-referent or event-referent move whose
+    /// object can no longer move, an untargeted "it" whose inferred referent is a
+    /// source the ability can no longer find (CR 400.7), a resolution-time zone pick
+    /// with no eligible object, a reveal of a library top that would reveal no card,
+    /// a blight with no creature that can take the counters, a sacrifice with no
+    /// legal candidate permanent (CR 701.21a), an unbound linked-exile referent
+    /// ("the exiled card") with no card in exile, or a conjoined step that can't be
+    /// performed in full
+    /// ([`optional_conjunction_is_infeasible`]). Suppressing the prompt lets the
+    /// effect resolve as its defined no-op instead.
+    fn optional_effect_is_infeasible(self, state: &GameState, ability: &ResolvedAbility) -> bool {
+        let pending = match self {
+            Self::Known(known) => return known,
+            Self::ProbeEntry(entry) => Some(entry),
+            #[cfg(test)]
+            Self::Probe => None,
+        };
+        optional_effect_infeasibility(state, ability, pending).is_some()
+    }
 }
 
 /// CR 603.5 + CR 608.2c + CR 608.2d + CR 603.12a — THE single authority for *"does this
@@ -23988,7 +24028,7 @@ pub(crate) fn resolution_optional_payment_options(
 pub(crate) fn upfront_optional_gate(
     state: &GameState,
     ability: &ResolvedAbility,
-    feasibility: OptionalFeasibility,
+    feasibility: OptionalFeasibility<'_>,
 ) -> Option<UpfrontOptionalGate> {
     if !ability.optional || ability.optional_for.is_some() {
         return None;
@@ -24004,11 +24044,7 @@ pub(crate) fn upfront_optional_gate(
     if crate::game::triggers::indicated_action_already_taken(state, ability) {
         return None;
     }
-    let infeasible = match feasibility {
-        OptionalFeasibility::Known(known) => known,
-        OptionalFeasibility::Probe => optional_effect_is_infeasible(state, ability),
-    };
-    if infeasible {
+    if feasibility.optional_effect_is_infeasible(state, ability) {
         return None;
     }
     // CR 102.1 + CR 800.4a: a "may" whose prompt player is the ability's bound
@@ -26390,8 +26426,9 @@ fn target_choice_positions_read_created_referent(
                         max_choices: _,
                         otherwise_max_choices: _,
                     }
-                    | ModalSelectionConstraint::ConditionalChosenSelection {
-                        condition: ModalSelectionCondition::Static { condition },
+                    | ModalSelectionConstraint::ConditionalSelection {
+                        condition,
+                        selection: _,
                     } => static_condition_reads_filter_population(condition, leaf),
                     // Its additional-cost reading carries no filter.
                     ModalSelectionConstraint::ConditionalMaxChoices {
@@ -31321,6 +31358,45 @@ fn resolve_chain_body(
             } else {
                 None
             };
+            // CR 608.2c + CR 406.2 + CR 400.7j + CR 122.1: A detached
+            // "put a counter on each of them" rider finds the cards this
+            // completed exile instruction moved across all seats. Per-seat
+            // referents stayed in their seat legs (the splitter keeps them);
+            // a trigger's own player binding doesn't make a tail per-seat.
+            // Only this synchronous completion binds: no exile redirect in the
+            // card pool pauses `ExileTop` (see `exile_top.rs`), so the resumed
+            // route never reaches this rider.
+            if let Some(tail) = after_scope.as_deref_mut() {
+                if matches!(scoped_template.effect, Effect::ExileTop { .. })
+                    && matches!(
+                        tail.effect,
+                        Effect::PutCounter {
+                            target: TargetFilter::ParentTarget,
+                            ..
+                        }
+                    )
+                    && tail.player_scope.is_none()
+                    && !bound_to_a_player_by_an_instruction(tail)
+                    && tail.targets.is_empty()
+                    && tail.target_incarnations.is_empty()
+                {
+                    let exiled = affected_objects_from_events(
+                        state,
+                        ability,
+                        &scoped_template.effect,
+                        &events[scoped_events_before..],
+                    );
+                    // CR 609.3: With no cards exiled, skip the counter rider
+                    // and continue with the next instruction.
+                    if exiled.is_empty() {
+                        after_scope = tail.sub_ability.take();
+                    } else {
+                        tail.set_unpinned_targets(
+                            exiled.into_iter().map(TargetRef::Object).collect(),
+                        );
+                    }
+                }
+            }
             if let Some(mut after_scope) = after_scope {
                 bind_resolution_exile_batch_paths(&mut after_scope, &batches.linked_exile);
                 progress = resolve_after_scope_with_created_seats(
@@ -31725,7 +31801,7 @@ fn resolve_chain_body(
     // no committable counter move while a later member remains offerable.
     let optional_infeasibility = (ability.optional
         && !optionality_is_per_iteration(state, ability))
-    .then(|| optional_effect_infeasibility(state, ability))
+    .then(|| optional_effect_infeasibility(state, ability, None))
     .flatten();
     let optional_is_infeasible = optional_infeasibility.is_some();
 
@@ -31784,7 +31860,10 @@ fn resolve_chain_body(
             // its payload is not suppressed by an impossible accept.
             | Effect::TargetOnly { .. }
     ) || (ability.optional_for.is_none()
-        && matches!(&ability.effect, Effect::PutCounter { .. }));
+        && matches!(
+            &ability.effect,
+            Effect::PutCounter { .. } | Effect::LoseLife { .. }
+        ));
     // CR 608.2d + CR 118.3: an optional sacrifice that cannot be paid in full
     // (no legal selection of the printed count) is a declined option. Falling
     // through would let the resolver sacrifice the short pool and run the
@@ -38975,6 +39054,7 @@ fn scoped_player_matches_filter(
         | PlayerFilter::ZoneChangedThisWay
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
+        | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
         | PlayerFilter::OpponentOfTriggeringPlayer
@@ -39524,6 +39604,14 @@ fn resolve_add_pending_enters_modifications(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    pub(super) fn optional_effect_is_infeasible(
+        state: &GameState,
+        ability: &ResolvedAbility,
+    ) -> bool {
+        OptionalFeasibility::Probe.optional_effect_is_infeasible(state, ability)
+    }
+
     use crate::database::synthesis::synthesize_extort;
     use crate::game::scenario::{GameScenario, P0, P1};
     use crate::types::ability::{
@@ -44596,6 +44684,7 @@ mod tests {
                     library_position: Some(crate::types::ability::LibraryPosition::Bottom),
                     library_shuffle: Default::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
                 vec![],
                 ObjectId(1),
@@ -48702,6 +48791,7 @@ mod tests {
                     library_position: None,
                     library_shuffle: crate::types::ability::LibraryShuffleMode::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
             ),
             (
@@ -51742,8 +51832,10 @@ mod tests {
             trigger_event: None,
             trigger_events: Vec::new(),
             trigger_match_count: None,
+            damage_total: None,
             return_result_occurrence: None,
             replacement_action: None,
+            prompt_owner: crate::types::OptionalEffectPromptOwner::Frame,
         });
         state.waiting_for = WaitingFor::OptionalEffectChoice {
             player: PlayerId(0),
@@ -51790,8 +51882,10 @@ mod tests {
                 trigger_event: None,
                 trigger_events: Vec::new(),
                 trigger_match_count: None,
+                damage_total: None,
                 return_result_occurrence: None,
                 replacement_action: None,
+                prompt_owner: crate::types::OptionalEffectPromptOwner::Frame,
             });
             state.waiting_for = WaitingFor::OptionalEffectChoice {
                 player: PlayerId(0),
@@ -53624,6 +53718,7 @@ mod tests {
                 count: QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: crate::types::ability::ObjectScope::CostPaidObject,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
                 target: TargetFilter::Controller,
@@ -53637,6 +53732,7 @@ mod tests {
                 amount: QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: crate::types::ability::ObjectScope::CostPaidObject,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
                 player: TargetFilter::Controller,
@@ -57923,6 +58019,7 @@ mod tests {
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
                 vec![],
                 ObjectId(900),
@@ -59621,6 +59718,7 @@ mod tests {
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
                 vec![],
                 ObjectId(900),
@@ -59730,6 +59828,7 @@ mod tests {
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
                 vec![],
                 ObjectId(901),
@@ -59813,6 +59912,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             ObjectId(902),
@@ -62400,6 +62500,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             source,
@@ -62471,6 +62572,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             source,
@@ -62556,6 +62658,7 @@ mod tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             vec![],
             source,
@@ -63070,6 +63173,179 @@ mod tests {
         assert!(!matches(PlayerId(1), &PlayerFilter::TargetPlayer));
     }
 
+    /// A P1-owned creature (a textless filler body) moves from P1's hand to the
+    /// battlefield; the `ZoneChanged` its entry emits is installed as the current
+    /// trigger event, as for Pandemonium's "Whenever a creature enters".
+    fn creature_entered_trigger_fixture() -> (GameState, ObjectId) {
+        let mut state = GameState::new_two_player(42);
+        let creature = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(1),
+            "Entering Creature".to_string(),
+            Zone::Hand,
+        );
+        let obj = state.objects.get_mut(&creature).unwrap();
+        obj.card_types.core_types.push(CoreType::Creature);
+        obj.base_card_types = obj.card_types.clone();
+        let mut events = Vec::new();
+        crate::game::zones::move_to_zone(&mut state, creature, Zone::Battlefield, &mut events);
+        let entered = events
+            .into_iter()
+            .find(
+                |e| matches!(e, GameEvent::ZoneChanged { object_id, .. } if *object_id == creature),
+            )
+            .expect("reach guard: the entry emits a ZoneChanged event");
+        state.current_trigger_event = Some(entered);
+        (state, creature)
+    }
+
+    /// CR 608.2h + CR 608.2k + CR 109.4: Pandemonium — "Whenever a creature
+    /// enters, that creature's controller may have it deal damage equal to its
+    /// power to any target of their choice." While the creature is on the
+    /// battlefield, "that creature's controller" is its CURRENT controller: a
+    /// control change before resolution (Ray of Command in response) moves the
+    /// referent. `TriggeringPlayer` reads the zone change's arrival snapshot
+    /// instead, so the two readings diverge.
+    #[test]
+    fn triggering_source_controller_reads_the_entered_creatures_current_controller() {
+        let (mut state, creature) = creature_entered_trigger_fixture();
+        // The trigger is controlled by Pandemonium's controller (P0), not by the
+        // entering creature's controller.
+        let matches = |state: &GameState, player: PlayerId, scope: &PlayerFilter| {
+            matches_player_scope(state, player, scope, PlayerId(0), ObjectId(100))
+        };
+        let tsc = PlayerFilter::TriggeringSourceController;
+
+        // (a) Reach guard: the entered creature's controller (P1).
+        assert!(matches(&state, PlayerId(1), &tsc));
+        assert!(!matches(&state, PlayerId(0), &tsc));
+
+        // (b) P0 gains control of the creature before the trigger resolves.
+        state.objects.get_mut(&creature).unwrap().controller = PlayerId(0);
+        assert!(
+            matches(&state, PlayerId(0), &tsc),
+            "the referent follows the creature's current controller"
+        );
+        assert!(!matches(&state, PlayerId(1), &tsc));
+
+        // (c) Contrast: `TriggeringPlayer` keeps the arrival snapshot (P1).
+        assert!(matches(
+            &state,
+            PlayerId(1),
+            &PlayerFilter::TriggeringPlayer
+        ));
+        assert!(!matches(
+            &state,
+            PlayerId(0),
+            &PlayerFilter::TriggeringPlayer
+        ));
+    }
+
+    /// CR 608.2h + CR 109.4: Fecundity — "Whenever a creature dies, that
+    /// creature's controller may draw a card." The creature has left the
+    /// battlefield, so its controller is read as it last existed there: for a
+    /// stolen creature that is the thief (P0), not the owner (P1).
+    #[test]
+    fn triggering_source_controller_reads_a_dead_creatures_last_controller() {
+        let mut state = GameState::new_two_player(42);
+        let creature = create_object(
+            &mut state,
+            CardId(1),
+            PlayerId(1),
+            "Stolen Creature".to_string(),
+            Zone::Battlefield,
+        );
+        let obj = state.objects.get_mut(&creature).unwrap();
+        obj.card_types.core_types.push(CoreType::Creature);
+        obj.base_card_types = obj.card_types.clone();
+        obj.controller = PlayerId(0);
+        let mut events = Vec::new();
+        crate::game::zones::move_to_zone(&mut state, creature, Zone::Graveyard, &mut events);
+        let died = events
+            .into_iter()
+            .find(
+                |e| matches!(e, GameEvent::ZoneChanged { object_id, .. } if *object_id == creature),
+            )
+            .expect("reach guard: the death emits a ZoneChanged event");
+        // Reach guard: both readings exist and differ, so the assertion below
+        // is not vacuous.
+        assert_eq!(state.objects[&creature].zone, Zone::Graveyard);
+        assert_eq!(state.objects[&creature].controller, PlayerId(1));
+        assert_eq!(state.lki_cache[&creature].controller, PlayerId(0));
+        state.current_trigger_event = Some(died);
+
+        let tsc = PlayerFilter::TriggeringSourceController;
+        assert!(
+            matches_player_scope(&state, PlayerId(0), &tsc, PlayerId(1), ObjectId(100)),
+            "the last controller on the battlefield"
+        );
+        assert!(!matches_player_scope(
+            &state,
+            PlayerId(1),
+            &tsc,
+            PlayerId(1),
+            ObjectId(100)
+        ));
+    }
+
+    /// CR 608.2k: with no trigger event there is no "that creature", so the
+    /// referent names nobody (never the ability's controller); the predicate's
+    /// shared eliminated-player guard also excludes a controller who has left
+    /// the game.
+    #[test]
+    fn triggering_source_controller_names_nobody_without_an_event_or_after_elimination() {
+        let (mut state, creature) = creature_entered_trigger_fixture();
+        state.objects.get_mut(&creature).unwrap().controller = PlayerId(0);
+        // The trigger controller is P1, so a fallback to it would be visible.
+        let matches = |state: &GameState, player: PlayerId| {
+            matches_player_scope(
+                state,
+                player,
+                &PlayerFilter::TriggeringSourceController,
+                PlayerId(1),
+                ObjectId(100),
+            )
+        };
+        assert!(matches(&state, PlayerId(0)), "reach guard");
+
+        state.players[0].is_eliminated = true;
+        assert!(!matches(&state, PlayerId(0)));
+        assert!(!matches(&state, PlayerId(1)));
+
+        state.players[0].is_eliminated = false;
+        state.current_trigger_event = None;
+        assert!(!matches(&state, PlayerId(0)));
+        assert!(!matches(&state, PlayerId(1)));
+    }
+
+    /// CR 608.2h + CR 608.2k: Pandemonium's trigger is controlled by
+    /// Pandemonium's controller (P1) while "that creature's controller" is the
+    /// entering creature's controller (P0 after the control change). Every
+    /// ability-aware route agrees with the predicate and never falls back to
+    /// the ability's controller.
+    #[test]
+    fn triggering_source_controller_routes_agree_with_the_predicate() {
+        let (mut state, creature) = creature_entered_trigger_fixture();
+        state.objects.get_mut(&creature).unwrap().controller = PlayerId(0);
+        let tsc = PlayerFilter::TriggeringSourceController;
+        let ability = ResolvedAbility::new(Effect::NoOp, vec![], ObjectId(100), PlayerId(1));
+        let routes = |state: &GameState| {
+            (
+                crate::game::effects::speed_effects::players_for_filter(state, &tsc, &ability),
+                player_scope_members(state, &tsc, &ability, vec![PlayerId(0), PlayerId(1)]),
+                crate::game::quantity::player_count_matching_ids_for_ability(state, &tsc, &ability),
+            )
+        };
+        assert_eq!(
+            routes(&state),
+            (vec![PlayerId(0)], vec![PlayerId(0)], vec![PlayerId(0)])
+        );
+
+        state.current_trigger_event = None;
+        assert_eq!(routes(&state), (vec![], vec![], vec![]));
+    }
+
     /// CR 608.2b + CR 115.1: resolved from the stack, an `AnyOf[Controller,
     /// TargetPlayer]` scope does not name a declared player target that became
     /// illegal before resolution. A legal creature target keeps the ability
@@ -63320,6 +63596,7 @@ mod tests {
                     description: None,
                     source_name: String::new(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -64756,6 +65033,7 @@ mod tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         })));
         assert!(!tail_reads_created_referent(&node(put_counter_all(
             TargetFilter::Typed(TypedFilter::creature())
@@ -66365,6 +66643,7 @@ mod tests {
                     library_position: None,
                     library_shuffle: Default::default(),
                     random_order: false,
+                    host_restriction: None,
                 },
                 vec![],
                 ObjectId(900),
@@ -66467,6 +66746,7 @@ mod tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         };
         let last_created: &dyn Fn(&TargetFilter) -> bool = &filter_contains_last_created;
         let named = || LibraryInstructionActor::Player {
@@ -68478,6 +68758,7 @@ mod tests {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::Target,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             },
             comparator: Comparator::GE,
@@ -77798,6 +78079,7 @@ mod tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         }
     }
 
@@ -77816,6 +78098,7 @@ mod tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         }
     }
 
@@ -79364,6 +79647,7 @@ mod tests {
                     amount: QuantityExpr::Ref {
                         qty: QuantityRef::Power {
                             scope: ObjectScope::BatchSource,
+                            target_slot: crate::types::ability::PowerTargetSlot::Derived,
                         },
                     },
                     recipient: EachDamageRecipient::Shared(TargetFilter::Typed(
@@ -82716,6 +83000,7 @@ mod parser_oracle_effect_tests {
                 library_position: None,
                 library_shuffle: Default::default(),
                 random_order: false,
+                host_restriction: None,
             },
             Effect::ExileTop {
                 player: TargetFilter::Controller,
@@ -83490,6 +83775,7 @@ mod library_reorder_iteration_carrier_tests {
             moved_count: None,
             face_down_profile: None,
             with_entry_effect: None,
+            host_restriction: None,
             library_placement: None,
             library_shuffle: Default::default(),
             enter_attached_to: None,
@@ -83578,6 +83864,7 @@ mod library_reorder_iteration_carrier_tests {
             moved_count: None,
             face_down_profile: None,
             with_entry_effect: None,
+            host_restriction: None,
             library_placement: Some(LibraryPosition::Bottom),
             library_shuffle: Default::default(),
             enter_attached_to: None,
@@ -83758,6 +84045,7 @@ mod with_entry_effect_tests {
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         }
     }
 
@@ -85536,6 +85824,7 @@ mod cycling_candidate_scalar_tests {
                 library_position: None,
                 library_shuffle: LibraryShuffleMode::default(),
                 random_order: false,
+                host_restriction: None,
             },
         );
         let draw_one = AbilityDefinition::new(

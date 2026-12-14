@@ -288,6 +288,7 @@ fn transform_effect_in_place(effect: &mut Effect) {
             library_position: None,
             library_shuffle,
             random_order: false,
+            host_restriction: None,
         },
         // CR 702.96b: a targeted continuous grant ("Target noncreature artifact
         // you control becomes a 0/0 artifact creature" — Rise and Shine) becomes

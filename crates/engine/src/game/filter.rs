@@ -47,7 +47,7 @@ use crate::types::player::PlayerId;
 use crate::types::proposed_event::{CoEntrants, EtbTapState, ProposedEvent, TokenSpec};
 use crate::types::resolution::CapturedDeclarationPayload;
 use crate::types::statics::StaticMode;
-use crate::types::zones::Zone;
+use crate::types::zones::{CastProvenance, Zone};
 
 /// CR 613.1: The set of layer-writable characteristic kinds that a filter,
 /// quantity expression or static condition READS — one bit per CR 613 sublayer
@@ -314,6 +314,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
@@ -944,6 +945,7 @@ fn filter_prop_characteristic_reads_at(prop: &FilterProp, depth: u32) -> Charact
         | FilterProp::NonToken
         | FilterProp::RepresentedByCard
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
         | FilterProp::CombatRelation { .. }
@@ -1176,6 +1178,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
@@ -3235,6 +3238,7 @@ fn filter_prop_contains_input(
             | FilterProp::RepresentedByCard
             | FilterProp::ControllerChoseLabel { .. }
             | FilterProp::WasPlayed
+            | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
@@ -3445,6 +3449,7 @@ fn player_filter_contains_input(
         | PlayerFilter::PerformedActionThisWay { .. }
         | PlayerFilter::OwnersOfCardsExiledBySource
         | PlayerFilter::TriggeringPlayer
+        | PlayerFilter::TriggeringSourceController
         | PlayerFilter::OpponentOtherThanTriggering
         | PlayerFilter::OpponentOfTriggeringPlayer
         | PlayerFilter::OpponentOfTriggeringPlayerNotAttacked
@@ -3576,7 +3581,11 @@ fn quantity_ref_contains_input(
                     slot_context,
                 )
         }
-        QuantityRef::TargetObjectManaValue { filter }
+        QuantityRef::Power {
+            target_slot: crate::types::ability::PowerTargetSlot::Announces(filter),
+            ..
+        }
+        | QuantityRef::TargetObjectManaValue { filter }
         | QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             scalar_filter(filter, object_information_available, slot_context)
                 || filter_contains_input(
@@ -4035,6 +4044,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
         | FilterProp::Blocking
         | FilterProp::BlockingSource
         | FilterProp::CombatRelation { .. }
@@ -4636,6 +4646,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
@@ -5988,6 +5999,32 @@ struct EntrantStaging<'a> {
     enter_as_copy: Option<&'a crate::types::proposed_event::CopyTokenSpec>,
 }
 
+impl<'a> EntrantStaging<'a> {
+    fn from_battlefield_entry(event: &'a ProposedEvent) -> Option<Self> {
+        let ProposedEvent::ZoneChange {
+            to: Zone::Battlefield,
+            controller_override,
+            enter_transformed,
+            face_down_profile,
+            chain_referent,
+            enter_as_copy,
+            enter_with_choices,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        Some(Self {
+            controller_override: *controller_override,
+            face: EntryFace::from_enter_transformed(*enter_transformed),
+            face_down_profile: face_down_profile.as_deref(),
+            chain_referent: *chain_referent,
+            enter_with_choices: enter_with_choices.as_deref(),
+            enter_as_copy: enter_as_copy.as_deref(),
+        })
+    }
+}
+
 impl BattlefieldEntrantProjection {
     /// `None` when the entrant can't be projected: it does not resolve through
     /// `GameState::entering_or_live_object`, it is a liminal entry, or the scratch
@@ -6008,7 +6045,7 @@ impl BattlefieldEntrantProjection {
         enter_transformed: bool,
     ) -> Option<Self> {
         let (scratch, origin, _) = Self::place(
-            state,
+            Cow::Borrowed(state),
             entrant,
             &EntrantStaging {
                 controller_override,
@@ -6061,13 +6098,6 @@ impl BattlefieldEntrantProjection {
     pub(crate) fn for_battlefield_entry(state: &GameState, event: &ProposedEvent) -> Option<Self> {
         let ProposedEvent::ZoneChange {
             object_id,
-            to: Zone::Battlefield,
-            controller_override,
-            enter_transformed,
-            face_down_profile,
-            chain_referent,
-            enter_as_copy,
-            enter_with_choices,
             with_entry_effect,
             co_entrants,
             ..
@@ -6075,23 +6105,14 @@ impl BattlefieldEntrantProjection {
         else {
             return None;
         };
+        let staging = EntrantStaging::from_battlefield_entry(event)?;
         #[cfg(any(test, feature = "test-support"))]
         BATTLEFIELD_ENTRY_PROJECTION_BUILDS.with(|builds| builds.set(builds.get() + 1));
         // CR 614.12 + CR 614.4: the continuous effects that "already exist" are those of the
         // board before the event; a member of this event delivered earlier is not on it.
         let pre_event = Self::pre_event_board(state, co_entrants.as_deref())?;
-        let (scratch, origin, _) = Self::place(
-            &pre_event,
-            *object_id,
-            &EntrantStaging {
-                controller_override: *controller_override,
-                face: EntryFace::from_enter_transformed(*enter_transformed),
-                face_down_profile: face_down_profile.as_deref(),
-                chain_referent: *chain_referent,
-                enter_with_choices: enter_with_choices.as_deref(),
-                enter_as_copy: enter_as_copy.as_deref(),
-            },
-        )?;
+        let (scratch, origin, _) =
+            Self::place(Cow::Borrowed(pre_event.as_ref()), *object_id, &staging)?;
         Some(Self::finish(
             scratch,
             Some((&*pre_event, Some(origin))),
@@ -6116,7 +6137,7 @@ impl BattlefieldEntrantProjection {
     /// origin zone (guarded by a `debug_assert!`); the caller then keeps the read without the
     /// carried effect. That case is not expected: every battlefield delivery records its
     /// entered incarnation, and a member is a card moved from a zone.
-    fn pre_event_board<'a>(
+    pub(crate) fn pre_event_board<'a>(
         state: &'a GameState,
         co_entrants: Option<&CoEntrants>,
     ) -> Option<Cow<'a, GameState>> {
@@ -6183,20 +6204,20 @@ impl BattlefieldEntrantProjection {
         Some(Self::finish(state.clone(), None, entrant, Some(effect)))
     }
 
-    /// Place the entrant onto a scratch copy of `state` the way delivery does: the face-down
+    /// Place the entrant onto a detached board the way delivery does: the face-down
     /// preflight, the move, the characteristics its event installs, the back face, then the
     /// controller. Returns the scratch, the entrant's origin zone and the placement events, or
     /// `None` when it can't be placed.
     fn place(
-        state: &GameState,
+        scratch: Cow<'_, GameState>,
         entrant: ObjectId,
         staging: &EntrantStaging<'_>,
     ) -> Option<(GameState, Zone, Vec<crate::types::events::GameEvent>)> {
-        let origin = state.entering_or_live_object(entrant)?.zone;
-        if state.liminal_entries.contains_key(&entrant) {
+        let origin = scratch.entering_or_live_object(entrant)?.zone;
+        if scratch.liminal_entries.contains_key(&entrant) {
             return None;
         }
-        let mut scratch = state.clone();
+        let mut scratch = scratch.into_owned();
         let mut events = Vec::new();
         // CR 708.3 + CR 400.4a: a face-down entrant is turned face down before the move, by
         // delivery's own preflight, so a face-down instant or sorcery card is placed.
@@ -6253,38 +6274,32 @@ impl BattlefieldEntrantProjection {
     }
 
     /// CR 603.6a + CR 603.10 + CR 611.3c + CR 613.1 + CR 608.3a + CR 110.2b: the board
-    /// immediately after `entrant` enters the battlefield from where it is now under
-    /// `controller` (for a resolving permanent spell, its spell's controller: the move
-    /// primitive resets the controller to the owner, so it is applied explicitly, as
-    /// resolution's `controller_override` does), with every continuous effect that exists
-    /// applied to it as it enters (full layer pass), and the events its placement emitted.
-    /// CR 712.8c + CR 712.13 + CR 712.14a: with `enter_transformed` (a spell cast
-    /// transformed, which the engine keeps front face up on the stack), the entrant is
-    /// turned back face up after placement, as delivery does.
+    /// immediately after a settled entry, with its replacement-modified characteristics
+    /// (CR 614.12 + CR 707.5), controller, and face installed, the full layer pass run,
+    /// and the events its placement emitted.
     /// The move removes the entrant's own stack entry from the scratch stack, so the board
     /// is exactly the post-entry board. Unlike [`Self::new`], no pre-entry population
     /// condition is pinned: trigger collection reads the realized battlefield. A detached
     /// scratch: nothing reaches the live game. `None` when the entrant can't be placed (see
     /// [`Self::new`]).
     pub(crate) fn realized_entry_board(
-        state: &GameState,
-        entrant: ObjectId,
-        controller: PlayerId,
-        enter_transformed: bool,
+        scratch: GameState,
+        event: &ProposedEvent,
     ) -> Option<(GameState, Vec<crate::types::events::GameEvent>)> {
-        let (scratch, _origin, events) = Self::place(
-            state,
-            entrant,
-            &EntrantStaging {
-                controller_override: Some(controller),
-                face: EntryFace::from_enter_transformed(enter_transformed),
-                face_down_profile: None,
-                chain_referent: crate::types::zones::ChainReferentIntent::Silent,
-                enter_with_choices: None,
-                enter_as_copy: None,
-            },
-        )?;
-        Some((Self::finish(scratch, None, entrant, None).scratch, events))
+        let ProposedEvent::ZoneChange {
+            object_id,
+            with_entry_effect,
+            ..
+        } = event
+        else {
+            return None;
+        };
+        let staging = EntrantStaging::from_battlefield_entry(event)?;
+        let (scratch, _, events) = Self::place(Cow::Owned(scratch), *object_id, &staging)?;
+        let mut board =
+            Self::finish(scratch, None, *object_id, with_entry_effect.as_deref()).scratch;
+        crate::game::zones::settle_battlefield_entry_observations(&mut board, &events);
+        Some((board, events))
     }
 
     /// CR 614.12 + CR 111.1 + CR 111.2: a not-yet-committed liminal token entrant, placed on
@@ -6860,6 +6875,7 @@ fn apply_entrant_own_statics(
             }
         }
         if !color_layer {
+            super::layers::finish_creature_subtype_cda(entrant, &state.all_creature_types);
             crate::game::layers::derive_intrinsic_basic_land_mana_abilities(entrant);
         }
     }
@@ -7320,6 +7336,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::ControllerChoseLabel { .. }
         | FilterProp::ControllerMatches { .. }
         | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { zone: _ }
         | FilterProp::CastThisTurn { .. }
         | FilterProp::Attacking { .. }
         | FilterProp::Blocking
@@ -9630,8 +9647,8 @@ fn any_chosen_creature_type_matches(
         .any(|value| subtype_matches_with_changeling(value, subtypes, keywords, all_creature_types))
 }
 
-/// CR 702.73a: Changeling subtype expansion — single authority for subtype
-/// matching across all zones.
+/// CR 702.73a: Changeling subtype matching for snapshots that may read
+/// unlayered characteristics.
 ///
 /// Returns `true` if either:
 /// - the requested `subtype` appears literally in `subtypes` (printed or
@@ -9643,11 +9660,8 @@ fn any_chosen_creature_type_matches(
 ///   non-creature subtypes (artifact types like Equipment, land types like
 ///   Plains, enchantment types like Aura, etc.).
 ///
-/// On-battlefield objects also benefit from layer-system post-fixup
-/// (`game::layers`), which physically expands subtypes for permanents with
-/// Changeling. This helper is the canonical fallback for non-battlefield
-/// zones — library, hand, graveyard, exile, stack, plus zone-change snapshots
-/// and spell-cast records — where the layer system does not run.
+/// Used by zone-change snapshots, spell-cast records and other readers
+/// that have only the recorded subtypes and keywords.
 pub(crate) fn subtype_matches_with_changeling(
     subtype: &str,
     subtypes: &[String],
@@ -9667,6 +9681,52 @@ pub(crate) fn subtype_matches_with_changeling(
         return true;
     }
     false
+}
+
+/// CR 702.73a + CR 613.3: The battlefield CDA has its own layer-4 result.
+/// Keep keyword-only grants and unlayered live cards compatible.
+fn uses_changeling_subtype_fallback(obj: &GameObject) -> bool {
+    obj.has_keyword(&Keyword::Changeling)
+        && (obj.zone != Zone::Battlefield || !super::layers::has_creature_subtype_cda(obj))
+}
+
+/// CR 205.3d: A layer-4 reader can see the CDA's subtype values before the
+/// recipient gains a card type that owns them. Check the current card types.
+fn object_matches_subtype(obj: &GameObject, subtype: &str, all_creature_types: &[String]) -> bool {
+    let literal_match = obj
+        .card_types
+        .subtypes
+        .iter()
+        .any(|current| current.eq_ignore_ascii_case(subtype));
+    if super::layers::can_have_creature_subtypes(&obj.card_types) {
+        return literal_match
+            || (uses_changeling_subtype_fallback(obj)
+                && all_creature_types
+                    .iter()
+                    .any(|known| known.eq_ignore_ascii_case(subtype)));
+    }
+    literal_match
+        && !all_creature_types
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(subtype))
+}
+
+fn object_creature_subtypes<'a>(
+    obj: &'a GameObject,
+    all_creature_types: &'a [String],
+) -> impl Iterator<Item = &'a String> {
+    let (subtypes, all) = if !super::layers::can_have_creature_subtypes(&obj.card_types) {
+        (&[][..], false)
+    } else if uses_changeling_subtype_fallback(obj) {
+        (all_creature_types, true)
+    } else {
+        (obj.card_types.subtypes.as_slice(), false)
+    };
+    subtypes.iter().filter(move |subtype| {
+        all || all_creature_types
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(subtype))
+    })
 }
 
 pub(crate) fn subtype_matches_host_supertype(subtype: &str, supertypes: &[Supertype]) -> bool {
@@ -9699,14 +9759,10 @@ pub(crate) fn feasible_behold_creature_types(
             candidates
                 .iter()
                 .filter(|&&id| {
-                    state.objects.get(&id).is_some_and(|o| {
-                        subtype_matches_with_changeling(
-                            t,
-                            &o.card_types.subtypes,
-                            &o.keywords,
-                            &state.all_creature_types,
-                        )
-                    })
+                    state
+                        .objects
+                        .get(&id)
+                        .is_some_and(|o| object_matches_subtype(o, t, &state.all_creature_types))
                 })
                 .count()
                 >= count as usize
@@ -9782,17 +9838,9 @@ pub fn type_filter_matches(
         }
         TypeFilter::Card | TypeFilter::Any => true,
         TypeFilter::Non(inner) => !type_filter_matches(inner, obj, all_creature_types),
-        // CR 205.3 + CR 702.73a: Subtype matching — battlefield layer system
-        // expands Changeling into `obj.card_types.subtypes`, but for cards in
-        // library/hand/graveyard/exile the helper below handles the expansion
-        // by inspecting `obj.keywords` and the runtime creature-type catalog.
         TypeFilter::Subtype(ref sub) => {
-            subtype_matches_with_changeling(
-                sub,
-                &obj.card_types.subtypes,
-                &obj.keywords,
-                all_creature_types,
-            ) || subtype_matches_host_supertype(sub, &obj.card_types.supertypes)
+            object_matches_subtype(obj, sub, all_creature_types)
+                || subtype_matches_host_supertype(sub, &obj.card_types.supertypes)
         }
         // CR 608.2b: Disjunction — matches if any inner filter matches.
         TypeFilter::AnyOf(ref filters) => filters
@@ -10453,6 +10501,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::ControllerChoseLabel { .. }
             | FilterProp::ControllerMatches { .. }
             | FilterProp::WasPlayed
+            | FilterProp::CastFromZone { .. }
             | FilterProp::CastThisTurn { .. }
             | FilterProp::Attacking { .. }
             | FilterProp::Blocking
@@ -11006,6 +11055,12 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         // SpellCastRecord does not retain the copy/representation bit. Fail
         // closed rather than treating every cast spell as card-represented.
         FilterProp::RepresentedByCard => false,
+        // CR 601.2a + CR 400.11: a spell cast from a zone carries that
+        // origin in its cast-time snapshot; an outside-the-game cast has no
+        // zone and therefore cannot satisfy this predicate.
+        FilterProp::CastFromZone { zone } => {
+            !record.from_outside_game && record.from_zone == *zone
+        }
         FilterProp::CastThisTurn { .. } => false,
         FilterProp::WasPlayed => true,
         // CR 601.2a + CR 400.11: see the live-spell arm; outside the game is no zone.
@@ -12650,6 +12705,10 @@ fn matches_filter_prop(
         ),
         // CR 305.1 + CR 601.2a: "played by" entry replacements (Uphill Battle).
         FilterProp::WasPlayed => obj.played_from_zone.is_some() || obj.cast_from_zone.is_some(),
+        // CR 601.2a + CR 400.11 + CR 707.10: use the single cast-provenance
+        // authority so stack ability context, object stamps, outside-game
+        // spells, and uncast copies all share one origin interpretation.
+        FilterProp::CastFromZone { zone } => obj.cast_origin_zone() == Some(*zone),
         // CR 601.2i + CR 707.10: cast provenance, not current control or origin
         // zone, identifies a cast; copies have no occurrence. The current-turn
         // journal lookup also rejects coordinates left over from earlier turns.
@@ -13235,8 +13294,6 @@ fn matches_filter_prop(
         FilterProp::NotColor { color } => !obj.effective_colors().contains(color),
         // CR 205.4a: Object does NOT have this supertype.
         FilterProp::NotSupertype { value } => !obj.card_types.supertypes.contains(value),
-        // CR 205.3e + CR 205.3m + CR 702.73a: A chosen creature type matches
-        // any listed subtype, and changeling objects have every creature type.
         // CR 205.3m + CR 608.2c: "of a type chosen this way" reads every
         // recorded creature type.
         FilterProp::IsAnyChosenCreatureType => any_chosen_creature_type_matches(
@@ -13245,15 +13302,11 @@ fn matches_filter_prop(
             &obj.keywords,
             &state.all_creature_types,
         ),
-        FilterProp::IsChosenCreatureType => match source.chosen_creature_type.as_ref() {
-            Some(chosen) => subtype_matches_with_changeling(
-                chosen,
-                &obj.card_types.subtypes,
-                &obj.keywords,
-                &state.all_creature_types,
-            ),
-            None => false,
-        },
+        // CR 205.3e + CR 205.3m + CR 702.73a: Match the candidate's live subtype.
+        FilterProp::IsChosenCreatureType => source
+            .chosen_creature_type
+            .as_ref()
+            .is_some_and(|chosen| object_matches_subtype(obj, chosen, &state.all_creature_types)),
         // CR 205.3m: Object's creature type ties for highest count
         // among creature cards in the named player's named zone. Scope picks
         // the player whose zone is inspected; `Opponent` falls back to the
@@ -13264,12 +13317,7 @@ fn matches_filter_prop(
             most_prevalent_creature_types_in_zone(state, owner, *zone)
                 .into_iter()
                 .any(|creature_type| {
-                    subtype_matches_with_changeling(
-                        &creature_type,
-                        &obj.card_types.subtypes,
-                        &obj.keywords,
-                        &state.all_creature_types,
-                    )
+                    object_matches_subtype(obj, &creature_type, &state.all_creature_types)
                 })
         }
         // CR 105.4 + CR 608.2d: Match objects whose colors include the source's
@@ -13619,10 +13667,9 @@ fn matches_filter_prop(
                 return false;
             }
             let commander_types = crate::game::commander::commander_creature_types(state, player);
-            obj.card_types
-                .subtypes
+            commander_types
                 .iter()
-                .any(|s| commander_types.iter().any(|c| c.eq_ignore_ascii_case(s)))
+                .any(|subtype| object_matches_subtype(obj, subtype, &state.all_creature_types))
         }
         FilterProp::Other { .. } => false, // Fail-closed for unrecognized properties
     }
@@ -13945,6 +13992,18 @@ fn zone_change_record_matches_property(
         FilterProp::CastThisTurn { .. } => false,
         FilterProp::WasPlayed => {
             record.played_from_zone.is_some() || record.cast_from_zone.is_some()
+        }
+        // CR 601.2a + CR 400.11: a zone-change snapshot retains the originating
+        // zone for an object that was cast, even after it leaves the stack. An
+        // outside-game copy may carry its staging zone in `cast_from_zone`, but
+        // CR 400.11 says outside the game is not a zone, so the typed
+        // provenance must be `OutsideGame` and cannot satisfy `is_from`.
+        FilterProp::CastFromZone { zone } => {
+            let provenance = match record.trigger_source_context() {
+                Some(context) if context.created_outside_game => Some(CastProvenance::OutsideGame),
+                _ => record.cast_from_zone.map(CastProvenance::Zone),
+            };
+            provenance.is_some_and(|provenance| provenance.is_from(*zone))
         }
 
         // -------- Group 2: source/event relational --------
@@ -14751,6 +14810,11 @@ fn object_shared_quality_values(
     quality: &SharedQuality,
     all_creature_types: &[String],
 ) -> HashSet<String> {
+    if matches!(quality, SharedQuality::CreatureType) {
+        return object_creature_subtypes(obj, all_creature_types)
+            .map(|subtype| subtype.to_ascii_lowercase())
+            .collect();
+    }
     // CR 202.3d + CR 709.4b: A split card off the stack shares its combined mana
     // value and combined colors; both no-op for single-face cards. Bound to a
     // local because `SharedQualitySource.colors` borrows a slice.
@@ -15315,22 +15379,8 @@ fn most_prevalent_creature_types_in_zone(
         if !obj.card_types.core_types.contains(&CoreType::Creature) {
             continue;
         }
-        if obj.keywords.contains(&Keyword::Changeling) {
-            for creature_type in &state.all_creature_types {
-                *counts
-                    .entry(creature_type.to_ascii_lowercase())
-                    .or_insert(0) += 1;
-            }
-            continue;
-        }
-        for subtype in &obj.card_types.subtypes {
-            if state
-                .all_creature_types
-                .iter()
-                .any(|creature_type| creature_type.eq_ignore_ascii_case(subtype))
-            {
-                *counts.entry(subtype.to_ascii_lowercase()).or_insert(0) += 1;
-            }
+        for subtype in object_creature_subtypes(obj, &state.all_creature_types) {
+            *counts.entry(subtype.to_ascii_lowercase()).or_insert(0) += 1;
         }
     }
 
@@ -17289,14 +17339,18 @@ mod tests {
             enter_as_copy: None,
         };
 
-        let (scratch, origin, _) =
-            BattlefieldEntrantProjection::place(&state, bolt, &staging(Some(&profile)))
-                .expect("a face-down instant card is placed");
+        let (scratch, origin, _) = BattlefieldEntrantProjection::place(
+            Cow::Borrowed(&state),
+            bolt,
+            &staging(Some(&profile)),
+        )
+        .expect("a face-down instant card is placed");
         assert_eq!(origin, Zone::Graveyard);
         assert_eq!(scratch.objects[&bolt].zone, Zone::Battlefield);
         assert!(scratch.objects[&bolt].face_down);
         assert!(
-            BattlefieldEntrantProjection::place(&state, bolt, &staging(None)).is_none(),
+            BattlefieldEntrantProjection::place(Cow::Borrowed(&state), bolt, &staging(None))
+                .is_none(),
             "sibling: face up, an instant card can't enter the battlefield (CR 400.4a)"
         );
 
@@ -18219,6 +18273,7 @@ mod tests {
                 description: None,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -18807,6 +18862,7 @@ mod tests {
                 description: None,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -18916,6 +18972,7 @@ mod tests {
                     description: None,
                     source_name: String::new(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -31139,6 +31196,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ControllerChoseLabel { .. }
             | FilterProp::ControllerMatches { .. }
             | FilterProp::WasPlayed
+            | FilterProp::CastFromZone { .. }
             | FilterProp::Blocking
             | FilterProp::BlockingSource
             | FilterProp::CombatRelation { .. }
@@ -32596,6 +32654,65 @@ mod entry_projection_tests {
             EntryProjection::proposed(&state, mimic, &angel, None, &colorless).is_some(),
             "the allowlisted entrant is projected for every consumer"
         );
+    }
+
+    /// CR 614.12 + CR 205.3d: The entrant's Changeling CDA grants creature
+    /// types in the narrow entry projection when its card type can carry them.
+    #[test]
+    fn entry_projection_respects_changeling_creature_type_eligibility() {
+        use crate::game::scenario_db::GameScenarioDbExt;
+
+        let db = crate::test_support::shared_card_db();
+        let mut scenario = GameScenario::new_n_player(2, 9783);
+        let source = scenario.add_real_card(P0, "Realmwalker", Zone::Hand, db);
+        let mut state = scenario.state;
+        state.all_creature_types = ["Shapeshifter", "Bear", "Dragon"]
+            .map(str::to_string)
+            .to_vec();
+        let realmwalker = &state.objects[&source];
+        assert_eq!(realmwalker.card_types.subtypes, vec!["Shapeshifter"]);
+        assert!(super::super::layers::has_creature_subtype_cda(realmwalker));
+        assert!(crate::game::replacement::object_has_pre_entry_choice(
+            realmwalker
+        ));
+
+        let bear = TypeFilter::Subtype("Bear".to_string());
+        let consumer = TargetFilter::Typed(TypedFilter::card().with_type(bear.clone()));
+        let choices = [ChosenAttribute::CreatureType("Bear".to_string())];
+        for (core, expected) in [
+            (CoreType::Creature, state.all_creature_types.as_slice()),
+            (CoreType::Kindred, state.all_creature_types.as_slice()),
+            (CoreType::Enchantment, &[]),
+        ] {
+            let mut staged = realmwalker.clone();
+            assert_eq!(
+                apply_type_or_color_modification(
+                    &mut staged,
+                    &ContinuousModification::SetCardTypes {
+                        core_types: vec![core]
+                    },
+                    None,
+                    None,
+                    &state.all_creature_types,
+                ),
+                TypeColorModification::Applied
+            );
+            let projected = EntryProjection::proposed(&state, staged, &choices, None, &consumer)
+                .expect("the subtype reader reaches the narrow entry projection");
+            assert_eq!(projected.zone, Zone::Battlefield);
+            assert_eq!(projected.card_types.core_types, vec![core]);
+            assert!(projected.has_keyword(&Keyword::Changeling));
+            assert_eq!(
+                projected.card_types.subtypes.as_slice(),
+                expected,
+                "{core:?}"
+            );
+            assert_eq!(
+                type_filter_matches(&bear, &projected, &state.all_creature_types),
+                !expected.is_empty(),
+                "{core:?}"
+            );
+        }
     }
 
     /// CR 613.1d + CR 613.1e: the shared applier performs exactly the type and

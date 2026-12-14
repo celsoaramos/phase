@@ -1429,6 +1429,7 @@ fn liberator_mana_spent_intervening_if_survives_the_pipeline() {
         QuantityExpr::Ref {
             qty: QuantityRef::Power {
                 scope: crate::types::ability::ObjectScope::Source,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
         }
     );
@@ -4127,6 +4128,7 @@ fn assert_trigger_relative_pt_source(
     let expected_quantity = match stat {
         PtStat::Power => Some(QuantityRef::Power {
             scope: ObjectScope::CostPaidObject,
+            target_slot: crate::types::ability::PowerTargetSlot::Derived,
         }),
         PtStat::Toughness => Some(QuantityRef::Toughness {
             scope: ObjectScope::CostPaidObject,
@@ -4496,7 +4498,7 @@ fn source_named_then_bare_it_binds_the_source_across_the_class() {
                         damage_source: None,
                         amount: QuantityExpr::Ref {
                             qty: QuantityRef::Power {
-                                scope: ObjectScope::Source
+                                scope: ObjectScope::Source, ..
                             }
                         },
                         ..
@@ -5032,7 +5034,8 @@ fn parse_serial_attack_block_target_compound() {
                 damage_each_player_amount(execute),
                 Some(QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: crate::types::ability::ObjectScope::Source
+                        scope: crate::types::ability::ObjectScope::Source,
+                        ..
                     }
                 })
             ),
@@ -5166,6 +5169,7 @@ fn trigger_hulkling_etb_greater_power_or_toughness_than_source() {
         value: QuantityExpr::Ref {
             qty: QuantityRef::Power {
                 scope: ObjectScope::Source,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
         },
     };
@@ -5231,6 +5235,7 @@ fn parse_entering_single_stat_greater_than_source_emits_one_prop() {
             PtStat::Power,
             QuantityRef::Power {
                 scope: ObjectScope::Source,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
         ),
         (
@@ -5791,6 +5796,7 @@ fn parse_deathknell_berserker_dies_power_lki_intervening_if() {
             lhs: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: crate::types::ability::ObjectScope::Source,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             },
             comparator: Comparator::GE,
@@ -8428,7 +8434,7 @@ fn strict_pronoun_pt_gate_binds_source_only_on_self_trigger() {
         Some(TriggerCondition::QuantityComparison {
             lhs:
                 QuantityExpr::Ref {
-                    qty: QuantityRef::Power { scope },
+                    qty: QuantityRef::Power { scope, .. },
                 },
             comparator,
             rhs,
@@ -8481,7 +8487,7 @@ fn strict_pronoun_pt_gate_binds_source_only_on_self_trigger() {
         Some(TriggerCondition::QuantityComparison {
             lhs:
                 QuantityExpr::Ref {
-                    qty: QuantityRef::Power { scope },
+                    qty: QuantityRef::Power { scope, .. },
                 },
             comparator,
             ..
@@ -11161,6 +11167,7 @@ fn parse_cloud_ex_soldier_attack_trigger_structure() {
                     qty:
                         QuantityRef::Power {
                             scope: crate::types::ability::ObjectScope::Source,
+                            ..
                         },
                 },
             comparator: Comparator::GE,
@@ -12816,6 +12823,7 @@ fn doran_attack_block_pump_resolves_pt_difference() {
             left: Box::new(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::Recipient,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             }),
             right: Box::new(QuantityExpr::Ref {
@@ -12882,6 +12890,7 @@ fn jaws_of_defeat_binds_life_loss_to_entering_creature_pt_difference() {
             left: Box::new(QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::Demonstrative,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             }),
             right: Box::new(QuantityExpr::Ref {
@@ -15199,7 +15208,7 @@ fn azog_morias_ruin_destroy_amass_by_destroyed_controller_conditional_draw() {
                 *count,
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: ObjectScope::Target,
+                        scope: ObjectScope::Target, target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     }
                 },
                 "X must bind to the destroyed creature's power, read live while present and via LKI once it has left"
@@ -19282,7 +19291,8 @@ fn trigger_esper_sentinel_unless_pay() {
             printed: None,
             quantity: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: crate::types::ability::ObjectScope::Source
+                    scope: crate::types::ability::ObjectScope::Source,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 }
             }
         }
@@ -23525,6 +23535,10 @@ fn mindblade_render_intervening_if_warrior_source_parsed() {
             "Mindblade Render",
         );
     assert_eq!(
+        def.damage_received_grouping,
+        DamageReceivedGrouping::WholeBatch
+    );
+    assert_eq!(
         def.condition,
         Some(TriggerCondition::EventDamageSourceMatchesFilter {
             filter: TargetFilter::Typed(TypedFilter {
@@ -24685,6 +24699,7 @@ fn halana_alena_partners_combat_trigger_puts_source_power_counters() {
                 &QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::Source,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
                     },
                 },
                 "where X is printed name's power must bind to Source, got {count:?}"
@@ -24973,6 +24988,29 @@ fn phase_trigger_each_players_draw_step_that_player_draws() {
             assert_eq!(target, &TargetFilter::ScopedPlayer);
         }
         other => panic!("expected Draw effect with ScopedPlayer target, got {other:?}"),
+    }
+}
+
+/// CR 603.2b + CR 102.2: The Theorist, Jace Beleren —
+/// "At the beginning of each opponent's draw step, you draw a card."
+#[test]
+fn phase_trigger_each_opponents_draw_step_you_draw() {
+    let def = parse_trigger_line(
+        "At the beginning of each opponent's draw step, you draw a card.",
+        "The Theorist, Jace Beleren",
+    );
+    assert_eq!(def.mode, TriggerMode::Phase);
+    assert_eq!(def.phase, Some(Phase::Draw));
+    assert_eq!(
+        def.constraint,
+        Some(TriggerConstraint::OnlyDuringOpponentsTurn)
+    );
+    assert_eq!(def.valid_target, Some(TargetFilter::Opponent));
+    match def.execute.as_ref().map(|ability| ability.effect.as_ref()) {
+        Some(Effect::Draw { target, .. }) => {
+            assert_eq!(target, &TargetFilter::Controller);
+        }
+        other => panic!("expected Draw effect with Controller target, got {other:?}"),
     }
 }
 
@@ -26795,6 +26833,7 @@ fn trigger_etb_from_graveyard_flayer() {
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::EventSource,
+                        ..
                     },
                 }
             ));
@@ -26831,6 +26870,7 @@ fn pyrogoyf_etb_damage_uses_entering_lhurgoyf_as_damage_source() {
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::EventSource,
+                        ..
                     },
                 }
             ));
@@ -34945,6 +34985,10 @@ fn compound_or_becomes_tapped_or_is_dealt_damage_cryoshatter() {
     assert_eq!(triggers[0].mode, TriggerMode::Taps);
     assert_eq!(triggers[0].valid_card, Some(TargetFilter::AttachedTo));
     assert_eq!(triggers[1].mode, TriggerMode::DamageReceived);
+    assert_eq!(
+        triggers[1].damage_received_grouping,
+        DamageReceivedGrouping::PerRecipient
+    );
     assert_eq!(triggers[1].valid_card, Some(TargetFilter::AttachedTo));
 }
 
@@ -37871,6 +37915,7 @@ fn trigger_intervening_if_selvala_power_greater_than_each_other() {
         QuantityExpr::Ref {
             qty: QuantityRef::Power {
                 scope: ObjectScope::EventSource,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
         }
     );
@@ -38553,6 +38598,7 @@ fn taii_variant_damage_equals_recipient_power() {
             rhs: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
                     scope: ObjectScope::EventTarget,
+                    target_slot: crate::types::ability::PowerTargetSlot::Derived,
                 },
             },
         })
@@ -38613,7 +38659,7 @@ fn deals_damage_equal_to_its_power_does_not_set_event_target_gate() {
                     rhs,
                     QuantityExpr::Ref {
                         qty: QuantityRef::Toughness { scope: ObjectScope::EventTarget }
-                            | QuantityRef::Power { scope: ObjectScope::EventTarget },
+                            | QuantityRef::Power { scope: ObjectScope::EventTarget, .. },
                     }
                 )
         );
@@ -39498,6 +39544,7 @@ fn railway_brawler_counter_count_reads_entering_creature_power() {
         QuantityExpr::Ref {
             qty: QuantityRef::Power {
                 scope: ObjectScope::EventSource,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
             },
         },
         "count must read the ENTERING creature's power (EventSource), not the carrier"
@@ -39530,7 +39577,7 @@ fn self_power_counter_on_source_keeps_source_scope() {
     // PutCounter with a per-object power ref, that ref must stay Source-scoped
     // (on an attacks trigger, "its" is the carrier).
     if let Some(QuantityExpr::Ref {
-        qty: QuantityRef::Power { scope },
+        qty: QuantityRef::Power { scope, .. },
     }) = count
     {
         assert_eq!(
@@ -41755,7 +41802,7 @@ fn dealt_damage_axes_plural_noncombat() {
     assert!(!def.batched);
     assert_eq!(
         def.damage_received_grouping,
-        DamageReceivedGrouping::PerEvent
+        DamageReceivedGrouping::WholeBatch
     );
 }
 
@@ -41976,7 +42023,7 @@ fn dealt_damage_lolth_emblem_quantified_source_parses() {
     assert!(!def.batched);
     assert_eq!(
         def.damage_received_grouping,
-        DamageReceivedGrouping::PerPlayerRecipient
+        DamageReceivedGrouping::PerRecipient
     );
     assert_eq!(def.damage_kind, DamageKindFilter::CombatOnly);
     assert_eq!(
@@ -42137,7 +42184,7 @@ fn whole_event_trigger_is_not_subject_batched() {
     assert!(!def.batched);
     assert_eq!(
         def.damage_received_grouping,
-        DamageReceivedGrouping::PerEvent
+        DamageReceivedGrouping::PerRecipient
     );
 
     let quantified = parse_trigger_line(
@@ -44125,13 +44172,23 @@ fn breaching_dragonstorm_that_card_names_the_exiled_hit() {
             &*cast.effect,
             Effect::CastFromZone {
                 target: TargetFilter::ParentTarget,
+                constraint: Some(crate::types::ability::CastPermissionConstraint::ManaValue {
+                    comparator: Comparator::LE,
+                    value: QuantityExpr::Fixed { value: 8 },
+                }),
                 ..
             }
         ),
-        "the cast link names the hit, got {:?}",
+        "the cast link names the hit and caps the proposed spell at eight, got {:?}",
         cast.effect
     );
+    assert_eq!(cast.condition, None);
     let to_hand = cast.sub_ability.as_deref().expect("decline link");
+    assert_eq!(to_hand.sub_link, SubAbilityLink::SequentialSibling);
+    assert!(to_hand
+        .condition
+        .as_ref()
+        .is_some_and(AbilityCondition::is_not_optional_effect_performed));
     assert!(
         matches!(
             &*to_hand.effect,
@@ -49008,7 +49065,10 @@ fn where_x_its_characteristic_binds_trigger_event_object() {
     let event = |qty: fn(ObjectScope) -> QuantityRef| QuantityExpr::Ref {
         qty: qty(ObjectScope::EventSource),
     };
-    let power = event(|scope| QuantityRef::Power { scope });
+    let power = event(|scope| QuantityRef::Power {
+        scope,
+        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+    });
     let toughness = event(|scope| QuantityRef::Toughness { scope });
     let clamped_power = QuantityExpr::ClampMin {
         inner: Box::new(power.clone()),
@@ -50289,7 +50349,7 @@ fn delayed_player_damage_head_preserves_recipient_and_remainder() {
     assert_eq!(rest, "");
     assert!(matches!(
         mixed.recipient,
-        Recipient::Other(TargetFilter::Or { .. })
+        Recipient::Other(TargetFilter::Or { .. }, _)
     ));
     let with_flying = "one or more creatures you control with flying and an unknown ability deal combat damage to a player";
     let (_, parsed) = parse_batched_damage_head(with_flying).unwrap();
@@ -50951,6 +51011,7 @@ fn damage_each_player_non_self_triggering_source_class_cards() {
                 amount: QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::EventSource,
+                        ..
                     },
                 },
                 player_filter: PlayerFilter::Opponent,
@@ -50983,6 +51044,7 @@ fn damage_each_player_non_self_triggering_source_class_cards() {
                 amount: QuantityExpr::Ref {
                     qty: QuantityRef::Power {
                         scope: ObjectScope::EventSource,
+                        ..
                     },
                 },
                 player_filter: PlayerFilter::Opponent,
@@ -51622,6 +51684,71 @@ fn attacks_a_player_alone_fails_closed_on_unsupported_shapes_cr_506_6() {
 }
 
 #[test]
+fn batched_damage_opponent_scope_requires_an_admitted_player_recipient() {
+    use DamageReceivedGrouping::{PerEvent, PerRecipient, WholeBatch};
+
+    let opponent = TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent));
+    let cases = [
+        (
+            "whenever one or more artifact creatures you control deal combat damage to an opponent",
+            opponent.clone(),
+            PerRecipient,
+            Some(RelativeOpponent::TriggeringPlayer),
+        ),
+        (
+            "whenever one or more pirates you control deal damage to a player",
+            TargetFilter::Player,
+            PerEvent,
+            Some(RelativeOpponent::TriggeringPlayer),
+        ),
+        (
+            "whenever one or more pirates you control deal damage to your opponents",
+            opponent.clone(),
+            WholeBatch,
+            None,
+        ),
+        (
+            "whenever one or more zombies you control deal combat damage to one or more of your opponents",
+            opponent,
+            WholeBatch,
+            None,
+        ),
+        (
+            "whenever one or more creatures an opponent controls deal combat damage to you",
+            TargetFilter::Controller,
+            PerEvent,
+            None,
+        ),
+        (
+            "whenever one or more dragons you control deal combat damage to a player or battle",
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Player,
+                    TargetFilter::Typed(TypedFilter::new(TypeFilter::Battle)),
+                ],
+            },
+            PerEvent,
+            None,
+        ),
+    ];
+    for (head, recipient, grouping, expected_scope) in cases {
+        let (_, parsed) = parse_trigger_condition(head, &mut ParseContext::default());
+        assert_eq!(
+            parsed.mode,
+            TriggerMode::DamageDoneOnceByController,
+            "{head}"
+        );
+        assert_eq!(parsed.valid_target, Some(recipient), "{head}");
+        assert_eq!(parsed.damage_received_grouping, grouping, "{head}");
+        assert_eq!(
+            relative_opponent_scope_for_condition(&parsed),
+            expected_scope,
+            "{head}"
+        );
+    }
+}
+
+#[test]
 fn covenant_threshold_binds_the_departure_and_preserves_its_graveyard_suffix() {
     let trigger = parse_trigger_line(
         "Whenever a creature you control with a counter on it dies, you may return another target permanent card with mana value less than or equal to the number of counters on that creature from your graveyard to your hand. Do this only once each turn.",
@@ -51929,4 +52056,192 @@ fn cz309_death_phrase_and_parsed_departure_agree_on_pure_death_heads() {
         assert_eq!(phrase, Some((Zone::Battlefield, Zone::Graveyard)), "{head}");
         assert_eq!(battlefield_to_graveyard_pair(&definition), phrase, "{head}");
     }
+}
+
+#[test]
+fn wrathful_triggers_parse_subtype_exclusion_and_damage_source() {
+    for (name, subtype, oracle) in [
+        (
+            "Wrathful Red Dragon",
+            "Dragon",
+            "Flying\nWhenever a Dragon you control is dealt damage, it deals that much damage to any target that isn't a Dragon.",
+        ),
+        (
+            "Wrathful Raptors",
+            "Dinosaur",
+            "Trample\nWhenever a Dinosaur you control is dealt damage, it deals that much damage to any target that isn't a Dinosaur.",
+        ),
+    ] {
+        let parsed = parse_oracle_text(oracle, name, &[], &["Creature".into()], &[subtype.into()]);
+        let [trigger] = parsed.triggers.as_slice() else {
+            panic!("{name}: expected one trigger, got {:?}", parsed.triggers);
+        };
+        assert_eq!(trigger.mode, TriggerMode::DamageReceived);
+        assert_eq!(
+            trigger.valid_card,
+            Some(TargetFilter::Typed(
+                TypedFilter::new(TypeFilter::Subtype(subtype.into())).controller(ControllerRef::You)
+            )),
+            "{name}"
+        );
+        let body = trigger.execute.as_deref().expect("damage trigger body");
+        assert_no_unimplemented(body);
+        let Effect::DealDamage { amount, target, damage_source, .. } = body.effect.as_ref() else {
+            panic!("{name}: expected DealDamage, got {:?}", body.effect);
+        };
+        assert_eq!(*amount, QuantityExpr::Ref { qty: QuantityRef::EventContextAmount });
+        assert_eq!(*damage_source, Some(DamageSource::EventTarget));
+        assert_eq!(
+            *target,
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Player,
+                    TargetFilter::Typed(TypedFilter::any_target_permanent().with_type(
+                        TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype.into())))
+                    )),
+                ],
+            },
+            "{name}"
+        );
+        assert!(
+            parsed.parse_warnings.iter().all(|warning| warning.category_name() != "ignored-remainder"),
+            "{name}: {:?}",
+            parsed.parse_warnings
+        );
+    }
+}
+
+#[test]
+fn intervening_kicker_etb_payment_grammar() {
+    let blue = ManaCost::Cost {
+        generic: 2,
+        shards: vec![ManaCostShard::Blue],
+    };
+    // Each input is the printed Oracle text following the ETB delimiter.
+    for (text, clause, source, minimum, cost) in [
+        (
+            "if he was kicked, create eight 2/2 black Zombie Knight creature tokens with menace.",
+            "if he was kicked",
+            AdditionalCostPaymentSource::Kicker,
+            1,
+            None,
+        ),
+        (
+            "if it was kicked, return target creature card with mana value 3 or less from your graveyard to the battlefield. It gains haste. Sacrifice it at the beginning of the next end step.",
+            "if it was kicked",
+            AdditionalCostPaymentSource::Kicker,
+            1,
+            None,
+        ),
+        (
+            "if it was kicked twice, it deals 2 damage to any target.",
+            "if it was kicked twice",
+            AdditionalCostPaymentSource::Kicker,
+            2,
+            None,
+        ),
+        (
+            "if it was kicked with its {2}{U} kicker, target player discards three cards.",
+            "if it was kicked with its {2}{U} kicker",
+            AdditionalCostPaymentSource::Kicker,
+            1,
+            Some(blue),
+        ),
+        (
+            "if it was bargained, it fights up to one target creature you don't control. (Each deals damage equal to its power to the other.)",
+            "if it was bargained",
+            AdditionalCostPaymentSource::NonKicker,
+            1,
+            None,
+        ),
+    ] {
+        let expected_remainder = text.strip_prefix(clause).unwrap();
+        let (remainder, _) = parse_additional_cost_intervening_if(text, true).unwrap();
+        assert_eq!(remainder, expected_remainder);
+        let parsed = extract_if_condition_with_card_name(
+            text,
+            "Test",
+            Some(&TargetFilter::SelfRef),
+            None,
+            true,
+            None,
+        );
+        let body = expected_remainder.strip_prefix(", ").unwrap();
+        assert_eq!(parsed.text, body.trim_end_matches('.'));
+        assert_eq!(
+            parsed.condition,
+            Some(TriggerCondition::AdditionalCostPaid {
+                source,
+                origin: (source == AdditionalCostPaymentSource::NonKicker)
+                    .then_some(AdditionalCostOrigin::Bargain),
+                origin_ordinal: None,
+                variant: None,
+                kicker_cost: cost,
+                min_count: minimum,
+            })
+        );
+    }
+    // Josu is the only printed personal-pronoun kicker ETB in the corpus.
+    // Substitute just its subject and verb to exercise the other agreements.
+    let (_, josu_condition) =
+        parse_additional_cost_intervening_if("if he was kicked,", true).unwrap();
+    for clause in ["if she was kicked,", "if they were kicked,"] {
+        assert_eq!(
+            parse_additional_cost_intervening_if(clause, true).unwrap(),
+            (",", josu_condition.clone())
+        );
+    }
+    for clause in [
+        "if they was kicked,",
+        "if another creature was kicked,",
+        "if it was kicked twice more,",
+        "if it was kicked twice",
+        "if it was kicked with its {2}{XX} kicker,",
+        "draw a card, then if it was kicked,",
+        "draw a card. If it was kicked,",
+    ] {
+        assert!(
+            parse_additional_cost_intervening_if(clause, true).is_err(),
+            "{clause}"
+        );
+    }
+    assert!(parse_additional_cost_intervening_if("if he was kicked,", false).is_err());
+}
+
+#[test]
+fn damage_received_grouping_follows_the_event_subject() {
+    use DamageReceivedGrouping::{PerEvent, PerRecipient, WholeBatch};
+
+    for (head, expected) in [
+        ("whenever ~ is dealt damage", PerRecipient),
+        ("whenever enchanted creature is dealt damage", PerRecipient),
+        ("whenever you're dealt damage", PerRecipient),
+        ("whenever you are dealt combat damage", PerRecipient),
+        ("whenever an opponent is dealt combat damage", PerRecipient),
+        (
+            "whenever your opponents are dealt combat damage",
+            WholeBatch,
+        ),
+        ("when combat damage is dealt to you", PerRecipient),
+        (
+            "whenever a creature you control is dealt damage by another creature",
+            PerRecipient,
+        ),
+        (
+            "whenever one or more opponents are dealt combat damage",
+            WholeBatch,
+        ),
+        ("whenever a source deals damage to ~", PerEvent),
+    ] {
+        let (_, definition) = parse_trigger_condition(head, &mut ParseContext::default());
+        assert_eq!(definition.mode, TriggerMode::DamageReceived, "{head}");
+        assert_eq!(definition.damage_received_grouping, expected, "{head}");
+    }
+
+    let (_, source_led) = parse_trigger_condition(
+        "whenever a source you control deals damage to an opponent",
+        &mut ParseContext::default(),
+    );
+    assert_eq!(source_led.mode, TriggerMode::DamageDone);
+    assert_eq!(source_led.damage_received_grouping, PerEvent);
 }
