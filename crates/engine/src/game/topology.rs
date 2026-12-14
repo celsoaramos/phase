@@ -180,7 +180,9 @@ pub(crate) fn team_id(state: &GameState, player: PlayerId) -> TeamId {
 
 /// Which seats an APNAP or team walk admits. Live rules walks admit only
 /// players still in the game (CR 800.4a); `IncludingDeparted` exists for
-/// restore-time reconstruction of a population fixed before players left.
+/// restore-time reconstruction of a population fixed before players left, and
+/// for the winning team of CR 104.2c, whose members win even after they left
+/// (see [`winning_side`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SeatAdmission {
     Living,
@@ -198,6 +200,48 @@ impl SeatAdmission {
 
 pub(crate) fn team_members(state: &GameState, player: PlayerId) -> Vec<PlayerId> {
     team_members_admitting(state, player, SeatAdmission::Living)
+}
+
+/// CR 104.2c + CR 810.8a: every player who wins with `winner` — the whole side
+/// `winner` sits on ([`sides`]), including members who already left the game
+/// ("even if one or more of those players had previously lost that game"). A seat
+/// on an individual side wins alone. Horde sides follow CR 104.2c by analogy
+/// (Horde is not a CR variant; [`sides`] is its grouping authority).
+pub(crate) fn winning_side(state: &GameState, winner: PlayerId) -> Vec<PlayerId> {
+    team_members_admitting(state, winner, SeatAdmission::IncludingDeparted)
+}
+
+/// CR 805.5b: true when every living member of `player`'s team has passed
+/// since the last game action. A team passes only when no player on it wishes
+/// to do anything — one teammate's pass never passes for the team.
+pub(crate) fn team_has_passed(state: &GameState, player: PlayerId) -> bool {
+    team_members(state, player)
+        .into_iter()
+        .all(|member| state.priority_passes.contains(&member))
+}
+
+/// CR 805.5b: the seat whose pass moves `holder`'s team toward passing — the
+/// holder unless it already passed, otherwise its first living teammate that has
+/// not. An individual seat is its own whole team, so this is always `holder`
+/// there. A driver that passes for "no one on the team acts" submits this seat;
+/// re-submitting the holder's recorded pass leaves the team holding priority.
+pub(crate) fn next_team_passer(state: &GameState, holder: PlayerId) -> PlayerId {
+    if !state.priority_passes.contains(&holder) {
+        return holder;
+    }
+    team_members(state, holder)
+        .into_iter()
+        .find(|member| !state.priority_passes.contains(member))
+        .unwrap_or(holder)
+}
+
+/// CR 805.5b: every living player across all teams, in team order. All teams
+/// pass in succession exactly when every member of this set has passed.
+pub(crate) fn all_living_players_in_team_order(state: &GameState) -> Vec<PlayerId> {
+    priority_pass_participants(state)
+        .into_iter()
+        .flat_map(|rep| team_members(state, rep))
+        .collect()
 }
 
 /// Whether `player`'s side takes a single shared team turn (CR 805) rather than
@@ -291,7 +335,7 @@ pub(crate) fn has_two_headed_giant_shared_resources(state: &GameState) -> bool {
 ///   (it has no life total, and the two Horde seats are not a shared-life
 ///   team). This is the case a whole-game predicate gets wrong.
 /// - Free-for-all: never.
-pub(crate) fn has_shared_life(state: &GameState, player: PlayerId) -> bool {
+pub fn has_shared_life(state: &GameState, player: PlayerId) -> bool {
     if state.format_config.format.is_two_headed_giant_family() {
         return true;
     }
@@ -342,7 +386,7 @@ pub(crate) fn shared_life_members(state: &GameState, player: PlayerId) -> Vec<Pl
     }
 }
 
-pub(crate) fn shared_poison_members(state: &GameState, player: PlayerId) -> Vec<PlayerId> {
+pub fn shared_poison_members(state: &GameState, player: PlayerId) -> Vec<PlayerId> {
     if has_shared_poison(state, player) {
         team_members(state, player)
     } else if super::players::is_alive(state, player) {
@@ -496,7 +540,7 @@ pub(crate) fn normalize_shared_turn_recipient(state: &GameState, player: PlayerI
     }
 
     // LOTR "Two Towers" (Reading B): the Horde side's representative is its ACTIVE
-    // commander — the current `active_player` during a Horde turn, else the
+    // commander — the current living `active_player` during a Horde turn, else the
     // scheduled next commander (which rotates each Horde turn). Every Horde-side
     // member normalizes to it, so the turn recipient, priority, and APNAP all agree
     // on which commander is driving the Horde. The survivor side (and any other
@@ -515,11 +559,12 @@ pub(crate) fn normalize_shared_turn_recipient(state: &GameState, player: PlayerI
 
 /// The Horde side's active commander for turn/priority purposes in a two-Horde
 /// (LOTR "Two Towers") game: the current `active_player` when it is a Horde seat
-/// (the Horde's own turn), otherwise the commander scheduled to drive the next
+/// still in the game, otherwise the commander scheduled to drive the next
 /// Horde turn. `None` outside a two-Horde game.
 fn active_horde_seat_now_or_next(state: &GameState) -> Option<PlayerId> {
     let hordes = two_horde_seats(state)?;
-    if hordes.contains(&state.active_player) {
+    if hordes.contains(&state.active_player) && super::players::is_alive(state, state.active_player)
+    {
         return Some(state.active_player);
     }
     scheduled_active_horde(state)
@@ -528,8 +573,7 @@ fn active_horde_seat_now_or_next(state: &GameState) -> Option<PlayerId> {
 /// The Horde commander scheduled to drive the NEXT Horde turn — Reading B has the
 /// two commanders alternate, so this is `horde_seats[active_horde_index % living]`
 /// in seat order (advanced once per Horde turn in `horde::begin_wave`). `None`
-/// outside a two-Horde game. Horde seats have no life total so all stay alive; the
-/// alive filter keeps it robust regardless.
+/// outside a two-Horde game.
 fn scheduled_active_horde(state: &GameState) -> Option<PlayerId> {
     let living: Vec<PlayerId> = two_horde_seats(state)?
         .iter()
@@ -627,7 +671,7 @@ pub(crate) fn priority_pass_participants(state: &GameState) -> Vec<PlayerId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::format::FormatConfig;
+    use crate::types::format::{ChallengeDeck, FormatConfig};
 
     #[test]
     fn next_turn_representative_reverses_with_turn_direction() {
@@ -1056,5 +1100,98 @@ mod tests {
 
         let ffa = GameState::new(FormatConfig::free_for_all(), 4, 42);
         assert!(ffa.players.iter().all(|p| !has_shared_life(&ffa, p.id)));
+    }
+
+    /// CR 104.2c + CR 810.8a + CR 904.2a/b: a winner's whole side wins with
+    /// them, for every topology in the team class (Horde by analogy), and an
+    /// individual seat wins alone. Sets are compared sorted: side order is not
+    /// the claim.
+    #[test]
+    fn winning_side_is_the_whole_side_for_every_topology() {
+        let seats = |ids: &[u8]| -> Vec<PlayerId> { ids.iter().copied().map(PlayerId).collect() };
+        let mut two_horde_ruleset = ChallengeDeck::SauronHorde.default_ruleset();
+        two_horde_ruleset.co_horde_decks = vec![ChallengeDeck::SarumanHorde];
+        let heroes = seats(&[1, 2, 3]);
+        let cases = [
+            (
+                "Two-Headed Giant",
+                GameState::new(FormatConfig::two_headed_giant(), 4, 42),
+                [
+                    seats(&[0, 1]),
+                    seats(&[0, 1]),
+                    seats(&[2, 3]),
+                    seats(&[2, 3]),
+                ],
+            ),
+            (
+                "Two-Headed Giant Commander",
+                GameState::new(FormatConfig::two_headed_giant_commander(), 4, 42),
+                [
+                    seats(&[0, 1]),
+                    seats(&[0, 1]),
+                    seats(&[2, 3]),
+                    seats(&[2, 3]),
+                ],
+            ),
+            (
+                "Archenemy",
+                GameState::new(FormatConfig::archenemy(), 4, 42),
+                [seats(&[0]), heroes.clone(), heroes.clone(), heroes.clone()],
+            ),
+            (
+                "Archenemy Commander",
+                GameState::new(FormatConfig::archenemy_commander(), 4, 42),
+                [seats(&[0]), heroes.clone(), heroes.clone(), heroes.clone()],
+            ),
+            (
+                "single Horde",
+                GameState::new(
+                    FormatConfig::horde(ChallengeDeck::CybermanHorde.default_ruleset()),
+                    4,
+                    42,
+                ),
+                [seats(&[0]), heroes.clone(), heroes.clone(), heroes.clone()],
+            ),
+            (
+                "two-Horde",
+                GameState::new(FormatConfig::horde(two_horde_ruleset), 4, 42),
+                [
+                    seats(&[0, 1]),
+                    seats(&[0, 1]),
+                    seats(&[2, 3]),
+                    seats(&[2, 3]),
+                ],
+            ),
+            (
+                "free-for-all",
+                GameState::new(FormatConfig::free_for_all(), 4, 42),
+                [seats(&[0]), seats(&[1]), seats(&[2]), seats(&[3])],
+            ),
+        ];
+        for (label, state, expected_by_seat) in &cases {
+            for (seat, expected) in (0u8..).zip(expected_by_seat) {
+                let mut side = winning_side(state, PlayerId(seat));
+                side.sort();
+                assert_eq!(&side, expected, "{label}: seat {seat} wins with its side");
+            }
+        }
+    }
+
+    /// CR 104.2c: "each player on the winning team wins the game, even if one or
+    /// more of those players had previously lost that game" — a departed member
+    /// stays on the winning side.
+    #[test]
+    fn winning_side_keeps_a_departed_member() {
+        let mut state = GameState::new(FormatConfig::two_headed_giant(), 4, 42);
+        state.players[1].is_eliminated = true;
+        state.eliminated_players.push(PlayerId(1));
+
+        // Reach: the departure is live — the living-admission walk drops P1.
+        assert_eq!(team_members(&state, PlayerId(0)), vec![PlayerId(0)]);
+        assert_eq!(
+            winning_side(&state, PlayerId(0)),
+            vec![PlayerId(0), PlayerId(1)],
+            "the departed teammate still wins with the team"
+        );
     }
 }

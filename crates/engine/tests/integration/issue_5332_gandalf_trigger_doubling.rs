@@ -114,6 +114,7 @@ fn gandalf_parsed_static_doubles_legendary_reentry_triggers() {
             subtypes: Vec::new(),
             keywords: Vec::new(),
             trigger_source_context: None,
+            departure_copy: None,
             power: None,
             toughness: None,
             base_power: None,
@@ -122,6 +123,7 @@ fn gandalf_parsed_static_doubles_legendary_reentry_triggers() {
             mana_value: 0,
             controller: P0,
             owner: P0,
+            library_pile_seat: Default::default(),
             arrival: engine::types::game_state::ArrivalIdentity {
                 owner: P0,
                 controller: P0,
@@ -138,6 +140,7 @@ fn gandalf_parsed_static_doubles_legendary_reentry_triggers() {
             trigger_definitions: Vec::new(),
             co_departed: Vec::new(),
             co_entered: Vec::new(),
+            instruction_lead: None,
             attached_to: None,
             entered_incarnation: None,
             turn_zone_change_index: 0,

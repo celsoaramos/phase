@@ -49,7 +49,9 @@ fn stash_opponent_card(opponent_card_is_land: bool) -> (GameRunner, ObjectId) {
     let stolen = if opponent_card_is_land {
         scenario.add_land_to_hand(P1, "Opponent Land").id()
     } else {
-        scenario.add_creature_to_hand(P1, "Opponent Bear", 2, 2).id()
+        scenario
+            .add_creature_to_hand(P1, "Opponent Bear", 2, 2)
+            .id()
     };
     let mut runner = scenario.build();
     runner

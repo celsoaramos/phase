@@ -68,15 +68,19 @@ fn drive(runner: &mut GameRunner, creatures: &[ObjectId], sacrifices: usize, pai
             WaitingFor::OptionalCostChoice { .. } => {
                 let pay = *paid < sacrifices;
                 runner
-                    .act(GameAction::DecideOptionalCost { pay })
+                    .act(GameAction::DecideOptionalCost {
+                        index: usize::from(!pay),
+                    })
                     .expect("optional cost decision");
             }
+            // Fork: v0.145 asks "one or more" as ONE selection of every
+            // creature to sacrifice (an object-count requirement).
             WaitingFor::PayCost { .. } => {
-                let pick = creatures[*paid];
-                *paid += 1;
+                let picks = creatures[*paid..sacrifices.max(*paid + 1)].to_vec();
+                *paid += picks.len();
                 runner
-                    .act(GameAction::SelectCards { cards: vec![pick] })
-                    .expect("sacrifice a creature");
+                    .act(GameAction::SelectCards { cards: picks })
+                    .expect("sacrifice the creatures");
             }
             WaitingFor::ManaPayment { .. } => {
                 runner.act(GameAction::PassPriority).expect("mana payment");

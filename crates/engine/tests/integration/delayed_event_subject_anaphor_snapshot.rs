@@ -614,10 +614,12 @@ fn a_delayed_mass_zone_move_keeps_its_creation_event_referent() {
             enter_tapped: engine::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             face_down_profile: None,
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         };
         delayed.sub_ability = None;
         delayed.else_ability = None;
@@ -811,10 +813,12 @@ fn a_delayed_mass_move_does_not_affect_a_blinked_and_returned_referent() {
             enter_tapped: engine::types::zones::EtbTapState::Unspecified,
             enters_attacking: false,
             enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
             face_down_profile: None,
             library_position: None,
             library_shuffle: Default::default(),
             random_order: false,
+            host_restriction: None,
         };
         delayed.sub_ability = None;
         delayed.else_ability = None;
@@ -1228,13 +1232,13 @@ fn a_delayed_exclusion_expires_when_its_referent_blinks() {
 
 const ALL_RECUR: LoopEntryPointVerdicts = LoopEntryPointVerdicts {
     strict: true,
-    ring_walk: true,
-    settlement: true,
+    recorded_period: true,
+    mandatory_replay: true,
 };
 const NONE_RECUR: LoopEntryPointVerdicts = LoopEntryPointVerdicts {
     strict: false,
-    ring_walk: false,
-    settlement: false,
+    recorded_period: false,
+    mandatory_replay: false,
 };
 
 /// Every keyed pin (CR 603.7c) `ability`'s chain holds on `object`.

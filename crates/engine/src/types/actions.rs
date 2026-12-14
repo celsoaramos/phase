@@ -148,6 +148,13 @@ pub enum OutsideGameSelection {
     Companion,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct LibraryTopArrangement {
+    pub holder: PlayerId,
+    pub top: Vec<ObjectId>,
+    pub bottom: Vec<ObjectId>,
+}
+
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, strum::IntoStaticStr, strum::EnumDiscriminants,
 )]
@@ -156,7 +163,9 @@ pub enum OutsideGameSelection {
 // `GameAction::cmp_stable` to order actions by variant before comparing
 // payloads, so deterministic AI/legal-action sorting never depends on
 // `HashSet`/`HashMap` iteration order (previously ordered via `Debug` strings).
-#[strum_discriminants(name(GameActionKind), derive(PartialOrd, Ord))]
+// `EnumIter` lets the interaction-continuity test walk every kind (a new action fails it until
+// classified).
+#[strum_discriminants(name(GameActionKind), derive(PartialOrd, Ord, strum::EnumIter))]
 pub enum GameAction {
     PassPriority,
     /// CR 608.2d + CR 701.42: select the exact pair to process for meld.
@@ -164,8 +173,9 @@ pub enum GameAction {
         source_id: ObjectId,
         partner_id: ObjectId,
     },
-    /// CR 508.4a: select the engine-enumerated destination for a permanent
-    /// entering the battlefield attacking.
+    /// CR 508.4a / CR 508.7: select the engine-enumerated destination for a
+    /// permanent entering the battlefield attacking, or for an attacking
+    /// creature whose attacked player or permanent is reselected.
     ChooseEntryAttackTarget {
         target: AttackTarget,
     },
@@ -316,6 +326,9 @@ pub enum GameAction {
     UnspendPoolMana {
         pip_id: ManaPipId,
     },
+    ArrangeLibraryTop {
+        arrangements: Vec<LibraryTopArrangement>,
+    },
     SelectCards {
         cards: Vec<ObjectId>,
     },
@@ -458,6 +471,11 @@ pub enum GameAction {
     ChooseStartingPlayer {
         player: PlayerId,
     },
+    /// CR 121.2d + CR 805.6a: answer to `WaitingFor::ChooseDrawStepOrder` —
+    /// the team member who draws next in the draw step.
+    ChooseDrawStepPlayer {
+        player: PlayerId,
+    },
     ChooseOption {
         choice: String,
     },
@@ -509,8 +527,13 @@ pub enum GameAction {
     SelectModes {
         indices: Vec<usize>,
     },
+    /// CR 601.2b: Resolve a `WaitingFor::OptionalCostChoice` by selecting an
+    /// option index. For `AdditionalCost::Optional`, index 0 = pay the cost,
+    /// index 1 = skip. For `AdditionalCost::Choice`, the index selects which
+    /// alternative cost to pay. For `AdditionalCost::Kicker`, index 0 = pay
+    /// kicker, index 1 = decline (handled separately for repeatable kicker).
     DecideOptionalCost {
-        pay: bool,
+        index: usize,
     },
     /// CR 715.3a: Choose creature face (true) or Adventure half (false).
     ChooseAdventureFace {
@@ -988,10 +1011,9 @@ pub enum GameAction {
         player_id: PlayerId,
     },
     /// CR 732.2a: the proposer (the loop's determinate winner, holding priority)
-    /// declares the loop shortcut. `count` is the repeat count — Phase 3 only produces
-    /// [`IterationCount::UntilLethal`]. `template` pins the per-iteration choices for a
-    /// choice-bearing loop, and `Some` IS accepted and consumed: the declare handler binds
-    /// `template.owner` to the engine-issued `offer.proposer` (CR 603.5 — a proposer may pin only
+    /// declares the loop shortcut. `count` is the repeat count. `template` pins the
+    /// per-iteration choices for a choice-bearing loop, and `Some` IS accepted and consumed: the
+    /// declare handler binds `template.owner` to the engine-issued `offer.proposer` (CR 603.5 — a proposer may pin only
     /// their own choices) and, for a non-empty schema, requires
     /// `decision_template::{predictability_gate, validate_pins}` to pass before the pins drive the
     /// cycle; any failure rejects the declaration and hands back to manual play. That owner binding
@@ -1182,9 +1204,8 @@ pub const MAX_DEBUG_CREATE_COUNT: u32 = 100;
 /// Maximum amount for one sandbox `GainLife` / `LoseLife` debug action. A sanity
 /// bound on the request, not the representability authority: it leaves about 2^11
 /// headroom under `i32::MAX` for doubling replacements, but a stack of replacements
-/// can still carry the result past what the engine represents. That result is never
-/// clamped: the checked quantity resolver and the checked `Times` / `Plus` appliers
-/// report it as an unrepresentable life change and the action is rejected unchanged.
+/// can still carry the result past `i32::MAX`. A life amount past `u32::MAX` lands on
+/// `u32::MAX`, and a life total stops at the `i32` limit it moves toward.
 pub const MAX_DEBUG_LIFE_AMOUNT: u32 = 1_000_000;
 
 /// Maximum count for one sandbox `GivePlayerCounters` / `GiveEnergy` debug
@@ -2066,8 +2087,9 @@ impl GameAction {
 
     /// Whether this is an actor-scoped UI preference action.
     ///
-    /// These mutations are legal in every `WaitingFor` state, do not change game
-    /// progression, and must not trigger auto-pass advancement at the engine
+    /// These mutations are legal in every `WaitingFor` state except an open
+    /// shortcut window (`preference_frozen`, hand order excepted), do not change
+    /// game progression, and must not trigger auto-pass advancement at the engine
     /// boundary. The authenticated actor is the only preference owner.
     pub fn is_actor_scoped_preference(&self) -> bool {
         matches!(
@@ -2095,10 +2117,12 @@ impl GameAction {
     /// capability grant authorizes the submitting connection — neither is such
     /// a choice, so controlling a player must not redirect either one.
     ///
-    /// Not `game::interaction::action_preserves_interaction`, whose
-    /// near-identical list answers a different question: this one decides
-    /// whether an action may skip the seat check, that one whether an action
-    /// leaves an open interaction standing. The two lists may diverge.
+    /// Not `game::interaction::action_interaction_continuity`, which answers a
+    /// different question: this one decides whether an action may skip the seat
+    /// check, that one whether an action leaves an open interaction standing.
+    /// Every non-`Fresh` continuity implies this predicate (pinned by
+    /// `continuity_table_is_exhaustive_and_exact`), but not the reverse: `Debug`,
+    /// `SayGotcha` and `TouchObject` at Priority are submitter-scoped yet `Fresh`.
     pub fn is_submitter_scoped(&self) -> bool {
         self.is_actor_scoped_preference()
             || matches!(
@@ -2185,6 +2209,7 @@ impl GameAction {
             | Self::SubmitSideboard { .. }
             | Self::ChoosePlayDraw { .. }
             | Self::ChooseStartingPlayer { .. }
+            | Self::ChooseDrawStepPlayer { .. }
             | Self::ChooseOption { .. }
             | Self::SubmitVoteCandidate { .. }
             | Self::SubmitSpellbookDraft { .. }
@@ -2311,6 +2336,14 @@ impl GameAction {
             Self::MulliganDecision { choice } => {
                 if let MulliganChoice::UseSerumPowder { object_id } = choice {
                     push_related_object_id(&mut ids, *object_id);
+                }
+            }
+            Self::ArrangeLibraryTop { arrangements } => {
+                for id in arrangements
+                    .iter()
+                    .flat_map(|entry| entry.top.iter().chain(&entry.bottom))
+                {
+                    push_related_object_id(&mut ids, *id);
                 }
             }
             Self::ReorderHand { order }
@@ -2459,7 +2492,7 @@ impl GameAction {
 
     /// Engine-side authoritative mapping from action → permanent it acts on.
     ///
-    /// Used by `legal_actions_with_costs` to group `legal_actions` by source
+    /// Used by `legal_actions_full` to group legal actions by source
     /// permanent so the frontend can look up "what can I do with this card?"
     /// via a single map lookup instead of introspecting `GameAction` variants
     /// (which would push engine-owned structural knowledge into the client).
@@ -2517,6 +2550,7 @@ impl GameAction {
             | GameAction::DeclareBlockers { .. }
             | GameAction::MulliganDecision { .. }
             | GameAction::ReorderHand { .. }
+            | GameAction::ArrangeLibraryTop { .. }
             | GameAction::SelectCards { .. }
             | GameAction::ChooseRemoveCounterCostDistribution { .. }
             | GameAction::SelectCoinFlips { .. }
@@ -2534,6 +2568,7 @@ impl GameAction {
             | GameAction::SubmitSideboard { .. }
             | GameAction::ChoosePlayDraw { .. }
             | GameAction::ChooseStartingPlayer { .. }
+            | GameAction::ChooseDrawStepPlayer { .. }
             | GameAction::ChooseOption { .. }
             | GameAction::SubmitVoteCandidate { .. }
             | GameAction::SubmitSpellbookDraft { .. }

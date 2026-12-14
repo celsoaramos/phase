@@ -576,6 +576,7 @@ mod tests {
                     description: None,
                     source_name: "Front Face".to_string(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 }
@@ -672,6 +673,7 @@ mod tests {
                     description: None,
                     source_name: "Front Face".to_string(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -745,6 +747,7 @@ mod tests {
                     description: None,
                     source_name: "Front Face".to_string(),
                     subject_match_count: None,
+                    damage_total: None,
                     die_result: None,
                     provenance: None,
                 },
@@ -1125,6 +1128,7 @@ mod tests {
                         description: None,
                         source_name: "Front Face".to_string(),
                         subject_match_count: None,
+                        damage_total: None,
                         die_result: None,
                         provenance: None,
                     }

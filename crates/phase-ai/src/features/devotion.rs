@@ -345,9 +345,8 @@ fn mana_production_count(
         | MP::AnyCombination { count, .. }
         | MP::ChosenColor { count, .. }
         | MP::NotedType { count }
-        | MP::OpponentLandColors { count }
         | MP::AnyCombinationOfObjectColors { count, .. }
-        | MP::AnyTypeProduceableBy { count, .. }
+        | MP::AnyProduceableBy { count, .. }
         | MP::AnyInCommandersColorIdentity { count, .. }
         | MP::AnyOneColorAmongPermanents { count, .. } => Some(count),
         // No dynamic count: fixed/statically-sized bundles and choice-set forms.
@@ -441,6 +440,8 @@ fn continuous_modification_quantity(
         | CM::AssignDamageAsThoughUnblocked
         | CM::AssignNoCombatDamage
         | CM::ChangeController
+        // Designation-anchored control (Fealty): no devotion characteristic.
+        | CM::ChangeControllerToDesignation { .. }
         | CM::SetBasicLandType { .. }
         | CM::SetChosenBasicLandType
         | CM::SetChosenName

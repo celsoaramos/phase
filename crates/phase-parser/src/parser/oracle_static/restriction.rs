@@ -1,7 +1,11 @@
 // CR 601.3 — casting/activation restriction statics.
 
+use nom::bytes::complete::take_till;
 use nom::combinator::opt;
 use nom::sequence::{pair, preceded};
+
+use crate::parser::oracle_condition::parse_restriction_condition;
+use crate::types::ability::TurnWindow;
 
 #[allow(unused_imports)]
 use super::prelude::*;
@@ -579,8 +583,11 @@ pub(crate) fn parse_cant_search_library(tp: &TextPair<'_>, text: &str) -> Option
             Ok((i, ()))
         })?;
         return Some(
-            StaticDefinition::new(StaticMode::CantSearchLibrary { cause })
-                .description(text.to_string()),
+            StaticDefinition::new(StaticMode::CantSearchLibrary {
+                cause,
+                subject: SearchProhibitionSubject::CauseController,
+            })
+            .description(text.to_string()),
         );
     }
 
@@ -604,8 +611,11 @@ pub(crate) fn parse_cant_search_library(tp: &TextPair<'_>, text: &str) -> Option
     })?;
 
     Some(
-        StaticDefinition::new(StaticMode::CantSearchLibrary { cause })
-            .description(text.to_string()),
+        StaticDefinition::new(StaticMode::CantSearchLibrary {
+            cause,
+            subject: SearchProhibitionSubject::Searcher,
+        })
+        .description(text.to_string()),
     )
 }
 
@@ -1115,70 +1125,93 @@ pub(crate) fn parse_per_player_conditional_prohibition(
     tp: &TextPair<'_>,
     text: &str,
 ) -> Option<StaticDefinition> {
+    let (leading_condition, body) = split_leading_if_gate(tp);
+
     // 1. Strip the subject → scope. For "each opponent who ..." this yields
-    //    (Opponents, "who ..."). Only opponent-scoped prohibitions are modeled
-    //    by this combinator today (the only printed text class).
-    let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
-    if who != ProhibitionScope::Opponents {
+    //    (Opponents, "who ..."), while Prahv's leading-if form yields
+    //    (Controller, "can't ..."). The subject mapping remains centralized in
+    //    `strip_casting_prohibition_subject`.
+    let (who, predicate) = strip_casting_prohibition_subject(body.lower)?;
+    if leading_condition.is_some() && who != ProhibitionScope::Controller {
+        // A leading-if predicate is written from the static's controller's
+        // perspective. The per-player restriction parser must not reinterpret
+        // that predicate as applying to opponents, all players, or an enchanted
+        // player; those subjects need their own grammar and runtime binding.
+        return None;
+    }
+    if leading_condition.is_none() && who != ProhibitionScope::Opponents {
         return None;
     }
 
+    let leading_condition = match leading_condition {
+        Some(text) => Some(parse_leading_if_per_player_condition(text)?),
+        None => None,
+    };
+
     // 2. Strip the relative-clause marker and parse the per-player predicate.
-    let rest = nom_tag_lower(predicate, predicate, "who ")?;
-    let (rest, cond) = alt((
-        value(
-            ParsedCondition::YouAttackedThisTurn,
-            tag::<_, _, OracleError<'_>>("attacked with a creature this turn"),
-        ),
-        // CR 508.6: "attacked you or a planeswalker you control this turn" — the
-        // attacked-defender is the source's controller (CR 109.5 "you"), distinct
-        // from `YouAttackedThisTurn`'s attacked-anyone. Longer disjunctive form
-        // first; the bare "attacked you this turn" is the same predicate (the
-        // planeswalker disjunct collapses to the controller via CR 508.5).
-        // Sandswirl Wanderglyph.
-        value(
-            ParsedCondition::YouAttackedSourceControllerThisTurn,
-            alt((
-                tag::<_, _, OracleError<'_>>(
-                    "attacked you or a planeswalker you control this turn",
-                ),
-                tag("attacked you this turn"),
-            )),
-        ),
-        value(
-            ParsedCondition::YouCastSpellThisTurn { filter: None },
-            tag::<_, _, OracleError<'_>>("cast a spell this turn"),
-        ),
-        // CR 109.4 + CR 109.5 + CR 115.10 (Ward of Bones line 2): the board-state
-        // relative-count predicate "controls more <type> than you". Unlike the
-        // turn-activity predicates above, this is a LIVE per-affected-player board
-        // comparison (re-evaluated on each query), built by the shared
-        // `controls_more_than_you_condition` as
-        // `ObjectCount(<type>, ScopedPlayer) GT ObjectCount(<type>, You)`. Pairs
-        // with the "play lands" verb branch below for "each opponent who controls
-        // more lands than you can't play lands".
-        map(
-            preceded(
-                tag::<_, _, OracleError<'_>>("controls more "),
-                terminated(nom_target::parse_type_filter_word, tag(" than you")),
+    let (rest, cond) = if let Some(cond) = leading_condition {
+        (predicate, cond)
+    } else {
+        let rest = nom_tag_lower(predicate, predicate, "who ")?;
+        let (rest, cond) = alt((
+            value(
+                ParsedCondition::YouAttackedThisTurn,
+                tag::<_, _, OracleError<'_>>("attacked with a creature this turn"),
             ),
-            controls_more_than_you_condition,
-        ),
-        // NOTE: the *multi-type cast* relative-count predicate ("... can't cast
-        // <type> spells. The same is true for <T1> and <T2>", Ward of Bones line 1)
-        // is NOT routed here — each type is an independent prohibition needing a
-        // multi-def result, owned by `parse_relative_count_typed_cast_prohibitions`
-        // on the multi-static path, which runs before this single-def parser. The
-        // condition arm above only ever pairs with a single-type verb (play lands);
-        // the multi-type cast verbs fall through to `None` below.
-    ))
-    .parse(rest)
-    .ok()?;
+            // CR 508.6: "attacked you or a planeswalker you control this turn" — the
+            // attacked-defender is the source's controller (CR 109.5 "you"), distinct
+            // from `YouAttackedThisTurn`'s attacked-anyone. Longer disjunctive form
+            // first; the bare "attacked you this turn" is the same predicate (the
+            // planeswalker disjunct collapses to the controller via CR 508.5).
+            // Sandswirl Wanderglyph.
+            value(
+                ParsedCondition::YouAttackedSourceControllerThisTurn,
+                alt((
+                    tag::<_, _, OracleError<'_>>(
+                        "attacked you or a planeswalker you control this turn",
+                    ),
+                    tag("attacked you this turn"),
+                )),
+            ),
+            value(
+                ParsedCondition::YouCastSpellThisTurn { filter: None },
+                tag::<_, _, OracleError<'_>>("cast a spell this turn"),
+            ),
+            // CR 109.4 + CR 109.5 + CR 115.10 (Ward of Bones line 2): the board-state
+            // relative-count predicate "controls more <type> than you". Unlike the
+            // turn-activity predicates above, this is a LIVE per-affected-player board
+            // comparison (re-evaluated on each query), built by the shared
+            // `controls_more_than_you_condition` as
+            // `ObjectCount(<type>, ScopedPlayer) GT ObjectCount(<type>, You)`. Pairs
+            // with the "play lands" verb branch below for "each opponent who controls
+            // more lands than you can't play lands".
+            map(
+                preceded(
+                    tag::<_, _, OracleError<'_>>("controls more "),
+                    terminated(nom_target::parse_type_filter_word, tag(" than you")),
+                ),
+                controls_more_than_you_condition,
+            ),
+            // NOTE: the *multi-type cast* relative-count predicate ("... can't cast
+            // <type> spells. The same is true for <T1> and <T2>", Ward of Bones line 1)
+            // is NOT routed here — each type is an independent prohibition needing a
+            // multi-def result, owned by `parse_relative_count_typed_cast_prohibitions`
+            // on the multi-static path, which runs before this single-def parser. The
+            // condition arm above only ever pairs with a single-type verb (play lands);
+            // the multi-type cast verbs fall through to `None` below.
+        ))
+        .parse(rest)
+        .ok()?;
+        (rest, cond)
+    };
 
     // 3. Strip the prohibition connector " can't " and dispatch on the verb.
-    let rest = nom_tag_lower(rest, rest, " can't ")?;
+    let rest = alt((tag::<_, _, OracleError<'_>>(" can't "), tag("can't ")))
+        .parse(rest)
+        .ok()?
+        .0;
 
-    // CR 601.3a: "... can't cast spells" — bare (untyped) cast-side prohibition.
+    // CR 601.3: "... can't cast spells" — bare (untyped) cast-side prohibition.
     if let Some(tail) = nom_tag_lower(rest, rest, "cast spells") {
         if tail.trim_end_matches('.').is_empty() {
             return Some(
@@ -1201,8 +1234,14 @@ pub(crate) fn parse_per_player_conditional_prohibition(
     // a SelfRef CantAttack would be applied unconditionally, bypassing the gate.
     if let Some(tail) = nom_tag_lower(rest, rest, "attack with creatures") {
         if tail.trim_end_matches('.').is_empty() {
-            let affected =
-                TargetFilter::Typed(TypedFilter::creature().controller(ControllerRef::Opponent));
+            let controller = match who {
+                ProhibitionScope::Controller => ControllerRef::You,
+                ProhibitionScope::Opponents => ControllerRef::Opponent,
+                ProhibitionScope::AllPlayers | ProhibitionScope::EnchantedCreatureController => {
+                    return None
+                }
+            };
+            let affected = TargetFilter::Typed(TypedFilter::creature().controller(controller));
             return Some(
                 StaticDefinition::new(StaticMode::CantAttack)
                     .affected(affected)
@@ -1237,6 +1276,120 @@ pub(crate) fn parse_per_player_conditional_prohibition(
     }
 
     None
+}
+
+/// The shared condition parser owns the leading-if condition grammar. The
+/// per-player prohibition fields retain their historical compact leaves for the
+/// exact turn-history predicates already used by Angelic Arbiter and Prahv.
+fn parse_leading_if_per_player_condition(text: &str) -> Option<ParsedCondition> {
+    let condition = parse_restriction_condition(text)?;
+    match condition {
+        ParsedCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::SpellsCast {
+                            scope: CountScope::Controller,
+                            filter,
+                            window: TurnWindow::ThisTurn,
+                        },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        } => Some(ParsedCondition::YouCastSpellThisTurn { filter }),
+        ParsedCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::AttackedThisTurn {
+                            scope: CountScope::Controller,
+                            filter,
+                        },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        } if filter.is_none() || filter == Some(TargetFilter::Typed(TypedFilter::creature())) => {
+            Some(ParsedCondition::YouAttackedThisTurn)
+        }
+        // Keep every other parsed condition explicit. This is deliberately
+        // exhaustive: adding a new ParsedCondition variant must force its
+        // per-player restriction semantics to be classified here instead of
+        // silently inheriting this parser's fallback behavior.
+        other @ ParsedCondition::SourceMatchesFilter { .. }
+        | other @ ParsedCondition::SourceInZone { .. }
+        | other @ ParsedCondition::SourceIsAttacking
+        | other @ ParsedCondition::SourceIsAttackingOrBlocking
+        | other @ ParsedCondition::SourceIsBlocked
+        | other @ ParsedCondition::SourcePowerAtLeast { .. }
+        | other @ ParsedCondition::SourceHasCounterAtLeast { .. }
+        | other @ ParsedCondition::SourceHasNoCounter { .. }
+        | other @ ParsedCondition::SourceEnteredThisTurn
+        | other @ ParsedCondition::SourceAttackedThisTurn
+        | other @ ParsedCondition::SourceIsCreature
+        | other @ ParsedCondition::SourceAttachedTo { .. }
+        | other @ ParsedCondition::SourceUntappedAttachedTo { .. }
+        | other @ ParsedCondition::SourceLacksKeyword { .. }
+        | other @ ParsedCondition::SourceIsColor { .. }
+        | other @ ParsedCondition::FirstSpellThisGame
+        | other @ ParsedCondition::OpponentSearchedLibraryThisTurn
+        | other @ ParsedCondition::BeenAttackedThisStep
+        | other @ ParsedCondition::ZoneCardCountAtLeast { .. }
+        | other @ ParsedCondition::ZoneCardTypeCountAtLeast { .. }
+        | other @ ParsedCondition::ZoneCoreTypeCardCountAtLeast { .. }
+        | other @ ParsedCondition::ZoneSubtypeCardCountAtLeast { .. }
+        | other @ ParsedCondition::OpponentPoisonAtLeast { .. }
+        | other @ ParsedCondition::HandSizeExact { .. }
+        | other @ ParsedCondition::HandSizeOneOf { .. }
+        | other @ ParsedCondition::QuantityVsEachOpponent { .. }
+        | other @ ParsedCondition::QuantityComparison { .. }
+        | other @ ParsedCondition::CreaturesYouControlTotalPowerAtLeast { .. }
+        | other @ ParsedCondition::YouControlLandSubtypeAny { .. }
+        | other @ ParsedCondition::YouControlSubtypeCountAtLeast { .. }
+        | other @ ParsedCondition::YouControlCoreTypeCountAtLeast { .. }
+        | other @ ParsedCondition::YouControlColorPermanentCountAtLeast { .. }
+        | other @ ParsedCondition::YouControlSubtypeOrGraveyardCardSubtype { .. }
+        | other @ ParsedCondition::YouControlLegendaryCreature
+        | other @ ParsedCondition::YouControlNamedPlaneswalker { .. }
+        | other @ ParsedCondition::ControlsCreatureWithKeyword { .. }
+        | other @ ParsedCondition::YouControlCreatureWithPowerAtLeast { .. }
+        | other @ ParsedCondition::YouControlCreatureWithPt { .. }
+        | other @ ParsedCondition::YouControlAnotherColorlessCreature
+        | other @ ParsedCondition::YouControlSnowPermanentCountAtLeast { .. }
+        | other @ ParsedCondition::YouControlDifferentPowerCreatureCountAtLeast { .. }
+        | other @ ParsedCondition::YouControlLandsWithSameNameAtLeast { .. }
+        | other @ ParsedCondition::YouControlNoCreatures
+        | other @ ParsedCondition::YouAttackedThisTurn
+        | other @ ParsedCondition::YouAttackedSourceControllerThisTurn
+        | other @ ParsedCondition::YouAttackedWithAtLeast { .. }
+        | other @ ParsedCondition::YouPlayedLandThisTurn
+        | other @ ParsedCondition::YouCastSpellThisTurn { .. }
+        | other @ ParsedCondition::YouCastNoncreatureSpellThisTurn
+        | other @ ParsedCondition::YouCastSpellCountAtLeast { .. }
+        | other @ ParsedCondition::YouGainedLifeThisTurn
+        | other @ ParsedCondition::YouCreatedTokenThisTurn
+        | other @ ParsedCondition::YouDiscardedCardThisTurn
+        | other @ ParsedCondition::YouSacrificedArtifactThisTurn
+        | other @ ParsedCondition::CreatureDiedThisTurn
+        | other @ ParsedCondition::YouHadCreatureEnterThisTurn
+        | other @ ParsedCondition::YouHadAngelOrBerserkerEnterThisTurn
+        | other @ ParsedCondition::YouHadArtifactEnterThisTurn
+        | other @ ParsedCondition::BattlefieldEntriesThisTurn { .. }
+        | other @ ParsedCondition::CardsLeftYourGraveyardThisTurnAtLeast { .. }
+        | other @ ParsedCondition::PlayerCountAtLeast { .. }
+        | other @ ParsedCondition::HasCityBlessing
+        | other @ ParsedCondition::HasEnduringStory
+        | other @ ParsedCondition::CompletedDungeon { .. }
+        | other @ ParsedCondition::IsMonarch
+        | other @ ParsedCondition::HasMaxSpeed
+        | other @ ParsedCondition::IsYourTurn
+        | other @ ParsedCondition::IsOpponentsTurn
+        | other @ ParsedCondition::CurrentPhaseIs { .. }
+        | other @ ParsedCondition::SpellTargetsFilter { .. }
+        | other @ ParsedCondition::ControlsCommander { .. }
+        | other @ ParsedCondition::And { .. }
+        | other @ ParsedCondition::Or { .. }
+        | other @ ParsedCondition::Not { .. } => Some(other),
+    }
 }
 
 /// CR 109.4 + CR 109.5 + CR 115.10: Build the per-affected-player predicate
@@ -1659,70 +1812,348 @@ pub(crate) fn parse_passive_cant_be_cast(tp: &str, text: &str) -> Option<StaticD
     )
 }
 
-/// CR 101.2: Parse "During [time], [subject] can't cast [type] spells [or activate abilities]"
-/// patterns where the temporal clause appears as a leading prefix.
-///
-/// Handles:
-/// - "During your turn, your opponents can't cast spells or activate abilities..."
-/// - "During combat, players can't cast instant spells or activate abilities..."
-pub(crate) fn parse_temporal_prefix_cant_cast(tp: &str, text: &str) -> Option<StaticDefinition> {
-    // Require "during " prefix
-    let after_during = nom_tag_lower(tp, tp, "during ")?;
+/// CR 101.2 + CR 601.3 + CR 602.5: Parse the leading temporal prefix of a
+/// `"During [your turn | combat], ..."` prohibition.
+fn parse_temporal_prohibition_prefix(input: &str) -> OracleResult<'_, CastingProhibitionCondition> {
+    let (input, _) = tag("during ").parse(input)?;
+    let (input, when) = alt((
+        value(
+            CastingProhibitionCondition::DuringYourTurn,
+            tag("your turn"),
+        ),
+        value(CastingProhibitionCondition::DuringCombat, tag("combat")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(", ").parse(input)?;
+    Ok((input, when))
+}
 
-    // Parse temporal condition
-    let (when, after_when) =
-        if let Some(rest) = nom_tag_lower(after_during, after_during, "your turn") {
-            (CastingProhibitionCondition::DuringYourTurn, rest)
-        } else {
-            let rest = nom_tag_lower(after_during, after_during, "combat")?;
-            (CastingProhibitionCondition::DuringCombat, rest)
-        };
+fn is_non_empty_typed(tf: &TypedFilter) -> bool {
+    !tf.type_filters.is_empty() || tf.controller.is_some() || !tf.properties.is_empty()
+}
 
-    // Require ", " separator after temporal clause
-    let after_comma = nom_tag_lower(after_when, after_when, ", ")?;
+enum TemporalFilterShape {
+    Typed(TypedFilter),
+    Or(Vec<TargetFilter>),
+    Unsupported,
+}
 
-    // Extract subject scope
-    let (who, predicate) = strip_casting_prohibition_subject(after_comma)?;
+/// Exhaustive over every `TargetFilter` variant (no catch-all wildcard) so a
+/// newly added variant forces an explicit decision here rather than silently
+/// falling through.
+fn classify_temporal_filter(filter: TargetFilter) -> TemporalFilterShape {
+    match filter {
+        TargetFilter::Typed(tf) => TemporalFilterShape::Typed(tf),
+        TargetFilter::Or { filters } => TemporalFilterShape::Or(filters),
+        TargetFilter::None
+        | TargetFilter::Any
+        | TargetFilter::Player
+        | TargetFilter::Controller
+        | TargetFilter::SourceController
+        | TargetFilter::ControllerAndControlledPermanents { .. }
+        | TargetFilter::Opponent
+        | TargetFilter::SelfRef
+        | TargetFilter::GrantingObject { .. }
+        | TargetFilter::SourceOrPaired
+        | TargetFilter::Not { .. }
+        | TargetFilter::And { .. }
+        | TargetFilter::StackAbility { .. }
+        | TargetFilter::StackSpell
+        | TargetFilter::CastingSpell
+        | TargetFilter::SpecificObject { .. }
+        | TargetFilter::SpecificPlayer { .. }
+        | TargetFilter::PlayerWhoChoseLabel { .. }
+        | TargetFilter::PlayerMatching { .. }
+        | TargetFilter::Neighbor { .. }
+        | TargetFilter::ScopedPlayer
+        | TargetFilter::AttachedTo
+        | TargetFilter::LastCreated
+        | TargetFilter::LastRevealed
+        | TargetFilter::LastZoneChanged
+        | TargetFilter::CostPaidObject
+        | TargetFilter::AmassedArmy
+        | TargetFilter::ChosenCard
+        | TargetFilter::TrackedSet { .. }
+        | TargetFilter::TrackedSetFiltered { .. }
+        | TargetFilter::ChoiceAssignment { .. }
+        | TargetFilter::ChoiceResult
+        | TargetFilter::ExiledBySource
+        | TargetFilter::ExiledCardByIndex { .. }
+        | TargetFilter::TriggeringSpellController
+        | TargetFilter::TriggeringSpellOwner
+        | TargetFilter::TriggeringPlayer
+        | TargetFilter::TriggeringSource
+        | TargetFilter::AttackedPlayerOrPlaneswalker
+        | TargetFilter::EventTarget
+        | TargetFilter::TriggeringSourceController
+        | TargetFilter::EventTargetController
+        | TargetFilter::ParentTarget
+        | TargetFilter::ParentTargetSlot { .. }
+        | TargetFilter::DeclaredPlayer { .. }
+        | TargetFilter::ParentTargetController
+        | TargetFilter::ParentTargetOwner
+        | TargetFilter::AffectedObjectOwner
+        | TargetFilter::SourceChosenPlayer
+        | TargetFilter::OriginalController
+        | TargetFilter::OriginalSource
+        | TargetFilter::PostReplacementSourceController
+        | TargetFilter::PostReplacementDamageSource
+        | TargetFilter::PostReplacementDamageTarget
+        | TargetFilter::PostReplacementDamageTargetOwner
+        | TargetFilter::DefendingPlayer { .. }
+        | TargetFilter::HasChosenName
+        | TargetFilter::ChosenDamageSource { .. }
+        | TargetFilter::Named { .. }
+        | TargetFilter::Owner
+        | TargetFilter::AllPlayers => TemporalFilterShape::Unsupported,
+    }
+}
 
-    // Match "can't cast "
-    let after_cant_cast = nom_tag_lower(predicate, predicate, "can't cast ")?;
+enum TemporalTypedFilter {
+    Single(TypedFilter),
+    Disjunction(Vec<TypedFilter>),
+}
 
-    // Strip trailing period and "or activate abilities..." suffix
-    let trimmed = after_cant_cast.trim_end_matches('.');
-    let trimmed = trimmed
-        .split(" or activate abilities")
-        .next()
-        .unwrap_or(trimmed)
-        .trim();
-
-    // Extract optional spell type filter: "instant spells", "spells", etc.
-    let spell_filter = if let Some(before_spells) = trimmed
-        .strip_suffix(" spells") // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
-        .or_else(|| trimmed.strip_suffix(" spell"))
-    // allow-noncombinator: moved legacy static parser code; refactor-only split preserves behavior.
-    {
-        let type_text = before_spells.trim();
-        if type_text.is_empty() || type_text == "spells" {
-            None
-        } else {
-            let (filter, _) = parse_type_phrase_folding(type_text);
-            match &filter {
-                TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => Some(filter),
-                _ => None,
-            }
+/// Fail-closed structural guard for `parse_type_phrase_folding`: accepts only
+/// a non-empty `Typed` filter or a non-empty `Or` of non-empty `Typed` legs.
+fn extract_temporal_typed_filter(filter: TargetFilter) -> Option<TemporalTypedFilter> {
+    match classify_temporal_filter(filter) {
+        TemporalFilterShape::Typed(tf) => {
+            is_non_empty_typed(&tf).then_some(TemporalTypedFilter::Single(tf))
         }
-    } else if trimmed == "spells" || trimmed.is_empty() {
-        None
-    } else {
+        TemporalFilterShape::Or(filters) if !filters.is_empty() => {
+            let legs = filters
+                .into_iter()
+                .map(|leg| match classify_temporal_filter(leg) {
+                    TemporalFilterShape::Typed(tf) if is_non_empty_typed(&tf) => Some(tf),
+                    TemporalFilterShape::Typed(_)
+                    | TemporalFilterShape::Or(_)
+                    | TemporalFilterShape::Unsupported => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Some(TemporalTypedFilter::Disjunction(legs))
+        }
+        TemporalFilterShape::Or(_) | TemporalFilterShape::Unsupported => None,
+    }
+}
+
+/// CR 109.2: An unqualified object description naming a card type or subtype
+/// without naming a non-battlefield zone or "card" refers to a permanent on
+/// the battlefield. Delegates card-type detection to
+/// `oracle_target::type_filter_includes_card` and zone classification to
+/// `shared::properties_allow_only_battlefield`.
+pub(super) fn constrain_typed_to_battlefield_if_unzoned(mut tf: TypedFilter) -> TypedFilter {
+    let names_card = tf.type_filters.iter().any(type_filter_includes_card);
+    if !names_card
+        && properties_allow_only_battlefield(&tf.properties)
+        && !tf.properties.contains(&FilterProp::InZone {
+            zone: Zone::Battlefield,
+        })
+    {
+        tf.properties.push(FilterProp::InZone {
+            zone: Zone::Battlefield,
+        });
+    }
+    tf
+}
+
+impl TemporalTypedFilter {
+    fn into_target_filter(self) -> TargetFilter {
+        match self {
+            Self::Single(tf) => TargetFilter::Typed(tf),
+            Self::Disjunction(legs) => TargetFilter::Or {
+                filters: legs.into_iter().map(TargetFilter::Typed).collect(),
+            },
+        }
+    }
+
+    fn into_battlefield_defaulted_filter(self) -> TargetFilter {
+        match self {
+            Self::Single(tf) => TargetFilter::Typed(constrain_typed_to_battlefield_if_unzoned(tf)),
+            Self::Disjunction(legs) => TargetFilter::Or {
+                filters: legs
+                    .into_iter()
+                    .map(constrain_typed_to_battlefield_if_unzoned)
+                    .map(TargetFilter::Typed)
+                    .collect(),
+            },
+        }
+    }
+}
+
+/// CR 601.3: Parse the spell-filter object of `"can't cast <clause>"` in a
+/// temporal-prefix prohibition.
+/// - `"spells"` → `Some(None)` (unfiltered)
+/// - `"<type> spell[s]"` → `Some(Some(filter))` (fail-closed if any qualifier
+///   remains unconsumed or if `parse_type_phrase_folding` yields an empty or
+///   non-typed filter)
+fn parse_temporal_cast_spell_filter(cast_clause_lower: &str) -> Option<Option<TargetFilter>> {
+    let (_, body) = all_consuming(terminated(
+        take_till::<_, _, OracleError<'_>>(|c| c == '.'),
+        (opt(tag(".")), space0),
+    ))
+    .parse(cast_clause_lower)
+    .ok()?;
+
+    if all_consuming(tag::<_, _, OracleError<'_>>("spells"))
+        .parse(body)
+        .is_ok()
+    {
+        return Some(None);
+    }
+
+    let (_, type_text) = alt((
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" spells"),
+            all_consuming(tag(" spells")),
+        ),
+        terminated(
+            take_until::<_, _, OracleError<'_>>(" spell"),
+            all_consuming(tag(" spell")),
+        ),
+    ))
+    .parse(body)
+    .ok()?;
+
+    let (filter, remainder) = parse_type_phrase_folding(type_text);
+    if !remainder.trim().is_empty() {
         return None;
+    }
+    let typed_filter = extract_temporal_typed_filter(filter)?;
+    Some(Some(typed_filter.into_target_filter()))
+}
+
+/// CR 602.5 + CR 109.2 + CR 605.1a: Parse the optional tail following
+/// `" or activate abilities"` in a temporal-prefix prohibition.
+///
+/// Accepts:
+/// - `""` / `"."` → `(None, ActivationExemption::None)`
+/// - `" that aren't mana abilities."` / `" unless they're mana abilities."` →
+///   `(None, ActivationExemption::ManaAbilities)`
+/// - `" of <type-phrase>[ <exemption>]."` →
+///   `(Some(typed_filter.into_battlefield_defaulted_filter()), exemption)`
+///
+/// Fails closed (`None`) on empty/unrecognized `"of ..."` phrases or any
+/// unconsumed trailing clause.
+fn parse_temporal_activate_clause(
+    activate_tail_orig: &str,
+    activate_tail_lower: &str,
+) -> Option<(Option<TargetFilter>, ActivationExemption)> {
+    let (_, body_lower) = all_consuming(terminated(
+        take_till::<_, _, OracleError<'_>>(|c| c == '.'),
+        (opt(tag(".")), space0),
+    ))
+    .parse(activate_tail_lower)
+    .ok()?;
+    let body_orig = activate_tail_orig.get(..body_lower.len())?;
+
+    if let Ok((filter_lower, _)) = tag::<_, _, OracleError<'_>>(" of ").parse(body_lower) {
+        let prefix_len = body_lower.len() - filter_lower.len();
+        let filter_orig = body_orig.get(prefix_len..)?;
+        let (raw_filter, after_filter) = parse_type_phrase_folding(filter_orig);
+        if after_filter.len() >= filter_orig.len() {
+            return None;
+        }
+        let typed_filter = extract_temporal_typed_filter(raw_filter)?;
+        let consumed = filter_orig.len() - after_filter.len();
+        let after_filter_lower = filter_lower.get(consumed..)?;
+        let (_, exemption) = all_consuming(terminated(parse_activation_exemption_suffix, space0))
+            .parse(after_filter_lower)
+            .ok()?;
+        return Some((
+            Some(typed_filter.into_battlefield_defaulted_filter()),
+            exemption,
+        ));
+    }
+
+    let (_, exemption) = all_consuming(terminated(parse_activation_exemption_suffix, space0))
+        .parse(body_lower)
+        .ok()?;
+    Some((None, exemption))
+}
+
+/// CR 101.2 + CR 601.3 + CR 602.5 + CR 109.2 + CR 605.1a: Parse
+/// `"During [your turn | combat], [subject] can't cast [type] spells [or activate abilities [of <types>] [that aren't mana abilities]]."`
+///
+/// Emits `CantCastDuring` alone for cast-only lines, or paired
+/// `[CantCastDuring, CantActivateDuring]` for compound cast+activate lines:
+/// - Yuriko, Blade of the Mighty (`DuringCombat`, `AllPlayers`, `ManaAbilities`)
+/// - Hand to Hand (`DuringCombat`, `AllPlayers`, `affected: Instant`, `ManaAbilities`)
+/// - Grand Abolisher & Myrel, Shield of Argive (`DuringYourTurn`, `Opponents`,
+///   activate `affected: Artifact | Creature | Enchantment` in `Zone::Battlefield`,
+///   `ActivationExemption::None`)
+pub(crate) fn parse_temporal_prefix_cant_cast_or_activate(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<Vec<StaticDefinition>> {
+    let (after_prefix, when) = parse_temporal_prohibition_prefix(tp.lower).ok()?;
+    let (who, predicate) = strip_casting_prohibition_subject(after_prefix)?;
+    let (after_cant_cast, _) = (
+        tag::<_, _, OracleError<'_>>("can"),
+        nom_condition::parse_apostrophe,
+        tag("t cast "),
+    )
+        .parse(predicate)
+        .ok()?;
+
+    let (cast_clause_lower, activate_tail) = if let Ok((activate_tail_lower, (cast_lower, _))) = (
+        take_until::<_, _, OracleError<'_>>(" or activate abilities"),
+        tag(" or activate abilities"),
+    )
+        .parse(after_cant_cast)
+    {
+        let tail_offset = tp.lower.len().checked_sub(activate_tail_lower.len())?;
+        let activate_tail_orig = tp.original.get(tail_offset..)?;
+        (cast_lower, Some((activate_tail_orig, activate_tail_lower)))
+    } else {
+        (after_cant_cast, None)
     };
 
-    let mut def = StaticDefinition::new(StaticMode::CantCastDuring { who, when })
-        .description(text.to_string());
+    let spell_filter = parse_temporal_cast_spell_filter(cast_clause_lower)?;
+
+    let mut cast_def = StaticDefinition::new(StaticMode::CantCastDuring {
+        who: who.clone(),
+        when: when.clone(),
+    })
+    .description(text.to_string());
     if let Some(filter) = spell_filter {
-        def = def.affected(filter);
+        cast_def = cast_def.affected(filter);
     }
-    Some(def)
+
+    let mut defs = vec![cast_def];
+    if let Some((activate_tail_orig, activate_tail_lower)) = activate_tail {
+        let (activate_affected, exemption) =
+            parse_temporal_activate_clause(activate_tail_orig, activate_tail_lower)?;
+        let mut act_def = StaticDefinition::new(StaticMode::CantActivateDuring {
+            who,
+            when,
+            exemption,
+        })
+        .description(text.to_string());
+        if let Some(filter) = activate_affected {
+            act_def = act_def.affected(filter);
+        }
+        defs.push(act_def);
+    }
+
+    Some(defs)
+}
+
+/// CR 101.2 + CR 601.3: Single-static fallback for cast-only temporal-prefix
+/// prohibitions (`"During [time], [subject] can't cast [type] spells."`).
+///
+/// Fails closed (`None`) on compound cast+activate lines so single-return
+/// `parse_static_line` never silently drops the activation half.
+pub(crate) fn parse_temporal_prefix_cant_cast(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let mut defs = parse_temporal_prefix_cant_cast_or_activate(tp, text)?;
+    if defs.len() == 1 {
+        defs.pop()
+    } else {
+        None
+    }
 }
 
 /// Parse "Enchanted creature's controller can't cast [type] spells" pattern.
@@ -2360,17 +2791,7 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     // that silently skips a required additional cost). The typed outcome carries
     // its own remainder so a successfully modeled rider cannot be mistaken for
     // an absent one by the strict-consumption check below.
-    let (trailing, extra_cost) = match parse_cast_permission_additional_cost_rider(trailing) {
-        (_, AdditionalCostRider::Unmodeled) => return None,
-        (rest, AdditionalCostRider::Absent) => (rest, None),
-        (rest, AdditionalCostRider::Parsed(cost)) => (
-            rest,
-            Some(CastExtraCost {
-                cost,
-                mode: CastCostMode::Additional,
-            }),
-        ),
-    };
+    let (trailing, extra_cost) = parse_optional_additional_cast_cost(trailing)?;
     // `.trim()` (not `.is_empty()`): a two-sentence "if X. If you do, Y."
     // permission leaves a whitespace-only residual (Undead Sprinter) that must
     // still be treated as fully consumed so the gate condition is not re-dropped.
@@ -2851,6 +3272,20 @@ fn parse_cast_permission_additional_cost_rider(trailing: &str) -> (&str, Additio
     }
 }
 
+fn parse_optional_additional_cast_cost(trailing: &str) -> Option<(&str, Option<CastExtraCost>)> {
+    match parse_cast_permission_additional_cost_rider(trailing) {
+        (_, AdditionalCostRider::Unmodeled) => None,
+        (rest, AdditionalCostRider::Absent) => Some((rest, None)),
+        (rest, AdditionalCostRider::Parsed(cost)) => Some((
+            rest,
+            Some(CastExtraCost {
+                cost,
+                mode: CastCostMode::Additional,
+            }),
+        )),
+    }
+}
+
 /// True when `text` is only whitespace and sentence periods — the residue a
 /// fully consumed rider run may leave. Nom-only so this stays a combinator
 /// check rather than string-method dispatch.
@@ -3219,6 +3654,8 @@ fn usable_disjunctive_permission_filter(filter: &TargetFilter) -> bool {
         | TargetFilter::ChosenCard
         | TargetFilter::TrackedSet { .. }
         | TargetFilter::TrackedSetFiltered { .. }
+        | TargetFilter::ChoiceResult
+        | TargetFilter::ChoiceAssignment { .. }
         | TargetFilter::ExiledBySource
         | TargetFilter::ExiledCardByIndex { .. }
         | TargetFilter::TriggeringSpellController
@@ -3245,7 +3682,7 @@ fn usable_disjunctive_permission_filter(filter: &TargetFilter) -> bool {
         | TargetFilter::PostReplacementDamageTarget
         | TargetFilter::PostReplacementDamageTargetOwner
         | TargetFilter::ControllerAndControlledPermanents { .. }
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::AttackedPlayerOrPlaneswalker
         | TargetFilter::HasChosenName
         | TargetFilter::ChosenDamageSource { .. }
@@ -3378,10 +3815,11 @@ fn parse_excluded_zone_list(rest: &str) -> Option<Vec<Zone>> {
 ///
 /// Returns `None` for shapes outside this class (graveyard/top-of-library/hand
 /// permissions all anchor on different phrases earlier in the dispatch chain).
-/// A non-finality trailing extra-cost (Dawnhand Dissident's "by removing three
-/// counters …") is not a finality rider, so it survives the peel, trips the
-/// strict Persistent empty-tail check, and declines cleanly (no misparse).
 pub(crate) fn try_parse_exile_cast_permission(text: &str, lower: &str) -> Option<StaticDefinition> {
+    let (lower, timing) = nom_tag_lower(lower, lower, "during your turn, ")
+        .map_or((lower, ExileCastTiming::AnyTime), |rest| {
+            (rest, ExileCastTiming::YourTurnOnly)
+        });
     // CR 601.2a: Frequency prefix. Both "once each turn" (Maralen) and the
     // longer "once during each of your turns" synonym map to `OncePerTurn`; the
     // bare "you may cast" lead (Intrepid Paleontologist) has no per-turn cap →
@@ -3460,10 +3898,7 @@ pub(crate) fn try_parse_exile_cast_permission(text: &str, lower: &str) -> Option
     // way, that <permanent> enters with a [counter] counter on it" rider off the
     // trailing text (Intrepid Paleontologist — finality) so the enters-with
     // counter rides the permission and the Persistent strict-remainder check
-    // below sees the counter-free tail. Also gates Dawnhand Dissident cleanly:
-    // its "by removing three counters … in addition to paying their other costs"
-    // tail is NOT a finality rider, stays in the remainder, and trips the
-    // strict Persistent empty-tail check → declines (clean gap, not a misparse).
+    // below sees the counter-free tail.
     let (after_source, enters_rider) = split_cast_this_way_enters_rider(after_source);
     let enters_with_counter = match enters_rider {
         EntersWithRider::Absent => None,
@@ -3473,6 +3908,9 @@ pub(crate) fn try_parse_exile_cast_permission(text: &str, lower: &str) -> Option
         // permission that silently drops the rider).
         EntersWithRider::ParsedTapped | EntersWithRider::Unmodeled => return None,
     };
+
+    // CR 601.2f: A parsed additional cost is part of this permission.
+    let (after_source, extra_cost) = parse_optional_additional_cast_cost(after_source)?;
 
     // CR 108.3 + CR 109.5: apply the "cards you own" ownership constraint to the
     // affected filter — the card's owner must be the permission's controller.
@@ -3517,14 +3955,12 @@ pub(crate) fn try_parse_exile_cast_permission(text: &str, lower: &str) -> Option
             // rolling list; this Maralen-class permission has no turn-of-use
             // restriction beyond its once-each-turn frequency.
             pool,
-            timing: ExileCastTiming::AnyTime,
+            timing,
             // CR 609.4b / CR 702.8a: Maralen grants no mana-spend or flash
             // concession.
             mana_spend_permission: None,
             grants_flash: false,
-            // CR 118.9 / CR 601.2f: Maralen casts at its alt-cost shape via
-            // `cost`, not an extra non-mana rider.
-            extra_cost: None,
+            extra_cost,
             // CR 122.1 + CR 614.1c: linked enters-with counter rider peeled off
             // the trailing text above (Intrepid Paleontologist — finality).
             enters_with_counter,
@@ -3561,6 +3997,22 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     text: &str,
     lower: &str,
 ) -> Option<StaticDefinition> {
+    // CR 611.3a: A trailing "as long as <condition>" clause gates the
+    // standing permission rather than belonging to the exile-pool reference.
+    // Reuse the shared body-preserving splitter so the static classifier and
+    // this permission parser agree on the condition boundary.
+    let text_pair = TextPair::new(text, lower);
+    let trailing_split = text_pair
+        .split_around(" as long as ")
+        .and_then(|_| split_trailing_gate_condition_with_body(&text_pair))
+        .and_then(|(body, condition_text)| {
+            parse_static_condition(condition_text).map(|condition| (body, condition))
+        });
+    let (permission_text, trailing_condition) =
+        trailing_split.map_or((text, None), |(body, condition)| (body, Some(condition)));
+    let permission_lower = permission_text.to_lowercase();
+    let lower = permission_lower.as_str();
+
     // Optional leading timing qualifier. CR 117.1c: "during your turn, " gates
     // the permission to the source controller's turn.
     let (rest, timing) = match nom_tag_lower(lower, lower, "during your turn, ") {
@@ -3568,10 +4020,11 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         None => (lower, ExileCastTiming::AnyTime),
     };
 
-    let (rest, condition) = match strip_leading_permission_condition(rest) {
+    let (rest, leading_condition) = match strip_leading_permission_condition(rest) {
         Some((rest, condition)) => (rest, Some(condition)),
         None => (rest, None),
     };
+    let condition = super::evasion::combine_conditions(leading_condition, trailing_condition);
 
     // Optional "you may look at cards exiled with <self>, and " preamble
     // (CR 601.3f). When present, the play clause uses the "those cards" anaphor
@@ -3692,87 +4145,251 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     Some(definition)
 }
 
-/// CR 406.6 + CR 122.1 + CR 305.1: Parse the counter-marked exile-play
-/// permission — "[During your turn, ]you may play cards [you don't own ]with
-/// <kind> counters on them from exile[, and mana of any type can be spent to
-/// cast those spells]." (Tinybones, Bauble Burglar).
+/// CR 406.2 + CR 122.1 + CR 611.3a: Parse the counter-linked exile-play
+/// permission — "[During your turn, ]you may play|cast cards you don't own with
+/// stash counters on them from exile[, and mana of any type can be spent to
+/// cast those spells]" (Tinybones, Bauble Burglar). Lowers to
+/// `ExileCastPermission { pool: CounterLinked }`: the affected filter's
+/// `Counters` prop doubles as the pool key (kept on the filter — pool and
+/// affected gates agree), so the permission covers exactly the exiled cards
+/// carrying that counter, whoever put it there.
 ///
-/// Unlike The Matrix of Time the eligible cards are not "exiled with ~": the
-/// counter marker is the only link, so the pool is the whole exile
-/// (`ExileCardPool::AnyExile`) and the `affected` filter carries the counter
-/// (and the "you don't own" ownership) constraint.
-pub(crate) fn try_parse_counter_marked_exile_play_permission(
+/// Distinguished from `try_parse_persistent_exile_play_permission` by the
+/// counter-keyed pool (no "exiled with ~" source anchor); from Evelyn's
+/// collection line by the absence of both the "once each turn, " prefix and
+/// the "if it was exiled by an ability you controlled" provenance clause —
+/// this grammar deliberately parses NEITHER, so a provenance-gated printing
+/// declines honestly instead of widening to the source-agnostic pool. Every
+/// unrecognized remainder declines to `None` (fail-closed into an honest
+/// `Unimplemented` gap, never a widened permission).
+pub(crate) fn try_parse_counter_linked_exile_play_permission(
     text: &str,
     lower: &str,
 ) -> Option<StaticDefinition> {
+    // Optional leading timing qualifier. CR 604.1 + CR 611.3a: "during your
+    // turn, " gates the permission to the source controller's turn.
     let (rest, timing) = match nom_tag_lower(lower, lower, "during your turn, ") {
         Some(r) => (r, ExileCastTiming::YourTurnOnly),
         None => (lower, ExileCastTiming::AnyTime),
     };
+
+    // CR 406.6 + CR 607.1: the counter class is a "you" shape only — the
+    // source's controller is the grantee. No "each player" evidence exists, so
+    // that subject declines.
+    let rest = nom_tag_lower(rest, rest, "you may ")?;
+
+    // Core permission phrase. CR 305.1: "play" lowers to Play mode (lands are
+    // played, non-land cards are cast). CR 601.2a: "cast" lowers to Cast —
+    // spell-cast only. No "play lands and cast spells" long form: no printed
+    // counter-keyed permission uses it.
     let (rest, play_mode) = alt((
-        value(CardPlayMode::Play, tag::<_, _, OracleError<'_>>("you may play cards ")),
-        value(CardPlayMode::Cast, tag("you may cast spells ")),
+        value(CardPlayMode::Play, tag::<_, _, OracleError<'_>>("play ")),
+        value(CardPlayMode::Cast, tag("cast ")),
     ))
     .parse(rest)
     .ok()?;
-    // CR 108.3: "you don't own" — the card's owner is not the permission's
-    // controller.
-    let (rest, not_owned) = match alt((
-        tag::<_, _, OracleError<'_>>("you don't own "),
-        tag("you do not own "),
-    ))
-    .parse(rest)
-    {
-        Ok((rest, _)) => (rest, true),
-        Err(_) => (rest, false),
-    };
-    // CR 122.1: "with <kind> counters on them" — any positive number of that
-    // counter.
-    let (rest, counter_name) = (
-        tag::<_, _, OracleError<'_>>("with "),
-        nom::bytes::complete::take_till1(|c: char| c.is_whitespace()),
-        tag(" counters on them from exile"),
-    )
-        .map(|(_, name, _): (&str, &str, &str)| name)
-        .parse(rest)
-        .ok()?;
-    let (after_riders, grants_flash, mana_spend_permission) =
-        strip_exile_cast_concession_riders(rest)?;
-    let tail = after_riders.trim_start();
-    // allow-noncombinator: punctuation cleanup (drop the sentence terminator) on a pre-tokenized chunk, not parsing dispatch.
-    let tail = tail.strip_prefix('.').unwrap_or(tail).trim(); // allow-noncombinator: punctuation cleanup on a pre-tokenized chunk, not parsing dispatch.
-    if !tail.is_empty() {
+
+    // CR 406.2: split the affected filter text from the zone anchor riders.
+    let (_, (filter_text, trailing)) = nom_primitives::split_once_on(rest, " from exile").ok()?;
+
+    // CR 108.3 + CR 109.5 + CR 122.1: one call builds the complete affected
+    // filter — "cards you don't own with stash counters on them" lowers to
+    // `Typed{Card, [Not(Owned{You}), Counters{stash}]}`. A non-blank remainder
+    // proves an unmodeled filter shape and declines.
+    let (filter, rem) = parse_type_phrase_folding(filter_text);
+    if !rem.trim().is_empty() {
         return None;
     }
 
-    let mut properties = vec![
-        FilterProp::InZone { zone: Zone::Exile },
-        FilterProp::Counters {
-            counters: CounterMatch::OfType(crate::types::CounterType::Generic(counter_name.to_string())),
-            comparator: Comparator::GE,
-            count: QuantityExpr::Fixed { value: 1 },
-        },
-    ];
-    if not_owned {
-        properties.push(FilterProp::Owned {
-            controller: ControllerRef::Opponent,
-        });
+    // CR 122.1: the pool key — the filter must be `Typed` carrying exactly one
+    // `Counters` prop, whose matcher scopes the pool. No counter prop means no
+    // pool key, so the permission declines. The `Any` matcher ("a counter on
+    // it") is accepted through the same code path.
+    let TargetFilter::Typed(typed) = &filter else {
+        return None;
+    };
+    let mut counter_props = typed.properties.iter().filter_map(|prop| match prop {
+        FilterProp::Counters { counters, .. } => Some(counters),
+        // Every other prop carries no pool key. Exhaustive by construction —
+        // a new `FilterProp` variant fails to compile here rather than
+        // silently reading as "some other prop" (mirrors
+        // `FilterProp::references_tracked_set`). Grouped as there.
+        // Combat / status.
+        FilterProp::Attacking { .. }
+        | FilterProp::Blocking
+        | FilterProp::BlockingSource
+        | FilterProp::CombatRelation { .. }
+        | FilterProp::BlockStatus { .. }
+        | FilterProp::AttackingAlone
+        | FilterProp::BlockingAlone
+        | FilterProp::Tapped
+        | FilterProp::Untapped
+        | FilterProp::IsSaddled
+        | FilterProp::SaddledSource
+        | FilterProp::CrewedThisTurn { .. }
+        | FilterProp::ConvokedSource
+        | FilterProp::ProtectorMatches { .. }
+        | FilterProp::HasHasteOrControlledSinceTurnBegan
+        | FilterProp::Suspected
+        | FilterProp::Renowned
+        | FilterProp::Goaded
+        | FilterProp::Prepared
+        | FilterProp::FaceDown
+        | FilterProp::Transformed
+        // Keywords / abilities.
+        | FilterProp::WithKeyword { .. }
+        | FilterProp::HasKeywordKind { .. }
+        | FilterProp::WithoutKeyword { .. }
+        | FilterProp::WithoutKeywordKind { .. }
+        | FilterProp::HasManaAbility
+        | FilterProp::HasNoAbilities
+        // Mana / value.
+        | FilterProp::Cmc { .. }
+        | FilterProp::ManaValueParity { .. }
+        | FilterProp::ManaCostIn { .. }
+        | FilterProp::PtComparison { .. }
+        | FilterProp::PowerGTSource
+        | FilterProp::ColorCount { .. }
+        | FilterProp::CardTypeCount { .. }
+        | FilterProp::ManaSymbolCount { .. }
+        | FilterProp::ToughnessGTPower
+        | FilterProp::PowerExceedsBase
+        | FilterProp::HasXInManaCost
+        | FilterProp::HasXInActivationCost
+        // Attachment.
+        | FilterProp::CanEnchant { .. }
+        | FilterProp::EnchantedBy
+        | FilterProp::EquippedBy
+        | FilterProp::AttachedTo { .. }
+        | FilterProp::HasAttachment { .. }
+        | FilterProp::HasAnyAttachmentOf { .. }
+        // Identity / comparison.
+        | FilterProp::Token
+        | FilterProp::NonToken
+        | FilterProp::RepresentedByCard
+        | FilterProp::ControllerChoseLabel { .. }
+        | FilterProp::ControllerMatches { .. }
+        | FilterProp::Owned { .. }
+        | FilterProp::Another
+        | FilterProp::Unpaired
+        | FilterProp::OtherThanEarlierTargets
+        | FilterProp::OtherThanTriggerObject
+        | FilterProp::HasColor { .. }
+        | FilterProp::HasSupertype { .. }
+        | FilterProp::IsChosenCreatureType
+        | FilterProp::MostPrevalentCreatureTypeIn { .. }
+        | FilterProp::IsChosenColor
+        | FilterProp::IsChosenCardType
+        | FilterProp::MatchesLastChosenCardPredicate
+        | FilterProp::NotColor { .. }
+        | FilterProp::NotSupertype { .. }
+        | FilterProp::AnyOf { .. }
+        | FilterProp::Not { .. }
+        | FilterProp::InTrackedSet { .. }
+        | FilterProp::Historic
+        | FilterProp::NotHistoric
+        | FilterProp::DifferentNameFrom { .. }
+        | FilterProp::DistinctFrom { .. }
+        | FilterProp::SharesQuality { .. }
+        | FilterProp::Named { .. }
+        | FilterProp::SameName
+        | FilterProp::SameNameAsParentTarget
+        | FilterProp::SameNameAsExiledBySource
+        | FilterProp::NameMatchesAnyPermanent { .. }
+        | FilterProp::IsCommander
+        | FilterProp::SharesCreatureTypeWithCommander
+        // Zone / history.
+        | FilterProp::WasPlayed
+        | FilterProp::CastFromZone { .. }
+        | FilterProp::CastThisTurn { .. }
+        | FilterProp::InZone { .. }
+        | FilterProp::InAnyZone { .. }
+        | FilterProp::WasDealtDamageThisTurn
+        | FilterProp::DealtDamageThisTurn { .. }
+        | FilterProp::EnteredThisTurn
+        | FilterProp::ControlledContinuouslySinceTurnBegan
+        | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::AttackedThisTurn { .. }
+        | FilterProp::BlockedThisTurn
+        | FilterProp::FoughtThisTurn
+        | FilterProp::AttackedOrBlockedThisTurn
+        | FilterProp::WasKicked
+        // Counter-adjacent near-misses: neither keys the pool. `Modified`
+        // (CR 700.9) is a three-leg disjunction (counters OR equipped OR
+        // enchanted) — its counters leg alone is insufficient to scope a
+        // counter-keyed pool. `CountersPutOnThisTurn` carries a `CounterMatch`
+        // but describes a historical action (CR 122.6: counters put on the
+        // object this turn), not current counters — the object stays matched
+        // even after those counters are removed.
+        | FilterProp::Modified
+        | FilterProp::CountersPutOnThisTurn { .. }
+        // Misc.
+        | FilterProp::Foretold
+        | FilterProp::HasAdventure
+        | FilterProp::HasSingleTarget
+        | FilterProp::Modal
+        | FilterProp::PrepareSpell
+        | FilterProp::TargetsOnly { .. }
+        | FilterProp::Targets { .. }
+        | FilterProp::CouldBeTargetedByTriggeringSpell
+        | FilterProp::IsAnyChosenCreatureType
+        | FilterProp::PowerEqualsToughness
+        | FilterProp::Other { .. } => None,
+    });
+    let matcher = counter_props.next()?.clone();
+    if counter_props.next().is_some() {
+        return None;
     }
+
+    // CR 601.3b + CR 609.4b: optional payment/timing-concession riders riding
+    // alongside the permission (Tinybones's any-TYPE spend rider, joined by
+    // ", and "). Parsed in order off the tail so any leftover proves an
+    // unmodeled shape.
+    let (after_riders, grants_flash, mana_spend_permission) =
+        strip_exile_cast_concession_riders(trailing)?;
+
+    // CR 118.9: Optional trailing ALTERNATIVE-cost rider sentence (mirrors the
+    // persistent handler: empty-or-recognized, else decline).
+    let tail = after_riders.trim_start();
+    // allow-noncombinator: punctuation cleanup (drop the sentence terminator) on a pre-tokenized chunk, not parsing dispatch.
+    let tail = tail.strip_prefix('.').unwrap_or(tail).trim_start(); // allow-noncombinator: punctuation cleanup on a pre-tokenized chunk, not parsing dispatch.
+    let extra_cost = if tail.is_empty() {
+        None
+    } else {
+        // CR 113.6b: A non-empty tail must be the recognized alt-cost rider; an
+        // unmodeled remainder declines so it surfaces as a coverage gap rather
+        // than a silent misparse.
+        let cost = super::oracle_effect::try_parse_alt_cost_rider(tail)?;
+        Some(CastExtraCost {
+            cost,
+            mode: CastCostMode::Alternative,
+        })
+    };
 
     Some(
         StaticDefinition::new(StaticMode::ExileCastPermission {
+            // CR 601.2a: No once-per-turn cap on this class. Deliberately NO
+            // "once each turn, " prefix: Evelyn's once-per-turn shape carries
+            // a provenance clause this grammar must never swallow.
             frequency: CastFrequency::Unlimited,
             play_mode,
+            // CR 305.1 / CR 601.3: Cards are played/cast at their normal cost.
             cost: ExileCastCost::PayNormalCost,
-            pool: ExileCardPool::AnyExile,
+            // CR 406.2 + CR 611.3a: the counter-keyed, source-agnostic pool.
+            pool: ExileCardPool::CounterLinked { matcher },
             timing,
             mana_spend_permission,
             grants_flash,
-            extra_cost: None,
+            extra_cost,
+            // CR 122.1: no printed counter-linked permission carries an
+            // enters-with counter rider. Left `None`.
             enters_with_counter: None,
+            // CR 406.6: "you may …" — the source's controller is the grantee.
             grantee: ExileCastGrantee::SourceController,
         })
-        .affected(TargetFilter::Typed(TypedFilter::card().properties(properties)))
+        // The full filter — including the `Counters` prop — is kept, so the
+        // pool and affected gates agree; no filter surgery.
+        .affected(filter)
         .description(text.to_string()),
     )
 }
@@ -3906,6 +4523,31 @@ fn strip_self_reference(lower: &str) -> Option<&str> {
         .find_map(|phrase| nom_tag_lower(lower, lower, phrase))
 }
 
+fn parse_activation_spend_prefix(input: &str) -> OracleResult<'_, Option<ManaType>> {
+    let (input, concession) = preceded(
+        opt(tag("you may ")),
+        super::oracle_effect::parse_typed_mana_spend_concession,
+    )
+    .parse(input)?;
+    if concession.permission != crate::types::ability::ManaSpendPermission::AnyColor {
+        return Err(crate::parser::oracle_nom::error::oracle_err(input));
+    }
+    let (input, _) = tag(" to ").parse(input)?;
+    Ok((input, concession.input_type))
+}
+
+pub(crate) fn is_activation_spend_static(lower: &str) -> bool {
+    preceded(
+        parse_activation_spend_prefix,
+        alt((
+            tag("activate abilities of "),
+            tag("pay the activation costs of "),
+        )),
+    )
+    .parse(lower)
+    .is_ok()
+}
+
 /// CR 609.4b: Parse the activation-source-filtered any-color-mana spend static —
 /// "You may spend mana as though it were mana of any color to activate abilities
 /// of <subject>." or "... to pay the activation costs of <subject>'s abilities."
@@ -3923,11 +4565,9 @@ pub(crate) fn try_parse_spend_any_color_to_activate_abilities(
     text: &str,
     tp: &TextPair<'_>,
 ) -> Option<StaticDefinition> {
-    let rest = nom_tag_tp(
-        tp,
-        "you may spend mana as though it were mana of any color to ",
-    )
-    .or_else(|| nom_tag_tp(tp, "spend mana as though it were mana of any color to "))?;
+    let (input_type, remaining) =
+        nom_on_lower(tp.original, tp.lower, parse_activation_spend_prefix)?;
+    let rest = TextPair::new(remaining, &tp.lower[tp.lower.len() - remaining.len()..]);
 
     let subject = nom_tag_tp(&rest, "activate abilities of ").or_else(|| {
         nom_tag_tp(&rest, "pay the activation costs of ")?
@@ -3936,12 +4576,18 @@ pub(crate) fn try_parse_spend_any_color_to_activate_abilities(
             .strip_suffix("'s abilities") // allow-noncombinator: strips the possessive qualifier after the fixed activation-cost prefix.
     })?;
     let subject = subject.trim_end().trim_end_matches('.');
-    let activation_source_filter = parse_continuous_subject_filter(subject.original)?;
+    let activation_source_filter = if strip_self_reference(subject.lower).is_some_and(str::is_empty)
+    {
+        TargetFilter::SelfRef
+    } else {
+        parse_continuous_subject_filter(subject.original)?
+    };
 
     Some(
         StaticDefinition::new(StaticMode::SpendManaAsAnyColor {
             spell_filter: None,
             activation_source_filter: Some(activation_source_filter),
+            input_type,
             concession: crate::types::ability::ManaSpendPermission::AnyColor,
         })
         .affected(TargetFilter::Player)
@@ -4040,7 +4686,8 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
             spell_filter: Some(filter),
             activation_source_filter: None,
             // CR 118.14: "mana of any type" — colorless included; "as though it
-            // were mana of any color" — colored requirements only.
+            // were mana of any color" relaxes only colored requirements.
+            input_type: None,
             concession,
         })
         // For the filtered (`Some`) path `affected` is documentation-only:
@@ -4068,6 +4715,11 @@ pub(crate) fn try_parse_filtered_spend_any_type_to_cast(
 /// life equal to its mana value rather than paying its mana cost.") is
 /// recognised via the existing `oracle_effect::try_parse_alt_cost_rider`
 /// helper and stamped into `StaticMode::TopOfLibraryCastPermission.alt_cost`.
+///
+/// CR 611.3d: the optional gains rider (Thundermane Dragon: "If you cast a
+/// creature spell this way, it gains haste until end of turn.") is recognised
+/// on the perimeter forms by `top_of_library_gains_rider` and stamped into
+/// `StaticMode::TopOfLibraryCastPermission.enters_modifications`.
 ///
 /// Also recognises the direct-object surface form — "you may [play|cast] the
 /// top card of your library[<gate>]" (The Lunar Whale) — in which the verb's
@@ -4109,12 +4761,16 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         "you may play lands and cast spells from the top of your library",
     ) {
         let alt_cost = parse_top_of_library_alt_cost_rider(rest, text);
+        let enters_modifications = top_of_library_gains_rider(rest);
         let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+            library: crate::types::ability::ControllerRef::You,
+            mana_spend_permission: None,
             play_mode: CardPlayMode::Play,
             // CR 601.2a: inherit the once-per-turn cap stripped above (the
             // shipping Bolas's Citadel form has no prefix → Unlimited).
             frequency,
             alt_cost,
+            enters_modifications,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -4160,9 +4816,14 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         // types, so the gate would otherwise be silently lost.
         let (condition, alt_cost) = parse_top_of_library_object_form_trailing(after)?.into_parts();
         let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+            library: crate::types::ability::ControllerRef::You,
+            mana_spend_permission: None,
             play_mode,
             frequency,
             alt_cost,
+            // The object form's fail-closed trailing validator admits no gains
+            // rider (no printed object-form card carries one).
+            enters_modifications: Default::default(),
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -4198,11 +4859,15 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
     let (filter, _) = parse_type_phrase_folding(&cleaned);
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
+    let enters_modifications = top_of_library_gains_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+        library: crate::types::ability::ControllerRef::You,
+        mana_spend_permission: None,
         play_mode,
         frequency,
         alt_cost,
+        enters_modifications,
     })
     .affected(filter)
     .description(text.to_string());
@@ -4319,6 +4984,24 @@ fn is_bare_sentence_end(text: &str) -> bool {
     all_consuming(terminated(opt(tag::<_, _, OracleError<'_>>(".")), space0))
         .parse(text)
         .is_ok()
+}
+
+/// CR 611.3d + CR 400.7h: the "If you cast a <quality> spell this way, it gains …"
+/// rider at the head of a top-of-library permission's trailing text
+/// (Thundermane Dragon). Empty when absent or not fully consumed (the line
+/// keeps today's lowering). All rider grammar — the printed quality gate, the
+/// modifications and the stated duration — is the shared
+/// `oracle_effect::parse_cast_this_way_gains_rider` authority's; this helper
+/// only peels the leading sentence period and requires the rider to end the
+/// line.
+fn top_of_library_gains_rider(trailing: &str) -> crate::types::ability::PendingEntersModifications {
+    opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
+        .parse(trailing)
+        .ok()
+        .and_then(|(body, _)| super::oracle_effect::parse_cast_this_way_gains_rider(body))
+        .filter(|(rest, _)| is_bare_sentence_end(rest))
+        .map(|(_, rider)| rider)
+        .unwrap_or_default()
 }
 
 /// CR 118.9: Parse the alt-cost rider tail — "if you cast a spell this way,
@@ -4501,11 +5184,15 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
     };
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
+    let enters_modifications = top_of_library_gains_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+        library: crate::types::ability::ControllerRef::You,
+        mana_spend_permission: None,
         play_mode: CardPlayMode::Play,
         frequency,
         alt_cost,
+        enters_modifications,
     })
     .affected(affected)
     .description(text.to_string());
@@ -4525,16 +5212,22 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
 pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<StaticDefinition> {
     // CR 601.2b: Prefix determines frequency. `OncePerTurn` (Zaffai) is the
     // explicit-choice path; `Unlimited` (Omniscience, Dracogenesis) runs silently.
-    let (rest, frequency) = if let Some(r) = nom_tag_lower(
+    let (rest, frequency, condition) = if let Some(r) = nom_tag_lower(
         lower,
         lower,
         "once during each of your turns, you may cast ",
     ) {
-        (r, CastFrequency::OncePerTurn)
+        // CR 109.5: "Your turns" refers to the static ability source's controller.
+        (
+            r,
+            CastFrequency::OncePerTurn,
+            Some(StaticCondition::DuringYourTurn),
+        )
     } else {
         (
             nom_tag_lower(lower, lower, "you may cast ")?,
             CastFrequency::Unlimited,
+            None,
         )
     };
 
@@ -4564,13 +5257,15 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
         (before, CastFreeOrigin::DefaultCastPermission)
     };
 
+    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree { frequency, origin })
+        .description(text.to_string());
+    if let Some(condition) = condition {
+        def = def.condition(condition);
+    }
+
     // Intentional: "spells" with no qualifier → Any filter (Omniscience) — no warning needed.
     if filter_text == "spells" {
-        return Some(
-            StaticDefinition::new(StaticMode::CastFromHandFree { frequency, origin })
-                .affected(TargetFilter::Any)
-                .description(text.to_string()),
-        );
+        return Some(def.affected(TargetFilter::Any));
     }
 
     // Strip "a "/"an " article and " spell"/" spells" suffix for type parsing
@@ -4595,11 +5290,7 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
         return None;
     }
 
-    Some(
-        StaticDefinition::new(StaticMode::CastFromHandFree { frequency, origin })
-            .affected(filter)
-            .description(text.to_string()),
-    )
+    Some(def.affected(filter))
 }
 
 #[cfg(test)]
@@ -4624,6 +5315,7 @@ mod spend_any_color_to_activate_abilities_tests {
             StaticMode::SpendManaAsAnyColor {
                 spell_filter: None,
                 activation_source_filter: Some(TargetFilter::Typed(typed)),
+                input_type: None,
                 concession: crate::types::ability::ManaSpendPermission::AnyColor,
             } => {
                 assert!(typed.type_filters.contains(&TypeFilter::Creature));
@@ -4632,6 +5324,35 @@ mod spend_any_color_to_activate_abilities_tests {
             other => panic!(
                 "expected SpendManaAsAnyColor {{ activation_source_filter: Some(creatures you control) }}, got {other:?}"
             ),
+        }
+    }
+
+    #[test]
+    fn quicksilver_elemental_parses_filtered_self_activation_scope() {
+        for source in ["this creature", "Quicksilver Elemental"] {
+            let text = format!(
+                "You may spend blue mana as though it were mana of any color to pay the activation costs of {source}'s abilities."
+            );
+            let parsed = crate::parser::oracle::parse_oracle_text(
+                &text,
+                "Quicksilver Elemental",
+                &[],
+                &["Creature".into()],
+                &["Elemental".into()],
+            );
+            assert!(matches!(
+                parsed.statics.as_slice(),
+                [StaticDefinition {
+                    mode: StaticMode::SpendManaAsAnyColor {
+                        spell_filter: None,
+                        activation_source_filter: Some(TargetFilter::SelfRef),
+                        input_type: Some(ManaType::Blue),
+                        concession: crate::types::ability::ManaSpendPermission::AnyColor,
+                    },
+                    affected: Some(TargetFilter::Player),
+                    ..
+                }]
+            ));
         }
     }
 
@@ -4649,6 +5370,7 @@ mod spend_any_color_to_activate_abilities_tests {
             StaticMode::SpendManaAsAnyColor {
                 spell_filter: None,
                 activation_source_filter: Some(TargetFilter::SelfRef),
+                input_type: None,
                 concession: crate::types::ability::ManaSpendPermission::AnyColor,
             }
         ));
@@ -4666,6 +5388,7 @@ mod filtered_spend_to_cast_tests {
                 spell_filter: Some(TargetFilter::Typed(typed)),
                 activation_source_filter: None,
                 concession,
+                ..
             } => (typed.type_filters.clone(), *concession),
             other => panic!("expected spell-filtered SpendManaAsAnyColor, got {other:?}"),
         }
@@ -4836,6 +5559,79 @@ mod per_player_conditional_prohibition_tests {
         );
     }
 
+    #[test]
+    fn parses_leading_if_attack_restriction_for_controller() {
+        let def = parse("If you cast a spell this turn, you can't attack with creatures.");
+        assert_eq!(def.mode, StaticMode::CantAttack);
+        assert_eq!(
+            def.affected,
+            Some(TargetFilter::Typed(
+                TypedFilter::creature().controller(ControllerRef::You)
+            ))
+        );
+        assert_eq!(
+            def.per_player_condition,
+            Some(ParsedCondition::YouCastSpellThisTurn { filter: None })
+        );
+        assert_eq!(def.condition, None);
+    }
+
+    #[test]
+    fn parses_leading_if_cast_restriction_for_controller() {
+        let def = parse("If you attacked with creatures this turn, you can't cast spells.");
+        assert_eq!(
+            def.mode,
+            StaticMode::CantBeCast {
+                who: ProhibitionScope::Controller
+            }
+        );
+        assert_eq!(def.affected, None);
+        assert_eq!(
+            def.per_player_condition,
+            Some(ParsedCondition::YouAttackedThisTurn)
+        );
+        assert_eq!(def.condition, None);
+    }
+
+    // Synthetic boundary case: no printed card has this exact paid-tail shape;
+    // Prahv is the nearest printed witness. This checks parser ownership and
+    // fail-closed rejection, not support for a card's semantics.
+    #[test]
+    fn leading_if_unsupported_attack_tail_declines() {
+        let text =
+            "If you cast a spell this turn, you can't attack with creatures unless you pay {1}.";
+        let lower = text.to_ascii_lowercase();
+        let tp = TextPair::new(text, &lower);
+        assert!(parse_per_player_conditional_prohibition(&tp, text).is_none());
+    }
+
+    #[test]
+    fn leading_if_non_controller_subjects_decline() {
+        // Synthetic boundary cases: no printed card has these exact subject
+        // permutations; Prahv is the nearest printed leading-if witness. These
+        // strings test parser ownership/rejection, not card support, and keep
+        // non-controller clauses from being weakened into unconditional rules.
+        // Positive reach guard: the Prahv-shaped controller subject still
+        // reaches this parser and lowers successfully.
+        let supported = "If you cast a spell this turn, you can't cast spells.";
+        let supported_lower = supported.to_ascii_lowercase();
+        let supported_tp = TextPair::new(supported, &supported_lower);
+        assert!(parse_per_player_conditional_prohibition(&supported_tp, supported).is_some());
+
+        for text in [
+            "If you cast a spell this turn, each opponent can't cast spells.",
+            "If you cast a spell this turn, each player can't cast spells.",
+            "If you cast a spell this turn, enchanted player can't cast spells.",
+        ] {
+            let lower = text.to_ascii_lowercase();
+            let tp = TextPair::new(text, &lower);
+            assert!(
+                parse_per_player_conditional_prohibition(&tp, text).is_none(),
+                "leading-if non-controller subject must fail closed: {text}"
+            );
+        }
+    }
+
     /// The relative-count parser must DECLINE a bare (untyped) Angelic Arbiter
     /// cast-lock — it carries no "controls more <type> than you" frame — so the
     /// single-def per-player path claims it instead (proven by
@@ -4936,6 +5732,7 @@ mod filtered_spend_any_type_tests {
             StaticMode::SpendManaAsAnyColor {
                 spell_filter: Some(TargetFilter::Typed(typed)),
                 activation_source_filter: None,
+                input_type: None,
                 concession: crate::types::ability::ManaSpendPermission::AnyTypeOrColor,
             } => assert!(
                 typed.type_filters.contains(&TypeFilter::Creature),

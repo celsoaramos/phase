@@ -21,13 +21,16 @@ class MockWorker {
   onmessage: ((e: MessageEvent) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
   readonly posted: Array<Record<string, unknown>> = [];
+  /** The transfer list posted beside each message, in `posted` order. */
+  readonly transfers: Array<Transferable[] | undefined> = [];
 
   constructor() {
     MockWorker.last = this;
   }
 
-  postMessage(msg: Record<string, unknown>): void {
+  postMessage(msg: Record<string, unknown>, transfer?: Transferable[]): void {
     this.posted.push(msg);
+    this.transfers.push(transfer);
   }
 
   terminate(): void {}
@@ -253,6 +256,65 @@ describe("EngineWorkerClient canonical card names", () => {
     worker.replyResult(posted.id as number, ["Revival // Revenge"]);
 
     await expect(pending).resolves.toEqual(["Revival // Revenge"]);
+    client.dispose();
+  });
+});
+
+describe("EngineWorkerClient card-data loading", () => {
+  it("posts the card-data bytes with their buffer on the transfer list", async () => {
+    const client = new EngineWorkerClient();
+    const view = new TextEncoder().encode('{"forest":{}}');
+    const pending = client.loadCardDb(view);
+    const worker = currentWorker();
+    const posted = worker.posted[0];
+
+    expect(posted).toEqual({ type: "loadCardDb", cardData: view, id: posted.id });
+    expect(posted.cardData).toBe(view);
+    expect(worker.transfers[0]).toHaveLength(1);
+    expect(worker.transfers[0]![0]).toBe(view.buffer);
+
+    worker.replyResult(posted.id as number, 7);
+
+    await expect(pending).resolves.toBe(7);
+    client.dispose();
+  });
+});
+
+describe("EngineWorkerClient LLM decisions", () => {
+  it("posts the settings revision and both clocks with a build and a reply", async () => {
+    const clock = { wallMs: 1_700_000_000_000, monotonicMs: 4_321 };
+    const client = new EngineWorkerClient();
+    const built = client.buildLlmDecisionRequest("Medium", 1, "{}", "[]", 3, clock);
+    const resolved = client.getAiActionProposalFromLlmResponse(
+      1, "fp", 7, "Anthropic", 200, "{}", clock,
+    );
+    const worker = currentWorker();
+    const [build, reply] = worker.posted;
+
+    expect(build).toMatchObject({
+      type: "buildLlmDecisionRequest",
+      difficulty: "Medium",
+      playerId: 1,
+      endpointJson: "{}",
+      historyJson: "[]",
+      settingsRevision: 3,
+      clock,
+    });
+    expect(reply).toMatchObject({
+      type: "getAiActionProposalFromLlmResponse",
+      playerId: 1,
+      fingerprint: "fp",
+      threadTurn: 7,
+      provider: "Anthropic",
+      status: 200,
+      responseBody: "{}",
+      clock,
+    });
+
+    worker.replyResult(build?.id as number, null);
+    worker.replyResult(reply?.id as number, null);
+    await expect(built).resolves.toBeNull();
+    await expect(resolved).resolves.toBeNull();
     client.dispose();
   });
 });

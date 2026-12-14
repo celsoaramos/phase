@@ -17,11 +17,12 @@ use engine::parser::parse_oracle_text;
 use engine::types::ability::{
     AbilityCost, AbilityDefinition, AbilityKind, AttachSelection, AttachmentReferent, ChoiceType,
     CoinFlipResult, CoinFlipRun, Comparator, ControllerRef, CopyRetargetPermission,
-    CostPaidObjectSnapshot, DelayedTriggerCondition, Effect, EffectError, EffectKind, FilterProp,
-    MultiTargetSpec, ObjectScope, PileSource, PlayerFilter, PlayerScope, PreventionAmount, PtStat,
-    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
-    SharedQualityRelation, StackAbilityKind, SubAbilityLink, TargetChoiceTiming, TargetFilter,
-    TargetRef, TargetSelectionMode, TriggerDefinition, TypeFilter, TypedFilter, VoterScope,
+    CostPaidObjectSnapshot, DelayedTriggerCondition, DelayedTriggerLifetime, Effect, EffectError,
+    EffectKind, FilterProp, MultiTargetSpec, ObjectScope, PileSource, PlayerFilter, PlayerScope,
+    PreventionAmount, PtStat, PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition,
+    ResolvedAbility, SharedQuality, SharedQualityRelation, StackAbilityKind, SubAbilityLink,
+    TargetChoiceTiming, TargetFilter, TargetRef, TargetSelectionMode, TriggerDefinition,
+    TypeFilter, TypedFilter, VoterScope,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -944,8 +945,10 @@ fn installed_coin_replacements_round_trip_and_execute_the_selected_bound_branch(
             };
             let install = match family {
                 ReplacementEvent::Draw => Effect::CreateDrawReplacement {
-                    replacement_effect: Box::new(substitute),
-                    then: None,
+                    replacement_effect: Box::new(AbilityDefinition::new(
+                        AbilityKind::Spell,
+                        substitute,
+                    )),
                 },
                 ReplacementEvent::Planeswalk => Effect::CreatePlaneswalkReplacement {
                     replacement_effect: Box::new(substitute),
@@ -1449,6 +1452,7 @@ fn delayed_death_condition_never_widens_an_unavailable_announcement() {
             Effect::CreateDelayedTrigger {
                 condition: DelayedTriggerCondition::WhenDies {
                     filter: TargetFilter::ParentTarget,
+                    lifetime: DelayedTriggerLifetime::Persistent,
                 },
                 effect: Box::new(AbilityDefinition::new(
                     AbilityKind::Spell,
@@ -1669,7 +1673,7 @@ fn empty_coin_binding_scenario(
         },
         EmptyCoinRider::Sacrifice => Effect::Sacrifice {
             target: TargetFilter::ParentTarget,
-            count: QuantityExpr::Fixed { value: 1 },
+            count: QuantityExpr::Fixed { value: 1 }.into(),
             min_count: 0,
         },
     };
@@ -2167,9 +2171,11 @@ fn empty_coin_binding_scenario(
                 "counter payoff object={id:?}; illegal B={remove_b}",
             ),
             EmptyCoinRider::BecomeBlocked => {
-                let became_blocked = payoff_events.iter().any(|event| matches!(
-                    event, GameEvent::AttackerBecameBlockedByEffect { attacker } if *attacker == id
-                ));
+                let became_blocked = payoff_events.iter().any(|event| {
+                    matches!(
+                        event, GameEvent::AttackerBecameBlocked { attacker, .. } if *attacker == id
+                    )
+                });
                 assert_eq!(
                     became_blocked, selected,
                     "blocked payoff object={id:?}; illegal B={remove_b}"
@@ -2691,12 +2697,12 @@ fn malformed_coin_carrier_refuses_before_rng_or_mutation_and_canonical_executes(
     assert_finished(&runner);
 }
 
-// Real cards: the two ParentTarget rows use Goblin Bangchuckers, printed (Goblin Bangchuckers
-// ("{T}: Flip a coin. If you win the flip, this creature deals 2 damage to any target. If you lose
-// the flip, this creature deals 2 damage to itself.")); the engine parses its loss clause as a
-// ParentTarget damage with no declaration of its own (the printed meaning is damage to itself; see
-// the PR body). The self-damage row is a made-up control for that printed meaning, because the
-// parser cannot yet produce it. Orcish Captain ("{1}: Flip a coin. If you win the flip, target Orc
+// Real cards: Goblin Bangchuckers, printed ("{T}: Flip a coin. If you win the flip, this creature
+// deals 2 damage to any target. If you lose the flip, this creature deals 2 damage to itself."),
+// runs the first two rows. Its loss clause lowers to a SelfRef damage with no `DamageSource`,
+// which resolves to the source itself; the third row is a made-up SelfRef AST control for the
+// same printed meaning, asserting the printed parse and the explicit control take the same path.
+// Orcish Captain ("{1}: Flip a coin. If you win the flip, target Orc
 // creature gets +2/+0 until end of turn. If you lose the flip, it gets -0/-2 until end of turn.")
 // has a loss clause whose "it" refers to the win clause's target; this test does not model that and
 // the PR body lists it as a known limitation.
@@ -2706,8 +2712,7 @@ fn bangchuckers_shaped_loss_never_borrows_the_win_only_target() {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
         let source = if self_damage {
-            // Control: the printed loss semantics (the creature damages itself) as an AST, because
-            // the parser cannot yet produce it (the printed text parses to a ParentTarget loss).
+            // Control: the printed loss semantics (the creature damages itself) as a SelfRef AST.
             let damage = |target| Effect::DealDamage {
                 amount: QuantityExpr::Fixed { value: 2 },
                 target,
@@ -2732,7 +2737,7 @@ fn bangchuckers_shaped_loss_never_borrows_the_win_only_target() {
                 .id()
         } else {
             // Goblin Bangchuckers, printed text: the engine parses its loss clause as a
-            // ParentTarget damage with no declaration of its own.
+            // SelfRef damage with no `DamageSource`.
             scenario
                 .add_creature_from_oracle(P0, "Goblin Bangchuckers", 2, 2, GOBLIN_BANGCHUCKERS)
                 .id()
@@ -2760,10 +2765,8 @@ fn bangchuckers_shaped_loss_never_borrows_the_win_only_target() {
             dealt,
             if won {
                 vec![(source, TargetRef::Object(target), 2)]
-            } else if self_damage {
-                vec![(source, TargetRef::Object(source), 2)]
             } else {
-                vec![]
+                vec![(source, TargetRef::Object(source), 2)]
             }
         );
         assert_eq!(runner.state().objects[&distractor].zone, Zone::Battlefield);
@@ -9245,4 +9248,119 @@ fn divided_damage_coin_chain_is_refused_not_mis_assigned_when_the_pool_caps_the_
         );
         assert_state_did_not_advance(&runner, damage_target, distractor, &label);
     }
+}
+
+/// Game of Chaos — verbatim Oracle text (Scryfall).
+const GAME_OF_CHAOS: &str = "Flip a coin. If you win the flip, you gain 1 life and target opponent loses 1 life, and you decide whether to flip again. If you lose the flip, you lose 1 life and that opponent gains 1 life, and that player decides whether to flip again. Double the life stakes with each flip.";
+
+/// CR 705.2 + CR 608.2c: Game of Chaos's loss outcome is explicitly
+/// unsupported (its life pair names a cross-branch opponent no announcement
+/// supplies), so a lost flip moves no life: neither the caster's loss nor
+/// the opponent's gain may resolve, and in particular the caster must not
+/// gain the opponent's life. REVERT-FAIL: before the fence the loss branch
+/// resolved a target-less GainLife, so P0 gained 1 here.
+#[test]
+fn game_of_chaos_lost_flip_moves_no_life() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Game of Chaos", false, GAME_OF_CHAOS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let p0_before = runner.state().players[P0.0 as usize].life;
+    let p1_before = runner.state().players[P1.0 as usize].life;
+
+    pin_outcomes(&mut runner, &[false]);
+    let outcome = runner.cast(spell).target_player(P1).resolve();
+    assert_eq!(
+        flips(outcome.events()),
+        vec![false],
+        "the pinned flip must resolve as a loss"
+    );
+    assert_eq!(
+        pool(&runner),
+        0,
+        "the printed {{R}}{{R}}{{R}} cost must be paid from the funded pool"
+    );
+    assert!(
+        outcome.events().iter().any(|event| matches!(event,
+            GameEvent::BecomesTarget { source_id, target, .. }
+                if *source_id == spell && *target == TargetRef::Player(P1))),
+        "CR 601.2c: the win branch's target opponent is announced at cast, before the flip"
+    );
+    assert_eq!(
+        runner.state().players[P0.0 as usize].life,
+        p0_before,
+        "the fenced loss outcome must not move the caster's life"
+    );
+    assert_eq!(
+        runner.state().players[P1.0 as usize].life,
+        p1_before,
+        "the fenced loss outcome must not move the opponent's life"
+    );
+    assert_finished(&runner);
+}
+
+/// Precision control for the loss fence: the win branch keeps its life
+/// exchange — a won flip gains the caster 1 and drains the opponent 1.
+#[test]
+fn game_of_chaos_won_flip_keeps_working_life_exchange() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Game of Chaos", false, GAME_OF_CHAOS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red, ManaCostShard::Red, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        (0..3)
+            .map(|_| ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let p0_before = runner.state().players[P0.0 as usize].life;
+    let p1_before = runner.state().players[P1.0 as usize].life;
+
+    pin_outcomes(&mut runner, &[true]);
+    let outcome = runner.cast(spell).target_player(P1).resolve();
+    assert_eq!(
+        flips(outcome.events()),
+        vec![true],
+        "the pinned flip must resolve as a win"
+    );
+    assert_eq!(
+        pool(&runner),
+        0,
+        "the printed {{R}}{{R}}{{R}} cost must be paid from the funded pool"
+    );
+    assert!(
+        outcome.events().iter().any(|event| matches!(event,
+            GameEvent::BecomesTarget { source_id, target, .. }
+                if *source_id == spell && *target == TargetRef::Player(P1))),
+        "CR 601.2c: the drained opponent is the announced win-branch target, not a default"
+    );
+    assert_eq!(
+        runner.state().players[P0.0 as usize].life,
+        p0_before + 1,
+        "the win branch still gains the caster 1"
+    );
+    assert_eq!(
+        runner.state().players[P1.0 as usize].life,
+        p1_before - 1,
+        "the win branch still drains the opponent 1"
+    );
+    assert_finished(&runner);
 }

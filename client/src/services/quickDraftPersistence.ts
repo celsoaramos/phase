@@ -1,4 +1,5 @@
 import { del, get, set } from "idb-keyval";
+import type { DeckPrinting } from "../adapter/types";
 
 import { ACTIVE_QUICK_DRAFT_KEY, DRAFT_RUN_KEY_PREFIX, QUICK_DRAFT_KEY_PREFIX } from "../constants/storage";
 import {
@@ -24,6 +25,11 @@ export interface ActiveQuickDraftMeta {
   runLosses?: number;
   runDraws?: number;
   currentGameId?: string;
+  /**
+   * The local FIFO session this record saves, as the engine issued it. Absent
+   * for a legacy session; resume routes by it.
+   */
+  localFifoSessionId?: string;
 }
 
 export type DraftMatchResult = "win" | "loss" | "draw";
@@ -35,6 +41,8 @@ export interface DraftRunActiveMatch {
   resultCountAtLaunch: number;
   botSeat: number;
   opponentDeck: string[];
+  /** Canonical rows bound to this match and bot seat. */
+  opponentMainPrintings?: DeckPrinting[];
 }
 
 export interface DraftRunState {
@@ -46,7 +54,11 @@ export interface DraftRunState {
   format: DraftRunFormat;
   results: Array<{ gameId: string; result: DraftMatchResult }>;
   playerDeck: string[];
+  /** Canonical accepted main rows. Absence identifies a historical submission. */
+  playerMainPrintings?: DeckPrinting[];
   opponentDeck: string[];
+  /** Canonical rows for opponentDeck. Absence identifies a historical deck. */
+  opponentMainPrintings?: DeckPrinting[];
   usedBotSeats: number[];
   /** Seat bound to opponentDeck; absent only in legacy records. */
   lastOpponentSeat?: number;
@@ -148,7 +160,11 @@ function parseActiveMeta(raw: string | null): ActiveQuickDraftMeta | null {
       || typeof value.setCode !== "string"
       || typeof value.difficulty !== "number"
       || typeof value.pickCount !== "number"
-      || typeof value.updatedAt !== "number") return null;
+      || typeof value.updatedAt !== "number"
+      || (value.localFifoSessionId !== undefined
+        && (typeof value.localFifoSessionId !== "string" || value.localFifoSessionId.length === 0))) {
+      return null;
+    }
     return value as unknown as ActiveQuickDraftMeta;
   } catch {
     return null;
@@ -361,6 +377,25 @@ export function publishStagedDraftMatch(input: {
   });
 }
 
+export function validMainPrintings(rows: unknown): rows is DeckPrinting[] | undefined {
+  return rows === undefined || (Array.isArray(rows)
+    && rows.every((row) => row?.section === "main_deck"
+      && typeof row.name === "string" && Number.isInteger(row.count) && row.count > 0
+      && typeof row.printing?.set_code === "string"
+      && typeof row.printing?.collector_number === "string"));
+}
+
+export function sameAcceptedPrintings(left?: DeckPrinting[], right?: DeckPrinting[]): boolean {
+  if (left === undefined || right === undefined) return left === right;
+  return left.length === right.length && left.every((row, index) => {
+    const other = right[index];
+    return row.section === other.section && row.name === other.name && row.count === other.count
+      && row.printing.set_code === other.printing.set_code
+      && row.printing.collector_number === other.printing.collector_number
+      && JSON.stringify(row.printing.finish) === JSON.stringify(other.printing.finish);
+  });
+}
+
 /** Recover identity only from a matching stage or an unambiguous legacy history. */
 export function resolveDraftRunOpponentSeat(run: DraftRunState, draftId: string): number | undefined {
   if (!Array.isArray(run.usedBotSeats) || run.usedBotSeats.length === 0
@@ -381,6 +416,9 @@ export function resolveDraftRunOpponentSeat(run: DraftRunState, draftId: string)
       && Array.isArray(stage.opponentDeck)
       && stage.opponentDeck.length === run.opponentDeck.length
       && stage.opponentDeck.every((card, index) => card === run.opponentDeck[index])
+      && validMainPrintings(run.opponentMainPrintings)
+      && validMainPrintings(stage.opponentMainPrintings)
+      && sameAcceptedPrintings(run.opponentMainPrintings, stage.opponentMainPrintings)
       ? stage.botSeat : undefined;
   }
   const seats = [...new Set(run.usedBotSeats)];

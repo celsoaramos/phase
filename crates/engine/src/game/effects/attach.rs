@@ -3,16 +3,18 @@ use crate::game::engine::{PriorityAnnouncementFacadeAccess, PriorityPrincipal};
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::AttachTarget;
 use crate::game::game_object::ObjectIncarnationRefExt;
+use crate::game::targeting::is_phased_in_battlefield_permanent;
 use crate::game::targeting::resolved_object_ids_for_filter;
+use crate::game::targeting::EventReferentBinding;
 use crate::types::ability::{
-    AbilityCondition, AttachCardinality, AttachSelection, AttachmentReferent, Effect, EffectError,
-    EffectKind, FilterProp, MultiTargetSpec, QuantityExpr, ResolvedAbility, TargetChoiceTiming,
-    TargetFilter, TargetRef, TypedFilter,
+    AbilityCondition, AttachCardinality, AttachSelection, AttachmentReferent, DamageSource, Effect,
+    EffectError, EffectKind, FilterProp, MultiTargetSpec, QuantityExpr, ResolvedAbility,
+    TargetChoiceTiming, TargetFilter, TargetRef, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, WaitingFor};
-use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
+use crate::types::game_state::{AttachCompletion, GameState, PendingContinuation, WaitingFor};
+use crate::types::identifiers::{AttachOperationId, ObjectId, ObjectIncarnationRef};
 use crate::types::player::PlayerId;
 use crate::types::resolution::ChildStackDepth;
 use crate::types::resolved_commands::{
@@ -208,11 +210,20 @@ fn resolve_attachment_ids<'a>(
         // a trigger event or a general ParentTarget projection.
         resolve_bound_attachment_targets(state, ability, attachment_filter)
     } else if matches!(attachment_filter, TargetFilter::ParentTarget) {
-        resolve_parent_target_attachment_from_trigger(state)
-            .or_else(|| resolve_bound_attachment_target(state, ability, attachment_filter))
-            .or_else(|| resolve_object_filter(state, ability, attachment_filter, target_slots))
-            .into_iter()
-            .collect()
+        match resolve_parent_target_attachment_from_trigger(state, ability) {
+            EventReferentBinding::Found(id) => vec![id],
+            // CR 400.7: the entering attachment became a new object; no other
+            // object (such as the chosen host) stands in for it.
+            EventReferentBinding::Unfindable => Vec::new(),
+            EventReferentBinding::NotNamed => {
+                resolve_bound_attachment_target(state, ability, attachment_filter)
+                    .or_else(|| {
+                        resolve_object_filter(state, ability, attachment_filter, target_slots)
+                    })
+                    .into_iter()
+                    .collect()
+            }
+        }
     } else if crate::types::ability::attach_attachment_claims_announcement_slot(
         attachment_filter,
         &attach_selection(ability),
@@ -225,10 +236,81 @@ fn resolve_attachment_ids<'a>(
             .or_else(|| resolve_object_filter(state, ability, attachment_filter, target_slots))
             .into_iter()
             .collect()
+    } else if matches!(attachment_filter, TargetFilter::TriggeringSource)
+        && attachment_referent_departed(state, ability, attachment_filter)
+    {
+        // CR 400.7: the event's object is the attachment only as the incarnation the event named.
+        Vec::new()
     } else {
         resolve_object_filter(state, ability, attachment_filter, &mut std::iter::empty())
             .into_iter()
             .collect()
+    }
+}
+
+pub(super) fn has_attach_reflexive(ability: &ResolvedAbility) -> bool {
+    ability.sub_ability.as_deref().is_some_and(|rider| {
+        matches!(
+            rider.effect,
+            Effect::DealDamage {
+                damage_source: Some(DamageSource::Referent { object: None }),
+                ..
+            }
+        ) && rider.condition == Some(AbilityCondition::WhenYouDo)
+    })
+}
+
+pub(super) fn resolve_reflexive_attach(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(super::ResolutionProgress, Option<AttachCompletion>), EffectError> {
+    let Some(host) = ability
+        .attach_host_target()
+        .copied()
+        .filter(|_| !ability.attach_attachment_targets().is_empty())
+    else {
+        return Ok((super::ResolutionProgress::Complete, None));
+    };
+    let mut completion = AttachCompletion {
+        operation: state.allocate_attach_operation(),
+        host,
+        delivered: Vec::new(),
+    };
+    match resolve_attachment_members(
+        state,
+        ability,
+        Some(completion.operation),
+        Some(&mut completion),
+        events,
+    )? {
+        AttachResolutionOutcome::Paused => Ok((super::ResolutionProgress::Waiting, None)),
+        AttachResolutionOutcome::Completed => {
+            Ok((super::ResolutionProgress::Complete, Some(completion)))
+        }
+    }
+}
+
+pub(super) fn resume_reflexive_attach_members(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    operation: AttachOperationId,
+    events: &mut Vec<GameEvent>,
+) -> Result<super::ResolutionProgress, EffectError> {
+    let outcome = crate::game::zones::within_instruction(
+        state,
+        events,
+        Some(crate::game::zones::InstructionNode::of(ability)),
+        |state, events| {
+            let boundary = super::LegacyEffectBoundary::capture(state);
+            let result = resolve_attachment_members(state, ability, Some(operation), None, events);
+            super::retire_empty_replacement_frames(state, &boundary);
+            result
+        },
+    )?;
+    match outcome {
+        AttachResolutionOutcome::Paused => Ok(super::ResolutionProgress::Waiting),
+        AttachResolutionOutcome::Completed => Ok(super::ResolutionProgress::Complete),
     }
 }
 
@@ -238,6 +320,16 @@ fn resolve_attachment_ids<'a>(
 fn resolve_bound_attachment_operation(
     state: &mut GameState,
     ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<AttachResolutionOutcome, EffectError> {
+    resolve_attachment_members(state, ability, None, None, events)
+}
+
+fn resolve_attachment_members(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    operation: Option<AttachOperationId>,
+    mut inline_completion: Option<&mut AttachCompletion>,
     events: &mut Vec<GameEvent>,
 ) -> Result<AttachResolutionOutcome, EffectError> {
     let source_id = ability.source_id;
@@ -281,8 +373,9 @@ fn resolve_bound_attachment_operation(
     // event and complete rather than surfacing a missing-operand error.
     //
     // Gate on an OBJECT host population. `attach_host_target()` only ever binds
-    // object hosts, so a player-host Attach (no corpus card prints one) must not
-    // be silently skipped, and a context-ref/scan host needs no announced slot —
+    // object hosts, so a player-host Attach (Archnemesis's "attach this Aura to
+    // that player", resolved below from the trigger context) must not be
+    // silently skipped, and a context-ref/scan host needs no announced slot —
     // its absence stays the missing-operand error below, unchanged.
     // CR 115.1a/c/d + CR 115.6 + CR 601.2c + CR 602.2b + CR 603.3d + CR 608.2c: an announced object target
     // is HOST evidence only when it occupies the HOST slot. The ATTACHMENT
@@ -322,9 +415,35 @@ fn resolve_bound_attachment_operation(
     let attachment_ids =
         resolve_attachment_ids(state, ability, attachment_filter, &mut target_slots);
     if attachment_ids.is_empty() {
+        // CR 400.7 + CR 608.2b: a referent that became a new object or an
+        // illegal target is not attached, and the instruction still resolved.
+        if operation.is_some() || attachment_referent_departed(state, ability, attachment_filter) {
+            events.push(GameEvent::EffectResolved {
+                kind: EffectKind::from(&ability.effect),
+                source_id,
+                subject: None,
+            });
+            return Ok(AttachResolutionOutcome::Completed);
+        }
         return Err(EffectError::MissingParam(
             "No attachment for Attach".to_string(),
         ));
+    }
+    // CR 702.5d + CR 303.4b: a player host ("attach this Aura to that player")
+    // is read from the resolving trigger's context, never from the object-host
+    // tiers below.
+    if matches!(target_filter, TargetFilter::TriggeringPlayer) {
+        let host = resolve_triggering_player_attach_host(state, ability);
+        deliver_player_host_attach(
+            state,
+            ability,
+            &attachment_ids,
+            host,
+            operation,
+            inline_completion,
+            events,
+        );
+        return Ok(AttachResolutionOutcome::Completed);
     }
     let target_id = match resolve_attach_target(
         state,
@@ -339,6 +458,9 @@ fn resolve_bound_attachment_operation(
         // as much as possible: its attempted attachment does nothing. Finish
         // before graph or journal mutation, while an unavailable non-dynamic
         // host remains a resolver error below.
+        AttachHostTargetResolution::Missing if operation.is_some() => {
+            return Ok(AttachResolutionOutcome::Completed);
+        }
         AttachHostTargetResolution::DynamicCandidatesExhausted => {
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::Attach,
@@ -355,20 +477,15 @@ fn resolve_bound_attachment_operation(
     };
 
     for (index, attachment_id) in attachment_ids.iter().copied().enumerate() {
-        // CR 303.4j: If an effect attempts to attach an Aura on the battlefield to an
-        // object it can't legally enchant, the Aura doesn't move. Delegate to the single
-        // COMPLETE legality authority (sba::is_valid_attachment_target) — attachment_illegality
-        // (protection/prohibition) + the Aura's Enchant filter + the zone gate. A bespoke
-        // Enchant-only check would silently miss zone/protection mismatches. Scoped to Aura
-        // attachments so Equipment/Fortification resolution is unchanged.
-        let attacher_is_aura = state
-            .objects
-            .get(&attachment_id)
-            .is_some_and(|obj| obj.card_types.subtypes.iter().any(|s| s == "Aura"));
-        if attacher_is_aura
-            && !crate::game::sba::is_valid_attachment_target(state, attachment_id, target_id)
-        {
-            // CR 303.4j: the aura doesn't move.
+        // CR 701.3b + CR 303.4j: an attachment that can't legally move there, or
+        // that is already attached to it, doesn't move. Reject it before the Attach
+        // is proposed, so no Attached replacement or post-effect runs for it.
+        if !can_move_attachment_to_object(
+            state,
+            attachment_id,
+            target_id,
+            AttachmentAuthority::Stored,
+        ) {
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::from(&ability.effect),
                 source_id,
@@ -385,19 +502,28 @@ fn resolve_bound_attachment_operation(
         let proposed = crate::types::proposed_event::ProposedEvent::Attach {
             attachment_id,
             target_id,
+            operation,
             applied: Default::default(),
         };
         match crate::game::replacement::replace_event(state, proposed, events) {
             crate::game::replacement::ReplacementResult::Execute(_) => {
-                if let Some(waiting_for) =
-                    deliver_attach(state, attachment_id, target_id, source_id, events)
-                {
+                if let Some(waiting_for) = deliver_attach(
+                    state,
+                    attachment_id,
+                    target_id,
+                    source_id,
+                    operation,
+                    inline_completion.as_deref_mut(),
+                    events,
+                ) {
                     if !ability.attach_attachment_targets().is_empty() {
                         defer_remaining_selected_attachments(
                             state,
                             ability,
                             &attachment_ids[index + 1..],
                             child_stack_start,
+                            operation,
+                            inline_completion.as_deref(),
                         );
                     }
                     state.waiting_for = waiting_for;
@@ -422,6 +548,8 @@ fn resolve_bound_attachment_operation(
                         ability,
                         &attachment_ids[index + 1..],
                         child_stack_start,
+                        operation,
+                        inline_completion.as_deref(),
                     );
                 }
                 crate::game::replacement::park_waiting_for(state, player);
@@ -443,8 +571,10 @@ fn defer_remaining_selected_attachments(
     ability: &ResolvedAbility,
     remaining: &[ObjectId],
     child_stack_start: ChildStackDepth,
+    operation: Option<AttachOperationId>,
+    completion: Option<&AttachCompletion>,
 ) {
-    if remaining.is_empty() {
+    if remaining.is_empty() && completion.is_none() {
         return;
     }
 
@@ -464,12 +594,22 @@ fn defer_remaining_selected_attachments(
     // remaining bound members and the printed tail as separate ordinary
     // continuations, outside that exact child stack. `attachment_choice` is
     // reserved for a real EffectZoneChoice owner, never a synthetic marker.
-    let mut remainder =
-        crate::types::game_state::PendingContinuation::new(Box::new(remainder), state);
-    remainder.attachment_remainder = Some(crate::types::game_state::PendingAttachmentRemainder {
-        producer: Box::new(ability.clone()),
+    let remainder = (!remaining.is_empty()).then(|| {
+        let mut pending = PendingContinuation::new(Box::new(remainder), state);
+        pending.attachment_remainder = Some(crate::types::game_state::PendingAttachmentRemainder {
+            producer: Box::new(ability.clone()),
+            operation,
+        });
+        pending
     });
-    let tail = tail.map(|tail| crate::types::game_state::PendingContinuation::new(tail, state));
+    let tail = tail.map(|mut tail| {
+        if completion.is_some() {
+            super::apply_parent_chain_context(&mut tail, ability, None, state);
+        }
+        let mut pending = PendingContinuation::new(tail, state);
+        pending.attach_completion = completion.cloned();
+        pending
+    });
     match state
         .resolution_stack
         .capture_child_boundary()
@@ -484,14 +624,21 @@ fn defer_remaining_selected_attachments(
             if let Some(tail) = tail {
                 state.park_ability_continuation(tail);
             }
-            state.park_ability_continuation(remainder);
+            if let Some(remainder) = remainder {
+                state.park_ability_continuation(remainder);
+            }
         }
         std::cmp::Ordering::Greater => {
-            state
-                .insert_ability_continuation_parent_at_child_boundary(remainder, child_stack_start)
-                .expect(
-                    "remaining Attach members must be inserted outside their replacement child",
-                );
+            if let Some(remainder) = remainder {
+                state
+                    .insert_ability_continuation_parent_at_child_boundary(
+                        remainder,
+                        child_stack_start,
+                    )
+                    .expect(
+                        "remaining Attach members must be inserted outside their replacement child",
+                    );
+            }
             if let Some(tail) = tail {
                 state
                     .insert_ability_continuation_parent_at_child_boundary(tail, child_stack_start)
@@ -512,18 +659,62 @@ pub(crate) fn deliver_attach(
     attachment_id: ObjectId,
     target_id: ObjectId,
     source_id: ObjectId,
+    operation: Option<AttachOperationId>,
+    inline_completion: Option<&mut AttachCompletion>,
     events: &mut Vec<GameEvent>,
 ) -> Option<WaitingFor> {
-    let host_of = |state: &GameState| state.objects.get(&attachment_id)?.attached_to;
-    let already_on_host = host_of(state) == Some(AttachTarget::Object(target_id));
-    if let Some(old_target) = attach_to(state, attachment_id, target_id) {
-        events.push(GameEvent::Unattached {
-            attachment_id,
-            old_target,
-        });
+    let attached = attach_to_with_events(state, attachment_id, target_id, events);
+    record_attach_delivery(
+        state,
+        attachment_id,
+        attached,
+        source_id,
+        operation,
+        inline_completion,
+        events,
+    );
+
+    crate::game::engine_replacement::apply_pending_post_replacement_effect(
+        state,
+        Some(attachment_id),
+        None,
+        Some(crate::types::replacements::ReplacementEvent::Attached),
+        events,
+    )
+}
+
+/// CR 701.3b + CR 603.12: Commit an attach delivery's outcome — a successful
+/// delivery joins the proposed operation's completion (only that operation's
+/// own tail accepts it) — and publish the Attach resolution, naming the
+/// attachment as its subject only when it actually moved. Shared by the object
+/// host path ([`deliver_attach`]) and the player host path
+/// ([`deliver_player_host_attach`]) so the two cannot drift apart.
+fn record_attach_delivery(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    attached: bool,
+    source_id: ObjectId,
+    operation: Option<AttachOperationId>,
+    inline_completion: Option<&mut AttachCompletion>,
+    events: &mut Vec<GameEvent>,
+) {
+    if let Some(delivered) = attached
+        .then(|| state.objects.get(&attachment_id))
+        .flatten()
+        .map(ObjectIncarnationRef::from_object)
+    {
+        if let Some(completion) = inline_completion {
+            completion.delivered.push(delivered);
+        } else if let Some(completion) = operation.and_then(|operation| {
+            state
+                .resolution_stack
+                .ability_continuations_mut()
+                .filter_map(|frame| frame.pending.attach_completion.as_mut())
+                .find(|completion| completion.operation == operation)
+        }) {
+            completion.delivered.push(delivered);
+        }
     }
-    // CR 701.3b: a refused or same-host attach did nothing, so it carries no subject.
-    let attached = !already_on_host && host_of(state) == Some(AttachTarget::Object(target_id));
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::Attach,
@@ -533,14 +724,76 @@ pub(crate) fn deliver_attach(
             .flatten()
             .map(Box::new),
     });
+}
 
-    crate::game::engine_replacement::apply_pending_post_replacement_effect(
+/// CR 608.2c + CR 702.5d + CR 508.3e: The player a `TriggeringPlayer` Attach
+/// host names — the player the resolving trigger's event carries ("Whenever a
+/// player attacks you, you may attach this Aura to that player": the attacking
+/// player).
+///
+/// `None` means the trigger context supplies no player; the instruction then
+/// does nothing. Deliberately NOT `resolve_player_for_context_ref`, which falls
+/// back to the ability's controller — attaching to the controller is never what
+/// "that player" says.
+fn resolve_triggering_player_attach_host(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> Option<PlayerId> {
+    crate::game::targeting::affected_event_context_target(
         state,
-        Some(attachment_id),
-        None,
-        Some(crate::types::replacements::ReplacementEvent::Attached),
-        events,
+        ability,
+        &TargetFilter::TriggeringPlayer,
     )
+    .and_then(|target| match target {
+        TargetRef::Player(player) => Some(player),
+        TargetRef::Object(_) => None,
+    })
+}
+
+/// CR 701.3a + CR 701.3b + CR 303.4j + CR 702.5d: Attach each attachment to a
+/// player host. `attach_to_player_with_events` is the legality authority: it
+/// rejects an attachment already on that player (CR 701.3b) and one whose
+/// enchant restrictions or the player's protection forbid the attach (CR 303.4j
+/// + CR 702.16c), leaving it where it is.
+///
+/// This skips `ProposedEvent::Attach`, which carries only an object host — the
+/// same as every other player-host attach site (the stack's Aura-spell
+/// resolution, ETB-counter token completion, token creation attached to a
+/// player). No "as it becomes attached" replacement keys on a player host.
+fn deliver_player_host_attach(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    attachment_ids: &[ObjectId],
+    host: Option<PlayerId>,
+    operation: Option<AttachOperationId>,
+    mut inline_completion: Option<&mut AttachCompletion>,
+    events: &mut Vec<GameEvent>,
+) {
+    let Some(player) = host else {
+        // CR 608.2c: no player to attach to — the instruction does nothing.
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::Attach,
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return;
+    };
+    for &attachment_id in attachment_ids {
+        // CR 702.26b: a phased-out permanent can't be affected, so it can't be
+        // attached. Phasing changes neither an object's zone nor its identity,
+        // so a `SelfRef` operand still resolves to a phased-out Aura.
+        let attached = is_phased_in_battlefield_permanent(state, attachment_id)
+            && attach_to_player_with_events(state, attachment_id, player, events);
+        record_attach_delivery(
+            state,
+            attachment_id,
+            attached,
+            ability.source_id,
+            operation,
+            inline_completion.as_deref_mut(),
+            events,
+        );
+    }
 }
 
 /// CR 701.3d: Unattach each matching Equipment from the matched host, leaving
@@ -554,8 +807,6 @@ pub fn resolve_unattach_all(
         Effect::UnattachAll { attachment, target } => (attachment, target),
         _ => (&TargetFilter::Any, &TargetFilter::Any),
     };
-
-    let target_ids = resolved_object_ids_for_filter(state, ability, target_filter);
 
     let ctx = FilterContext::from_ability(ability);
     // CR 608.2c + CR 701.3d: A context-ref attachment anaphor ("unattach it" →
@@ -571,13 +822,12 @@ pub fn resolve_unattach_all(
         TargetFilter::ParentTarget | TargetFilter::ParentTargetSlot { .. }
     )
     .then(|| {
-        // CR 400.7 + CR 603.7c: substitution only. Population inside the class
-        // is 0 (zero `UnattachAll` nodes), and the one card that reaches this
-        // (`stolen uniform`) is denied a pin by
-        // `condition_names_referent_zone_change`, so `live_object_targets` is
-        // the identity here today. Applied for uniformity and defence in depth;
-        // deliberately NO early return, since a population of 0 admits no
-        // non-vacuous test.
+        // CR 400.7 + CR 603.7c: a pinned referent that has changed zones is a
+        // new object and is dropped here. Unexpected Request's delayed "unattach
+        // it" pins the Equipment its Attach attached, so an Equipment that left
+        // and returned is not unattached; Stolen Uniform is denied a pin by
+        // `condition_names_referent_zone_change`, so this is the identity for
+        // it. Deliberately NO early return: an empty pool unattaches nothing.
         //
         // Slot carve-out DOES apply: `attachment_filter` may be
         // `ParentTargetSlot`, and `effect_object_targets` indexes it
@@ -606,6 +856,23 @@ pub fn resolve_unattach_all(
     // it gains indestructible"). Published below as the chain's fresh tracked
     // set, which a target-less `ParentTarget` continuation reads.
     let mut old_hosts: Vec<ObjectId> = Vec::new();
+    let target_ids = match (&explicit_attachment_ids, target_filter) {
+        // CR 701.3d: "unattach it" names the attachment and no host, so it is
+        // unattached from whatever it is attached to now.
+        (Some(ids), TargetFilter::Any) => {
+            let mut hosts: Vec<ObjectId> = Vec::new();
+            for host in ids
+                .iter()
+                .filter_map(|&id| attachment_current_host(state, id))
+            {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+            hosts
+        }
+        _ => resolved_object_ids_for_filter(state, ability, target_filter),
+    };
     for target_id in target_ids {
         let attachments = state
             .objects
@@ -655,6 +922,35 @@ fn consumes_tracked_set(filter: &TargetFilter) -> bool {
     )
 }
 
+/// CR 608.2c + CR 701.3b: The result of an Attach instruction — each object it
+/// actually attached, at the incarnation it had when it became attached. A
+/// refused or same-host attach did nothing and carries no subject, so it is
+/// not part of the result. A later "unattach it" names exactly these objects.
+pub(crate) fn attach_result_from_events(
+    events: &[GameEvent],
+) -> crate::types::ability::ForwardedResultContext {
+    let attached: Vec<ObjectIncarnationRef> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::EffectResolved {
+                kind: EffectKind::Attach,
+                subject: Some(subject),
+                ..
+            } => Some(subject.identity),
+            _ => None,
+        })
+        .collect();
+    crate::types::ability::ForwardedResultContext {
+        targets: attached
+            .iter()
+            .map(|pin| TargetRef::Object(pin.object_id))
+            .collect(),
+        object_incarnations: attached,
+        battlefield_arrivals: None,
+        phase_population: false,
+    }
+}
+
 pub(crate) fn target_ref_from_attach_target(target: AttachTarget) -> TargetRef {
     match target {
         AttachTarget::Object(id) => TargetRef::Object(id),
@@ -694,7 +990,7 @@ fn attachment_tree_contains(state: &GameState, root_id: ObjectId, candidate_id: 
 /// target is the Aura being moved: that helper returned only the Aura and
 /// shadowed the real host population, collapsing the prompt to zero legal hosts
 /// (the attach then silently did nothing).
-fn battlefield_ids_matching_filter(
+pub(super) fn battlefield_ids_matching_filter(
     state: &GameState,
     ability: &ResolvedAbility,
     filter: &TargetFilter,
@@ -937,6 +1233,10 @@ fn prompt_described_host_choice(
     let mut no_slots = std::iter::empty();
     let attachment_ids = resolve_attachment_ids(state, ability, attachment_filter, &mut no_slots);
     if attachment_ids.is_empty() {
+        // CR 400.7: the executor resolves a departed referent as a no-op.
+        if attachment_referent_departed(state, ability, attachment_filter) {
+            return Ok(AttachPromptOutcome::Execute);
+        }
         return Ok(AttachPromptOutcome::Completed);
     }
     // CR 115.1d + CR 608.2d: the host candidates are the BATTLEFIELD objects
@@ -1023,6 +1323,7 @@ pub(crate) fn attachment_candidates_from_zone_change(
     let Some(AbilityCondition::ZoneChangedThisWay {
         filter,
         destination: Some(Zone::Battlefield),
+        arrival_controller: None,
     }) = ability
         .condition
         .as_ref()
@@ -1173,6 +1474,7 @@ fn park_resolution_attachment_choice(
         is_cost_payment: false,
         enters_modified_if: None,
         duration: None,
+        privacy_zones: None,
     };
 
     if let Some(active) = state.active_ability_continuation_frame() {
@@ -1422,6 +1724,12 @@ pub(crate) fn resolve_selected_attachment_choice(
     // A host answer must re-enter the prompt phase to choose from the
     // forwarded Equipment set. An already-bound Equipment answer instead
     // executes directly, avoiding a recursive replay of its own prompt.
+    //
+    // The owning child is the active top here; its depth anchors where the
+    // answer's outcome is published, whatever the attach then raises above it.
+    // The depth is call-local: it is spent below, in this same synchronous
+    // call, and must never be stored or carried across a pause.
+    let child_boundary = state.resolution_stack.capture_child_boundary();
     let outcome = if selecting_host {
         resolve_with_prompt(state, &operation, events)?
     } else {
@@ -1429,33 +1737,85 @@ pub(crate) fn resolve_selected_attachment_choice(
     };
 
     match outcome {
-        AttachResolutionOutcome::Paused => Ok(false),
+        AttachResolutionOutcome::Paused => {
+            // CR 701.3a + CR 608.2c: the selected attachment's printed
+            // attach-time choice ("as this becomes attached, choose …",
+            // Sanctuary Blade) pauses AFTER the attach, and that pause retires
+            // with its post-replacement pair without returning here. The later
+            // instructions wait for that choice, but what this answer did is
+            // already settled, so publish it now. A pause before any attach
+            // (a host answer re-parking for the Equipment answer) publishes
+            // nothing; its own completion does. Known limit: a CR 616.1
+            // ordering pause between several Attached replacements resumes
+            // through `deliver_attach`, not here, so its outcome is never
+            // published and an "If you do" rider reads not-performed. Every
+            // printed Attached replacement is self-referential, so no printed
+            // board reaches it.
+            if attach_happened(&events[events_before..]) {
+                publish_selected_attach_outcome(
+                    state,
+                    child_boundary,
+                    &operation,
+                    &events[events_before..],
+                );
+            }
+            Ok(false)
+        }
         AttachResolutionOutcome::Completed => {
+            publish_selected_attach_outcome(
+                state,
+                child_boundary,
+                &operation,
+                &events[events_before..],
+            );
             let _ = state
                 .take_active_attachment_choice_continuation()
                 .expect("completed attach choice must retain its active child")
                 .expect("completed attach choice must own its active child");
-            // CR 608.2c: the tail parked under this choice reads whether this answer attached.
-            let performed = !super::compound_run_unperformed(&operation)
-                && super::mandatory_parent_effect_performed(
-                    &operation.effect,
-                    &events[events_before..],
-                );
-            if let Some(tail) = state
-                .active_ability_continuation_frame_mut()
-                .map(|frame| frame.pending.chain.as_mut())
-                .filter(|tail| {
-                    tail.sub_link == crate::types::ability::SubAbilityLink::SequentialSibling
-                        && tail
-                            .condition
-                            .as_ref()
-                            .is_some_and(super::condition_depends_on_effect_performed)
-                })
-            {
-                tail.set_optional_effect_performed_recursive(performed);
-            }
             Ok(true)
         }
+    }
+}
+
+/// CR 701.3b: only an attach that took effect carries a subject.
+fn attach_happened(events: &[GameEvent]) -> bool {
+    !attach_result_from_events(events).targets.is_empty()
+}
+
+/// CR 608.2c: hand a selected Attach answer's outcome to the instructions
+/// parked after it — whether it attached (an "If you do" rider) and, for a
+/// forwarding Attach, which objects it attached (a later "unattach it"). The
+/// owner of those instructions is the continuation directly beneath the
+/// Attach-choice child captured at `child_boundary`, so this must run while
+/// that child is still on the stack. Any other frame shape publishes nothing.
+fn publish_selected_attach_outcome(
+    state: &mut GameState,
+    child_boundary: ChildStackDepth,
+    operation: &ResolvedAbility,
+    events: &[GameEvent],
+) {
+    let performed = !super::compound_run_unperformed(operation)
+        && super::mandatory_parent_effect_performed(&operation.effect, events);
+    let forwarded = operation
+        .forward_result
+        .then(|| attach_result_from_events(events));
+    let Some(tail) = state
+        .resolution_stack
+        .ability_continuation_outside_attachment_choice_child_mut(child_boundary)
+        .map(|frame| frame.pending.chain.as_mut())
+    else {
+        return;
+    };
+    if let Some(forwarded) = forwarded {
+        tail.context.forwarded_result_context = Some(Box::new(forwarded));
+    }
+    if tail.sub_link == crate::types::ability::SubAbilityLink::SequentialSibling
+        && tail
+            .condition
+            .as_ref()
+            .is_some_and(super::condition_depends_on_effect_performed)
+    {
+        tail.set_optional_effect_performed_recursive(performed);
     }
 }
 
@@ -1719,27 +2079,102 @@ fn host_slot_announced(
 /// is the object that caused the ETB trigger, while the creature is the chosen
 /// target. Resolve only real attachment subtypes from the trigger event so
 /// general ParentTarget target inheritance remains unchanged.
-fn resolve_parent_target_attachment_from_trigger(state: &GameState) -> Option<ObjectId> {
-    let object_id = match state.current_trigger_event.as_ref()? {
-        GameEvent::ZoneChanged {
-            object_id,
-            to: Zone::Battlefield,
-            ..
-        } => *object_id,
-        _ => return None,
+/// CR 400.7 + CR 701.3a: "attach it" on an enters trigger names the entering
+/// Aura, Equipment or Fortification, and only while it is still that object.
+fn resolve_parent_target_attachment_from_trigger(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> EventReferentBinding {
+    let Some(object_id) = state
+        .current_trigger_event
+        .as_ref()
+        .and_then(entering_object)
+    else {
+        return EventReferentBinding::NotNamed;
     };
-    state.objects.get(&object_id).and_then(|obj| {
-        if obj
-            .card_types
+    let is_attachment = state.objects.get(&object_id).is_some_and(|obj| {
+        obj.card_types
             .subtypes
             .iter()
             .any(|subtype| matches!(subtype.as_str(), "Aura" | "Equipment" | "Fortification"))
-        {
-            Some(object_id)
-        } else {
-            None
+    });
+    if !is_attachment {
+        return EventReferentBinding::NotNamed;
+    }
+    match crate::game::targeting::resolve_event_referent(
+        state,
+        ability,
+        &TargetFilter::TriggeringSource,
+    ) {
+        EventReferentBinding::Found(id) if id == object_id => EventReferentBinding::Found(id),
+        EventReferentBinding::Unfindable => EventReferentBinding::Unfindable,
+        EventReferentBinding::Found(_) | EventReferentBinding::NotNamed => {
+            EventReferentBinding::NotNamed
         }
-    })
+    }
+}
+
+/// The object an enters trigger `event` put onto the battlefield.
+pub(in crate::game) fn entering_object(event: &GameEvent) -> Option<ObjectId> {
+    let GameEvent::ZoneChanged {
+        object_id,
+        to: Zone::Battlefield,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    Some(*object_id)
+}
+
+/// CR 400.7 + CR 608.2b: whether an attachment operand that resolved to nothing names a
+/// specific object that has since become a new object or an illegal target. An operand
+/// naming no specific object (a scan, or a granter never stamped) has not departed.
+fn attachment_referent_departed(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+) -> bool {
+    let trigger_source = ability
+        .trigger_source
+        .as_ref()
+        .map(|s| s.identity.reference);
+    let referent = match filter {
+        TargetFilter::SelfRef => trigger_source.or_else(|| ability.source_ref(state)),
+        TargetFilter::OriginalSource => trigger_source,
+        TargetFilter::GrantingObject { bound } => bound.or(ability.context.granting_object),
+        // CR 400.7 + CR 701.3a: the entering attachment the trigger named became a new object.
+        TargetFilter::ParentTarget
+            if resolve_parent_target_attachment_from_trigger(state, ability)
+                == EventReferentBinding::Unfindable =>
+        {
+            return true;
+        }
+        // CR 400.7: the incarnation the firing event recorded for its object.
+        TargetFilter::TriggeringSource => {
+            match crate::game::targeting::resolve_event_context_target(
+                state,
+                filter,
+                ability.source_id,
+            ) {
+                Some(TargetRef::Object(id)) => {
+                    state.current_trigger_event.as_ref().and_then(|event| {
+                        crate::game::targeting::event_context_incarnation(filter, event, id)
+                    })
+                }
+                _ => None,
+            }
+        }
+        // The live slot read already dropped it: a declared object departed or became illegal.
+        TargetFilter::ParentTargetSlot { index } => {
+            return matches!(
+                crate::game::targeting::resolve_parent_slot_from_root(state, ability, *index),
+                Some(TargetRef::Object(_))
+            );
+        }
+        _ => None,
+    };
+    referent.is_some_and(|referent| !referent.is_current(state))
 }
 
 fn resolve_object_filter<'a>(
@@ -1766,11 +2201,12 @@ fn resolve_object_filter<'a>(
             })
             .or_else(|| state.last_created_token_ids.first().copied()),
         TargetFilter::TriggeringSource | TargetFilter::AttachedTo => {
-            crate::game::targeting::resolve_event_context_target(state, filter, ability.source_id)
-                .and_then(|target| match target {
+            crate::game::targeting::affected_event_context_target(state, ability, filter).and_then(
+                |target| match target {
                     TargetRef::Object(id) => Some(id),
                     TargetRef::Player(_) => None,
-                })
+                },
+            )
         }
         // CR 400.7 + CR 603.7c: a pinned referent that became a new object is
         // dropped. The all-stale case is caught by the early return at the top
@@ -1940,7 +2376,8 @@ pub(crate) fn authority_is_aura(
         AttachmentAuthority::Stored => state.objects.get(&attachment_id),
         AttachmentAuthority::Projected(projection) => Some(projection),
     };
-    attachment.is_some_and(|obj| obj.card_types.subtypes.iter().any(|s| s == "Aura"))
+    attachment
+        .is_some_and(|obj| crate::types::token_spec::is_aura_subtype(&obj.card_types.subtypes))
 }
 
 /// [`can_attach_to_object`] against an explicit [`AttachmentAuthority`].
@@ -1973,43 +2410,63 @@ pub(crate) fn can_attach_to_player_with_authority(
     }
 }
 
-/// CR 701.3b: [`attach_to`] that reports whether the attachment actually moved
-/// onto `target_id`. Same-host re-attaches (a no-op under CR 701.3b) and
-/// rejected attaches return `false`, so "becomes attached" events (CR 603.2e)
-/// are emitted only for a genuine transition.
-pub(crate) fn attach_to_reporting_change(
-    state: &mut GameState,
-    attachment_id: ObjectId,
-    target_id: ObjectId,
-) -> bool {
-    let host = Some(AttachTarget::Object(target_id));
-    let host_of = |state: &GameState| {
-        state
-            .objects
-            .get(&attachment_id)
-            .and_then(|o| o.attached_to)
-    };
-    let was_attached = host_of(state) == host;
-    attach_to(state, attachment_id, target_id);
-    !was_attached && host_of(state) == host
-}
-
-/// Player-host sibling of [`attach_to_reporting_change`].
-pub(crate) fn attach_to_player_reporting_change(
-    state: &mut GameState,
+/// CR 702.5a + CR 303.4: does the attachment's own enchant restriction admit
+/// `target_player`, per the supplied authority?
+///
+/// An Aura that enchants a player must carry an `Enchant` restriction, and the
+/// player must satisfy every one it carries (CR 702.5c); one that carries none
+/// has no stated player
+/// restriction and so cannot be attached to a player at all. The restriction is
+/// read from the authority's keywords, so a token's intrinsic `Enchant` has to
+/// be part of its materialized characteristics (see
+/// `token::intrinsic_enchant_keywords_from_token_statics`) before this is asked.
+fn enchant_restriction_admits_player(
+    state: &GameState,
     attachment_id: ObjectId,
     target_player: PlayerId,
+    authority: AttachmentAuthority<'_>,
 ) -> bool {
-    let host = Some(AttachTarget::Player(target_player));
-    let host_of = |state: &GameState| {
-        state
-            .objects
-            .get(&attachment_id)
-            .and_then(|o| o.attached_to)
+    let attachment = match authority {
+        AttachmentAuthority::Stored => state.objects.get(&attachment_id),
+        AttachmentAuthority::Projected(projection) => Some(projection),
     };
-    let was_attached = host_of(state) == host;
-    attach_to_player(state, attachment_id, target_player);
-    !was_attached && host_of(state) == host
+    let Some(attachment) = attachment else {
+        return true;
+    };
+    // CR 702.5c: every enchant instance applies; with none, the Aura states no
+    // player restriction and cannot enchant a player at all.
+    let mut restrictions = crate::game::keywords::enchant_restrictions(attachment).peekable();
+    if restrictions.peek().is_none() {
+        return false;
+    }
+    restrictions.all(|enchant_filter| {
+        crate::game::filter::player_matches_target_filter_in_state(
+            state,
+            enchant_filter,
+            target_player,
+            Some(attachment.controller),
+            Some(attachment_id),
+        )
+    })
+}
+
+/// CR 303.4 + CR 303.4i + CR 702.5a + CR 702.16c: may the attachment, per the
+/// supplied authority, legally enchant `target_player`?
+///
+/// The single legality authority for a player host: an Aura (CR 303.4), a live
+/// host (CR 303.4c) not protected from it (CR 702.16c), and one its enchant
+/// restriction admits (CR 702.5a). Both the CR 303.4i entry decision for an
+/// Aura token and the attachment action ask exactly this, so the two can never
+/// disagree about one host.
+pub(crate) fn can_enchant_player_with_authority(
+    state: &GameState,
+    attachment_id: ObjectId,
+    target_player: PlayerId,
+    authority: AttachmentAuthority<'_>,
+) -> bool {
+    authority_is_aura(state, attachment_id, authority)
+        && can_attach_to_player_with_authority(state, attachment_id, target_player, authority)
+        && enchant_restriction_admits_player(state, attachment_id, target_player, authority)
 }
 
 /// CR 701.3c: Attaching to a different object gives the attachment a new timestamp.
@@ -2021,6 +2478,217 @@ pub fn attach_to(
     target_id: ObjectId,
 ) -> Option<TargetRef> {
     attach_to_with_authority(state, attachment_id, target_id, AttachmentAuthority::Stored)
+}
+
+/// CR 701.3b: A same-host or illegal attach attempt does not move the attachment.
+fn can_move_attachment_to_object(
+    state: &GameState,
+    attachment_id: ObjectId,
+    target_id: ObjectId,
+    authority: AttachmentAuthority<'_>,
+) -> bool {
+    if attachment_current_host(state, attachment_id) == Some(target_id)
+        || !can_attach_to_object_with_authority(state, attachment_id, target_id, authority)
+    {
+        return false;
+    }
+    match authority {
+        AttachmentAuthority::Stored => {
+            crate::game::sba::is_valid_attachment_target(state, attachment_id, target_id)
+        }
+        AttachmentAuthority::Projected(projection) => {
+            // CR 702.5a + CR 701.3b: the complete host gate `Stored` runs
+            // (protection/prohibition, the Enchant filter, and the battlefield
+            // default), judged on the projected attachment.
+            if !crate::game::sba::is_valid_attachment_target_for_attacher(
+                state,
+                attachment_id,
+                projection,
+                target_id,
+            ) {
+                return false;
+            }
+            // CR 702.5c: the host must match every enchant instance.
+            let ctx =
+                FilterContext::from_source_with_controller(attachment_id, projection.controller);
+            crate::game::keywords::enchant_restrictions(projection)
+                .all(|enchant_filter| matches_target_filter(state, target_id, enchant_filter, &ctx))
+        }
+    }
+}
+
+/// CR 701.3a + CR 701.3b + CR 603.2e: Attach `attachment_id` to `target_id` judged against `authority`,
+/// recording `GameEvent::Unattached` (if moving from a prior host) and `GameEvent::Attached` into `events`.
+/// Returns `true` only on a successful transition to a new host (a same-host re-attach or illegal attach does nothing).
+pub(crate) fn attach_to_with_authority_and_events(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_id: ObjectId,
+    authority: AttachmentAuthority<'_>,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    if !can_move_attachment_to_object(state, attachment_id, target_id, authority) {
+        return false;
+    }
+    let old_target = attach_to_with_authority(state, attachment_id, target_id, authority);
+    if let Some(old_target) = old_target {
+        events.push(GameEvent::Unattached {
+            attachment_id,
+            old_target,
+        });
+    }
+    events.push(GameEvent::Attached {
+        attachment_id,
+        target: TargetRef::Object(target_id),
+    });
+    true
+}
+
+/// CR 701.3a + CR 701.3b + CR 603.2e: Attach `attachment_id` to `target_player` judged against `authority`,
+/// recording `GameEvent::Unattached` (if moving from a prior host) and `GameEvent::Attached` into `events`.
+/// Returns `true` only on a successful transition to a new host (a same-player re-attach or illegal attach does nothing).
+pub(crate) fn attach_to_player_with_authority_and_events(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_player: PlayerId,
+    authority: AttachmentAuthority<'_>,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let attachment_object = state.objects.get(&attachment_id);
+    let prior_host = attachment_object
+        .and_then(|obj| obj.attached_to)
+        .map(target_ref_from_attach_target);
+    // CR 701.3b: Attaching to the object or player it is already attached to does nothing.
+    if prior_host == Some(TargetRef::Player(target_player)) {
+        return false;
+    }
+    if !can_enchant_player_with_authority(state, attachment_id, target_player, authority) {
+        return false;
+    }
+    let old_target =
+        attach_to_player_with_authority(state, attachment_id, target_player, authority);
+    if let Some(old_target) = old_target {
+        events.push(GameEvent::Unattached {
+            attachment_id,
+            old_target,
+        });
+    }
+    events.push(GameEvent::Attached {
+        attachment_id,
+        target: TargetRef::Player(target_player),
+    });
+    true
+}
+
+/// CR 701.3a + CR 701.3b + CR 603.2e: Attach `attachment_id` to `target` (object or player) judged against `authority`,
+/// recording `GameEvent::Unattached` and `GameEvent::Attached` into `events`.
+pub(crate) fn attach_target_with_authority_and_events(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target: &TargetRef,
+    authority: AttachmentAuthority<'_>,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    match target {
+        TargetRef::Object(target_id) => {
+            attach_to_with_authority_and_events(state, attachment_id, *target_id, authority, events)
+        }
+        TargetRef::Player(target_player) => attach_to_player_with_authority_and_events(
+            state,
+            attachment_id,
+            *target_player,
+            authority,
+            events,
+        ),
+    }
+}
+
+/// CR 303.4f + CR 614.12 + CR 701.3a: attach an entering Aura to `target`,
+/// judged on `judged_on`, the board its host was chosen on (the board before
+/// the entry, without the permanents entering at the same time), and applied
+/// to the live `state`. The gates are those of
+/// [`attach_target_with_authority_and_events`], read on `judged_on`, so a
+/// quality a co-entrant gives the host does not veto the host chosen before it
+/// existed; CR 704.5m then judges the attachment on the live board. The edit,
+/// its journal row and the `Unattached`/`Attached` events are written to
+/// `state`. Returns `true` only on a successful transition to a new host.
+pub(crate) fn attach_entering_aura_judged_on(
+    state: &mut GameState,
+    judged_on: &GameState,
+    aura_id: ObjectId,
+    target: &TargetRef,
+    authority: AttachmentAuthority<'_>,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    let old_target = match target {
+        TargetRef::Object(target_id) => {
+            if !can_move_attachment_to_object(judged_on, aura_id, *target_id, authority) {
+                return false;
+            }
+            apply_object_attachment(state, aura_id, *target_id)
+        }
+        TargetRef::Player(target_player) => {
+            // CR 701.3b: Attaching to the player it is already attached to does nothing.
+            let prior_host = state
+                .objects
+                .get(&aura_id)
+                .and_then(|obj| obj.attached_to)
+                .map(target_ref_from_attach_target);
+            if prior_host == Some(TargetRef::Player(*target_player))
+                || !can_enchant_player_with_authority(judged_on, aura_id, *target_player, authority)
+            {
+                return false;
+            }
+            apply_player_attachment(state, aura_id, *target_player)
+        }
+    };
+    if let Some(old_target) = old_target {
+        events.push(GameEvent::Unattached {
+            attachment_id: aura_id,
+            old_target,
+        });
+    }
+    events.push(GameEvent::Attached {
+        attachment_id: aura_id,
+        target: target.clone(),
+    });
+    true
+}
+
+/// CR 701.3a + CR 603.2e: Attach `attachment_id` to `target_id` and record
+/// `GameEvent::Attached` (and `GameEvent::Unattached` if moving from a prior host)
+/// into `events`. Returns `true` if the object became attached to the new target.
+pub fn attach_to_with_events(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_id: ObjectId,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    attach_to_with_authority_and_events(
+        state,
+        attachment_id,
+        target_id,
+        AttachmentAuthority::Stored,
+        events,
+    )
+}
+
+/// CR 701.3a + CR 603.2e: Attach `attachment_id` to `target_player` and record
+/// `GameEvent::Attached` (and `GameEvent::Unattached` if moving from a prior host)
+/// into `events`. Returns `true` if the object became attached to the player.
+pub fn attach_to_player_with_events(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_player: PlayerId,
+    events: &mut Vec<GameEvent>,
+) -> bool {
+    attach_to_player_with_authority_and_events(
+        state,
+        attachment_id,
+        target_player,
+        AttachmentAuthority::Stored,
+        events,
+    )
 }
 
 /// CR 614.12 + CR 701.3a: [`attach_to`] whose CR 701.3b legality gate reads the
@@ -2041,7 +2709,16 @@ pub(crate) fn attach_to_with_authority(
     if !legal {
         return None;
     }
+    apply_object_attachment(state, attachment_id, target_id)
+}
 
+/// CR 701.3a: the edit half of [`attach_to_with_authority`], with no legality
+/// gate: the caller has already judged `target_id` a legal host.
+fn apply_object_attachment(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_id: ObjectId,
+) -> Option<TargetRef> {
     // CR 613.7e + CR 701.3b/c: read the UNFILTERED prior host once. The timestamp
     // bump (below) must distinguish first-attach (None) from a same-host re-attach
     // (Some(host)); `old_target` collapses both to `None` and cannot. `old_target`
@@ -2278,7 +2955,9 @@ fn protection_blocks_attachment(
     attachment: &crate::game::game_object::GameObject,
 ) -> bool {
     crate::game::keywords::protection_qualities(host).any(|quality| {
-        if !crate::game::keywords::source_matches_protection_target(quality, host, attachment) {
+        if !crate::game::keywords::source_matches_protection_target(
+            state, quality, host, attachment,
+        ) {
             return false;
         }
         let mut instances = host
@@ -2335,6 +3014,7 @@ fn capture_protection_start_attachment_snapshot(
                 return None;
             }
             if !crate::game::keywords::source_matches_protection_target(
+                state,
                 resolved_pt,
                 host,
                 attachment,
@@ -2715,7 +3395,16 @@ pub(crate) fn attach_to_player_with_authority(
     if !can_attach_to_player_with_authority(state, attachment_id, target_player, authority) {
         return None;
     }
+    apply_player_attachment(state, attachment_id, target_player)
+}
 
+/// CR 701.3a: the edit half of [`attach_to_player_with_authority`], with no
+/// legality gate: the caller has already judged `target_player` a legal host.
+fn apply_player_attachment(
+    state: &mut GameState,
+    attachment_id: ObjectId,
+    target_player: PlayerId,
+) -> Option<TargetRef> {
     // CR 613.7e + CR 701.3b/c: read the UNFILTERED prior host once so a first-attach
     // (None) and a same-player re-attach (Some(player)) are distinguishable —
     // `old_target` collapses both to `None`. The filtered view and the CR 733
@@ -3109,6 +3798,7 @@ mod tests {
         };
         let ability = ResolvedAbility::new(
             Effect::Token {
+                enters_blocking: None,
                 name: name.to_string(),
                 power: crate::types::ability::PtValue::Fixed(0),
                 toughness: crate::types::ability::PtValue::Fixed(0),
@@ -3125,6 +3815,7 @@ mod tests {
                 supertypes: vec![],
                 static_abilities: vec![],
                 enter_with_counters: vec![],
+                additional_members: Vec::new(),
             },
             vec![],
             ObjectId(998),
@@ -6044,6 +6735,7 @@ mod retirement_ownership_tests {
                             affected_recipient: Some(reference),
                             duration_subject: Some(reference),
                             granting_object: None,
+                            fixed_affected_set: None,
                         },
                     )
                     .expect("the fixture's duration begins");
@@ -6158,6 +6850,7 @@ mod retirement_ownership_tests {
                     affected_recipient: Some(reference),
                     duration_subject: Some(reference),
                     granting_object: None,
+                    fixed_affected_set: None,
                 },
             )
             .expect("the fixture's duration begins");

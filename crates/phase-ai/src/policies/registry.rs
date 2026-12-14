@@ -129,7 +129,7 @@ pub enum PolicyId {
     /// mana rock (Basalt Monolith class) — a self-funded, net-zero loop.
     SelfUntapLoop,
     ComboLineProgress,
-    CedhKeepablesMulligan,
+    BracketKeepablesMulligan,
     FixedDeckKeepMulligan,
     /// Universal mulligan card-count floor — see `policies::mulligan::card_floor`.
     MulliganCardFloor,
@@ -210,6 +210,7 @@ pub enum PolicyId {
     /// Overseer class) until the opponent's combat is over, so the creature
     /// stays available to block.
     CreatureTapPatience,
+    RevealUntilNameChoice,
 }
 
 /// Coarse routing kind for a candidate decision. Each policy declares which
@@ -485,6 +486,7 @@ impl Default for PolicyRegistry {
             Box::new(super::pile_partition::PilePartitionPolicy),
             Box::new(super::ritual_sink::RitualSinkPolicy),
             Box::new(super::creature_tap_patience::CreatureTapPatiencePolicy),
+            Box::new(super::reveal_until_name_choice::RevealUntilNameChoicePolicy),
         ];
         Self::from_policies(policies)
     }
@@ -527,6 +529,15 @@ impl PolicyRegistry {
                 .filter(|policy| ids.contains(&policy.id()))
                 .collect(),
         )
+    }
+
+    /// Every default policy plus `extra`: a production registry with one
+    /// test-only policy added.
+    #[cfg(test)]
+    pub(crate) fn default_with_for_tests(extra: Box<dyn TacticalPolicy>) -> Self {
+        let mut policies = Self::default().policies;
+        policies.push(extra);
+        Self::from_policies(policies)
     }
 
     /// Return a process-wide shared `PolicyRegistry`, constructed once on first

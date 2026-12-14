@@ -66,7 +66,9 @@ fn setup(spell_name: &str, oracle: &str) -> (GameRunner, ObjectId, ObjectId, Obj
     let aura = scenario
         .add_enchantment_from_oracle(P0, "Angelic Destiny", ANGELIC_DESTINY)
         .with_subtypes(vec!["Aura"])
-        .with_keyword(Keyword::Enchant(TargetFilter::Typed(TypedFilter::creature())))
+        .with_keyword(Keyword::Enchant(TargetFilter::Typed(
+            TypedFilter::creature(),
+        )))
         .id();
     for _ in 0..3 {
         scenario.add_land_to_library_top(P0, "Plains");
@@ -96,7 +98,11 @@ fn angelic_destiny_returns_when_host_dies_to_murder() {
     let (mut runner, host, aura, spell) = setup("Murder", MURDER);
     kill(&mut runner, spell, host);
     assert_eq!(runner.state().objects[&host].zone, Zone::Graveyard);
-    assert_eq!(runner.state().objects[&aura].zone, Zone::Hand, "Aura volta à mão");
+    assert_eq!(
+        runner.state().objects[&aura].zone,
+        Zone::Hand,
+        "Aura volta à mão"
+    );
 }
 
 #[test]
@@ -104,6 +110,9 @@ fn angelic_destiny_returns_when_host_dies_to_assassins_trophy() {
     let (mut runner, host, aura, spell) = setup("Assassin's Trophy", ASSASSINS_TROPHY);
     kill(&mut runner, spell, host);
     assert_eq!(runner.state().objects[&host].zone, Zone::Graveyard);
-    assert_eq!(runner.state().objects[&aura].zone, Zone::Hand, "Aura volta à mão");
+    assert_eq!(
+        runner.state().objects[&aura].zone,
+        Zone::Hand,
+        "Aura volta à mão"
+    );
 }
-

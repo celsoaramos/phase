@@ -132,7 +132,11 @@ fn choco_puts_one_card_in_hand_then_lands_tapped_and_the_rest_in_graveyard() {
     // Step 2: lands from among the cards that are left.
     let (cards, selectable, dest) = next_dig_choice(&mut runner);
     assert_eq!(dest, Some(Zone::Battlefield));
-    assert_eq!(cards.len(), 2, "the card put into the hand is no longer among them");
+    assert_eq!(
+        cards.len(),
+        2,
+        "the card put into the hand is no longer among them"
+    );
     assert!(!cards.contains(&spell));
     assert!(selectable.contains(&land_a) && selectable.contains(&land_b));
     runner
@@ -145,9 +149,16 @@ fn choco_puts_one_card_in_hand_then_lands_tapped_and_the_rest_in_graveyard() {
     assert_eq!(zone_of(&runner, spell), Zone::Hand);
     for land in [land_a, land_b] {
         assert_eq!(zone_of(&runner, land), Zone::Battlefield);
-        assert!(runner.state().objects.get(&land).unwrap().tapped, "lands enter tapped");
+        assert!(
+            runner.state().objects.get(&land).unwrap().tapped,
+            "lands enter tapped"
+        );
     }
-    assert_eq!(zone_of(&runner, below), Zone::Library, "only three cards were looked at");
+    assert_eq!(
+        zone_of(&runner, below),
+        Zone::Library,
+        "only three cards were looked at"
+    );
 }
 
 #[test]

@@ -1,4 +1,5 @@
 import type { GameEvent, GameState } from "../adapter/types";
+import type { CombatStrikeBand } from "./combatStrike";
 import { damageCauseOf } from "./damageCause";
 
 /** Visual effects tier.
@@ -74,6 +75,13 @@ export interface StepEffect {
   event: AnimationEvent;
   duration: number;
   displayOnly?: true;
+  /** Index of the engine LifeChanged in its batch, retained through regrouping.
+   *  Presentation metadata only; never part of the event payload. */
+  sourceEventOrder?: number;
+  /** This effect's combat strike band, decided once by `normalizeEvents` from
+   *  the pre-event state. Absent for non-combat damage and for calls with no
+   *  pre-event state (today's fixed slam). */
+  strikeBand?: CombatStrikeBand;
 }
 
 export interface AnimationStep {
@@ -111,7 +119,11 @@ export const MELD_FORGE_PHASES = {
   flipped: 0.8,
 } as const;
 
+export const PT_GLOW_MS = 700;
+export const PT_GLOW_STEP_MS = 150;
+
 export const EVENT_DURATIONS: Record<string, number> = {
+  PowerToughnessChanged: PT_GLOW_STEP_MS,
   ZoneChanged: 400,
   DamageDealt: COMBAT_ENGAGEMENT_DURATION_MS,
   LifeChanged: 300,
@@ -128,8 +140,18 @@ export const EVENT_DURATIONS: Record<string, number> = {
 export const DEFAULT_DURATION = 200;
 
 
-/** How long the card slam flight phase takes before impact (ms, before speed multiplier). */
+/** How long the card slam's flight phase takes before impact (ms, before the
+ *  speed multiplier). */
 export const CARD_SLAM_FLIGHT_MS = 200;
+
+/** How long a slam with no combat band lasts in total (ms, before the speed
+ *  multiplier): today's 200 ms flight, 80 ms recoil and 220 ms return become
+ *  one continuous 500 ms swing. */
+export const CARD_SLAM_TOTAL_MS = 500;
+
+/** How long a slam with no combat band takes to return: the rest of its total.
+ *  Combat bands live in `combatStrike`. */
+export const CARD_SLAM_RETURN_MS = CARD_SLAM_TOTAL_MS - CARD_SLAM_FLIGHT_MS;
 
 export function isPlayerDamageAnimationEvent(event: AnimationEvent, playerId: number): boolean {
   if (event.type === "GroupedDamageFlurry") {
@@ -138,30 +160,73 @@ export function isPlayerDamageAnimationEvent(event: AnimationEvent, playerId: nu
   return event.type === "DamageDealt" && "Player" in event.data.target && event.data.target.Player === playerId;
 }
 
+/** CR 120.3a: whether `hit` is the damage whose life loss `life` reports. The
+ *  engine names that damage's source on the loss (`damage_source`); a change it
+ *  does not name is no hit's. A named change with `amount > 0` is a lifelink
+ *  gain (`isGainOfSource`), never a loss; every other named change is a loss,
+ *  including an amount-0 loss a replacement reduced to nothing. */
+export function isLossOfHit(life: AnimationEvent, hit: AnimationEvent): boolean {
+  if (life.type !== "LifeChanged") return false;
+  const { player_id, amount, damage_source } = life.data;
+  if (damage_source === undefined || amount > 0 || !isPlayerDamageAnimationEvent(hit, player_id)) return false;
+  if (hit.type === "GroupedDamageFlurry") return hit.data.source_ids.includes(damage_source);
+  return hit.type === "DamageDealt" && hit.data.source_id === damage_source;
+}
+
+/** CR 120.3f + CR 702.15b: whether `life` is a lifelink gain (`amount > 0` with a
+ *  named `damage_source`) and `hit` is damage that source dealt, to ANY recipient:
+ *  the engine reports one source's gain after that source's hits, whatever they hit. */
+export function isGainOfSource(life: AnimationEvent, hit: AnimationEvent): boolean {
+  if (life.type !== "LifeChanged") return false;
+  const { amount, damage_source } = life.data;
+  if (damage_source === undefined || amount <= 0) return false;
+  if (hit.type === "GroupedDamageFlurry") return hit.data.source_ids.includes(damage_source);
+  return hit.type === "DamageDealt" && hit.data.source_id === damage_source;
+}
+
+/** The step effects that are damage of the source a named gain `life` follows. */
+export function hitsOfSource(life: AnimationEvent, effects: readonly StepEffect[]): StepEffect[] {
+  return effects.filter((effect) => isGainOfSource(life, effect.event));
+}
+
 /** How long a card VFX damage cause (a thrown fireball, a lightning strike)
  *  takes to reach its target (ms, before speed multiplier). */
 export const DAMAGE_CAUSE_IMPACT_MS = 440;
 
+/** How long damage takes to reach what it hits: its cause's strike, else the
+ *  source's slam. */
+function damageFlightMs(
+  event: AnimationEvent,
+  causeState: GameState | null,
+  strikeBand: CombatStrikeBand | undefined,
+): number {
+  return damageCauseOf(event, causeState)
+    ? DAMAGE_CAUSE_IMPACT_MS
+    : (strikeBand?.flightMs ?? CARD_SLAM_FLIGHT_MS);
+}
+
 /** When `event`'s hit lands. `causeState` is the pre-event state when card VFX
- *  present damage causes (`damageCauseOf`), else `null`. */
-export function impactDelayMsForAnimationEvent(event: AnimationEvent, causeState: GameState | null = null): number {
+ *  present damage causes (`damageCauseOf`), else `null`. `strikeBand` is the
+ *  band the normalizer carried on the effect; without one (non-combat damage,
+ *  no pre-event state) the fixed slam timing is today's. */
+export function impactDelayMsForAnimationEvent(
+  event: AnimationEvent,
+  causeState: GameState | null = null,
+  strikeBand?: CombatStrikeBand,
+): number {
   if (event.type === "GroupedDamageFlurry") return GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS;
-  if (event.type === "DamageDealt" && "Player" in event.data.target) {
-    return damageCauseOf(event, causeState) ? DAMAGE_CAUSE_IMPACT_MS : CARD_SLAM_FLIGHT_MS;
+  if (event.type === "DamageDealt") {
+    if ("Player" in event.data.target) return damageFlightMs(event, causeState, strikeBand);
+    // A creature strike lands when its slam does; only a carried band (a
+    // combat hit normalized from the pre-event state) reports it.
+    return strikeBand?.flightMs ?? 0;
   }
   return 0;
 }
 
 /**
- * How long after its step begins a life change for `playerId` visually lands,
- * before the speed multiplier.
- *
- * A life change is presented by whatever hit caused it — a card slam or damage
- * cause for direct player damage, the flurry for a collapsed swarm — so the delay comes from that
- * impact event, and is zero when the change has no hit behind it (a drain, a
- * paid cost). The displayed total, its flash, and the impact VFX must land
- * together, so every one of them resolves the delay here rather than each
- * picking its own impact event out of the step.
+ * Predicted contact for the sound timeline only, before the speed multiplier.
+ * Visual presentation uses StepLandings reports instead.
  */
 export function lifeChangeImpactDelayMs(
   lifeEffect: StepEffect,
@@ -169,21 +234,65 @@ export function lifeChangeImpactDelayMs(
   playerId: number,
   causeState: GameState | null = null,
 ): number {
-  const playerDamageEffect = effects.find(
-    (effect) => isPlayerDamageAnimationEvent(effect.event, playerId),
-  );
-  const groupedDamageEffect = lifeEffect.displayOnly
-    ? effects.find((effect) => effect.event.type === "GroupedDamageFlurry")
-    : undefined;
-  const impactEvent = playerDamageEffect?.event ?? groupedDamageEffect?.event;
-  return impactEvent ? impactDelayMsForAnimationEvent(impactEvent, causeState) : 0;
+  // A named gain waits for every hit of its own source, whoever they hit.
+  const sourceHits = hitsOfSource(lifeEffect.event, effects);
+  if (sourceHits.length > 0) return latestOf(sourceHits, (effect) => damageLandingMs(effect, causeState));
+  // A named gain with no hit of its source in the step (a resumed gain) is not
+  // timed by an unrelated hit on the same seat: it takes the all-hits wait.
+  const namedGain = lifeEffect.event.type === "LifeChanged"
+    && lifeEffect.event.data.damage_source !== undefined && lifeEffect.event.data.amount > 0;
+  const playerDamageEffect =
+    effects.find((effect) => isLossOfHit(lifeEffect.event, effect.event))
+    ?? (namedGain ? undefined : effects.find((effect) => isPlayerDamageAnimationEvent(effect.event, playerId)));
+  if (playerDamageEffect) {
+    return impactDelayMsForAnimationEvent(
+      playerDamageEffect.event, causeState, playerDamageEffect.strikeBand,
+    );
+  }
+  if (lifeEffect.event.type !== "LifeChanged") return 0;
+  return latestOf(effects, (effect) => damageLandingMs(effect, causeState));
+}
+
+/** The largest `ms` over a step's effects, or 0. A loop: a grouped step can hold
+ *  more effects than a call can take as arguments. */
+function latestOf(effects: readonly StepEffect[], ms: (effect: StepEffect) => number): number {
+  return effects.reduce((latest, effect) => Math.max(latest, ms(effect)), 0);
+}
+
+/** When `effect`'s damage visibly lands, or 0 for an effect that is not damage.
+ *  A struck permanent takes as long to reach as a struck player. */
+function damageLandingMs(effect: StepEffect, causeState: GameState | null): number {
+  const { event, strikeBand } = effect;
+  if (event.type === "DamageDealt" && !("Player" in event.data.target)) {
+    return damageFlightMs(event, causeState, strikeBand);
+  }
+  return impactDelayMsForAnimationEvent(event, causeState, strikeBand);
 }
 
 /** Base "your turn / opponent's turn" banner display duration, before any
  *  pacing multipliers apply. */
 export const TURN_BANNER_DURATION_MS = 1500;
 
-/** Base dice-roll overlay display duration (the 3D tumble + settle + a beat to
- *  read the result), before pacing multipliers. The tumble itself is ~1.6s
- *  inside Dice3D; this is the total time the overlay stays mounted. */
-export const DICE_ROLL_DURATION_MS = 2400;
+/** Base time an ability roll's result stays on screen after its dice or coin
+ *  land, before the animation speed multiplier. The overlay's close countdown
+ *  starts at the landing (uiStore `settleDiceRoll`), so a result that lands
+ *  within `DICE_ROLL_LANDING_TIMEOUT_MS` keeps its full beat however long the
+ *  3D chunk and WebGL took to start. */
+export const DICE_RESULT_HOLD_MS = 1200;
+
+/** Floor for that beat at fast animation speeds, so the result stays readable
+ *  however fast the tumble plays. Instant speed (0) skips the overlay instead. */
+export const DICE_RESULT_MIN_HOLD_MS = 800;
+
+/** Base minimum time an ability roll stays on screen from when it shows,
+ *  before the animation speed multiplier: about one tumble plus the result's
+ *  beat. A result that shows at once (the static face under reduced motion or
+ *  without WebGL) gets about the time an animated roll takes. */
+export const DICE_ROLL_MIN_DURATION_MS = 2400;
+
+/** Wall-clock wait for an ability roll's landing report, after which its
+ *  result shows as the static face and counts down from there (a 3D chunk that
+ *  never arrives, or a renderer that stops drawing). It is not speed-scaled: it
+ *  must outlast the slowest landing, a 3.2s tumble at the slowest speed, plus
+ *  the 3D chunk's load and WebGL start-up. */
+export const DICE_ROLL_LANDING_TIMEOUT_MS = 8000;

@@ -10,6 +10,7 @@ struct Saved {
 
 pub fn load_saved_game_state(raw: &str) -> Result<GameState, serde_json::Error> {
     let mut value = serde_json::from_str(raw)?;
+    drop_pre_usage_key_journal(&mut value);
     migrate_saved_state(&mut value);
     serde_json::from_value::<Saved>(value).and_then(|saved| {
         saved
@@ -21,6 +22,36 @@ pub fn load_saved_game_state(raw: &str) -> Result<GameState, serde_json::Error> 
     })
 }
 
+/// The resolved-rules journal of a position saved before `AbilityUsageKey`
+/// records an activation as `{source, ability_index}`; the key it needs now
+/// carries the ability's provenance and fingerprint, which the old record does
+/// not hold. The journal only backs retained-prefix replay and mana provenance,
+/// and a state without one restores (the field defaults empty), so such a
+/// journal is dropped rather than rebuilt with an invented key.
+fn drop_pre_usage_key_journal(value: &mut Value) {
+    let Some(state) = value
+        .get_mut("gameState")
+        .and_then(|game| game.get_mut("state"))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let legacy = state
+        .get("resolved_rules_journal")
+        .and_then(|journal| journal.get("entries"))
+        .and_then(Value::as_array)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .pointer("/command/LedgerEdit/edit/AbilityActivated")
+                    .is_some_and(|edit| edit.get("key").is_none())
+            })
+        });
+    if legacy {
+        state.remove("resolved_rules_journal");
+    }
+}
+
 fn migrate_saved_state(value: &mut Value) {
     match value {
         Value::Array(values) => {
@@ -29,6 +60,7 @@ fn migrate_saved_state(value: &mut Value) {
             }
         }
         Value::Object(map) => {
+            migrate_legacy_quantity_ref_tag(map);
             if let Some(effect) = map.get_mut("effect") {
                 migrate_effect(effect);
             }
@@ -110,6 +142,28 @@ fn migrate_legacy_attackers_declared_min(map: &mut Map<String, Value>) -> bool {
     map.insert("comparator".to_string(), Value::String("GE".to_string()));
     map.insert("count".to_string(), count);
     true
+}
+
+/// The v0.140 serde aliases upstream removed at v0.141 (#11831): the
+/// `QuantityRef` tags `LifeLostThisTurn` (now `LifeLost`), `SpellsCastThisTurn`
+/// (now `SpellsCast`) and the unit `SpellsCastLastTurn` (the table-wide count of
+/// last turn, `SpellsCast { scope: All, window: LastTurn }`). Positions saved by
+/// the table before the jump still carry them.
+fn migrate_legacy_quantity_ref_tag(map: &mut Map<String, Value>) {
+    match map.get("type").and_then(Value::as_str) {
+        Some("LifeLostThisTurn") => {
+            map.insert("type".to_string(), Value::String("LifeLost".to_string()));
+        }
+        Some("SpellsCastThisTurn") => {
+            map.insert("type".to_string(), Value::String("SpellsCast".to_string()));
+        }
+        Some("SpellsCastLastTurn") => {
+            map.insert("type".to_string(), Value::String("SpellsCast".to_string()));
+            map.insert("scope".to_string(), Value::String("All".to_string()));
+            map.insert("window".to_string(), Value::String("LastTurn".to_string()));
+        }
+        _ => {}
+    }
 }
 
 /// `QuantityModification::Double` (unit) was parameterized into `Times { factor }`

@@ -60,7 +60,12 @@ fn one_player_casting_two_spells_satisfies_the_guard() {
 
     assert_eq!(pass_into_next_turn_draw(&mut runner), before + 3);
     assert_eq!(
-        runner.state().most_spells_cast_by_one_player_last_turn,
+        runner
+            .state()
+            .players
+            .iter()
+            .map(|player| player.spells_cast_last_turn)
+            .max(),
         Some(2)
     );
 }
@@ -105,7 +110,12 @@ fn two_players_casting_one_spell_each_do_not_satisfy_the_guard() {
         "one spell each is two spells table-wide, but no ONE player cast two"
     );
     assert_eq!(
-        runner.state().most_spells_cast_by_one_player_last_turn,
+        runner
+            .state()
+            .players
+            .iter()
+            .map(|player| player.spells_cast_last_turn)
+            .max(),
         Some(1)
     );
 }

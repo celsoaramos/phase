@@ -903,6 +903,7 @@ fn issue_3660_finalize_copy_retarget_stashes_offers_on_deferred_pause() {
             description: Some(name.to_string()),
             may_trigger_origin: None,
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         })
@@ -952,6 +953,7 @@ fn issue_3660_finalize_copy_retarget_stashes_offers_on_deferred_pause() {
         picks: None,
         can_keep_rest: false,
         announcer_election: None,
+        announcement_repair: None,
     };
     state.deferred_triggers = vec![
         deferred_draw_trigger(&mut state, "Copy Observer A", player),

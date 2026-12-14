@@ -333,6 +333,7 @@ fn a_silent_remainder_is_never_moved_to_the_library_bottom() {
         cards: vec![above, land, below],
         selectable_cards: vec![land],
         keep_count: 1,
+        public_keep_count: Some(1),
         up_to: true,
         kept_destination: Some(Zone::Battlefield),
         rest_destination: None,
@@ -342,6 +343,10 @@ fn a_silent_remainder_is_never_moved_to_the_library_bottom() {
         source_id: None,
         enter_tapped: false,
         enters_attacking: false,
+        enter_with_counters: vec![],
+        second_keep: None,
+        prior_kept: vec![],
+        constraint: None,
     };
 
     runner
@@ -391,6 +396,7 @@ fn a_silent_remainder_in_the_reorder_form_keeps_the_unchosen_cards_in_place() {
         cards: vec![above, kept, below],
         selectable_cards: vec![above, kept, below],
         keep_count: 1,
+        public_keep_count: Some(1),
         up_to: true,
         kept_destination: Some(Zone::Library),
         rest_destination: None,
@@ -400,6 +406,10 @@ fn a_silent_remainder_in_the_reorder_form_keeps_the_unchosen_cards_in_place() {
         source_id: None,
         enter_tapped: false,
         enters_attacking: false,
+        enter_with_counters: vec![],
+        second_keep: None,
+        prior_kept: vec![],
+        constraint: None,
     };
 
     runner
@@ -445,6 +455,7 @@ fn a_zero_card_selection_in_the_reorder_form_leaves_the_library_unchanged() {
         cards: vec![above, kept, below],
         selectable_cards: vec![above, kept, below],
         keep_count: 1,
+        public_keep_count: Some(1),
         up_to: true,
         kept_destination: Some(Zone::Library),
         rest_destination: None,
@@ -454,6 +465,10 @@ fn a_zero_card_selection_in_the_reorder_form_leaves_the_library_unchanged() {
         source_id: None,
         enter_tapped: false,
         enters_attacking: false,
+        enter_with_counters: vec![],
+        second_keep: None,
+        prior_kept: vec![],
+        constraint: None,
     };
 
     runner
@@ -504,6 +519,7 @@ fn a_silent_remainder_ends_the_reveal_of_the_cards_it_leaves_in_the_library() {
         cards: vec![above, land, below],
         selectable_cards: vec![land],
         keep_count: 1,
+        public_keep_count: Some(1),
         up_to: true,
         kept_destination: Some(Zone::Battlefield),
         rest_destination: None,
@@ -513,6 +529,10 @@ fn a_silent_remainder_ends_the_reveal_of_the_cards_it_leaves_in_the_library() {
         source_id: None,
         enter_tapped: true,
         enters_attacking: false,
+        enter_with_counters: vec![],
+        second_keep: None,
+        prior_kept: vec![],
+        constraint: None,
     };
 
     runner

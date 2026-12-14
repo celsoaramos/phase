@@ -140,6 +140,8 @@ fn reality_shift_manifest_resolves_via_effect_context_object_snapshot() {
         P0,
     );
     ability.effect_context_object = Some(CostPaidObjectSnapshot {
+        resolution_read_zone: None,
+        cost_origin: Default::default(),
         object_id: ObjectId(404),
         lki: LKISnapshot {
             name: "Exiled Creature".to_string(),
@@ -161,7 +163,9 @@ fn reality_shift_manifest_resolves_via_effect_context_object_snapshot() {
             tapped: false,
             is_suspected: false,
             was_prepared: false,
+            ring_bearer_of: None,
             attachments: Vec::new(),
+            produceable_mana_types: Vec::new(),
             intensity: 0,
         },
         incarnation: 0,

@@ -5,9 +5,9 @@
 
 use engine::game::scenario::P1;
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::{GameState, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::card_type::CoreType;
 use engine::types::player::PlayerId;
 use phase_ai::config::{create_config, AiDifficulty, Platform};
 use phase_ai::saved_state::load_saved_game_state;
@@ -48,7 +48,10 @@ fn flag_e8fac237_robot_stops_sacrificing_when_the_cost_is_covered() {
         !offers_activation(&actions, altar),
         "a reserva e o Arcane Signet pagam o resto: sacrificar mais uma criatura não serve"
     );
-    assert!(actions.contains(&GameAction::PassPriority), "pagar com o que tem segue aberto");
+    assert!(
+        actions.contains(&GameAction::PassPriority),
+        "pagar com o que tem segue aberto"
+    );
 }
 
 fn position() -> (GameState, ObjectId) {

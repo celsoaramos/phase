@@ -97,7 +97,10 @@ fn fili_and_kili_mana_casts_a_dwarf_and_nothing_unlisted() {
     cast_and_resolve(&mut runner, driller);
     let state = runner.state();
     assert_eq!(state.objects[&driller].zone, Zone::Battlefield);
-    assert!(state.objects[&fili].tapped, "the Auto payment must use Fíli's mana");
+    assert!(
+        state.objects[&fili].tapped,
+        "the Auto payment must use Fíli's mana"
+    );
     assert!(
         state
             .objects

@@ -24,6 +24,7 @@ pub fn finalize_rules_state(state: &mut GameState) {
     normalize_legacy_attach_waiting_for(state);
     sync_priority_player_from_waiting_for(state);
     flush_layers(state);
+    super::engine::refresh_equip_target_offer(state);
 }
 
 /// Finalize display-only cached state before exposing state to consumers.
@@ -55,7 +56,8 @@ pub fn finalize_public_state(state: &mut GameState) {
 ///   These are a sub-step of the declaration with their own re-entry
 ///   (`engine_combat::handle_pay_combat_tax`), not the declaration itself.
 /// * `MeldAttackTargetChoice`, `EntryAttackTargetChoice` — CR 508.4 "put onto
-///   the battlefield attacking". This is a RESOLUTION-time choice: CR 508.4d
+///   the battlefield attacking", and CR 508.7 reselection: resolution-time
+///   choices. CR 508.4d
 ///   explicitly contemplates it during the declare blockers, combat damage, and
 ///   end of combat steps, and `combat::choose_entry_attack_target_or_enter` is
 ///   reached from effect resolution in any phase.
@@ -82,6 +84,16 @@ fn step_bound_phase(waiting_for: &WaitingFor) -> Option<Phase> {
 
 pub fn sync_waiting_for(state: &mut GameState, waiting_for: &WaitingFor) {
     state.waiting_for = waiting_for.clone();
+    // CR 800.4j: the active player who left would receive priority, so the next player in turn
+    // order does; the installs naming it open a window with no pass recorded (CR 117.3a /
+    // CR 117.3b).
+    if let WaitingFor::Priority { player } = state.waiting_for {
+        if player == state.active_player && !super::players::is_alive(state, player) {
+            state.waiting_for = WaitingFor::Priority {
+                player: super::engine::living_priority_seat(state),
+            };
+        }
+    }
     // CR 703.1: a turn-based action happens automatically when its own step
     // begins or ends, so a prompt that is a player's answer to one is answerable
     // only during that step. Installing one outside that step produces a
@@ -492,6 +504,20 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
                 mark_public_state_all_dirty(state);
                 return;
             }
+            // CR 506.1 + CR 602.5: Phase-scoped `CantActivateDuring` statics
+            // (Yuriko, Blade of the Mighty; Hand to Hand — `DuringCombat`) flip
+            // `blocked_abilities` (and mana availability when non-exempt) on
+            // combat entry/exit with no layer change. O(1) presence gate keeps
+            // normal games free of extra display sweeps.
+            GameEvent::PhaseChanged { .. } | GameEvent::PhaseChangedFor { .. } => {
+                if super::functioning_abilities::static_kind_present(
+                    state,
+                    crate::types::statics::StaticModeKind::CantActivateDuring,
+                ) {
+                    mark_battlefield_display_dirty(state);
+                    mark_mana_display_dirty(state);
+                }
+            }
             // No display-field impact, OR already covered by `layers_dirty`
             // (Gate 1) / a paired object event above. These events change no
             // field `derive_display_state` computes. Grouped explicitly (never
@@ -504,7 +530,6 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             // display field depends on the mill itself.
             | GameEvent::Milled { .. }
             | GameEvent::Explored { .. }
-            | GameEvent::PhaseChanged { .. }
             | GameEvent::PriorityPassed { .. }
             | GameEvent::SpellCast { .. }
             | GameEvent::SpellCopied { .. }
@@ -514,6 +539,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::MulliganStarted
             | GameEvent::LandPlayed { .. }
             | GameEvent::StackPushed { .. }
+            | GameEvent::AbilityTriggered { .. }
             | GameEvent::StackResolved { .. }
             // CR 714.2: a notification consumed by triggers only; the chapter
             // ability's own effects dirty whatever display state they touched.
@@ -524,6 +550,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::ShortcutRepetition { .. }
             | GameEvent::SpellCountered { .. }
             | GameEvent::EffectResolved { .. }
+            | GameEvent::Attached { .. }
             | GameEvent::Unattached { .. }
             // CR 116.2c + CR 613.1: ending a continuous effect DOES change
             // derived characteristics, but `GameState::end_continuous_effect`
@@ -533,7 +560,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::ContinuousEffectEnded { .. }
             | GameEvent::AttackersDeclared { .. }
             | GameEvent::BlockersDeclared { .. }
-            | GameEvent::AttackerBecameBlockedByEffect { .. }
+            | GameEvent::AttackerBecameBlocked { .. }
             | GameEvent::AttackerBecameBlockedByFilteredBlocker { .. }
             | GameEvent::CombatTaxPaid { .. }
             | GameEvent::CombatTaxDeclined { .. }
@@ -600,6 +627,7 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
             | GameEvent::PowerToughnessChanged { .. }
             | GameEvent::CascadeMissed { .. }
             | GameEvent::CardPredicateGuessMade { .. }
+            | GameEvent::FaceDilemmaPlaced { .. }
             | GameEvent::DebugActionUsed { .. }
             | GameEvent::DebugPermissionGranted { .. }
             | GameEvent::DebugPermissionRevoked { .. }
@@ -610,6 +638,21 @@ pub fn mark_public_state_from_events(state: &mut GameState, events: &[GameEvent]
 
 pub fn bump_state_revision(state: &mut GameState) {
     state.state_revision = state.state_revision.wrapping_add(1);
+}
+
+/// Presentation identity, not a rules fact: increments once at each applied boundary that opens a
+/// decision and ends at ordinary Priority: a Fresh action boundary (a private standing-preference
+/// write such as `SetAutoPass` counts only when its pass moved the game), the concession
+/// departure, the explicit resume of restored stack automation, and the Resolve All remainder
+/// whose drive advanced. The rules authorities are CR 117.3c after a cast,
+/// activation or special action, CR 117.3d after a pass, and CR 800.4a when a departing player
+/// held priority. The takeback and between-games restart carry it. This is the single
+/// incrementing writer (the viewer projection zeroes the clone and `GameState::new` starts at
+/// 0). A boundary ending at any other wait advances nothing.
+pub fn advance_priority_window(state: &mut GameState) {
+    if matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+        state.priority_windows_opened = state.priority_windows_opened.saturating_add(1);
+    }
 }
 
 pub fn clear_public_state_dirty(state: &mut GameState) {
@@ -639,7 +682,8 @@ mod tests {
     ///   — CR 508.1g optional attack costs (CR 701.43d exert, CR 702.154b
     ///   enlist): a sub-step of the declaration, not the declaration.
     /// * `MeldAttackTargetChoice`, `EntryAttackTargetChoice` — CR 508.4 "put
-    ///   onto the battlefield attacking", a resolution-time choice that CR 508.4d
+    ///   onto the battlefield attacking", and CR 508.7 reselection:
+    ///   resolution-time choices that CR 508.4d
     ///   explicitly contemplates during declare blockers, combat damage, and end
     ///   of combat.
     /// * `Priority` (CR 117.3a) and `OrderTriggers` (CR 603.3b) are not
@@ -777,6 +821,7 @@ mod tests {
                 player: PlayerId(0),
                 object_id: ObjectId(1),
                 valid_targets: Vec::new(),
+                purpose: Default::default(),
             }),
             None,
         );
@@ -884,6 +929,7 @@ mod tests {
             mass_library_order: None,
             is_cost_payment: false,
             duration: None,
+            privacy_zones: None,
         };
 
         finalize_rules_state(&mut state);
@@ -1245,6 +1291,7 @@ mod tests {
                 object_id: land_id,
                 counter_type: CounterType::Generic("depletion".to_string()),
                 count: 1,
+                instruction_lead: None,
             }],
         );
         // Direct observable of the fix: the marking layer raised the mana gate.

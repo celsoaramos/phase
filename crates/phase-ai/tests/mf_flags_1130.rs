@@ -72,7 +72,10 @@ fn board(tapped_rock: bool) -> (GameState, ObjectId) {
 #[test]
 fn robot_does_not_cast_mass_untap_with_nothing_tapped() {
     let (state, reversal) = board(false);
-    assert!(engine_offers(&state, reversal), "o motor oferece a conjuração");
+    assert!(
+        engine_offers(&state, reversal),
+        "o motor oferece a conjuração"
+    );
     assert!(
         !offers_cast(&scored(&state, P0), reversal),
         "sem permanente não-terreno do robô, desvirar todas não faz nada"

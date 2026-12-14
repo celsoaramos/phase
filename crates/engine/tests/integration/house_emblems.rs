@@ -25,7 +25,7 @@ use super::rules::run_combat;
 /// Install the house emblems on a built runner and recompute layers, exactly
 /// as game start does (`load_deck_into_state` → `grant_house_emblems`).
 fn with_house_emblem(runner: &mut GameRunner, text: &str) {
-    runner.state_mut().format_config.house_emblems = vec![text.to_string()];
+    runner.state_mut().format_config.house_emblems = Box::new(vec![text.to_string()]);
     grant_house_emblems(runner.state_mut());
     evaluate_layers(runner.state_mut());
 }
@@ -257,10 +257,10 @@ fn house_emblem_applies_to_token_created_later() {
 #[test]
 fn game_start_creates_one_command_zone_emblem_per_text() {
     let mut config = FormatConfig::standard();
-    config.house_emblems = vec![
+    config.house_emblems = Box::new(vec![
         "All creatures have trample.".to_string(),
         "All creatures have flying.".to_string(),
-    ];
+    ]);
     let mut state = GameState::new(config, 2, 7);
     load_deck_into_state(&mut state, &DeckPayload::default());
     let emblems: Vec<_> = state
@@ -300,7 +300,7 @@ fn format_config_house_emblems_roundtrip_and_default() {
     value["house_emblems"] = serde_json::json!(["All creatures have double strike."]);
     let parsed: FormatConfig = serde_json::from_value(value).unwrap();
     assert_eq!(
-        parsed.house_emblems,
+        *parsed.house_emblems,
         vec!["All creatures have double strike."]
     );
 }

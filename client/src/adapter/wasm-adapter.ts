@@ -1,7 +1,9 @@
+import type { AcceptedLimitedRegistrations } from "./engine-worker-client";
 import { PLAYER_ID } from "../constants/game";
 import { boundedDiagnosticProbe, recordDiagnostic, registerEngineDiagnostics } from "../services/troubleshooting";
 import type { EngineDiagnosticSnapshot } from "../services/troubleshooting";
 import { trackEvent } from "../services/telemetry";
+import type { SleeveRef } from "../services/sleeves";
 import { draftSessionAuthorityOf } from "../services/draftFormatConfig";
 import type {
   AiActionProposal,
@@ -12,13 +14,33 @@ import type {
   ContestClickInput,
   ContestDriveResult,
   DebugHandRevealCapability,
+  DeckPrinting,
   EngineAdapter,
   EngineSnapshot,
   FormatConfig,
   GameAction,
   GameEvent,
   GameState,
+  GameRestoreSource,
+  LocalCheckpoint,
+  TrustedGameStateEnvelope,
+  LocalCaptureWire,
+  LocalCaptureResult,
+  LocalGamePosition,
+  LocalInstallAdmission,
+  LocalMutationAdmission,
+  LocalMutationRequest,
+  LocalMutationResult,
+  LocalMutationWire,
+  LocalResumeExecution,
+  LocalResumeInstall,
+  LocalResumeObserver,
+  LocalRecoveryIntent,
+  LocalResumePreferences,
+  LocalResumeWireReply,
+  LocalSnapshotPair,
   LegalActionsResult,
+  LlmClockReading,
   LlmDecisionRequestResult,
   MatchConfig,
   ObjectId,
@@ -30,6 +52,7 @@ import type {
   TakebackNotice,
   TakebackReply,
   TakebackVote,
+  UndoOutcome,
   ViewerSnapshot,
   ViewerTransitionSnapshot,
 } from "./types";
@@ -46,10 +69,19 @@ import {
   isActionOutcome,
   isStateLostMessage,
   nextSnapshotSeq,
+  unwrapClientGameState,
 } from "./types";
-import type { BracketDeckRequest, BracketEstimate } from "../types/bracketEstimate";
+import type {
+  BracketDeckRequest,
+  BracketEstimate,
+  BracketEstimateRequest,
+} from "../types/bracketEstimate";
 import { isBracketEstimate } from "../types/bracketEstimate";
+import type { DeckSignals } from "../types/deckSignals";
+import { isDeckSignals } from "../types/deckSignals";
+import { boundedSleeveInput } from "./sleeve-input";
 import { EngineWorkerClient } from "./engine-worker-client";
+import { clearLocalInstallationInline, LocalInstallationSuperseded, resumeLocalGameInline, runLocalMutationInline } from "./types";
 import {
   ENGINE_QUERIES,
   runEngineQuery,
@@ -118,22 +150,7 @@ class AiPoolScoreTimeoutError extends Error {
   }
 }
 
-/**
- * Flatten the `ClientGameState { state, derived }` wire envelope produced
- * by the engine's WASM getters into the store-side `GameState` shape with
- * `derived` attached as an optional field. When the runtime returns a
- * plain `GameState` (older WASM build, post-state-loss sentinel), the
- * wrapped shape is absent and we pass through untouched.
- *
- * See `crates/engine/src/game/derived_views.rs`.
- */
-export function unwrapClientGameState(raw: unknown): GameState {
-  if (raw != null && typeof raw === "object" && "state" in raw) {
-    const wrapped = raw as { state: GameState; derived?: GameState["derived"] };
-    return { ...wrapped.state, derived: wrapped.derived ?? wrapped.state.derived };
-  }
-  return raw as GameState;
-}
+export { unwrapClientGameState } from "./types";
 
 /**
  * Classify an unknown error thrown by the engine worker or main-thread
@@ -759,11 +776,7 @@ export class WasmAdapter
       const raw = this.engine
         ? await this.engine.getSnapshot(PLAYER_ID)
         : await this.fallback!.getSnapshot(PLAYER_ID);
-      return {
-        state: unwrapClientGameState(raw.state),
-        legalResult: raw.legalResult,
-        seq: nextSnapshotSeq(),
-      };
+      return normalizeLocalSnapshot(raw);
     } catch (err) {
       throw await classifyEngineErrorAsync(err, this.takePanic);
     }
@@ -906,6 +919,8 @@ export class WasmAdapter
     playerId: number,
     endpointJson: string,
     historyJson: string,
+    settingsRevision: number,
+    clock: LlmClockReading,
   ): Promise<LlmDecisionRequestResult | null> {
     this.assertInitialized("buildLlmDecisionRequest");
     try {
@@ -915,6 +930,8 @@ export class WasmAdapter
           playerId,
           endpointJson,
           historyJson,
+          settingsRevision,
+          clock,
         );
       }
       return await this.fallback!.buildLlmDecisionRequest(
@@ -922,6 +939,8 @@ export class WasmAdapter
         playerId,
         endpointJson,
         historyJson,
+        settingsRevision,
+        clock,
       );
     } catch (err) {
       throw await classifyEngineErrorAsync(err, this.takePanic);
@@ -931,9 +950,11 @@ export class WasmAdapter
   async getAiActionProposalFromLlmResponse(
     playerId: number,
     fingerprint: string,
+    threadTurn: number | null,
     provider: string,
     status: number,
     responseBody: string,
+    clock: LlmClockReading,
   ): Promise<AiLlmProposalResult | null> {
     this.assertInitialized("getAiActionProposalFromLlmResponse");
     try {
@@ -941,17 +962,21 @@ export class WasmAdapter
         return await this.engine.getAiActionProposalFromLlmResponse(
           playerId,
           fingerprint,
+          threadTurn,
           provider,
           status,
           responseBody,
+          clock,
         );
       }
       return await this.fallback!.getAiActionProposalFromLlmResponse(
         playerId,
         fingerprint,
+        threadTurn,
         provider,
         status,
         responseBody,
+        clock,
       );
     } catch (err) {
       throw await classifyEngineErrorAsync(err, this.takePanic);
@@ -1128,13 +1153,204 @@ export class WasmAdapter
     }
   }
 
-  async restoreState(state: PersistedGameState): Promise<void> {
+  async restoreState(state: PersistedGameState, source?: GameRestoreSource, admit?: LocalInstallAdmission): Promise<void> {
     this.assertInitialized("restoreState");
-    await this.requireCardDb();
-    const json = JSON.stringify(state);
-    if (this.engine) await this.engine.restoreState(json);
-    else await this.fallback!.restoreState(json);
+    try {
+      await this.requireCardDb();
+      const json = JSON.stringify(state);
+      const backend = this.engine ?? this.fallback!;
+      if (admit && !admit()) throw new LocalInstallationSuperseded();
+      if (source !== undefined) await backend.restoreState(json, source);
+      else await backend.restoreState(json);
+    } catch (error) {
+      if (admit && !admit()) throw new LocalInstallationSuperseded();
+      throw normalizeRestoreError(error);
+    }
     this.invalidateAiDecisionDiagnostics();
+  }
+
+  async captureLocalCheckpoint(expectedPosition?: string): Promise<LocalCaptureResult> {
+    this.assertInitialized("captureLocalCheckpoint");
+    const backend = this.engine ?? this.fallback!;
+    let captured: LocalCaptureWire;
+    try {
+      captured = await backend.captureLocalCheckpoint(expectedPosition);
+    } catch (error) {
+      throw await classifyEngineErrorAsync(error, this.takePanic);
+    }
+    return decodeLocalCapture(captured);
+  }
+
+  async resumeLocalGame(
+    saved: PersistedGameState | null,
+    checkpoints: readonly PersistedGameState[],
+    admit: LocalInstallAdmission,
+    recovery?: LocalRecoveryIntent,
+    readPreferences?: () => LocalResumePreferences,
+    observer?: LocalResumeObserver,
+  ): Promise<LocalResumeInstall> {
+    this.assertInitialized("resumeLocalGame");
+    let execution: LocalResumeExecution = { kind: "unposted" };
+    let admitted = false;
+    const onAdmitted = observer && (() => {
+      admitted = true;
+      execution = { kind: "unknown" };
+      observer.admitted();
+    });
+    try {
+      await this.requireCardDb();
+      const json = saved === null ? null : JSON.stringify(saved);
+      const stored = checkpoints.map((checkpoint) => JSON.stringify(checkpoint));
+      if (!admit()) return { kind: "superseded" };
+      const engine = this.engine;
+      const fallback = engine ? undefined : this.fallback!;
+      let resumed: LocalResumeWireReply;
+      if (engine) {
+        const preferences = readPreferences?.();
+        if (onAdmitted) {
+          if (!admit()) return { kind: "superseded" };
+          resumed = await engine.resumeLocalGame(json, stored, PLAYER_ID, recovery, preferences, onAdmitted);
+        } else if (preferences) resumed = await engine.resumeLocalGame(json, stored, PLAYER_ID, recovery, preferences);
+        else if (recovery) resumed = await engine.resumeLocalGame(json, stored, PLAYER_ID, recovery);
+        else resumed = await engine.resumeLocalGame(json, stored, PLAYER_ID);
+      } else if (onAdmitted) {
+        resumed = await fallback!.resumeLocalGame(json, stored, PLAYER_ID, admit, recovery, readPreferences, onAdmitted);
+      } else {
+        resumed = await fallback!.resumeLocalGame(json, stored, PLAYER_ID, admit, recovery, readPreferences);
+      }
+      if (admitted && !("kind" in resumed)) {
+        const pair = resumed.snapshot;
+        const position = pair?.localPosition;
+        const installation = position?.installation;
+        if (typeof installation === "string" && installation && typeof position?.position === "string"
+          && position.position && pair.state && pair.legalResult) {
+          execution = {
+            kind: "installed",
+            clearIfCurrent: async () => {
+              if (engine && this.engine === engine) return engine.resetGame(installation);
+              if (fallback && !this.engine && this.fallback === fallback) {
+                return await fallback.resetGameState(installation) === true;
+              }
+              return false;
+            },
+          };
+        }
+      }
+      if (!admit()) return { kind: "superseded" };
+      if ("kind" in resumed) {
+        return resumed.kind === "current"
+          ? { kind: "current", snapshot: normalizeLocalSnapshot(resumed.snapshot) }
+          : resumed;
+      }
+      this.invalidateAiDecisionDiagnostics();
+      const { persistence, ...result } = resumed;
+      const snapshot = normalizeLocalSnapshot(result.snapshot);
+      if (persistence.kind === "captured") {
+        try {
+          const captured = decodeLocalCapture(persistence.captured);
+          if (captured.kind !== "captured" || captured.context.position !== snapshot.localPosition?.position) {
+            throw new Error("Resumed save capture does not belong to its installed snapshot");
+          }
+          return { kind: "installed", result: { ...result, snapshot, persistence: { kind: "captured", captured: captured.state } } };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { kind: "installed", result: { ...result, snapshot, persistence: { kind: "failed", message } } };
+        }
+      }
+      return { kind: "installed", result: { ...result, snapshot, persistence } };
+    } catch (error) {
+      const normalized = normalizeRestoreError(error);
+      if (admitted && normalized instanceof AdapterError && normalized.code === AdapterErrorCode.ENGINE_OCCUPIED) {
+        execution = { kind: "occupied" };
+      }
+      if (!admit()) return { kind: "superseded" };
+      const classified = await classifyEngineErrorAsync(normalized, this.takePanic);
+      if (!admit()) return { kind: "superseded" };
+      throw classified;
+    } finally {
+      observer?.settled(execution);
+    }
+  }
+
+  async mutateLocal(
+    request: LocalMutationRequest,
+    admission: LocalMutationAdmission,
+  ): Promise<LocalMutationResult> {
+    this.assertInitialized("mutateLocal");
+    let posted = false;
+    const registerPost = () => {
+      posted = true;
+      admission.posted();
+    };
+    try {
+      const post = (): Promise<LocalMutationWire> => {
+        if (!admission.admit()) throw new LocalInstallationSuperseded();
+        if (this.engine) return this.engine.mutateLocal(request, PLAYER_ID, registerPost);
+        registerPost();
+        return this.fallback!.mutateLocal(request, PLAYER_ID, admission.admit);
+      };
+      let raw: LocalMutationWire;
+      try {
+        raw = await post();
+      } catch (error) {
+        if (request.command.kind !== "action" || !isDebugCreateCard(request.command.action)
+          || !isDebugCreateCardDbMissing(error)) throw error;
+        // This diagnostic is emitted before applying a creation.
+        admission.failed(false);
+        posted = false;
+        await this.ensureCardDb();
+        raw = await post();
+      }
+      let receipt: LocalMutationResult;
+      if (raw.kind === "notApplied") {
+        receipt = raw;
+      } else {
+        let checkpoint: LocalCheckpoint | undefined;
+        if (raw.checkpoint?.kind === "captured" && raw.checkpoint.context.scope) {
+          checkpoint = {
+            state: JSON.parse(raw.checkpoint.json) as PersistedGameState,
+            scope: raw.checkpoint.context.scope,
+          };
+        }
+        let pair: Extract<LocalMutationResult, { kind: "completed" }>["pair"];
+        if (raw.pair?.kind === "read") {
+          try {
+            pair = { kind: "read", snapshot: normalizeLocalSnapshot(raw.pair.snapshot) };
+          } catch (error) {
+            pair = { kind: "failed", message: error instanceof Error ? error.message : String(error) };
+          }
+        } else {
+          pair = raw.pair;
+        }
+        receipt = { ...raw, checkpoint, pair };
+        if (admission.admit() && receipt.after?.position !== receipt.before.position) this.invalidateAiDecisionDiagnostics();
+      }
+      admission.settled(receipt);
+      return receipt;
+    } catch (error) {
+      admission.failed(posted && !(error instanceof LocalInstallationSuperseded));
+      if (error instanceof LocalInstallationSuperseded) throw error;
+      throw await classifyEngineErrorAsync(error, this.takePanic);
+    }
+  }
+
+  async undoToCheckpoint(checkpoint: LocalCheckpoint): Promise<UndoOutcome> {
+    this.assertInitialized("undoToCheckpoint");
+    await this.requireCardDb();
+    const json = JSON.stringify(checkpoint.state);
+    try {
+      const outcome = this.engine
+        ? await this.engine.undoToCheckpoint(json, checkpoint.scope)
+        : await this.fallback!.undoToCheckpoint(json, checkpoint.scope);
+      if (outcome.status === "restored") this.invalidateAiDecisionDiagnostics();
+      return outcome;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (message === "undo_to_checkpoint refused: checkpoint is outside the active game") {
+        throw new AdapterError(AdapterErrorCode.STALE_ACTION, message, false);
+      }
+      throw normalizeRestoreError(await classifyEngineErrorAsync(error, this.takePanic));
+    }
   }
 
   async resumeRestoredGameState(): Promise<RestoredGameStateResult> {
@@ -1146,11 +1362,7 @@ export class WasmAdapter
       this.invalidateAiDecisionDiagnostics();
       return {
         presentation: resumed.presentation,
-        snapshot: {
-          state: unwrapClientGameState(resumed.snapshot.state),
-          legalResult: resumed.snapshot.legalResult,
-          seq: nextSnapshotSeq(),
-        },
+        snapshot: normalizeLocalSnapshot(resumed.snapshot),
       };
     } catch (err) {
       throw await classifyEngineErrorAsync(err, this.takePanic);
@@ -1261,18 +1473,30 @@ export class WasmAdapter
     if (this.aiCardDataMode !== "full") this.aiPool?.invalidateCardDb();
     if (this.engine) {
       await this.engine.resetGame();
-    } else {
-      await this.fallback!.resetGameState();
+    } else if (this.fallback) {
+      await this.fallback.resetGameState();
     }
     this.invalidateAiDecisionDiagnostics();
   }
 
-  async estimateBracket(deck: BracketDeckRequest): Promise<BracketEstimate | null> {
-    this.assertInitialized("estimateBracket");
+  async estimateBracket(request: BracketEstimateRequest): Promise<BracketEstimate | null> {
+    await this.initialize();
+    await this.requireCardDb();
+    const estimate = this.engine
+      ? await this.engine.estimateBracketForDeck(request)
+      : await this.fallback!.estimateBracketForDeck(request);
+    if (estimate === null || estimate === undefined) return null;
+    if (isBracketEstimate(estimate)) return estimate;
+    throw new Error("estimate_bracket_for_deck returned an invalid bracket estimate");
+  }
+
+  async deckSignals(deck: BracketDeckRequest): Promise<DeckSignals | null> {
+    await this.initialize();
+    await this.requireCardDb();
     if (this.engine) {
-      return this.engine.estimateBracketForDeck(deck);
+      return this.engine.deckSignalsForDeck(deck);
     }
-    return this.fallback!.estimateBracketForDeck(deck);
+    return this.fallback!.deckSignalsForDeck(deck);
   }
 
   /**
@@ -1345,6 +1569,24 @@ export class WasmAdapter
       return this.engine.checkDeckPrintingsBounds(printings);
     }
     return this.fallback!.checkDeckPrintingsBounds(printings);
+  }
+
+  async resolveDeckPrintingFinishes(inputs: unknown): Promise<unknown> {
+    await this.initialize();
+    return (this.engine ?? this.fallback!).resolveDeckPrintingFinishes(inputs);
+  }
+
+  async admitDeckPrintings(printings: unknown): Promise<DeckPrinting[]> {
+    await this.initialize();
+    return await (this.engine ?? this.fallback!).admitDeckPrintings(printings) as DeckPrinting[];
+  }
+
+  async decodeDeckSleeve(sleeve: unknown): Promise<SleeveRef | undefined> {
+    const bounded = boundedSleeveInput(sleeve);
+    if (!bounded) return;
+    await this.initialize();
+    const decoded = await (this.engine ?? this.fallback!).decodeDeckSleeve(bounded);
+    return (decoded ?? undefined) as SleeveRef | undefined;
   }
 
   /**
@@ -1421,10 +1663,10 @@ export class WasmAdapter
    * End a multiplayer host session's hold on this adapter — the single
    * authority for undoing a host session.
    *
-   * A private host adapter is disposed outright (today's behaviour). The
-   * shared adapter keeps its worker — the card database and TurboFan-compiled
-   * code stay resident for the rest of the tab — and instead clears the
-   * multiplayer flag plus any game state the host installed. Branching on
+   * A private host adapter is disposed after its queued reads and release
+   * settle. The shared adapter keeps its worker — the card database and
+   * TurboFan-compiled code stay resident — and clears only the multiplayer
+   * flag plus game state the host installed. Branching on
    * identity (`sharedAdapter === this`) rather than a stored mode flag mirrors
    * `dispose()` below.
    *
@@ -1441,6 +1683,19 @@ export class WasmAdapter
         if (!owner) throw new Error("Main-thread host release requires its owner handle");
         try {
           await this.fallback.releaseHostSession(owner);
+        } finally {
+          this.dispose();
+        }
+        return;
+      }
+      if (claimed && this.engine) {
+        // Final recipient reads may already be posted. Release in worker order,
+        // just like the shared-worker branch, rather than terminating the worker
+        // underneath those reads. No guest receipt participates in this release.
+        const flagCleared = this.setMultiplayerMode(false);
+        const stateCleared = this.resetGameState();
+        try {
+          await Promise.all([flagCleared, stateCleared]);
         } finally {
           this.dispose();
         }
@@ -1590,12 +1845,19 @@ export class WasmAdapter
     playerCount?: number,
     matchConfig?: MatchConfig,
     firstPlayer?: number,
+    admit?: LocalInstallAdmission,
+    acceptedRegistrations?: AcceptedLimitedRegistrations,
   ): Promise<SubmitResult> {
     this.assertInitialized("initializeGame");
-    if (deckData) {
-      await this.requireCardDb();
+    try {
+      if (deckData) await this.requireCardDb();
+    } catch (error) {
+      if (admit && !admit()) throw new LocalInstallationSuperseded();
+      throw error;
     }
+    const draftMinimum = draftSessionAuthorityOf(formatConfig);
     const seed = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
+    if (admit && !admit()) throw new LocalInstallationSuperseded();
     if (this.engine) {
       const result = await this.engine.initializeGame(
         deckData ?? null,
@@ -1604,7 +1866,8 @@ export class WasmAdapter
         matchConfig ?? null,
         playerCount,
         firstPlayer,
-        draftSessionAuthorityOf(formatConfig),
+        draftMinimum,
+        ...(acceptedRegistrations === undefined ? [] : [acceptedRegistrations]),
       );
       this.invalidateAiDecisionDiagnostics();
       return result;
@@ -1616,7 +1879,8 @@ export class WasmAdapter
       matchConfig ?? null,
       playerCount,
       firstPlayer,
-      draftSessionAuthorityOf(formatConfig),
+      draftMinimum,
+      ...(acceptedRegistrations === undefined ? [] : [acceptedRegistrations]),
     );
     this.invalidateAiDecisionDiagnostics();
     return result;
@@ -1637,11 +1901,14 @@ export class WasmAdapter
     matchConfig?: MatchConfig,
     firstPlayer?: number,
     owner?: HostSessionOwner,
+    retainedDeckPrintings?: true,
+    acceptedRegistrations?: AcceptedLimitedRegistrations,
   ): Promise<SubmitResult> {
     this.assertInitialized("initializeMultiplayerHostGame");
     if (deckData) {
       await this.requireCardDb();
     }
+    const draftMinimum = draftSessionAuthorityOf(formatConfig);
     const seed = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
     if (this.engine) {
       const result = await this.engine.initializeMultiplayerHostGame(
@@ -1651,7 +1918,9 @@ export class WasmAdapter
         matchConfig ?? null,
         playerCount,
         firstPlayer,
-        draftSessionAuthorityOf(formatConfig),
+        draftMinimum,
+        retainedDeckPrintings,
+        ...(acceptedRegistrations === undefined ? [] : [acceptedRegistrations]),
       );
       this.invalidateAiDecisionDiagnostics();
       return result;
@@ -1664,7 +1933,9 @@ export class WasmAdapter
       playerCount,
       firstPlayer,
       owner,
-      draftSessionAuthorityOf(formatConfig),
+      draftMinimum,
+      retainedDeckPrintings,
+      ...(acceptedRegistrations === undefined ? [] : [acceptedRegistrations]),
     );
     this.invalidateAiDecisionDiagnostics();
     return { events: result.events, log_entries: result.log_entries };
@@ -1720,7 +1991,7 @@ interface MainThreadFallback {
   setDebugHandReveal(enabled: boolean): Promise<void>;
   getFilteredState(viewerId: number): Promise<GameState>;
   getLegalActions(viewerId: number): Promise<LegalActionsResult>;
-  getSnapshot(viewerId: number): Promise<{ state: GameState; legalResult: LegalActionsResult }>;
+  getSnapshot(viewerId: number): Promise<LocalSnapshotPair>;
   getLegalActionsForViewer(viewerId: number): Promise<LegalActionsResult>;
   getViewerSnapshot(viewerId: number): Promise<ViewerSnapshot>;
   getViewerTransitionSnapshot(
@@ -1739,25 +2010,36 @@ interface MainThreadFallback {
     playerId: number,
     endpointJson: string,
     historyJson: string,
+    settingsRevision: number,
+    clock: LlmClockReading,
   ): Promise<LlmDecisionRequestResult | null>;
   getAiActionProposalFromLlmResponse(
     playerId: number,
     fingerprint: string,
+    threadTurn: number | null,
     provider: string,
     status: number,
     responseBody: string,
+    clock: LlmClockReading,
   ): Promise<AiLlmProposalResult | null>;
   llmProviderCatalog(): Promise<unknown>;
   exportState(): Promise<string>;
-  restoreState(stateJson: string): Promise<void>;
+  restoreState(stateJson: string, source?: GameRestoreSource): Promise<void>;
+  mutateLocal(request: LocalMutationRequest, viewerId: number, admit: LocalInstallAdmission): Promise<LocalMutationWire>;
+  undoToCheckpoint(stateJson: string, scope: string): Promise<UndoOutcome>;
   resumeRestoredGameState(viewerId: number): Promise<RestoredFallbackResult>;
+  captureLocalCheckpoint(expectedPosition?: string): Promise<LocalCaptureWire>;
+  resumeLocalGame(
+    stateJson: string | null, checkpoints: string[], viewerId: number, admit: LocalInstallAdmission,
+    recovery?: LocalRecoveryIntent, readPreferences?: () => LocalResumePreferences, onAdmitted?: () => void,
+  ): Promise<LocalResumeWireReply>;
   resumeMultiplayerHostState(
     stateJson: string,
     viewerId: number,
     owner?: HostSessionOwner,
   ): Promise<RestoredFallbackResult>;
   setMultiplayerMode(enabled: boolean): Promise<void>;
-  resetGameState(): Promise<void>;
+  resetGameState(expectedInstallation?: string): Promise<void | boolean>;
   releaseHostSession(owner: HostSessionOwner): Promise<void>;
   applySeatMutation(stateJson: string, mutationJson: string): Promise<unknown>;
   projectSeatView(stateJson: string): Promise<unknown>;
@@ -1770,6 +2052,7 @@ interface MainThreadFallback {
     playerCount?: number,
     firstPlayer?: number,
     draftSessionMinDeckSize?: number,
+    acceptedRegistrations?: AcceptedLimitedRegistrations,
   ): Promise<SubmitResult>;
   initializeMultiplayerHostGame(
     deckData: unknown | null,
@@ -1780,11 +2063,17 @@ interface MainThreadFallback {
     firstPlayer?: number,
     owner?: HostSessionOwner,
     draftSessionMinDeckSize?: number,
+    retainedDeckPrintings?: true,
+    acceptedRegistrations?: AcceptedLimitedRegistrations,
   ): Promise<SubmitResult>;
-  estimateBracketForDeck(deck: BracketDeckRequest): Promise<BracketEstimate | null>;
+  estimateBracketForDeck(request: BracketEstimateRequest): Promise<BracketEstimate | null>;
+  deckSignalsForDeck(deck: BracketDeckRequest): Promise<DeckSignals | null>;
   evaluateDeckCompatibility(request: unknown): Promise<unknown>;
   evaluateDeckFormatGate(request: unknown): Promise<unknown>;
   checkDeckPrintingsBounds(printings: unknown): Promise<void>;
+  resolveDeckPrintingFinishes(inputs: unknown): Promise<unknown>;
+  admitDeckPrintings(printings: unknown): Promise<unknown>;
+  decodeDeckSleeve(sleeve: unknown): Promise<unknown>;
   customFormatFromLobbyConfig(name: string, formatConfig: unknown): Promise<unknown>;
   formatConfigForCustomRules(customRules: unknown): Promise<unknown>;
   getCardFaceData(cardName: string): Promise<unknown>;
@@ -1797,9 +2086,35 @@ interface MainThreadFallback {
   query<K extends EngineQueryName>(name: K, args: EngineQueryArgs<K>): Promise<EngineQueryResult<K>>;
 }
 
+function normalizeRestoreError(error: unknown): unknown {
+  const message = error instanceof Error ? error.message : String(error);
+  if (message === "restore_game_state refused: undo is disabled in multiplayer sessions") {
+    return new AdapterError(AdapterErrorCode.ENGINE_OCCUPIED, message, false);
+  }
+  return error;
+}
+
+function normalizeLocalSnapshot(raw: LocalSnapshotPair): EngineSnapshot {
+  return {
+    state: unwrapClientGameState(raw.state),
+    legalResult: raw.legalResult,
+    seq: nextSnapshotSeq(),
+    ...(raw.localPosition ? { localPosition: raw.localPosition } : {}),
+  };
+}
+
+function decodeLocalCapture(result: LocalCaptureWire): LocalCaptureResult {
+  if (result.kind === "stale") return result;
+  const saved = JSON.parse(result.json) as TrustedGameStateEnvelope | null;
+  if (!saved?.state || !saved.state.waiting_for) {
+    throw new Error("Local engine returned an invalid trusted checkpoint");
+  }
+  return { kind: "captured", state: saved, context: result.context };
+}
+
 type RestoredFallbackResult = {
   presentation: RestoredStackAutomationPresentation;
-  snapshot: { state: GameState; legalResult: LegalActionsResult };
+  snapshot: LocalSnapshotPair;
 };
 
 /**
@@ -1837,6 +2152,16 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
       () => undefined,
     );
     return p;
+  }
+
+  function readLocalSnapshot(viewerId: number, position?: LocalGamePosition): LocalSnapshotPair {
+    const state = wasm.get_game_state() as LocalSnapshotPair["state"] | null;
+    const legalResult = wasm.get_legal_actions_for_viewer_js(viewerId) as LegalActionsResult | null;
+    if (state === null || legalResult === null) {
+      throw new Error("NOT_INITIALIZED: get_game_state/get_legal_actions_for_viewer_js returned null");
+    }
+    const localPosition = position ?? (wasm.local_game_position() as LocalGamePosition | null);
+    return { state, legalResult, localPosition: localPosition ?? undefined };
   }
 
   return {
@@ -1931,15 +2256,7 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
     // exports are synchronous and run back-to-back inside ONE `enqueue`
     // callback, so no other queued operation (notably `submit_action`) can
     // interleave between them.
-    getSnapshot: (viewerId: number) =>
-      enqueue(() => {
-        const s = wasm.get_game_state();
-        const r = wasm.get_legal_actions_for_viewer_js(viewerId);
-        if (s === null || r === null) {
-          throw new Error("NOT_INITIALIZED: get_game_state/get_legal_actions_for_viewer_js returned null");
-        }
-        return { state: s as GameState, legalResult: r as LegalActionsResult };
-      }),
+    getSnapshot: (viewerId: number) => enqueue(() => readLocalSnapshot(viewerId)),
 
     getLegalActionsForViewer: (viewerId: number) =>
       enqueue(() => {
@@ -1976,28 +2293,42 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
       playerId: number,
       endpointJson: string,
       historyJson: string,
+      settingsRevision: number,
+      clock: LlmClockReading,
     ) =>
       enqueue(
         () =>
-          (wasm.buildLlmDecisionRequest(difficulty, playerId, endpointJson, historyJson) ??
-            null) as LlmDecisionRequestResult | null,
+          (wasm.buildLlmDecisionRequest(
+            difficulty,
+            playerId,
+            endpointJson,
+            historyJson,
+            settingsRevision,
+            clock.wallMs,
+            clock.monotonicMs,
+          ) ?? null) as LlmDecisionRequestResult | null,
       ),
 
     getAiActionProposalFromLlmResponse: (
       playerId: number,
       fingerprint: string,
+      threadTurn: number | null,
       provider: string,
       status: number,
       responseBody: string,
+      clock: LlmClockReading,
     ) =>
       enqueue(
         () =>
           (wasm.getAiActionProposalFromLlmResponse(
             playerId,
             fingerprint,
+            threadTurn,
             provider,
             status,
             responseBody,
+            clock.wallMs,
+            clock.monotonicMs,
           ) ?? null) as AiLlmProposalResult | null,
       ),
 
@@ -2018,16 +2349,60 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
 
     exportState: () => enqueue(() => wasm.export_game_state_json()),
 
-    restoreState: (stateJson: string) =>
-      enqueue(() => wasm.restore_game_state(stateJson)),
+    restoreState: (stateJson: string, source?: GameRestoreSource) =>
+      enqueue(() => {
+        if (source === "external") return wasm.import_game_state(stateJson);
+        return wasm.restore_game_state(stateJson);
+      }),
+
+    captureLocalCheckpoint: (expectedPosition?: string) =>
+      enqueue(() => wasm.capture_local_checkpoint(expectedPosition) as LocalCaptureWire),
+
+    resumeLocalGame: (stateJson, checkpoints, viewerId, admit, recovery, readPreferences, onAdmitted) =>
+      enqueue(() => {
+        if (!admit()) return { kind: "superseded" };
+        const preferences = readPreferences?.();
+        if (onAdmitted && !admit()) return { kind: "superseded" };
+        return resumeLocalGameInline(
+          () => {
+            onAdmitted?.();
+            wasm.restore_game_state(stateJson!);
+          },
+          () => wasm.resume_restored_game_state() as RestoredStackAutomationPresentation,
+          (position) => readLocalSnapshot(viewerId, position),
+          () => wasm.eligible_local_checkpoints(checkpoints) as number[],
+          (position) => wasm.capture_local_checkpoint(position) as LocalCaptureWire,
+          recovery && {
+            intent: recovery, hasTrustedState: stateJson !== null,
+            position: () => wasm.local_game_position() as LocalGamePosition | null,
+          },
+          preferences && { viewerId, preferences, action: wasm.submit_action },
+        );
+      }),
+
+    mutateLocal: (request: LocalMutationRequest, viewerId: number, admit: LocalInstallAdmission) =>
+      enqueue(() => {
+        if (!admit()) throw new LocalInstallationSuperseded();
+        return runLocalMutationInline(request, {
+          position: () => wasm.local_game_position() as LocalGamePosition | null,
+          capture: (position) => wasm.capture_local_checkpoint(position) as LocalCaptureWire,
+          snapshot: (position) => readLocalSnapshot(viewerId, position),
+          action: (actor, action) => wasm.submit_action(actor, action),
+          interaction: (actor, submission) => wasm.submit_interaction_js(actor, submission),
+          proposal: ({ token, actor, action }) => wasm.submit_ai_action_proposal(token, actor, action) as AiProposalSubmission,
+          contest: (command) => wasm.drive_contest_js(
+            command.nowMs, Uint8Array.from(command.aiPlayers), Uint8Array.from(command.awayPlayers), command.clicks,
+          ),
+        });
+      }),
+
+    undoToCheckpoint: (stateJson: string, scope: string) =>
+      enqueue(() => wasm.undo_to_checkpoint(stateJson, scope) as UndoOutcome),
 
     resumeRestoredGameState: (viewerId: number) =>
       enqueue(() => ({
         presentation: wasm.resume_restored_game_state() as RestoredStackAutomationPresentation,
-        snapshot: {
-          state: wasm.get_game_state() as GameState,
-          legalResult: wasm.get_legal_actions_for_viewer_js(viewerId) as LegalActionsResult,
-        },
+        snapshot: readLocalSnapshot(viewerId),
       })),
 
     resumeMultiplayerHostState: (stateJson: string, viewerId: number, owner?: HostSessionOwner) =>
@@ -2051,10 +2426,17 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
         wasm.set_multiplayer_mode(enabled);
       }),
 
-    resetGameState: () => enqueue(() => {
+    resetGameState: (expectedInstallation) => enqueue(() => {
       // A host release owns the only path that may clear a live multiplayer
       // game. An unowned local reset must not erase a host that reused the
       // shared main-thread runtime.
+      if (expectedInstallation !== undefined) {
+        return runtime.hostOwner === null && clearLocalInstallationInline(
+          expectedInstallation,
+          () => wasm.local_game_position() as LocalGamePosition | null,
+          wasm.clear_game_state,
+        );
+      }
       if (runtime.hostOwner !== null) return;
       wasm.clear_game_state();
     }),
@@ -2076,7 +2458,7 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
 
     ping: () => wasm.ping(),
 
-    initializeGame: (
+    initializeGame: async (
       deckData: unknown | null,
       seed: number,
       formatConfig: FormatConfig | null,
@@ -2084,21 +2466,27 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
       playerCount?: number,
       firstPlayer?: number,
       draftSessionMinDeckSize?: number,
-    ) =>
-      enqueue(() => {
-        const r = draftSessionMinDeckSize === undefined
+      acceptedRegistrations?: AcceptedLimitedRegistrations,
+    ) => {
+      await mainThread.ensureComboTable();
+      return enqueue(() => {
+        const r = draftSessionMinDeckSize === undefined && acceptedRegistrations === undefined
           ? wasm.initialize_game(
             deckData, seed, formatConfig, matchConfig, playerCount ?? undefined, firstPlayer ?? undefined,
           )
           : wasm.initialize_draft_match_game(
             deckData, seed, formatConfig, matchConfig, playerCount ?? undefined, firstPlayer ?? undefined,
-            draftSessionMinDeckSize,
+            {
+              session_min_deck_size: draftSessionMinDeckSize,
+              accepted_registrations: acceptedRegistrations,
+            },
           );
         throwInitFailure(r);
         return { events: r.events ?? [], log_entries: r.log_entries ?? [] };
-      }),
+      });
+    },
 
-    initializeMultiplayerHostGame: (
+    initializeMultiplayerHostGame: async (
       deckData: unknown | null,
       seed: number,
       formatConfig: FormatConfig | null,
@@ -2107,15 +2495,22 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
       firstPlayer?: number,
       owner?: HostSessionOwner,
       draftSessionMinDeckSize?: number,
-    ) =>
-      enqueue(() => {
-        const r = draftSessionMinDeckSize === undefined
+      retainedDeckPrintings?: true,
+      acceptedRegistrations?: AcceptedLimitedRegistrations,
+    ) => {
+      await mainThread.ensureComboTable();
+      return enqueue(() => {
+        const r = draftSessionMinDeckSize === undefined && acceptedRegistrations === undefined
           ? wasm.initialize_multiplayer_host_game(
             deckData, seed, formatConfig, matchConfig, playerCount ?? undefined, firstPlayer ?? undefined,
+            retainedDeckPrintings,
           )
           : wasm.initialize_draft_match_host_game(
             deckData, seed, formatConfig, matchConfig, playerCount ?? undefined, firstPlayer ?? undefined,
-            draftSessionMinDeckSize,
+            {
+              session_min_deck_size: draftSessionMinDeckSize,
+              accepted_registrations: acceptedRegistrations,
+            },
           );
         throwInitFailure(r);
         if (owner) {
@@ -2126,14 +2521,21 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
           events: r.events ?? [],
           log_entries: r.log_entries ?? [],
         };
-      }),
+      });
+    },
 
-    estimateBracketForDeck: (deck: BracketDeckRequest) =>
+    estimateBracketForDeck: async (request: BracketEstimateRequest) => {
+      await mainThread.ensureComboTable();
+      return enqueue(() => wasm.estimate_bracket_for_deck(request));
+    },
+
+
+    deckSignalsForDeck: (deck: BracketDeckRequest) =>
       enqueue(() => {
-        const r = wasm.estimate_bracket_for_deck(deck);
+        const r = wasm.deck_signals_for_deck(deck);
         if (r === null || r === undefined) return null;
-        if (isBracketEstimate(r)) return r;
-        throw new Error("estimate_bracket_for_deck returned an invalid bracket estimate");
+        if (isDeckSignals(r)) return r;
+        throw new Error("deck_signals_for_deck returned invalid deck signals");
       }),
 
     // Card DB is loaded into this same `@wasm/engine` module singleton by
@@ -2148,6 +2550,11 @@ async function createMainThreadFallback(): Promise<MainThreadFallback> {
 
     checkDeckPrintingsBounds: (printings: unknown) =>
       enqueue(() => wasm.checkDeckPrintingsBounds(printings)),
+    resolveDeckPrintingFinishes: (inputs: unknown) =>
+      enqueue(() => wasm.resolveDeckPrintingFinishes(inputs)),
+    admitDeckPrintings: (printings: unknown) =>
+      enqueue(() => wasm.admitDeckPrintings(printings)),
+    decodeDeckSleeve: (sleeve: unknown) => enqueue(() => wasm.decodeDeckSleeve(sleeve)),
 
     customFormatFromLobbyConfig: (name: string, formatConfig: unknown) =>
       enqueue(() => wasm.customFormatFromLobbyConfig(name, formatConfig)),

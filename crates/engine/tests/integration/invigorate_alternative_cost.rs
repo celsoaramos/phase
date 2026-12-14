@@ -20,9 +20,10 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::turn_control::authorized_submitter;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
 use engine::types::format::FormatConfig;
 use engine::types::game_state::{
-    CastOpponentChoicePurpose, CastPaymentMode, StackEntryKind, WaitingFor,
+    CastOpponentChoicePurpose, CastPaymentMode, DeferredLifeGainCost, StackEntryKind, WaitingFor,
 };
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
@@ -175,7 +176,9 @@ fn cast_loop(
             WaitingFor::OptionalCostChoice { .. } => {
                 trace.saw_optional_cost = true;
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: pay_alt })
+                    .act(GameAction::DecideOptionalCost {
+                        index: if pay_alt { 0 } else { 1 },
+                    })
                     .expect("optional cost decision should succeed");
             }
             WaitingFor::ChooseGiftRecipient {
@@ -219,9 +222,11 @@ fn cast_loop(
                 return trace;
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return trace,
+            // CR 805.5b: pass the whole holding team; a holder-only pass
+            // never advances a shared team.
             WaitingFor::Priority { .. } => {
                 runner
-                    .act(GameAction::PassPriority)
+                    .pass_holding_team()
                     .expect("priority pass should succeed");
             }
             other => panic!("unexpected prompt: {other:?}"),
@@ -290,7 +295,7 @@ fn v5_declining_pays_printed_cost_without_life_gain() {
     assert_eq!(power(&runner, bear), Some(6));
 }
 
-/// V6 — CR 118.9 + CR 601.3d: without a Forest the alternative cost is not
+/// V6 — CR 118.9 + CR 601.2b: without a Forest the alternative cost is not
 /// offered. Paired positive with a Forest in the same test.
 #[test]
 fn v6_no_forest_not_offered_forest_offered() {
@@ -409,7 +414,12 @@ fn v7cd_single_remaining_recipient_auto_binds_without_prompt() {
     scenario.add_basic_land(P0, ManaColor::Green);
     let mut runner = scenario.build();
     let mut events = Vec::new();
-    engine::game::elimination::eliminate_player(runner.state_mut(), P2, &mut events);
+    engine::game::elimination::eliminate_player(
+        runner.state_mut(),
+        P2,
+        engine::types::events::LossReason::Conceded,
+        &mut events,
+    );
     assert!(
         runner.state().players[2].is_eliminated,
         "setup: P2 eliminated"
@@ -442,8 +452,9 @@ fn v7cd_single_remaining_recipient_auto_binds_without_prompt() {
     assert_eq!(runner.life(P1), p1_before + 3);
 }
 
-/// V8a — CR 119.7 + CR 614.17b doctrine: an opponent who can't gain life is not
-/// a recipient, so the cost isn't offered. Q1 — needs manual verification.
+/// V8a — CR 119.7 + CR 614.17b (Invigorate ruling 2020-08-07): an opponent who
+/// can't gain life is not a recipient, so with no mana window the cost isn't
+/// offered.
 #[test]
 fn v8a_opponent_who_cant_gain_life_is_not_a_recipient() {
     // Positive control: same builder without the lock.
@@ -531,7 +542,7 @@ fn v8c_controller_relative_lock() {
     assert_eq!(runner.life(P1), p1_before + 3);
 }
 
-/// V8d — Q1-dependent forced binding in three-player: P2's Archfiend locks P0
+/// V8d — CR 119.7 forced binding in three-player: P2's Archfiend locks P0
 /// and P1, so P2 is the only recipient.
 #[test]
 fn v8d_three_player_lock_leaves_single_recipient() {
@@ -648,7 +659,7 @@ fn v9c_recipient_prompt_stays_affiliated_with_payer_cast() {
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 f.runner
-                    .act(GameAction::DecideOptionalCost { pay: true })
+                    .act(GameAction::DecideOptionalCost { index: 0 })
                     .expect("accept alt cost");
             }
             WaitingFor::ReplacementChoice { .. } => break,
@@ -692,7 +703,8 @@ fn v9c_recipient_prompt_stays_affiliated_with_payer_cast() {
             .expect("Doctor Strange candidate"),
         _ => unreachable!(),
     };
-    f.runner
+    let answered = f
+        .runner
         .act(GameAction::ChooseReplacement {
             index: strange_index,
         })
@@ -705,6 +717,28 @@ fn v9c_recipient_prompt_stays_affiliated_with_payer_cast() {
     );
     assert!(state.stack.iter().any(|e| e.id == f.inv));
     assert!(state.pending_deferred_life_cost_resume.is_none());
+
+    // CR 119.3 + CR 120.3f: the cost's gain is not lifelink damage, so the gain the
+    // replacement prompt's answer settles names no damage source.
+    let gains: Vec<_> = answered
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id,
+                amount,
+                damage_source,
+                ..
+            } if *player_id == P1 && *amount > 0 => Some(damage_source.0),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![None],
+        "one unnamed gain for the recipient: {:?}",
+        answered.events
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -734,7 +768,7 @@ fn to_recipient_prompt(runner: &mut GameRunner, inv: ObjectId, target: ObjectId)
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: true })
+                    .act(GameAction::DecideOptionalCost { index: 0 })
                     .expect("accept the alternative cost");
             }
             prompt @ WaitingFor::ChooseGiftRecipient { .. } => return prompt,
@@ -749,10 +783,18 @@ fn finish_resolution(runner: &mut GameRunner) {
     for _ in 0..16 {
         match runner.state().waiting_for.clone() {
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
-            WaitingFor::Priority { .. } | WaitingFor::ManaPayment { .. } => {
+            // CR 805.5b: pass the whole holding team through a live stack. A
+            // ManaPayment PassPriority finalizes payment instead and keeps
+            // its own arm.
+            WaitingFor::Priority { .. } => {
+                runner
+                    .pass_holding_team()
+                    .expect("priority pass should succeed");
+            }
+            WaitingFor::ManaPayment { .. } => {
                 runner
                     .act(GameAction::PassPriority)
-                    .expect("priority pass should succeed");
+                    .expect("mana payment should finalize");
             }
             other => panic!("unexpected prompt while resolving: {other:?}"),
         }
@@ -760,7 +802,7 @@ fn finish_resolution(runner: &mut GameRunner) {
     panic!("stack never emptied");
 }
 
-/// V8e — CR 119.7 (Q1 default, needs manual verification): three players, one
+/// V8e — CR 119.7 (Invigorate ruling 2020-08-07): three players, one
 /// opponent can't gain life → the other is the only recipient and binds
 /// automatically, with no prompt. Positive control without the lock prompts.
 #[test]
@@ -830,6 +872,58 @@ fn v8f_four_players_one_locked_prompts_between_remaining_two() {
     assert_eq!(runner.life(P1), p1_before);
     assert_eq!(runner.life(P3), p3_before);
     assert_eq!(power(&runner, bear), Some(6));
+}
+
+/// CR 104.3a + CR 118.3 + CR 601.2h: a conceding opponent leaves immediately
+/// and cannot receive the pending life-gain cost. Rejecting that stale answer
+/// preserves the caster's prompt so the remaining opponent can be chosen.
+#[test]
+fn recipient_who_concedes_after_the_prompt_cannot_pay_the_life_gain_cost() {
+    let Setup {
+        mut scenario,
+        inv,
+        bear,
+    } = setup(GameScenario::new_n_player(3, 42));
+    scenario.add_basic_land(P0, ManaColor::Green);
+    let mut runner = scenario.build();
+    let p2_before = runner.life(P2);
+    let prompt = to_recipient_prompt(&mut runner, inv, bear);
+    assert!(matches!(
+        prompt,
+        WaitingFor::ChooseGiftRecipient { player, ref candidates, purpose: CastOpponentChoicePurpose::EffectCost { .. }, .. }
+            if player == P0 && candidates == &vec![P1, P2]
+    ));
+    let stack_before_choice = runner.state().stack.len();
+
+    runner
+        .act(GameAction::Concede { player_id: P1 })
+        .expect("an opponent can concede while the caster owns the prompt");
+    let prompt_after_concession = runner.state().waiting_for.clone();
+    assert!(matches!(
+        prompt_after_concession,
+        WaitingFor::ChooseGiftRecipient { player, .. } if player == P0
+    ));
+    assert!(runner
+        .act(GameAction::ChooseGiftRecipient { opponent: P1 })
+        .is_err());
+    assert_eq!(runner.state().waiting_for, prompt_after_concession);
+    assert_eq!(runner.state().stack.len(), stack_before_choice);
+    assert_eq!(runner.life(P2), p2_before);
+
+    runner
+        .act(GameAction::ChooseGiftRecipient { opponent: P2 })
+        .expect("the remaining opponent is still eligible");
+    assert_eq!(runner.life(P2), p2_before + 3);
+    assert_eq!(runner.state().stack.len(), 1);
+    assert_eq!(runner.state().stack[0].id, inv);
+    finish_resolution(&mut runner);
+    assert_eq!(runner.life(P2), p2_before + 3);
+    assert_eq!(power(&runner, bear), Some(6));
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 }
 
 /// V8g — controller-relative lock in four players: an Archfiend under P1 locks
@@ -939,7 +1033,7 @@ fn v2hg_b_gain_lands_in_the_opposing_team_total() {
 /// V2HG-c — CR 119.7 + CR 810.9g: a can't-gain lock on ONE opposing head locks
 /// the whole opposing team, so nobody can be chosen and the alternative cost is
 /// not offered (in free-for-all the same one-seat lock auto-binds the other seat,
-/// V8e). Positive control without the lock in the same test. Q1-dependent.
+/// V8e). Positive control without the lock in the same test.
 #[test]
 fn v2hg_c_lock_on_one_opposing_head_locks_the_team() {
     // Positive control: no lock → offered and prompted; Forest alone castable.
@@ -1028,7 +1122,12 @@ fn v11_non_candidate_answer_is_refused_without_mutation() {
     scenario.add_basic_land(P0, ManaColor::Green);
     let mut runner = scenario.build();
     let mut events = Vec::new();
-    engine::game::elimination::eliminate_player(runner.state_mut(), P3, &mut events);
+    engine::game::elimination::eliminate_player(
+        runner.state_mut(),
+        P3,
+        engine::types::events::LossReason::Conceded,
+        &mut events,
+    );
     let prompt = to_recipient_prompt(&mut runner, inv, bear);
     let WaitingFor::ChooseGiftRecipient { candidates, .. } = &prompt else {
         unreachable!()
@@ -1227,4 +1326,724 @@ fn v13_v14_prompt_legal_actions_and_authority() {
     assert_eq!(recipients, [P1, P2].into_iter().collect());
     assert!(actions.contains(&GameAction::CancelCast), "{actions:?}");
     assert_eq!(authorized_submitter(runner.state()), Some(P0));
+}
+
+// ---------------------------------------------------------------------------
+// The cost is paid at the CR 601.2h payment, after the CR 601.2g mana window.
+// ---------------------------------------------------------------------------
+
+const SPHERE_OF_RESISTANCE: &str = "Spells cost {1} more to cast.";
+const ASHNODS_ALTAR: &str = "Sacrifice a creature: Add {C}{C}.";
+const EMERALD_MEDALLION: &str = "Green spells you cast cost {1} less to cast.";
+
+/// P0 controls a Forest, Ashnod's Altar and Archfiend of Despair (P1 can't gain
+/// life); Sphere of Resistance makes Invigorate's total cost through the
+/// alternative cost {1} (CR 118.9d). `with_medallion` adds Emerald Medallion,
+/// which reduces that {1} to {0}.
+fn archfiend_board(with_medallion: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId, ObjectId) {
+    let Setup {
+        mut scenario,
+        inv,
+        bear,
+    } = setup(GameScenario::new());
+    scenario.add_basic_land(P0, ManaColor::Green);
+    let altar = scenario
+        .add_artifact_from_oracle(P0, "Ashnod's Altar", ASHNODS_ALTAR)
+        .id();
+    let archfiend = scenario
+        .add_creature_from_oracle(P0, "Archfiend of Despair", 6, 6, ARCHFIEND_OF_DESPAIR)
+        .id();
+    scenario.add_artifact_from_oracle(P1, "Sphere of Resistance", SPHERE_OF_RESISTANCE);
+    if with_medallion {
+        scenario.add_artifact_from_oracle(P0, "Emerald Medallion", EMERALD_MEDALLION);
+    }
+    (scenario.build(), inv, bear, altar, archfiend)
+}
+
+/// Start casting Invigorate paying manually and answer targets and the
+/// alternative-cost offer (`accept_alt`), stopping at the first prompt that is
+/// none of those. Returns whether the alternative cost was offered.
+fn manual_cast_to_next_prompt(
+    runner: &mut GameRunner,
+    inv: ObjectId,
+    bear: ObjectId,
+    accept_alt: bool,
+) -> bool {
+    let card_id = runner.state().objects[&inv].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: inv,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Manual,
+        })
+        .expect("cast should start");
+    let mut offered = false;
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::SelectTargets {
+                        targets: vec![TargetRef::Object(bear)],
+                    })
+                    .expect("target selection should succeed");
+            }
+            WaitingFor::OptionalCostChoice { .. } => {
+                offered = true;
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if accept_alt { 0 } else { 1 },
+                    })
+                    .expect("answer the alternative cost");
+            }
+            _ => return offered,
+        }
+    }
+    panic!("cast never reached a settled prompt");
+}
+
+/// Cast Invigorate paying manually, accept the alternative cost, and stop at the
+/// mana-payment window. Panics if the alternative cost is not offered or no
+/// window opens.
+fn to_manual_mana_window(runner: &mut GameRunner, inv: ObjectId, bear: ObjectId) {
+    let offered = manual_cast_to_next_prompt(runner, inv, bear, true);
+    assert!(offered, "alternative cost must be offered");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }),
+        "a mana-payment window must open, got {:?}",
+        runner.state().waiting_for
+    );
+}
+
+/// The `{1}` Sphere of Resistance adds to the zero-mana alternative cost: a
+/// concrete one-generic cost, distinct from both `NoCost` and a concrete `{0}`.
+fn one_generic() -> ManaCost {
+    ManaCost::Cost {
+        generic: 1,
+        shards: vec![],
+    }
+}
+
+/// V19 — CR 118.9d + CR 601.2g + CR 601.2h + CR 119.7: with Sphere alone the
+/// alternative cost's total is {1}, so the cast has a mana payment and therefore
+/// a mana-ability window before the life-gain cost is paid. Archfiend's lock on
+/// P1 does not hide the alternative cost: sacrificing Archfiend to Ashnod's Altar
+/// in that window removes the lock, one of the {C}{C} pays the {1}, and the commit
+/// pays the cost so P1 gains 3. The gain is not made before the window.
+#[test]
+fn v19_mana_ability_window_removes_the_lock_before_the_gain_is_paid() {
+    let (mut runner, inv, bear, altar, archfiend) = archfiend_board(false);
+    let p1_before = runner.life(P1);
+
+    to_manual_mana_window(&mut runner, inv, bear);
+    let pending = runner
+        .state()
+        .pending_cast
+        .as_ref()
+        .expect("pending manual cast");
+    // CR 601.2f: the locked obligation is exactly Sphere's {1} on the zero-mana
+    // base — neither `NoCost` nor a concrete {0}.
+    assert_eq!(pending.cost, one_generic());
+    assert!(matches!(
+        pending.deferred_life_gain_cost,
+        Some(DeferredLifeGainCost::Unpaid { .. })
+    ));
+    assert_eq!(
+        runner.life(P1),
+        p1_before,
+        "CR 601.2g: no cost is paid before the mana window"
+    );
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: altar,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Ashnod's Altar is activatable during payment");
+    runner
+        .act(GameAction::SelectCards {
+            cards: vec![archfiend],
+        })
+        .expect("sacrificing Archfiend for mana is legal");
+    assert_eq!(runner.state().objects[&archfiend].zone, Zone::Graveyard);
+    let pool_before = runner.state().players[0].mana_pool.total();
+    assert_eq!(pool_before, 2, "the Altar produced {{C}}{{C}}");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("the payment commits once the lock is gone");
+    assert_eq!(
+        runner.state().players[0].mana_pool.total(),
+        1,
+        "exactly one of the two mana paid Sphere's {{1}}"
+    );
+    assert_eq!(runner.life(P1), p1_before + 3, "P1 gains 3 at payment");
+    assert_eq!(runner.state().stack.len(), 1);
+    assert!(runner.state().stack.iter().any(|e| e.id == inv));
+    finish_resolution(&mut runner);
+    assert_eq!(power(&runner, bear), Some(6));
+    assert_eq!(runner.life(P1), p1_before + 3, "the cost is paid once");
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+}
+
+/// V19 negative control — CR 107.4d + CR 118.5 + CR 601.2g + CR 601.2h + CR 118.3:
+/// Sphere and Emerald Medallion bring the alternative cost's total to {0}, which
+/// needs no mana payment, so no mana-ability window opens and the life-gain cost
+/// is paid at the commit. With Archfiend still out P1 can't gain life, so the cost
+/// can't be paid and the alternative cost is not available: Ashnod's Altar can't
+/// be used to remove the lock, and nothing is paid. Positive control on the same
+/// board without Archfiend: the {0} alternative completes without any window.
+#[test]
+fn v19_zero_obligation_opens_no_mana_window() {
+    let (mut runner, inv, bear, _altar, archfiend) = archfiend_board(true);
+    let p1_before = runner.life(P1);
+
+    let offered = manual_cast_to_next_prompt(&mut runner, inv, bear, true);
+    assert!(
+        !offered,
+        "CR 118.3: a cost that can't be paid can't be chosen as the alternative"
+    );
+    assert!(
+        !matches!(
+            runner
+                .state()
+                .pending_cast
+                .as_ref()
+                .map(|p| &p.deferred_life_gain_cost),
+            Some(Some(_))
+        ),
+        "no life-gain cost was accepted"
+    );
+    assert_eq!(runner.life(P1), p1_before, "nothing is paid");
+    assert_eq!(
+        runner.state().objects[&archfiend].zone,
+        Zone::Battlefield,
+        "Archfiend was not sacrificed for mana"
+    );
+
+    // Positive control: without Archfiend the same {0} total completes the cast
+    // with no mana-payment window at any point.
+    let Setup {
+        mut scenario,
+        inv,
+        bear,
+    } = setup(GameScenario::new());
+    scenario.add_basic_land(P0, ManaColor::Green);
+    scenario.add_artifact_from_oracle(P1, "Sphere of Resistance", SPHERE_OF_RESISTANCE);
+    scenario.add_artifact_from_oracle(P0, "Emerald Medallion", EMERALD_MEDALLION);
+    let mut runner = scenario.build();
+    let p1_before = runner.life(P1);
+    let offered = manual_cast_to_next_prompt(&mut runner, inv, bear, true);
+    assert!(offered, "the alternative cost is offered");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "no mana-payment window opens at a {{0}} total: {:?}",
+        runner.state().waiting_for
+    );
+    assert!(runner.state().stack.iter().any(|e| e.id == inv));
+    assert_eq!(runner.life(P1), p1_before + 3, "paid at the commit");
+}
+
+/// V20 / F1 — CR 118.9d + CR 601.2f + CR 601.2g + CR 601.2h: Sphere of Resistance's
+/// {1} applies to the life-gain alternative cost, so with only Sphere on the board
+/// {1} is owed. Completing the payment with an empty pool is refused and nothing is
+/// paid; after the Forest is tapped for exactly one mana the commit spends it and
+/// the opponent gains 3 before Invigorate resolves.
+#[test]
+fn v20_alternative_cast_owes_spheres_tax() {
+    let Setup {
+        mut scenario,
+        inv,
+        bear,
+    } = setup(GameScenario::new());
+    let forest = scenario.add_basic_land(P0, ManaColor::Green);
+    scenario.add_artifact_from_oracle(P1, "Sphere of Resistance", SPHERE_OF_RESISTANCE);
+    let mut runner = scenario.build();
+    let p1_before = runner.life(P1);
+
+    to_manual_mana_window(&mut runner, inv, bear);
+    assert_eq!(
+        runner.state().pending_cast.as_ref().map(|p| &p.cost),
+        Some(&one_generic()),
+        "{{1}} is owed"
+    );
+    // With no mana source left and an empty pool the {1} can't be paid: the
+    // commit is refused and nothing is paid. (The Forest is tapped as fixture
+    // setup so the manual window has no source to draw on.)
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&forest)
+        .expect("Forest")
+        .tapped = true;
+    assert_eq!(runner.state().players[0].mana_pool.total(), 0);
+    assert!(
+        runner.act(GameAction::PassPriority).is_err(),
+        "an empty pool can't pay the {{1}}"
+    );
+    assert_eq!(runner.life(P1), p1_before, "nothing is paid when refused");
+    assert!(
+        runner.state().pending_cast.is_some(),
+        "the cast is still being paid"
+    );
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::ManaPayment { .. }
+    ));
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&forest)
+        .expect("Forest")
+        .tapped = false;
+
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let selection = grouped
+        .get(&forest)
+        .into_iter()
+        .flatten()
+        .find_map(|action| match action {
+            GameAction::TapLandForMana { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .expect("the engine authors the Forest's mana selection");
+    runner
+        .act(GameAction::TapLandForMana { selection })
+        .expect("tap the Forest for mana");
+    assert_eq!(runner.state().players[0].mana_pool.total(), 1);
+    assert_eq!(runner.life(P1), p1_before, "not paid before the commit");
+    runner.act(GameAction::PassPriority).expect("commit");
+    assert_eq!(
+        runner.state().players[0].mana_pool.total(),
+        0,
+        "the mana was actually spent on Sphere's {{1}}"
+    );
+    assert_eq!(runner.life(P1), p1_before + 3, "paid at the commit");
+    assert!(runner.state().stack.iter().any(|e| e.id == inv));
+    assert_eq!(power(&runner, bear), Some(2), "not resolved yet");
+    finish_resolution(&mut runner);
+    assert_eq!(power(&runner, bear), Some(6));
+}
+
+/// CR 601.2h + CR 118.5: a spell whose entire mana cost is {0} has nothing to pay,
+/// so even a manual cast completes without a `ManaPayment` window. The window the
+/// Invigorate cast opens comes from its deferred life-gain cost, not from a {0}
+/// mana component; this guards the shared {0} boundary the Warped Space casts rely on.
+#[test]
+fn manual_zero_mana_spell_completes_without_a_payment_window() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let memnite = scenario
+        .add_creature_to_hand_from_oracle(P0, "Memnite", 1, 1, "")
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&memnite].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: memnite,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Manual,
+        })
+        .expect("a zero-mana spell can be cast manually");
+    assert!(
+        !matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }),
+        "a {{0}} cost opens no payment window, found {:?}",
+        runner.state().waiting_for
+    );
+    assert!(runner.state().pending_cast.is_none());
+    assert_eq!(runner.state().stack.len(), 1);
+    finish_resolution(&mut runner);
+    assert_eq!(runner.state().objects[&memnite].zone, Zone::Battlefield);
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+}
+
+// ---------------------------------------------------------------------------
+// "Have each other player gain N life" (Reverent Silence, Skyshroud Cutter).
+// ---------------------------------------------------------------------------
+
+const REVERENT_SILENCE: &str = "If you control a Forest, rather than pay this spell's mana cost, you may have each other player gain 6 life.\nDestroy all enchantments.";
+const SKYSHROUD_CUTTER: &str = "If you control a Forest, rather than pay this spell's mana cost, you may have each other player gain 5 life.";
+const GLORIOUS_ANTHEM: &str = "Creatures you control get +1/+1.";
+
+/// Reverent Silence ({3}{G}) in P0's hand, a Forest for P0 and Glorious Anthem
+/// under P1.
+fn reverent_silence_board(scenario: &mut GameScenario) -> (ObjectId, ObjectId, ObjectId) {
+    scenario.at_phase(Phase::PreCombatMain);
+    let forest = scenario.add_basic_land(P0, ManaColor::Green);
+    let anthem = scenario
+        .add_enchantment_from_oracle(P1, "Glorious Anthem", GLORIOUS_ANTHEM)
+        .id();
+    let mut builder =
+        scenario.add_spell_to_hand_from_oracle(P0, "Reverent Silence", false, REVERENT_SILENCE);
+    builder.with_mana_cost(ManaCost::Cost {
+        generic: 3,
+        shards: vec![ManaCostShard::Green],
+    });
+    (builder.id(), forest, anthem)
+}
+
+/// V21 — CR 118.9 + CR 119.3: Reverent Silence's alternative cost has every other
+/// player gain 6 life before the spell resolves; no mana is spent and the
+/// enchantments are destroyed.
+#[test]
+fn v21_reverent_silence_each_other_player_gains_six() {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    let (silence, forest, anthem) = reverent_silence_board(&mut scenario);
+    let mut runner = scenario.build();
+    let (p0_before, p1_before, p2_before) = (runner.life(P0), runner.life(P1), runner.life(P2));
+
+    let trace = drive_cast_until_on_stack(&mut runner, silence, silence, None);
+    assert!(trace.saw_optional_cost, "alternative cost must be offered");
+    assert_eq!(trace.recipient_prompt, None, "nobody is chosen");
+    assert_eq!(runner.life(P1), p1_before + 6, "P1 gains 6 at payment");
+    assert_eq!(runner.life(P2), p2_before + 6, "P2 gains 6 at payment");
+    assert_eq!(runner.life(P0), p0_before, "the caster gains nothing");
+    assert!(!tapped(&runner, forest), "no mana spent");
+
+    finish_resolution(&mut runner);
+    assert_eq!(runner.state().objects[&anthem].zone, Zone::Graveyard);
+}
+
+/// V22 — CR 119.7 + CR 601.2h: one other player who can't gain life makes the
+/// "each other player" cost unpayable (no partial payment), so with no mana window
+/// a Forest alone can't cast Reverent Silence. Positive control without the lock
+/// on the same builder.
+#[test]
+fn v22_reverent_silence_one_locked_player_makes_the_cost_unpayable() {
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    let (silence, _, _) = reverent_silence_board(&mut scenario);
+    let runner = scenario.build();
+    assert!(can_cast_object_now(runner.state(), P0, silence));
+
+    let mut scenario = GameScenario::new_n_player(3, 42);
+    let (silence, _, _) = reverent_silence_board(&mut scenario);
+    scenario.add_enchantment_from_oracle(P2, "Self Lifelock", SELF_LIFELOCK);
+    let runner = scenario.build();
+    assert!(!can_cast_object_now(runner.state(), P0, silence));
+}
+
+/// V23 — CR 102.3 + CR 810.9: "each other player" includes the caster's teammate
+/// in Two-Headed Giant. With shared team life, the opposing team gains 12 (two
+/// heads) and the caster's team gains 6 (the teammate).
+#[test]
+fn v23_reverent_silence_reaches_the_teammate_in_two_headed_giant() {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (silence, _, _) = reverent_silence_board(&mut scenario);
+    let mut runner = scenario.build();
+    let (us_before, them_before) = (
+        team_life_total(runner.state(), P0),
+        team_life_total(runner.state(), P2),
+    );
+    let trace = drive_cast(&mut runner, silence, silence, true, None, None);
+    assert!(trace.saw_optional_cost);
+    assert_eq!(team_life_total(runner.state(), P0), us_before + 6);
+    assert_eq!(team_life_total(runner.state(), P2), them_before + 12);
+}
+
+/// V24 — CR 118.9 + CR 119.3: Skyshroud Cutter's alternative cost has the
+/// opponent gain 5 life, and the creature enters without mana spent.
+#[test]
+fn v24_skyshroud_cutter_each_other_player_gains_five() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let forest = scenario.add_basic_land(P0, ManaColor::Green);
+    let mut builder =
+        scenario.add_creature_to_hand_from_oracle(P0, "Skyshroud Cutter", 2, 2, SKYSHROUD_CUTTER);
+    builder.with_mana_cost(ManaCost::Cost {
+        generic: 3,
+        shards: vec![ManaCostShard::Green],
+    });
+    let cutter = builder.id();
+    let mut runner = scenario.build();
+    let (p0_before, p1_before) = (runner.life(P0), runner.life(P1));
+
+    let trace = drive_cast(&mut runner, cutter, cutter, true, None, None);
+    assert!(trace.saw_optional_cost, "alternative cost must be offered");
+    assert_eq!(runner.life(P1), p1_before + 5);
+    assert_eq!(runner.life(P0), p0_before);
+    assert!(!tapped(&runner, forest), "no mana spent");
+    assert_eq!(runner.state().objects[&cutter].zone, Zone::Battlefield);
+}
+
+const LEYLINE_OF_ANTICIPATION: &str =
+    "If this card is in your opening hand, you may begin the game with it on the battlefield.
+You may cast spells as though they had flash.";
+const TAINTED_REMEDY: &str =
+    "If an opponent would gain life, that player loses that much life instead.";
+const PHIAL_OF_GALADRIEL: &str = "If you would draw a card while you have no cards in hand, draw two cards instead.\nIf you would gain life while you have 5 or less life, you gain twice that much life instead.\n{T}: Add one mana of any color.";
+
+/// F3 — CR 101.4 + CR 119.3 + CR 810.9a: "each other player gain 6 life" gains are
+/// simultaneous. In Two-Headed Giant each Phial of Galadriel reads the opposing
+/// team's life total (5 = 3 + 2) before either gain happens, so both gains double:
+/// 5 + 12 + 12 = 29, not the 23 a gain-by-gain settlement yields. Each recipient is
+/// paid once, and the caster's teammate gains the plain 6.
+#[test]
+fn v25_each_other_player_gains_settle_together_under_team_life_replacements() {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (silence, forest, _anthem) = reverent_silence_board(&mut scenario);
+    scenario.add_artifact_from_oracle(P2, "Phial of Galadriel", PHIAL_OF_GALADRIEL);
+    scenario.add_artifact_from_oracle(P3, "Phial of Galadriel", PHIAL_OF_GALADRIEL);
+    scenario.with_life(P2, 3);
+    scenario.with_life(P3, 2);
+    let mut runner = scenario.build();
+    assert_eq!(team_life_total(runner.state(), P2), 5);
+    let (p0_before, p1_before) = (runner.life(P0), runner.life(P1));
+
+    let trace = drive_cast(&mut runner, silence, silence, true, None, None);
+    assert!(trace.saw_optional_cost, "alternative cost must be offered");
+    assert_eq!(trace.replacement_prompt_player, None, "no ordering choice");
+    assert_eq!(runner.life(P2), 3 + 12, "P2's gain doubled once");
+    assert_eq!(runner.life(P3), 2 + 12, "P3's gain doubled once");
+    assert_eq!(team_life_total(runner.state(), P2), 29);
+    assert_eq!(runner.life(P1), p1_before + 6, "the teammate gains 6");
+    assert_eq!(runner.life(P0), p0_before, "the caster gains nothing");
+    assert!(!tapped(&runner, forest), "no mana spent");
+}
+
+/// F3 — CR 101.4 + CR 616.1: competing life-gain replacements on several
+/// recipients surface their ordering choices in APNAP order, not seat order. P2
+/// is the active player and P0 casts the printed sorcery Reverent Silence during
+/// P2's turn under Leyline of Anticipation (CR 307.1 + CR 601.3b), so the
+/// recipients P1, P2, P3 are asked as P2, P3, P1. Doctor Strange doubles and Pest
+/// Rescuer adds one, so every recipient has an ordering to make; each gain is
+/// applied once, with the order each recipient chose (doubler first: 6 doubled to 12, plus 1 = 13).
+#[test]
+fn v26_recipient_replacement_choices_follow_apnap_order() {
+    let mut scenario = GameScenario::new_n_player(4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_basic_land(P0, ManaColor::Green);
+    scenario.add_enchantment_from_oracle(P0, "Leyline of Anticipation", LEYLINE_OF_ANTICIPATION);
+    let mut builder =
+        scenario.add_spell_to_hand_from_oracle(P0, "Reverent Silence", false, REVERENT_SILENCE);
+    builder.with_mana_cost(ManaCost::Cost {
+        generic: 3,
+        shards: vec![ManaCostShard::Green],
+    });
+    let silence = builder.id();
+    let mut strange = Vec::new();
+    for owner in [P1, P2, P3] {
+        strange.push(
+            scenario
+                .add_creature_from_oracle(owner, "Doctor Strange, Surgeon", 2, 2, DOCTOR_STRANGE)
+                .id(),
+        );
+        scenario.add_creature_from_oracle(owner, "Pest Rescuer", 1, 1, PEST_RESCUER);
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().active_player = P2;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    let before: Vec<i32> = [P1, P2, P3].iter().map(|&p| runner.life(p)).collect();
+
+    let card_id = runner.state().objects[&silence].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: silence,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast should start");
+    let mut prompt_order = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("accept the alternative cost");
+            }
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                prompt_order.push(player);
+                let index = candidates
+                    .iter()
+                    .position(|c| strange.contains(&c.source_id))
+                    .expect("Doctor Strange is a candidate");
+                runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("replacement choice should succeed");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("finalize");
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert_eq!(
+        prompt_order,
+        vec![P2, P3, P1],
+        "CR 101.4 + CR 616.1: choices are made in APNAP order, not seat order"
+    );
+    assert!(runner.state().stack.iter().any(|e| e.id == silence));
+    for (index, player) in [P1, P2, P3].into_iter().enumerate() {
+        assert_eq!(
+            runner.life(player),
+            before[index] + 13,
+            "{player:?}: 6 doubled to 12, plus 1"
+        );
+    }
+}
+
+/// F1 — CR 101.4 + CR 614.6 + CR 810.9a: a gain that Tainted Remedy turns into a
+/// life loss is part of the same simultaneous instruction, so it must not change
+/// the life total a later recipient's replacement reads. The opposing team is at
+/// 10 (5 + 5), so Phial of Galadriel on P3 ("5 or less life") never applies; had
+/// P2's substituted loss been applied while staging, the team would read 4 and
+/// Phial would double P3's replaced gain into a 12-point loss. Each opposing
+/// recipient loses exactly 6 (10 - 12 = -2) with no ordering prompt, and the
+/// caster gains nothing and pays no mana.
+#[test]
+fn v27_substituted_gain_does_not_change_the_life_later_recipients_read() {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (silence, forest, _anthem) = reverent_silence_board(&mut scenario);
+    scenario.add_enchantment_from_oracle(P0, "Tainted Remedy", TAINTED_REMEDY);
+    scenario.add_artifact_from_oracle(P3, "Phial of Galadriel", PHIAL_OF_GALADRIEL);
+    scenario.with_life(P2, 5);
+    scenario.with_life(P3, 5);
+    let mut runner = scenario.build();
+    assert_eq!(team_life_total(runner.state(), P2), 10);
+    let p0_before = runner.life(P0);
+
+    let card_id = runner.state().objects[&silence].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: silence,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast should start");
+    let mut saw_optional_cost = false;
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                saw_optional_cost = true;
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("accept the alternative cost");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("finalize");
+            }
+            // CR 810.8c: the opposing team ends at -2, so it loses at payment.
+            WaitingFor::GameOver { winner } => {
+                assert_eq!(winner, Some(P0), "the caster's team wins");
+                break;
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("no Phial ordering choice may be offered, got {other:?}"),
+        }
+    }
+    assert!(saw_optional_cost, "alternative cost must be offered");
+    assert_eq!(runner.life(P2), 5 - 6, "P2's gain became a 6-point loss");
+    assert_eq!(
+        runner.life(P3),
+        5 - 6,
+        "P3's gain became a 6-point loss, not 12"
+    );
+    // CR 810.9: the two losses land on the shared total, 10 - 6 - 6. (The
+    // eliminated team no longer reports a team total, so sum the heads.)
+    assert_eq!(runner.life(P2) + runner.life(P3), -2);
+    assert_eq!(runner.life(P0), p0_before, "the caster gains nothing");
+    assert!(!tapped(&runner, forest), "no mana spent");
+}
+
+/// F1 — CR 101.4 + CR 614.6 + CR 616.1 + CR 810.9a: a recipient whose ordering
+/// answer turns the gain into a substitute is still part of the simultaneous
+/// instruction. P2 has Tainted Remedy (P0's) and Doctor Strange competing for
+/// their gain and applies Tainted Remedy first, so the gain becomes a 6-point
+/// loss. That loss must wait for the rest of the batch: P3's Phial of Galadriel
+/// ("5 or less life") reads the opposing team's total before any of the gains,
+/// 10 (5 + 5), so it never applies and P3 is offered no ordering choice. Had the
+/// answered substitute run before P3 was staged, the team would read 4 and P3
+/// would have to order Tainted Remedy against Phial. Each opposing recipient
+/// loses exactly 6.
+#[test]
+fn v28_answered_substitute_does_not_change_the_life_later_recipients_read() {
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    let (silence, forest, _anthem) = reverent_silence_board(&mut scenario);
+    let remedy = scenario
+        .add_enchantment_from_oracle(P0, "Tainted Remedy", TAINTED_REMEDY)
+        .id();
+    scenario.add_creature_from_oracle(P2, "Doctor Strange, Surgeon", 2, 2, DOCTOR_STRANGE);
+    scenario.add_artifact_from_oracle(P3, "Phial of Galadriel", PHIAL_OF_GALADRIEL);
+    scenario.with_life(P2, 5);
+    scenario.with_life(P3, 5);
+    let mut runner = scenario.build();
+    assert_eq!(team_life_total(runner.state(), P2), 10);
+    let p0_before = runner.life(P0);
+
+    let card_id = runner.state().objects[&silence].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: silence,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast should start");
+    let mut saw_optional_cost = false;
+    let mut prompt_order = Vec::new();
+    for _ in 0..16 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                saw_optional_cost = true;
+                runner
+                    .act(GameAction::DecideOptionalCost { index: 0 })
+                    .expect("accept the alternative cost");
+            }
+            WaitingFor::ReplacementChoice {
+                player, candidates, ..
+            } => {
+                prompt_order.push(player);
+                assert_eq!(player, P2, "only P2 has competing replacements");
+                let index = candidates
+                    .iter()
+                    .position(|c| c.source_id == remedy)
+                    .expect("Tainted Remedy is a candidate");
+                runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("replacement choice should succeed");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("finalize");
+            }
+            // CR 810.8c: the opposing team ends at -2, so it loses at payment.
+            WaitingFor::GameOver { winner } => {
+                assert_eq!(winner, Some(P0), "the caster's team wins");
+                break;
+            }
+            WaitingFor::Priority { .. } => break,
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(saw_optional_cost, "alternative cost must be offered");
+    assert_eq!(
+        prompt_order,
+        vec![P2],
+        "P2 orders Tainted Remedy against Doctor Strange; P3 gets no Phial choice"
+    );
+    assert_eq!(runner.life(P2), 5 - 6, "P2's gain became a 6-point loss");
+    assert_eq!(
+        runner.life(P3),
+        5 - 6,
+        "P3's gain became a 6-point loss, not 12"
+    );
+    // CR 810.9: the two losses land on the shared total, 10 - 6 - 6.
+    assert_eq!(runner.life(P2) + runner.life(P3), -2);
+    assert_eq!(runner.life(P0), p0_before, "the caster gains nothing");
+    assert!(!tapped(&runner, forest), "no mana spent");
 }

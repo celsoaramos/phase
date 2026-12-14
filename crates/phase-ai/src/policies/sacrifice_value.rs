@@ -99,7 +99,8 @@ impl SacrificeValuePolicy {
 
         let Effect::Sacrifice {
             target,
-            count: QuantityExpr::Fixed { value: 1 },
+            count:
+                engine::types::ability::SacrificeSelection::Count(QuantityExpr::Fixed { value: 1 }),
             ..
         } = &ability.effect
         else {
@@ -705,7 +706,7 @@ mod tests {
         let mut sacrifice = ResolvedAbility::new(
             Effect::Sacrifice {
                 target: TargetFilter::Typed(TypedFilter::creature()),
-                count: QuantityExpr::Fixed { value: 1 },
+                count: QuantityExpr::Fixed { value: 1 }.into(),
                 min_count: 0,
             },
             Vec::new(),
@@ -723,15 +724,20 @@ mod tests {
             PlayerId(0),
         )));
         state.push_optional_effect_frame(engine::types::OptionalEffectFrame {
+            parked_poll: None,
             ability: Box::new(sacrifice),
             trigger_event: None,
             trigger_events: Vec::new(),
             trigger_match_count: None,
+            damage_total: None,
             return_result_occurrence: None,
+            replacement_action: None,
+            prompt_owner: engine::types::OptionalEffectPromptOwner::Frame,
         });
         state.waiting_for = WaitingFor::OptionalEffectChoice {
             player: PlayerId(0),
             source_id: source,
+            source_display_name: Default::default(),
             decision_subject_id: None,
             description: Some("You may sacrifice a creature. If you do, draw a card.".to_string()),
             may_trigger_key: None,
@@ -1251,17 +1257,21 @@ mod tests {
             waiting_for: WaitingFor::WardSacrificeChoice {
                 player: PlayerId(0),
                 permanents: vec![land, artifact],
-                pending_effect: Box::new(ResolvedAbility::new(
-                    Effect::Draw {
-                        count: QuantityExpr::Fixed { value: 1 },
-                        target: engine::types::ability::TargetFilter::Controller,
-                    },
-                    Vec::new(),
-                    ObjectId(200),
-                    PlayerId(1),
-                )),
+                pending_effect: Box::new(
+                    ResolvedAbility::new(
+                        Effect::Draw {
+                            count: QuantityExpr::Fixed { value: 1 },
+                            target: engine::types::ability::TargetFilter::Controller,
+                        },
+                        Vec::new(),
+                        ObjectId(200),
+                        PlayerId(1),
+                    )
+                    .into(),
+                ),
                 remaining: 1,
                 min_total_power: None,
+                trigger_event: None,
             },
             candidates: Vec::new(),
         };

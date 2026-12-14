@@ -127,7 +127,7 @@ fn arm_committed_session(state: &mut GameState) {
             .collect(),
         cursor: 0,
         representatives: BTreeSet::from([P0]),
-        verified_pass_representatives: BTreeSet::new(),
+        verified_pass_owners: BTreeSet::new(),
         budget: StackResolutionBudget::Unlimited,
         policy: StackResolutionPolicy::Committed,
         auto_pass_overlay: StackResolutionAutoPassOverlay {
@@ -187,7 +187,7 @@ fn bogwater_life_gain_batch_claims_every_gain_at_its_consumer_occurrence() {
     let totals: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
-            GameEvent::LifeChanged { new_total, .. } => Some(new_total.0),
+            GameEvent::LifeChanged { new_total, .. } => Some(new_total.total()),
             _ => None,
         })
         .collect();
@@ -231,10 +231,9 @@ fn bogwater_life_gain_batch_claims_every_gain_at_its_consumer_occurrence() {
 const BITTER_TRIUMPH_ORACLE: &str = "As an additional cost to cast this spell, discard a card or pay 3 life.\nDestroy target creature or planeswalker.";
 
 fn printing(set_code: &str) -> DisplayOnly<Option<SharedPrinting>> {
-    DisplayOnly::new(Some(SharedPrinting::new(CardPrinting {
-        set_code: set_code.to_string(),
-        collector_number: "1".to_string(),
-    })))
+    DisplayOnly::new(Some(SharedPrinting::new(CardPrinting::owner(
+        set_code, "1",
+    ))))
 }
 
 fn stamp(state: &mut GameState, id: ObjectId, set_code: &str) {
@@ -244,6 +243,39 @@ fn stamp(state: &mut GameState, id: ObjectId, set_code: &str) {
         .expect("the stamped object exists");
     object.printing = printing(set_code);
     object.base_printing = printing(set_code);
+}
+
+#[test]
+fn automatic_provenance_changes_display_but_not_rules_identity() {
+    let mut owner = GameState::new_two_player(271);
+    let id = engine::game::zones::create_object(
+        &mut owner,
+        CardId(1),
+        P0,
+        "Forest".into(),
+        Zone::Battlefield,
+    );
+    stamp(&mut owner, id, "m21");
+    let mut automatic = owner.clone();
+    let object = automatic.objects.get_mut(&id).unwrap();
+    let mut printing = object.printing.get().as_ref().unwrap().as_ref().clone();
+    printing.automatic_art_catalog_version = std::num::NonZeroU8::new(1);
+    let printing = SharedPrinting::new(printing);
+    object.printing = DisplayOnly::new(Some(printing.clone()));
+    object.base_printing = DisplayOnly::new(Some(printing));
+    assert_ne!(
+        serde_json::to_value(&owner).unwrap(),
+        serde_json::to_value(&automatic).unwrap()
+    );
+    assert_eq!(
+        rules_projection(&owner).unwrap(),
+        rules_projection(&automatic).unwrap()
+    );
+    automatic.players[0].life -= 1;
+    assert_ne!(
+        rules_projection(&owner).unwrap(),
+        rules_projection(&automatic).unwrap()
+    );
 }
 
 fn set_code(state: &GameState, id: ObjectId) -> Option<String> {
@@ -753,7 +785,7 @@ fn discard_cast(code: &str) -> (GameRunner, ObjectId, ObjectId) {
     (runner, spell, fodder)
 }
 
-fn pay_by_discarding(runner: &mut GameRunner, spell: ObjectId, fodder: ObjectId) {
+fn pay_by_discarding(runner: &mut GameRunner, spell: ObjectId) {
     let card_id = runner.state().objects[&spell].card_id;
     runner
         .act(GameAction::CastSpell {
@@ -772,13 +804,10 @@ fn pay_by_discarding(runner: &mut GameRunner, spell: ObjectId, fodder: ObjectId)
         runner.state().waiting_for
     );
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("choose to discard");
-    runner
-        .act(GameAction::SelectCards {
-            cards: vec![fodder],
-        })
-        .expect("discard the fodder");
+    // CR 701.9b + CR 400.2: the fodder is the only other card in hand, so the
+    // discard is forced and the cast goes straight to mana payment.
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::ManaPayment { .. }),
         "reach: the cast waits at mana payment, got {:?}",
@@ -801,7 +830,7 @@ fn cancelling_a_discard_paid_cast_returns_the_printed_card_exactly() {
         "reach: no record before the cast"
     );
 
-    pay_by_discarding(&mut runner, spell, fodder);
+    pay_by_discarding(&mut runner, spell);
     assert_eq!(
         runner.state().objects[&fodder].zone,
         Zone::Graveyard,
@@ -831,8 +860,8 @@ fn cancelling_a_discard_paid_cast_returns_the_printed_card_exactly() {
     );
 
     // Twins that differ only in the discarded card's printing are one state.
-    let (mut twin, twin_spell, twin_fodder) = discard_cast("STBB");
-    pay_by_discarding(&mut twin, twin_spell, twin_fodder);
+    let (mut twin, twin_spell, _) = discard_cast("STBB");
+    pay_by_discarding(&mut twin, twin_spell);
     assert!(
         runner.state() == twin.state(),
         "CR 104.4b: printing-only discard casts are one state"
@@ -1651,7 +1680,7 @@ fn a_printing_never_chooses_between_rules_identical_occurrences() {
             (turn, twin_index),
             "{label} (iii): the stack carrier keeps its stamp"
         );
-        let GameEvent::ZoneChanged { record, .. } = &both.deferred_entry_events[0] else {
+        let GameEvent::ZoneChanged { record, .. } = &both.deferred_entry_events[0].event else {
             panic!("{label} (iii): the copy is a zone-change event");
         };
         assert_eq!(stamps(record), (turn, row), "{label} (iii): the copy too");
@@ -1871,7 +1900,7 @@ fn fast_paths_keep_their_structure() {
         })
         .expect("printing-only carriers of one key agree");
         assert_bound(&pair, turn, row, &format!("{label}: printing-only pair"));
-        let GameEvent::ZoneChanged { record, .. } = &pair.deferred_entry_events[0] else {
+        let GameEvent::ZoneChanged { record, .. } = &pair.deferred_entry_events[0].event else {
             panic!("{label}: the copy is a zone-change event");
         };
         assert_eq!(stamps(record), (turn, row));

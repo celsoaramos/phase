@@ -21,12 +21,14 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::stack;
 use engine::types::ability::{
-    ChoiceType, ChosenAttribute, Effect, ReplacementMode, ResolvedAbility, TargetFilter, TargetRef,
+    ChoiceType, ChosenAttribute, ContinuousModification, CopiableValues, Effect, ReplacementMode,
+    ResolvedAbility, StaticDefinition, TargetFilter, TargetRef,
 };
 use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::game_state::{ReplacementChoiceKind, StackEntry, StackEntryKind};
-use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::identifiers::ObjectIncarnationRef;
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
 use engine::types::proposed_event::EtbTapState;
 use engine::types::replacements::ReplacementEvent;
 
@@ -211,6 +213,7 @@ fn push_own_trigger(runner: &mut GameRunner, source: ObjectId, controller: Playe
                 description: None,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -601,7 +604,12 @@ fn phased_protector_board(phase_out: &[PlayerId]) -> (GameRunner, ObjectId) {
             "phase_out_player must actually transition {seat:?}"
         );
     }
-    engine::game::elimination::eliminate_player(runner.state_mut(), PlayerId(2), &mut events);
+    engine::game::elimination::eliminate_player(
+        runner.state_mut(),
+        PlayerId(2),
+        engine::types::events::LossReason::Conceded,
+        &mut events,
+    );
     assert!(
         runner.state().players[2].is_eliminated,
         "P2 must read as eliminated"
@@ -697,6 +705,60 @@ fn defeat_siege_in_combat(
     graveyard_creature: bool,
     p1_real_permanents: &[&str],
 ) -> (GameRunner, ObjectId, Vec<GameEvent>) {
+    let c = defeat_siege_with_attackers(
+        name,
+        &[(attacker_power, first_strike)],
+        graveyard_creature,
+        p1_real_permanents,
+    );
+    (c.runner, c.battle, c.events)
+}
+
+/// The outcome of `defeat_siege_with_attackers`.
+struct SiegeCombat {
+    runner: GameRunner,
+    battle: ObjectId,
+    /// Every event after the attack declaration through the damage action
+    /// that removed the last defense counter.
+    events: Vec<GameEvent>,
+    /// Set when, after any drive-loop action, the battle still had defense
+    /// counters while the stack held a triggered ability from the battle.
+    stack_had_siege_trigger_before_zero: bool,
+}
+
+fn defense(runner: &GameRunner, battle: ObjectId) -> u32 {
+    runner.state().objects[&battle]
+        .counters
+        .get(&CounterType::Defense)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn siege_triggers_on_stack(runner: &GameRunner, battle: ObjectId) -> usize {
+    runner
+        .state()
+        .stack
+        .iter()
+        .filter(|entry| {
+            matches!(
+                &entry.kind,
+                StackEntryKind::TriggeredAbility { source_id, .. } if *source_id == battle
+            )
+        })
+        .count()
+}
+
+/// `defeat_siege_in_combat` with one P0 attacker per `(power, first_strike)`
+/// pair, every attacker declared at the battle. Stops once the battle's
+/// defense count is 0 and every trigger has been placed on the stack (trigger
+/// ordering is answered with the identity order; priority is never passed
+/// after the last defense counter leaves).
+fn defeat_siege_with_attackers(
+    name: &str,
+    attackers: &[(i32, bool)],
+    graveyard_creature: bool,
+    p1_real_permanents: &[&str],
+) -> SiegeCombat {
     let db = shared_card_db().expect("integration fixture must be present");
 
     let mut scenario = GameScenario::new();
@@ -708,40 +770,55 @@ fn defeat_siege_in_combat(
         scenario.add_real_card(P1, real_name, Zone::Battlefield, db);
     }
     let battle = scenario.add_real_card(P0, name, Zone::Battlefield, db);
-    let attacker = {
-        let mut builder =
-            scenario.add_creature(P0, "Siege Breaker", attacker_power, attacker_power);
-        if first_strike {
-            builder.with_keyword(Keyword::FirstStrike);
-        }
-        builder.id()
-    };
+    let attacker_ids: Vec<ObjectId> = attackers
+        .iter()
+        .map(|&(attacker_power, first_strike)| {
+            let mut builder =
+                scenario.add_creature(P0, "Siege Breaker", attacker_power, attacker_power);
+            if first_strike {
+                builder.with_keyword(Keyword::FirstStrike);
+            }
+            builder.id()
+        })
+        .collect();
 
     let mut runner = scenario.build();
 
-    if first_strike {
-        assert!(
-            runner.state().objects[&attacker].has_keyword(&Keyword::FirstStrike),
-            "CR 510.4: the attacker must have first strike for the first-strike \
-             damage step to be exercised"
-        );
+    for (&attacker, &(_, first_strike)) in attacker_ids.iter().zip(attackers) {
+        if first_strike {
+            assert!(
+                runner.state().objects[&attacker].has_keyword(&Keyword::FirstStrike),
+                "CR 510.4: the attacker must have first strike for the first-strike \
+                 damage step to be exercised"
+            );
+        }
     }
 
-    // Attacker must be combat-ready (not summoning sick).
+    // Attackers must be combat-ready (not summoning sick).
     {
         let turn = runner.state().turn_number.saturating_sub(1);
-        runner
-            .state_mut()
-            .objects
-            .get_mut(&attacker)
-            .unwrap()
-            .entered_battlefield_turn = Some(turn);
+        for attacker in &attacker_ids {
+            runner
+                .state_mut()
+                .objects
+                .get_mut(attacker)
+                .unwrap()
+                .entered_battlefield_turn = Some(turn);
+        }
     }
 
-    // Reach guards: `name` really is a Siege with defense counters and a back
-    // face to transform into.
+    drive_siege_defeat(runner, battle, &attacker_ids)
+}
+
+fn drive_siege_defeat(
+    mut runner: GameRunner,
+    battle: ObjectId,
+    attacker_ids: &[ObjectId],
+) -> SiegeCombat {
+    // Reach guards: this is a Siege with defense counters and a back face.
     {
         let obj = &runner.state().objects[&battle];
+        let name = &obj.name;
         assert!(
             obj.card_types.core_types.contains(&CoreType::Battle),
             "{name} must be a Battle"
@@ -798,15 +875,24 @@ fn defeat_siege_in_combat(
 
     runner
         .act(GameAction::DeclareAttackers {
-            attacks: vec![(attacker, AttackTarget::Battle(battle))],
+            attacks: attacker_ids
+                .iter()
+                .map(|&attacker| (attacker, AttackTarget::Battle(battle)))
+                .collect(),
             bands: vec![],
         })
         .expect("attacking a battle controlled by you but protected by an opponent is legal");
 
     let mut events = Vec::new();
-    let mut damage_dealt = false;
-    for _ in 0..12 {
-        if damage_dealt {
+    let mut stack_had_siege_trigger_before_zero = false;
+    let mut defeated = false;
+    for _ in 0..24 {
+        // Stop once the last defense counter is gone and every trigger it
+        // caused has been placed (no ordering prompt left open).
+        if defense(&runner, battle) == 0
+            && !matches!(runner.state().waiting_for, WaitingFor::OrderTriggers { .. })
+        {
+            defeated = true;
             break;
         }
         match runner.state().waiting_for.clone() {
@@ -820,27 +906,121 @@ fn defeat_siege_in_combat(
             }
             WaitingFor::Priority { .. } => {
                 let result = runner.act(GameAction::PassPriority).expect("pass priority");
-                damage_dealt = result.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        GameEvent::CounterRemoved {
-                            object_id,
-                            counter_type: CounterType::Defense,
-                            ..
-                        } if *object_id == battle
-                    )
-                });
+                events.extend(result.events);
+            }
+            // CR 603.3b: several triggers from one controller are ordered;
+            // the identity order places them without passing priority.
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                let result = runner
+                    .act(GameAction::OrderTriggers {
+                        order: (0..triggers.len()).collect(),
+                    })
+                    .expect("order triggers");
                 events.extend(result.events);
             }
             other => panic!("unexpected wait while driving combat: {other:?}"),
         }
+        if defense(&runner, battle) > 0 && siege_triggers_on_stack(&runner, battle) > 0 {
+            stack_had_siege_trigger_before_zero = true;
+        }
     }
     assert!(
-        damage_dealt,
+        defeated,
         "combat damage must have removed the Siege's last defense counter"
     );
 
-    (runner, battle, events)
+    SiegeCombat {
+        runner,
+        battle,
+        events,
+        stack_had_siege_trigger_before_zero,
+    }
+}
+
+fn defense_removals(events: &[GameEvent], battle: ObjectId) -> Vec<u32> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::CounterRemoved {
+                object_id,
+                counter_type: CounterType::Defense,
+                count,
+                ..
+            } if *object_id == battle => Some(*count),
+            _ => None,
+        })
+        .collect()
+}
+
+/// CR 510.2 + CR 603.2c + CR 310.12b (U6 discriminator): two attackers deal
+/// their combat damage to one Siege simultaneously. Each assignment removes
+/// defense counters in its own `CounterRemoved` event (3 -> 1 -> 0), but the
+/// two events are one simultaneous batch, so "the last defense counter is
+/// removed" happens once: exactly one victory trigger.
+#[test]
+fn two_attackers_defeating_a_siege_trigger_its_victory_once() {
+    let SiegeCombat {
+        mut runner,
+        battle,
+        events,
+        ..
+    } = defeat_siege_with_attackers(
+        "Invasion of Gobakhan",
+        &[(2, false), (2, false)],
+        false,
+        &[],
+    );
+
+    // Reach guards: both attackers' damage removed defense counters, in two
+    // removal events, and none is left.
+    assert_eq!(
+        defense_removals(&events, battle).len(),
+        2,
+        "each attacker's damage removes defense counters in its own event"
+    );
+    assert_eq!(defense(&runner, battle), 0);
+    // Discriminator.
+    assert_eq!(
+        siege_triggers_on_stack(&runner, battle),
+        1,
+        "the last defense counter is removed once, so the Siege triggers once"
+    );
+
+    resolve_victory(&mut runner, battle, true);
+    let obj = &runner.state().objects[&battle];
+    assert_eq!(obj.name, "Lightshield Array");
+    assert!(obj.transformed);
+    assert_eq!(obj.zone, Zone::Battlefield);
+}
+
+/// CR 510.4 + CR 310.12b + CR 603.2c (regression guard; passes at base): a
+/// first-strike attacker and a regular attacker defeat one Siege across the
+/// two combat-damage steps, which are two separate batches. The first step
+/// (3 -> 1) removes no "last" counter; the second (1 -> 0, clamped to 1)
+/// does, so the Siege triggers exactly once, in the second step. Guards the
+/// per-batch fold against folding across batches or firing on a non-zero
+/// batch.
+#[test]
+fn first_strike_and_regular_damage_defeat_a_siege_once_in_the_second_step() {
+    let SiegeCombat {
+        runner,
+        battle,
+        events,
+        stack_had_siege_trigger_before_zero,
+    } = defeat_siege_with_attackers("Invasion of Gobakhan", &[(2, true), (2, false)], false, &[]);
+
+    // Reach guard: two batches, the first removing 2 and the second 1.
+    assert_eq!(defense_removals(&events, battle), vec![2, 1]);
+    assert_eq!(defense(&runner, battle), 0);
+    assert!(
+        !stack_had_siege_trigger_before_zero,
+        "the first-strike batch left a defense counter, so nothing triggered"
+    );
+    assert_eq!(
+        siege_triggers_on_stack(&runner, battle),
+        1,
+        "the second batch removed the last defense counter once"
+    );
 }
 
 /// Drive from the post-damage decision point through the Siege's CR 310.12b
@@ -1200,6 +1380,200 @@ fn siege_victory_cast_offers_back_face_copy_replacement_invasion_of_amonkhet() {
     assert_eq!(obj.power, Some(4));
     assert_eq!(obj.toughness, Some(4));
     assert!(!runner2.state().liminal_entries.contains_key(&battle2));
+}
+
+fn lazotep_convert_copying_snapping_voidcraw() -> (GameRunner, ObjectId, ObjectId) {
+    let db = shared_card_db().expect("the committed integration card fixture is required");
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let battle = scenario.add_real_card(P0, "Invasion of Amonkhet", Zone::Battlefield, db);
+    let attacker = scenario.add_real_card(P0, "Colossal Dreadmaw", Zone::Battlefield, db);
+    let decoy = scenario.add_real_card(P0, "Grizzly Bears", Zone::Graveyard, db);
+    let donor = scenario.add_real_card(P1, "Snapping Voidcraw", Zone::Graveyard, db);
+    let SiegeCombat {
+        mut runner, events, ..
+    } = drive_siege_defeat(scenario.build(), battle, &[attacker]);
+    assert_eq!(defense(&runner, battle), 0);
+    assert!(!defense_removals(&events, battle).is_empty());
+    assert_eq!(siege_triggers_on_stack(&runner, battle), 1);
+
+    // CR 310.12b + CR 614.12: The victory trigger casts the back face.
+    // The offered entry replacement must belong to Lazotep Convert.
+    let definition = runner.state().objects[&battle]
+        .back_face
+        .as_ref()
+        .expect("the Siege has a back face")
+        .replacement_definitions
+        .get(0)
+        .expect("Lazotep Convert has an entry replacement");
+    let copy_description = definition
+        .description
+        .clone()
+        .expect("entry replacement description");
+    let cast_events = resolve_victory(&mut runner, battle, true);
+    assert!(cast_events.iter().any(|event| matches!(
+        event, GameEvent::SpellCast { object_id, controller: P0, .. } if *object_id == battle
+    )));
+    let WaitingFor::ReplacementChoice {
+        player: P0,
+        kind: ReplacementChoiceKind::OptionalBranch,
+        candidates,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected P0's Lazotep Convert entry replacement: {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(candidates.len(), 2);
+    assert_eq!(candidates[0].source_id, battle);
+    assert_eq!(candidates[0].description, copy_description);
+    assert_eq!(candidates[1].description, "Decline");
+    runner
+        .act(GameAction::ChooseReplacement { index: 0 })
+        .expect("accept Lazotep Convert's copy replacement");
+
+    let WaitingFor::CopyTargetChoice {
+        player: P0,
+        source_id,
+        valid_targets,
+        ..
+    } = &runner.state().waiting_for
+    else {
+        panic!(
+            "expected P0's graveyard creature choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*source_id, battle);
+    assert_eq!(valid_targets.len(), 2);
+    assert!(valid_targets.contains(&donor));
+    assert!(valid_targets.contains(&decoy));
+    assert!(runner.state().graveyard_of(P1).contains(&donor));
+    assert!(runner.state().graveyard_of(P0).contains(&decoy));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(donor)),
+        })
+        .expect("choose the offered Snapping Voidcraw in the opponent's graveyard");
+
+    assert_eq!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    );
+    assert!(runner.state().stack.is_empty());
+    assert!(runner.state().graveyard_of(P1).contains(&donor));
+    let original = &runner.state().objects[&donor];
+    let copy = &runner.state().objects[&battle];
+    let snapshot = lazotep_copy_values(&runner, battle);
+
+    // CR 707.2 + CR 707.9b: the selected card supplies the unmodified
+    // characteristics. The copy exception sets 4/4 and adds Zombie.
+    assert_eq!(copy.zone, Zone::Battlefield);
+    assert_eq!(copy.controller, P0);
+    for name in [&copy.name, &snapshot.name] {
+        assert_eq!(name, "Snapping Voidcraw");
+    }
+    let printed_cost = ManaCost::Cost {
+        generic: 1,
+        shards: vec![ManaCostShard::Green, ManaCostShard::Blue],
+    };
+    assert_eq!(original.mana_cost, printed_cost);
+    assert_eq!(copy.mana_cost, printed_cost);
+    assert_eq!(snapshot.mana_cost, printed_cost);
+    for (power, toughness, types, abilities) in [
+        (
+            copy.power,
+            copy.toughness,
+            &copy.card_types,
+            copy.abilities.as_slice(),
+        ),
+        (
+            snapshot.power,
+            snapshot.toughness,
+            &snapshot.card_types,
+            snapshot.abilities.as_slice(),
+        ),
+    ] {
+        assert_eq!((power, toughness), (Some(4), Some(4)));
+        assert_eq!(types.core_types, [CoreType::Creature]);
+        let mut subtypes = types.subtypes.clone();
+        subtypes.sort_unstable();
+        assert_eq!(subtypes, ["Eldrazi", "Turtle", "Zombie"]);
+        assert_eq!(abilities.len(), 2);
+        for (copied, printed) in abilities.iter().zip(original.abilities.iter()) {
+            assert_eq!(copied.effect, printed.effect);
+            assert_eq!(copied.cost, printed.cost);
+        }
+    }
+    (runner, battle, donor)
+}
+
+fn lazotep_copy_values(runner: &GameRunner, battle: ObjectId) -> &CopiableValues {
+    let state = runner.state();
+    let recipient = &state.objects[&battle];
+    let copy = recipient
+        .layer1_copy_effect
+        .expect("the chosen copy supplies layer 1");
+    let effect = state
+        .transient_continuous_effects
+        .iter()
+        .find(|effect| effect.id == copy.continuous_effect_id)
+        .expect("find the effect that supplies the copy's live values");
+    assert_eq!(
+        effect.affected_recipient,
+        Some(ObjectIncarnationRef::of(battle, recipient.incarnation)),
+    );
+    let ContinuousModification::CopyValues { values, .. } =
+        &effect.modifications[copy.modification_index]
+    else {
+        panic!("layer 1 must bind a CopyValues snapshot");
+    };
+    values
+}
+
+fn is_devoid_cda(definition: &StaticDefinition) -> bool {
+    definition.characteristic_defining
+        && definition.modifications.as_slice()
+            == [ContinuousModification::SetColor { colors: vec![] }]
+}
+
+// CR 702.114a + CR 707.9d: Providing a color excludes both Devoid and the
+// definition that would make the copied permanent colorless.
+#[test]
+fn lazotep_convert_does_not_copy_snapping_voidcraw_devoid() {
+    let (runner, battle, donor) = lazotep_convert_copying_snapping_voidcraw();
+    let donor = &runner.state().objects[&donor];
+    let copy = &runner.state().objects[&battle];
+    let values = lazotep_copy_values(&runner, battle);
+    assert!(donor.has_keyword(&Keyword::Devoid));
+    assert!(donor.static_definitions.iter_all().any(is_devoid_cda));
+    assert!(
+        !values.keywords.contains(&Keyword::Devoid),
+        "the stored Lazotep Convert copy must not retain Devoid",
+    );
+    assert!(!copy.has_keyword(&Keyword::Devoid));
+    assert!(!values.static_definitions.iter().any(is_devoid_cda));
+    assert!(!copy.static_definitions.iter_all().any(is_devoid_cda));
+}
+
+// CR 202.2c + CR 707.9b/d: Without the Devoid CDA the copied cost provides
+// green and blue. The copy's exception adds black to those colors.
+#[test]
+fn lazotep_convert_adds_black_to_snapping_voidcraw_mana_cost_colors() {
+    let (runner, battle, donor) = lazotep_convert_copying_snapping_voidcraw();
+    assert!(runner.state().objects[&donor].color.is_empty());
+    let mut live = runner.state().objects[&battle].color.clone();
+    let mut copiable = lazotep_copy_values(&runner, battle).color.clone();
+    live.sort_unstable();
+    copiable.sort_unstable();
+    let mut expected = [ManaColor::Black, ManaColor::Green, ManaColor::Blue];
+    expected.sort_unstable();
+    assert_eq!(
+        (live.as_slice(), copiable.as_slice()),
+        (expected.as_slice(), expected.as_slice())
+    );
 }
 
 /// (CR 614.12 + CR 614.1d + CR 616.1f): another source's entry replacement

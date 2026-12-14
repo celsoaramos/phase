@@ -1,6 +1,9 @@
 /// Snapshot tests locking current static parser output before/after the IR split.
 /// These verify behavioral parity: identical snapshots before and after the
 /// `parse_static_line_ir` / `lower_static_ir` refactor.
+use crate::parser::oracle::parse_oracle_text;
+use crate::types::ability::Effect;
+
 use super::prelude::*;
 use super::support::*;
 use super::type_change::*;
@@ -686,7 +689,9 @@ fn parses_wayta_damage_caused_doubler() {
     assert_eq!(
         def.mode,
         StaticMode::DoubleTriggers {
-            cause: TriggerCause::ControlledCreatureDealtDamage
+            cause: TriggerCause::ControlledCreature {
+                event: ControlledCreatureEvent::DealtDamage,
+            }
         }
     );
     let Some(TargetFilter::Typed(filter)) = def.affected.as_ref() else {
@@ -908,6 +913,105 @@ fn gandalf_the_white_doubler_static() {
     assert_eq!(filter.controller, Some(ControllerRef::You));
 }
 
+/// CR 603.2d: a creature you control becoming the target (Valiant Emberkin,
+/// CR 115.1) or dealing combat damage to a player (Felix Five-Boots, CR 510.2)
+/// is a typed cause, not `Any`.
+#[test]
+fn controlled_creature_event_doubler_causes() {
+    for (text, event) in [
+        (
+            "If a creature you control becoming the target of a spell or ability causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            ControlledCreatureEvent::BecameTarget,
+        ),
+        (
+            "If a creature you control dealing combat damage to a player causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            ControlledCreatureEvent::DealsCombatDamageToPlayer,
+        ),
+    ] {
+        let def = parse_static_line(text).expect("expected DoubleTriggers static");
+        assert_eq!(
+            def.mode,
+            StaticMode::DoubleTriggers {
+                cause: TriggerCause::ControlledCreature { event }
+            },
+            "{text}"
+        );
+    }
+}
+
+/// CR 603.2d + CR 119.3 + CR 121.1 + CR 116.2b: a doubler whose cause is a
+/// player's action or turning a permanent face up keeps that cause, instead of
+/// the unrestricted `Any` (Dr. Beverly Crusher, Krang, the All-Powerful,
+/// Panoptic Projektor).
+#[test]
+fn player_action_and_face_up_doubler_causes() {
+    for (text, cause) in [
+        (
+            "If you gaining life causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            TriggerCause::PlayerAction {
+                player: PlayerRelation::Controller,
+                action: PlayerCauseAction::GainedLife,
+            },
+        ),
+        (
+            "If a player drawing a card causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            TriggerCause::PlayerAction {
+                player: PlayerRelation::All,
+                action: PlayerCauseAction::DrewCard,
+            },
+        ),
+        (
+            "If turning a face-down permanent face up causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            TriggerCause::TurnedFaceUp,
+        ),
+    ] {
+        let def = parse_static_line(text).expect("expected DoubleTriggers static");
+        assert_eq!(def.mode, StaticMode::DoubleTriggers { cause }, "{text}");
+    }
+}
+
+/// CR 603.2d: a cause clause the parser can't type declines rather than
+/// becoming the unrestricted `Any` cause.
+#[test]
+fn untyped_doubler_cause_clause_declines() {
+    let text = "If a player sacrificing a permanent causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.";
+    assert!(
+        !matches!(
+            parse_static_line(text).map(|def| def.mode),
+            Some(StaticMode::DoubleTriggers { .. })
+        ),
+        "an untyped cause must not lower to a doubler"
+    );
+}
+
+/// CR 603.2d: "another permanent entering" (The Fish Brewer) excludes the
+/// doubler's own entering; "a permanent entering" (Yarok) does not.
+#[test]
+fn another_permanent_entering_doubler_cause_excludes_the_doubler() {
+    for (text, entrant) in [
+        (
+            "If another permanent entering the battlefield causes a triggered ability of a permanent you control to trigger, tap any number of Fish you control. That ability triggers an additional time for each Fish tapped this way.",
+            CausingObject::OtherThanDoubler,
+        ),
+        (
+            "If a permanent entering causes a triggered ability of a permanent you control to trigger, that ability triggers an additional time.",
+            CausingObject::Any,
+        ),
+    ] {
+        let def = parse_static_line(text).expect("expected DoubleTriggers static");
+        assert_eq!(
+            def.mode,
+            StaticMode::DoubleTriggers {
+                cause: TriggerCause::EntersBattlefield {
+                    core_types: vec![],
+                    entrant,
+                }
+            },
+            "{text}"
+        );
+    }
+}
+
 #[test]
 fn hama_pashar_room_ability_doubler_static() {
     let def = parse_static_line("Room abilities of dungeons you own trigger an additional time.")
@@ -945,22 +1049,33 @@ fn echoes_of_eternity_colorless_disjunctive_doubler() {
         );
     };
     assert_eq!(filters.len(), 2, "expected two disjuncts, got {filters:?}");
-    let mut any_branch_is_another = false;
-    for branch in filters {
-        let TargetFilter::Typed(tf) = branch else {
-            panic!("expected Typed disjunct, got {branch:?}");
-        };
+    // CR 112.1: the "colorless spell" disjunct is scoped to the stack, so it
+    // never matches a colorless permanent (Echoes itself included).
+    let TargetFilter::And { filters: spell } = &filters[0] else {
+        panic!(
+            "the spell disjunct must be stack-scoped, got {:?}",
+            filters[0]
+        );
+    };
+    assert_eq!(spell[0], TargetFilter::StackSpell);
+    let TargetFilter::Typed(spell_tf) = &spell[1] else {
+        panic!(
+            "expected the spell's typed characteristics, got {:?}",
+            spell[1]
+        );
+    };
+    let TargetFilter::Typed(permanent_tf) = &filters[1] else {
+        panic!("expected Typed permanent disjunct, got {:?}", filters[1]);
+    };
+    for tf in [spell_tf, permanent_tf] {
         assert_eq!(
             tf.controller,
             Some(ControllerRef::You),
             "each disjunct must keep the shared `you control` scope, got {tf:?}"
         );
-        if tf.properties.contains(&FilterProp::Another) {
-            any_branch_is_another = true;
-        }
     }
     assert!(
-        any_branch_is_another,
+        permanent_tf.properties.contains(&FilterProp::Another),
         "the `another colorless permanent` branch must carry FilterProp::Another"
     );
 }
@@ -1274,4 +1389,229 @@ fn neutral_plural_pronoun_they_becomes_creature_static() {
         }),
         "expected AddKeyword(Vigilance) in {mods:?}"
     );
+}
+
+/// CR 101.2 + CR 109.2 + CR 601.3 + CR 602.5 + CR 605.1a: Verbatim full-card
+/// parse verification for all 4 cards in the temporal-prefix cast+activate
+/// prohibition class: Yuriko, Blade of the Mighty; Hand to Hand; Grand Abolisher;
+/// and Myrel, Shield of Argive. Verifies exact paired `CantCastDuring` +
+/// `CantActivateDuring` AST shapes, `affected` filters (including CR 109.2
+/// `InZone(Battlefield)`), `ActivationExemption`, zero `Unimplemented` effects,
+/// and zero `parse_warnings` (`swallow_check`).
+#[test]
+fn parses_temporal_prefix_cast_activate_class_verbatim() {
+    // 1. Yuriko, Blade of the Mighty
+    let yuriko_oracle = "During combat, players can't cast spells or activate abilities that aren't mana abilities.\nWhenever a creature you control attacks a player alone, it gains double strike until end of turn.";
+    let yuriko = parse_oracle_text(
+        yuriko_oracle,
+        "Yuriko, Blade of the Mighty",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Samurai".to_string()],
+    );
+    assert!(
+        yuriko.parse_warnings.is_empty(),
+        "Yuriko must emit zero parse_warnings, got {:?}",
+        yuriko.parse_warnings
+    );
+    assert_eq!(
+        yuriko.statics.len(),
+        2,
+        "Yuriko must emit 2 statics (CantCastDuring + CantActivateDuring), got {:?}",
+        yuriko.statics
+    );
+    assert_eq!(
+        yuriko.statics[0].mode,
+        StaticMode::CantCastDuring {
+            who: ProhibitionScope::AllPlayers,
+            when: CastingProhibitionCondition::DuringCombat,
+        }
+    );
+    assert_eq!(yuriko.statics[0].affected, None);
+    assert_eq!(
+        yuriko.statics[1].mode,
+        StaticMode::CantActivateDuring {
+            who: ProhibitionScope::AllPlayers,
+            when: CastingProhibitionCondition::DuringCombat,
+            exemption: ActivationExemption::ManaAbilities,
+        }
+    );
+    assert_eq!(yuriko.statics[1].affected, None);
+    assert_eq!(
+        yuriko.triggers.len(),
+        1,
+        "Yuriko must also parse her attack-alone trigger"
+    );
+    let yuriko_exec = yuriko.triggers[0]
+        .execute
+        .as_deref()
+        .expect("Yuriko's attack-alone trigger must carry an execute body");
+    match &*yuriko_exec.effect {
+        Effect::GenericEffect {
+            static_abilities, ..
+        } => assert!(
+            static_abilities.iter().any(|def| {
+                def.modifications
+                    .contains(&ContinuousModification::AddKeyword {
+                        keyword: Keyword::DoubleStrike,
+                    })
+            }),
+            "Yuriko's attack-alone trigger must grant DoubleStrike, got {:?}",
+            static_abilities
+        ),
+        other => panic!(
+            "expected Effect::GenericEffect granting DoubleStrike for Yuriko's trigger, got {other:?}"
+        ),
+    }
+
+    // 2. Hand to Hand
+    let hth_oracle = "During combat, players can't cast instant spells or activate abilities that aren't mana abilities.";
+    let hth = parse_oracle_text(
+        hth_oracle,
+        "Hand to Hand",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(
+        hth.parse_warnings.is_empty(),
+        "Hand to Hand must emit zero parse_warnings, got {:?}",
+        hth.parse_warnings
+    );
+    assert_eq!(hth.statics.len(), 2, "Hand to Hand must emit 2 statics");
+    assert_eq!(
+        hth.statics[0].mode,
+        StaticMode::CantCastDuring {
+            who: ProhibitionScope::AllPlayers,
+            when: CastingProhibitionCondition::DuringCombat,
+        }
+    );
+    assert_eq!(
+        hth.statics[0].affected,
+        Some(TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant)))
+    );
+    assert_eq!(
+        hth.statics[1].mode,
+        StaticMode::CantActivateDuring {
+            who: ProhibitionScope::AllPlayers,
+            when: CastingProhibitionCondition::DuringCombat,
+            exemption: ActivationExemption::ManaAbilities,
+        }
+    );
+    assert_eq!(hth.statics[1].affected, None);
+
+    // 3. Grand Abolisher & 4. Myrel, Shield of Argive
+    let expected_bf_types = TargetFilter::Or {
+        filters: vec![
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact).properties(vec![
+                FilterProp::InZone {
+                    zone: Zone::Battlefield,
+                },
+            ])),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature).properties(vec![
+                FilterProp::InZone {
+                    zone: Zone::Battlefield,
+                },
+            ])),
+            TargetFilter::Typed(TypedFilter::new(TypeFilter::Enchantment).properties(vec![
+                FilterProp::InZone {
+                    zone: Zone::Battlefield,
+                },
+            ])),
+        ],
+    };
+
+    let abolisher_oracle = "During your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, or enchantments.";
+    let abolisher = parse_oracle_text(
+        abolisher_oracle,
+        "Grand Abolisher",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Cleric".to_string()],
+    );
+    assert!(
+        abolisher.parse_warnings.is_empty(),
+        "Grand Abolisher must emit zero parse_warnings, got {:?}",
+        abolisher.parse_warnings
+    );
+    assert_eq!(
+        abolisher.statics.len(),
+        2,
+        "Grand Abolisher must emit 2 statics"
+    );
+    assert_eq!(
+        abolisher.statics[0].mode,
+        StaticMode::CantCastDuring {
+            who: ProhibitionScope::Opponents,
+            when: CastingProhibitionCondition::DuringYourTurn,
+        }
+    );
+    assert_eq!(abolisher.statics[0].affected, None);
+    assert_eq!(
+        abolisher.statics[1].mode,
+        StaticMode::CantActivateDuring {
+            who: ProhibitionScope::Opponents,
+            when: CastingProhibitionCondition::DuringYourTurn,
+            exemption: ActivationExemption::None,
+        }
+    );
+    assert_eq!(
+        abolisher.statics[1].affected,
+        Some(expected_bf_types.clone())
+    );
+
+    let myrel_oracle = "During your turn, your opponents can't cast spells or activate abilities of artifacts, creatures, or enchantments.\nWhenever Myrel attacks, create X 1/1 colorless Soldier artifact creature tokens, where X is the number of Soldiers you control.";
+    let myrel = parse_oracle_text(
+        myrel_oracle,
+        "Myrel, Shield of Argive",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Soldier".to_string()],
+    );
+    assert!(
+        myrel.parse_warnings.is_empty(),
+        "Myrel must emit zero parse_warnings, got {:?}",
+        myrel.parse_warnings
+    );
+    assert_eq!(myrel.statics.len(), 2, "Myrel must emit 2 statics");
+    assert_eq!(
+        myrel.statics[0].mode,
+        StaticMode::CantCastDuring {
+            who: ProhibitionScope::Opponents,
+            when: CastingProhibitionCondition::DuringYourTurn,
+        }
+    );
+    assert_eq!(
+        myrel.statics[1].mode,
+        StaticMode::CantActivateDuring {
+            who: ProhibitionScope::Opponents,
+            when: CastingProhibitionCondition::DuringYourTurn,
+            exemption: ActivationExemption::None,
+        }
+    );
+    assert_eq!(myrel.statics[1].affected, Some(expected_bf_types));
+    assert_eq!(
+        myrel.triggers.len(),
+        1,
+        "Myrel must parse her Soldier-token attack trigger"
+    );
+    let myrel_exec = myrel.triggers[0]
+        .execute
+        .as_deref()
+        .expect("Myrel's attack trigger must carry an execute body");
+    match &*myrel_exec.effect {
+        Effect::Token {
+            name, types, count, ..
+        } => {
+            assert_eq!(name, "Soldier");
+            assert!(types.iter().any(|ty| ty == "Artifact"));
+            assert!(types.iter().any(|ty| ty == "Creature"));
+            assert!(types.iter().any(|ty| ty == "Soldier"));
+            assert!(
+                !matches!(count, QuantityExpr::Fixed { .. }),
+                "Myrel's token count must be dynamic (X Soldiers you control), got {count:?}"
+            );
+        }
+        other => panic!("expected Effect::Token for Myrel's attack trigger, got {other:?}"),
+    }
 }

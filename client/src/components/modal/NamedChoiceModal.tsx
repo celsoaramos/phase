@@ -3,12 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { motion } from "framer-motion";
 
+import { CardTextboxPreview } from "./CardTextboxPreview.tsx";
 import { ChoiceOverlay, ConfirmButton } from "./ChoiceOverlay.tsx";
 import { useGameDispatch } from "../../hooks/useGameDispatch.ts";
+import { useGameStore } from "../../stores/gameStore.ts";
 import { useSeatColor } from "../../hooks/useSeatColor.ts";
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { getCardNames } from "../../services/cardNames.ts";
+import { searchNames } from "../../services/cardNameSearch.ts";
 import {
   getPlayerDisplayName,
   useMultiplayerStore,
@@ -172,7 +175,7 @@ function CardNameSearch({ title, subtitle, onConfirm }: CardNameSearchProps) {
   const dispatch = useGameDispatch();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
-  const [allNames, setAllNames] = useState<string[]>([]);
+  const [allNames, setAllNames] = useState<readonly string[]>([]);
   const [highlightIndex, setHighlightIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -186,19 +189,7 @@ function CardNameSearch({ title, subtitle, onConfirm }: CardNameSearchProps) {
 
   const matches = useMemo(() => {
     if (query.length < 2) return [];
-    const lower = query.toLowerCase();
-    const prefix: string[] = [];
-    const substring: string[] = [];
-    for (const name of allNames) {
-      const nameLower = name.toLowerCase();
-      if (nameLower.startsWith(lower)) {
-        prefix.push(name);
-      } else if (nameLower.includes(lower)) {
-        substring.push(name);
-      }
-      if (prefix.length + substring.length >= MAX_RESULTS) break;
-    }
-    return [...prefix, ...substring].slice(0, MAX_RESULTS);
+    return searchNames(allNames, query, MAX_RESULTS);
   }, [query, allNames]);
 
   // Reset highlight when matches change
@@ -335,9 +326,17 @@ const FILTERABLE_OPTION_THRESHOLD = 12;
 function ButtonGrid({ data, typeKey }: { data: OptionChoice["data"]; typeKey: string }) {
   const { t } = useTranslation("game");
   const dispatch = useGameDispatch();
+  const suggestions = useGameStore((s) => s.gameState?.derived?.named_choice_suggestions);
   const [selected, setSelected] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
+  // CR 608.2c + CR 608.2d: a per-object choice ("for each of those permanents,
+  // choose a different opponent") publishes the object the answer is for;
+  // render it through the shared card display, nothing derived client-side.
+  const subjectId = "decision_subject_id" in data ? data.decision_subject_id : undefined;
+  const subject = useGameStore((s) =>
+    subjectId == null ? undefined : s.gameState?.objects[subjectId],
+  );
 
   const handleConfirm = useCallback(() => {
     if (selected !== null) {
@@ -350,10 +349,17 @@ function ButtonGrid({ data, typeKey }: { data: OptionChoice["data"]; typeKey: st
   const showFilter = !isPlayerChoice && data.options.length > FILTERABLE_OPTION_THRESHOLD;
 
   const visibleOptions = useMemo(() => {
-    if (!showFilter || query.trim() === "") return data.options;
+    if (query.trim() === "") {
+      // Suggestions only lead a list the player can also search, so every
+      // legal option stays reachable.
+      return showFilter && typeKey === "CreatureType" && suggestions?.length
+        ? suggestions
+        : data.options;
+    }
+    if (!showFilter) return data.options;
     const lower = query.trim().toLowerCase();
     return data.options.filter((option) => option.toLowerCase().includes(lower));
-  }, [showFilter, query, data.options]);
+  }, [showFilter, query, data.options, suggestions, typeKey]);
 
   return (
     <ChoiceOverlay
@@ -363,6 +369,15 @@ function ButtonGrid({ data, typeKey }: { data: OptionChoice["data"]; typeKey: st
       maxWidthClassName="max-w-3xl"
       footer={<ConfirmButton onClick={handleConfirm} disabled={selected === null} />}
     >
+      {subject && (
+        <div className="mx-auto mb-4 w-full max-w-sm px-6" data-testid="named-choice-subject">
+          <CardTextboxPreview
+            cardName={subject.name}
+            ownerPrinting={subject.printing}
+            ownerPrintedRef={subject.printed_ref}
+          />
+        </div>
+      )}
       {showFilter && (
         <div className="mx-auto mb-4 w-full max-w-md">
           <input

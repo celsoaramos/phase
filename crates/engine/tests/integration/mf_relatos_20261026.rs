@@ -169,7 +169,9 @@ fn drive_to_optional(runner: &mut GameRunner, niv: ObjectId) {
 
 fn accept(runner: &mut GameRunner, accept: bool) {
     let action = match runner.state().waiting_for {
-        WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost { pay: accept },
+        WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+            index: usize::from(!accept),
+        },
         _ => GameAction::DecideOptionalEffect { accept },
     };
     runner.act(action).expect("answer the optional prompt");

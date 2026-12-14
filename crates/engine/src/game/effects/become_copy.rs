@@ -1,3 +1,4 @@
+use crate::database::synthesis::install_changeling_cda_for_keywords;
 use crate::game::effects::token_copy::{copies_own_source, copy_source, CopySourceReferent};
 use crate::game::filter::{matches_target_filter, FilterContext};
 use crate::game::game_object::DisplayIdentity;
@@ -14,7 +15,9 @@ use crate::types::game_state::{
     GameState, PendingCounterAddition, PendingEffectResolved, TransientContinuousEffectBindings,
 };
 use crate::types::identifiers::{ObjectId, ObjectIncarnationRef};
+use crate::types::keywords::Keyword;
 use crate::types::player::PlayerId;
+use crate::types::proposed_event::CounterCause;
 
 /// CR 707.2 / CR 613.1a: Become a copy of target permanent via a layer-1 copy effect.
 pub fn resolve(
@@ -191,8 +194,10 @@ pub(crate) fn apply_precomputed_copy_values(
     // a subsequent copy must still not inherit the source P/T CDA.
     let cda_pruning = super::copy_exception::prune_copy_exception_overridden_cdas(
         &values.static_definitions,
+        &mut values.keywords,
         &additional_modifications,
     );
+    cda_pruning.restore_mana_cost_colors(&mut values.color, &values.mana_cost);
     values.static_definitions = std::sync::Arc::new(cda_pruning.definitions);
 
     // CR 707.9a + CR 707.9b: Ability grants and characteristic modifications
@@ -239,6 +244,7 @@ pub(crate) fn apply_precomputed_copy_values(
             affected_recipient: Some(recipient),
             duration_subject: Some(duration_subject),
             granting_object: None,
+            fixed_affected_set: None,
         },
     );
 
@@ -264,6 +270,9 @@ pub(crate) fn apply_precomputed_copy_values(
             object_id: recipient_id,
             counter_type,
             count,
+            // CR 614.16: copy-entry exceptions are entering-with-counters
+            // placements (replacement-driven entry modification).
+            cause: CounterCause::ReplacementOrPrevention,
         })
         .collect();
         for (index, addition) in additions.iter().cloned().enumerate() {
@@ -272,6 +281,7 @@ pub(crate) fn apply_precomputed_copy_values(
                 object_id,
                 counter_type,
                 count,
+                cause,
             } = addition
             else {
                 continue;
@@ -282,6 +292,7 @@ pub(crate) fn apply_precomputed_copy_values(
                 object_id,
                 counter_type,
                 count,
+                cause,
                 events,
             ) {
                 super::counters::stash_pending_counter_additions(
@@ -461,6 +472,9 @@ impl<'a> CopyExceptionOperation<'a> {
             | ContinuousModification::AssignDamageAsThoughUnblocked
             | ContinuousModification::AssignNoCombatDamage
             | ContinuousModification::ChangeController
+            // CR 613.1b: designation-anchored control is layered (layer 2)
+            // like its source-controller sibling — preserved, not folded.
+            | ContinuousModification::ChangeControllerToDesignation { .. }
             | ContinuousModification::SetBasicLandType { .. }
             | ContinuousModification::SetChosenBasicLandType
             | ContinuousModification::SetChosenName
@@ -643,15 +657,21 @@ impl FoldableCopyException<'_> {
             Self::SetPower { value } => values.power = Some(*value),
             Self::SetToughness { value } => values.toughness = Some(*value),
             Self::AddKeyword { keyword } => {
-                if keyword.instances_must_coexist() {
-                    values.keywords.push(keyword.clone());
-                } else if keyword.overrides_same_kind_on_grant() {
-                    values.keywords.retain(|existing| {
-                        std::mem::discriminant(existing) != std::mem::discriminant(keyword)
-                    });
-                    values.keywords.push(keyword.clone());
-                } else if !values.keywords.contains(keyword) {
-                    values.keywords.push(keyword.clone());
+                crate::game::keywords::grant_keyword_instance_into(
+                    &mut values.keywords,
+                    keyword.clone(),
+                    |keyword| keyword,
+                    crate::game::keywords::RedundantGrant::KeepEarlier,
+                );
+                // CR 702.73a + CR 604.3a: Changeling acquired through a copy effect
+                // (Omni-Changeling's "except it has changeling") is the
+                // characteristic-defining ability, which applies first in layer 4
+                // (CR 613.3), so a later "loses all creature types" outlasts it.
+                if matches!(keyword, Keyword::Changeling) {
+                    install_changeling_cda_for_keywords(
+                        &values.keywords,
+                        std::sync::Arc::make_mut(&mut values.static_definitions),
+                    );
                 }
             }
             Self::GrantAbility { definition } => {
@@ -989,7 +1009,7 @@ mod tests {
         assert_eq!(source.toughness, Some(2));
         assert_eq!(source.color, vec![ManaColor::Green]);
         assert!(source.card_types.core_types.contains(&CoreType::Creature));
-        assert!(source.card_types.subtypes.contains(&"Bear".to_string()));
+        assert!(source.card_types.subtypes.iter().any(|i| i == "Bear"));
         assert!(source.keywords.contains(&Keyword::Trample));
     }
 
@@ -1419,8 +1439,8 @@ mod tests {
 
         let source = state.objects.get(&source_id).unwrap();
         assert_eq!(source.name, "Target Bear");
-        assert!(source.card_types.subtypes.contains(&"Bear".to_string()));
-        assert!(source.card_types.subtypes.contains(&"Bird".to_string()));
+        assert!(source.card_types.subtypes.iter().any(|i| i == "Bear"));
+        assert!(source.card_types.subtypes.iter().any(|i| i == "Bird"));
         assert!(source.keywords.contains(&Keyword::Flying));
     }
 
@@ -2390,12 +2410,11 @@ mod tests {
     }
 
     /// CR 707.9b + CR 707.9d: Machine God's Effigy's `SetCardTypes` copy
-    /// exception provides Artifact as the copied card-type set, so a donor's
-    /// type-defining Changeling CDA is not copied. A later Copy Artifact copy
-    /// must snapshot that pruned copiable-value set rather than restore the
-    /// donor's CDA or its creature subtypes.
+    /// exception provides Artifact as the copied card-type set. Changeling
+    /// defines creature subtypes, so its CDA survives in both copies.
+    /// CR 205.3d: Neither copy can gain creature subtypes without an eligible type.
     #[test]
-    fn machine_gods_effigy_type_replacement_prunes_changeling_cda_for_later_copies() {
+    fn machine_gods_effigy_type_replacement_keeps_changeling_cda_for_later_copies() {
         let mut state = GameState::new_two_player(42);
         state.all_creature_types = vec!["Dragon".to_string(), "Elf".to_string()];
 
@@ -2415,7 +2434,8 @@ mod tests {
             state.objects[&donor]
                 .card_types
                 .subtypes
-                .contains(&"Dragon".to_string()),
+                .iter()
+                .any(|i| i == "Dragon"),
             "reach guard: the donor's characteristic-defining Changeling static must apply"
         );
 
@@ -2447,15 +2467,19 @@ mod tests {
             !copied_effigy
                 .card_types
                 .subtypes
-                .contains(&"Dragon".to_string()),
+                .iter()
+                .any(|i| i == "Dragon"),
             "the noncreature Artifact copy must not retain a creature subtype from the donor CDA"
         );
         assert!(
-            !copied_effigy
+            copied_effigy
                 .static_definitions
                 .iter_all()
-                .any(|definition| definition.characteristic_defining),
-            "CR 707.9d: the type-defining donor CDA must be absent from Effigy's copiable values"
+                .any(|definition| definition.characteristic_defining
+                    && definition
+                        .modifications
+                        .contains(&ContinuousModification::AddAllCreatureTypes)),
+            "Effigy's copiable values must keep the subtype-defining CDA"
         );
 
         let copy_artifact = create_creature(&mut state, 3, PlayerId(0), "Copy Artifact", 0, 0);
@@ -2496,15 +2520,19 @@ mod tests {
             !copied_artifact
                 .card_types
                 .subtypes
-                .contains(&"Dragon".to_string()),
+                .iter()
+                .any(|i| i == "Dragon"),
             "a later Copy Artifact copy must not regain the donor's creature subtype"
         );
         assert!(
-            !copied_artifact
+            copied_artifact
                 .static_definitions
                 .iter_all()
-                .any(|definition| definition.characteristic_defining),
-            "a later Copy Artifact copy must not regain the pruned donor CDA"
+                .any(|definition| definition.characteristic_defining
+                    && definition
+                        .modifications
+                        .contains(&ContinuousModification::AddAllCreatureTypes)),
+            "a later Copy Artifact copy must inherit the subtype-defining CDA"
         );
     }
 

@@ -12,7 +12,10 @@ use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
-fn p1p1(state: &engine::types::game_state::GameState, id: engine::types::identifiers::ObjectId) -> u32 {
+fn p1p1(
+    state: &engine::types::game_state::GameState,
+    id: engine::types::identifiers::ObjectId,
+) -> u32 {
     state.objects[&id]
         .counters
         .get(&CounterType::Plus1Plus1)

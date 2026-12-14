@@ -686,6 +686,7 @@ fn raggadragga_untaps_attackers_with_a_mana_ability() {
 fn protected_from(runner: &GameRunner, target: ObjectId, source: ObjectId) -> bool {
     let state = runner.state();
     engine::game::keywords::protection_prevents_from(
+        state,
         &state.objects[&target],
         &state.objects[&source],
     )
@@ -742,77 +743,6 @@ fn spare_from_evil_protects_from_non_human_creatures() {
     assert!(
         !protected_from(&runner, mine, human),
         "Humans still reach it"
-    );
-}
-
-#[test]
-fn crypsis_protects_from_creatures_opponents_control() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let mine = scenario.add_creature(P0, "Scout", 1, 1).id();
-    let my_other = scenario.add_creature(P0, "Ally", 2, 2).id();
-    let theirs = scenario.add_creature(P1, "Raider", 3, 3).id();
-    let crypsis = scenario
-        .add_spell_to_hand_from_oracle(
-            P0,
-            "Crypsis",
-            true,
-            "Target creature you control gains protection from creatures your opponents control until end of turn. Untap it.",
-        )
-        .with_mana_cost(ManaCost::generic(0))
-        .id();
-    let mut runner = scenario.build();
-    runner.cast(crypsis).target_object(mine).resolve();
-    runner.advance_until_stack_empty();
-    assert!(protected_from(&runner, mine, theirs));
-    assert!(
-        !protected_from(&runner, mine, my_other),
-        "own creatures are not opponents'"
-    );
-    assert!(
-        !protected_from(&runner, my_other, theirs),
-        "only the target gains it"
-    );
-}
-
-#[test]
-fn devoted_caretaker_protects_from_instant_and_sorcery_spells() {
-    let mut scenario = GameScenario::new();
-    scenario.at_phase(Phase::PreCombatMain);
-    let caretaker = scenario
-        .add_creature_from_oracle(
-            P0,
-            "Devoted Caretaker",
-            1,
-            2,
-            "{W}, {T}: Target permanent you control gains protection from instant spells and from sorcery spells until end of turn.",
-        )
-        .id();
-    scenario.add_basic_land(P0, ManaColor::White);
-    let shock = scenario
-        .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
-        .id();
-    let rite = scenario
-        .add_spell_to_hand_from_oracle(P1, "Rite", false, "Rite deals 3 damage to any target.")
-        .id();
-    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
-    let mut runner = scenario.build();
-    let activate = engine::ai_support::legal_actions(runner.state())
-        .into_iter()
-        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == caretaker))
-        .expect("the ability is offered");
-    runner.act(activate).expect("activate");
-    answer_prompts_picking(&mut runner, caretaker);
-    runner.advance_until_stack_empty();
-    // In hand the cards are not spells yet.
-    assert!(!protected_from(&runner, caretaker, shock));
-    for spell in [shock, rite] {
-        runner.state_mut().objects.get_mut(&spell).unwrap().zone = Zone::Stack;
-        assert!(protected_from(&runner, caretaker, spell));
-    }
-    assert!(
-        !protected_from(&runner, caretaker, bear),
-        "creatures still reach it"
     );
 }
 

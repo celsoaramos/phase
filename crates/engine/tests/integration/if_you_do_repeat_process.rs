@@ -86,7 +86,10 @@ fn frugivore_trigger_ability(source: ObjectId) -> ResolvedAbility {
         .find_map(|t| t.execute.clone())
         .expect("Insatiable Frugivore's enters trigger has an execute body");
     assert!(
-        matches!(def.repeat_until, Some(RepeatContinuation::WhileCondition { .. })),
+        matches!(
+            def.repeat_until,
+            Some(RepeatContinuation::WhileCondition { .. })
+        ),
         "precondition: the trigger repeats, got {:?}",
         def.repeat_until
     );
@@ -108,7 +111,12 @@ fn frugivore_repeats_only_while_three_cards_can_be_exiled() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let mut runner = scenario.build();
-    let source = add_card(&mut runner, "Insatiable Frugivore", Zone::Battlefield, false);
+    let source = add_card(
+        &mut runner,
+        "Insatiable Frugivore",
+        Zone::Battlefield,
+        false,
+    );
     for _ in 0..7 {
         add_card(&mut runner, "Opt", Zone::Graveyard, false);
     }

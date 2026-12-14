@@ -79,7 +79,7 @@ fn cast_for_alternative_cost(board: &mut Board) {
     );
     board
         .runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("take the alternative cost");
     match &board.runner.state().waiting_for {
         WaitingFor::PayCost {
@@ -184,7 +184,7 @@ fn ensnare_with_its_printed_cost_is_still_free_for_two_islands() {
 
     cast(&mut runner, ensnare);
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("take the alternative cost");
     runner
         .act(GameAction::SelectCards {

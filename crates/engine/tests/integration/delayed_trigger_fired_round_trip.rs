@@ -152,7 +152,7 @@ fn fired_delayed_triggers_from_an_earlier_turn_round_trip_in_the_order_prompt() 
 fn target_slot_pump_direction_survives_export() {
     use engine::types::game_state::{PtDirection, TargetEffectDetail};
     for direction in [PtDirection::Increase, PtDirection::Decrease] {
-        let detail = TargetEffectDetail::Modification(direction);
+        let detail = TargetEffectDetail::Modification { direction };
         // The persisted state goes through `serde_json::Value`, whose map keeps
         // one value per key.
         let value = serde_json::to_value(detail).expect("detail serializes");
@@ -165,7 +165,9 @@ fn target_slot_pump_direction_survives_export() {
         serde_json::from_str(r#"{"type":"Decrease"}"#).expect("legacy form decodes");
     assert_eq!(
         legacy,
-        TargetEffectDetail::Modification(PtDirection::Decrease)
+        TargetEffectDetail::Modification {
+            direction: PtDirection::Decrease,
+        }
     );
 }
 

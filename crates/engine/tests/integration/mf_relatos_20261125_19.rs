@@ -101,9 +101,9 @@ fn restore_twice_keeps_one_exile_replacement() {
     let (runner, rats, _) = unearthed_then_restored(true);
     let runner = round_trip_rehydrated(&runner, db);
     let defs = &runner.state().objects[&rats].base_replacement_definitions;
-    let runtime = defs
-        .iter()
-        .filter(|def| def.expiry.is_some())
-        .count();
-    assert_eq!(runtime, 1, "a substituição do Unearth não se duplica a cada restauração");
+    let runtime = defs.iter().filter(|def| def.expiry.is_some()).count();
+    assert_eq!(
+        runtime, 1,
+        "a substituição do Unearth não se duplica a cada restauração"
+    );
 }

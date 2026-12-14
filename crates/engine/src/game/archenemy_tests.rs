@@ -410,6 +410,7 @@ fn nonongoing_scheme_turns_down_on_resolution() {
             description: None,
             source_name: String::new(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -491,6 +492,7 @@ fn deferred_scheme_trigger_blocks_abandon() {
         description: None,
         may_trigger_origin: None,
         subject_match_count: None,
+        damage_total: None,
         die_result: None,
         provenance: None,
     };
@@ -1073,6 +1075,7 @@ fn fate_of_the_flammable_self_choice_deals_six_to_targeted_opponent() {
             description: None,
             source_name: "The Fate of the Flammable".to_string(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1096,7 +1099,9 @@ fn fate_of_the_flammable_self_choice_deals_six_to_targeted_opponent() {
         if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .pass_holding_team()
+            .expect("holding-team pass must succeed on a Priority window");
     }
 
     // THE chooser assertion (Fix G): the TARGETED opponent is prompted.
@@ -1199,6 +1204,7 @@ fn fate_of_the_flammable_others_choice_hits_other_opponents() {
             description: None,
             source_name: "The Fate of the Flammable".to_string(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1221,7 +1227,9 @@ fn fate_of_the_flammable_others_choice_hits_other_opponents() {
         if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .pass_holding_team()
+            .expect("holding-team pass must succeed on a Priority window");
     }
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),
@@ -1310,6 +1318,7 @@ fn fate_of_the_flammable_recycled_scheme_follows_current_answer() {
                 description: None,
                 source_name: "The Fate of the Flammable".to_string(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },
@@ -1334,7 +1343,9 @@ fn fate_of_the_flammable_recycled_scheme_follows_current_answer() {
         if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .pass_holding_team()
+            .expect("holding-team pass must succeed on a Priority window");
     }
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),
@@ -1387,7 +1398,9 @@ fn fate_of_the_flammable_recycled_scheme_follows_current_answer() {
         if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .pass_holding_team()
+            .expect("holding-team pass must succeed on a Priority window");
     }
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),
@@ -1487,6 +1500,7 @@ fn surrender_your_thoughts_others_choice_discards_other_opponents_only() {
             description: None,
             source_name: "Surrender Your Thoughts".to_string(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1502,7 +1516,9 @@ fn surrender_your_thoughts_others_choice_discards_other_opponents_only() {
         if !matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
             break;
         }
-        runner.act(GameAction::PassPriority).unwrap();
+        runner
+            .pass_holding_team()
+            .expect("holding-team pass must succeed on a Priority window");
     }
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),

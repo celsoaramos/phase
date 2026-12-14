@@ -1,6 +1,5 @@
 //! CR 903.12h: Brawl games do not use CR 704.6c's 21 commander-damage loss.
 
-use std::io::BufReader;
 use std::sync::Arc;
 
 use engine::database::card_db::CardDatabase;
@@ -21,7 +20,6 @@ use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::replay::{ReplayHeader, ReplayLog};
 use engine::types::zones::Zone;
-use flate2::read::GzDecoder;
 
 const GHALTA_PRIMAL_HUNGER: &str = "This spell costs {X} less to cast, where X is the total power of creatures you control.\nTrample (This creature can deal excess combat damage to the player or planeswalker it's attacking.)";
 
@@ -202,6 +200,7 @@ fn persisted_commander_save_keeps_its_commander_damage_threshold() {
 
 fn replay_header(format_config: FormatConfig, deck_data: Option<DeckList>) -> ReplayHeader {
     ReplayHeader {
+        accepted_registrations: None,
         format_config,
         match_config: MatchConfig::default(),
         player_count: 2,
@@ -220,7 +219,8 @@ fn with_header_threshold(log: &ReplayLog, threshold: serde_json::Value) -> Strin
 
 fn load_replay(json: &str, db: Option<&Arc<CardDatabase>>) -> Result<ReplayPlayer, String> {
     let log: ReplayLog = serde_json::from_str(json).map_err(|err| err.to_string())?;
-    ReplayPlayer::load(log, db).map_err(|err| format!("{err:?}"))
+    ReplayPlayer::load(log, db, &engine::database::ComboTable::default())
+        .map_err(|err| format!("{err:?}"))
 }
 
 #[test]
@@ -262,13 +262,7 @@ fn legacy_brawl_replay_loads_with_its_recorded_threshold() {
 }
 
 fn fixture_db() -> Arc<CardDatabase> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/integration_cards.json.gz");
-    let file = std::fs::File::open(path).expect("fixture opens");
-    Arc::new(
-        CardDatabase::from_export_reader(GzDecoder::new(BufReader::new(file)))
-            .expect("fixture loads"),
-    )
+    Arc::new(CardDatabase::from_integration_fixture().expect("fixture loads"))
 }
 
 fn commander_deck(commander: &str, land: &str, lands: usize) -> PlayerDeckList {
@@ -389,7 +383,9 @@ fn record_legacy_game(
     assert!(validate_seat(db, &commanderless, &format).is_err());
 
     let header = replay_header(format, Some(decks));
-    let mut live = reconstruct_initial_state(&header, Some(db)).unwrap();
+    let mut live =
+        reconstruct_initial_state(&header, Some(db), &engine::database::ComboTable::default())
+            .unwrap();
     let mut log = ReplayLog::new(header);
     while !matches!(live.waiting_for, WaitingFor::GameOver { .. }) {
         assert!(log.actions.len() < 3000, "the recorded game must end");

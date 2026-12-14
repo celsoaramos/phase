@@ -45,7 +45,6 @@ const KAMBAL: &str = "Whenever one or more tokens your opponents control enter, 
 const TITANS_PRESENCE: &str = "As an additional cost to cast this spell, reveal a colorless creature card from your hand.\nExile target creature if its power is less than or equal to the revealed card's power.";
 const AMINATOU: &str = "+1: Draw a card, then put a card from your hand on top of your library.\n\u{2212}1: Exile another target permanent you own, then return it to the battlefield under your control.\n\u{2212}6: Choose left or right. Each player gains control of all nonland permanents other than Aminatou controlled by the next player in the chosen direction.\nAminatou, the Fateshifter can be your commander.";
 const AO: &str = "Flying, vigilance\nWhen Ao dies, choose one \u{2014}\n\u{2022} Look at the top seven cards of your library. Put any number of nonland permanent cards with total mana value 4 or less from among them onto the battlefield. Put the rest on the bottom of your library in a random order.\n\u{2022} Put two +1/+1 counters on each permanent you control that's a creature or Vehicle.";
-const AUNTIE_OOL: &str = "Ward\u{2014}Blight 2. (To blight 2, a player puts two -1/-1 counters on a creature they control.)\nWhenever one or more -1/-1 counters are put on a creature, draw a card if you control that creature. If you don't control it, its controller loses 1 life.";
 
 /// Casts Titan's Presence revealing a colorless creature card of power
 /// `revealed_power` and aiming at an opponent's creature of power
@@ -239,8 +238,8 @@ fn ao_dies_and_counters_its_creatures_and_vehicles() {
 #[test]
 fn ao_counter_mode_has_no_gap_and_the_dig_mode_keeps_its_gap() {
     let body = AO.trim_start_matches("Flying, vigilance\n");
-    // The total-mana-value Dig mode stays a gap (the Dig has no total cap);
-    // the counter mode no longer reports one.
+    // Fork: v0.145 reads the total-mana-value Dig mode too, so neither mode
+    // reports a gap.
     assert_eq!(
         gaps(
             "Ao, the Dawn Sky",
@@ -248,7 +247,7 @@ fn ao_counter_mode_has_no_gap_and_the_dig_mode_keeps_its_gap() {
             &["Creature", "Dragon", "Spirit"],
             body
         ),
-        vec!["Effect:modal_mode_unsupported_qualifier".to_string()]
+        Vec::<String>::new()
     );
 }
 
@@ -269,11 +268,6 @@ fn blocked_cards_keep_their_gaps() {
         AMINATOU
     )
     .is_empty());
-    assert!(!gaps(
-        "Auntie Ool, Cursewretch",
-        &["Ward"],
-        &["Creature", "Goblin", "Warlock"],
-        AUNTIE_OOL
-    )
-    .is_empty());
+    // Fork: v0.145 reads Auntie Ool (ward—blight and the -1/-1 counter
+    // trigger), so it left this list.
 }

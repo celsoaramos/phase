@@ -137,7 +137,7 @@ fn rodney_paying_every_squad(lands: usize) -> (usize, usize) {
         match r.state().waiting_for.clone() {
             WaitingFor::OptionalCostChoice { .. } => {
                 prompts += 1;
-                r.act(GameAction::DecideOptionalCost { pay: true })
+                r.act(GameAction::DecideOptionalCost { index: 0 })
                     .expect("an offered squad payment must be payable");
             }
             WaitingFor::Priority { .. } => break,

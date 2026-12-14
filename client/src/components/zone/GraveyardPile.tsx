@@ -1,3 +1,4 @@
+import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useTranslation } from "react-i18next";
 
 import type { GameObject } from "../../adapter/types.ts";
@@ -25,7 +26,7 @@ function TopCard({ object }: { object: GameObject }) {
   // back-face cards (e.g. a transformed planeswalker) and would show the empty
   // placeholder instead of the card art.
   const imageProps = objectImageProps(object);
-  const { src, isLoading, rungs, advanceFailedSource } = useCardImage(imageProps.cardName, {
+  const { src, isLoading, rungs, advanceFailedSource, ownerFace } = useCardImage(imageProps.cardName, {
     size: "normal",
     faceIndex: imageProps.faceIndex,
     isToken: imageProps.isToken,
@@ -46,7 +47,9 @@ function TopCard({ object }: { object: GameObject }) {
   }
 
   return (
-    <img
+    <CardFoilImage
+      ownerFace={ownerFace}
+      foilObjectId={object.id}
       src={src}
       {...getCardImageSrcSetProps(src, rungs)}
       alt={object.name}
@@ -117,7 +120,7 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
   return (
     <button
       onClick={(event) => onClick(event.currentTarget)}
-      className={`group relative cursor-pointer ${hasTargetableCards || hasDelveableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
+      className={`touch-hit group relative shrink-0 cursor-pointer ${hasTargetableCards || hasDelveableCards ? "ring-2 ring-amber-400/60 rounded-lg shadow-[0_0_12px_3px_rgba(201,176,55,0.8)]" : ""}`}
       title={t("zone.graveyardTitle", { count })}
       data-graveyard-pile={pileSeat}
       data-grouped-ids={graveyard.join(" ")}
@@ -144,7 +147,7 @@ export function GraveyardPile({ playerId, onClick, size }: GraveyardPileProps) {
       </div>
 
       {/* Count badge */}
-      <div className="absolute -bottom-1 -right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900 text-[9px] font-bold text-gray-300 ring-1 ring-gray-600">
+      <div data-pile-count className="game-scaled-chrome absolute -bottom-1 -right-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900 text-[9px] font-bold text-gray-300 ring-1 ring-gray-600">
         {count}
       </div>
     </button>

@@ -4,8 +4,15 @@ import type {
   ObjectId,
   PlayerId,
 } from "../adapter/types";
-import { DICE_ROLL_DURATION_MS, TURN_BANNER_DURATION_MS } from "../animation/types";
+import {
+  DICE_RESULT_HOLD_MS,
+  DICE_RESULT_MIN_HOLD_MS,
+  DICE_ROLL_LANDING_TIMEOUT_MS,
+  DICE_ROLL_MIN_DURATION_MS,
+  TURN_BANNER_DURATION_MS,
+} from "../animation/types";
 import { usePreferencesStore } from "./preferencesStore";
+import { pointerOverCardHover } from "../utils/cardHoverProbe";
 import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
 
 /**
@@ -14,7 +21,8 @@ import type { FilterKey } from "../components/modal/cardChoice/gridSelection";
  */
 export type BlockerAssignments = Map<ObjectId, Set<ObjectId>>;
 export type PreviewPlacement = "cursor" | "side";
-export type PreviewSource = "playerHand";
+/** Where a preview was opened, for a surface that must close only its own. */
+export type PreviewSource = "playerHand" | "stack";
 export type DebugContextMenuSurface =
   | "game"
   | "zone-viewer"
@@ -91,6 +99,7 @@ export interface MobileHandGesture {
   offsetY: number;
   playable: boolean;
   castReady: boolean;
+  refused?: boolean;
 }
 
 // Guard against spurious mouseleave events caused by Framer Motion layout
@@ -108,6 +117,9 @@ interface PendingPreviewShow {
   apply: () => void;
 }
 let pendingShow: PendingPreviewShow | null = null;
+// Counts the requests to show a preview (hover, immediate or sticky), so a caller waiting to
+// show one can tell a newer request came, even one already dismissed again.
+let previewRequestCount = 0;
 
 function cancelPendingShow(): void {
   if (pendingShow?.timer != null) clearTimeout(pendingShow.timer);
@@ -121,13 +133,74 @@ function flushPendingShow(): void {
   apply();
 }
 
+interface DeliberateInspection {
+  mark: number;
+  id: ObjectId;
+  faceIndex: number;
+  placement: PreviewPlacement;
+  fallbackCardName: string | null;
+  source: PreviewSource | null;
+  owner: string | null;
+}
+
+const CLEARED_PREVIEW = {
+  inspectedObjectId: null,
+  inspectedCardName: null,
+  inspectedFaceIndex: 0,
+  previewPlacement: "cursor",
+  previewSource: null,
+  previewSticky: false,
+  altHeld: false,
+  previewOwner: null,
+  restoredInspection: false,
+} as const;
+
+/** The owner a pointer surface gives the requests made on card `id` (a long press, a click),
+ *  so that card's own hover leave, and only that, closes them. */
+export const hoverOwner = (id: ObjectId): string => `hover:${id}`;
+
+// Set while `leaveInspect` runs, and kept by the leave waiting out its grace period when the
+// card being left is the one whose preview is shown.
+let leavingCardId: ObjectId | null = null;
+let pendingLeaveIsShownCards = false;
+
+function cancelPreviewTimers(): void {
+  if (pendingClearTimer != null) {
+    clearTimeout(pendingClearTimer);
+    pendingClearTimer = null;
+  }
+  pendingLeaveIsShownCards = false;
+  cancelPendingShow();
+}
+
 // Serial FIFOs for transient game outcomes. Full-screen dice/coin overlays and
 // board-visible scry notices each show one payload at a time, so simultaneous
 // outcomes play in event order instead of clobbering one another. The queues are
 // distinct from the board-event step queue (animationStore), which coordinates
 // spatial per-object effects.
 let diceAdvanceTimer: ReturnType<typeof setTimeout> | null = null;
+// The active auto-advancing roll while its dice or coin are still in the air.
+// Its first landing report (`settleDiceRoll`) swaps the landing wait for the
+// read-the-result countdown; any other report is ignored.
+let diceRollAwaitingLanding: DiceRollPayload | null = null;
+// When the active auto-advancing roll showed (`performance.now()`), for its
+// minimum time on screen. Monotonic, so a wall-clock step can't move it.
+let diceRollShownAt = 0;
 let scryOutcomeTimer: ReturnType<typeof setTimeout> | null = null;
+
+let turnBannerTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingTurnBanner: (() => void) | null = null;
+
+function cancelTurnBanner(): void {
+  if (turnBannerTimer !== null) {
+    clearTimeout(turnBannerTimer);
+    turnBannerTimer = null;
+  }
+  if (pendingTurnBanner !== null) {
+    document.removeEventListener("visibilitychange", pendingTurnBanner);
+    pendingTurnBanner = null;
+  }
+}
 
 // CR 103.1: the starting-player contest determines who's on the play — a moment
 // the player should acknowledge, not one that flashes by. It holds on screen
@@ -139,31 +212,72 @@ function autoAdvances(payload: DiceRollPayload): boolean {
   return payload.context !== "startingPlayer";
 }
 
-// Arm (or deliberately withhold) the auto-advance timer for the now-active roll.
-// Single authority for the timer lifecycle: both the initial show (`flashDiceRoll`)
-// and each FIFO step (`advanceDiceQueue`) route through here so the
-// hold-for-input rule is applied in exactly one place.
-function scheduleDiceAdvance(payload: DiceRollPayload): void {
+// Cancel whatever the active roll is waiting on: its landing or its countdown.
+// Every path that moves off a roll clears both.
+function cancelDiceAdvance(): void {
   if (diceAdvanceTimer) {
     clearTimeout(diceAdvanceTimer);
     diceAdvanceTimer = null;
   }
+  diceRollAwaitingLanding = null;
+}
+
+// Arm (or deliberately withhold) the auto-advance timer for the now-active roll.
+// Single authority for the timer lifecycle: both the initial show (`flashDiceRoll`)
+// and each FIFO step (`advanceDiceQueue`) route through here so the
+// hold-for-input rule is applied in exactly one place.
+//
+// An ability roll's countdown starts when its dice land (`settleDiceRoll`), not
+// here: the 3D die only starts tumbling once its lazy chunk and WebGL are ready,
+// so a countdown from the show could close the overlay before the result is
+// seen. Until the landing, only the landing wait is armed.
+function scheduleDiceAdvance(payload: DiceRollPayload): void {
+  cancelDiceAdvance();
   if (!autoAdvances(payload)) return;
-  // Re-read speed each step so a live Animation Speed change (incl. switching to
-  // instant) takes effect for the remaining queued rolls.
+  diceRollAwaitingLanding = payload;
+  diceRollShownAt = performance.now();
+  diceAdvanceTimer = setTimeout(stallDiceRoll, DICE_ROLL_LANDING_TIMEOUT_MS);
+}
+
+// The landing never arrived (a 3D chunk that never loads, or a renderer that
+// stops drawing). The overlay shows the result as the static face, as it does
+// for a renderer that throws, and the countdown starts now, so no roll closes
+// without its result having shown.
+function stallDiceRoll(): void {
+  cancelDiceAdvance();
+  useUiStore.setState({ diceRollStalled: true });
+  startDiceResultHold();
+}
+
+// Count down once the active roll's result shows: the read beat, and never
+// sooner than DICE_ROLL_MIN_DURATION_MS × speed after the roll showed, so a
+// result that shows at once (a static face) stays about as long as an animated
+// roll does.
+// Speed is re-read here so a live Animation Speed change (incl. switching to
+// instant, which closes at once) applies to the countdown.
+function startDiceResultHold(): void {
   const speed = usePreferencesStore.getState().animationSpeedMultiplier;
-  diceAdvanceTimer = setTimeout(advanceDiceQueue, DICE_ROLL_DURATION_MS * Math.max(speed, 0));
+  if (speed <= 0) {
+    diceAdvanceTimer = setTimeout(advanceDiceQueue, 0);
+    return;
+  }
+  // The floor keeps the result readable at fast speeds, where the beat would
+  // otherwise shrink to a few frames.
+  const readBeatMs = Math.max(DICE_RESULT_HOLD_MS * speed, DICE_RESULT_MIN_HOLD_MS);
+  const shownForMs = performance.now() - diceRollShownAt;
+  const minimumLeftMs = DICE_ROLL_MIN_DURATION_MS * speed - shownForMs;
+  diceAdvanceTimer = setTimeout(advanceDiceQueue, Math.max(readBeatMs, minimumLeftMs));
 }
 
 function advanceDiceQueue(): void {
   const queue = useUiStore.getState().diceRollQueue;
   if (queue.length === 0) {
-    useUiStore.setState({ diceRoll: null });
-    diceAdvanceTimer = null;
+    cancelDiceAdvance();
+    useUiStore.setState({ diceRoll: null, diceRollStalled: false });
     return;
   }
   const next = queue[0];
-  useUiStore.setState({ diceRoll: next, diceRollQueue: queue.slice(1) });
+  useUiStore.setState({ diceRoll: next, diceRollQueue: queue.slice(1), diceRollStalled: false });
   scheduleDiceAdvance(next);
 }
 
@@ -205,7 +319,6 @@ interface UiStoreState {
    *  keydown/keyup (unlike altHeld, which press-toggles). */
   shiftHeld: boolean;
   selectedCardIds: ObjectId[];
-  fullControl: boolean;
   autoPass: boolean;
   combatMode: "attackers" | "blockers" | null;
   selectedAttackers: ObjectId[];
@@ -220,7 +333,45 @@ interface UiStoreState {
   blockerAssignments: BlockerAssignments;
   combatClickHandler: ((id: ObjectId) => void) | null;
   previewSticky: boolean;
+  /** The last explicit request for a preview (tap, click, long press), kept apart
+   *  from hover so a hover cannot take its place across a pending refusal. */
+  deliberateInspection: DeliberateInspection | null;
+  /** The surface entry that asked for the shown (or waiting) preview, or null for an
+   *  anonymous hover or request. Only that owner's close takes it away. */
+  previewOwner: string | null;
+  /** True while the preview on screen is an explicit request a refusal held back and
+   *  then revealed: a hover leave, which carries no identity, must not take it away. */
+  restoredInspection: boolean;
+  /** Object id of the hand card the on-screen hand zoom grew out of, or null.
+   *  Published by the preview while it renders; the hand fan reads it to hide
+   *  that card's face (its zoom replaces it) while neighbours stay visible.
+   *  The zoom instance that claimed it is `handZoomOwner`: only that instance
+   *  may release it (`releaseHandZoomSource`), so an old exiting zoom can never
+   *  clear a newer zoom's claim. `setHandZoomSourceId(null)` is the unconditional
+   *  release (hand card drag start; a game boundary with no zoom mounted). */
+  handZoomSourceId: ObjectId | null;
+  handZoomOwner: number | null;
+  /** The `gameSessionGeneration` the claim was made in. A replacement game reuses
+   *  object ids, so the fan honours the claim only for that session. */
+  handZoomGeneration: number | null;
+  /** Desktop drags hide the hover preview; a mobile held card must keep its
+   *  own preview visible, so this stays a desktop-only derived flag. */
   isDragging: boolean;
+  /** Unique ids of every card gesture or pending submission that currently
+   *  holds the priority decision. Auto-pass may fire only when this is empty,
+   *  and a gesture releases only its own id — never a neighbour's. */
+  cardGestureHoldOwners: ReadonlySet<string>;
+  /** The subset of hold owners whose desktop drag suppresses the hover
+   *  preview. */
+  draggingGestureOwners: ReadonlySet<string>;
+  /** Refused returns hide previews without holding the priority decision. */
+  cardReturnPreviewOwners: ReadonlySet<string>;
+  /**
+   * A board choice layer (a modal prompt) is covering the board. Cards read
+   * this to refuse a drag that was already active when the overlay appeared;
+   * the overlay's own pointer-events guard only stops NEW gestures.
+   */
+  boardChoiceLayerActive: boolean;
   showTurnBanner: boolean;
   turnBannerText: string;
   turnBannerNumber: number | null;
@@ -232,12 +383,23 @@ interface UiStoreState {
   /** Pending dice/coin overlays behind the active one. Simultaneous or
    *  back-to-back rolls play serially instead of clobbering. */
   diceRollQueue: DiceRollPayload[];
+  /** The active roll's landing never arrived in time, so the overlay shows its
+   *  result as the static face (as it does for a renderer that throws). */
+  diceRollStalled: boolean;
   /** Active engine-authored public scry result, temporarily shown on board. */
   scryOutcome: ScryOutcomePayload | null;
   /** Pending public scry notices, shown FIFO after the active outcome. */
   scryOutcomeQueue: ScryOutcomePayload[];
   focusedOpponent: number | null;
   pendingAbilityChoice: { objectId: ObjectId; actions: ObjectAction[] } | null;
+  /** Bumped each time a chooser is opened, so a new prompt is told apart from the
+   *  last even when it names the same object. Keys the chooser's remount (fresh
+   *  pointer guard) and resets the dialog host's peek. */
+  abilityChoicePromptSeq: number;
+  /** True while the pending chooser is slid away by the dialog host's peek.
+   *  Mirrored by `DialogHost`; the keyboard hook reads it so a hidden chooser
+   *  does not take keys that belong to the visible page. */
+  abilityChoicePeeked: boolean;
   /** When non-null, the AttachmentsDialog is open showing every Aura
    *  enchanting this player. Lives in uiStore (not local React state inside
    *  the badge) so the dialog can be rendered as a child of `<DialogHost>`
@@ -285,6 +447,10 @@ interface UiStoreState {
    *  any zone via the standard debug context menu. `null` when closed. */
   debugLibraryViewer: { playerId: number } | null;
   helpSheetOpen: boolean;
+  /** Whether the game menu's dropdown is open. The menu owns it; page chrome
+   *  painted above the board (the game-over review banner) reads it to step
+   *  out of the dropdown's way. */
+  gameMenuOpen: boolean;
   /** Whether the "Report a card problem" picker dialog is open. A plain boolean
    *  open-flag, mirroring the sandbox-tools / help-sheet open patterns. */
   cardReportDialogOpen: boolean;
@@ -321,7 +487,12 @@ interface UiStoreActions {
     timing?: "hover" | "immediate",
     placement?: PreviewPlacement,
     source?: PreviewSource,
+    owner?: string,
   ) => void;
+  /** Whether a card preview is shown, or asked for and waiting out the hover delay. */
+  isPreviewShownOrPending: () => boolean;
+  /** How many previews have been asked for so far; a later, larger value means a newer request. */
+  previewRequestMark: () => number;
   /** Open a preview from an explicit interaction and keep it visible until a
    * later outside interaction dismisses it. */
   inspectObjectSticky: (
@@ -329,6 +500,23 @@ interface UiStoreActions {
     faceIndex?: number,
     placement?: PreviewPlacement,
     fallbackCardName?: string,
+    source?: PreviewSource,
+    owner?: string,
+  ) => void;
+  /** Close the preview, or the held-back request, that `owner` asked for, and nothing
+   *  else. Returns whether it owned either. Unlike a hover leave it is immediate. */
+  closePreviewOf: (owner: string) => boolean;
+  /** The pointer left card `id`: a hover leave that names its card. A request a refusal held
+   *  back outlasts the leave of any card, except the leave of the pointer surface (`hoverOwner(id)`)
+   *  that made it: a log click for the same card is not that surface's. */
+  leaveInspect: (id: ObjectId) => void;
+  /** Ask for a preview from an interaction that means it (a click): shown at once, unless a
+   *  refusal or a card release still being decided holds previews back, when it waits. */
+  requestInspect: (
+    id: ObjectId,
+    faceIndex?: number,
+    timing?: "hover" | "immediate",
+    placement?: PreviewPlacement,
     source?: PreviewSource,
   ) => void;
   dismissPreview: () => void;
@@ -339,7 +527,6 @@ interface UiStoreActions {
   cycleSelectedCard: (cardId: ObjectId, max: number) => void;
   setGroupSelectedCards: (groupIds: ObjectId[], selectedIds: ObjectId[]) => void;
   clearSelectedCards: () => void;
-  toggleFullControl: () => void;
   toggleAutoPass: () => void;
   setCombatMode: (mode: "attackers" | "blockers" | null) => void;
   toggleAttacker: (id: ObjectId) => void;
@@ -357,13 +544,35 @@ interface UiStoreActions {
   clearCombatSelection: () => void;
   setCombatClickHandler: (handler: ((id: ObjectId) => void) | null) => void;
   setPreviewSticky: (sticky: boolean) => void;
-  setDragging: (dragging: boolean) => void;
-  flashTurnBanner: (text: string, turnNumber: number, isYourTurn: boolean) => void;
+  /** Claim the auto-pass hold for one gesture/submission owner. `hidesPreview`
+   *  additionally suppresses the hover preview for a desktop drag. */
+  acquireCardGestureHold: (owner: string, options?: { hidesPreview?: boolean }) => void;
+  /** Release one owner's hold. Another owner's hold is untouched. */
+  releaseCardGestureHold: (owner: string) => void;
+  /**
+   * `restoreRequestsSince`: the `previewRequestMark` taken at release. An
+   * explicit request made after it (a tap, click or long press) is shown again
+   * once the return settles, whatever hover came in between; hover is cleared.
+   */
+  suppressCardReturnPreview: (owner: string, options?: { restoreRequestsSince?: number }) => void;
+  releaseCardReturnPreview: (owner: string) => void;
+  setBoardChoiceLayerActive: (active: boolean) => void;
+  setHandZoomSourceId: (id: ObjectId | null) => void;
+  claimHandZoomSource: (id: ObjectId, owner: number, generation: number) => void;
+  releaseHandZoomSource: (owner: number) => void;
+  flashTurnBanner: (text: string, turnNumber: number, isYourTurn: boolean, isCurrent?: () => boolean) => void;
+  /** Cancel visible and deferred banners at a game-session boundary. */
+  resetTurnBanner: () => void;
   /** Show the dice-roll / coin-flip overlay for the engine's already-known
    *  result. No-ops when animation speed is "instant" (0). */
   flashDiceRoll: (payload: DiceRollPayload) => void;
-  /** Clear the active dice overlay, pending queue, and advance timer. Called on
-   *  DiceRollOverlay unmount so rolls can't leak across games. */
+  /** Report that the active roll's dice or coin have landed, starting its
+   *  close countdown. Counts once per roll; a report for any other payload (a
+   *  skipped or superseded roll, or the contest, which holds for input) is
+   *  ignored. */
+  settleDiceRoll: (payload: DiceRollPayload) => void;
+  /** Clear the active dice overlay, pending queue, and advance timer. Called at
+   *  a game-session boundary (`sessionCleanup`) so rolls can't leak across games. */
   resetDiceRoll: () => void;
   /** Dismiss the current dice/coin overlay immediately (user tap-to-skip),
    *  advancing to the next queued roll if any. */
@@ -374,6 +583,7 @@ interface UiStoreActions {
   resetScryOutcome: () => void;
   setFocusedOpponent: (id: number | null) => void;
   setPendingAbilityChoice: (choice: { objectId: ObjectId; actions: ObjectAction[] } | null) => void;
+  setAbilityChoicePeeked: (peeked: boolean) => void;
   setEnchantmentsDialogPlayer: (id: number | null) => void;
   setAttachmentFanHost: (id: ObjectId | null) => void;
   setMobileHandOpen: (open: boolean) => void;
@@ -397,6 +607,7 @@ interface UiStoreActions {
   closeDebugLibraryViewer: () => void;
   setHelpSheetOpen: (open: boolean) => void;
   toggleHelpSheet: () => void;
+  setGameMenuOpen: (open: boolean) => void;
   openCardReportDialog: () => void;
   closeCardReportDialog: () => void;
   /** Set or clear the debug-panel preview highlight for an object. */
@@ -417,6 +628,25 @@ interface UiStoreActions {
 
 export type UiStore = UiStoreState & UiStoreActions;
 
+let nextCardGestureHoldOwnerId = 0;
+
+/** A fresh, never-reused owner id for one card gesture or pending submission. */
+export function newCardGestureHoldOwner(): string {
+  nextCardGestureHoldOwnerId += 1;
+  return `card-gesture-${nextCardGestureHoldOwnerId}`;
+}
+
+/**
+ * Whether a card gesture currently owns the priority decision. Every desktop
+ * drag and every mobile held gesture or in-flight cast claims its own owner
+ * id, so a settling gesture can only release its own hold.
+ */
+export function isCardGestureHeld(
+  state: Pick<UiStoreState, "cardGestureHoldOwners">,
+): boolean {
+  return state.cardGestureHoldOwners.size > 0;
+}
+
 export const useUiStore = create<UiStore>()((set, get) => ({
   selectedObjectId: null,
   hoveredObjectId: null,
@@ -428,7 +658,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   altHeld: false,
   shiftHeld: false,
   selectedCardIds: [],
-  fullControl: false,
   autoPass: false,
   combatMode: null,
   selectedAttackers: [],
@@ -437,17 +666,30 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   blockerAssignments: new Map(),
   combatClickHandler: null,
   previewSticky: false,
+  deliberateInspection: null,
+  previewOwner: null,
+  restoredInspection: false,
+  handZoomSourceId: null,
+  handZoomOwner: null,
+  handZoomGeneration: null,
   isDragging: false,
+  cardGestureHoldOwners: new Set(),
+  draggingGestureOwners: new Set(),
+  cardReturnPreviewOwners: new Set(),
+  boardChoiceLayerActive: false,
   showTurnBanner: false,
   turnBannerText: "",
   turnBannerNumber: null,
   turnBannerIsYours: false,
   diceRoll: null,
   diceRollQueue: [],
+  diceRollStalled: false,
   scryOutcome: null,
   scryOutcomeQueue: [],
   focusedOpponent: null,
   pendingAbilityChoice: null,
+  abilityChoicePromptSeq: 0,
+  abilityChoicePeeked: false,
   enchantmentsDialogPlayer: null,
   attachmentFanHostId: null,
   mobileHandOpen: false,
@@ -461,6 +703,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   debugContextMenu: null,
   debugLibraryViewer: null,
   helpSheetOpen: false,
+  gameMenuOpen: false,
   cardReportDialogOpen: false,
   debugHighlightedObjectId: null,
   debugHighlightedPlayerId: null,
@@ -474,15 +717,16 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   setDebugHighlightedPlayerId: (id) => set({ debugHighlightedPlayerId: id }),
   setAltHeld: (held) => set({ altHeld: held }),
   setShiftHeld: (held) => set({ shiftHeld: held }),
-  inspectObject: (id, faceIndex, timing = "hover", placement = "cursor", source) => {
+  isPreviewShownOrPending: () => get().inspectedObjectId != null || pendingShow != null,
+  previewRequestMark: () => previewRequestCount,
+  inspectObject: (id, faceIndex, timing = "hover", placement = "cursor", source, owner) => {
+    // Dropped while a refusal holds previews back: a hover is not a request to keep.
+    if (get().cardReturnPreviewOwners.size > 0) return;
     if (id != null) {
+      previewRequestCount += 1;
       // Setting a new inspection target: cancel any pending clear, and drop a
       // pending delayed-show for a previous target before scheduling this one.
-      if (pendingClearTimer != null) {
-        clearTimeout(pendingClearTimer);
-        pendingClearTimer = null;
-      }
-      cancelPendingShow();
+      cancelPreviewTimers();
       const applyInspect = () =>
         set((s) => ({
           inspectedObjectId: id,
@@ -496,6 +740,11 @@ export const useUiStore = create<UiStore>()((set, get) => ({
           // object (e.g. a face flip or a re-hover) preserves the pin so the
           // reader isn't kicked out mid-scroll.
           altHeld: s.inspectedObjectId === id ? s.altHeld : false,
+          // A hover is not a request to keep: replacing another card's preview drops its
+          // sticky flag, so the hover's own leave closes it as it would any hover.
+          previewSticky: s.inspectedObjectId === id ? s.previewSticky : false,
+          previewOwner: owner ?? null,
+          restoredInspection: false,
         }));
       // Configurable hover latency (cardPreviewHoverDelayMs). The delay gates only
       // the FIRST appearance on a hover-capable device: while a preview is already
@@ -515,7 +764,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
           ? prefs.cardPreviewHoverDelayMs
           : 0;
       if (delay > 0) {
-        set({ previewSource: source ?? null });
+        set({ previewSource: source ?? null, previewOwner: owner ?? null });
         const show: PendingPreviewShow = {
           timer: null,
           ready: false,
@@ -543,14 +792,20 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       // is cancelled if a new inspectObject(id) arrives in the same frame. Keep a
       // delayed show pending until this check resolves: cancelling it immediately
       // made a configured hover delay uniquely vulnerable to transient leaves.
+      if (leavingCardId !== null && get().previewOwner === hoverOwner(leavingCardId)) pendingLeaveIsShownCards = true;
       if (pendingClearTimer != null) return; // already scheduled
       pendingClearTimer = setTimeout(() => {
         pendingClearTimer = null;
+        const leftShownCard = pendingLeaveIsShownCards;
+        pendingLeaveIsShownCards = false;
         // Alt PINS the preview (frozen in place — see CardPreview's cursor-follow
         // effect). While pinned, a mouseleave must not dismiss it, so the user can
         // traverse the gap from the card to the panel and click "Report a Problem"
         // or scroll rulings. Toggling Alt off (or a click outside) still dismisses.
         if (get().altHeld) return;
+        // A request a refusal held back outlasts the leave of any card (a leave names no card);
+        // its own surface closes it by owner, and a later hover replaces it.
+        if (get().restoredInspection && get().previewSticky && !leftShownCard) return;
         // Keep the preview (and finish a delay that already elapsed) when the
         // pointer is still over an inspectable card. Ask the browser for its own
         // `:hover` element rather than sampling elementFromPoint() against a
@@ -562,30 +817,59 @@ export const useUiStore = create<UiStore>()((set, get) => ({
         // hover delay, where the re-show is deferred rather than instant).
         // `:hover` is the engine's continuous hit-test, correct with no
         // pointermove event at all.
-        if (document.querySelector("[data-card-hover]:hover") != null) {
+        // A control of its own inside a card (`data-card-hover-exempt`) is not the card.
+        if (pointerOverCardHover()) {
           flushPendingShow();
           return;
         }
         cancelPendingShow();
+        // A request closed by its pointer leaving is not kept for a later refusal to restore.
         set({
-          inspectedObjectId: null,
-          inspectedCardName: null,
-          inspectedFaceIndex: 0,
-          previewPlacement: "cursor",
-          previewSource: null,
-          previewSticky: false,
-          altHeld: false,
+          ...CLEARED_PREVIEW,
+          deliberateInspection: get().previewSticky ? null : get().deliberateInspection,
         });
       }, 50);
     }
   },
 
-  inspectObjectSticky: (id, faceIndex = 0, placement = "cursor", fallbackCardName, source) => {
-    if (pendingClearTimer != null) {
-      clearTimeout(pendingClearTimer);
-      pendingClearTimer = null;
+  leaveInspect: (id) => {
+    // A refusal drops every hover event, a leave included: close what this surface asked for now.
+    if (get().cardReturnPreviewOwners.size > 0) {
+      get().closePreviewOf(hoverOwner(id));
+      return;
     }
-    cancelPendingShow();
+    leavingCardId = id;
+    try {
+      get().inspectObject(null);
+    } finally {
+      leavingCardId = null;
+    }
+  },
+
+  requestInspect: (id, faceIndex, timing, placement = "cursor", source) => {
+    const held = get().cardReturnPreviewOwners.size > 0 || get().cardGestureHoldOwners.size > 0;
+    if (held) get().inspectObjectSticky(id, faceIndex ?? 0, placement, undefined, source, hoverOwner(id));
+    else get().inspectObject(id, faceIndex, timing, placement, source);
+  },
+
+  closePreviewOf: (owner) => {
+    const state = get();
+    const shown = state.previewOwner === owner;
+    const requested = state.deliberateInspection?.owner === owner;
+    if (!shown && !requested) return false;
+    if (shown) cancelPreviewTimers();
+    set({
+      ...(shown ? CLEARED_PREVIEW : {}),
+      ...(requested ? { deliberateInspection: null } : {}),
+    });
+    return true;
+  },
+
+  inspectObjectSticky: (id, faceIndex = 0, placement = "cursor", fallbackCardName, source, owner) => {
+    // Deliberate requests survive a refusal; GameCardPreview hides them until
+    // the return settles. Hover requests are still discarded by inspectObject.
+    previewRequestCount += 1;
+    cancelPreviewTimers();
     set({
       inspectedObjectId: id,
       inspectedCardName: fallbackCardName ?? null,
@@ -593,26 +877,26 @@ export const useUiStore = create<UiStore>()((set, get) => ({
       previewPlacement: placement,
       previewSource: source ?? null,
       previewSticky: true,
-      altHeld: false,
+      previewOwner: owner ?? null,
+      // A request made while a refusal holds previews back is revealed when it ends.
+      restoredInspection: get().cardReturnPreviewOwners.size > 0,
+      // Re-inspecting the same card keeps an Alt pin, as the hover path does.
+      altHeld: get().inspectedObjectId === id ? get().altHeld : false,
+      deliberateInspection: {
+        mark: previewRequestCount,
+        id,
+        faceIndex,
+        placement,
+        fallbackCardName: fallbackCardName ?? null,
+        source: source ?? null,
+        owner: owner ?? null,
+      },
     });
   },
 
   dismissPreview: () => {
-    if (pendingClearTimer != null) {
-      clearTimeout(pendingClearTimer);
-      pendingClearTimer = null;
-    }
-    cancelPendingShow();
-    set({
-      inspectedObjectId: null,
-      inspectedCardName: null,
-      inspectedFaceIndex: 0,
-      previewPlacement: "cursor",
-      previewSource: null,
-      previewSticky: false,
-      altHeld: false,
-      mobileHandGesture: null,
-    });
+    cancelPreviewTimers();
+    set({ ...CLEARED_PREVIEW, deliberateInspection: null, mobileHandGesture: null });
   },
 
   addSelectedCard: (cardId) =>
@@ -659,9 +943,6 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({
       selectedCardIds: [],
     }),
-
-  toggleFullControl: () =>
-    set((state) => ({ fullControl: !state.fullControl })),
 
   toggleAutoPass: () =>
     set((state) => ({ autoPass: !state.autoPass })),
@@ -747,62 +1028,165 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     }),
 
   setCombatClickHandler: (handler) => set({ combatClickHandler: handler }),
-  setPreviewSticky: (sticky) => set({ previewSticky: sticky }),
-  setDragging: (dragging) => set({ isDragging: dragging }),
-  flashTurnBanner: (text, turnNumber, isYourTurn) => {
-    // Banner duration scales with both the global Animation Speed slider
-    // (animationSpeedMultiplier) and the per-category Banner Pacing slider
-    // (pacingMultipliers.banners). When animationSpeedMultiplier is 0
-    // ("instant"), skip the banner entirely so it never lingers.
-    const prefs = usePreferencesStore.getState();
-    const speed = prefs.animationSpeedMultiplier;
-    if (speed <= 0) return;
-    const banner = prefs.pacingMultipliers.banners;
-    const duration = TURN_BANNER_DURATION_MS * speed * banner;
-    set({
-      showTurnBanner: true,
-      turnBannerText: text,
-      turnBannerNumber: turnNumber,
-      turnBannerIsYours: isYourTurn,
+  setPreviewSticky: (sticky) => {
+    if (!sticky) set({ previewSticky: false });
+    else if (get().cardReturnPreviewOwners.size === 0) set({ previewSticky: true });
+  },
+  acquireCardGestureHold: (owner, options) =>
+    set((state) => {
+      const holds = new Set(state.cardGestureHoldOwners);
+      holds.add(owner);
+      if (options?.hidesPreview !== true) {
+        return { cardGestureHoldOwners: holds };
+      }
+      const dragging = new Set(state.draggingGestureOwners);
+      dragging.add(owner);
+      return {
+        cardGestureHoldOwners: holds,
+        draggingGestureOwners: dragging,
+        isDragging: true,
+      };
+    }),
+  releaseCardGestureHold: (owner) =>
+    set((state) => {
+      const holds = new Set(state.cardGestureHoldOwners);
+      const dragging = new Set(state.draggingGestureOwners);
+      const held = holds.delete(owner);
+      const dragged = dragging.delete(owner);
+      if (!held && !dragged) return {};
+      return {
+        cardGestureHoldOwners: holds,
+        draggingGestureOwners: dragging,
+        isDragging: dragging.size > 0,
+      };
+    }),
+  suppressCardReturnPreview: (owner, options) => {
+    // A refusal is not a mouseleave: neither a pinned preview nor a hover
+    // under the pointer should survive, and a delayed hover must not reappear.
+    cancelPreviewTimers();
+    set((state) => {
+      const owners = new Set(state.cardReturnPreviewOwners);
+      owners.add(owner);
+      // Entering suppression clears the old preview. A later overlapping
+      // return must not clear a deliberate request made during suppression.
+      if (state.cardReturnPreviewOwners.size > 0) return { cardReturnPreviewOwners: owners };
+      const request = state.deliberateInspection;
+      if (options?.restoreRequestsSince !== undefined && request && request.mark > options.restoreRequestsSince) {
+        return {
+          inspectedObjectId: request.id,
+          inspectedCardName: request.fallbackCardName,
+          inspectedFaceIndex: request.faceIndex,
+          previewPlacement: request.placement,
+          previewSource: request.source,
+          previewSticky: true,
+          previewOwner: request.owner,
+          restoredInspection: true,
+          altHeld: state.inspectedObjectId === request.id ? state.altHeld : false,
+          cardReturnPreviewOwners: owners,
+        };
+      }
+      return { ...CLEARED_PREVIEW, deliberateInspection: null, cardReturnPreviewOwners: owners };
     });
-    setTimeout(() => set({ showTurnBanner: false }), duration);
+  },
+  releaseCardReturnPreview: (owner) =>
+    set((state) => {
+      if (!state.cardReturnPreviewOwners.has(owner)) return state;
+      const owners = new Set(state.cardReturnPreviewOwners);
+      owners.delete(owner);
+      return { cardReturnPreviewOwners: owners };
+    }),
+  setBoardChoiceLayerActive: (active) => {
+    if (get().boardChoiceLayerActive !== active) set({ boardChoiceLayerActive: active });
+  },
+  setHandZoomSourceId: (id) => set({ handZoomSourceId: id, handZoomOwner: null, handZoomGeneration: null }),
+  claimHandZoomSource: (id, owner, generation) =>
+    set({ handZoomSourceId: id, handZoomOwner: owner, handZoomGeneration: generation }),
+  releaseHandZoomSource: (owner) =>
+    set((s) => (s.handZoomOwner === owner
+      ? { handZoomSourceId: null, handZoomOwner: null, handZoomGeneration: null }
+      : {})),
+  flashTurnBanner: (text, turnNumber, isYourTurn, isCurrent) => {
+    // Only the latest turn matters when a background tab catches up. Replace
+    // both the previous hide timer and any deferred visibility listener.
+    cancelTurnBanner();
+    const deferred = typeof document !== "undefined" && document.visibilityState !== "visible";
+    const show = () => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      cancelTurnBanner();
+      // Deferred turns may have been undone by an authoritative snapshot.
+      // Visible calls run before the remote snapshot commits, so do not gate them.
+      if (deferred && isCurrent && !isCurrent()) {
+        set({ showTurnBanner: false });
+        return;
+      }
+      // Re-read pacing on return: switching to instant while hidden must not
+      // resurrect a banner. Its full duration starts when it can be seen.
+      const prefs = usePreferencesStore.getState();
+      const duration = TURN_BANNER_DURATION_MS * prefs.animationSpeedMultiplier * prefs.pacingMultipliers.banners;
+      if (duration <= 0) {
+        set({ showTurnBanner: false });
+        return;
+      }
+      set({
+        showTurnBanner: true,
+        turnBannerText: text,
+        turnBannerNumber: turnNumber,
+        turnBannerIsYours: isYourTurn,
+      });
+      turnBannerTimer = setTimeout(() => {
+        turnBannerTimer = null;
+        set({ showTurnBanner: false });
+      }, duration);
+    };
+    if (deferred) {
+      set({ showTurnBanner: false });
+      pendingTurnBanner = show;
+      document.addEventListener("visibilitychange", show);
+    } else {
+      show();
+    }
+  },
+  resetTurnBanner: () => {
+    cancelTurnBanner();
+    set({ showTurnBanner: false, turnBannerText: "", turnBannerNumber: null, turnBannerIsYours: false });
   },
   flashDiceRoll: (payload) => {
     // Instant speed (0) skips the overlay entirely. When a roll is already
     // showing, queue this one so simultaneous/back-to-back rolls play serially
     // instead of clobbering. `scheduleDiceAdvance` owns how long the active roll
-    // stays up: ability rolls auto-advance on the speed-scaled timer (the 3D
-    // die's tumble+settle scales by the same `speed`, so it settles before the
-    // overlay advances); the starting-player contest holds for player input.
+    // stays up: ability rolls wait for their dice to land, then count down
+    // (`settleDiceRoll`); the starting-player contest holds for player input.
     const speed = usePreferencesStore.getState().animationSpeedMultiplier;
     if (speed <= 0) return;
     if (get().diceRoll === null) {
-      set({ diceRoll: payload });
+      set({ diceRoll: payload, diceRollStalled: false });
       scheduleDiceAdvance(payload);
     } else {
       set({ diceRollQueue: [...get().diceRollQueue, payload] });
     }
   },
+  settleDiceRoll: (payload) => {
+    // Only the active roll's first landing counts. A late report from a roll
+    // that was skipped or superseded would cut the next roll short, and a
+    // repeated one (an effect re-running) would push the countdown back.
+    if (payload !== diceRollAwaitingLanding) return;
+    cancelDiceAdvance();
+    startDiceResultHold();
+  },
   resetDiceRoll: () => {
     // Clears the active overlay, the pending queue, AND the module-level timer.
-    // Called from DiceRollOverlay's unmount cleanup so an in-flight roll can't
-    // leak across games (the store is a module singleton that outlives the
-    // GamePage mount).
-    if (diceAdvanceTimer) {
-      clearTimeout(diceAdvanceTimer);
-      diceAdvanceTimer = null;
-    }
-    set({ diceRoll: null, diceRollQueue: [] });
+    // Called at a game-session boundary (`sessionCleanup`) so an in-flight roll
+    // can't leak across games (the store is a module singleton that outlives
+    // the GamePage mount).
+    cancelDiceAdvance();
+    set({ diceRoll: null, diceRollQueue: [], diceRollStalled: false });
   },
   skipDiceRoll: () => {
-    // User tap-to-skip: cancel the pending auto-advance and advance now, so the
-    // next queued roll plays immediately or the overlay clears. Reuses the same
-    // FIFO drain as the timer, so a skipped roll hands off to the next exactly
-    // as a timed one would (and the GamePage mulligan gate releases on schedule).
-    if (diceAdvanceTimer) {
-      clearTimeout(diceAdvanceTimer);
-      diceAdvanceTimer = null;
-    }
+    // User tap-to-skip: advance now, so the next queued roll plays immediately
+    // or the overlay clears. Reuses the same FIFO drain as the timer, which
+    // cancels whatever the skipped roll was waiting on, so a skipped roll hands
+    // off to the next exactly as a timed one would (and the GamePage mulligan
+    // gate releases on schedule).
     advanceDiceQueue();
   },
   flashScryOutcome: (payload) => {
@@ -821,7 +1205,13 @@ export const useUiStore = create<UiStore>()((set, get) => ({
     set({ scryOutcome: null, scryOutcomeQueue: [] });
   },
   setFocusedOpponent: (id) => set({ focusedOpponent: id }),
-  setPendingAbilityChoice: (choice) => set({ pendingAbilityChoice: choice }),
+  setPendingAbilityChoice: (choice) =>
+    set((state) => ({
+      pendingAbilityChoice: choice,
+      abilityChoicePromptSeq:
+        choice == null ? state.abilityChoicePromptSeq : state.abilityChoicePromptSeq + 1,
+    })),
+  setAbilityChoicePeeked: (peeked) => set({ abilityChoicePeeked: peeked }),
   setEnchantmentsDialogPlayer: (id) => set({ enchantmentsDialogPlayer: id }),
   setAttachmentFanHost: (id) => set({ attachmentFanHostId: id }),
   setMobileHandOpen: (open) => set({ mobileHandOpen: open }),
@@ -843,6 +1233,7 @@ export const useUiStore = create<UiStore>()((set, get) => ({
   closeDebugLibraryViewer: () => set({ debugLibraryViewer: null }),
   setHelpSheetOpen: (open) => set({ helpSheetOpen: open }),
   toggleHelpSheet: () => set((state) => ({ helpSheetOpen: !state.helpSheetOpen })),
+  setGameMenuOpen: (open) => set({ gameMenuOpen: open }),
   openCardReportDialog: () => set({ cardReportDialogOpen: true }),
   closeCardReportDialog: () => set({ cardReportDialogOpen: false }),
   // Engine-initiated visibility. Deliberately does NOT remember: the mount

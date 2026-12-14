@@ -1,16 +1,7 @@
 import type { GameFormat } from "../adapter/types";
-import type { CommanderBracket } from "../types/bracket";
+import type { CommanderBracket, ComboDeclaration } from "../types/bracket";
 import { formatMetadata } from "../data/formatRegistry";
-import type { ParsedDeck } from "./deckParser";
-
-function removeOneCopy(entries: ParsedDeck["sideboard"], name: string): ParsedDeck["sideboard"] {
-  let removed = false;
-  return entries.flatMap((entry) => {
-    if (removed || entry.name !== name) return [entry];
-    removed = true;
-    return entry.count > 1 ? [{ ...entry, count: entry.count - 1 }] : [];
-  });
-}
+import { removeOneCopy, type ParsedDeck } from "./deckParser";
 
 /**
  * Persisted marker: this record's commander-family companion is not also listed
@@ -22,11 +13,17 @@ function removeOneCopy(entries: ParsedDeck["sideboard"], name: string): ParsedDe
 const COMPANION_NETTED = "companion_netted";
 
 /** The persisted JSON of a saved deck. Every writer stores the netted shape. */
-export function serializeSavedDeck(deck: ParsedDeck, format: GameFormat, bracket: CommanderBracket | null): string {
+export function serializeSavedDeck(
+  deck: ParsedDeck,
+  format: GameFormat,
+  bracket: CommanderBracket | null,
+  comboDeclaration: ComboDeclaration,
+): string {
   return JSON.stringify({
     ...projectSignatureSpellForFormat(deck, format),
     format,
     ...(bracket !== null ? { bracket } : {}),
+    ...(comboDeclaration.kind !== "undeclared" ? { combo_declaration: comboDeclaration } : {}),
     ...(deck.companion ? { [COMPANION_NETTED]: true } : {}),
   });
 }

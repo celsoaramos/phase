@@ -1288,7 +1288,7 @@ fn lote8_gaps(name: &str, types: &[&str], oracle: &str) -> Vec<String> {
     engine::game::coverage::card_face_gaps(&face)
 }
 
-/// The four lote-8 cards no longer carry a coverage gap.
+/// Three lote-8 cards no longer carry a coverage gap; Gyome keeps v0.145's.
 #[test]
 fn lote8_cards_have_no_coverage_gaps() {
     let crossroads = "{T}: Add {C}.\n{T}, Pay 1 life: Add one mana of any color. Spend this mana only to cast a spell with devoid.";
@@ -1299,7 +1299,6 @@ fn lote8_cards_have_no_coverage_gaps() {
             KOZILEKS_UNSEALING,
         ),
         ("Corrupted Crossroads", &["Land"][..], crossroads),
-        ("Gyome, Master Chef", &["Creature"][..], GYOME_END_STEP),
         ("Typhoid Mary, Fractured", &["Creature"][..], TYPHOID_MARY),
     ] {
         assert_eq!(
@@ -1308,6 +1307,13 @@ fn lote8_cards_have_no_coverage_gaps() {
             "{name}"
         );
     }
+    // Fork: v0.145 withholds coverage for an entry-ledger count that reads token
+    // identity (CR 611.3c: a final instruction may record pre-layer types), so
+    // Gyome is flagged again even though the count below plays right.
+    assert_eq!(
+        lote8_gaps("Gyome, Master Chef", &["Creature"], GYOME_END_STEP),
+        vec!["ResolverFeature:quantity_ref:BattlefieldEntriesThisTurn".to_string()]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1348,7 +1354,9 @@ fn starfall_battlefield(promise: bool) -> Vec<(String, engine::types::player::Pl
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .act(GameAction::DecideOptionalCost {
+                        index: usize::from(!promise),
+                    })
                     .expect("gift decision");
             }
             WaitingFor::ChooseGiftRecipient { candidates, .. } => {
@@ -2657,7 +2665,9 @@ fn resolve_with_gift(runner: &mut engine::game::scenario::GameRunner, promise: b
             }
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: promise })
+                    .act(GameAction::DecideOptionalCost {
+                        index: usize::from(!promise),
+                    })
                     .expect("gift decision");
             }
             WaitingFor::ChooseGiftRecipient { candidates, .. } => {

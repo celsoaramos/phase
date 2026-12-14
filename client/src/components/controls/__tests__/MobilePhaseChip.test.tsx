@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useGameStore } from "../../../stores/gameStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
@@ -25,13 +25,25 @@ describe("MobilePhaseChip", () => {
     ).toHaveTextContent("Main Phase 1");
   });
 
+  it("shows the short phase name when compact, in its text and its accessible name", () => {
+    render(<MobilePhaseChip compact />);
+
+    // The visible label stays inside the accessible name (WCAG 2.5.3), so a
+    // speech-input user can say what the chip shows.
+    const chip = screen.getByRole("button", { name: /Current phase: Main 1\./ });
+    expect(chip).toHaveTextContent("Main 1");
+    expect(chip).not.toHaveTextContent("Main Phase 1");
+  });
+
   it("opens a sheet listing every turn step, including ones absent from the desktop strips", () => {
     render(<MobilePhaseChip />);
     fireEvent.click(screen.getByRole("button", { name: /Current phase/ }));
 
     expect(screen.getByText("Turn phases")).toBeInTheDocument();
-    // Untap and Cleanup have no desktop PhaseDot — the sheet must still offer them.
-    expect(screen.getByRole("button", { name: /Untap step/ })).toBeInTheDocument();
+    // Untap grants no priority (CR 502.4): the sheet names it as information,
+    // not as a step that can hold a stop. Cleanup can have a priority window.
+    expect(screen.getByText(/Untap step/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Untap step/ })).toBeNull();
     expect(screen.getByRole("button", { name: /Cleanup step/ })).toBeInTheDocument();
   });
 
@@ -78,5 +90,20 @@ describe("MobilePhaseChip", () => {
     const { container } = render(<MobilePhaseChip />);
 
     expect(container.querySelector(".bg-amber-400")).toBeNull();
+  });
+
+  it("keeps Enter and Space on the phase chip away from the table's shortcuts", () => {
+    const outer = vi.fn();
+    render(
+      <div onKeyDown={outer}>
+        <MobilePhaseChip />
+      </div>,
+    );
+    const chip = screen.getByRole("button", { name: /Current phase/ });
+    fireEvent.keyDown(chip, { key: "Enter" });
+    fireEvent.keyDown(chip, { key: " " });
+    expect(outer).not.toHaveBeenCalled();
+    fireEvent.keyDown(chip, { key: "Escape" });
+    expect(outer).toHaveBeenCalledTimes(1);
   });
 });

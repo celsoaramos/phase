@@ -62,6 +62,7 @@ fn setup(
             source_id: lens,
             exiled_id: imprinted,
             kind: ExileLinkKind::TrackedBySource,
+            supplier: None,
         });
     }
     (runner, lands, ghalta)

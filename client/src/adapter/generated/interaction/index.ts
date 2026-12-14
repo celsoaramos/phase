@@ -21,7 +21,11 @@ export type SimultaneousDecisionKind = "mulligan" | "openingBottom" | "resolveAl
 
 export type InteractionWaitingForCode = "terminal" | "mulligan" | "openingBottom" | "choose" | "select" | "sequence" | "relations" | "manaGroups" | "text" | "deckPartition" | "number" | "shortcut" | "assignAmounts" | "assignDamage";
 
-export type InteractionWaitingForKind = { simultaneous: SimultaneousDecisionKind | null, terminal: boolean, code: InteractionWaitingForCode, };
+export type InteractionWaitingForKind = { simultaneous: SimultaneousDecisionKind | null, terminal: boolean, code: InteractionWaitingForCode, 
+/**
+ * Preference actions are refused while this holds (a shortcut window is open).
+ */
+preferencesFrozen?: boolean, };
 
 export type InteractionReasonCode = "authorityUnbound" | "invalidAuthorityState" | "notAuthorized" | "staleInteraction" | "unknownChoice" | "malformedResponse" | "payloadTooLarge" | "constraintUnsatisfied" | "noLegalResponse" | "cancelOnly" | "reducerRejected" | "unsupportedResponse";
 
@@ -41,15 +45,17 @@ export type InteractionManaColor = "white" | "blue" | "black" | "red" | "green";
 
 export type InteractionManaComparator = "greaterThan" | "lessThan" | "atLeast" | "atMost" | "equal" | "notEqual";
 
-export type InteractionManaAbilityActivationScope = "ofSpellType" | "any" | "nonSpellUnrestricted";
+export type InteractionManaAbilityActivationScope = "ofSpellType" | "any" | "anyNonSpellPayment";
 
 export type InteractionManaZoneSpendPolarity = "from" | "notFrom";
 
-export type InteractionManaSpecialAction = "companionToHand" | "unlockDoor" | "plot" | "turnFaceUp" | "rollPlanarDie" | "endContinuousEffect" | "foretell";
+export type InteractionManaSpecialAction = "companionToHand" | "unlockDoor" | "plot" | "turnFaceUp" | "rollPlanarDie" | "endContinuousEffect" | "foretell" | "suspend";
 
 export type InteractionManaSpellCostCriterion = { "type": "manaValue", "data": { comparator: InteractionManaComparator, value: number, } } | { "type": "hasXInCost" };
 
-export type InteractionManaRestriction = { "type": "onlyForSpell" } | { "type": "onlyForSpellType", "data": { spellType: string, } } | { "type": "onlyForCreatureType", "data": { creatureType: string, } } | { "type": "onlyForTypeSpellsOrAbilities", "data": { spellType: string, ability: InteractionManaAbilityActivationScope, } } | { "type": "onlyForActivation" } | { "type": "onlyForTaggedActivation", "data": { tag: string, } } | { "type": "onlyForXCosts" } | { "type": "onlyForSpellWithKeywordKind", "data": { keyword: string, } } | { "type": "onlyForSpellWithKeywordKindFromZone", "data": { keyword: string, zone: InteractionZoneCode, } } | { "type": "onlyForSpellWithManaValue", "data": { comparator: InteractionManaComparator, value: number, } } | { "type": "onlyForSpellMatchingCostCriteria", "data": { spellType: string | null, criteria: Array<InteractionManaSpellCostCriterion>, } } | { "type": "onlyForSpellWithColorCount", "data": { comparator: InteractionManaComparator, count: number, } } | { "type": "onlyForSpellColor", "data": { color: InteractionManaColor, } } | { "type": "onlyForSpellFromZone", "data": { zone: InteractionZoneCode, polarity: InteractionManaZoneSpendPolarity, } } | { "type": "cannotCastSpellFromZone", "data": { zone: InteractionZoneCode, } } | { "type": "onlyForFaceDownSpell" } | { "type": "onlyForAny", "data": { restrictions: Array<InteractionManaRestriction>, } } | { "type": "onlyForSpecialAction", "data": { action: InteractionManaSpecialAction, } } | { "type": "impossible" } | { "type": "convokePayment" };
+export type InteractionManaSpellProperty = "commander" | "notOwnedByCaster" | "noAbilities" | "withoutXInManaCost";
+
+export type InteractionManaRestriction = { "type": "onlyForSpell" } | { "type": "onlyForSpellType", "data": { spellType: string, } } | { "type": "onlyForCreatureType", "data": { creatureType: string, } } | { "type": "onlyForTypeSpellsOrAbilities", "data": { spellType: string, ability: InteractionManaAbilityActivationScope, } } | { "type": "onlyForActivation" } | { "type": "onlyForTaggedActivation", "data": { tag: string, } } | { "type": "onlyForXCosts" } | { "type": "onlyForSpellWithKeywordKind", "data": { keyword: string, } } | { "type": "onlyForSpellWithKeywordKindFromZone", "data": { keyword: string, zone: InteractionZoneCode, } } | { "type": "onlyForSpellWithManaValue", "data": { comparator: InteractionManaComparator, value: number, } } | { "type": "onlyForSpellMatchingCostCriteria", "data": { spellType: string | null, criteria: Array<InteractionManaSpellCostCriterion>, } } | { "type": "onlyForSpellWithColorCount", "data": { comparator: InteractionManaComparator, count: number, } } | { "type": "onlyForSpellColor", "data": { color: InteractionManaColor, } } | { "type": "onlyForSpellFromZone", "data": { zone: InteractionZoneCode, polarity: InteractionManaZoneSpendPolarity, } } | { "type": "cannotCastSpellFromZone", "data": { zone: InteractionZoneCode, } } | { "type": "onlyForFaceDownSpell" } | { "type": "onlyForSpellProperty", "data": { property: InteractionManaSpellProperty, } } | { "type": "onlyForAny", "data": { restrictions: Array<InteractionManaRestriction>, } } | { "type": "onlyForSpecialAction", "data": { action: InteractionManaSpecialAction, } } | { "type": "impossible" } | { "type": "convokePayment" };
 
 export type InteractionObjectProperty = { "type": "power" } | { "type": "toughness" } | { "type": "manaValue" } | { "type": "manaSymbolCount", "data": { color: InteractionManaColor, } };
 
@@ -57,7 +63,7 @@ export type SelectionConstraint = { "type": "count", "data": { min: number, max:
 
 export type ConfirmSemantics = "immediate" | "explicit";
 
-export type InteractionActionCode = "passPriority" | "chooseMeldPair" | "chooseEntryAttackTarget" | "playLand" | "castSpell" | "foretell" | "activateAbility" | "declareAttackers" | "declareBlockers" | "chooseUntap" | "chooseExert" | "chooseEnlist" | "chooseClashOpponent" | "chooseZoneOpponentChooser" | "choosePileOpponent" | "chooseAnnouncingOpponent" | "chooseGiftRecipient" | "chooseAssistPlayer" | "commitAssistPayment" | "mulliganDecision" | "reorderHand" | "tapLandForMana" | "activateManaSource" | "backToManaPayment" | "untapLandForMana" | "spendPoolMana" | "unspendPoolMana" | "selectCards" | "chooseRemoveCounterCostDistribution" | "selectCoinFlips" | "selectDieRolls" | "chooseOutsideGameCards" | "selectTargets" | "chooseTarget" | "chooseReplacement" | "chooseReplacementAndRemember" | "setReplacementAutoChoice" | "chooseEntryController" | "orderTriggers" | "orderCostReductions" | "cancelCast" | "equip" | "crewVehicle" | "activateStation" | "saddleMount" | "transform" | "playFaceDown" | "turnFaceUp" | "submitSideboard" | "choosePlayDraw" | "chooseStartingPlayer" | "chooseOption" | "submitVoteCandidate" | "submitSpellbookDraft" | "submitPilePartition" | "choosePile" | "chooseBranch" | "submitLifeRedistribution" | "chooseDamageSource" | "selectModes" | "decideOptionalCost" | "chooseAdventureFace" | "chooseModalFace" | "chooseAlternativeCast" | "chooseCastingVariant" | "keepAllCopyTargets" | "choosePermanentTypeSlot" | "activateNinjutsu" | "castSpellAsSneak" | "castSpellAsWebSlinging" | "castSpellForFree" | "castSpellAsMiracle" | "castSpellAsMadness" | "decideOptionalEffect" | "chooseResolutionOptionalPaymentBranch" | "respondToSpliceOffer" | "decideOptionalEffectAndRemember" | "payUnlessCost" | "chooseUnlessCostBranch" | "chooseActivationCostBranch" | "payCombatTax" | "chooseRingBearer" | "choosePair" | "chooseDungeon" | "chooseDungeonRoom" | "unlockRoomDoor" | "rollPlanarDie" | "chooseRoomDoor" | "tapForConvoke" | "harmonizeTap" | "chooseSecretAgendaNames" | "declareCompanion" | "companionToHand" | "discoverChoice" | "graveyardPaidCastChoice" | "cascadeChoice" | "rippleChoice" | "freeCastWindowChoice" | "chooseTopOrBottom" | "chooseMutateMergeSide" | "cipherEncode" | "chooseLegend" | "chooseBattleProtector" | "setAutoPass" | "cancelAutoPass" | "setPhaseStops" | "setPriorityPassingMode" | "setPriorityYield" | "setMayTriggerAutoChoice" | "setTriggerOrderTemplate" | "assignCombatDamage" | "assignBlockerDamage" | "distributeAmong" | "chooseCounterMoveDistribution" | "chooseCountersToRemove" | "submitPayAmount" | "retargetSpell" | "learnDecision" | "selectCategoryPermanents" | "chooseKeptCreatures" | "chooseKeptPermanents" | "chooseX" | "submitPhyrexianChoices" | "chooseManaColor" | "payManaAbilityMana" | "castPreparedCopy" | "chooseSpecializeColor" | "castParadigmCopy" | "passParadigmOffer" | "grantDebugPermission" | "revokeDebugPermission" | "concede" | "declareShortcut" | "respondToShortcut" | "declineShortcut" | "precastCopyShortcut" | "endContinuousEffect" | "unAction" | "debug";
+export type InteractionActionCode = "passPriority" | "chooseMeldPair" | "chooseEntryAttackTarget" | "playLand" | "castSpell" | "foretell" | "activateAbility" | "declareAttackers" | "declareBlockers" | "chooseUntap" | "chooseExert" | "chooseEnlist" | "chooseClashOpponent" | "chooseZoneOpponentChooser" | "choosePileOpponent" | "chooseAnnouncingOpponent" | "chooseGiftRecipient" | "chooseAssistPlayer" | "commitAssistPayment" | "mulliganDecision" | "reorderHand" | "tapLandForMana" | "activateManaSource" | "backToManaPayment" | "untapLandForMana" | "spendPoolMana" | "unspendPoolMana" | "arrangeLibraryTop" | "selectCards" | "chooseRemoveCounterCostDistribution" | "selectCoinFlips" | "selectDieRolls" | "chooseOutsideGameCards" | "selectTargets" | "chooseTarget" | "chooseReplacement" | "chooseReplacementAndRemember" | "setReplacementAutoChoice" | "chooseEntryController" | "orderTriggers" | "orderCostReductions" | "cancelCast" | "equip" | "crewVehicle" | "activateStation" | "saddleMount" | "transform" | "playFaceDown" | "turnFaceUp" | "submitSideboard" | "choosePlayDraw" | "chooseStartingPlayer" | "chooseDrawStepPlayer" | "chooseOption" | "submitVoteCandidate" | "submitSpellbookDraft" | "submitPilePartition" | "choosePile" | "chooseBranch" | "submitLifeRedistribution" | "chooseDamageSource" | "selectModes" | "decideOptionalCost" | "chooseAdventureFace" | "chooseModalFace" | "chooseAlternativeCast" | "chooseCastingVariant" | "keepAllCopyTargets" | "choosePermanentTypeSlot" | "activateNinjutsu" | "castSpellAsSneak" | "castSpellAsWebSlinging" | "castSpellForFree" | "castSpellAsMiracle" | "castSpellAsMadness" | "decideOptionalEffect" | "chooseResolutionOptionalPaymentBranch" | "respondToSpliceOffer" | "decideOptionalEffectAndRemember" | "payUnlessCost" | "chooseUnlessCostBranch" | "chooseActivationCostBranch" | "payCombatTax" | "chooseRingBearer" | "choosePair" | "chooseDungeon" | "chooseDungeonRoom" | "unlockRoomDoor" | "rollPlanarDie" | "chooseRoomDoor" | "tapForConvoke" | "harmonizeTap" | "chooseSecretAgendaNames" | "declareCompanion" | "companionToHand" | "discoverChoice" | "graveyardPaidCastChoice" | "cascadeChoice" | "rippleChoice" | "freeCastWindowChoice" | "chooseTopOrBottom" | "chooseMutateMergeSide" | "cipherEncode" | "chooseLegend" | "chooseBattleProtector" | "setAutoPass" | "cancelAutoPass" | "setPhaseStops" | "setPriorityPassingMode" | "setPriorityYield" | "setMayTriggerAutoChoice" | "setTriggerOrderTemplate" | "assignCombatDamage" | "assignBlockerDamage" | "distributeAmong" | "chooseCounterMoveDistribution" | "chooseCountersToRemove" | "submitPayAmount" | "retargetSpell" | "learnDecision" | "selectCategoryPermanents" | "chooseKeptCreatures" | "chooseKeptPermanents" | "chooseX" | "submitPhyrexianChoices" | "chooseManaColor" | "payManaAbilityMana" | "castPreparedCopy" | "chooseSpecializeColor" | "castParadigmCopy" | "passParadigmOffer" | "grantDebugPermission" | "revokeDebugPermission" | "concede" | "declareShortcut" | "respondToShortcut" | "declineShortcut" | "precastCopyShortcut" | "endContinuousEffect" | "unAction" | "debug";
 
 export type InteractionRoleCode = "source" | "candidate" | "partner" | "attackTarget" | "target" | "paymentMode" | "abilityIndex" | "attacker" | "bandCount" | "blocker" | "blocked" | "untap" | "exert" | "enlistTarget" | "enlist" | "opponent" | "assistPlayer" | "assist" | "genericMana" | "mulligan" | "serumPowder" | "handCard" | "selected" | "counterSource" | "counterType" | "amount" | "coinFlipIndex" | "sideboardIndex" | "faceUpExile" | "optionIndex" | "triggerIndex" | "crewMember" | "stationCrew" | "x" | "mainCard" | "sideboardCard" | "playFirst" | "option" | "candidateIndex" | "cardName" | "pileA" | "pile" | "modeIndex" | "pay" | "face" | "castCost" | "permanentType" | "returnCreature" | "permissionSource" | "accept" | "spliceCard" | "splice" | "choice" | "costBranch" | "costBranchIndex" | "pair" | "dungeon" | "roomIndex" | "door" | "operation" | "convokeMana" | "harmonizeCreature" | "harmonize" | "companion" | "castChoice" | "castCard" | "placement" | "mergeSide" | "encodeCreature" | "encode" | "defender" | "protector" | "assignmentMode" | "damageTarget" | "damageAmount" | "trampleDamage" | "controllerDamage" | "destination" | "discardCard" | "learn" | "category" | "kept" | "phyrexianPayment" | "manaChoice" | "count" | "manaPayment" | "producedMana" | "color" | "player" | "castingVariant" | "mode" | "modeCost" | "castingCost" | "voteOption" | "voteCandidate";
 
@@ -81,7 +87,7 @@ export type InteractionRelationSourceConstraint = "atMostOne" | "engineValidated
 
 export type InteractionDamageAssignmentMode = "normal" | "asThoughUnblocked";
 
-export type InteractionShortcutCountSpec = { "type": "fixed", "data": { min: number, max: number, suggested: number, } } | { "type": "untilLethal" } | { "type": "withoutEnd" };
+export type InteractionShortcutCountSpec = { "type": "fixed", "data": { min: number, max: number, suggested: number, } } | { "type": "withoutEnd" };
 
 export type InteractionShortcutPreviewFamily = "mana" | "life" | "damage" | "mill" | "counters" | "tokens" | "cards" | "casts" | "combats" | "turns" | "triggers";
 
@@ -127,7 +133,11 @@ export type InteractionShortcutPreview = { count: number, entries: Array<Interac
  */
 allocation?: Array<AmountAssignment>, };
 
-export type InteractionShortcutPointKind = "targets" | "convokeTaps" | "mode" | "mayChoice" | "unlessBreak" | "manaColor";
+export type InteractionShortcutOutcomeKind = "LethalDamage" | "PoisonLoss" | "Decking" | "ImmediateWin" | "ExtraTurns" | "Advantage";
+
+export type InteractionShortcutOutcome = { count: number | null, kind: InteractionShortcutOutcomeKind, };
+
+export type InteractionShortcutPointKind = "targets" | "convokeTaps" | "mode" | "mayChoice" | "unlessBreak" | "manaColor" | "order";
 
 export type InteractionShortcutPoint = { group: number, kind: InteractionShortcutPointKind, min: number, max: number, unique: boolean, ordered: boolean, readOnly: boolean, candidateIds: Array<InteractionChoiceId>, };
 
@@ -150,10 +160,7 @@ export type InteractionShortcutPin = { group: number, choiceIds: Array<Interacti
  * outnumber the point's published `max` — and both limbs bind the same partition,
  * which only an `IterationCount::Fixed` can fill. Under a fixed count that
  * partition is `amounts`: one part per announced subject, in the sequence's own
- * order, every part at least 1, summing to the DECLARED count. An until-lethal
- * count has nothing to partition and refuses BOTH limbs — an empty `amounts` does
- * not rescue a longer `choice_ids` list — so no announcement order past the head
- * is declarable through this ingress.
+ * order, every part at least 1, summing to the DECLARED count.
  *
  * A sequenced pin is admissible only on a `Targets` point whose published `max`
  * is 1: a multi-position slot needs a per-position carrier a flat list cannot
@@ -170,7 +177,20 @@ export type InteractionShortcutDecision = { "type": "decline" } | { "type": "acc
 
 export type InteractionShortcutReply = { "type": "accept" } | { "type": "shorten", "data": { atIteration: number, } };
 
-export type InteractionResponseSpec = { "type": "select", "data": { constraint: SelectionConstraint, confirm: ConfirmSemantics, } } | { "type": "assignAmounts", "data": { minTotal: number, maxTotal: number, exactTotal: number | null, } } | { "type": "assignDamage", "data": { total: number, modes: Array<InteractionDamageAssignmentMode>, confirm: ConfirmSemantics, } } | { "type": "sequence", "data": { min: number, max: number, unique: boolean, includeAll: boolean, engineValidated: boolean, escape: InteractionChoiceId | null, confirm: ConfirmSemantics, } } | { "type": "groupedSequence", "data": { groups: Array<InteractionGroupConstraint>, unique: boolean, confirm: ConfirmSemantics, } } | { "type": "manaGroups", "data": { groups: Array<InteractionGroupConstraint>, maxBatch: number, escape: InteractionChoiceId | null, confirm: ConfirmSemantics, } } | { "type": "text", "data": { allowArbitrary: boolean, count: number, maxLen: number, confirm: ConfirmSemantics, } } | { "type": "deckPartition", "data": { minMainTotal: number, maxMainTotal: number, confirm: ConfirmSemantics, } } | { "type": "relations", "data": { edges: Array<InteractionRelationConstraint>, min: number, max: number, sourceConstraint: InteractionRelationSourceConstraint, allowGroups: boolean, confirm: ConfirmSemantics, } } | { "type": "number", "data": { min: number, max: number, confirm: ConfirmSemantics, } } | { "type": "shortcut", "data": { count: InteractionShortcutCountSpec, points: Array<InteractionShortcutPoint>, allowDecline: boolean, preview?: Array<InteractionShortcutPreview>, confirm: ConfirmSemantics, } } | { "type": "shortcutReply", "data": { minIteration: number, maxIteration: number, points?: Array<InteractionShortcutPoint>, declared?: InteractionShortcutPreview | null, allocationGroup?: number | null, confirm: ConfirmSemantics, } };
+export type InteractionLibraryTopArrangement = { holder: number, top: Array<number>, bottom: Array<number>, };
+
+export type InteractionLibraryTopSet = { holder: number, cards: Array<number>, };
+
+export type InteractionResponseSpec = { "type": "select", "data": { constraint: SelectionConstraint, confirm: ConfirmSemantics, } } | { "type": "assignAmounts", "data": { minTotal: number, maxTotal: number, exactTotal: number | null, } } | { "type": "assignDamage", "data": { total: number, modes: Array<InteractionDamageAssignmentMode>, confirm: ConfirmSemantics, } } | { "type": "sequence", "data": { min: number, max: number, unique: boolean, includeAll: boolean, engineValidated: boolean, escape: InteractionChoiceId | null, confirm: ConfirmSemantics, } } | { "type": "libraryTopArrangement", "data": { sets: Array<InteractionLibraryTopSet>, confirm: ConfirmSemantics, } } | { "type": "groupedSequence", "data": { groups: Array<InteractionGroupConstraint>, unique: boolean, confirm: ConfirmSemantics, } } | { "type": "manaGroups", "data": { groups: Array<InteractionGroupConstraint>, maxBatch: number, escape: InteractionChoiceId | null, confirm: ConfirmSemantics, } } | { "type": "text", "data": { allowArbitrary: boolean, count: number, maxLen: number, confirm: ConfirmSemantics, } } | { "type": "deckPartition", "data": { minMainTotal: number, maxMainTotal: number, confirm: ConfirmSemantics, } } | { "type": "relations", "data": { edges: Array<InteractionRelationConstraint>, min: number, max: number, sourceConstraint: InteractionRelationSourceConstraint, allowGroups: boolean, confirm: ConfirmSemantics, } } | { "type": "number", "data": { min: number, max: number, confirm: ConfirmSemantics, } } | { "type": "shortcut", "data": { count: InteractionShortcutCountSpec, points: Array<InteractionShortcutPoint>, allowDecline: boolean, preview?: Array<InteractionShortcutPreview>, 
+/**
+ * CR 732.2a: the outcome the engine projects for the ending the declarer selects —
+ * `None` where no ending the picker admits reaches one.
+ */
+outcome?: InteractionShortcutOutcome | null, confirm: ConfirmSemantics, } } | { "type": "shortcutReply", "data": { minIteration: number, maxIteration: number, points?: Array<InteractionShortcutPoint>, declared?: InteractionShortcutPreview | null, allocationGroup?: number | null, 
+/**
+ * CR 732.2a + CR 732.2b: the outcome the proposal reaches at its current ending point.
+ */
+outcome?: InteractionShortcutOutcomeKind | null, confirm: ConfirmSemantics, } };
 
 export type InteractionOpportunityResponse = { "type": "exactChoices", "data": { choices: Array<InteractionChoice>, } } | { "type": "schema", "data": { spec: InteractionResponseSpec, candidates: Array<InteractionChoice>, } };
 
@@ -188,7 +208,29 @@ export type InteractionAttachmentView = { hostId: number, cards: Array<Interacti
 
 export type InteractionAvailability = { "type": "progressAvailable", "data": { witness: InteractionSubmission, } } | { "type": "inputRequired" } | { "type": "escapeOnly", "data": { reason: InteractionReasonCode, } } | { "type": "waiting" } | { "type": "terminal", "data": { outcome: InteractionOutcomeCode, } } | { "type": "unsupported", "data": { reason: InteractionReasonCode, } } | { "type": "stuck", "data": { reason: InteractionReasonCode, } };
 
-export type ViewerInteraction = { waitingForKind: InteractionWaitingForKind, authorizedSubmitters: Array<number>, canSubmit: boolean, autoPassRecommended: boolean, opportunities: Array<InteractionOpportunity>, attachmentFans: Record<number, InteractionAttachmentFan>, 
+export type ViewerInteraction = { waitingForKind: InteractionWaitingForKind, authorizedSubmitters: Array<number>, canSubmit: boolean, autoPassRecommended: boolean, 
+/**
+ * The id of the STACK ENTRY a reaction-aware "Pass turn" request is being
+ * held for (a spell's entry id is its object id; an activated or triggered
+ * ability's entry id is not an object): set exactly while the viewer's armed
+ * request has stopped on the top of the stack because the ordinary Standard
+ * ladder would keep that window. That ladder counts any meaningful action,
+ * including a land play or a special action such as Foretell, so the entry
+ * is the top of the stack, not necessarily an object the viewer's response
+ * answers. It is also set for a recurring opposing trigger the request has
+ * come back round to and leaves to the viewer (CR 732.2b). Absent for every
+ * other request, mode and window.
+ */
+passTurnResponseTo?: number, 
+/**
+ * The seats whose turn-boundary request the viewer's `CancelAutoPass` would
+ * withdraw (CR 723.5): the viewer's own request, and every request the
+ * viewer installed for a seat it controls. The viewer's filtered state
+ * carries only its own `auto_pass` entry, so this is the engine's answer to
+ * "can this viewer cancel a request": empty when it cannot (a spectator, a
+ * controlled seat whose request its controller installed, nobody armed).
+ */
+passTurnCancelSeats?: Array<number>, opportunities: Array<InteractionOpportunity>, attachmentFans: Record<number, InteractionAttachmentFan>, 
 /**
  * What is attached to each visible object, keyed by that object. Published
  * on every projection, including the ones that carry no opportunity at all.
@@ -199,7 +241,7 @@ export type AmountAssignment = { choiceId: InteractionChoiceId, amount: number, 
 
 export type InteractionRelation = { sourceId: InteractionChoiceId, targetId: InteractionChoiceId, group: number | null, };
 
-export type InteractionResponse = { "type": "choose", "data": { choiceId: InteractionChoiceId, } } | { "type": "select", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "assignAmounts", "data": { assignments: Array<AmountAssignment>, } } | { "type": "assignDamage", "data": { mode: InteractionDamageAssignmentMode, assignments: Array<AmountAssignment>, } } | { "type": "sequence", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "relations", "data": { relations: Array<InteractionRelation>, } } | { "type": "manaGroups", "data": { choiceIds: Array<InteractionChoiceId>, count: number, } } | { "type": "text", "data": { values: Array<string>, } } | { "type": "deckPartition", "data": { main: Array<AmountAssignment>, } } | { "type": "number", "data": { value: number, } } | { "type": "shortcut", "data": { decision: InteractionShortcutDecision, pins: Array<InteractionShortcutPin>, } } | { "type": "shortcutReply", "data": { reply: InteractionShortcutReply, } };
+export type InteractionResponse = { "type": "libraryTopArrangement", "data": { arrangements: Array<InteractionLibraryTopArrangement>, } } | { "type": "choose", "data": { choiceId: InteractionChoiceId, } } | { "type": "select", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "assignAmounts", "data": { assignments: Array<AmountAssignment>, } } | { "type": "assignDamage", "data": { mode: InteractionDamageAssignmentMode, assignments: Array<AmountAssignment>, } } | { "type": "sequence", "data": { choiceIds: Array<InteractionChoiceId>, } } | { "type": "relations", "data": { relations: Array<InteractionRelation>, } } | { "type": "manaGroups", "data": { choiceIds: Array<InteractionChoiceId>, count: number, } } | { "type": "text", "data": { values: Array<string>, } } | { "type": "deckPartition", "data": { main: Array<AmountAssignment>, } } | { "type": "number", "data": { value: number, } } | { "type": "shortcut", "data": { decision: InteractionShortcutDecision, pins: Array<InteractionShortcutPin>, } } | { "type": "shortcutReply", "data": { reply: InteractionShortcutReply, } };
 
 export type InteractionSubmission = { interactionId: InteractionId, response: InteractionResponse, };
 

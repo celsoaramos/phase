@@ -5,7 +5,7 @@ use super::prelude::*;
 #[allow(unused_imports)]
 use super::support::*;
 use nom::character::complete::alphanumeric1;
-use nom::combinator::not;
+use nom::combinator::{not, peek};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RuleStaticPredicate {
@@ -255,7 +255,9 @@ fn parse_granted_self_cost_keyword(keyword_str: &str) -> Option<Keyword> {
             (|c| Keyword::Blitz(crate::types::keywords::BlitzCost::Mana(c)))
                 as fn(ManaCost) -> Keyword,
         ),
-        ("replicate", Keyword::Replicate as fn(ManaCost) -> Keyword),
+        ("replicate", |cost| {
+            Keyword::Replicate(crate::types::keywords::ReplicateCost::Mana(cost))
+        }),
     ]
     .into_iter()
     .find_map(|(name, ctor)| {
@@ -350,7 +352,7 @@ pub(crate) fn parse_spells_have_keyword(tp: &TextPair<'_>, text: &str) -> Option
     // Wild-Magic Sorcerer, Current Curriculum). Reuses the same
     // `parse_nth_qualified_spell_filter` grammar + `nth_qualified_spell_condition`
     // gate as the paired cost-modifier consumer, so the qualifying spell filter,
-    // cast-origin restriction, and `SpellsCastThisTurn == 0` gate are all preserved
+    // cast-origin restriction, and `SpellsCast == 0` gate are all preserved
     // instead of collapsing to "every spell you cast". `None` falls through to
     // the ordinary patterns below, preserving the gateless static.
     if let Some(def) = nth_qualified_spell_grant(
@@ -1095,6 +1097,7 @@ pub(super) fn fold_grant_mana_concession_rider(
             spell_filter: None,
             activation_source_filter: Some(crate::types::ability::TargetFilter::SelfRef),
             concession,
+            input_type: None,
         })
         .affected(crate::types::ability::TargetFilter::Player)
         .description(segment.trim().to_string()),
@@ -1111,16 +1114,23 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
         // CR 607.2a: cards exiled with the host. Optional card-type qualifier
         // narrows the granted set (Agatha grants creature cards only).
         grant_exiled_source,
-        // CR 201.2: "creatures you control that don't have the same name as
-        // it/~" (Marvin) — battlefield creatures you control, excluding ones
-        // sharing the recipient's name.
+        // CR 201.2 + CR 613.1f: "creatures you control that don't have the
+        // same name as it/~" (Marvin) — battlefield creatures you control,
+        // excluding ones sharing the recipient's name. The InZone pin keeps
+        // hand/graveyard/exile/library creatures from donating abilities
+        // (Drana-and-Linvala precedent).
         value(
             TargetFilter::Typed(
                 TypedFilter::creature()
                     .controller(ControllerRef::You)
-                    .properties(vec![FilterProp::Not {
-                        prop: Box::new(FilterProp::SameName),
-                    }]),
+                    .properties(vec![
+                        FilterProp::Not {
+                            prop: Box::new(FilterProp::SameName),
+                        },
+                        FilterProp::InZone {
+                            zone: Zone::Battlefield,
+                        },
+                    ]),
             ),
             (
                 tag("creatures you control that don't have the same name as "),
@@ -1128,8 +1138,9 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
             ),
         ),
         // CR 613.1f: "each other creature with a +1/+1 counter on it"
-        // (Experiment Kraj) — all creatures except self with at least one
-        // +1/+1 counter.
+        // (Experiment Kraj) — battlefield creatures except self with at least
+        // one +1/+1 counter. The InZone pin keeps counter-bearing cards in
+        // other zones from donating abilities (Drana-and-Linvala precedent).
         value(
             TargetFilter::And {
                 filters: vec![
@@ -1138,6 +1149,9 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
                             counters: CounterMatch::OfType(CounterType::Plus1Plus1),
                             comparator: Comparator::GE,
                             count: QuantityExpr::Fixed { value: 1 },
+                        },
+                        FilterProp::InZone {
+                            zone: Zone::Battlefield,
                         },
                     ])),
                     TargetFilter::Not {
@@ -1437,7 +1451,41 @@ fn parse_last_chosen_characteristic_list(
     .parse(input)
 }
 
+/// Split a leading restriction from the change conjunct, keeping the change
+/// verb and the original text of any quoted ability in the continuation.
+/// The embedded " this turn" duration is stripped off the restriction chunk
+/// ("can't block this turn" → "can't block") before `parse_restriction_modes`,
+/// since the bare CantBlock/CantAttack atoms don't consume it themselves.
+pub(super) fn split_leading_restriction(text: &str) -> Option<(Vec<StaticMode>, &str)> {
+    let (prefix, _, continuation) = nom_primitives::scan_preceded(text, |input| {
+        terminated(
+            tag_no_case("and "),
+            peek(alt((
+                tag_no_case("becomes "),
+                tag_no_case("become "),
+                tag_no_case("gets "),
+                tag_no_case("get "),
+                tag_no_case("gains "),
+                tag_no_case("gain "),
+                tag_no_case("has "),
+                tag_no_case("have "),
+            ))),
+        )
+        .parse(input)
+    })?;
+    let lower = prefix.trim().to_lowercase();
+    let (restriction, _) = strip_trailing_duration(&lower);
+    Some((parse_restriction_modes(restriction)?, continuation))
+}
+
 pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModification> {
+    parse_continuous_modifications_for(text, None)
+}
+
+pub(super) fn parse_continuous_modifications_for(
+    text: &str,
+    affected: Option<&TargetFilter>,
+) -> Vec<ContinuousModification> {
     // Strip "where X is [quantity]" before parsing modifications,
     // but only if the text doesn't contain quoted abilities (which have their
     // own "where X is" handling inside the quote).
@@ -1679,7 +1727,7 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
     // CR 613.4c: Scan for "get +X/+X" / "gets +X/+X" anywhere in the text
     // for dynamic P/T modification (e.g., Craterhoof Behemoth)
     if let Some(dynamic_mods) =
-        parse_dynamic_pt_in_text(&unquoted_lower, where_x_expression.as_deref())
+        parse_dynamic_pt_in_text(&unquoted_lower, where_x_expression.as_deref(), affected)
     {
         modifications.extend(dynamic_mods);
     }
@@ -1749,43 +1797,18 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
     // `parse_restriction_modes` itself gates on the "can't"/"cannot" prefix and
     // is `all_consuming`, so a non-restriction prefix yields `None`. The
     // grant-propagation dedup mirrors the base-PT restriction block above.
-    if let Some((restriction_prefix, _)) =
-        nom_primitives::scan_split_at_phrase(&unquoted_lower, |i| {
-            (
-                tag("and "),
-                alt((
-                    tag("becomes "),
-                    tag("become "),
-                    tag("gets "),
-                    tag("get "),
-                    tag("gains "),
-                    tag("gain "),
-                    tag("has "),
-                    tag("have "),
-                )),
-            )
-                .parse(i)
-        })
-    {
-        // Strip the embedded " this turn" duration off the restriction chunk
-        // ("can't block this turn" → "can't block") via the shared combinator
-        // duration grammar before delegating dispatch to
-        // `parse_restriction_modes`; the bare CantBlock/CantAttack atoms do not
-        // themselves consume a trailing " this turn" (unlike "be blocked").
-        let (restriction_prefix, _) = strip_trailing_duration(restriction_prefix.trim());
-        if let Some(modes) = parse_restriction_modes(restriction_prefix) {
-            for mode in modes {
-                if static_mode_needs_grant_propagation(&mode)
-                    && !modifications.iter().any(|existing| {
-                        matches!(
-                            existing,
-                            ContinuousModification::AddStaticMode { mode: existing_mode }
-                                if *existing_mode == mode
-                        )
-                    })
-                {
-                    modifications.push(ContinuousModification::AddStaticMode { mode });
-                }
+    if let Some((modes, _)) = split_leading_restriction(&unquoted_lower) {
+        for mode in modes {
+            if static_mode_needs_grant_propagation(&mode)
+                && !modifications.iter().any(|existing| {
+                    matches!(
+                        existing,
+                        ContinuousModification::AddStaticMode { mode: existing_mode }
+                            if *existing_mode == mode
+                    )
+                })
+            {
+                modifications.push(ContinuousModification::AddStaticMode { mode });
             }
         }
     }
@@ -1836,6 +1859,22 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
         }
     }
 
+    // CR 205.3m + CR 613.1d: a "gain(s) all creature types" conjunct in any
+    // position of a coordinated predicate. `extract_keyword_clause` keeps only
+    // the tail after the last grant verb, so an interior conjunct is dropped
+    // there (Wings of Velis Vel: "has base power and toughness 4/4, gains all
+    // creature types, and gains flying"). The list path above already pushed
+    // the grant when the conjunct is the tail.
+    if !modifications.contains(&ContinuousModification::AddAllCreatureTypes)
+        && nom_primitives::scan_at_word_boundaries(
+            &unquoted_lower,
+            parse_all_creature_types_grant_conjunct,
+        )
+        .is_some()
+    {
+        modifications.push(ContinuousModification::AddAllCreatureTypes);
+    }
+
     // CR 613.1f: Pre-quote keyword recovery for compound lines like Swashbuckler's
     // Whip: 'has reach, "{2}, {T}: ...," and "{8}, {T}: ...".' Stripping the quoted
     // segments can mangle the boundary between the leading bare keyword and the
@@ -1857,6 +1896,8 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
 
     // CR 702: "lose [keyword]" / "loses [keyword]" — keyword removal.
     if let Some(keyword_text) = extract_lose_keyword_clause(&unquoted_text) {
+        // "loses all creature types" maps to no keyword: its layer-4 removal
+        // comes from `scan_loss_enumeration` (CR 205.1a + CR 613.1d).
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
             if let Some(kw) = map_keyword(part.trim().trim_end_matches('.')) {
                 modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
@@ -1875,6 +1916,17 @@ pub(crate) fn parse_continuous_modifications(text: &str) -> Vec<ContinuousModifi
     ));
 
     modifications
+}
+
+/// nom combinator: a "gain(s)/has/have all creature types" conjunct ending at a
+/// conjunct boundary (",", " and ", " until", ".", or the end). The grant verb
+/// keeps "loses all creature types" out.
+fn parse_all_creature_types_grant_conjunct(input: &str) -> OracleResult<'_, ()> {
+    let (input, _) = alt((tag("gains "), tag("gain "), tag("has "), tag("have "))).parse(input)?;
+    let (input, _) = tag("all creature types").parse(input)?;
+    let (input, _) =
+        peek(alt((tag(","), tag(" and "), tag(" until "), tag("."), eof))).parse(input)?;
+    Ok((input, ()))
 }
 
 /// The clause-probe recipe the by-reference grant match evaluates: lowercase →
@@ -1965,8 +2017,10 @@ fn rebind_source_scope_to_recipient(
     match qty {
         QuantityRef::Power {
             scope: ObjectScope::Source,
+            ..
         } => QuantityRef::Power {
             scope: ObjectScope::Recipient,
+            target_slot: crate::types::ability::PowerTargetSlot::Derived,
         },
         QuantityRef::BasePower {
             scope: ObjectScope::Source,
@@ -2092,16 +2146,22 @@ pub(crate) fn push_grant_clause_modifications(
         }
     }
 
+    // CR 205.3 + CR 613.1d: "gain(s) all creature types" is a layer-4 type
+    // change, not a granted Changeling keyword (CR 702.73a is the CDA form).
+    if is_all_creature_types_phrase(part_trimmed) {
+        modifications.push(ContinuousModification::AddAllCreatureTypes);
+        return;
+    }
+
     if let Some(kw) = map_keyword(part_trimmed) {
         modifications.push(ContinuousModification::AddKeyword { keyword: kw });
         return;
     }
 
-    // CR 702.18a / 702.11a: a descriptive "can't be the target [of ...]" grant is
-    // Shroud (blanket) or Hexproof (opponents only). Emit the keyword so the
-    // existing targeting checks apply the correct controller scope, rather than a
-    // scope-less rule static.
-    if let Some(scope) =
+    // CR 115.4: a color-qualified "can't be the target of <color> spells …" grant
+    // is narrower than both scopes; the plain forms go through
+    // `parse_restriction_modes` below.
+    if let Some(scope @ crate::parser::oracle_keyword::CantBeTargetedScope::Restricted(_)) =
         crate::parser::oracle_keyword::classify_cant_be_targeted(part_lower.as_str())
     {
         modifications.push(scope.modification());
@@ -2143,6 +2203,24 @@ pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModificat
     modifications
 }
 
+/// Strip the *enclosing* sentence's comma that Oracle's punctuation convention
+/// carries INSIDE the closing quote of a granted ability when a clause follows —
+/// e.g. Bronzehide Lion's `..."{G}{W}: Enchanted creature gains indestructible
+/// until end of turn," and it loses all other abilities.` That trailing `,` is
+/// sentence punctuation, not part of the ability; left attached it defeats the
+/// inner duration combinator ("until end of turn," != "until end of turn") and
+/// the phrase falls through to prose, silently dropping the UntilEndOfTurn
+/// duration.
+///
+/// Only the comma is stripped — a trailing PERIOD is the ability's own terminal
+/// punctuation ("{T}: Add {G}." / "...equal to the difference.") that must be
+/// preserved in the serialized `description` (#5599), and it does not defeat
+/// any inner combinator. `split_keyword_list` strips `['.', ',']` because there
+/// the text is consumed structurally, not surfaced as a description.
+pub(crate) fn strip_enclosing_sentence_comma(text: &str) -> &str {
+    text.trim().trim_end_matches(',').trim()
+}
+
 /// CR 604.1: Classify already-stripped inner-quote text into the appropriate
 /// `ContinuousModification` variant. Extracted from
 /// `parse_quoted_ability_modifications` so callers that already have the
@@ -2156,7 +2234,7 @@ pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModificat
 ///      `ContinuousModification::AddKeyword`.
 ///   3. CR 113.3d + CR 604.1: static-line text ("enchanted creature gets +N/+M",
 ///      "creatures you control have ...") → one or more
-///      `ContinuousModification::GrantStaticAbility` / `AddStaticMode`.
+///      `ContinuousModification::GrantStaticAbility`.
 ///   4. Fallback (no static/trigger/keyword/replacement shape matched):
 ///      parse the remaining text as an ability body → `GrantAbility`
 ///      wrapping the parsed `AbilityDefinition`.
@@ -2165,23 +2243,10 @@ pub fn parse_quoted_ability_modifications(text: &str) -> Vec<ContinuousModificat
 /// canonical inner classifier without exposing the private
 /// `parse_quoted_ability` / `parse_quoted_rule_static_modifications` helpers.
 pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> {
-    // Oracle's punctuation convention carries the *enclosing* sentence's comma
-    // INSIDE the closing quote of a granted ability when a clause follows — e.g.
-    // Bronzehide Lion's `..."{G}{W}: Enchanted creature gains indestructible until
-    // end of turn," and it loses all other abilities.` That trailing `,` is
-    // sentence punctuation, not part of the ability; left attached it defeats the
-    // inner duration combinator ("until end of turn," ≠ "until end of turn") and
-    // the phrase falls through to prose, silently dropping the UntilEndOfTurn
-    // duration. Strip it here, at the single boundary every quoted-grant caller
-    // funnels through (aura grants, token grants, keyword-list grants), so a
-    // quoted ability parses identically to its unquoted form.
-    //
-    // Only the comma is stripped — a trailing PERIOD is the ability's own terminal
-    // punctuation ("{T}: Add {G}." / "...equal to the difference.") that must be
-    // preserved in the serialized `description` (#5599), and it does not defeat
-    // any inner combinator. `split_keyword_list` strips `['.', ',']` because there
-    // the text is consumed structurally, not surfaced as a description.
-    let ability_text = ability_text.trim().trim_end_matches(',').trim();
+    // The enclosing sentence's comma is stripped here and, for the token
+    // quoted-static path, in `oracle_effect/token.rs`, both via
+    // `strip_enclosing_sentence_comma`.
+    let ability_text = strip_enclosing_sentence_comma(ability_text);
     if ability_text.is_empty() {
         return Vec::new();
     }
@@ -2246,7 +2311,7 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         return vec![ContinuousModification::AddKeyword { keyword }];
     }
 
-    // CR 113.3d + CR 604.1: Static-line text → GrantStaticAbility / AddStaticMode.
+    // CR 113.3d + CR 604.1: Static-line text → GrantStaticAbility.
     if let Some(static_modifications) = parse_quoted_rule_static_modifications(&ability_text) {
         return static_modifications;
     }

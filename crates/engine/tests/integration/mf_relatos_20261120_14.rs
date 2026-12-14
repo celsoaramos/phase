@@ -71,7 +71,9 @@ fn cast_feed(
         if matches!(w, WaitingFor::OptionalCostChoice { .. }) {
             let pay = decisions.next().expect("pergunta de custo a mais");
             runner
-                .act(GameAction::DecideOptionalCost { pay })
+                .act(GameAction::DecideOptionalCost {
+                    index: usize::from(!pay),
+                })
                 .expect("decisão de custo aceita");
             continue;
         }
@@ -144,8 +146,10 @@ fn feed_the_cycle_forage_food() {
             .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell)),
         "Feed the Cycle tem de ser conjurável forrageando"
     );
+    // Fork: v0.145 asks nothing when forage is the only payable branch (the
+    // {B} leg can't be paid on top of {1}{B}); it pays the forage directly.
     assert!(
-        cast_feed(&mut runner, spell, victim, &[true]),
+        cast_feed(&mut runner, spell, victim, &[]),
         "com Food o elfo morre"
     );
     assert_eq!(food_count(&runner), 0, "a Food foi sacrificada");

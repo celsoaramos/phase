@@ -1001,7 +1001,8 @@ fn an_x_lock_reversal_restores_the_mana_undo_window_and_the_loop_period() {
             },
         );
         let land = land.expect("the land");
-        board.runner.state_mut().loop_detection = engine::types::game_state::LoopDetectionMode::On;
+        board.runner.state_mut().loop_detection =
+            engine::types::game_state::LoopDetectionMode::Interactive;
         // A real manual mana-ability activation, through the engine-authored
         // selection.
         let (_, _, grouped) = engine::ai_support::legal_actions_full(board.state());
@@ -1130,17 +1131,28 @@ fn a_modal_x_activation_announces_x_before_targets_and_costs() {
         "targets follow X, got {:?}",
         board.state().waiting_for
     );
+    assert!(
+        board.state().players[0].hand.contains(&card),
+        "the discard is not paid before targets"
+    );
     let pool = board.pool();
+    // CR 701.9b + CR 400.2: the fodder is the whole hand, so the discard is
+    // paid without a prompt once the target is chosen.
     board
         .runner
         .act(GameAction::SelectTargets {
             targets: vec![engine::types::ability::TargetRef::Player(P1)],
         })
         .expect("a legal target");
-    board
-        .runner
-        .act(GameAction::SelectCards { cards: vec![card] })
-        .expect("a legal discard");
+    assert!(
+        !matches!(board.state().waiting_for, WaitingFor::PayCost { .. }),
+        "a one-card hand is discarded without a prompt, got {:?}",
+        board.state().waiting_for
+    );
+    assert_eq!(
+        board.state().objects[&card].zone,
+        engine::types::zones::Zone::Graveyard
+    );
     assert!(board.on_stack());
     assert_eq!(pool - board.pool(), 3);
     assert!(
@@ -1195,6 +1207,8 @@ fn an_interactive_cost_activation_elects_before_paying_any_cost() {
         Activator::Oracle("{3}, Discard a card: You gain 1 life."),
         5,
     );
+    // Two cards keep the discard a choice the payer makes at a prompt; a
+    // one-card hand would be discarded without one (CR 701.9b).
     let card = {
         let state = board.runner.state_mut();
         let id = engine::game::zones::create_object(
@@ -1202,6 +1216,13 @@ fn an_interactive_cost_activation_elects_before_paying_any_cost() {
             engine::types::identifiers::CardId(8_800),
             P0,
             "Discard Fodder".to_string(),
+            engine::types::zones::Zone::Hand,
+        );
+        engine::game::zones::create_object(
+            state,
+            engine::types::identifiers::CardId(8_802),
+            P0,
+            "Other Fodder".to_string(),
             engine::types::zones::Zone::Hand,
         );
         engine::game::layers::evaluate_layers(state);
@@ -1391,7 +1412,8 @@ const TOKEN_MAKER: &str = "{3}: Create a 1/1 white Soldier creature token.";
 
 fn loop_board(modifiers: &[Modifier], text: &'static str, pool: usize) -> Board {
     let mut board = Board::with_activator(modifiers, Activator::Oracle(text), pool);
-    board.runner.state_mut().loop_detection = engine::types::game_state::LoopDetectionMode::On;
+    board.runner.state_mut().loop_detection =
+        engine::types::game_state::LoopDetectionMode::Interactive;
     board
 }
 
@@ -1534,7 +1556,11 @@ fn the_loyalty_placement_records_through_the_authority() {
             .count(),
         1
     );
-    assert_eq!(runner.state().pending_activations, vec![(walker, index)]);
+    // CR 602.2a: the pending entry is the announcement-bound usage key, not
+    // the `(source, index)` pair.
+    let expected = engine::game::restrictions::ability_usage_key(runner.state(), walker, index)
+        .expect("the loyalty ability resolves");
+    assert_eq!(runner.state().pending_activations, vec![expected]);
 }
 
 /// CR 601.2f "in any order": past eight reductions the election must still find

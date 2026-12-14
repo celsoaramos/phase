@@ -670,6 +670,15 @@ fn cost_rider_reads_a_hand(rider: &CostReduction) -> bool {
         || rider.condition.as_ref().is_some_and(condition_reads_a_hand)
 }
 
+/// Any counter threshold anywhere in the source's filter grammar that reads a hand
+/// (via `filter_contains_filter_prop`).
+fn source_filter_reads_a_hand(filter: &TargetFilter) -> bool {
+    engine::types::ability::filter_contains_filter_prop(
+        filter,
+        &|property| matches!(property, engine::types::ability::FilterProp::Counters { count, .. } if count.any_ref(&mut reads_a_hand)),
+    )
+}
+
 /// Does `condition` test a hand that can be the AI's, in either direction? Unlike
 /// [`condition_caps_hand`], a floor counts too: Arm-Mounted Anchor's equip costs {2} less with
 /// one or fewer cards in hand.
@@ -690,6 +699,7 @@ fn condition_reads_a_hand(condition: &ParsedCondition) -> bool {
             conditions.iter().any(condition_reads_a_hand)
         }
         ParsedCondition::Not { condition } => condition_reads_a_hand(condition),
+        ParsedCondition::SourceMatchesFilter { filter } => source_filter_reads_a_hand(filter),
         ParsedCondition::SourceInZone { .. }
         | ParsedCondition::SourceIsAttacking
         | ParsedCondition::SourceIsAttackingOrBlocking
@@ -745,6 +755,8 @@ fn condition_reads_a_hand(condition: &ParsedCondition) -> bool {
         | ParsedCondition::HasCityBlessing
         | ParsedCondition::IsMonarch
         | ParsedCondition::HasEnduringStory
+        // CR 725.1: reads the monarch designation, not a hand.
+        | ParsedCondition::IsMonarch
         | ParsedCondition::CompletedDungeon { .. }
         | ParsedCondition::HasMaxSpeed
         | ParsedCondition::IsYourTurn
@@ -1018,6 +1030,7 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
                     ..
                 } => at == phase && for_player == player,
                 DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+                | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
                 | DelayedTriggerCondition::WhenLeavesPlay { .. }
                 | DelayedTriggerCondition::WhenDies { .. }
                 | DelayedTriggerCondition::WhenLeavesPlayFiltered { .. }
@@ -1030,17 +1043,18 @@ fn phase_opens_with_triggers(state: &GameState, player: PlayerId, phase: Phase) 
 
 /// Does `player`'s precombat main phase open with something that happens before they receive
 /// priority in it, which an activation now could still change? CR 505.3: they are the archenemy
-/// and set a scheme in motion. CR 505.4: they put a lore counter on each of their Sagas.
-/// CR 505.5: they roll to visit their Attractions. CR 117.3a: "at the beginning of your
-/// precombat main phase" triggers go on the stack, and so do CR 603.7 delayed triggers set for
-/// it ([`phase_opens_with_triggers`]).
+/// and set a scheme in motion. CR 505.4: they put a lore counter on each of their Sagas with a
+/// chapter ability. CR 505.5: they roll to visit their Attractions. CR 117.3a: "at the beginning
+/// of your precombat main phase" triggers go on the stack, and so do CR 603.7 delayed triggers
+/// set for it ([`phase_opens_with_triggers`]).
 /// Coarse in the safe direction, like
 /// [`beginning_of_phase_trigger_reaches`]: any such permanent stands the window down. Triggers
 /// worded "at the beginning of each of your main phases" (parsed without a phase) are not
 /// counted; today they only add mana, which the main phase does not need earlier.
 ///
-/// Sagas are read the way `turns::add_lore_counters_to_sagas` reads them, and Attractions
-/// through the engine's own `is_attraction_permanent`.
+/// Sagas are read by subtype alone, a superset of those `turns::add_lore_counters_to_sagas`
+/// counts (CR 714.3c also requires a chapter ability) — coarse in the safe direction.
+/// Attractions are read through the engine's own `is_attraction_permanent`.
 fn main_phase_opens_with_events(state: &GameState, player: PlayerId) -> bool {
     state.archenemy == Some(player)
         || phase_opens_with_triggers(state, player, Phase::PreCombatMain)

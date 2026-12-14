@@ -36,6 +36,7 @@ fn exile_return_source_leaves_battlefield_returns_exiled_card() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     // Simulate events where source leaves the battlefield
@@ -187,6 +188,7 @@ fn exile_return_to_hand_when_exiled_from_hand() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Hand,
         },
+        supplier: None,
     });
 
     let events = vec![GameEvent::ZoneChanged {
@@ -244,6 +246,7 @@ fn exile_return_card_already_gone_no_error() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let events = vec![GameEvent::ZoneChanged {
@@ -307,6 +310,7 @@ fn exile_return_link_removed_after_return() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
     state.exile_links.push(ExileLink {
         exiled_id: other_exiled,
@@ -314,6 +318,7 @@ fn exile_return_link_removed_after_return() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let events = vec![GameEvent::ZoneChanged {
@@ -378,6 +383,7 @@ fn exile_return_end_to_end_through_pipeline() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     // Destroy the source via move_to_zone, then run the post-action pipeline
@@ -470,6 +476,7 @@ fn until_source_leaves_return_brings_back_all_merge_components() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     // The source leaves the battlefield → the implicit return fires.
@@ -557,6 +564,7 @@ fn exile_return_after_destroy_resolution_via_apply() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     // P1 casts a Destroy ability targeting WA: push ResolvedAbility with
@@ -659,6 +667,7 @@ fn exile_return_occurs_before_a_pending_resolution_choice() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let mut events = Vec::new();
@@ -667,6 +676,7 @@ fn exile_return_occurs_before_a_pending_resolution_choice() {
         player: PlayerId(0),
         decision_subject_id: None,
         source_id,
+        source_display_name: Default::default(),
         description: Some("Search your library for a land card".to_string()),
         may_trigger_key: None,
         same_card_may_trigger_choice_available: false,
@@ -840,6 +850,7 @@ fn white_auracite_real_oracle_text_returns_exiled_card() {
             trigger_event: None,
             source_name: String::new(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -993,6 +1004,7 @@ fn haytham_kenway_per_opponent_exile_returns_when_source_leaves() {
             trigger_event: None,
             source_name: String::new(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1110,6 +1122,7 @@ fn journey_to_nowhere_two_trigger_oracle_returns_exiled_creature() {
             trigger_event: None,
             source_name: String::new(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1221,6 +1234,7 @@ fn exile_return_fires_returned_creatures_etb_trigger() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let hand_before = state.players[0].hand.len();
@@ -1282,8 +1296,9 @@ fn exile_return_fires_returned_creatures_etb_trigger() {
 #[test]
 fn exile_return_combines_normal_and_delayed_triggers_in_one_ordering_prompt() {
     use crate::types::ability::{
-        AbilityDefinition, AbilityKind, DelayedTriggerCondition, DelayedTriggerKind, Effect,
-        QuantityExpr, ResolvedAbility, TargetFilter, TriggerDefinition,
+        AbilityDefinition, AbilityKind, DelayedTriggerCondition, DelayedTriggerKind,
+        DelayedTriggerLifetime, Effect, QuantityExpr, ResolvedAbility, TargetFilter,
+        TriggerDefinition,
     };
     use crate::types::game_state::DelayedTrigger;
 
@@ -1367,6 +1382,7 @@ fn exile_return_combines_normal_and_delayed_triggers_in_one_ordering_prompt() {
     state.delayed_triggers.push(DelayedTrigger {
         condition: DelayedTriggerCondition::WhenEntersBattlefield {
             filter: TargetFilter::Any,
+            lifetime: DelayedTriggerLifetime::Persistent,
         },
         ability: Box::new(ResolvedAbility::new(
             *gain_life_definition("Delayed watcher gains 1 life").effect,
@@ -1386,6 +1402,7 @@ fn exile_return_combines_normal_and_delayed_triggers_in_one_ordering_prompt() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let mut events = Vec::new();
@@ -1441,7 +1458,7 @@ fn exile_return_combines_normal_and_delayed_triggers_in_one_ordering_prompt() {
 // ---------------------------------------------------------------------------
 
 /// Verbatim Animate Dead Oracle text (matches the repo's canonical corpus form
-/// in `crates/engine/tests/fixtures/integration_cards.json.gz`, mirroring the
+/// in `crates/engine/tests/fixtures/integration_cards/`, mirroring the
 /// `casting_tests.rs` reanimation fixtures).
 const ANIMATE_DEAD_ORACLE_FULL: &str = "Enchant creature card in a graveyard\nWhen this Aura enters, if it's on the battlefield, it loses \"enchant creature card in a graveyard\" and gains \"enchant creature put onto the battlefield with this Aura.\" Return enchanted creature card to the battlefield under your control and attach this Aura to it. When this Aura leaves the battlefield, that creature's controller sacrifices it.\nEnchanted creature gets -1/-0.";
 
@@ -1587,6 +1604,7 @@ fn reanimator_aura_reenters_from_exile_and_attaches_to_graveyard_creature() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     // The source leaves → the Aura's implicit return fires and consults the host
@@ -1684,6 +1702,7 @@ fn battlefield_scoped_aura_reenters_only_when_a_legal_host_exists() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let mut events_a = vec![source_leaves_battlefield_event(source_a)];
@@ -1725,6 +1744,7 @@ fn battlefield_scoped_aura_reenters_only_when_a_legal_host_exists() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let mut events_b = vec![source_leaves_battlefield_event(source_b)];
@@ -1795,6 +1815,7 @@ fn graveyard_scoped_aura_stays_in_exile_when_no_legal_graveyard_creature() {
         kind: ExileLinkKind::UntilSourceLeaves {
             return_zone: Zone::Battlefield,
         },
+        supplier: None,
     });
 
     let mut events = vec![source_leaves_battlefield_event(source_id)];
@@ -1952,6 +1973,7 @@ mod latch_window {
                 trigger_event,
                 source_name: String::new(),
                 subject_match_count: None,
+                damage_total: None,
                 die_result: None,
                 provenance: None,
             },

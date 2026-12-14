@@ -52,7 +52,10 @@ fn flag_fd448b10_protection_against_damage_aimed_at_the_player_is_not_cast() {
         .iter()
         .map(|c| c.action.clone())
         .collect();
-    assert!(offers_cast(&engine_actions, spell), "o motor oferece a mágica");
+    assert!(
+        offers_cast(&engine_actions, spell),
+        "o motor oferece a mágica"
+    );
     assert!(
         !offers_cast(&scored(&state, robot), spell),
         "o gatilho do oponente mira o jogador: a proteção não salva nada"

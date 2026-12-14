@@ -87,6 +87,9 @@ fn dig(keep: u32, count: i32, source: DigSource) -> Effect {
         enter_tapped: false,
         enters_attacking: false,
         source,
+        enter_with_counters: vec![],
+        second_keep: None,
+        constraint: None,
     }
 }
 

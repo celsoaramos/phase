@@ -46,7 +46,6 @@ mod life_total_resource;
 mod loop_shortcut;
 mod mana_efficiency;
 mod mana_sink_window;
-mod regeneration_window;
 mod mill_targeting;
 mod momir_curve;
 pub mod mulligan;
@@ -62,8 +61,10 @@ mod ramp_timing;
 mod reactive_self_protection;
 mod recursion_awareness;
 mod redundancy_avoidance;
+mod regeneration_window;
 pub mod registry;
 pub(crate) mod removal_lethality;
+mod reveal_until_name_choice;
 mod ritual_sink;
 mod sacrifice_cost_mana_gate;
 mod sacrifice_land_protection;
@@ -96,3 +97,4 @@ pub mod tests;
 pub use registry::{
     DecisionKind, PolicyId, PolicyReason, PolicyRegistry, PolicyVerdict, TacticalPolicy,
 };
+pub(crate) use self_cost_value::payment_surplus_seeds;

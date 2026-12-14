@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { GameState, WaitingFor } from "../../../adapter/types";
+import type { GameState, PassDestination, StackRunPause, WaitingFor } from "../../../adapter/types";
 import { dispatchAction, dispatchResolveAll } from "../../../game/dispatch.ts";
 import { useGameStore } from "../../../stores/gameStore";
 import { useMultiplayerDraftStore } from "../../../stores/multiplayerDraftStore";
@@ -11,6 +11,7 @@ import { usePriorityAttentionStore } from "../../../stores/priorityAttentionStor
 import { useUiStore } from "../../../stores/uiStore";
 import {
   buildGameState,
+  buildPassOffer,
   buildPlayers,
   buildPriorityWaitingFor,
   buildStackEntry,
@@ -42,6 +43,20 @@ function attackerPrompt(): WaitingFor {
       valid_attacker_ids: [100],
       valid_attack_targets: [target],
       valid_attack_targets_by_attacker: { "100": [target] },
+    },
+  };
+}
+
+function multiTargetAttackerPrompt(): WaitingFor {
+  const one = { type: "Player", data: 1 } as const;
+  const two = { type: "Player", data: 2 } as const;
+  return {
+    type: "DeclareAttackers",
+    data: {
+      player: 0,
+      valid_attacker_ids: [100],
+      valid_attack_targets: [one, two],
+      valid_attack_targets_by_attacker: { "100": [one, two] },
     },
   };
 }
@@ -337,6 +352,108 @@ describe("ActionButton", () => {
     expect(screen.queryByRole("button", { name: "Resolve All" })).not.toBeInTheDocument();
   });
 
+  // The viewer's own Resolve All overlay with priority on `priorityHolder`.
+  // `stack_run_pause` and `pass_destination` are the engine's projection.
+  function ownStackRunState(
+    priorityHolder: number,
+    passDestination: PassDestination | null,
+    stackRunPause?: StackRunPause,
+  ) {
+    const gameState = createGameState(priorityPrompt(priorityHolder));
+    return {
+      gameMode: "online" as const,
+      gameState: {
+        ...gameState,
+        phase: "PostCombatMain",
+        active_player: 0,
+        auto_pass: { 0: { type: "UntilStackEmpty", initial_stack_len: 3, policy: "Committed" } },
+        stack: [spellStackEntry()],
+        derived: {
+          ...gameState.derived,
+          pass_destination: passDestination,
+          ...(stackRunPause ? { stack_run_pause: stackRunPause } : {}),
+        },
+      } as GameState,
+      waitingFor: priorityPrompt(priorityHolder),
+      legalActions: [],
+    };
+  }
+
+  it("renders Resolve beside the cancel when the engine publishes the viewer's own run pause", () => {
+    useGameStore.setState(ownStackRunState(0, { type: "Resolve" }, "FullControl"));
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+
+    render(<ActionButton />);
+
+    const resolve = screen.queryByRole("button", { name: "Resolve" });
+    expect(resolve).not.toBeNull();
+    expect(resolve).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: /^Resolve All/ })).toBeNull();
+    fireEvent.click(resolve as HTMLElement);
+    expect(vi.mocked(dispatchAction)).toHaveBeenLastCalledWith({ type: "PassPriority" });
+  });
+
+  it("keeps the run-pause Resolve disabled when the engine withholds the pass", () => {
+    useGameStore.setState(ownStackRunState(0, null, "FullControl"));
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+
+    render(<ActionButton />);
+
+    const resolve = screen.queryByRole("button", { name: "Resolve" });
+    expect(resolve).not.toBeNull();
+    expect(resolve).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+  });
+
+  it("does not infer a run pause from the viewer's Full Control preference", () => {
+    const state = ownStackRunState(0, { type: "Resolve" });
+    useGameStore.setState({
+      ...state,
+      gameState: { ...state.gameState, priority_passing_modes: { 0: "FullControl" } } as GameState,
+    });
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+
+    render(<ActionButton />);
+
+    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+
+  it("shows only Resolving Stack... while the viewer's run waits on another seat", () => {
+    useGameStore.setState(ownStackRunState(1, null));
+    useMultiplayerStore.setState({ activePlayerId: 0, actionPending: false });
+
+    render(<ActionButton />);
+
+    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Resolve" })).toBeNull();
+  });
+
+  // CR 723.5: the viewer (seat 1) controls seat 0's turn, and its own run waits
+  // at seat 0's window, which the viewer answers for seat 0.
+  it("renders the run-pause Resolve at a controlled seat's window inside the controller's own run", () => {
+    const state = ownStackRunState(0, { type: "Resolve" }, "FullControl");
+    useGameStore.setState({
+      ...state,
+      gameState: {
+        ...state.gameState,
+        turn_decision_controller: 1,
+        auto_pass: { 1: { type: "UntilStackEmpty", initial_stack_len: 2, policy: "Committed" } },
+      } as GameState,
+    });
+    useMultiplayerStore.setState({ activePlayerId: 1, actionPending: false });
+
+    render(<ActionButton />);
+
+    const resolve = screen.queryByRole("button", { name: "Resolve" });
+    expect(resolve).not.toBeNull();
+    expect(resolve).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Resolving Stack..." })).toBeEnabled();
+    fireEvent.click(resolve as HTMLElement);
+    expect(vi.mocked(dispatchAction)).toHaveBeenLastCalledWith({ type: "PassPriority" });
+  });
+
   it("does not surface an AI recheck session as a human Resolving Stack control", () => {
     useGameStore.setState({
       gameMode: "ai",
@@ -399,6 +516,52 @@ describe("ActionButton", () => {
       type: "DeclareAttackers",
       data: { attacks: [[100, target]] },
     });
+  });
+
+  it("Cancel returns focus to a Confirm Attackers opener its activation never focused", () => {
+    const wf = multiTargetAttackerPrompt();
+    useGameStore.setState({
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      waitingFor: wf,
+      legalActions: [],
+    });
+    useUiStore.setState({ selectedAttackers: [100], blockerAssignments: new Map() });
+
+    render(<ActionButton />);
+    const confirm = screen.getByRole("button", { name: "Confirm Attackers (1)" });
+    screen.getByRole("button", { name: "Clear Attackers" }).focus();
+    expect(confirm).not.toHaveFocus();
+
+    // fireEvent moves no focus, so this is Safari's unfocused pointer activation
+    // (the button opens the picker but activeElement never reaches it).
+    fireEvent.click(confirm);
+    const dialog = screen.getByRole("dialog", { name: "Choose Attack Target" });
+    expect(dialog).toHaveFocus();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Choose Attack Target" })).not.toBeInTheDocument();
+    expect(confirm).toHaveFocus();
+  });
+
+  it("Cancel keeps focus where the player moved it", () => {
+    const wf = multiTargetAttackerPrompt();
+    useGameStore.setState({
+      gameState: { ...createGameState(wf), phase: "DeclareAttackers", active_player: 0, auto_pass: {} },
+      waitingFor: wf,
+      legalActions: [],
+    });
+    useUiStore.setState({ selectedAttackers: [100], blockerAssignments: new Map() });
+
+    render(<ActionButton />);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm Attackers (1)" }));
+    const dialog = screen.getByRole("dialog", { name: "Choose Attack Target" });
+    expect(dialog).toHaveFocus();
+
+    const elsewhere = screen.getByRole("button", { name: "Clear Attackers" });
+    elsewhere.focus();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(elsewhere).toHaveFocus();
   });
 
   it("keeps a selected attacker with empty engine support unsubmitted", () => {
@@ -557,10 +720,21 @@ describe("ActionButton", () => {
         useGameStore.setState((state) => ({
           gameState: { ...state.gameState!, stack: [spellStackEntry()] },
         }));
+      } else {
+        // The engine names where an empty-stack pass leads; the button only renders it.
+        useGameStore.setState((state) => ({
+          gameState: {
+            ...state.gameState!,
+            derived: {
+              ...state.gameState!.derived,
+              pass_destination: { type: "Step", data: "BeginCombat" },
+            },
+          },
+        }));
       }
       render(<ActionButton />);
-      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "To Begin Combat" });
-      const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass" });
+      const primary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve" : "Begin Combat" });
+      const secondary = screen.getByRole("button", { name: stackMode === "stack" ? "Resolve All" : "Pass turn" });
       expect(primary).not.toHaveClass("priority-attention-glow");
 
       act(() => usePriorityAttentionStore.getState().publish({ cue: "announced", chimeCount: 1 }));
@@ -582,6 +756,46 @@ describe("ActionButton", () => {
       act(() => usePriorityAttentionStore.getState().publish({ cue: "none", chimeCount: 1 }));
       expect(primary).not.toHaveClass("priority-attention-glow");
       expect(primary).not.toHaveClass("priority-attention-glow-escalated");
+    });
+  });
+
+  describe("the stack's pass control follows the engine's pass offer", () => {
+    function stackWindow(derived: Record<string, unknown>) {
+      vi.mocked(dispatchAction).mockClear();
+      useMultiplayerStore.setState({ activePlayerId: 0, isSpectator: false, actionPending: false });
+      useGameStore.setState({
+        gameMode: "online",
+        gameState: {
+          ...createGameState(priorityPrompt()),
+          phase: "PreCombatMain",
+          active_player: 0,
+          turn_decision_controller: 0,
+          auto_pass: {},
+          stack: [spellStackEntry(1)],
+          derived,
+        } as GameState,
+        waitingFor: priorityPrompt(),
+      });
+    }
+
+    it("disables Resolve while the engine withholds the pass", () => {
+      stackWindow({ pass_destination: null, pass_submission: null });
+      render(<ActionButton />);
+
+      const resolve = screen.getByRole("button", { name: "Resolve" });
+      expect(resolve).toBeDisabled();
+      fireEvent.click(resolve);
+      expect(dispatchAction).not.toHaveBeenCalled();
+    });
+
+    it("enables Resolve for a live engine offer and sends the pass", () => {
+      stackWindow({ ...buildPassOffer({ type: "Resolve" }) });
+      render(<ActionButton />);
+
+      const resolve = screen.getByRole("button", { name: "Resolve" });
+      expect(resolve).toBeEnabled();
+      fireEvent.click(resolve);
+      expect(dispatchAction).toHaveBeenCalledWith({ type: "PassPriority" });
     });
   });
 });

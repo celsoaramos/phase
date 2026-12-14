@@ -12,8 +12,8 @@ use engine::game::effects::life::{apply_damage_life_loss, ReplacementDeferred};
 use engine::game::scenario::GameRunner;
 use engine::game::zones::create_object;
 use engine::types::ability::{
-    AbilityDefinition, AbilityKind, Effect, LibraryPosition, QuantityExpr, QuantityRef,
-    ReplacementDefinition, ReplacementPlayerScope, TargetFilter,
+    AbilityDefinition, AbilityKind, Effect, QuantityModification, ReplacementDefinition,
+    ReplacementPlayerScope, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::{CoreType, Supertype};
@@ -57,22 +57,8 @@ fn stock_library(state: &mut GameState, owner: PlayerId, n: usize) {
 /// shape (`parses_opponent_mill_replacement_with_multiplier`): opponent-scoped,
 /// folding `2 × EventContextAmount` into the substituted Mill event.
 fn bruvac_replacement() -> ReplacementDefinition {
-    let mut def =
-        ReplacementDefinition::new(ReplacementEvent::Mill).execute(AbilityDefinition::new(
-            AbilityKind::Spell,
-            Effect::Mill {
-                count: QuantityExpr::Multiply {
-                    factor: 2,
-                    inner: Box::new(QuantityExpr::Ref {
-                        qty: QuantityRef::EventContextAmount,
-                    }),
-                },
-                target: TargetFilter::Controller,
-                destination: Zone::Graveyard,
-                // CR 701.17a: the doubled event is a top-edge mill.
-                position: LibraryPosition::Top,
-            },
-        ));
+    let mut def = ReplacementDefinition::new(ReplacementEvent::Mill)
+        .quantity_modification(QuantityModification::DOUBLE);
     def.valid_player = Some(ReplacementPlayerScope::Opponent);
     def.description("Bruvac the Grandiloquent doubling".to_string())
 }
@@ -170,7 +156,7 @@ fn horde_redirect_mill_doubles_under_bruvac() {
     );
 
     let mut events = Vec::new();
-    let lost = apply_damage_life_loss(&mut state, HORDE, 3, &mut events)
+    let lost = apply_damage_life_loss(&mut state, HORDE, ObjectId(100), 3, &mut events)
         .expect("no competing replacement — the redirect must settle");
 
     // The settle still reports the loss amount as milled (the standing
@@ -226,7 +212,7 @@ fn horde_redirect_basic_mill_pause_propagates_as_deferred() {
     let library_before = state.players[HORDE.0 as usize].library.len();
 
     let mut events = Vec::new();
-    let result = apply_damage_life_loss(&mut state, HORDE, 3, &mut events);
+    let result = apply_damage_life_loss(&mut state, HORDE, ObjectId(100), 3, &mut events);
 
     // DISCRIMINATOR: the pause must reach the caller as a deferral.
     assert_eq!(
@@ -234,9 +220,22 @@ fn horde_redirect_basic_mill_pause_propagates_as_deferred() {
         Err(ReplacementDeferred::ReplacementChoice),
         "a per-card CR 616.1 pause must surface as Deferred, not settle as Ok"
     );
+    // CR 101.4c + CR 616.1: the staged mill batch consults all three cards
+    // before any prompt, so the Horde holds one ordering decision per card and
+    // the parked prompt is its choice of which to make first.
+    let WaitingFor::ReplacementDecisionOrder { player, objects } = state.waiting_for.clone() else {
+        panic!(
+            "the per-card ordering prompt must be parked in waiting_for, got {:?}",
+            state.waiting_for
+        );
+    };
+    assert_eq!(player, HORDE);
+    assert_eq!(objects.len(), 3, "one held decision per milled card");
     assert!(
-        matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. }),
-        "the per-card ordering prompt must be parked in waiting_for"
+        objects
+            .iter()
+            .all(|id| state.players[HORDE.0 as usize].library.contains(id)),
+        "every held decision is about a card still in the Horde's library"
     );
     assert!(
         state.active_batch_delivery().is_some(),
@@ -261,6 +260,21 @@ fn horde_redirect_basic_mill_pause_propagates_as_deferred() {
     assert!(
         events.is_empty(),
         "a parked batch emits no delivery events, got {events:?}"
+    );
+
+    // The parked prompt is answerable: making the first card's decision first
+    // publishes that card's CR 616.1 ordering choice.
+    engine::game::engine::apply_as_current(
+        &mut state,
+        GameAction::SelectCards {
+            cards: vec![objects[0]],
+        },
+    )
+    .expect("the Horde makes the first card's decision first");
+    assert!(
+        matches!(state.waiting_for, WaitingFor::ReplacementChoice { .. }),
+        "the first card's ordering choice is published, got {:?}",
+        state.waiting_for
     );
 }
 
@@ -344,7 +358,7 @@ fn horde_redirect_advanced_mill_pause_defers_then_phases_out_on_resume() {
 
     let mut runner = GameRunner::from_state(state);
     let mut events = Vec::new();
-    let result = apply_damage_life_loss(runner.state_mut(), HORDE, 3, &mut events);
+    let result = apply_damage_life_loss(runner.state_mut(), HORDE, ObjectId(100), 3, &mut events);
 
     // The pause propagates through the advanced branch too.
     assert_eq!(

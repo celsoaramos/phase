@@ -255,16 +255,28 @@ fn solemnity_prevents_wither_damage_counters() {
 
 /// CR 616.1 + CR 510.2: Vorinclex (doubles, the attacker's controller) and the
 /// blocker controller's Winding Constrictor (+1) are both applicable and their
-/// order is material, so the placement needs a choice. Combat damage cannot
-/// pause: the damage is still dealt (lifelink gains life), the counters are
-/// placed in a default order, no replacement stays pending, and combat ends.
+/// order is material, so the placement needs a choice. Since v0.145 the combat
+/// damage pauses for it: the affected creature's controller orders them, then
+/// the damage is dealt (lifelink gains life), no replacement stays pending, and
+/// combat ends.
 #[test]
 fn material_counter_replacement_order_does_not_stall_wither_lifelink_combat() {
-    let c = run_combat_with(&[Keyword::Wither, Keyword::Lifelink], P0, true, |s| {
+    let mut c = run_combat_with(&[Keyword::Wither, Keyword::Lifelink], P0, true, |s| {
         s.add_creature_from_oracle(P0, "Vorinclex, Monstrous Raider", 6, 6, VORINCLEX);
         s.add_creature_from_oracle(P1, "Winding Constrictor", 2, 3, WINDING_CONSTRICTOR);
         add_hapatra(s, P0);
     });
+    let mut asked = 0;
+    while let WaitingFor::ReplacementChoice { player, .. } = c.runner.state().waiting_for {
+        assert_eq!(player, P1, "the creature's controller orders the counters");
+        asked += 1;
+        assert!(asked < 4, "the order is asked once");
+        c.runner
+            .act(GameAction::ChooseReplacement { index: 0 })
+            .expect("the order is accepted");
+        c.runner.advance_until_stack_empty();
+    }
+    assert_eq!(asked, 1, "the material order is a choice");
     let state = c.runner.state();
     let counters = minus_counters(&c.runner, c.blocker);
     assert!(
@@ -277,8 +289,14 @@ fn material_counter_replacement_order_does_not_stall_wither_lifelink_combat() {
         "lifelink gains for the wither damage dealt"
     );
     assert!(state.pending_replacement.is_none(), "no stale replacement");
+    // CR 510.3: after the damage the players get priority in the combat
+    // damage step; the step is no longer stuck on a pending placement.
     assert!(
-        matches!(state.phase, Phase::EndCombat | Phase::PostCombatMain),
+        matches!(
+            (state.phase, &state.waiting_for),
+            (Phase::EndCombat | Phase::PostCombatMain, _)
+                | (Phase::CombatDamage, WaitingFor::Priority { .. })
+        ) && state.stack.is_empty(),
         "combat must proceed, got {:?} / {:?}",
         state.phase,
         state.waiting_for

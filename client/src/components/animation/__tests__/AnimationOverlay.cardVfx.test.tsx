@@ -7,7 +7,7 @@ import {
   type AnimationEvent,
   type AnimationStep,
   CARD_SLAM_FLIGHT_MS,
-  impactDelayMsForAnimationEvent,
+  GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS,
 } from "../../../animation/types.ts";
 import { currentSnapshot } from "../../../hooks/useGameDispatch.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
@@ -25,7 +25,7 @@ import type { ParticleCanvasHandle } from "../ParticleCanvas.tsx";
 
 const layer = vi.hoisted(() => ({
   supported: undefined as boolean | undefined,
-  present: vi.fn<(spec: CardVfxSpec, classic: () => void) => void>(),
+  present: vi.fn<(spec: CardVfxSpec, classic: () => void, onImpact?: () => void) => void>(),
 }));
 
 vi.mock("../cardVfx/CardVfxLayer.tsx", async (importOriginal) => {
@@ -108,10 +108,11 @@ function castArcs() {
   return vi.mocked(CastArcAnimation).mock.calls.map(([props]) => props);
 }
 
-const hardcodedStackPoint = () => ({ x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 });
+/** The point Classic flights fall back to when no stack is rendered. */
+const fallbackStackPoint = () => ({ x: window.innerWidth * 0.75, y: window.innerHeight * 0.4 });
 
 function expectClassicCast() {
-  expect(castArcs()).toEqual([expect.objectContaining({ mode: "cast", to: hardcodedStackPoint() })]);
+  expect(castArcs()).toEqual([expect.objectContaining({ mode: "cast", to: fallbackStackPoint() })]);
   expect(particles.spellImpact).toHaveBeenCalledTimes(1);
 }
 
@@ -140,7 +141,7 @@ afterEach(() => {
 });
 
 describe("AnimationOverlay card VFX seam", () => {
-  it("V3-2a: the Classic style runs today's cast arc to the hardcoded point and never offers the layer", () => {
+  it("V3-2a: the Classic style runs today's cast arc to the stack fallback and never offers the layer", () => {
     usePreferencesStore.setState({ cardAnimationStyle: "classic" });
     layer.supported = true;
     seedCast();
@@ -406,9 +407,9 @@ describe("AnimationOverlay combat blows", () => {
 
     renderOverlay();
 
-    const impactDelayMs = impactDelayMsForAnimationEvent(flurry);
+    const impactDelayMs = GROUPED_DAMAGE_FLURRY_IMPACT_DELAY_MS;
     expect(layer.present.mock.calls.map(([spec]) => spec)).toEqual([
-      { kind: "blow", sourceId: null, target: { Player: 1 }, amount: 9, pace: 1, startMs: expect.any(Number), impactDelayMs },
+      { kind: "blow", sourceId: null, target: { Player: 1 }, amount: 9, pace: 1, startMs: expect.any(Number), impactDelayMs, awaited: expect.any(Function) },
     ]);
     advance(impactDelayMs + 10);
     expect(particles.playerDamage).toHaveBeenCalledTimes(1);
@@ -454,7 +455,7 @@ describe("AnimationOverlay life changes", () => {
   it("V13-5: a loss damage already shows is not presented again", () => {
     layer.supported = true;
     const hit = { type: "DamageDealt", data: { source_id: X, target: { Player: 1 }, amount: 2, is_combat: false } } as const;
-    const lost = { type: "LifeChanged", data: { player_id: 1, amount: -2 } } as const;
+    const lost = { type: "LifeChanged", data: { player_id: 1, amount: -2, damage_source: X } } as const;
     seedLife([
       { event: hit, duration: 500 },
       { event: lost, duration: 500 },
@@ -466,18 +467,32 @@ describe("AnimationOverlay life changes", () => {
   });
 
   it("V13-5: a gain in a step where damage hits the same player is still the layer's", () => {
+    vi.useFakeTimers();
     layer.supported = true;
+    let impact: (() => void) | undefined;
+    layer.present.mockImplementation((spec, _classic, onImpact) => {
+      if (spec.kind === "damage") impact = onImpact;
+    });
     const hit = { type: "DamageDealt", data: { source_id: X, target: { Player: 1 }, amount: 2, is_combat: false } } as const;
     seedLife([
       { event: hit, duration: 500 },
       { event: gained, duration: 500 },
     ]);
+    useGameStore.setState((state) => ({
+      gameState: { ...state.gameState!, stack: [buildStackEntry({ id: 90, source_id: X })] },
+    }));
+    const presentedLife = () => layer.present.mock.calls.map(([spec]) => spec).filter((spec) => spec.kind === "life");
 
     renderOverlay();
 
-    expect(layer.present.mock.calls.map(([spec]) => spec).filter((spec) => spec.kind === "life")).toEqual([
-      { kind: "life", playerId: 1, amount: 3, pace: 1 },
-    ]);
+    // Neither the nominal slam deadline nor the step's duration can land it.
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
+    expect(presentedLife()).toEqual([]);
+    expect(impact).toBeTypeOf("function");
+    act(() => impact!());
+    expect(presentedLife()).toEqual([{ kind: "life", playerId: 1, amount: 3, pace: 1 }]);
   });
 
   it("V13-5: the Classic style keeps the heal particles", () => {

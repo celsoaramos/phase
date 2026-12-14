@@ -560,7 +560,7 @@ fn heist_target_filter_round_trips_through_parse() {
 // Fixture: this test references "bear cub", "goblin arsonist", "elf
 // replica", and "forest" as quoted string literals so
 // `scripts/gen-test-fixture.py --check` keeps them in
-// `tests/fixtures/integration_cards.json.gz`. Grenzo himself is built from
+// `tests/fixtures/integration_cards/`. Grenzo himself is built from
 // inline Oracle text via `add_creature_to_hand_from_oracle` (no fixture
 // entry needed), which is the cleanest way to exercise the production
 // parser path on this branch's Heist parser change before the card-data
@@ -780,6 +780,7 @@ fn heist_full_production_path_grenzo_cast_etb_end_to_end() {
             p,
             CastingPermission::PlayFromExile {
                 mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
+                source_name: None,
                 exiled_by_ability_controller: Some(pid),
                 ..
             } if *pid == P0

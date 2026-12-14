@@ -1,3 +1,4 @@
+import type { BufferedGuestFrame } from "./connection";
 import { trackEvent } from "../services/telemetry";
 import { boundedDiagnosticProbe, diagnosticIdFor, projectCandidateStats, recordDiagnostic, registerPeerDiagnostics } from "../services/troubleshooting";
 import type { CandidateDiagnosticSnapshot, ConnectionDiagnosticError, DisconnectCause, TransportDiagnosticSnapshot } from "../services/troubleshooting";
@@ -10,6 +11,8 @@ function tracePeerSession(event: string, data?: Record<string, unknown>): void {
   console.debug("[PeerSession Trace]", performance.now().toFixed(1), event, data ?? {});
 }
 
+type MessageHandler = (msg: P2PMessage, receivedAtMonotonic: number) => void | Promise<void>;
+
 export interface PeerSession {
   /**
    * Queue a message for the wire. Resolves `true` after the encoded bytes have
@@ -21,7 +24,7 @@ export interface PeerSession {
    * don't care about timing can ignore the promise.
    */
   send(msg: P2PMessage): Promise<boolean>;
-  onMessage(handler: (msg: P2PMessage) => void | Promise<void>): () => void;
+  onMessage(handler: MessageHandler): () => void;
   onDisconnect(handler: (reason: string) => void): () => void;
   close(reason?: string): void;
 }
@@ -31,12 +34,18 @@ export type UndeliverableFrame = "non-binary" | "decode-failed";
 
 export interface PeerSessionOptions {
   /**
-   * Optional callback invoked exactly once when this session ends, after
-   * `disconnectHandlers` have run. Use this to release per-session resources
-   * (e.g., remove the session from a map of active guests). DO NOT destroy the
-   * parent `Peer` here — that would cascade-kill all sibling sessions in a
-   * hub-and-spoke (multi-guest) host setup. Peer lifetime is owned by the
-   * adapter that created the `Peer`.
+   * Exactly-once transport/liveness notification, without waiting for accepted
+   * inbound work. Hosts use this to open reconnect admission immediately.
+   * Also fires on deliberate local close and decoded remote disconnect.
+   * Guest reconnect decisions belong in onSessionEnd, not here.
+   */
+  onTransportClosed?: () => void;
+  /**
+   * Optional callback invoked exactly once after accepted receive/dispatch work
+   * and `disconnectHandlers` have run. Deliberate local close remains immediate.
+   * Guests use this boundary so an already-received farewell prevents redial.
+   * Neither lifecycle callback may destroy the parent Peer: the adapter owns
+   * its lifetime, including sibling sessions in a multi-guest host.
    */
   onSessionEnd?: () => void;
   /** Round-trip latency, or null when the last measurement is stale. */
@@ -51,21 +60,27 @@ export interface PeerSessionOptions {
    * and host and guest need opposite responses to the same drop.
    */
   onUndeliverableFrame?: (cause: UndeliverableFrame) => void;
+  /** Synchronous receipt notification. The returned callback runs after delivery settles. */
+  onFrameReceived?: (receivedAtMonotonic: number) => (() => void) | undefined;
 }
 
 export function createPeerSession(
   conn: TransportConnection,
   options: PeerSessionOptions = {},
+  firstFrame?: BufferedGuestFrame,
 ): PeerSession {
   tracePeerSession("create-session", { connOpen: conn.open });
   const { onSessionEnd } = options;
   const diagnosticId = diagnosticIdFor(conn);
-  const messageHandlers = new Set<(msg: P2PMessage) => void | Promise<void>>();
+  const messageHandlers = new Set<MessageHandler>();
   const disconnectHandlers = new Set<(reason: string) => void>();
   let closed = false;
+  let transportEnding = false;
+  let transportClosedNotified = false;
+  let inboundDeliveries = 0;
   let disconnectReason: string | null = null;
 
-  const pendingMessages: P2PMessage[] = [];
+  const pendingMessages: { message: P2PMessage; receivedAtMonotonic: number }[] = [];
 
   // Probes measure latency only. A delayed pong is not evidence that a live
   // WebRTC channel should be destroyed (state traffic can still be arriving).
@@ -168,7 +183,7 @@ export function createPeerSession(
   // could not reach the channel. Channel-level send failures still trigger
   // `handleDisconnect` from inside the queue.
   const trySend = (msg: P2PMessage): Promise<boolean> => {
-    if (closed || !conn.open) return Promise.resolve(false);
+    if (closed || transportEnding || !conn.open) return Promise.resolve(false);
     pendingSends += 1;
     sampleTransport();
     const entry = sendQueue.then(async () => {
@@ -199,7 +214,7 @@ export function createPeerSession(
         return true;
       } catch (err) {
         console.warn("[PeerSession] send failed:", err);
-        handleDisconnect("Channel send failed", "send-error");
+        disconnectAfterReceived("Channel send failed", "send-error");
         return false;
       }
     });
@@ -227,6 +242,14 @@ export function createPeerSession(
     if (!closed && conn.open) void trySend({ type: "disconnect", reason: "Page closed" });
   };
   window.addEventListener("beforeunload", beforeUnloadHandler);
+
+  const notifyTransportClosed = () => {
+    if (transportClosedNotified) return;
+    transportClosedNotified = true;
+    try { options.onTransportClosed?.(); } catch (error) {
+      console.warn("onTransportClosed handler threw:", error);
+    }
+  };
 
   // Two-phase disconnect:
   //   markDisconnected — sync: sets `closed`, fires disconnectHandlers and
@@ -277,6 +300,7 @@ export function createPeerSession(
     for (const handler of disconnectHandlers) {
       handler(reason);
     }
+    notifyTransportClosed();
     if (onSessionEnd) {
       try { onSessionEnd(); } catch (e) {
         console.warn("onSessionEnd handler threw:", e);
@@ -306,10 +330,28 @@ export function createPeerSession(
   let recvQueue: Promise<void> = Promise.resolve();
   let dispatchQueue: Promise<void> = Promise.resolve();
 
+  // Fence new work and notify host admission immediately. Accepted bytes still
+  // own their decode/dispatch slots: a guest must handle host_left before its
+  // drained onDisconnect/onSessionEnd callbacks decide whether to reconnect.
+  const disconnectAfterReceived = (reason: string, cause: DisconnectCause) => {
+    if (closed || transportEnding) return;
+    transportEnding = true;
+    clearKeepAlive();
+    notifyTransportClosed();
+    if (inboundDeliveries === 0) {
+      handleDisconnect(reason, cause);
+      return;
+    }
+    void recvQueue.then(() => dispatchQueue).finally(() => handleDisconnect(reason, cause));
+  };
+
   // Returns this message's delivery promise. Production callers (PeerJS event
   // emitter) ignore it; the test fake uses it to deterministically await the
   // full inbound chain.
-  const onData = (data: unknown): Promise<void> => {
+  const onData = ({ data, receivedAtMonotonic }: BufferedGuestFrame): Promise<void> => {
+    if (closed || transportEnding) return Promise.resolve();
+    const frameSettled = options.onFrameReceived?.(receivedAtMonotonic);
+    inboundDeliveries += 1;
     let delivery: Promise<void> | undefined;
     pendingDecodes += 1;
     recvQueue = recvQueue.then(async () => {
@@ -372,18 +414,18 @@ export function createPeerSession(
         }
 
         if (messageHandlers.size === 0) {
-          pendingMessages.push(msg);
+          pendingMessages.push({ message: msg, receivedAtMonotonic });
           return;
         }
 
         // Await each game handler to preserve action/state ordering. Catch
         // failures per handler so a rejection cannot poison later deliveries.
-        for (const message of [...pendingMessages.splice(0), msg]) {
+        for (const frame of [...pendingMessages.splice(0), { message: msg, receivedAtMonotonic }]) {
           for (const handler of messageHandlers) {
             try {
-              await handler(message);
+              await handler(frame.message, frame.receivedAtMonotonic);
             } catch (e) {
-              console.warn("[PeerSession] message handler threw:", e, message.type);
+              console.warn("[PeerSession] message handler threw:", e, frame.message.type);
             }
           }
         }
@@ -392,14 +434,18 @@ export function createPeerSession(
     }).finally(() => { pendingDecodes -= 1; });
     // Tests can await this message's full delivery without making the decode
     // queue itself wait for game work.
-    return recvQueue.then(() => delivery);
+    return recvQueue.then(() => delivery).finally(() => {
+      inboundDeliveries -= 1;
+      frameSettled?.();
+    });
   };
 
-  conn.on("data", onData);
-  conn.on("close", () => handleDisconnect("Connection closed", "connection-close"));
+  conn.on("data", (data) => onData({ data, receivedAtMonotonic: performance.now() }));
+  if (firstFrame) void onData(firstFrame);
+  conn.on("close", () => disconnectAfterReceived("Connection closed", "connection-close"));
   conn.on("error", (err) => {
     connectionError = safeConnectionError(err);
-    handleDisconnect(`Connection error: ${err.message}`, "connection-error");
+    disconnectAfterReceived(`Connection error: ${err.message}`, "connection-error");
   });
 
   startKeepAlive();
@@ -426,10 +472,10 @@ export function createPeerSession(
           .then(async () => {
             // Drain at execution time: an earlier queued delivery may already
             // have flushed these messages after this listener subscribed.
-            for (const msg of pendingMessages.splice(0)) {
+            for (const { message: msg, receivedAtMonotonic } of pendingMessages.splice(0)) {
               if (closed) return;
               try {
-                await handler(msg);
+                await handler(msg, receivedAtMonotonic);
               } catch (e) {
                 console.warn("[PeerSession] pending message handler threw:", e, msg.type);
               }

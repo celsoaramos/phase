@@ -1298,8 +1298,11 @@ fn wraith_board_at_payment_prompt(own_land_colors: &[ManaColor], good_day: bool)
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let day = good_day.then(|| {
-        let db = load_db().expect("the committed card-data fixture carries A Good Day to Die");
-        scenario.add_real_card(P0, "A Good Day to Die", Zone::Hand, db)
+        let db =
+            engine::database::card_db::CardDatabase::from_integration_fixture_typing_faces_on_read(
+            )
+            .expect("the committed card-data fixture carries A Good Day to Die");
+        scenario.add_real_card(P0, "A Good Day to Die", Zone::Hand, &db)
     });
     let wraith = scenario
         .add_creature_from_oracle(P0, "Canoptek Wraith", 2, 1, CANOPTEK_WRAITH_ORACLE)
@@ -1344,7 +1347,19 @@ fn wraith_board_at_payment_prompt(own_land_colors: &[ManaColor], good_day: bool)
         assert!(
             runner.state().delayed_triggers.iter().any(|trigger| {
                 trigger.source_id == day
-                    && matches!(&trigger.condition, DelayedTriggerCondition::WhenDies { .. })
+                    && matches!(&trigger.condition,
+                        DelayedTriggerCondition::WheneverEvent {
+                            trigger: head,
+                            expiry: engine::types::ability::WheneverEventExpiry::EndOfTurn,
+                        } if head.destination == Some(Zone::Graveyard))
+                    && trigger
+                        .ability
+                        .context
+                        .delayed_watch_incarnation
+                        .is_some_and(|pin| {
+                            pin.object_id == wraith
+                                && pin.incarnation == runner.state().objects[&wraith].incarnation
+                        })
             }),
             "reach guard: A Good Day to Die installed its delayed death trigger"
         );
@@ -1388,8 +1403,11 @@ fn wraith_board_at_payment_prompt(own_land_colors: &[ManaColor], good_day: bool)
 /// land's name (CR 701.23a) and puts them onto the battlefield tapped.
 #[test]
 fn canoptek_wraith_declined_payment_gives_no_land_choice_and_paid_payment_offers_own_lands() {
-    // Declined. Two own lands with different names: a wrongly reached choice
-    // would prompt rather than bind silently to a lone candidate.
+    // Declined. Three own lands with different names: a wrongly reached choice
+    // would prompt rather than bind silently to a lone candidate. Three (not
+    // two) because the {3} offer must be genuinely payable for the prompt to
+    // surface at all (CR 118.3 + CR 608.2d feasibility gate); with two lands
+    // the offer is never made and there is no decline leg to exercise.
     let WraithBoard {
         mut runner,
         wraith,
@@ -1397,7 +1415,7 @@ fn canoptek_wraith_declined_payment_gives_no_land_choice_and_paid_payment_offers
         opposing_land,
         library_plains,
         library_island,
-    } = wraith_at_payment_prompt(&[ManaColor::White, ManaColor::Blue]);
+    } = wraith_at_payment_prompt(&[ManaColor::White, ManaColor::Blue, ManaColor::Black]);
     runner
         .act(GameAction::DecideOptionalEffect { accept: false })
         .unwrap();
@@ -2790,10 +2808,13 @@ fn delayed_trigger_survives_a_second_pause_in_instructions_resumed_by_a_concessi
         assert_eq!(id_set(cards), id_set(&[own, borrowed]));
 
         runner.act(GameAction::Concede { player_id: P1 }).unwrap();
+        // CR 701.8a + CR 616.1: a mass destroy is one simultaneous event, so the
+        // staged batch of this PR holds the damaged creature until every
+        // replacement choice is made; it is not already dead at the second pause.
         assert_eq!(
             runner.state().objects[&bitten].zone,
-            Zone::Graveyard,
-            "reach guard: the damaged creature died before the second pause"
+            Zone::Battlefield,
+            "reach guard: the damaged creature is held in the staged batch at the second pause"
         );
         let WaitingFor::ReplacementChoice { player, .. } = &runner.state().waiting_for else {
             panic!(
@@ -2825,6 +2846,11 @@ fn delayed_trigger_survives_a_second_pause_in_instructions_resumed_by_a_concessi
                 break;
             }
         }
+        assert_eq!(
+            runner.state().objects[&bitten].zone,
+            Zone::Graveyard,
+            "the held creature is destroyed once the choice is answered"
+        );
         assert_eq!(
             runner.state().objects[&duelist].zone,
             Zone::Battlefield,
@@ -2910,10 +2936,13 @@ fn death_trigger_survives_a_second_pause_after_the_choice_is_answered() {
             cards: vec![cutthroat],
         })
         .unwrap();
+    // CR 701.8a + CR 616.1: a mass destroy is one simultaneous event, so the
+    // staged batch of this PR holds P0's other creature until every replacement
+    // choice is made; it is not already dead at the second pause.
     assert_eq!(
         runner.state().objects[&other].zone,
-        Zone::Graveyard,
-        "reach guard: P0's other creature died before the second pause"
+        Zone::Battlefield,
+        "reach guard: P0's other creature is held in the staged batch at the second pause"
     );
     let WaitingFor::ReplacementChoice { player, .. } = &runner.state().waiting_for else {
         panic!(
@@ -2933,6 +2962,11 @@ fn death_trigger_survives_a_second_pause_after_the_choice_is_answered() {
             break;
         }
     }
+    assert_eq!(
+        runner.state().objects[&other].zone,
+        Zone::Graveyard,
+        "the held creature is destroyed once the choice is answered"
+    );
     assert_eq!(runner.state().objects[&cutthroat].zone, Zone::Battlefield);
     assert_eq!(
         life(&runner, P0),
@@ -3051,7 +3085,7 @@ fn stack_resolutions(events: &[GameEvent], spell: ObjectId) -> usize {
     events
         .iter()
         .filter(
-            |event| matches!(event, GameEvent::StackResolved { object_id } if *object_id == spell),
+            |event| matches!(event, GameEvent::StackResolved { object_id, .. } if *object_id == spell),
         )
         .count()
 }

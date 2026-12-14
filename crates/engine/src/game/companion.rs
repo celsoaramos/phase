@@ -17,6 +17,7 @@ use crate::types::player::{CompanionInfo, PlayerId};
 use crate::types::zones::Zone;
 
 use super::casting::{self, SpecialActionManaPayment};
+use super::deck_validation::companion_fits_commander_identity;
 use super::engine::{EngineError, PriorityPrincipal};
 use super::zones;
 
@@ -260,15 +261,18 @@ fn commander_allows_companion(
     {
         return false;
     }
-    let commander_colors: HashSet<_> = commanders
+    // CR 903.11a + CR 903.4b: a companion must fit the commanders' color identity, which
+    // includes a color a commander chose before the game begins. The starting deck fixes that
+    // choice first (CR 903.5c), so a companion that needs a chosen color fits only when one
+    // choice covers it and the starting deck together. Construction validation, the pre-game
+    // offer and response revalidation all ask this, and `load_decks` latches the choice by the
+    // same rule.
+    let commander_faces: Vec<(&CardFace, u32)> = commanders
         .iter()
-        .flat_map(|entry| entry.card.color_identity.iter().copied())
+        .map(|entry| (&entry.card, entry.count))
         .collect();
-    companion
-        .card
-        .color_identity
-        .iter()
-        .all(|color| commander_colors.contains(color))
+    let starting_faces = starting_deck.iter().map(|entry| (&entry.card, entry.count));
+    companion_fits_commander_identity(&commander_faces, starting_faces, &companion.card)
 }
 
 /// Tests one candidate against a complete starting deck. This is the shared
@@ -395,9 +399,8 @@ pub(crate) fn close_companion_reveals(state: &mut GameState) {
             continue;
         }
         let released = std::mem::take(std::sync::Arc::make_mut(&mut pool.current_companion));
-        let sideboard = std::sync::Arc::make_mut(&mut pool.current_sideboard);
         for entry in released {
-            deck_loading::add_deck_copies(sideboard, &entry, entry.count);
+            deck_loading::release_companion_to_sideboard(pool, &entry, state.game_number);
         }
     }
 }
@@ -476,6 +479,7 @@ pub fn handle_declare_companion(
             return Err("Companion was already revealed".to_string());
         }
 
+        let game = crate::game::match_flow::game_on_board(state);
         let pool = state
             .deck_pools
             .iter_mut()
@@ -508,6 +512,7 @@ pub fn handle_declare_companion(
                 let printing = deck_loading::outside_game_copy_printing(
                     pool,
                     &state.outside_game_cards_brought_in,
+                    game,
                     DeckSection::Sideboard,
                     &entry.card,
                 );
@@ -540,6 +545,7 @@ pub fn handle_declare_companion(
                 let printing = deck_loading::outside_game_copy_printing(
                     pool,
                     &state.outside_game_cards_brought_in,
+                    game,
                     DeckSection::Companion,
                     &entry.card,
                 );
@@ -580,12 +586,7 @@ pub(super) fn companion_reveals_or_agenda(
     state: &mut GameState,
     events: &mut Vec<GameEvent>,
 ) -> WaitingFor {
-    check_all_companion_reveals(state).unwrap_or_else(|| {
-        // CR 100.4b + CR 702.139a: no reveal is offered, so the window closes
-        // now and any unrevealed Limited designation returns to the sideboard.
-        close_companion_reveals(state);
-        super::conspiracy::agenda_choices_or_mulligan(state, events)
-    })
+    check_all_companion_reveals(state).unwrap_or_else(|| finish_companion_step(state, events))
 }
 
 /// CR 702.139a: Move past `current_player` to the next living player's
@@ -617,9 +618,14 @@ pub(super) fn advance_companion_reveal(
         }
     }
 
-    // All players done — close the reveal window (CR 100.4b + CR 702.139a),
-    // then proceed to the conspiracy agenda step, then mulligans.
+    finish_companion_step(state, events)
+}
+
+// CR 103.2b + CR 103.2d + CR 103.2e: sheets are selected after the last
+// companion decision and before the first conspiracy decision.
+fn finish_companion_step(state: &mut GameState, events: &mut Vec<GameEvent>) -> WaitingFor {
     close_companion_reveals(state);
+    super::stickers::select_pregame_sticker_sheets(state);
     super::conspiracy::agenda_choices_or_mulligan(state, events)
 }
 
@@ -736,11 +742,9 @@ fn validate_companion_to_hand_action(
         ));
     }
 
-    let is_sorcery_speed = matches!(
-        state.phase,
-        crate::types::phase::Phase::PreCombatMain | crate::types::phase::Phase::PostCombatMain
-    ) && state.stack.is_empty()
-        && state.active_player == player;
+    // CR 805.5a: a teammate acts on the shared team turn, so the sorcery-speed
+    // window admits any player on the active team, not just the active player.
+    let is_sorcery_speed = super::restrictions::is_sorcery_speed_window(state, player);
     if !is_sorcery_speed {
         return Err(EngineError::InvalidAction(
             "Companion can only be put into hand at sorcery speed".to_string(),

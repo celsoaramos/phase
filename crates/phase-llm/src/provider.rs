@@ -19,6 +19,10 @@ pub enum LlmProvider {
     /// contract at a fixed root, with vendor-prefixed model ids
     /// (`openai/gpt-5`, `anthropic/claude-sonnet-4.5`, ...).
     OpenRouter,
+    /// Opper's AI gateway. Speaks the OpenAI chat-completions contract at a
+    /// fixed root, with bare pool ids (`claude-sonnet-5`, `deepseek-v4-pro`,
+    /// ...) that Opper routes per request.
+    Opper,
     /// Any third-party endpoint implementing OpenAI's `/chat/completions`
     /// contract (Ollama, LM Studio, vLLM, Together, Groq, ...).
     OpenAiCompatible,
@@ -34,8 +38,8 @@ pub enum LlmProvider {
 /// so an OpenAI-compatible vendor needs no parser of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WireProtocol {
-    /// `POST {base}/chat/completions` — OpenAI, DeepSeek, OpenRouter, and every
-    /// OpenAI-compatible endpoint.
+    /// `POST {base}/chat/completions` — OpenAI, DeepSeek, OpenRouter, Opper, and
+    /// every OpenAI-compatible endpoint.
     OpenAiChat,
     /// `POST {base}/messages` — Anthropic.
     AnthropicMessages,
@@ -45,6 +49,50 @@ pub enum WireProtocol {
     /// System One API. The decision is posed as one typed Choice question over
     /// the engine-issued options.
     SystemOneRelay,
+}
+
+impl WireProtocol {
+    /// Every [`DecisionContext`] this protocol can carry a seat's game in.
+    ///
+    /// Only the Anthropic Messages API has message threads. The other protocols
+    /// would need the client to replay its own multi-turn history, which is a
+    /// different feature with a different cost profile.
+    pub const fn decision_contexts(self) -> &'static [DecisionContext] {
+        match self {
+            WireProtocol::AnthropicMessages => &[
+                DecisionContext::SelfContained,
+                DecisionContext::MessageThread,
+            ],
+            WireProtocol::OpenAiChat
+            | WireProtocol::GeminiGenerateContent
+            | WireProtocol::SystemOneRelay => &[DecisionContext::SelfContained],
+        }
+    }
+
+    /// Whether this protocol can keep a seat's game in one server-side
+    /// conversation ([`DecisionContext::MessageThread`]).
+    pub fn supports_message_threads(self) -> bool {
+        self.decision_contexts()
+            .contains(&DecisionContext::MessageThread)
+    }
+}
+
+/// How an endpoint carries one seat's game from one decision to the next.
+///
+/// A two-variant enum rather than a `bool` so the setting names what it does
+/// on the wire, and so a later strategy (a client-kept history for the OpenAI
+/// and Gemini protocols) has a place to go.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionContext {
+    /// Every decision is a complete request of its own. The default, and the
+    /// only context any protocol but Anthropic Messages uses.
+    #[default]
+    SelfContained,
+    /// Each seat's game is one Anthropic message thread: the first decision
+    /// creates it with the full request, and every later decision sends only
+    /// what changed since the seat's last answer. See [`crate::game_thread`].
+    MessageThread,
 }
 
 /// Every label [`LlmProvider::from_label`] maps to a real provider rather than
@@ -57,6 +105,7 @@ pub const ACCEPTED_PROVIDER_LABELS: &[&str] = &[
     "Gemini",
     "DeepSeek",
     "OpenRouter",
+    "Opper",
     "OpenAiCompatible",
     "Jev",
 ];
@@ -82,6 +131,7 @@ impl LlmProvider {
             "gemini" | "google" | "googleai" => LlmProvider::Gemini,
             "deepseek" => LlmProvider::DeepSeek,
             "openrouter" => LlmProvider::OpenRouter,
+            "opper" => LlmProvider::Opper,
             "jev" | "typesafe" | "systemone" => LlmProvider::Jev,
             _ => LlmProvider::OpenAiCompatible,
         }
@@ -95,6 +145,7 @@ impl LlmProvider {
             LlmProvider::Gemini => "Gemini",
             LlmProvider::DeepSeek => "DeepSeek",
             LlmProvider::OpenRouter => "OpenRouter",
+            LlmProvider::Opper => "Opper",
             LlmProvider::OpenAiCompatible => "OpenAiCompatible",
             LlmProvider::Jev => "Jev",
         }
@@ -108,6 +159,7 @@ impl LlmProvider {
             LlmProvider::Gemini => "Google Gemini",
             LlmProvider::DeepSeek => "DeepSeek",
             LlmProvider::OpenRouter => "OpenRouter",
+            LlmProvider::Opper => "Opper",
             LlmProvider::OpenAiCompatible => "OpenAI-compatible endpoint",
             LlmProvider::Jev => "Jev (TypeSafe)",
         }
@@ -118,6 +170,7 @@ impl LlmProvider {
             LlmProvider::OpenAi
             | LlmProvider::DeepSeek
             | LlmProvider::OpenRouter
+            | LlmProvider::Opper
             | LlmProvider::OpenAiCompatible => WireProtocol::OpenAiChat,
             LlmProvider::Anthropic => WireProtocol::AnthropicMessages,
             LlmProvider::Gemini => WireProtocol::GeminiGenerateContent,
@@ -134,6 +187,7 @@ impl LlmProvider {
             LlmProvider::Gemini => Some("https://generativelanguage.googleapis.com/v1beta"),
             LlmProvider::DeepSeek => Some("https://api.deepseek.com/v1"),
             LlmProvider::OpenRouter => Some("https://openrouter.ai/api/v1"),
+            LlmProvider::Opper => Some("https://api.opper.ai/v3/compat"),
             // The relay is a phase-server, which the display layer knows (the
             // multiplayer server the player is connected to), not a vendor.
             LlmProvider::OpenAiCompatible | LlmProvider::Jev => None,
@@ -171,9 +225,21 @@ pub struct LlmEndpointConfig {
     pub max_output_tokens: Option<u32>,
     #[serde(default)]
     pub temperature: Option<f32>,
+    /// Defaults to [`DecisionContext::SelfContained`], so a config saved before
+    /// this setting existed keeps sending exactly the requests it always sent.
+    #[serde(default)]
+    pub decision_context: DecisionContext,
 }
 
 impl LlmEndpointConfig {
+    /// Whether game decisions for this endpoint go through a message thread:
+    /// the player asked for one AND the endpoint's protocol has them. A setting
+    /// left on after switching to another protocol is inert, never an error.
+    pub fn uses_message_threads(&self) -> bool {
+        self.decision_context == DecisionContext::MessageThread
+            && self.provider.wire().supports_message_threads()
+    }
+
     /// The API root this config resolves to.
     ///
     /// Normalizes whatever the player pasted down to the root, because the
@@ -446,6 +512,19 @@ mod tests {
     }
 
     #[test]
+    fn opper_resolves_to_its_own_provider_and_default_root() {
+        for label in ["Opper", "opper", "OPPER", " opper "] {
+            assert_eq!(LlmProvider::from_label(label), LlmProvider::Opper);
+        }
+        assert_eq!(LlmProvider::Opper.wire(), WireProtocol::OpenAiChat);
+        assert_eq!(
+            LlmProvider::Opper.default_base_url(),
+            Some("https://api.opper.ai/v3/compat")
+        );
+        assert!(LlmProvider::Opper.requires_api_key());
+    }
+
+    #[test]
     fn every_variant_appears_in_the_accepted_labels() {
         // Wildcard-free so a new variant fails to compile here rather than
         // silently escaping the accepted-label list.
@@ -455,6 +534,7 @@ mod tests {
             LlmProvider::Gemini,
             LlmProvider::DeepSeek,
             LlmProvider::OpenRouter,
+            LlmProvider::Opper,
             LlmProvider::OpenAiCompatible,
             LlmProvider::Jev,
         ] {
@@ -464,6 +544,7 @@ mod tests {
                 LlmProvider::Gemini => "Gemini",
                 LlmProvider::DeepSeek => "DeepSeek",
                 LlmProvider::OpenRouter => "OpenRouter",
+                LlmProvider::Opper => "Opper",
                 LlmProvider::OpenAiCompatible => "OpenAiCompatible",
                 LlmProvider::Jev => "Jev",
             };
@@ -493,6 +574,7 @@ mod tests {
             model: "gpt-5".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         };
         assert_eq!(
             config.resolved_base_url().unwrap(),
@@ -508,6 +590,7 @@ mod tests {
             model: "m".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         }
         .resolved_base_url()
         .unwrap()
@@ -604,6 +687,7 @@ mod tests {
             model: "llama-3".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         };
         assert!(matches!(
             config.validate(),
@@ -619,6 +703,7 @@ mod tests {
             model: "m".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         }
         .validate()
     }
@@ -665,6 +750,7 @@ mod tests {
             model: "llama-3".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         };
         assert_eq!(config.validate(), Ok(()));
     }
@@ -680,6 +766,7 @@ mod tests {
             model: "m".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         };
         let prompt = crate::prompt::LlmPrompt {
             system: "s".to_string(),
@@ -804,6 +891,7 @@ mod tests {
                 model: "m".to_string(),
                 max_output_tokens: None,
                 temperature: None,
+                decision_context: DecisionContext::SelfContained,
             };
             let built = crate::wire::build_chat_request(&config, &prompt);
             assert!(
@@ -838,6 +926,7 @@ mod tests {
                 model: "llama-3".to_string(),
                 max_output_tokens: None,
                 temperature: None,
+                decision_context: DecisionContext::SelfContained,
             }
             .validate()
         };
@@ -910,6 +999,7 @@ mod tests {
                 model: "m".to_string(),
                 max_output_tokens: None,
                 temperature: None,
+                decision_context: DecisionContext::SelfContained,
             };
             let spec = crate::wire::build_chat_request(&config, &prompt)
                 .unwrap_or_else(|error| panic!("{endpoint} must build: {error:?}"));
@@ -968,6 +1058,7 @@ mod tests {
             model: "llama-3".to_string(),
             max_output_tokens: None,
             temperature: None,
+            decision_context: DecisionContext::SelfContained,
         };
         assert_eq!(config.validate(), Ok(()));
     }

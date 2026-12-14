@@ -28,8 +28,8 @@ fn load() -> GameState {
 fn inflate(bytes: &[u8]) -> GameState {
     let mut raw = String::new();
     flate2::read::GzDecoder::new(bytes)
-    .read_to_string(&mut raw)
-    .expect("fixture inflates");
+        .read_to_string(&mut raw)
+        .expect("fixture inflates");
     load_saved_game_state(&raw).expect("position restores")
 }
 

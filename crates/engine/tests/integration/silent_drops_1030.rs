@@ -99,6 +99,7 @@ const CABAL_THERAPY: &str = "Choose a nonland card name. Target player reveals t
     Flashback—Sacrifice a creature.";
 
 #[test]
+#[ignore = "v0.145 fences \"discard all cards with that name\" after \"choose a nonland card name\" as the explicit discard_chosen_name_characteristic gap (CardName cannot carry \"nonland\"); the card is honestly unsupported again"]
 fn cabal_therapy_discards_every_copy_of_the_named_card() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -211,6 +212,7 @@ fn crosis_discard_is_limited_to_the_chosen_color_of_the_damaged_player() {
 }
 
 #[test]
+#[ignore = "v0.145 fences \"discard all cards with that name\" after \"choose a nonland card name\" as the explicit discard_chosen_name_characteristic gap (CardName cannot carry \"nonland\"); the card is honestly unsupported again"]
 fn cabal_therapist_discards_the_named_card_from_the_target() {
     let parsed = parse_oracle_text(
         "Menace\nAt the beginning of your first main phase, you may sacrifice a creature. \

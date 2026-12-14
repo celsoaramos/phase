@@ -3062,6 +3062,7 @@ fn legacy_custom_save_restores_under_either_commander_predicate() {
 
 fn custom_replay_json(format_config: serde_json::Value) -> String {
     let log = ReplayLog::new(ReplayHeader {
+        accepted_registrations: None,
         format_config: FormatConfig::standard(),
         match_config: MatchConfig::default(),
         player_count: 2,
@@ -3081,7 +3082,8 @@ fn legacy_custom_replay_keeps_its_recorded_commander_predicate() {
         let log: ReplayLog =
             serde_json::from_str(&custom_replay_json(with_uses_commander(&config, stored)))
                 .unwrap_or_else(|err| panic!("stored {stored}: {err}"));
-        let mut player = ReplayPlayer::load(log, None).unwrap();
+        let mut player =
+            ReplayPlayer::load(log, None, &engine::database::ComboTable::default()).unwrap();
         let recorded = &player.seek(0).unwrap().format_config;
         assert_eq!(recorded.uses_commander, expected);
         assert_eq!(recorded.commander_damage_threshold, None);

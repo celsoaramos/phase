@@ -1119,12 +1119,11 @@ fn state_frame(message: &ServerMessage) -> StateFrame<'_> {
         | ServerMessage::TimerUpdate { .. }
         | ServerMessage::Pong { .. }
         | ServerMessage::PeerInfo { .. }
-        | ServerMessage::DraftCreated { .. }
-        | ServerMessage::DraftJoined { .. }
+        | ServerMessage::DraftCommandAccepted { .. }
+        | ServerMessage::DraftCommandRefused { .. }
         | ServerMessage::DraftStateUpdate { .. }
         | ServerMessage::DraftMatchStart { .. }
         | ServerMessage::DraftTimerSync { .. }
-        | ServerMessage::DraftActionRejected { .. }
         | ServerMessage::DraftOver { .. }
         | ServerMessage::DraftSpectatorView { .. }
         | ServerMessage::TakebackRequested { .. }
@@ -1136,7 +1135,9 @@ fn state_frame(message: &ServerMessage) -> StateFrame<'_> {
         | ServerMessage::TournamentListUpdate { .. }
         | ServerMessage::TournamentActionAck { .. }
         | ServerMessage::TournamentActionRejected { .. }
-        | ServerMessage::TournamentCredentialRenewed { .. } => StateFrame::NonState,
+        | ServerMessage::TournamentCredentialRenewed { .. }
+        | ServerMessage::HostedSeatGranted { .. }
+        | ServerMessage::HostedSeatRefused { .. } => StateFrame::NonState,
     }
 }
 
@@ -1862,6 +1863,7 @@ mod codec_tests {
         assert_eq!(events.len(), 512);
         *log_entries = vec![GameLogEntry {
             seq: 1,
+            game_number: 1,
             turn: 1,
             phase: Phase::PreCombatMain,
             category: LogCategory::Game,

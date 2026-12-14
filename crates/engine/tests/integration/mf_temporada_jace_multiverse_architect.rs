@@ -32,14 +32,17 @@ fn the_decline_branch_parses_as_a_jace_scoped_attack_restriction() {
     );
     let exec = parsed.triggers[0].execute.as_deref().unwrap();
     let sub = exec.sub_ability.as_deref().expect("the decline branch");
+    // Fork: v0.145 reads the decline branch as a player-scoped attack
+    // prohibition (`AddRestriction`), which keeps the population live (CR
+    // 611.2c) — the fork's frozen grant had that known deviation.
     assert!(
-        matches!(&*sub.effect, Effect::GenericEffect { .. }),
+        matches!(&*sub.effect, Effect::AddRestriction { .. }),
         "the restriction is represented: {:?}",
         sub.effect
     );
     let text = format!("{:?}", sub.effect);
     assert!(
-        text.contains("PlaneswalkerWithSubtype") && text.contains("Jace"),
+        text.contains("Planeswalker") && text.contains("Jace") && text.contains("Attack"),
         "{text}"
     );
 }
@@ -77,6 +80,10 @@ fn board() -> Board {
         .add_planeswalker_from_oracle(P0, "Chandra, Test Walker", "Chandra", 5, "")
         .id();
     let attacker = scenario.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    // Fork: v0.145 asks the "may pay {2}" only of a player who can pay it.
+    for _ in 0..2 {
+        scenario.add_basic_land(P1, engine::types::mana::ManaColor::Green);
+    }
     let mut runner = scenario.build();
     runner.state_mut().active_player = P1;
     Board {
@@ -97,7 +104,7 @@ fn reach_declare_attackers(runner: &mut GameRunner) -> bool {
                 asked = true;
                 runner
                     .act(GameAction::DecideOptionalEffect { accept: false })
-                    .or_else(|_| runner.act(GameAction::DecideOptionalCost { pay: false }))
+                    .or_else(|_| runner.act(GameAction::DecideOptionalCost { index: 1 }))
                     .expect("declining the {2} is legal");
             }
             WaitingFor::UnlessPayment { .. } => {

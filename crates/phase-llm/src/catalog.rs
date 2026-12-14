@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 
-use crate::provider::LlmProvider;
+use crate::provider::{DecisionContext, LlmProvider};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,6 +35,10 @@ pub struct ProviderCatalogEntry {
     /// field; empty for the generic compatible endpoint, which has no vendor.
     pub api_key_url: &'static str,
     pub models: &'static [ModelOption],
+    /// Every [`DecisionContext`] the engine honours for this provider. The
+    /// settings UI offers the message-thread setting exactly where this lists
+    /// it, rather than keeping its own list of protocols.
+    pub decision_contexts: &'static [DecisionContext],
 }
 
 const OPENAI_MODELS: &[ModelOption] = &[
@@ -169,6 +173,29 @@ const OPENROUTER_MODELS: &[ModelOption] = &[
     },
 ];
 
+// Opper model ids are bare pool names: a pool is every vendor serving that
+// model, and Opper picks the route per request. `provider/model` pins one
+// route. The ids are a shortlist; other ids Opper serves through its Chat
+// Completions endpoint are reachable through the free-text field.
+const OPPER_MODELS: &[ModelOption] = &[
+    ModelOption {
+        id: "claude-sonnet-5",
+        label: "Claude Sonnet 5",
+    },
+    ModelOption {
+        id: "claude-opus-5",
+        label: "Claude Opus 5",
+    },
+    ModelOption {
+        id: "gemini-2.5-pro",
+        label: "Gemini 2.5 Pro",
+    },
+    ModelOption {
+        id: "deepseek-v4-pro",
+        label: "DeepSeek V4 Pro",
+    },
+];
+
 // Jev ships as an alias that always names TypeSafe's current flagship, so there
 // is nothing to pin.
 const JEV_MODELS: &[ModelOption] = &[ModelOption {
@@ -190,6 +217,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://platform.openai.com/api-keys",
         models: OPENAI_MODELS,
+        decision_contexts: LlmProvider::OpenAi.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::Anthropic,
@@ -200,6 +228,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://console.anthropic.com/settings/keys",
         models: ANTHROPIC_MODELS,
+        decision_contexts: LlmProvider::Anthropic.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::Gemini,
@@ -210,6 +239,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://aistudio.google.com/apikey",
         models: GEMINI_MODELS,
+        decision_contexts: LlmProvider::Gemini.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::DeepSeek,
@@ -220,6 +250,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://platform.deepseek.com/api_keys",
         models: DEEPSEEK_MODELS,
+        decision_contexts: LlmProvider::DeepSeek.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::OpenRouter,
@@ -230,6 +261,18 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://openrouter.ai/keys",
         models: OPENROUTER_MODELS,
+        decision_contexts: LlmProvider::OpenRouter.wire().decision_contexts(),
+    },
+    ProviderCatalogEntry {
+        provider: LlmProvider::Opper,
+        value: "Opper",
+        display_name: "Opper",
+        default_base_url: Some("https://api.opper.ai/v3/compat"),
+        default_model: "claude-sonnet-5",
+        requires_api_key: true,
+        api_key_url: "https://platform.opper.ai",
+        models: OPPER_MODELS,
+        decision_contexts: LlmProvider::Opper.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::OpenAiCompatible,
@@ -240,6 +283,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: false,
         api_key_url: "",
         models: COMPATIBLE_MODELS,
+        decision_contexts: LlmProvider::OpenAiCompatible.wire().decision_contexts(),
     },
     ProviderCatalogEntry {
         provider: LlmProvider::Jev,
@@ -250,6 +294,7 @@ const CATALOG: &[ProviderCatalogEntry] = &[
         requires_api_key: true,
         api_key_url: "https://docs.typesafe.ai/api",
         models: JEV_MODELS,
+        decision_contexts: LlmProvider::Jev.wire().decision_contexts(),
     },
 ];
 
@@ -289,6 +334,31 @@ mod tests {
             assert_eq!(entry.display_name, entry.provider.display_name());
             assert_eq!(entry.default_base_url, entry.provider.default_base_url());
             assert_eq!(entry.requires_api_key, entry.provider.requires_api_key());
+            assert_eq!(
+                entry.decision_contexts,
+                entry.provider.wire().decision_contexts()
+            );
+        }
+    }
+
+    /// The settings UI offers the message-thread setting from this list, so
+    /// it must name exactly the providers the engine threads, in the
+    /// `DecisionContext` spelling the client mirrors.
+    #[test]
+    fn only_anthropic_lists_message_threads() {
+        for entry in CATALOG {
+            let wire = serde_json::to_value(entry).unwrap()["decisionContexts"].clone();
+            let expected = match entry.provider {
+                LlmProvider::Anthropic => serde_json::json!(["selfContained", "messageThread"]),
+                LlmProvider::OpenAi
+                | LlmProvider::Gemini
+                | LlmProvider::DeepSeek
+                | LlmProvider::OpenRouter
+                | LlmProvider::Opper
+                | LlmProvider::OpenAiCompatible
+                | LlmProvider::Jev => serde_json::json!(["selfContained"]),
+            };
+            assert_eq!(wire, expected, "{:?}", entry.provider);
         }
     }
 

@@ -51,6 +51,8 @@ pub fn resolve(
     // context ONCE at prompt time — the pause below destroys
     // resolution-scoped context, and at branch time the event is already None.
     let trigger_context = ResolvingTriggerContext::capture(state);
+    let mut context = ability.context.clone();
+    context.branch_instruction_card_type = ability.instruction_card_type;
     prompt_next(
         state,
         PromptRequest {
@@ -58,7 +60,7 @@ pub fn resolve(
             source_id: ability.source_id,
             branches,
             parent_occurrences: ParentTargetOccurrences::of(ability),
-            context: ability.context.clone(),
+            context,
             continuation: ability.sub_ability.clone(),
             replacement_applied: ability.replacement_applied.clone(),
             players,
@@ -213,6 +215,10 @@ pub(crate) fn resolve_branch(
 
     let mut resolved = build_resolved_from_def(branch, source_id, controller);
     resolved.context = context;
+    let instruction_card_type = resolved.context.branch_instruction_card_type.take();
+    if resolved.instruction_card_type.is_some() {
+        resolved.instruction_card_type = instruction_card_type.or(resolved.instruction_card_type);
+    }
     // CR 400.7: the branch inherits the parent's OCCURRENCES, pins included.
     // CR 608.2d: a branch that makes its own resolution-time choice ("they
     // shuffle another creature they own into their library") is not bound by
@@ -279,15 +285,6 @@ pub(crate) fn resolve_branch(
     }
     result?;
     resume_pending(state, events);
-    // NOTE: the token-choice applied seed is intentionally NOT cleared here.
-    // A branch may stash a token-bearing sub-ability into `pending_continuation`
-    // (effects/mod.rs) that drains only later, from the ChooseBranch handler at
-    // `engine_resolution_choices.rs` via `drain_pending_continuation`. Clearing
-    // here — just because `waiting_for` is momentarily back at Priority — would
-    // wipe the seed before that stashed token sub-ability proposes, re-prompting
-    // the originating token-choice replacement (issue #4886, review #3). The
-    // seed is cleared at true full-drain in `drain_pending_continuation`
-    // (Priority + no ability-continuation or repeat-for frame).
     Ok(())
 }
 
@@ -476,6 +473,7 @@ mod tests {
     use super::*;
     use crate::game::engine::apply_as_current;
     use crate::game::zones::create_object;
+    use crate::types::ability::TurnWindow;
     use crate::types::ability::{
         AbilityKind, CardSelectionMode, Chooser, Comparator, PlayerFilter, PlayerRelation,
         PlayerScope, PtValue, QuantityExpr, QuantityRef, TargetFilter, ZoneOwner,
@@ -718,6 +716,7 @@ mod tests {
         let food = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::Token {
+                enters_blocking: None,
                 name: "Food".to_string(),
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
@@ -734,11 +733,13 @@ mod tests {
                 supertypes: vec![],
                 static_abilities: vec![],
                 enter_with_counters: vec![],
+                additional_members: Vec::new(),
             },
         );
         let treasure = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::Token {
+                enters_blocking: None,
                 name: "Treasure".to_string(),
                 power: PtValue::Fixed(0),
                 toughness: PtValue::Fixed(0),
@@ -755,6 +756,7 @@ mod tests {
                 supertypes: vec![],
                 static_abilities: vec![],
                 enter_with_counters: vec![],
+                additional_members: Vec::new(),
             },
         );
         let labels = branch_descriptions(&[food, treasure]);
@@ -918,8 +920,9 @@ mod tests {
             Effect::ChooseOneOf {
                 chooser: PlayerFilter::PlayerAttribute {
                     relation: PlayerRelation::Opponent,
-                    attr: Box::new(QuantityRef::LifeLostThisTurn {
+                    attr: Box::new(QuantityRef::LifeLost {
                         player: PlayerScope::ScopedPlayer,
+                        window: TurnWindow::ThisTurn,
                     }),
                     comparator: Comparator::GE,
                     value: Box::new(QuantityExpr::Fixed { value: 3 }),

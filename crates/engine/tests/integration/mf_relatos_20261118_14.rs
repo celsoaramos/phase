@@ -37,16 +37,26 @@ fn board() -> Option<Board> {
         b.with_subtypes(vec!["Plains", "Island"]);
         b.id()
     };
-    Some(Board { runner: scenario.build(), snarl, stream })
+    Some(Board {
+        runner: scenario.build(),
+        snarl,
+        stream,
+    })
 }
 
 fn play_snarl_and_answer(b: &mut Board, reveal: bool) {
     let card_id = b.runner.state().objects[&b.snarl].card_id;
     b.runner
-        .act(GameAction::PlayLand { object_id: b.snarl, card_id })
+        .act(GameAction::PlayLand {
+            object_id: b.snarl,
+            card_id,
+        })
         .expect("the Snarl is playable");
     assert!(
-        matches!(b.runner.state().waiting_for, WaitingFor::RevealChoice { .. }),
+        matches!(
+            b.runner.state().waiting_for,
+            WaitingFor::RevealChoice { .. }
+        ),
         "the Snarl asks for the optional reveal, got {:?}",
         b.runner.state().waiting_for
     );
@@ -71,7 +81,10 @@ fn clues(runner: &GameRunner) -> usize {
 fn snarl_revealed_still_fires_landfall() {
     let Some(mut b) = board() else { return };
     play_snarl_and_answer(&mut b, true);
-    assert!(!b.runner.state().objects[&b.snarl].tapped, "revealed: enters untapped");
+    assert!(
+        !b.runner.state().objects[&b.snarl].tapped,
+        "revealed: enters untapped"
+    );
     assert_eq!(clues(&b.runner), 1, "Tireless Tracker investigates once");
 }
 
@@ -79,6 +92,9 @@ fn snarl_revealed_still_fires_landfall() {
 fn snarl_declined_still_fires_landfall() {
     let Some(mut b) = board() else { return };
     play_snarl_and_answer(&mut b, false);
-    assert!(b.runner.state().objects[&b.snarl].tapped, "declined: enters tapped");
+    assert!(
+        b.runner.state().objects[&b.snarl].tapped,
+        "declined: enters tapped"
+    );
     assert_eq!(clues(&b.runner), 1, "Tireless Tracker investigates once");
 }

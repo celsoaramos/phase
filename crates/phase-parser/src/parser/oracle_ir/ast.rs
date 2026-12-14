@@ -24,11 +24,20 @@ use crate::types::mana::ManaCost;
 use crate::types::player::PlayerCounterKind;
 use crate::types::zones::Zone;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) enum DamageSourceSubject {
+    DeclaredTarget,
+    ObjectAnaphor,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ParsedEffectClause {
     /// Lowering-only clause ownership; never part of the AST trace or gameplay data.
     #[serde(skip)]
     pub(crate) history: Vec<super::history_provenance::PendingHistory>,
+    /// How the prevention instruction names its damage source.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) damage_source_subject: Option<DamageSourceSubject>,
     pub(crate) effect: Effect,
     pub(crate) duration: Option<Duration>,
     /// Compound "and" remainder parsed into a sub_ability chain.
@@ -77,6 +86,11 @@ pub(crate) struct ParsedEffectClause {
     /// resolved after line routing; see [`crate::types::ability::UnloweredGuard`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unlowered_guard: Option<UnloweredGuard>,
+    /// CR 607.2a: set when this clause returns "the exiled card(s)" bound to the bare
+    /// chain sentinel. Carried onto the assembled `AbilityDefinition` and decided on the
+    /// finished tree; see [`crate::types::ability::LinkedExileReturn`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) linked_exile_return: Option<crate::types::ability::LinkedExileReturn>,
     /// CR 608.2c: the text the head instruction owns, when a compound split separated it
     /// from its "and" continuation (`try_split_targeted_compound`), which is then its own
     /// `sub_ability` checked against its own text there. `None` when the clause's text is
@@ -144,6 +158,9 @@ pub(crate) struct TokenDescription {
     /// CR 508.4: the defender named by an inline "attacking that player".
     #[serde(skip_serializing_if = "TokenAttackDestination::is_controller_chooses")]
     pub(crate) attack_destination: TokenAttackDestination,
+    /// CR 509.1h + CR 506.3e: the attacker named by an inline "that's
+    /// blocking that creature" clause. `None` = no blocking rider.
+    pub(crate) enters_blocking: Option<TargetFilter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
@@ -153,10 +170,47 @@ pub(crate) struct AnimationSpec {
     pub(crate) dynamic_power: Option<crate::types::ability::QuantityExpr>,
     pub(crate) dynamic_toughness: Option<crate::types::ability::QuantityExpr>,
     pub(crate) colors: Option<Vec<ManaColor>>,
-    pub(crate) keywords: Vec<Keyword>,
+    /// The members of the "with …" / "and has …" grant list, each classified
+    /// once where the list is split (`classify_animation_grant`).
+    pub(crate) grants: Vec<AnimationGrant>,
     pub(crate) types: Vec<String>,
     pub(crate) supertypes: Vec<crate::types::card_type::Supertype>,
     pub(crate) remove_all_abilities: bool,
+}
+
+/// One member of an animation's grant list ("with vigilance and all creature
+/// types"). The members of one list belong to different layers, so each is
+/// classified when the list is split and lowered by
+/// `AnimationGrant::modification`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) enum AnimationGrant {
+    /// CR 613.1f: a keyword ability, added in layer 6.
+    Keyword(Keyword),
+    /// CR 205.3m + CR 613.1d: every creature type, a layer-4 type change. It
+    /// is not the Changeling keyword (CR 702.73a), so removing abilities
+    /// leaves the types in place.
+    AllCreatureTypes,
+}
+
+impl AnimationGrant {
+    /// The continuous modification this grant member applies.
+    pub(crate) fn modification(&self) -> ContinuousModification {
+        match self {
+            AnimationGrant::Keyword(keyword) => ContinuousModification::AddKeyword {
+                keyword: keyword.clone(),
+            },
+            AnimationGrant::AllCreatureTypes => ContinuousModification::AddAllCreatureTypes,
+        }
+    }
+
+    /// CR 613.1d: whether this member is a type change (layer 4) rather than
+    /// an ability (layer 6).
+    pub(crate) fn is_type_change(&self) -> bool {
+        match self {
+            AnimationGrant::Keyword(_) => false,
+            AnimationGrant::AllCreatureTypes => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -375,13 +429,19 @@ impl EntersUnderSpec {
     }
 }
 
-/// Grammatical number of an anaphoric pronoun that refers back to earlier
-/// instructions ("it" vs "they" / "those").
+/// Grammatical number of an anaphoric pronoun: one that refers back to
+/// earlier instructions ("it" vs "they" / "those"), or an object pronoun
+/// ("it" / "him" / "her" vs "them"). Each consumer documents what the number
+/// selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum AnaphorNumber {
-    /// "It" — the nearest antecedent instruction.
+    /// "It" (or "him" / "her"). CantRegenerate: the nearest antecedent
+    /// instruction. Copula goad: the single anaphor referent. Object pronoun: a
+    /// single object.
     Singular,
-    /// "They" / "those" — every instruction of the preceding run.
+    /// "They" / "those" / "them". CantRegenerate: every instruction of the
+    /// preceding run. Copula goad: every member of the anaphor's population.
+    /// Object pronoun: several objects.
     Plural,
 }
 
@@ -415,6 +475,12 @@ pub(crate) enum ContinuationAst {
         /// When `Some`, the found card enters attached to this host filter.
         /// Adds `forward_result` on the ChangeZone and chains an Attach sub_ability.
         attach_host: Option<TargetFilter>,
+        #[serde(skip_serializing_if = "LibraryInstructionActor::is_controller")]
+        actor: LibraryInstructionActor,
+        /// CR 122.6: counters the searched card enters with, each with its
+        /// parsed quantity; lowered unchanged into `ChangeZone.enter_with_counters`.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        entry_counters: Vec<(CounterType, QuantityExpr)>,
     },
     RevealHandFilter {
         card_filter: Option<TargetFilter>,
@@ -468,6 +534,13 @@ pub(crate) enum ContinuationAst {
     /// CR 701.15a + CR 701.15b: "The token(s) (is|are) goaded [duration]" after token
     /// creation — grants `StaticMode::Goaded` on `TargetFilter::LastCreated`.
     GoadLastCreated { duration: Option<Duration> },
+    /// CR 608.2c + CR 608.2d + CR 608.2f + CR 611.2a + CR 613.1b: "Each opponent/player
+    /// gains control of the <object> for which they were chosen" after a player
+    /// choice repeated once per member of a published population — after the last
+    /// choice, one application hands every object of the resolving ability's
+    /// object→player assignment to the player chosen for it, with no stated
+    /// duration (`TargetFilter::ChoiceAssignment`).
+    ChoiceAssignmentGainsControl,
     /// CR 702.34a / CR 702.128a / CR 702.180a: "The/Its [flashback|embalm|harmonize]
     /// cost is equal to its/that card's mana cost." after a self-cost graveyard
     /// keyword grant. Redundant reminder text — the grant already carries
@@ -587,6 +660,18 @@ pub(crate) enum ContinuationAst {
         /// randomizes the unchosen library remainder.
         #[serde(default, skip_serializing_if = "DigRestOrder::is_preserve")]
         rest_order: DigRestOrder,
+        /// CR 608.2c + CR 701.20a: `Some(zone)` when the clause names this pile as
+        /// "all cards revealed this way that weren't put <zone>" (Genesis Wave,
+        /// Genesis Storm) instead of "the rest". The clause that puts cards into
+        /// `zone` is absorbed into the antecedent and patches it only at lowering,
+        /// so detection cannot compare zones; lowering binds the antecedent and
+        /// fails closed unless its put partition went to `zone`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        complement_of_put: Option<Zone>,
+        /// CR 401.4: the library position the rest clause names; Top lowers to
+        /// the Dig's all-top remainder split.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rest_library_position: Option<Box<LibraryPosition>>,
     },
     /// CR 701.20e + CR 608.2c: "Put up to N [filter] from among them onto the battlefield/into
     /// your hand" after Dig — patches the Dig's keep_count, filter, destination, and rest_destination.
@@ -671,10 +756,28 @@ pub(crate) enum ContinuationAst {
         /// action-agnostic (`None`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caused_by: Option<ThisWayCause>,
+        /// CR 122.6 + CR 614.1c: entry counters from a "with [N] [type]
+        /// counter(s) on it" tail on the keep clause ("... onto the
+        /// battlefield with an indestructible counter on it" — Wakanda
+        /// Forever!). Patched onto the Dig's `enter_with_counters` (first
+        /// keep) or the second keep's, matching the clause that carried it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 608.2d + CR 202.3: a whole-set budget on the kept cards ("with total
+        /// mana value 4 or less"), bound to the first-keep Dig by the patch arm.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        constraint: Option<crate::types::ability::ChooseFromZoneConstraint>,
     },
+    /// A bounded selection filter could not be read completely.
+    DigFromAmongFilterUnreadable { fragment: String },
     /// CR 708.2a + CR 205.1a: "They're N/M [types] [subtypes] creatures." after a
     /// put-face-down clause — refines the preceding face-down move's profile.
     FaceDownProfileSpec { profile: FaceDownProfile },
+    /// CR 303.4f + CR 109.2: "Only <permanents> can be enchanted this way." after a
+    /// put-onto-the-battlefield `ChangeZoneAll` (Retether) — narrows the hosts an Aura
+    /// that move puts onto the battlefield may be attached to. Patched onto the
+    /// preceding `ChangeZoneAll.host_restriction`.
+    ChangeZoneHostRestriction { filter: TargetFilter },
     /// CR 508.4 / CR 614.1: "It/The token enters tapped and attacking [that player]"
     /// Absorbs into preceding CopyTokenOf, Token, or ChangeZone by setting
     /// enters_attacking and tapped/enter_tapped flags.
@@ -947,14 +1050,7 @@ pub(crate) enum ImperativeFamilyAst {
     /// invent one, and do not reuse Recruit's `CR 701.70a` — that number is
     /// Recruit's, not assimilate's.
     Assimilate {
-        /// The card the keyword action moves — "target creature card from an
-        /// opponent's graveyard" (CR 115.2: a non-battlefield-zone target).
-        target: TargetFilter,
-        /// CR 608.2c + CR 608.2d: "assimilate one of the <filter> cards revealed
-        /// this way" (Gift of Perfection) — the card is CHOSEN at resolution
-        /// from the cards a preceding reveal-until left in the library. `Some`
-        /// carries the type filter; `target` is then unused (`Any`).
-        choose_revealed: Option<TargetFilter>,
+        operand: AssimilateOperand,
     },
     /// CR 509.1c: Block this turn/combat if able.
     ForceBlock {
@@ -1121,6 +1217,13 @@ pub(crate) enum ImperativeFamilyAst {
     /// sourced it (ongoing-scheme "abandon this scheme" clauses). No-op unless
     /// the source is a face-up ongoing scheme.
     AbandonScheme,
+    /// CR 701.32b: An ability sets a scheme in motion again (My Laughter
+    /// Echoes: "set that scheme in motion again"). The referent is
+    /// event-context (`TriggeringSource`) or the ability source (`SelfRef`),
+    /// never a chosen target.
+    SetSchemeInMotion {
+        target: TargetFilter,
+    },
     /// CR 701.51b: "open N Attractions"
     OpenAttractions {
         count: u32,
@@ -1145,6 +1248,10 @@ pub(crate) enum ImperativeFamilyAst {
     /// CR 701.56a: Time travel — add or remove time counters.
     TimeTravel,
     GainKeyword(Effect),
+    SourcePrevention {
+        effect: Effect,
+        subject: DamageSourceSubject,
+    },
     LoseKeyword(Effect),
     /// CR 104.3a: "[target player] lose(s) the game"
     LoseTheGame,
@@ -1172,6 +1279,8 @@ pub(crate) enum ImperativeFamilyAst {
     },
     /// CR 506.4: Remove a creature from combat.
     RemoveFromCombat(TargetFilter),
+    /// CR 508.7: reselect what an attacking creature is attacking.
+    ReselectAttackTarget(TargetFilter),
     Shuffle(ShuffleImperativeAst),
     Put(PutImperativeAst),
     YouMay {
@@ -1197,6 +1306,86 @@ pub(crate) enum ImperativeFamilyAst {
         count: QuantityExpr,
         is_other: bool,
     },
+}
+
+impl ImperativeAst {
+    /// CR 607.2a: the "the exiled card(s)" mark a return carries to its lowered clause.
+    /// Only a targeted return carries one; every other family classifies to `None`.
+    pub(crate) fn linked_exile_return(&self) -> Option<crate::types::ability::LinkedExileReturn> {
+        match self {
+            Self::Targeted(targeted) => targeted.linked_exile_return(),
+            Self::Numeric(_)
+            | Self::SearchCreation(_)
+            | Self::HandReveal(_)
+            | Self::Choose(_)
+            | Self::Utility(_) => None,
+        }
+    }
+}
+
+impl ImperativeFamilyAst {
+    /// CR 607.2a: the "the exiled card(s)" mark a return carries to its lowered clause.
+    /// Only a structured targeted return carries one; every other imperative family
+    /// classifies to `None`.
+    pub(crate) fn linked_exile_return(&self) -> Option<crate::types::ability::LinkedExileReturn> {
+        match self {
+            Self::Structured(ast) => ast.linked_exile_return(),
+            Self::CostResource(..)
+            | Self::ZoneCounter(..)
+            | Self::Explore
+            | Self::Connive
+            | Self::Recruit
+            | Self::Assimilate { .. }
+            | Self::ForceBlock { .. }
+            | Self::ForceAttack { .. }
+            | Self::Goad
+            | Self::ExchangeControl { .. }
+            | Self::ExchangeLifeWithStat { .. }
+            | Self::ExchangeLifeTotals { .. }
+            | Self::RedistributeLifeTotals
+            | Self::MustBeBlocked
+            | Self::Investigate
+            | Self::Populate
+            | Self::Clash
+            | Self::Behold(..)
+            | Self::Learn
+            | Self::NoteManaSpent
+            | Self::NoteNumber { .. }
+            | Self::Manifest { .. }
+            | Self::ManifestDread
+            | Self::Cloak { .. }
+            | Self::TurnFaceUp { .. }
+            | Self::TurnFaceDown { .. }
+            | Self::BecomeMonarch
+            | Self::VentureIntoDungeon
+            | Self::VentureIntoUndercity
+            | Self::TakeTheInitiative
+            | Self::Planeswalk
+            | Self::AbandonScheme
+            | Self::SetSchemeInMotion { .. }
+            | Self::OpenAttractions { .. }
+            | Self::RollToVisitAttractions
+            | Self::AssembleContraptions { .. }
+            | Self::AssembleContraptionsFromRollDifference
+            | Self::ReassembleContraption { .. }
+            | Self::Proliferate
+            | Self::TimeTravel
+            | Self::GainKeyword(..)
+            | Self::SourcePrevention { .. }
+            | Self::LoseKeyword(..)
+            | Self::LoseTheGame
+            | Self::WinTheGame
+            | Self::RollDie { .. }
+            | Self::FlipCoins { .. }
+            | Self::RemoveFromCombat(..)
+            | Self::ReselectAttackTarget(..)
+            | Self::Shuffle(..)
+            | Self::Put(..)
+            | Self::YouMay { .. }
+            | Self::GivePlayerCounter { .. }
+            | Self::Support { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1342,6 +1531,47 @@ impl TargetedImperativeAst {
             other => other,
         }
     }
+
+    /// CR 607.2a: the "the exiled card(s)" mark a return carries to its lowered clause.
+    pub(crate) fn linked_exile_return(&self) -> Option<crate::types::ability::LinkedExileReturn> {
+        match self {
+            Self::Return {
+                linked_exile_return,
+                ..
+            }
+            | Self::ReturnToBattlefield {
+                linked_exile_return,
+                ..
+            }
+            | Self::ReturnToZone {
+                linked_exile_return,
+                ..
+            }
+            | Self::ReturnAllToZone {
+                linked_exile_return,
+                ..
+            } => *linked_exile_return,
+            Self::Tap { .. }
+            | Self::Untap { .. }
+            | Self::TapAll { .. }
+            | Self::UntapAll { .. }
+            | Self::TapAggregate { .. }
+            | Self::Goad { .. }
+            | Self::GoadAll { .. }
+            | Self::SetRoomDoorLock { .. }
+            | Self::Sacrifice { .. }
+            | Self::Discard { .. }
+            | Self::DiscardCard { .. }
+            | Self::ReturnAll { .. }
+            | Self::Fight { .. }
+            | Self::GainControl { .. }
+            | Self::ControlNextTurn { .. }
+            | Self::Earthbend { .. }
+            | Self::Airbend { .. }
+            | Self::ZoneCounterProxy(..)
+            | Self::Unimplemented { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1444,6 +1674,9 @@ pub(crate) enum TargetedImperativeAst {
         /// eligible permanent at resolution via `EffectZoneChoice` rather than
         /// the targeting pipeline.
         selection: BounceSelection,
+        /// CR 607.2a: "the exiled card(s)" bound to the bare chain sentinel; carried
+        /// onto `ParsedEffectClause::linked_exile_return` at lowering.
+        linked_exile_return: Option<crate::types::ability::LinkedExileReturn>,
     },
     /// CR 400.7: Mass return-to-hand. Mirrors `TapAll`/`UntapAll`
     /// for "return all/each [filter] to their owners' hands" Oracle text.
@@ -1492,6 +1725,9 @@ pub(crate) enum TargetedImperativeAst {
         /// `forward_result` so the Aura enters attached and skips the CR 303.4f
         /// host-choice consult.
         attach_host: Option<TargetFilter>,
+        /// CR 607.2a: "the exiled card(s)" bound to the bare chain sentinel; carried
+        /// onto `ParsedEffectClause::linked_exile_return` at lowering.
+        linked_exile_return: Option<crate::types::ability::LinkedExileReturn>,
     },
     /// CR 400.6: Return to a specific non-hand, non-battlefield zone (zone change).
     ReturnToZone {
@@ -1512,6 +1748,9 @@ pub(crate) enum TargetedImperativeAst {
         /// / Forage precedent) — `Effect::ChangeZone` has no count slot of its
         /// own, so the quantity rides the clause's `MultiTargetSpec` instead.
         multi_target: Option<MultiTargetSpec>,
+        /// CR 607.2a: "the exiled card(s)" bound to the bare chain sentinel; carried
+        /// onto `ParsedEffectClause::linked_exile_return` at lowering.
+        linked_exile_return: Option<crate::types::ability::LinkedExileReturn>,
     },
     /// CR 400.7 + CR 608.2c: Mass return to a non-default zone. Lowers to
     /// `ChangeZoneAll` so the resolver scans every matching object instead of
@@ -1531,6 +1770,9 @@ pub(crate) enum TargetedImperativeAst {
         /// Threaded onto `Effect::ChangeZoneAll.enter_with_counters`. Empty for
         /// returns that carry no counters.
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 607.2a: "the exiled card(s)" bound to the bare chain sentinel; carried
+        /// onto `ParsedEffectClause::linked_exile_return` at lowering.
+        linked_exile_return: Option<crate::types::ability::LinkedExileReturn>,
     },
     Fight {
         target: TargetFilter,
@@ -1576,6 +1818,14 @@ pub(crate) enum TargetedImperativeAst {
     /// Proxy for zone-counter family (destroy/exile/put counter) used during
     /// compound splitting to unify targeted and zone-counter parsing.
     ZoneCounterProxy(Box<ZoneCounterImperativeAst>),
+    /// A targeted clause the parser recognized but must not execute (CR 201.4a: a
+    /// "with that name" discard after a name choice whose characteristic
+    /// `ChoiceType::CardName` cannot carry). Lowers to an honest `Effect::unimplemented`
+    /// named `gap` carrying the printed clause, mirroring `PutImperativeAst::Unimplemented`.
+    Unimplemented {
+        gap: &'static str,
+        fragment: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1727,6 +1977,8 @@ pub(crate) enum UtilityImperativeAst {
     },
     Copy {
         target: TargetFilter,
+        /// CR 601.2c + CR 115.6: announced target cardinality.
+        multi_target: Option<MultiTargetSpec>,
         /// CR 707.10c: set when the imperative remainder is a copy-retarget grant.
         retarget: CopyRetargetPermission,
         /// CR 707.9a + CR 707.10: typed modifications declared by a trailing
@@ -1807,7 +2059,16 @@ pub(crate) enum HandRevealImperativeAst {
     RevealAll {
         target: TargetFilter,
         card_filter: TargetFilter,
+        /// CR 608.2d + CR 107.1c: how many `card_filter` cards are selected
+        /// (`AnyNumber` for "reveal any number of [type] cards").
+        cardinality: crate::types::ability::ObjectSelectionCardinality,
     },
+    /// CR 107.1c + CR 701.20a: "reveal any number of [type] cards" whose card
+    /// type phrase the parser cannot read (Sacellum Godspeaker's "creature cards
+    /// with power 5 or greater", Rosheen's "cards with {X} in their mana cost").
+    /// Without a filter the selection could reveal nothing, so it lowers to an
+    /// explicit unimplemented gap rather than a silently empty reveal.
+    UnreadableAnyNumberFilter { fragment: String },
     /// CR 701.20a: a counted reveal from a hand — "reveals X cards from their
     /// hand, where X is …", "reveals a card at random from their hand". `target`
     /// is the hand's owner; `selection` is `Random` exactly when the text says
@@ -1828,6 +2089,34 @@ pub(crate) enum HandRevealImperativeAst {
     /// "it"/"that card") and `RevealAll`/`RevealPartial` (hand reveals): this
     /// reveals a battlefield/zone object chosen via the targeting pipeline.
     RevealObject { target: TargetFilter },
+}
+
+/// What an `assimilate` instruction acts on. The two printed reminder texts
+/// split on where the object is: a card outside the battlefield is "put onto
+/// the battlefield under your control with a +1/+1 counter"; a permanent is
+/// "gain control of it and put a +1/+1 counter on it". Both then make it "a
+/// Borg artifact creature [that] loses all other creature types".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) enum AssimilateOperand {
+    /// CR 110.2a + CR 122.1: a card the instruction puts onto the battlefield —
+    /// a graveyard target (Borg Queen, Perfection Manifest), a card linked to
+    /// the source by exile (CR 607.2a: "a creature card exiled with it" —
+    /// Assimilation Assessor, Borg Cube), or the card an earlier instruction
+    /// found (CR 608.2c: "that card" — The Borg Queen). `origin` is the zone the
+    /// card is moved from when the operand fixes it (`Exile` for the linked
+    /// exile set); `None` leaves the zone on the filter.
+    Card {
+        target: TargetFilter,
+        origin: Option<Zone>,
+    },
+    /// CR 701.20a + CR 608.2d: "one of the [type] cards revealed this way" —
+    /// the controller chooses one card from the pool a preceding reveal
+    /// revealed (Gift of Perfection), then assimilates it as a `Card`.
+    ChosenRevealed { choose: Box<ChooseImperativeAst> },
+    /// CR 613.1b + CR 122.1: a permanent the instruction's controller gains
+    /// control of (The Best of Both Worlds: "assimilate target nonartifact
+    /// creature an opponent controls").
+    Permanent { target: TargetFilter },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1923,6 +2212,17 @@ pub(crate) enum ChooseImperativeAst {
         domain: CounterKindDomain,
         chooser: CounterKindChooser,
     },
+    /// CR 115.1 + CR 608.2d + CR 122.1: "choose a counter on target <object>"
+    /// (Dathon, His Heart Open; Ichormoon Gauntlet; Clockspinning). The object
+    /// is a declared target, designated when the ability is put on the stack;
+    /// the kind of counter on it is chosen while the ability resolves. The
+    /// clause itself lowers to both: a `TargetOnly` owning the declared slot
+    /// and, chained beneath it, a `ChooseCounterKind` over that same target
+    /// (`ParentTarget`), so the choice's object is bound by the clause that
+    /// prints it rather than inferred from neighbouring instructions.
+    CounterKindOnTarget {
+        target: TargetFilter,
+    },
     /// CR 115.1 + CR 608.2d: A standalone, NON-target battlefield-object choice
     /// ("choose a creature an opponent controls"). The chooser is the ability's
     /// controller; the pick is made while the effect resolves (CR 608.2d), not
@@ -2000,6 +2300,12 @@ pub(crate) enum PutImperativeAst {
         /// (e.g., "with two additional +1/+1 counters on it"). Each entry is
         /// `(counter_type, count)`.
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
+        /// CR 303.4i + CR 608.2c: the object the moved permanent enters
+        /// attached to ("… onto the battlefield attached to it"), mirroring
+        /// `TargetedImperativeAst::ReturnToBattlefield.attach_host`. `Some`
+        /// only for the iteration member of a per-member for-each
+        /// (`ParseContext::iterated_member_ref`); lowered as an `Attach` sub.
+        attach_host: Option<TargetFilter>,
     },
     /// CR 400.7 + CR 110.2a: Mass put effects ("put all creature cards from all
     /// graveyards onto the battlefield") lower to `Effect::ChangeZoneAll`.
@@ -2295,9 +2601,12 @@ pub(crate) enum ZoneCounterImperativeAst {
     },
     /// CR 122.1 + CR 608.2d (Clockspinning sentence 2): "Remove that counter ...
     /// or put another of those counters on it." The single target object is
-    /// established by the preceding `TargetOnly` clause; this clause only records
-    /// the operation set the controller may choose among at resolution. Lowers to
-    /// `Effect::ChooseCounterAdjustment` (which has no target slot of its own).
+    /// established by the preceding `TargetOnly` clause, and the counter kind by
+    /// the `ChooseCounterKind` chained beneath it (sentence 1, "Choose a counter
+    /// on target ...", `ChooseImperativeAst::CounterKindOnTarget`); this clause
+    /// only records the operation set the controller may choose among at
+    /// resolution, over that chosen kind. Lowers to `Effect::ChooseCounterAdjustment`
+    /// (which has no target slot of its own).
     ChooseCounterAdjustment {
         adjustment: CounterAdjustment,
         counter_type: Option<CounterType>,
@@ -2311,6 +2620,10 @@ pub(crate) enum ZoneCounterImperativeAst {
         mode: crate::types::ability::CounterTransferMode,
         selection: crate::types::ability::CounterMoveSelection,
         target: TargetFilter,
+        /// CR 115.6: a recipient quantifier ("up to one target …", Heroic
+        /// Sacrifice) announces a zero-inclusive slot; `None` for a single
+        /// required target (modular).
+        multi_target: Option<MultiTargetSpec>,
     },
     /// CR 122.1 + CR 603.2c: "put the same number and kind of counters" / "put
     /// one of each of those kinds of counters" — reproduce the triggering
@@ -2412,6 +2725,7 @@ pub(crate) fn assert_no_compound_remainder(rem: &str, context: &str) {
 pub(crate) fn parsed_clause(effect: Effect) -> ParsedEffectClause {
     ParsedEffectClause {
         history: Vec::new(),
+        damage_source_subject: None,
         head_text: None,
         optional_targeting: false,
         effect,
@@ -2423,6 +2737,7 @@ pub(crate) fn parsed_clause(effect: Effect) -> ParsedEffectClause {
         optional: false,
         unless_pay: None,
         unlowered_guard: None,
+        linked_exile_return: None,
         entry_onset: ContinuousEffectOnset::WhenFollowed,
     }
 }
@@ -2600,20 +2915,20 @@ pub(crate) fn cast_cost_modifier_without_host_gap(
 }
 
 /// CR 601.2f + CR 608.2c: a `CastFromZone` that still carries a
-/// `cast_cost_modifier` on a driver OTHER than `LingeringPermission` would drop
+/// `cast_cost_modifier` on a non-lingering driver would drop
 /// that rider at resolution, so the clause becomes the
 /// `CAST_COST_MODIFIER_WITHOUT_HOST_GAP` instead.
 ///
 /// Twin of [`refuse_additional_cost_on_lingering_cast`], inverted on the driver
 /// axis because the two riders ride opposite mechanisms:
 /// `record_lingering_permissions` is the one site that stamps a cost modifier
-/// onto the permissions the grant creates, so `LingeringPermission` is the only
-/// driver with a slot — while an additional cost is charged only by the
-/// during-resolution cast.
+/// onto the permissions the grant creates, so a lingering driver
+/// is the only kind with a slot — while an additional cost is charged only by
+/// the during-resolution cast.
 ///
 /// Called at the one seam that can DEGRADE an already-stamped grant off the
 /// lingering mechanism (`attach_alt_cost_to_prior_cast_from_zone`, beside its
-/// twin); the absorption site refuses a non-`LingeringPermission` host up front
+/// twin); the absorption site refuses a non-lingering host up front
 /// (`attach_cast_cost_modifier_to_prior_cast_from_zone`), so that path never
 /// stamps one for this to find. Zero printed carriers today.
 pub(crate) fn refuse_cast_cost_modifier_on_unsupported_driver(effect: &mut Effect) {
@@ -2625,7 +2940,7 @@ pub(crate) fn refuse_cast_cost_modifier_on_unsupported_driver(effect: &mut Effec
     else {
         return;
     };
-    if *driver == crate::types::ability::CastFromZoneDriver::LingeringPermission {
+    if driver.is_lingering() {
         return;
     }
     let gap = cast_cost_modifier_without_host_gap(modifier);
@@ -2737,6 +3052,22 @@ pub(crate) fn is_graveyard_permission_grant(effect: &Effect) -> bool {
                 crate::types::statics::StaticMode::GraveyardCastPermission { .. }
             )
     )
+}
+
+/// CR 601.3: the choice under a standing graveyard permission occurs when
+/// the player later casts the spell, so resolution installs the grant.
+pub(crate) fn graveyard_permission_may_is_later_cast(effect: &Effect) -> bool {
+    is_graveyard_permission_grant(effect)
+        || matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    provenance: crate::types::ability::PlayFromExileProvenance::GraveyardAdventure,
+                    ..
+                },
+                ..
+            }
+        )
 }
 
 /// CR 611.2a: stamp the sentence's duration on one cast grant and reconcile its
@@ -3264,6 +3595,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::ChangeSpeed { .. }
         | Effect::DealDamage { .. }
         | Effect::ApplyPostReplacementDamage { .. }
+        | Effect::ResumeDamageBatch { .. }
         | Effect::EachDealsDamageEqualToPower { .. }
         | Effect::EachSourceDealsDamage { .. }
         | Effect::Draw { .. }
@@ -3398,9 +3730,11 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::VentureIntoDungeon
         | Effect::VentureInto { .. }
         | Effect::TakeTheInitiative
+        | Effect::ArrangeLibraryTop { .. }
         | Effect::ArrangePlanarDeckTop { .. }
         | Effect::Planeswalk
         | Effect::AbandonScheme
+        | Effect::SetSchemeInMotion { .. }
         | Effect::ChaosEnsues
         | Effect::ReverseTurnOrder
         | Effect::RedistributeLifeTotals
@@ -3483,6 +3817,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::GiveControl { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         | Effect::Conjure { .. }
         | Effect::CreateCardCopyByName { .. }
         | Effect::ApplyPerpetual { .. }
@@ -3746,9 +4081,12 @@ pub(crate) struct ModalHeaderAst {
     /// CR 700.2e: The player who chooses the mode(s). `Controller` (CR 700.2a)
     /// for standard `Choose one —` headers and the `you choose —` alias.
     pub(crate) chooser: PlayerFilter,
-    /// CR 700.2b (override) + CR 701.9b (analogous): `Random` for "choose one at
-    /// random" headers (Cult of Skaro) — the game selects the mode(s), not the
-    /// chooser. `Chosen` for all standard modal headers.
+    /// CR 701.9b (analogous): `Random` for "choose one at random"
+    /// headers (Cult of Skaro) — the game draws the mode(s). Ruling 2025-06-06
+    /// (Umaro, Raging Yeti; Summon: Magus Sisters): "you choose a mode at
+    /// random", so the controller is the mode chooser and the choice faces a
+    /// dilemma. `Chosen` for all
+    /// standard modal headers.
     pub(crate) selection: crate::types::ability::TargetSelectionMode,
     /// CR 700.2 + CR 107.3m: Dynamic max ("choose up to X —") — `Some` carries
     /// the cost {X} reference resolved live at runtime; `None` for fixed caps.
@@ -3819,11 +4157,13 @@ mod duration_distribution_tests_7923 {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
             card_filter: None,
             single_use_group: None,
             single_use: false,
+            graveyard_replacement: None,
             cast_cost_modifier: None,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             // #7948: a self-standing play permission with full cast authority,
@@ -3851,7 +4191,7 @@ mod duration_distribution_tests_7923 {
             alt_ability_cost: None,
             constraint: None,
             duration,
-            driver: CastFromZoneDriver::LingeringPermission,
+            driver: CastFromZoneDriver::PER_OBJECT_LINGERING,
             mana_spend_permission: None,
             additional_cost: None,
             cast_cost_modifier: None,
@@ -3918,6 +4258,7 @@ mod duration_distribution_tests_7923 {
             target: TargetFilter::Any,
             recipient: TargetFilter::SelfRef,
             scope: GrantedAbilityScope::ActivatedOnly,
+            mana_spend_concession: None,
             duration,
         }
     }
@@ -4008,11 +4349,13 @@ mod duration_distribution_tests_7923 {
     #[test]
     fn reconciled_cast_seam_refuses_the_bound_before_gapping_the_lifetime() {
         use crate::types::ability::{
-            CastFromZoneDriver, ResolutionCastWindow, CAST_BOUND_LOST_TO_DURATION_GAP,
+            CastFromZoneDriver, ResolutionCastPool, ResolutionCastWindow,
+            CAST_BOUND_LOST_TO_DURATION_GAP,
         };
 
         let refusable = CastFromZoneDriver::ResolutionWindow {
             bounds: ResolutionCastWindow {
+                pool: ResolutionCastPool::CurrentResolution,
                 max_casts: Some(1),
                 max_total_mv: None,
             },
@@ -4038,7 +4381,7 @@ mod duration_distribution_tests_7923 {
         // ROW 2 — only this PR's rule applies: the driver reconciles cleanly, so the
         // unevaluable inner lifetime is what gaps the node.
         let lifetime_only = stamped_with(
-            &cast_from_zone_driven(unevaluable, CastFromZoneDriver::LingeringPermission),
+            &cast_from_zone_driven(unevaluable, CastFromZoneDriver::PER_OBJECT_LINGERING),
             &outer(),
         );
         assert_eq!(
@@ -4060,7 +4403,7 @@ mod duration_distribution_tests_7923 {
         // gapped, the driver is reconciled, and the governing window is written.
         // Without this the three rows above would pass on a seam that gaps everything.
         let ok = stamped_with(
-            &cast_from_zone_driven(None, CastFromZoneDriver::LingeringPermission),
+            &cast_from_zone_driven(None, CastFromZoneDriver::PER_OBJECT_LINGERING),
             &outer(),
         );
         assert_eq!(
@@ -4075,7 +4418,7 @@ mod duration_distribution_tests_7923 {
                 assert_eq!(duration.as_ref(), Some(&outer()), "the window is written");
                 assert_eq!(
                     driver,
-                    &CastFromZoneDriver::LingeringPermission,
+                    &CastFromZoneDriver::PER_OBJECT_LINGERING,
                     "CR 608.2g: the driver is reconciled, not refused"
                 );
             }

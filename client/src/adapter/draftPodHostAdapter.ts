@@ -11,6 +11,7 @@
  */
 
 import { DraftAdapter, draftViewPresentation } from "./draft-adapter";
+import type { AcceptedDraftDeckOwner, DraftDeckExactIntent } from "../network/draftProtocol";
 import type { DraftKind, DraftPlayerView, PairingView, PodPolicy, PoolInput, SeatPublicView, SharedStackPileDecision, TournamentFormat } from "./draft-adapter";
 import { Draft27IncompatibilityError, draftEngineRefusal, requireDraft27HostValue } from "./draft-compatibility";
 import type { DraftLobbyMetadata, MatchScore } from "./types";
@@ -20,6 +21,7 @@ import type { CommanderSeatDecks, DraftCommanderLaunch, DraftDeckPayload, DraftM
 import type { BrokerClient, RegisterHostRequest } from "../services/brokerClient";
 import {
   loadDraftHostSession,
+  type DraftHostSessionLoadResult,
   type PersistedDraftHostSession,
 } from "../services/draftPersistence";
 import type { DraftIntergameCommand, DraftIntergameCommandAck } from "../services/intergameCommandLedger";
@@ -45,7 +47,8 @@ export type DraftPodHostEvent =
   | { type: "statusChanged"; status: DraftPodHostStatus }
   | { type: "roomCreated"; roomCode: string }
   | { type: "workspaceRestored"; workspaceState: DraftWorkspaceState | null }
-  | { type: "viewUpdated"; view: DraftPlayerView }
+  | { type: "viewUpdated"; view: DraftPlayerView; acceptedDeckOwner?: AcceptedDraftDeckOwner }
+  | { type: "deckOwnerAccepted"; view: DraftPlayerView; acceptedDeckOwner: AcceptedDraftDeckOwner }
   | { type: "lobbyUpdate"; seats: SeatPublicView[]; joined: number; total: number }
   | { type: "lobbyFull" }
   | { type: "draftStarted"; view: DraftPlayerView }
@@ -162,8 +165,8 @@ export interface DraftPodHostConfig {
 }
 
 export interface DraftPodHostRecoveryInput {
+  /** The parsed saved host session, which is all the restore reads. */
   session: PersistedDraftHostSession;
-  raw: unknown;
   /**
    * The lifecycle-owned attempt fence. It is deliberately optional so normal
    * host construction and legacy wrapper test doubles retain their shape.
@@ -180,16 +183,26 @@ export interface DraftPodHostRecoveryInput {
   handover?: () => Promise<AbortSignal>;
 }
 
+/** The draft engine reads a saved draft's session text as no draft session. */
+export class UnreadableSavedDraftError extends Error {
+  constructor() {
+    super("The draft engine cannot read this saved draft.");
+    this.name = "UnreadableSavedDraftError";
+  }
+}
+
 export type DraftPodHostRecoveryPreflight =
   | { type: "admitted" }
-  | { type: "incompatible"; error: Draft27IncompatibilityError };
+  | { type: "incompatible"; error: Draft27IncompatibilityError }
+  | { type: "unreadable"; error: UnreadableSavedDraftError };
 
 /**
  * Allocation-free.  The lifecycle store awaits this before it detaches an
  * installed owner; initialize repeats it as its own boundary.  A started
  * session is decided by the draft engine's own legacy admission alone, asked
- * without restoring it.  A check that cannot answer rejects, so it admits
- * nothing.
+ * without restoring it.  A session the engine cannot read is refused here as
+ * well, before any allocation: its restore could only fail, after the
+ * handover.  A check that cannot answer rejects, so it admits nothing.
  */
 export async function preflightDraftPodHostRecovery(
   recovery: DraftPodHostRecoveryInput | undefined,
@@ -200,10 +213,9 @@ export async function preflightDraftPodHostRecovery(
   const verdict = await new DraftAdapter().checkRestorableSession(sessionJson);
   switch (verdict.type) {
     case "Admitted":
-    case "Unreadable":
-      // An unreadable session is not refused here; it meets the restore's own
-      // failure.
       return { type: "admitted" };
+    case "Unreadable":
+      return { type: "unreadable", error: new UnreadableSavedDraftError() };
     case "Incompatible":
       return { type: "incompatible", error: draftEngineRefusal() };
     default:
@@ -284,9 +296,15 @@ export class DraftPodHostAdapter {
       this.setStatus("error");
       throw error;
     }
-    if (recoveryPreflight.type === "incompatible") {
-      this.setStatus("error");
-      throw recoveryPreflight.error;
+    switch (recoveryPreflight.type) {
+      case "admitted":
+        break;
+      case "incompatible":
+      case "unreadable":
+        this.setStatus("error");
+        throw recoveryPreflight.error;
+      default:
+        assertNever(recoveryPreflight);
     }
     let finishInitialization!: () => void;
     const initializationSettled = new Promise<void>((resolve) => {
@@ -382,7 +400,7 @@ export class DraftPodHostAdapter {
         if (!resp.ok) {
           throw new Error(`Failed to load card data: ${resp.status}`);
         }
-        const cardData = await resp.text();
+        const cardData = new Uint8Array(await resp.arrayBuffer());
         abortIfRequested();
         await new DraftAdapter().loadCardDatabase(cardData);
         abortIfRequested();
@@ -413,8 +431,8 @@ export class DraftPodHostAdapter {
 
       // 5. Check for persisted session to restore
       if (config.persistenceId) {
-        const persisted = config.recovery
-          ? { type: "admitted" as const, session: config.recovery.session, raw: config.recovery.raw }
+        const persisted: DraftHostSessionLoadResult = config.recovery
+          ? { type: "admitted", session: config.recovery.session }
           : await loadDraftHostSession(config.persistenceId);
         abortIfRequested();
         if (persisted.type === "readFailure") {
@@ -437,7 +455,8 @@ export class DraftPodHostAdapter {
           if (admittedView) {
             this.setStatus(hostStatusForView(admittedView));
             this.emit({ type: "workspaceRestored", workspaceState: host.getHostWorkspaceState() });
-            this.emit({ type: "viewUpdated", view: admittedView });
+            const acceptedDeckOwner = persisted.session.acceptedDeckOwners?.find(({ seat }) => seat === 0);
+            this.emit({ type: "viewUpdated", view: admittedView, ...(acceptedDeckOwner ? { acceptedDeckOwner } : {}) });
           }
         }
       }
@@ -551,6 +570,9 @@ export class DraftPodHostAdapter {
       case "error":
         this.emit({ type: "error", message: event.message });
         break;
+      case "deckOwnerAccepted":
+        this.emit(event);
+        break;
       case "viewUpdated":
         // The engine-published view is the single status authority, matching
         // the restore path and `draftStarted`.
@@ -563,7 +585,7 @@ export class DraftPodHostAdapter {
         // back whatever the view-carrying form persisted rather than clearing
         // it, and either order leaves the same record.
         this.setStatus(hostStatusForView(event.view));
-        this.emit({ type: "viewUpdated", view: event.view });
+        this.emit(event);
         break;
       case "pairingsGenerated":
         this.setStatus("matchInProgress");
@@ -670,8 +692,13 @@ export class DraftPodHostAdapter {
     return this.host.submitHostSharedStackDecision(pile, decision);
   }
 
-  async submitDeck(mainDeck: string[], commanders: string[], companion?: string | null): Promise<DraftPlayerView> {
+  async submitDeck(
+    mainDeck: string[], commanders: string[], companion?: string | null, intent?: DraftDeckExactIntent,
+    onQueued?: (submissionId: string) => void,
+  ): Promise<DraftPlayerView> {
     if (!this.host) throw new Error("Host not initialized");
+    if (onQueued) return this.host.submitHostDeck(mainDeck, commanders, companion, intent, onQueued);
+    if (intent !== undefined) return this.host.submitHostDeck(mainDeck, commanders, companion, intent);
     if (companion !== undefined) {
       return this.host.submitHostDeck(mainDeck, commanders, companion);
     }

@@ -18,7 +18,7 @@
 //! creature, so the observer tests pair Resolute Survivors (observer) with a
 //! cost-exerter (Arena of Glory, Fervent Paincaster, Oasis Ritualist).
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::support::shared_card_db;
 use engine::database::card_db::CardDatabase;
@@ -37,8 +37,8 @@ use engine::types::ability::{
 use engine::types::actions::GameAction;
 use engine::types::events::{ExertOrigin, GameEvent};
 use engine::types::game_state::{
-    CastPaymentMode, ExileLink, ExileLinkKind, GameState, ManaChoice, PersistedGameState,
-    PersistedRestoreFinalization, WaitingFor,
+    CastPaymentMode, ExileLink, ExileLinkKind, GameState, ManaChoice, PendingCopyTokenBatch,
+    PersistedGameState, PersistedRestoreFinalization, WaitingFor,
 };
 use engine::types::identifiers::{ObjectId, ObjectIncarnationRef};
 use engine::types::keywords::Keyword;
@@ -659,6 +659,7 @@ fn triggered_only_grant_omits_standalone_exert_permission() {
             exiled_id: provider,
             source_id: koh,
             kind: ExileLinkKind::TrackedBySource,
+            supplier: None,
         });
         runner.state_mut().layers_dirty.mark_full();
         engine::game::layers::evaluate_layers(runner.state_mut());
@@ -907,6 +908,7 @@ fn granted_exert_scenario_with(
         exiled_id: paincaster_card,
         source_id: cauldron,
         kind: ExileLinkKind::TrackedBySource,
+        supplier: None,
     });
     runner.state_mut().layers_dirty.mark_full();
     engine::game::layers::evaluate_layers(runner.state_mut());
@@ -1317,13 +1319,14 @@ fn restore_copy_with_real_db(state: &GameState, trusted: bool) -> GameRunner {
 }
 
 fn restore_copy_json_with_real_db(json: serde_json::Value) -> GameRunner {
+    static DB: LazyLock<Arc<CardDatabase>> = LazyLock::new(|| {
+        Arc::new(
+            CardDatabase::from_integration_fixture_cached()
+                .expect("load the actual integration CardDatabase"),
+        )
+    });
     shared_card_db().expect("real integration fixture is required");
-    let db = Arc::new(
-        CardDatabase::from_export_reader(flate2::read::GzDecoder::new(
-            &include_bytes!("../fixtures/integration_cards.json.gz")[..],
-        ))
-        .expect("load the actual integration CardDatabase"),
-    );
+    let db = Arc::clone(&DB);
     let restored = serde_json::from_value::<PersistedGameState>(json)
         .expect("decode saved copy")
         .prepare_for_restore(PersistedRestoreFinalization::DeferUntilRehydrated)
@@ -1642,6 +1645,34 @@ fn historical_parked_copy_permission_restores_before_resolution_extraction() {
         outcome.final_waiting_for(),
         WaitingFor::ReplacementChoice { .. }
     ));
+    // Encode the actual offered copies at the two event boundaries a historical
+    // save used. The production resolver now offers both sources in one event.
+    let ProposedEvent::CreateToken { appended, .. } = &mut runner
+        .state_mut()
+        .pending_replacement
+        .as_mut()
+        .expect("real token replacement")
+        .proposed
+    else {
+        panic!("Twinflame must offer a compound token event");
+    };
+    assert_eq!(appended.len(), 1);
+    let sibling = appended.pop().expect("the second Twinflame copy");
+    assert!(sibling.applied.is_empty());
+    assert_eq!(sibling.redirected_to, None);
+    let owner = runner
+        .state_mut()
+        .active_copy_token_mut()
+        .expect("Twinflame parked its token owner");
+    assert!(owner.remaining.is_empty());
+    owner.remaining.push_back(PendingCopyTokenBatch {
+        owner: sibling.owner,
+        copy: sibling
+            .copy
+            .expect("the second batch copies Combat Celebrant"),
+        count: sibling.count,
+    });
+
     let original = runner
         .state()
         .pending_replacement

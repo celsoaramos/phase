@@ -40,7 +40,12 @@ fn grist_minus_six_copies_each_creature_card_in_your_graveyard() {
     let minus_six = runner.state().objects[&grist]
         .abilities
         .iter()
-        .position(|ability| ability.description.as_deref().is_some_and(|d| d.contains("−6")))
+        .position(|ability| {
+            ability
+                .description
+                .as_deref()
+                .is_some_and(|d| d.contains("−6"))
+        })
         .expect("Grist has a −6 ability");
     let ability = &runner.state().objects[&grist].abilities[minus_six];
     assert!(

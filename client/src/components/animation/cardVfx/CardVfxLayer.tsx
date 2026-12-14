@@ -1,3 +1,4 @@
+import { gameSleeveUrlForSeat, useGameSleeveImage } from "../../../services/gameSleeves";
 // ─── Card VFX layer ───
 // The React side of the shared WebGL overlay: the canvas, the hidden image
 // loaders, and the `present` handle through which AnimationOverlay offers each
@@ -23,6 +24,8 @@ import { useCardBackImage } from "../../../hooks/useCardImage.ts";
 import type { CardImageSource } from "../../../services/visualPacks/types.ts";
 import { useAnimationStore } from "../../../stores/animationStore.ts";
 import { useGameStore } from "../../../stores/gameStore.ts";
+import { getPlayerId } from "../../../hooks/usePlayerId.ts";
+import { useMultiplayerStore } from "../../../stores/multiplayerStore.ts";
 import { usePreferencesStore } from "../../../stores/preferencesStore.ts";
 import { type AnimationImageSnapshot, ResolvedAnimationImage } from "../ResolvedAnimationImage.tsx";
 import {
@@ -163,6 +166,7 @@ class CardVfxController {
   private initFrame = 0;
   private initTask: ReturnType<typeof setTimeout> | undefined;
   private scene: CardVfxScene | null = null;
+  private stopSleeveWatch?: () => void;
   private lastStackPose: CardPose | null = null;
   private nextToken = 0;
   private readonly faceRequests = new Map<number, FaceRequest>();
@@ -199,6 +203,12 @@ class CardVfxController {
     const lifecycle = { disposed: false };
     this.lifecycle = lifecycle;
     this.canvas = canvas;
+    this.stopSleeveWatch = useGameSleeveImage.subscribe((current, previous) => {
+      const retained = new Set([...Object.values(current.urls), current.legacyViewerUrl]);
+      for (const url of [...Object.values(previous.urls), previous.legacyViewerUrl]) {
+        if (url && !retained.has(url)) this.scene?.releaseSleeveTexture(url);
+      }
+    });
     this.setState("idle");
     this.initScheduled = false;
     // Prefetch: fetch, parse and evaluate the scene module now, so the first
@@ -217,6 +227,8 @@ class CardVfxController {
 
   unmount() {
     this.lifecycle.disposed = true;
+    this.stopSleeveWatch?.();
+    this.stopSleeveWatch = undefined;
     cancelAnimationFrame(this.initFrame);
     clearTimeout(this.initTask);
     // The scene first: disposing a strike that has not landed lands it, and
@@ -272,7 +284,7 @@ class CardVfxController {
             this.presentDamage(this.scene, spec, classic, onImpact);
             return;
           case "blow":
-            this.presentBlow(this.scene, spec, classic);
+            this.presentBlow(this.scene, spec, classic, onImpact);
             return;
           case "knockback":
             this.presentKnockback(spec, classic);
@@ -563,6 +575,7 @@ class CardVfxController {
       amount: spec.amount,
       tier: this.tier,
       pace: spec.pace,
+      awaited: spec.awaited,
     };
     if (target.kind === "player") {
       scene.startDamageStrike({ ...strike, hit: null, onImpact });
@@ -600,7 +613,7 @@ class CardVfxController {
   }
 
   // Both surfaces are measured now, before the slam moves its creature.
-  private presentBlow(scene: CardVfxScene, spec: DamageBlowSpec, classic: () => void) {
+  private presentBlow(scene: CardVfxScene, spec: DamageBlowSpec, classic: () => void, onImpact: () => void) {
     const { target, sourceId } = spec;
     const targetEl = "Player" in target ? playerHudSurface(target.Player) : permanentSurface(target.Object);
     if (!targetEl || !this.canvas || spec.pace <= 0) {
@@ -617,6 +630,8 @@ class CardVfxController {
       pace: spec.pace,
       startMs: spec.startMs,
       impactS: spec.impactDelayMs / 1000 / spec.pace,
+      onImpact,
+      awaited: spec.awaited,
     });
   }
 
@@ -716,7 +731,7 @@ class CardVfxController {
   // arrive while the cast still waits for its face: one flight carries both.
   private join(scene: CardVfxScene, pending: PendingStart, spec: CardFlightSpec, classic: () => void) {
     pending.classics.push(classic);
-    const merged = { ...spec, startFace: pending.spec.startFace };
+    const merged = { ...spec, startFace: pending.spec.startFace, startBack: pending.spec.startBack };
     const face = merged.endFace ?? merged.startFace;
     const sameFace = face !== null && faceKey(face) === faceKey(pending.face);
     if (!sameFace || (flipFor(merged) !== "none" && !scene.hasBack())) {
@@ -809,7 +824,18 @@ class CardVfxController {
   ) {
     const { objectId, route, snapshotSeq, wash } = spec;
     const holder = this.nextToken++;
+    const spectator = useMultiplayerStore.getState().isSpectator || useGameStore.getState().gameMode === "spectate";
+    const viewer = spectator ? null : getPlayerId();
+    const { showOpponentsSleeves } = usePreferencesStore.getState();
+    const localImages = useGameSleeveImage.getState();
+    const { gameId } = useGameStore.getState();
     const started = scene.startCardFlight({
+      departureLocalImage: gameSleeveUrlForSeat(localImages, gameId, spec.startBack?.seat, viewer),
+      arrivalLocalImage: gameSleeveUrlForSeat(localImages, gameId, spec.endBack?.seat, viewer),
+      departureBack: spec.startBack,
+      arrivalBack: spec.endBack,
+      viewer,
+      showOpponentsSleeves,
       objectId,
       route,
       from,
@@ -858,19 +884,37 @@ class CardVfxController {
   }
 
   /** Releases `holder`'s hold once the snapshot its step animates has committed,
-   *  so an effect that ends first does not show the card's old surface again. */
+   *  so an effect that ends first does not show the card's old surface again.
+   *  A snapshot abandoned while the presentation runs will never commit, so its
+   *  hold settles here instead of waiting forever. */
   private releaseAfterCommit(objectId: ObjectId, slot: VeilSlot, holder: number, snapshotSeq: number) {
     if (this.veilHolds.get(objectId)?.[slot] !== holder) return;
-    if (committed(snapshotSeq)) {
+    // No later commit can carry a stamp at or below an abandoned one. Stamp 0
+    // means no engine snapshot was ever presented, so there is nothing to mark.
+    const abandonedSeq = useAnimationStore.getState().abandonedSnapshotSeq;
+    if (committed(snapshotSeq) || (abandonedSeq > 0 && snapshotSeq <= abandonedSeq)) {
       this.release(objectId, slot, holder);
       return;
     }
-    const stop = useGameStore.subscribe((state) => {
+    // Watched on both stores: the commit may land, or the dispatch may be
+    // abandoned (game over) while the flight is still in the air.
+    const stopGame = useGameStore.subscribe((state) => {
       if (state.lastCommittedSeq < snapshotSeq) return;
-      this.cancelCommitWait(holder);
-      this.release(objectId, slot, holder);
+      this.settleCommitWait(objectId, slot, holder);
     });
-    this.commitWaits.set(holder, stop);
+    const stopAnimation = useAnimationStore.subscribe((state) => {
+      if (state.abandonedSnapshotSeq === 0 || state.abandonedSnapshotSeq < snapshotSeq) return;
+      this.settleCommitWait(objectId, slot, holder);
+    });
+    this.commitWaits.set(holder, () => {
+      stopGame();
+      stopAnimation();
+    });
+  }
+
+  private settleCommitWait(objectId: ObjectId, slot: VeilSlot, holder: number) {
+    this.cancelCommitWait(holder);
+    this.release(objectId, slot, holder);
   }
 
   private cancelCommitWait(holder: number) {

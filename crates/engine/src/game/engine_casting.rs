@@ -80,6 +80,7 @@ impl CastUndoAction {
             | GameAction::SpendPoolMana { .. }
             | GameAction::UnspendPoolMana { .. }
             | GameAction::SelectCards { .. }
+            | GameAction::ArrangeLibraryTop { .. }
             | GameAction::ChooseRemoveCounterCostDistribution { .. }
             | GameAction::SelectCoinFlips { .. }
             | GameAction::SelectDieRolls { .. }
@@ -103,6 +104,7 @@ impl CastUndoAction {
             | GameAction::SubmitSideboard { .. }
             | GameAction::ChoosePlayDraw { .. }
             | GameAction::ChooseStartingPlayer { .. }
+            | GameAction::ChooseDrawStepPlayer { .. }
             | GameAction::ChooseOption { .. }
             | GameAction::SubmitVoteCandidate { .. }
             | GameAction::SubmitSpellbookDraft { .. }
@@ -411,6 +413,7 @@ pub(super) fn restore_spell_cast_before_cancel(
     state: &mut GameState,
     player: PlayerId,
     pending: &PendingCast,
+    parent: Option<ObjectId>,
 ) -> Result<(), EngineError> {
     if pending.activation_ability_index.is_some() {
         return Ok(());
@@ -443,12 +446,13 @@ pub(super) fn restore_spell_cast_before_cancel(
         ));
     }
     super::play_trace::cast_mana_abilities_reversed(state);
-    restore_sparse_cast_fields(state, &reversal)
+    restore_sparse_cast_fields(state, &reversal, parent)
 }
 
 fn restore_sparse_cast_fields(
     state: &mut GameState,
     reversal: &crate::types::game_state::SpellCastReversal,
+    parent: Option<ObjectId>,
 ) -> Result<(), EngineError> {
     // CR 733.1: cancellation applies the restoration list only.
     let mut value = cast_undo_value(state, CastUndoForm::Exact)?;
@@ -483,8 +487,10 @@ fn restore_sparse_cast_fields(
             ))
         })
         .collect::<Result<Vec<_>, EngineError>>()?;
-    let mut restored: GameState = serde_json::from_value(value)
-        .map_err(|error| EngineError::InvalidAction(format!("Invalid cast undo state: {error}")))?;
+    let mut restored = crate::types::game_state::GameStateDecode::decode_cast_inverse(
+        value, parent,
+    )
+    .map_err(|error| EngineError::InvalidAction(format!("Invalid cast undo state: {error}")))?;
     for (id, rules) in carried {
         restored
             .objects
@@ -692,7 +698,19 @@ pub(super) fn preserve_independent_cast_action(
     let identity = ComparisonIdentity::of(root);
     let mut retained = before.clone();
     retained.spell_cast_reversal = None;
-    restore_sparse_cast_fields(&mut retained, root)?;
+    let parent = before.active_cast_announcement().and_then(|cast| {
+        let index = cast.casting_permission_index?;
+        (cast.object_id == root.object_id
+            && casting::current_resolution_cast_permission_index(
+                before,
+                root.player,
+                cast.object_id,
+                cast.card_id,
+            ) == Some(index))
+        .then(|| before.resolving_stack_entry.as_ref().map(|entry| entry.id))
+        .flatten()
+    });
+    restore_sparse_cast_fields(&mut retained, root, parent)?;
     super::engine::apply_admitted_recorded_action(
         &mut retained,
         authenticated_actor,
@@ -1556,7 +1574,10 @@ pub(super) fn cancel_pending_cast(
         )?,
         None => None,
     };
-    restore_spell_cast_before_cancel(state, player, pending_cast)?;
+    let parent = resolution_cleanup
+        .as_ref()
+        .and_then(|_| state.resolving_stack_entry.as_ref().map(|entry| entry.id));
+    restore_spell_cast_before_cancel(state, player, pending_cast, parent)?;
     // CR 733.1: retain the pending owner's shape until inverse edits have
     // restored it, then retire that owner together with the announcement.
     if state.pending_cast.as_ref().is_some_and(|pending| {
@@ -1825,10 +1846,10 @@ pub(super) fn handle_optional_cost_choice(
     player: PlayerId,
     pending_cast: PendingCast,
     cost: &AdditionalCost,
-    pay: bool,
+    index: usize,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
-    casting_costs::handle_decide_additional_cost(state, player, pending_cast, cost, pay, events)
+    casting_costs::handle_decide_additional_cost(state, player, pending_cast, cost, index, events)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1839,7 +1860,7 @@ pub(super) fn handle_defiler_payment(
     life_cost: u32,
     mana_reduction: &crate::types::mana::ManaCost,
     reach: crate::types::statics::CostReductionReach,
-    pay: bool,
+    index: usize,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     casting_costs::handle_defiler_payment(
@@ -1849,7 +1870,7 @@ pub(super) fn handle_defiler_payment(
         life_cost,
         mana_reduction,
         reach,
-        pay,
+        index == 0,
         events,
     )
 }
@@ -1995,6 +2016,7 @@ pub(super) fn handle_tap_creatures_for_spell_cost(
     mode: TapCreaturesSelectionMode,
     creatures: &[ObjectId],
     chosen: &[ObjectId],
+    paid_cost: Option<casting_costs::SpellCostPayment<'_>>,
     events: &mut Vec<GameEvent>,
 ) -> Result<WaitingFor, EngineError> {
     casting_costs::handle_tap_creatures_for_spell_cost(
@@ -2006,6 +2028,7 @@ pub(super) fn handle_tap_creatures_for_spell_cost(
         mode,
         creatures,
         chosen,
+        paid_cost,
         events,
     )
 }
@@ -2228,6 +2251,16 @@ pub(super) fn handle_collect_evidence_cancel(
             .unwrap_or_else(|| pending_cast.clone());
         return cancel_pending_cast(state, player, &pending_cast, events);
     }
+    // CR 608.2d + CR 701.59b + CR 117.2e: an effect's evidence prompt is a
+    // choice made while that ability resolves. The instruction is mandatory or
+    // was accepted as an option, which is offered only while it is payable, so
+    // there is no cast to back out of and no priority to return to: the prompt
+    // stays until evidence is chosen.
+    if matches!(resume, CollectEvidenceResume::Resolution { .. }) {
+        return Err(EngineError::ActionNotAllowed(
+            "Collect evidence was chosen while resolving; choose the evidence to exile".into(),
+        ));
+    }
     Ok(WaitingFor::Priority { player })
 }
 
@@ -2306,10 +2339,7 @@ mod tests {
     use crate::types::object_map::sweep_test_support::state_with_objects;
 
     fn printing(tag: &str) -> SharedPrinting {
-        SharedPrinting::new(CardPrinting {
-            set_code: tag.into(),
-            collector_number: "1".into(),
-        })
+        SharedPrinting::new(CardPrinting::owner(tag, "1"))
     }
 
     fn stamp(state: &mut GameState, id: ObjectId, tag: &str) {

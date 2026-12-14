@@ -21,10 +21,11 @@ fn fortune_tellers_talent_reduction_skips_spells_cast_from_hand() {
     let StaticMode::ModifyCost { spell_filter, .. } = &def.mode else {
         panic!("expected ModifyCost, got {:?}", def.mode);
     };
-    let dbg = format!("{spell_filter:?}");
+    // Fork: v0.145 reads the zone clause itself (as "not in your hand"); the
+    // cost checks below are what the report needs.
     assert!(
-        dbg.contains("InAnyZone") && !dbg.contains("Hand"),
-        "the reduction must name every cast zone but the hand: {dbg}"
+        format!("{spell_filter:?}").contains("Hand"),
+        "the reduction names the hand it excludes: {spell_filter:?}"
     );
 
     let mut scenario = GameScenario::new();

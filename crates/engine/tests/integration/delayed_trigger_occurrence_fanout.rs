@@ -11,10 +11,12 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::triggers::drain_order_triggers_with_identity;
 use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::counter::CounterType;
 use engine::types::game_state::CastPaymentMode;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
@@ -26,6 +28,10 @@ II, III \u{2014} Until end of turn, whenever a Kraken, Leviathan, Merfolk, Octop
 Ward {2}";
 const STEADY_PROGRESS: &str = "Proliferate.\nDraw a card.";
 const RIGHTEOUS_CAUSE: &str = "Whenever a creature attacks, you gain 1 life.";
+const MAGE_HUNTERS_ONSLAUGHT: &str = "Destroy target creature or planeswalker.\nWhenever a creature blocks this turn, its controller loses 1 life.";
+const CONTROL_MAGIC: &str = "Enchant creature\nYou control enchanted creature.";
+const FLICKER_OF_FATE: &str =
+    "Exile target creature or enchantment, then return it to the battlefield under its owner's control.";
 const BATTLE_CRY: &str = "Untap all white creatures you control.\nWhenever a creature blocks this turn, it gets +0/+1 until end of turn.";
 const CONSUMING_RAGE: &str = "Whenever a Minotaur attacks this turn, it gets +2/+0 until end of turn. Destroy that creature at end of combat.";
 const GARRUK: &str = "Whenever a creature you control with power 4 or greater enters, draw a card.\n+2: Untap up to two target lands.\n\u{2212}3: Create a 4/4 green Beast creature token with trample.\n\u{2212}4: Until your next turn, whenever one or more creatures attack one of your opponents, those creatures get +2/+2 and gain trample until end of turn.";
@@ -217,6 +223,12 @@ fn advance_sagas(runner: &mut GameRunner) {
         state.waiting_for = WaitingFor::Priority { player: P0 };
     }
     runner.advance_to_phase(Phase::PreCombatMain);
+    // CR 117.3a + CR 603.3b: a draw-step trigger and a trigger of the turn-based draw are one
+    // batch, so with Nekusar, the Mindrazer ("At the beginning of each player's draw step, that
+    // player draws an additional card." / "Whenever an opponent draws a card, Nekusar deals 1
+    // damage to that player.") the pass stops at its controller's ordering choice in the draw
+    // step. Finish the pass into the main phase through public actions.
+    drive_until(runner, |r| r.state().phase == Phase::PreCombatMain);
     settle(runner, &[]);
 }
 
@@ -497,6 +509,159 @@ fn batched_delayed_attack_trigger_draws_once() {
     assert_eq!(hand(&runner, P0), p0_hand + 1, "one firing, one draw");
 }
 
+/// CR 603.2c + CR 603.7b + CR 509.3a + CR 119.3: Mage Hunters' Onslaught's
+/// delayed watcher fires once for each of two distinct blockers. CR 608.2c
+/// applies the destroy instruction before installing the watcher, and CR 514.2
+/// removes the watcher at cleanup. The
+/// blocking creature's controller, rather than the destroyed target's
+/// controller, loses life.
+#[test]
+fn mage_hunters_onslaught_drains_each_blocker_and_expires_at_cleanup() {
+    let mut scenario = board();
+    let target = scenario.add_creature(P0, "Separate Target", 2, 2).id();
+    let attacker = scenario.add_creature(P0, "Zero-Power Attacker", 0, 5).id();
+    let blocker_a = scenario.add_creature(P1, "Blocker A", 1, 1).id();
+    let blocker_b = scenario.add_creature(P1, "Blocker B", 1, 1).id();
+    let spell = free_spell(
+        &mut scenario,
+        P0,
+        "Mage Hunters' Onslaught",
+        false,
+        MAGE_HUNTERS_ONSLAUGHT,
+    );
+    let mut runner = scenario.build();
+
+    runner.cast(spell).target_object(target).resolve();
+    assert_eq!(
+        zone(&runner, target),
+        Zone::Graveyard,
+        "reach guard: destroy clause resolved"
+    );
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "reach guard: delayed block watcher installed"
+    );
+
+    attack(&mut runner, &[attacker], P1);
+    block(&mut runner, &[(blocker_a, attacker), (blocker_b, attacker)]);
+    settle(&mut runner, &[]);
+
+    assert_eq!(runner.life(P1), 18, "each blocker costs P1 one life");
+    assert_eq!(runner.life(P0), 20, "P0 does not lose life");
+    assert_eq!(
+        zone(&runner, blocker_a),
+        Zone::Battlefield,
+        "blocker A survives"
+    );
+    assert_eq!(
+        zone(&runner, blocker_b),
+        Zone::Battlefield,
+        "blocker B survives"
+    );
+
+    let turn = runner.state().turn_number;
+    drive_until(&mut runner, |r| r.state().phase == Phase::End);
+    assert_eq!(
+        runner.state().delayed_triggers.len(),
+        1,
+        "watcher remains until end-of-turn cleanup"
+    );
+    drive_until(&mut runner, |r| r.state().turn_number > turn);
+    assert!(
+        runner.state().delayed_triggers.is_empty(),
+        "end-of-turn cleanup removes the delayed watcher"
+    );
+}
+
+/// CR 400.7 + CR 608.2h + CR 509.3a + CR 119.3: Mage Hunters' Onslaught
+/// ("Whenever a creature blocks this turn, its controller loses 1 life") keeps
+/// the controller of the blocker that caused the firing, even when that
+/// blocker is blinked before the delayed ability resolves. The whole sequence
+/// after setup uses public cast, priority, combat, and resolution actions.
+#[test]
+fn mage_hunters_onslaught_uses_blocker_incarnation_after_blink() {
+    let mut scenario = board();
+    let target = scenario.add_creature(P1, "Glory Seeker", 2, 2).id();
+    let attacker = scenario.add_creature(P0, "Hill Giant", 3, 3).id();
+    let blocker = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let control_magic = scenario
+        .add_artifact_to_hand_from_oracle(P1, "Control Magic", CONTROL_MAGIC)
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let onslaught = free_spell(
+        &mut scenario,
+        P0,
+        "Mage Hunters' Onslaught",
+        false,
+        MAGE_HUNTERS_ONSLAUGHT,
+    );
+    let flicker = free_spell(&mut scenario, P0, "Flicker of Fate", true, FLICKER_OF_FATE);
+    let mut runner = scenario.build();
+    {
+        let object = runner.state_mut().objects.get_mut(&control_magic).unwrap();
+        object.card_types.core_types = vec![CoreType::Enchantment];
+        object.base_card_types = object.card_types.clone();
+        let enchant = Keyword::Enchant(engine::types::ability::TargetFilter::Typed(
+            engine::types::ability::TypedFilter::creature(),
+        ));
+        object.keywords.push(enchant.clone());
+        object.base_keywords.push(enchant);
+    }
+
+    // P1 controls the original blocker through a real Aura cast.
+    runner.state_mut().active_player = P1;
+    runner.state_mut().priority_player = P1;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P1 };
+    runner.cast(control_magic).target_object(blocker).resolve();
+    assert_eq!(runner.state().objects[&blocker].controller, P1);
+
+    // P0 casts Onslaught at a separate P1 creature, then attacks with Hill Giant.
+    runner.state_mut().active_player = P0;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    runner.cast(onslaught).target_object(target).resolve();
+    attack(&mut runner, &[attacker], P1);
+    block(&mut runner, &[(blocker, attacker)]);
+
+    // The delayed life-loss trigger is on the stack. P0 responds with Flicker,
+    // which returns the blocker under its owner's control and creates a new
+    // incarnation at the same storage id.
+    while !matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ) {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to P0's response window");
+    }
+    assert!(
+        !runner.state().stack.is_empty(),
+        "the delayed life-loss trigger must be pending before Flicker resolves"
+    );
+    let old_incarnation = runner.state().objects[&blocker].incarnation;
+    runner.cast(flicker).target_object(blocker).resolve();
+    assert_ne!(
+        runner.state().objects[&blocker].incarnation,
+        old_incarnation,
+        "reach guard: Flicker of Fate created a new blocker object"
+    );
+    assert_eq!(runner.state().objects[&blocker].controller, P0);
+
+    settle(&mut runner, &[]);
+    assert_eq!(
+        runner.life(P1),
+        19,
+        "the original P1 controller of the blocking incarnation loses life"
+    );
+    assert_eq!(
+        runner.life(P0),
+        20,
+        "the returned blocker does not retarget life loss"
+    );
+}
+
 /// Basri Ket −2 (batched): two nontoken attackers and one token attacker →
 /// one firing creating two Soldiers, which enter attacking and don't re-fire
 /// (CR 508.3a: they were never declared as attackers).
@@ -622,6 +787,168 @@ fn tasha_puts_a_counter_on_each_attacker() {
             "Attacker {name} has one -1/-1 counter"
         );
     }
+}
+
+const THUNDER_OF_UNITY: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — You draw two cards and you lose 2 life.\nII, III — Whenever a creature you control enters this turn, each opponent loses 1 life and you gain 1 life.";
+
+fn thunder_life(runner: &GameRunner) -> [i32; 3] {
+    [P0, P1, P2].map(|player| runner.life(player))
+}
+
+fn thunder_chapter(lore: u32) {
+    use engine::types::keywords::Keyword;
+
+    let mut scenario = three_player_board();
+    scenario.with_library_top(P1, &["Mountain"]);
+    let saga = scenario
+        .add_creature(P0, "Thunder of Unity", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(THUNDER_OF_UNITY)
+        .id();
+    scenario.with_counter(saga, CounterType::Lore, lore);
+    let first = scenario
+        .add_creature_to_hand(P0, "First recruit", 2, 2)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let second = scenario
+        .add_creature_to_hand(P0, "Second recruit", 2, 2)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let opponent = scenario
+        .add_creature_to_hand(P1, "Visiting recruit", 2, 2)
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let late = scenario
+        .add_creature_to_hand(P0, "Late recruit", 2, 2)
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let noncreature = scenario
+        .add_artifact_to_hand_from_oracle(P0, "Plain artifact", "")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    // Grant flash so P1 can cast the Aura during the watcher's turn.
+    let steal = scenario
+        .add_enchantment_to_hand_from_oracle(P1, "Steal Enchantment", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(
+            &["Enchant"],
+            "Enchant enchantment\nYou control enchanted enchantment.",
+        )
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let initial = thunder_life(&runner);
+    advance_sagas(&mut runner);
+    assert_eq!(
+        thunder_life(&runner),
+        initial,
+        "chapter installation changes no life"
+    );
+    assert_eq!(
+        runner
+            .state()
+            .delayed_triggers
+            .iter()
+            .filter(|watch| watch.source_id == saga && watch.controller == P0)
+            .count(),
+        1
+    );
+    assert_eq!(
+        zone(&runner, saga),
+        if lore == 2 {
+            Zone::Graveyard
+        } else {
+            Zone::Battlefield
+        }
+    );
+
+    let assert_entry = |runner: &mut GameRunner, card, player, expected: [i32; 3]| {
+        let before = thunder_life(runner);
+        runner.cast(card).commit();
+        resolve_top(runner);
+        assert_eq!(zone(runner, card), Zone::Battlefield);
+        assert_eq!(runner.state().objects[&card].controller, player);
+        let firings: Vec<_> = runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == saga)
+            .collect();
+        assert_eq!(
+            firings.len(),
+            usize::from(expected != [0; 3]),
+            "delayed firings for the entry of {card:?} under {player:?}"
+        );
+        for firing in firings {
+            assert_eq!(firing.controller, P0);
+        }
+        settle(runner, &[]);
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        assert_eq!(
+            thunder_life(runner),
+            std::array::from_fn(|i| before[i] + expected[i])
+        );
+    };
+    if lore == 1 {
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to opponent");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        ));
+        let theft = runner.cast(steal).target_object(saga).resolve();
+        theft.assert_zone(&[steal, saga], Zone::Battlefield);
+        assert!(theft.state().stack.is_empty());
+        assert!(matches!(
+            theft.final_waiting_for(),
+            WaitingFor::Priority { player: P0 }
+        ));
+        assert_eq!(theft.state().objects[&saga].controller, P1);
+        assert_eq!(thunder_life(&runner), initial);
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to the Aura's controller");
+        // CR 109.5 and CR 603.7e: the resolved chapter ability fixes who
+        // "you" refers to for the delayed ability, even after the Saga changes hands.
+        assert_entry(&mut runner, opponent, P1, [0; 3]);
+    }
+
+    assert_entry(&mut runner, first, P0, [1, -1, -1]);
+    assert_entry(&mut runner, second, P0, [1, -1, -1]);
+
+    if lore == 1 {
+        assert_entry(&mut runner, noncreature, P0, [0; 3]);
+    } else {
+        drive_until(&mut runner, |r| {
+            r.state().active_player == P1
+                && matches!(r.state().waiting_for, WaitingFor::Priority { player: P0 })
+        });
+        assert!(!runner
+            .state()
+            .delayed_triggers
+            .iter()
+            .any(|watch| watch.source_id == saga));
+        assert_entry(&mut runner, late, P0, [0; 3]);
+    }
+}
+
+#[test]
+fn thunder_chapter_two_drains_on_each_controlled_creature_entry() {
+    thunder_chapter(1);
+}
+
+#[test]
+fn thunder_chapter_three_watches_after_sacrifice_until_cleanup() {
+    thunder_chapter(2);
 }
 
 /// First Day of Class: each creature that enters gets the counter and haste.
@@ -1014,7 +1341,7 @@ fn resolve_top(runner: &mut GameRunner) {
                 drain_order_triggers_with_identity(runner.state_mut());
             }
             WaitingFor::Priority { .. } => {
-                runner.act(GameAction::PassPriority).expect("pass priority");
+                runner.pass_holding_team().expect("pass priority");
             }
             other => panic!("unexpected decision: {other:?}"),
         }
@@ -2017,4 +2344,853 @@ fn delayed_event_subject_intervening_if_fails_closed() {
         !bridged.contains("Unimplemented"),
         "a bridged body-if stays supported: {bridged}"
     );
+}
+
+fn primary_trigger_event(
+    item: &engine::types::game_state::StackEntry,
+) -> Option<&engine::types::events::GameEvent> {
+    use engine::types::game_state::StackEntryKind;
+
+    match &item.kind {
+        StackEntryKind::TriggeredAbility { trigger_event, .. } => trigger_event.as_ref(),
+        StackEntryKind::Spell { .. }
+        | StackEntryKind::ActivatedAbility { .. }
+        | StackEntryKind::KeywordAction { .. }
+        | StackEntryKind::CombatDamage { .. } => None,
+    }
+}
+
+const FORTH_EORLINGAS: &str = "Create X 2/2 red Human Knight creature tokens with trample and haste.\nWhenever one or more creatures you control deal combat damage to one or more players this turn, you become the monarch.";
+const RAVENS_WARNING: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Create a 1/1 blue Bird creature token with flying. You gain 2 life.\nII — Whenever one or more creatures you control with flying deal combat damage to a player this turn, look at that player's hand and draw a card.\nIII — You may put a card you own from outside the game on top of your library.";
+
+/// CR 510.2 + CR 603.2c + CR 700.1: both hit players belong to the same
+/// occurrence, with a narrowed combat aggregate for each player.
+#[test]
+fn forth_eorlingas_groups_players_in_one_combat_step() {
+    assert_forth_groups_players_in_one_combat_step(FORTH_EORLINGAS, 0, 0);
+}
+
+#[test]
+fn forth_head_resolves_a_compound_draw_gain_and_monarch_body() {
+    // Structural variation on Forth Eorlingas!, adding draw and life gain to its watcher.
+    let oracle = FORTH_EORLINGAS.replace(
+        "you become the monarch",
+        "draw two cards and gain 3 life and you become the monarch",
+    );
+    assert_forth_groups_players_in_one_combat_step(&oracle, 2, 3);
+}
+
+fn assert_forth_groups_players_in_one_combat_step(
+    oracle: &str,
+    delayed_draws: usize,
+    delayed_life: i32,
+) {
+    use engine::types::events::GameEvent;
+    use engine::types::mana::{ManaCostShard, ManaType, ManaUnit};
+
+    let mut scenario = three_player_board();
+    let forth = scenario
+        .add_spell_to_hand_from_oracle(P0, "Forth Eorlingas!", false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        [
+            ManaType::Red,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ]
+        .into_iter()
+        .map(|kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+        .collect(),
+    );
+    let mut runner = scenario.build();
+    runner.cast(forth).x(2).resolve();
+    assert_eq!(runner.state().monarch, None);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    assert_eq!(runner.state().delayed_triggers[0].controller, P0);
+    let attackers: Vec<_> = runner.state().battlefield.iter().copied().collect();
+    let [first, second] = attackers.as_slice() else {
+        panic!("Forth must create two hasty Knights");
+    };
+    let prior = [runner.life(P1), runner.life(P2)];
+    assert_eq!(
+        declare_and_collect(
+            &mut runner,
+            &[
+                (*first, AttackTarget::Player(P1)),
+                (*second, AttackTarget::Player(P2)),
+            ],
+            forth
+        ),
+        1
+    );
+    assert_eq!(
+        [runner.life(P1), runner.life(P2)],
+        [prior[0] - 2, prior[1] - 2]
+    );
+    let item = runner
+        .state()
+        .stack
+        .iter()
+        .find(|entry| entry.source_id == forth)
+        .unwrap();
+    let events = &runner.state().stack_trigger_event_batches[&item.id];
+    assert_eq!(events.len(), 2);
+    for (player, source) in [(P1, *first), (P2, *second)] {
+        assert!(events.iter().any(|event| matches!(
+            event,
+            GameEvent::CombatDamageDealtToPlayer {
+                player_id, source_amounts, total_damage: 2, source_incarnations,
+            } if *player_id == player
+                && source_amounts == &[(source, 2)]
+                && source_incarnations.len() == 1
+                && source_incarnations[0].object_id == source
+                && source_incarnations[0].incarnation == runner.state().objects[&source].incarnation
+        )));
+    }
+    let before = hand(&runner, P0);
+    let before_life = runner.life(P0);
+    resolve_top(&mut runner);
+    assert_eq!(hand(&runner, P0), before + delayed_draws);
+    assert_eq!(runner.life(P0), before_life + delayed_life);
+    assert_eq!(runner.state().monarch, Some(P0));
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+}
+
+/// CR 603.2c + CR 608.2c + CR 701.20e: the installed chapter groups damage
+/// by qualifying recipient and looks at that hand before its controller draws.
+#[test]
+fn ravens_warning_looks_before_drawing_for_each_damaged_player() {
+    assert_ravens_warning_looks_before_drawing(RAVENS_WARNING, false);
+}
+
+#[test]
+fn ravens_warning_head_can_look_at_its_controllers_hand() {
+    // Structural variation on The Raven's Warning II: "your" names its
+    // controller, and "that player" still refers to the damage recipient.
+    let oracle = RAVENS_WARNING.replace(
+        "look at that player's hand and draw a card",
+        "look at your hand and that player loses 2 life and draw a card",
+    );
+    assert_ravens_warning_looks_before_drawing(&oracle, true);
+}
+
+fn assert_ravens_warning_looks_before_drawing(oracle: &str, looks_at_controller: bool) {
+    use engine::types::ability::EffectKind;
+    use engine::types::events::GameEvent;
+    use engine::types::keywords::Keyword;
+
+    let mut scenario = three_player_board();
+    let saga = scenario
+        .add_enchantment_from_oracle(P0, "The Raven's Warning", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(oracle)
+        .id();
+    scenario.with_counter(saga, CounterType::Lore, 1);
+    let first = scenario
+        .add_creature(P0, "Flying one", 2, 2)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let second = scenario
+        .add_creature(P0, "Flying two", 3, 3)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let third = scenario
+        .add_creature(P0, "Flying three", 4, 4)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let grounded = scenario.add_creature(P0, "Grounded attacker", 5, 5).id();
+    let grounded_first = scenario
+        .add_creature(P0, "Grounded first striker", 1, 1)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let hidden_first = scenario.add_creature_to_hand(P1, "Hidden one", 1, 1).id();
+    let hidden_second = scenario.add_creature_to_hand(P2, "Hidden two", 1, 1).id();
+    let mut runner = scenario.build();
+    let before_chapter = library(&runner, P0);
+    advance_sagas(&mut runner);
+    assert_eq!(
+        library(&runner, P0),
+        before_chapter - 1,
+        "only the draw step drew a card"
+    );
+    assert_eq!(runner.state().private_look_player, None);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    assert_eq!(runner.state().delayed_triggers[0].controller, P0);
+    drive_until(&mut runner, |runner| {
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        )
+    });
+    let life = runner.life(P1);
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (second, AttackTarget::Player(P1)),
+            (third, AttackTarget::Player(P2)),
+            (grounded, AttackTarget::Player(P2)),
+            (grounded_first, AttackTarget::Player(P1)),
+        ])
+        .expect("declare qualified and grounded attackers");
+    drive_until(&mut runner, |runner| runner.life(P1) == life - 1);
+    assert!(runner
+        .state()
+        .stack
+        .iter()
+        .all(|item| item.source_id != saga));
+    assert!(!matches!(
+        runner.state().waiting_for,
+        WaitingFor::OrderTriggers { .. }
+    ));
+    drive_until(&mut runner, |runner| {
+        matches!(runner.state().waiting_for, WaitingFor::OrderTriggers { .. })
+    });
+    let WaitingFor::OrderTriggers {
+        player: P0,
+        triggers,
+    } = &runner.state().waiting_for
+    else {
+        panic!("Raven's controller must order both firings");
+    };
+    assert_eq!(triggers.len(), 2);
+    assert!(triggers.iter().all(|trigger| trigger.source_id == saga));
+    runner
+        .act(GameAction::OrderTriggers { order: vec![1, 0] })
+        .expect("reverse firing order");
+
+    let mut recipients = Vec::new();
+    for _ in 0..2 {
+        let item = runner.state().stack.last().expect("chapter firing");
+        assert_eq!(item.source_id, saga);
+        let Some(engine::types::events::GameEvent::CombatDamageDealtToPlayer {
+            player_id,
+            total_damage,
+            source_amounts,
+            ..
+        }) = primary_trigger_event(item)
+        else {
+            panic!("expected one narrowed player aggregate");
+        };
+        assert!(!runner
+            .state()
+            .stack_trigger_event_batches
+            .contains_key(&item.id));
+        match *player_id {
+            P1 => {
+                assert_eq!(*total_damage, 5);
+                assert_eq!(source_amounts, &[(first, 2), (second, 3)]);
+            }
+            P2 => {
+                assert_eq!(*total_damage, 4);
+                assert_eq!(source_amounts, &[(third, 4)]);
+            }
+            other => panic!("unexpected damaged player {other:?}"),
+        }
+        let (hidden, other_player, name) = match *player_id {
+            P1 => (hidden_first, P2, "Hidden one"),
+            P2 => (hidden_second, P1, "Hidden two"),
+            _ => unreachable!("player verified above"),
+        };
+        let id = item.id;
+        let controller_hand: Vec<_> = runner.state().players[P0.0 as usize]
+            .hand
+            .iter()
+            .copied()
+            .collect();
+        let before = controller_hand.len();
+        let damaged = *player_id;
+        recipients.push(damaged);
+        let before_life = runner.life(damaged);
+        let result = loop {
+            let result = runner
+                .act(GameAction::PassPriority)
+                .expect("resolve firing");
+            if !runner.state().stack.iter().any(|entry| entry.id == id) {
+                break result;
+            }
+        };
+        let look = result.events.iter().position(|event| matches!(event, GameEvent::EffectResolved { kind: EffectKind::Reveal, source_id, .. } if *source_id == saga)).expect("private look resolves");
+        let draw = result
+            .events
+            .iter()
+            .position(|event| matches!(event, GameEvent::CardDrawn { player_id: P0, .. }))
+            .expect("controller draws");
+        assert!(look < draw);
+        assert!(!result
+            .events
+            .iter()
+            .any(|event| matches!(event, GameEvent::CardsRevealed { .. })));
+        assert_eq!(runner.state().private_look_player, Some(P0));
+        let visible = engine::game::visibility::filter_state_for_viewer(runner.state(), P0);
+        if looks_at_controller {
+            assert!(!controller_hand.is_empty());
+            assert_eq!(runner.state().private_look_ids, controller_hand);
+            assert_eq!(runner.life(damaged), before_life - 2);
+            assert_ne!(
+                visible.objects.get(&hidden).map(|card| card.name.as_str()),
+                Some(name)
+            );
+        } else {
+            assert_eq!(runner.state().private_look_ids, vec![hidden]);
+            assert_eq!(runner.life(damaged), before_life);
+            assert_eq!(visible.objects[&hidden].name, name);
+        }
+        let private =
+            engine::game::visibility::filter_state_for_viewer(runner.state(), other_player);
+        assert_ne!(
+            private.objects.get(&hidden).map(|card| card.name.as_str()),
+            Some(name)
+        );
+        assert_eq!(hand(&runner, P0), before + 1);
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+    }
+    recipients.sort_unstable();
+    assert_eq!(recipients, [P1, P2]);
+    assert!(runner.state().stack.is_empty());
+}
+
+/// CR 510.4 + CR 603.2c + CR 700.1: player damage in separate
+/// combat damage steps produces a fresh occurrence for each step.
+#[test]
+fn forth_eorlingas_groups_different_recipients_in_separate_damage_steps() {
+    use engine::types::events::GameEvent;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::{ManaCostShard, ManaType, ManaUnit};
+
+    let mut scenario = three_player_board();
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::White]
+            .into_iter()
+            .map(|kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let forth = scenario
+        .add_spell_to_hand_from_oracle(P0, "Forth Eorlingas!", false, FORTH_EORLINGAS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let first = scenario
+        .add_creature(P0, "First striker", 2, 2)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let regular = scenario.add_creature(P0, "Regular attacker", 3, 3).id();
+    let mut runner = scenario.build();
+    runner.state_mut().turn_number = 2;
+    runner.cast(forth).x(0).resolve();
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    assert_eq!(runner.state().delayed_triggers[0].controller, P0);
+    assert_eq!(runner.state().monarch, None);
+
+    let combat_turn = runner.state().turn_number;
+    let prior = [runner.life(P1), runner.life(P2)];
+    drive_until(&mut runner, |runner| {
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        )
+    });
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P1)),
+            (regular, AttackTarget::Player(P2)),
+        ])
+        .expect("declare both attackers");
+
+    for (player, source, amount, expected_life) in [
+        (P1, first, 2, [prior[0] - 2, prior[1]]),
+        (P2, regular, 3, [prior[0] - 2, prior[1] - 3]),
+    ] {
+        let life_before_step = runner.life(player);
+        drive_until(&mut runner, |runner| runner.life(player) < life_before_step);
+        assert_eq!(runner.state().turn_number, combat_turn);
+        assert_eq!(runner.state().phase, Phase::CombatDamage);
+        assert_eq!([runner.life(P1), runner.life(P2)], expected_life);
+        let entries: Vec<_> = runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == forth)
+            .collect();
+        let [item] = entries.as_slice() else {
+            panic!(
+                "{player:?}: expected one Forth firing, got {}",
+                entries.len()
+            );
+        };
+        assert!(!runner
+            .state()
+            .stack_trigger_event_batches
+            .contains_key(&item.id));
+        let context = primary_trigger_event(item);
+        assert!(
+            matches!(context, Some(GameEvent::CombatDamageDealtToPlayer {
+                player_id, source_amounts, total_damage, source_incarnations,
+            }) if *player_id == player
+                && *total_damage == amount
+                && source_amounts == &[(source, amount)]
+                && source_incarnations.len() == 1
+                && source_incarnations[0].object_id == source
+                && source_incarnations[0].incarnation == runner.state().objects[&source].incarnation),
+            "expected damage from {source:?} to {player:?}, got {context:?}"
+        );
+        resolve_top(&mut runner);
+        assert_eq!(runner.state().monarch, Some(P0));
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+    }
+}
+
+/// CR 510.4 + CR 603.2c + CR 805.10b: first-strike and regular damage
+/// are separate steps. A teammate's leg reaches the raw player aggregate,
+/// then the installed watcher keeps only damage from its controller's creatures.
+#[test]
+fn forth_eorlingas_normalizes_team_damage_separately_in_each_step() {
+    use engine::types::events::GameEvent;
+    use engine::types::format::FormatConfig;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::{ManaCostShard, ManaType, ManaUnit};
+
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_mana_pool(
+        P0,
+        [ManaType::Red, ManaType::White]
+            .into_iter()
+            .map(|kind| ManaUnit::new(kind, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let forth = scenario
+        .add_spell_to_hand_from_oracle(P0, "Forth Eorlingas!", false, FORTH_EORLINGAS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red, ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let teammate = scenario
+        .add_creature(P1, "Teammate", 4, 4)
+        .with_keyword(Keyword::DoubleStrike)
+        .id();
+    let first = scenario
+        .add_creature(P0, "First striker", 2, 2)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let regular = scenario.add_creature(P0, "Regular attacker", 3, 3).id();
+    let mut runner = scenario.build();
+    runner.state_mut().turn_number = 2;
+    runner.cast(forth).x(0).resolve();
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    let p3 = PlayerId(3);
+    // Same entry point as the combined-attack case in
+    // n_or_more_creatures_attack_any_player.rs.
+    runner.state_mut().phase = Phase::DeclareAttackers;
+    runner.state_mut().waiting_for = WaitingFor::DeclareAttackers {
+        player: P0,
+        valid_attacker_ids: vec![first, regular, teammate],
+        valid_attack_targets: vec![AttackTarget::Player(P2), AttackTarget::Player(p3)],
+        valid_attack_targets_by_attacker: None,
+        attacker_constraints: Default::default(),
+    };
+    runner
+        .declare_attackers(&[
+            (first, AttackTarget::Player(P2)),
+            (regular, AttackTarget::Player(P2)),
+            (teammate, AttackTarget::Player(P2)),
+        ])
+        .expect("combined attack");
+    for (source, amount) in [(first, 2), (regular, 3)] {
+        let mut raw = Vec::new();
+        for _ in 0..64 {
+            let events = match runner.state().waiting_for {
+                WaitingFor::DeclareBlockers { .. } => {
+                    runner
+                        .act(GameAction::DeclareBlockers {
+                            assignments: vec![],
+                        })
+                        .expect("declare no blockers")
+                        .events
+                }
+                // CR 805.5b: Every player on the holding team must pass.
+                WaitingFor::Priority { .. } => {
+                    runner.pass_holding_team().expect("advance to damage")
+                }
+                ref other => panic!("unexpected combat decision: {other:?}"),
+            };
+            raw.extend(events);
+            if raw.iter().any(|event| {
+                matches!(
+                    event,
+                    GameEvent::CombatDamageDealtToPlayer { player_id: P2, .. }
+                )
+            }) {
+                break;
+            }
+        }
+        assert!(raw.iter().any(|event| matches!(
+            event,
+            GameEvent::CombatDamageDealtToPlayer { player_id: P2, source_amounts, total_damage, .. }
+                if source_amounts.contains(&(source, amount))
+                    && source_amounts.contains(&(teammate, 4))
+                    && *total_damage == amount + 4
+        )), "both combatants must reach the raw aggregate: {raw:#?}");
+        assert_eq!(runner.state().phase, Phase::CombatDamage);
+        let mut entries = runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| entry.source_id == forth);
+        let item = entries.next().expect("step queues Forth");
+        assert!(entries.next().is_none());
+        let context = primary_trigger_event(item);
+        assert!(!runner
+            .state()
+            .stack_trigger_event_batches
+            .contains_key(&item.id));
+        assert!(
+            matches!(context, Some(GameEvent::CombatDamageDealtToPlayer {
+                player_id: P2, source_amounts, total_damage, source_incarnations,
+            }) if *total_damage == amount && source_amounts == &[(source, amount)]
+                && source_incarnations.len() == 1
+                && source_incarnations[0].object_id == source
+                && source_incarnations[0].incarnation == runner.state().objects[&source].incarnation
+            ),
+            "queued context must be aggregate and exclude teammate: {context:?}"
+        );
+        resolve_top(&mut runner);
+        assert_eq!(runner.state().monarch, Some(P0));
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+    }
+}
+
+/// CR 510.4 + CR 603.7b + CR 514.2: the existing Jace watcher loots once
+/// in each combat damage step and expires before its controller's next combat.
+#[test]
+fn jace_cunning_castaway_loots_in_both_damage_steps_then_expires() {
+    use engine::types::keywords::Keyword;
+
+    let mut scenario = board();
+    let jace = scenario
+        .add_planeswalker_from_oracle(
+            P0,
+            "Jace, Cunning Castaway",
+            "Jace",
+            3,
+            JACE_CUNNING_CASTAWAY,
+        )
+        .as_legendary()
+        .id();
+    let first = scenario
+        .add_creature(P0, "First striker", 2, 2)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let regular = scenario.add_creature(P0, "Regular attacker", 3, 3).id();
+    let mut runner = scenario.build();
+    let before_install = library(&runner, P0);
+    runner.activate(jace, 0).resolve();
+    assert_eq!(library(&runner, P0), before_install);
+    assert_eq!(
+        runner.state().objects[&jace]
+            .counters
+            .get(&CounterType::Loyalty),
+        Some(&4)
+    );
+    let [watcher] = runner.state().delayed_triggers.as_slice() else {
+        panic!("one loyalty activation must install one watcher");
+    };
+    assert_eq!(watcher.controller, P0);
+    let before_damage = runner.life(P1);
+    assert_eq!(
+        declare_and_collect(
+            &mut runner,
+            &[
+                (first, AttackTarget::Player(P1)),
+                (regular, AttackTarget::Player(P1)),
+            ],
+            jace
+        ),
+        1
+    );
+    assert_eq!(runner.life(P1), before_damage - 2);
+    let before_discard = runner.state().players[0].graveyard.len();
+    resolve_discarding(&mut runner);
+    assert_eq!(library(&runner, P0), before_install - 1);
+    assert_eq!(
+        runner.state().players[0].graveyard.len(),
+        before_discard + 1
+    );
+    drive_until(&mut runner, |runner| {
+        runner
+            .state()
+            .stack
+            .iter()
+            .any(|entry| entry.source_id == jace)
+    });
+    assert_eq!(runner.life(P1), before_damage - 5);
+    resolve_discarding(&mut runner);
+    assert_eq!(library(&runner, P0), before_install - 2);
+    assert_eq!(
+        runner.state().players[0].graveyard.len(),
+        before_discard + 2
+    );
+
+    drive_until(&mut runner, |runner| runner.state().phase == Phase::End);
+    let turn = runner.state().turn_number;
+    assert!(runner
+        .state()
+        .delayed_triggers
+        .iter()
+        .any(|watcher| watcher.source_id == jace));
+    drive_until(&mut runner, |runner| runner.state().turn_number > turn);
+    assert!(!runner
+        .state()
+        .delayed_triggers
+        .iter()
+        .any(|watcher| watcher.source_id == jace));
+    drive_until(&mut runner, |runner| {
+        runner.state().active_player == P0
+            && matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareAttackers { .. }
+            )
+    });
+    let life = runner.life(P1);
+    assert_eq!(
+        declare_and_collect(&mut runner, &[(regular, AttackTarget::Player(P1))], jace),
+        0
+    );
+    assert_eq!(runner.life(P1), life - 3);
+}
+
+/// CR 510.4 + CR 603.7e + CR 514.2: control of the Saga may change while
+/// the installed watcher continues to read the creating controller's damage.
+#[test]
+fn ravens_warning_keeps_the_creating_controller_and_expires() {
+    use engine::types::keywords::Keyword;
+
+    let mut scenario = board();
+    let saga = scenario
+        .add_enchantment_from_oracle(P0, "The Raven's Warning", "")
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(RAVENS_WARNING)
+        .id();
+    scenario.with_counter(saga, CounterType::Lore, 1);
+    let first = scenario
+        .add_creature(P0, "First-strike flyer", 2, 2)
+        .with_keyword(Keyword::Flying)
+        .with_keyword(Keyword::FirstStrike)
+        .id();
+    let regular = scenario
+        .add_creature(P0, "Regular flyer", 3, 3)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let opponent = scenario
+        .add_creature(P1, "Opposing flyer", 1, 1)
+        .with_keyword(Keyword::Flying)
+        .id();
+    let hidden = scenario.add_creature_to_hand(P1, "Hidden card", 1, 1).id();
+    let steal = scenario
+        .add_enchantment_to_hand_from_oracle(P1, "Steal Enchantment", "")
+        .with_subtypes(vec!["Aura"])
+        .from_oracle_text_with_keywords(
+            &["Enchant"],
+            "Enchant enchantment\nYou control enchanted enchantment.",
+        )
+        .with_keyword(Keyword::Flash)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    advance_sagas(&mut runner);
+    assert_eq!(runner.state().delayed_triggers.len(), 1);
+    assert_eq!(runner.state().delayed_triggers[0].controller, P0);
+    drive_until(&mut runner, |runner| {
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P1 }
+        )
+    });
+    runner.cast(steal).target_object(saga).resolve();
+    assert_eq!(runner.state().objects[&saga].controller, P1);
+
+    let life = runner.life(P1);
+    assert_eq!(
+        declare_and_collect(
+            &mut runner,
+            &[
+                (first, AttackTarget::Player(P1)),
+                (regular, AttackTarget::Player(P1)),
+            ],
+            saga
+        ),
+        1
+    );
+    for damage_so_far in [2, 5] {
+        drive_until(&mut runner, |runner| {
+            runner
+                .state()
+                .stack
+                .iter()
+                .any(|entry| entry.source_id == saga)
+        });
+        assert_eq!(runner.life(P1), life - damage_so_far);
+        assert_eq!(runner.state().stack.last().unwrap().controller, P0);
+        let before = hand(&runner, P0);
+        resolve_top(&mut runner);
+        assert_eq!(hand(&runner, P0), before + 1);
+        assert_eq!(runner.state().private_look_player, Some(P0));
+        assert_eq!(runner.state().private_look_ids, vec![hidden]);
+    }
+
+    drive_until(&mut runner, |runner| runner.state().phase == Phase::End);
+    let turn = runner.state().turn_number;
+    assert!(runner
+        .state()
+        .delayed_triggers
+        .iter()
+        .any(|watcher| watcher.source_id == saga));
+    drive_until(&mut runner, |runner| runner.state().turn_number > turn);
+    assert!(!runner
+        .state()
+        .delayed_triggers
+        .iter()
+        .any(|watcher| watcher.source_id == saga));
+    // Chapter III keeps its base path, including the current selection and
+    // optional resolution prompts. Answer them before exercising combat.
+    for _ in 0..64 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { player: P1, .. }
+        ) {
+            break;
+        }
+        let action = match &runner.state().waiting_for {
+            WaitingFor::TriggerTargetSelection {
+                player: P1,
+                source_id: Some(source),
+                selection,
+                ..
+            } if *source == saga => GameAction::ChooseTarget {
+                target: Some(selection.current_legal_targets[0].clone()),
+            },
+            WaitingFor::OptionalEffectChoice { player: P1, .. } => {
+                GameAction::DecideOptionalEffect { accept: false }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected decision before the following combat: {other:?}"),
+        };
+        runner.act(action).expect("advance past chapter III");
+    }
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { player: P1, .. }
+    ));
+    let p0_life = runner.life(P0);
+    assert_eq!(
+        declare_and_collect(&mut runner, &[(opponent, AttackTarget::Player(P0))], saga),
+        0
+    );
+    assert_eq!(runner.life(P0), p0_life - 1);
+    drive_until(&mut runner, |runner| {
+        runner.state().active_player == P0
+            && matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareAttackers { .. }
+            )
+    });
+    let p1_life = runner.life(P1);
+    assert_eq!(
+        declare_and_collect(&mut runner, &[(regular, AttackTarget::Player(P1))], saga),
+        0
+    );
+    assert_eq!(runner.life(P1), p1_life - 3);
+}
+
+/// CR 120.1a + CR 603.2c: object damage cannot qualify for Forth,
+/// whether it happens alone or alongside qualifying player damage.
+#[test]
+fn forth_eorlingas_ignores_combat_damage_dealt_to_a_planeswalker() {
+    use engine::types::events::GameEvent;
+
+    for hits_player in [false, true] {
+        let mut scenario = three_player_board();
+        let forth = free_spell(
+            &mut scenario,
+            P0,
+            "Forth Eorlingas!",
+            false,
+            FORTH_EORLINGAS,
+        );
+        let hits_object = scenario
+            .add_creature(P0, "Planeswalker attacker", 2, 2)
+            .id();
+        let other = scenario.add_creature(P0, "Second attacker", 3, 3).id();
+        let walker = scenario
+            .add_planeswalker_from_oracle(
+                P1,
+                "Opposing Walker",
+                "Walker",
+                8,
+                "+1: You gain 1 life.",
+            )
+            .id();
+        let mut runner = scenario.build();
+        runner.cast(forth).resolve();
+        assert_eq!(runner.state().delayed_triggers.len(), 1);
+        let life = runner.life(P2);
+        let mut attacks = vec![(hits_object, AttackTarget::Planeswalker(walker))];
+        if hits_player {
+            attacks.push((other, AttackTarget::Player(P2)));
+        }
+        assert_eq!(
+            declare_and_collect(&mut runner, &attacks, forth),
+            usize::from(hits_player)
+        );
+        assert_eq!(
+            runner.state().objects[&walker]
+                .counters
+                .get(&CounterType::Loyalty),
+            Some(&6)
+        );
+        assert_eq!(runner.life(P2), life - if hits_player { 3 } else { 0 });
+        if hits_player {
+            let item = runner
+                .state()
+                .stack
+                .last()
+                .expect("the player leg fires Forth");
+            assert_eq!(item.source_id, forth);
+            assert!(matches!(primary_trigger_event(item),
+                Some(GameEvent::CombatDamageDealtToPlayer { player_id: P2, source_amounts, .. })
+                if source_amounts == &[(other, 3)]));
+            assert!(!runner
+                .state()
+                .stack_trigger_event_batches
+                .contains_key(&item.id));
+            resolve_top(&mut runner);
+            assert_eq!(runner.state().monarch, Some(P0));
+        } else {
+            assert_eq!(runner.state().monarch, None);
+        }
+    }
 }

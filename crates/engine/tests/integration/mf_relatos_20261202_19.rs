@@ -53,7 +53,11 @@ fn aveline_counters_go_on_the_deathtouch_attacker() {
         .expect("declare the deathtouch attacker");
     runner.combat_damage();
     runner.advance_until_stack_empty();
-    assert_eq!(p1p1(&runner, snake), 4, "4 de dano = 4 marcadores na atacante");
+    assert_eq!(
+        p1p1(&runner, snake),
+        4,
+        "4 de dano = 4 marcadores na atacante"
+    );
     assert_eq!(p1p1(&runner, aveline), 0, "a Aveline não atacou");
 }
 

@@ -5,12 +5,14 @@ use engine::game::combat::AttackTarget;
 use engine::game::effects::stack_reach::stack_entry_node_reach;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::zones::create_object;
+use engine::types::ability::AttackRelationReading;
 use engine::types::ability::{
     AbilityCost, AbilityKind, Effect, QuantityExpr, ResolvedAbility, TargetChoiceTiming,
     TargetFilter, TargetRef, TriggerCondition,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
+use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
 use engine::types::game_state::{GameState, StackEntry, StackEntryKind, WaitingFor};
 use engine::types::identifiers::{CardId, ObjectId, ObjectIncarnationRef};
@@ -1275,7 +1277,9 @@ fn leeching_sliver_life_loss_acts_on_the_player_another_sliver_attacks() {
         matches!(
             nodes[0].0,
             Effect::LoseLife {
-                target: Some(TargetFilter::DefendingPlayer),
+                target: Some(TargetFilter::DefendingPlayer {
+                    reading: AttackRelationReading::Current
+                }),
                 ..
             }
         ),
@@ -1310,6 +1314,7 @@ fn push_trigger(
             description: None,
             source_name: String::new(),
             subject_match_count: None,
+            damage_total: None,
             die_result: None,
             provenance: None,
         },
@@ -1323,6 +1328,9 @@ fn spell_cast(spell: ObjectId) -> GameEvent {
         controller: PlayerId(0),
         object_id: spell,
         cast_mana_value: None,
+        cast_mana_spent: None,
+        cast_incarnation: None,
+        linked_exile: Vec::new(),
     }
 }
 
@@ -1578,13 +1586,49 @@ fn a_slot_reads_the_root_of_its_own_entry() {
     };
     state.priority_player = PlayerId(0);
     let mut runner = GameRunner::from_state(state);
-    runner.resolve_top();
-    let damage_on = |id| runner.state().objects[&id].damage_marked;
+    let initial_stack_len = runner.state().stack.len();
+    let mut events = Vec::new();
+    for _ in 0..10 {
+        if runner.state().stack.len() < initial_stack_len {
+            break;
+        }
+        let result = runner
+            .act(GameAction::PassPriority)
+            .expect("pass priority to resolve the upper synthetic entry");
+        events.extend(result.events);
+    }
+    assert!(runner.state().stack.len() < initial_stack_len);
+    assert_eq!(runner.state().objects[&first].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&first].damage_marked, 0);
     assert_eq!(
-        (damage_on(first), damage_on(second)),
-        (0, 2),
-        "engine agreement: both nodes of the upper entry hit its own target"
+        runner.state().objects[&second].zone,
+        Zone::Graveyard,
+        "the upper entry's two 1-damage nodes are lethal to the second creature"
     );
+    let second_damage: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event,
+                GameEvent::DamageDealt {
+                    source_id,
+                    target: TargetRef::Object(id),
+                    amount: 1,
+                    is_combat: false,
+                    ..
+                } if *source_id == source && *id == second
+            )
+        })
+        .collect();
+    assert_eq!(
+        second_damage.len(),
+        2,
+        "both nodes of the upper entry hit its own target"
+    );
+    assert!(events.iter().all(|event| !matches!(
+        event,
+        GameEvent::DamageDealt { target: TargetRef::Object(id), .. } if *id == first
+    )));
 }
 
 #[test]
@@ -1667,6 +1711,7 @@ fn a_damage_trigger_reads_the_damaged_player_through_its_scoped_player() {
             is_combat: true,
             excess: 0,
             source_incarnation: None,
+            target_incarnation: None,
         }),
     );
     let on_stack = state.stack.back().expect("entry");
@@ -1864,6 +1909,8 @@ fn entropic_battlecruiser_each_opponent_nodes_act_on_nothing() {
     let ship = scenario
         .add_creature_from_oracle(P0, "Entropic Battlecruiser", 3, 10, ENTROPIC_BATTLECRUISER)
         .id();
+    // CR 721.2a: the attack trigger is printed in the 8+ striation.
+    scenario.with_counter(ship, CounterType::Generic("charge".to_string()), 8);
     let mut runner = scenario.build();
     runner.pass_both_players();
     runner
@@ -3445,6 +3492,7 @@ fn a_node_below_a_choice_published_for_a_scoped_player_acts_on_nothing() {
             is_combat: true,
             excess: 0,
             source_incarnation: None,
+            target_incarnation: None,
         });
         let entry = push_trigger(
             &mut state,

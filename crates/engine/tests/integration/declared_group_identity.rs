@@ -528,6 +528,7 @@ fn seed_records(state: &mut GameState) {
         .push_back(engine::types::game_state::CounterAddedRecord {
             actor: P1,
             object_id: bear,
+            incarnation: Some(0),
             counter_type: CounterType::Plus1Plus1,
             count: 1,
             name: "Bear".into(),
@@ -564,7 +565,12 @@ fn apply(state: &mut GameState, change: After) {
         After::Nothing => {}
         After::Hexproof => grant_hexproof(state, P1),
         After::Eliminate => {
-            engine::game::elimination::eliminate_player(state, P1, &mut Vec::new());
+            engine::game::elimination::eliminate_player(
+                state,
+                P1,
+                engine::types::events::LossReason::Conceded,
+                &mut Vec::new(),
+            );
             assert!(!engine::game::players::is_alive(state, P1));
         }
         After::Records => seed_records(state),
@@ -1063,24 +1069,39 @@ fn d1_object_effects_reach_only_the_groups_players_objects() {
     }
 }
 
-/// D1c: a quantity over G's player's creatures counts that player's creatures.
+/// D1c: with two declared players, a quantity reads the group it names.
+/// Kicked Inscription of Abundance is the nearest printed analogue, with
+/// multiple targets and a where-X population read. It declares one player
+/// target, and no printed card combines this quantity shape with two.
 #[test]
 fn d1c_quantity_filter_reads_the_groups_player() {
-    let draw = Effect::Draw {
-        count: QuantityExpr::Ref {
-            qty: QuantityRef::ObjectCount {
-                filter: TargetFilter::Typed(creature_of(G)),
+    let [(first, _), (second, _)] = two_groups();
+    let read = |group| {
+        def(Effect::Draw {
+            count: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(creature_of(group)),
+                },
             },
-        },
-        target: TargetFilter::Controller,
+            target: TargetFilter::Controller,
+        })
     };
-    assert_out(
-        &payload_run(def(draw), After::Nothing, After::Nothing),
-        &[20, 20, 20],
-        &[1, 2, 2],
-        &[true, true],
-        1,
-    );
+    for (reader, expected_draws) in [(first, 2), (second, 1)] {
+        let root = then(
+            declaring(pick_player(), first),
+            then(declaring(pick_player(), second), read(reader)),
+        );
+        let out = run(
+            root,
+            &[Pick::Player(P1), Pick::Player(P2)],
+            &[],
+            After::ExtraCreature,
+            After::Nothing,
+        );
+        assert_eq!(out.prompts, 2);
+        assert_eq!(out.probe_zone, Zone::Graveyard);
+        assert_eq!(out.hand[0], expected_draws);
+    }
 }
 
 /// D1b: a mass-population target controlled by G destroys only G's player's creatures.

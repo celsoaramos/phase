@@ -693,7 +693,7 @@ pub fn unsupported_protocol_capabilities() -> &'static [UnsupportedCapability] {
 /// `upstream.` = the protocol has no primitive for something the engine can do.
 /// `local.` = the protocol has the primitive but this engine cannot source it,
 /// or a documented adapter-local extension is intentionally in use.
-static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 96] = [
+static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 98] = [
     UnsupportedCapability {
         code: "upstream.object-selection-missing",
         area: "prompts",
@@ -771,6 +771,12 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 96] = [
         area: "combat",
         reason: "Current upstream combat damage assignment input is attacker-oriented and cannot safely express blocker/banding damage assignment.",
         suggested_protocol_extension: "Generalize combat damage assignment around damageSourceId, assigneeIds, assignmentControllerId, and reason.",
+    },
+    UnsupportedCapability {
+        code: "local.trample-damage-split-unsupported",
+        area: "combat",
+        reason: "ChooseCombatDamageAssignment has no assignee for the attacked player/planeswalker or a planeswalker's controller, so a trample split (CR 702.19b/c) cannot be expressed; with no blockers every legal answer needs one.",
+        suggested_protocol_extension: "Add attack-target and planeswalker-controller assignees (or the generalized assigneeIds shape already proposed for banding).",
     },
     UnsupportedCapability {
         code: "local.pass-until-unsupported",
@@ -962,7 +968,7 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 96] = [
     UnsupportedCapability {
         code: "local.keep-exact-permanents-unsupported",
         area: "prompts",
-        reason: "WaitingFor::KeepExactPermanentsChoice is the count-exact sibling of the aggregate case above. It is listed separately because it emits a separate code, not because it is a separate gap: both are selection-under-constraint over battlefield permanents.",
+        reason: "WaitingFor::KeepExactPermanentsChoice is the count-bounded sibling (an exact count, or up to a count) of the aggregate case above. It is listed separately because it emits a separate code, not because it is a separate gap: both are selection-under-constraint over battlefield permanents.",
         suggested_protocol_extension: "Covered by the aggregate-constraint extension proposed on local.non-target-selection-unsupported.",
     },
     UnsupportedCapability {
@@ -1186,6 +1192,12 @@ static UNSUPPORTED_PROTOCOL_CAPABILITIES: [UnsupportedCapability; 96] = [
         area: "actions",
         reason: "Five 'you may cast this now' offers share this code: DiscoverChoice (CR 701.57), CascadeChoice (CR 702.85), RippleChoice (CR 702.60), GraveyardPaidCastChoice, and FreeCastWindowChoice. Every one is a yes/no on casting a specific revealed card, so ChooseBoolean is the family and the card rides the prompt's sourceCard. They are grouped because they are one shape with one cause. Note the sibling that IS mapped: the miracle offer (CR 702.94a) takes exactly this treatment already, which is the proof the shape works.",
         suggested_protocol_extension: "None needed upstream — ChooseBoolean, exactly as the miracle offer already does. Adapter work.",
+    },
+    UnsupportedCapability {
+        code: "local.library-arrangement-unsupported",
+        area: "actions",
+        reason: "GameAction::ArrangeLibraryTop carries an ordered top and bottom pile for each library holder. AvailableActionKind only exposes Cast, ActivateAbility, and UndoMana. Scry can represent one library's two piles, but its flat cards and zones carry no per-holder grouping.",
+        suggested_protocol_extension: "Add a grouped Scry prompt and answer with one identified library holder and two ordered piles per group, submitted together.",
     },
     UnsupportedCapability {
         code: "local.top-bottom-unsupported",
@@ -1615,6 +1627,13 @@ fn build_prompt_input(
         }
         WaitingFor::NamedChoice { .. } | WaitingFor::CostTypeChoice { .. } => {
             unsupported_prompt(waiting_for, "local.named-choice-unsupported")
+        }
+        WaitingFor::AssignCombatDamage {
+            blockers,
+            trample: Some(_),
+            ..
+        } if blockers.is_empty() => {
+            unsupported_prompt(waiting_for, "local.trample-damage-split-unsupported")
         }
         WaitingFor::AssignCombatDamage {
             attacker_id,
@@ -2488,12 +2507,20 @@ pub fn translate_response(
         }),
         UpstreamPromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets {
             chosen,
-        }) => Ok(GameAction::SelectTargets {
-            targets: chosen
-                .iter()
-                .map(target_ref_from_dto)
-                .collect::<Result<Vec<_>>>()?,
-        }),
+        }) => {
+            // This response family is admitted only for the two single-slot
+            // target prompts, never for a whole announcement.
+            let target = match chosen.as_slice() {
+                [] => None,
+                [target] => Some(target_ref_from_dto(target)?),
+                _ => {
+                    return Err(AdapterError::IllegalResponseForPrompt {
+                        response_kind: "chooseBoardTargets",
+                    });
+                }
+            };
+            Ok(GameAction::ChooseTarget { target })
+        }
         // Same rollback as PayManaCostOutput::Cancel, and refused the same
         // way: `cancellable` advertises the engine's answer, so a client that
         // respects it never reaches the error arm.
@@ -2863,6 +2890,9 @@ pub fn convert_available_action(
         GameAction::SpendPoolMana { .. } | GameAction::UnspendPoolMana { .. } => {
             AvailableActionConversion::Unsupported("upstream.mana-pool-entries-missing")
         }
+        GameAction::ArrangeLibraryTop { .. } => {
+            AvailableActionConversion::Unsupported("local.library-arrangement-unsupported")
+        }
         GameAction::SelectCards { .. } => AvailableActionConversion::Skip,
         GameAction::ChooseRemoveCounterCostDistribution { .. } => {
             AvailableActionConversion::Unsupported("local.counter-cost-distribution-unsupported")
@@ -2911,7 +2941,8 @@ pub fn convert_available_action(
         GameAction::ChooseStartingPlayer { .. } => {
             AvailableActionConversion::Unsupported("local.starting-player-unsupported")
         }
-        GameAction::ChooseOption { .. }
+        GameAction::ChooseDrawStepPlayer { .. }
+        | GameAction::ChooseOption { .. }
         | GameAction::SubmitVoteCandidate { .. }
         | GameAction::SubmitSpellbookDraft { .. }
         | GameAction::ChoosePile { .. }
@@ -4930,6 +4961,7 @@ fn waiting_for_type(waiting_for: &WaitingFor) -> &'static str {
         WaitingFor::TargetSelection { .. } => "TargetSelection",
         WaitingFor::DeclareAttackers { .. } => "DeclareAttackers",
         WaitingFor::DeclareBlockers { .. } => "DeclareBlockers",
+        WaitingFor::LibraryTopArrangement { .. } => "LibraryTopArrangement",
         WaitingFor::ScryChoice { .. } => "ScryChoice",
         WaitingFor::DigChoice { .. } => "DigChoice",
         WaitingFor::SurveilChoice { .. } => "SurveilChoice",
@@ -4960,6 +4992,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    use engine::game::combat::TrampleKind;
     use engine::game::conspiracy::{pending_agenda_choice, start_with_conspiracy};
     use engine::game::engine::apply_as_current;
     use engine::game::game_object::BackFaceData;
@@ -4972,7 +5005,7 @@ mod tests {
     use engine::types::card_type::CoreType;
     use engine::types::counter::CounterType;
     use engine::types::game_state::{
-        MulliganDecisionEntry, MulliganDecisionPhase, OutsideGameChoiceEntry,
+        DamageSlot, MulliganDecisionEntry, MulliganDecisionPhase, OutsideGameChoiceEntry,
         OutsideGameChoiceSource, PayableResource, PendingCast, PendingMulliganAction, PtDirection,
         StackEntry, TargetEffectDetail, TargetSelectionProgress, TargetSelectionSlot,
     };
@@ -5812,6 +5845,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn board_target_responses_answer_one_slot_in_both_announcement_prompts() {
+        let mut state = GameState::new_two_player(7);
+        for mut waiting_for in [
+            target_selection_waiting_for(),
+            trigger_target_selection_waiting_for(),
+        ] {
+            let (target_slots, selection) = match &mut waiting_for {
+                WaitingFor::TargetSelection {
+                    target_slots,
+                    selection,
+                    ..
+                }
+                | WaitingFor::TriggerTargetSelection {
+                    target_slots,
+                    selection,
+                    ..
+                } => (target_slots, selection),
+                _ => unreachable!("test fixtures are announcement prompts"),
+            };
+            let target = TargetRef::Object(ObjectId(1));
+            let dto = target_ref_dto(&target).unwrap();
+            let mut previous = target_slots[0].clone();
+            previous.legal_targets = vec![TargetRef::Player(PlayerId(1))];
+            target_slots[0].optional = true;
+            target_slots.insert(0, previous);
+            selection.selected_slots = vec![Some(TargetRef::Player(PlayerId(1)))];
+            selection.current_slot = 1;
+            selection.current_legal_targets = vec![target.clone()];
+            state.waiting_for = waiting_for;
+
+            let pick = GameAction::ChooseTarget {
+                target: Some(target),
+            };
+            let decline = GameAction::ChooseTarget { target: None };
+            let context = context_with(vec![pick.clone(), decline.clone()]);
+            let answer = |chosen| {
+                translate_response(
+                    7,
+                    PromptOutput::ChooseBoardTargets(ChooseBoardTargetsOutput::BoardTargets {
+                        chosen,
+                    }),
+                    &context,
+                    &state,
+                )
+            };
+            assert_eq!(answer(vec![dto.clone()]).unwrap(), pick);
+            assert_eq!(answer(vec![]).unwrap(), decline);
+            assert!(matches!(
+                answer(vec![dto.clone(), dto]),
+                Err(AdapterError::IllegalResponseForPrompt { .. }),
+            ));
+        }
+    }
+
     /// 5.0.0 added `ChooseBoardTargetsInput.cancellable` — for target selection,
     /// the advertisement this adapter had asked upstream for on mana payment
     /// (see `local.cancel-mana-payment-unavailable`).
@@ -5842,16 +5930,8 @@ mod tests {
         );
     }
 
-    /// Sibling of the above. `ChooseBoardTargets` is built from two engine
-    /// states, and only one of them can be cancelled: CR 601.2i rollback
-    /// withdraws a pending *cast*, and a triggered ability has none
-    /// (`WaitingFor::TriggerTargetSelection` carries no `PendingCast`, so
-    /// `allows_cancel_cast` is false and no `CancelCast` candidate is
-    /// generated). Reading the action set rather than the prompt family is
-    /// what gets this right for free.
-    #[test]
-    fn a_trigger_target_prompt_is_never_cancellable() {
-        let prepared = prepared_for(WaitingFor::TriggerTargetSelection {
+    fn trigger_target_selection_waiting_for() -> WaitingFor {
+        WaitingFor::TriggerTargetSelection {
             player: PlayerId(0),
             trigger_controller: None,
             trigger_event: None,
@@ -5868,7 +5948,19 @@ mod tests {
             selection: TargetSelectionProgress::default(),
             source_id: None,
             description: None,
-        });
+        }
+    }
+
+    /// Sibling of the above. `ChooseBoardTargets` is built from two engine
+    /// states, and only one of them can be cancelled: CR 733.1 rollback
+    /// withdraws a pending *cast*, and a triggered ability has none
+    /// (`WaitingFor::TriggerTargetSelection` carries no `PendingCast`, so
+    /// `allows_cancel_cast` is false and no `CancelCast` candidate is
+    /// generated). Reading the action set rather than the prompt family is
+    /// what gets this right for free.
+    #[test]
+    fn a_trigger_target_prompt_is_never_cancellable() {
+        let prepared = prepared_for(trigger_target_selection_waiting_for());
 
         assert!(
             !prepared
@@ -5963,6 +6055,7 @@ mod tests {
                 current_slot: 0,
                 selected_slots: Vec::new(),
                 current_legal_targets: legal,
+                repair: None,
             },
         };
         // The intent rides the engine's interaction projection, which only
@@ -6053,7 +6146,9 @@ mod tests {
     fn a_signed_pump_resolves_to_its_actual_direction() {
         let buff = board_target_prompt_detailed(
             EffectKind::Pump,
-            TargetEffectDetail::Modification(PtDirection::Increase),
+            TargetEffectDetail::Modification {
+                direction: PtDirection::Increase,
+            },
         );
         assert_eq!(buff["input"]["intent"], "buff");
         assert_eq!(
@@ -6063,7 +6158,9 @@ mod tests {
 
         let debuff = board_target_prompt_detailed(
             EffectKind::Pump,
-            TargetEffectDetail::Modification(PtDirection::Decrease),
+            TargetEffectDetail::Modification {
+                direction: PtDirection::Decrease,
+            },
         );
         assert_eq!(debuff["input"]["intent"], "debuff");
         assert_eq!(debuff["input"]["hostile"], true);
@@ -6147,6 +6244,7 @@ mod tests {
         let prepared = prepared_for(WaitingFor::OptionalEffectChoice {
             player: PlayerId(0),
             source_id: ObjectId(1),
+            source_display_name: Default::default(),
             decision_subject_id: None,
             description: Some("Draw a card?".to_string()),
             may_trigger_key: None,
@@ -6411,6 +6509,44 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    /// CR 702.19c + CR 702.19d: an attacker with trample over planeswalkers and
+    /// no creature blocking it splits damage between the attacked planeswalker
+    /// and its controller. `ChooseCombatDamageAssignment` has no assignee for
+    /// either, so the prompt fails closed instead of opening one no answer can
+    /// satisfy. A trample prompt that has blockers keeps its existing mapping.
+    #[test]
+    fn unblocked_trample_damage_split_prompt_is_explicitly_unsupported() {
+        let assign = |blockers: Vec<DamageSlot>| WaitingFor::AssignCombatDamage {
+            player: PlayerId(0),
+            attacker_id: ObjectId(1),
+            total_damage: 7,
+            blockers,
+            assignment_modes: vec![],
+            trample: Some(TrampleKind::OverPlaneswalkers),
+            defending_player: PlayerId(1),
+            attack_target: AttackTarget::Planeswalker(ObjectId(2)),
+            pw_loyalty: Some(3),
+            pw_controller: Some(PlayerId(1)),
+        };
+
+        let result = build_prompt(&prepared_for(assign(vec![])), &lookup);
+        assert!(matches!(
+            result,
+            Err(AdapterError::UnsupportedPrompt {
+                code: "local.trample-damage-split-unsupported",
+                ..
+            })
+        ));
+
+        let blocked = assign(vec![DamageSlot {
+            blocker_id: ObjectId(3),
+            lethal_minimum: 2,
+        }]);
+        let json =
+            serde_json::to_value(build_prompt(&prepared_for(blocked), &lookup).unwrap()).unwrap();
+        assert_eq!(json["input"]["type"], "chooseCombatDamageAssignment");
     }
 
     const AGENDA_CARD_NAMES: [&str; 3] = ["Grizzly Bears", "Lightning Bolt", "Opt"];
@@ -7287,6 +7423,8 @@ mod tests {
             filter: TargetFilter::Any,
             optional: false,
             decline_runs_continuation: false,
+            cardinality: engine::types::ability::ObjectSelectionCardinality::SINGLE,
+            pending_mana_ability: None,
         };
         bind_interaction_authority(
             &mut state,
@@ -7370,6 +7508,8 @@ mod tests {
             filter: TargetFilter::Any,
             optional: true,
             decline_runs_continuation: false,
+            cardinality: engine::types::ability::ObjectSelectionCardinality::SINGLE,
+            pending_mana_ability: None,
         };
         bind_interaction_authority(
             &mut state,
@@ -9185,13 +9325,15 @@ mod tests {
     #[test]
     fn unsupported_capability_registry_is_well_formed() {
         let capabilities = unsupported_protocol_capabilities();
-        assert_eq!(capabilities.len(), 96);
+        // 98: + `local.trample-damage-split-unsupported` (an unblocked trample
+        // split has no assignee for the attacked planeswalker or its controller).
+        assert_eq!(capabilities.len(), 98);
 
         let codes: HashSet<_> = capabilities
             .iter()
             .map(|capability| capability.code)
             .collect();
-        assert_eq!(codes.len(), 96, "capability codes must be unique");
+        assert_eq!(codes.len(), 98, "capability codes must be unique");
 
         for capability in capabilities {
             assert!(

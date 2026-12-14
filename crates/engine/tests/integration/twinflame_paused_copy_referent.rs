@@ -41,7 +41,9 @@ use crate::support::shared_card_db;
 use engine::game::game_object::AttachTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
-use engine::types::ability::{Effect, EffectKind, TargetFilter, TargetRef};
+use engine::types::ability::{
+    DelayedTriggerCondition, Effect, EffectKind, TargetFilter, TargetRef,
+};
 use engine::types::actions::{GameAction, ReplacementAutoChoice};
 use engine::types::counter::CounterType;
 use engine::types::events::GameEvent;
@@ -1120,9 +1122,9 @@ fn r14_copy_target_entry_counter_prompt_keeps_the_earlier_batch() {
         .expect("REACH-GUARD: a counter ordering must follow the copy choice");
     assert_eq!(
         (owner, ledger),
-        (vec![earlier], vec![later]),
-        "REACH-GUARD: the later batch's entry commits while the owner lists only the earlier \
-         batch's copy and the batch ledger only the later one"
+        (vec![earlier], vec![earlier, later]),
+        "REACH-GUARD: the compound event's ledger includes its earlier prefix while the owner \
+         still lists only the committed earlier copy"
     );
     assert_eq!(
         driven.runner.state().last_created_token_ids,
@@ -1657,7 +1659,12 @@ fn run_kiki_jiki_with_pause_carry(
             .state()
             .delayed_triggers
             .iter()
-            .any(|trigger| matches!(trigger.ability.effect, Effect::Sacrifice { .. })),
+            .any(|trigger| trigger.source_id == kiki
+                && trigger.one_shot
+                && matches!(
+                    trigger.condition,
+                    DelayedTriggerCondition::AtNextPhase { phase: Phase::End }
+                )),
         "REACH-GUARD: \"Sacrifice it at the beginning of the next end step\" is installed"
     );
     let last_created_after_activation = runner.state().last_created_token_ids.clone();
@@ -1678,6 +1685,14 @@ fn run_kiki_jiki_with_pause_carry(
         })
         .expect("declare no attackers to cross combat");
     runner.advance_to_end_step();
+    assert!(
+        runner
+            .state()
+            .stack
+            .iter()
+            .any(|entry| entry.source_id == kiki),
+        "Kiki-Jiki's delayed ability must trigger even when the copy batch created nothing"
+    );
     let mut end_step = Vec::new();
     for _ in 0..8 {
         if runner.state().stack.is_empty()
@@ -2022,10 +2037,9 @@ fn r18_sibling_declined_moonlit_meditation_keeps_kiki_jikis_copy() {
 }
 
 /// The answers on a Kiki-Jiki board with Moonlit Meditation and Jinnie Fay:
-/// order Moonlit Meditation first, accept it, and decline Jinnie Fay on the
-/// modified original event. On Moonlit's own copy event (raised with two
-/// CopyToken owners parked) accept Jinnie Fay when `accept_jinnie`, taking the
-/// Cat branch. `branch_frames` records the frames at each branch prompt.
+/// order Moonlit Meditation first and accept it; accept Jinnie Fay on its only
+/// prompt when `accept_jinnie` (taking the Cat branch), decline it otherwise.
+/// `branch_frames` records the frames at each branch prompt.
 fn moonlit_then_jinnie(
     accept_jinnie: bool,
     branch_frames: &mut Vec<Vec<FrameKind>>,
@@ -2042,7 +2056,7 @@ fn moonlit_then_jinnie(
                 _ if only_from(candidates, MOONLIT_MEDITATION) => {
                     accept_index(candidates, MOONLIT_MEDITATION)
                 }
-                _ if accept_jinnie && copy_token_frame_count(runner) == 2 => {
+                _ if accept_jinnie && only_from(candidates, JINNIE) => {
                     accept_index(candidates, JINNIE)
                 }
                 _ => decline_index(candidates, JINNIE),
@@ -2057,25 +2071,34 @@ fn moonlit_then_jinnie(
     }
 }
 
-/// The Jinnie Fay prompt raised on Moonlit Meditation's own copy event, while
-/// Moonlit's copy owner is parked above Kiki-Jiki's.
-fn assert_jinnie_prompted_on_moonlits_copy_event(run: &KikiJikiRun) {
-    assert!(
-        run.prompts.iter().any(
-            |prompt| prompt.kind == KikiJikiPromptKind::ReplacementChoice
-                && prompt.copy_token_frames == 2
+/// The one Jinnie Fay prompt on the event Moonlit Meditation modified, raised
+/// with Kiki-Jiki's single CopyToken owner parked (CR 614.5: one offer).
+fn assert_jinnie_prompted_once_on_the_modified_event(run: &KikiJikiRun) {
+    let jinnie: Vec<_> = run
+        .prompts
+        .iter()
+        .filter(|prompt| {
+            prompt.kind == KikiJikiPromptKind::ReplacementChoice
                 && prompt.candidates.iter().all(|name| name == JINNIE)
-        ),
-        "REACH-GUARD: Jinnie Fay prompts on Moonlit's copy event with two CopyToken owners \
-         parked, saw {:?}",
+        })
+        .collect();
+    assert_eq!(
+        jinnie.len(),
+        1,
+        "REACH-GUARD: Jinnie Fay prompts exactly once on the modified event, saw {:?}",
+        run.prompts
+    );
+    assert_eq!(
+        jinnie[0].copy_token_frames, 1,
+        "REACH-GUARD: the Jinnie prompt is raised with one CopyToken owner parked, saw {:?}",
         run.prompts
     );
 }
 
 /// R19: R18's board plus P0's Jinnie Fay. Moonlit Meditation is ordered first
-/// and accepted; Jinnie Fay is declined on the modified event and again on
-/// Moonlit's copy event, which pauses with Moonlit's own copy owner above
-/// Kiki-Jiki's. Moonlit's copy is still Kiki-Jiki's "it" (CR 614.6).
+/// and accepted, rewriting Kiki-Jiki's event at once; Jinnie Fay is offered
+/// once on the modified event (CR 614.5) and declined. Moonlit's copy is still
+/// Kiki-Jiki's "it" (CR 614.6).
 #[test]
 fn r19_moonlit_copy_paused_inside_a_declined_jinnie_prompt_is_kiki_jikis_it() {
     let mut branch_frames = Vec::new();
@@ -2086,7 +2109,7 @@ fn r19_moonlit_copy_paused_inside_a_declined_jinnie_prompt_is_kiki_jikis_it() {
     let Some(run) = run else {
         return;
     };
-    assert_jinnie_prompted_on_moonlits_copy_event(&run);
+    assert_jinnie_prompted_once_on_the_modified_event(&run);
     assert!(
         branch_frames.is_empty(),
         "REACH-GUARD: no Jinnie Fay substitution was accepted"
@@ -2103,10 +2126,10 @@ fn r19_moonlit_copy_paused_inside_a_declined_jinnie_prompt_is_kiki_jikis_it() {
 }
 
 /// R19b: Kiki-Jiki copies a Triskelion that Moonlit Meditation enchants, under
-/// Hardened Scales and Branching Evolution. Moonlit is accepted; its copy's
-/// "enters with three +1/+1 counters" pauses on the counter ordering with
-/// Moonlit's copy owner above Kiki-Jiki's. The copy is Kiki-Jiki's "it"
-/// (CR 614.6).
+/// Hardened Scales and Branching Evolution. Moonlit is accepted, rewriting
+/// Kiki-Jiki's event at once; its copy's "enters with three +1/+1 counters"
+/// pauses on the counter ordering with Kiki-Jiki's single CopyToken owner
+/// parked. The copy is Kiki-Jiki's "it" (CR 614.6).
 #[test]
 fn r19b_moonlit_copy_paused_on_a_counter_prompt_is_kiki_jikis_it() {
     let run = run_kiki_jiki_with(
@@ -2139,10 +2162,10 @@ fn r19b_moonlit_copy_paused_on_a_counter_prompt_is_kiki_jikis_it() {
     assert!(
         run.prompts.iter().any(
             |prompt| prompt.kind == KikiJikiPromptKind::ReplacementChoice
-                && prompt.copy_token_frames == 2
+                && prompt.copy_token_frames == 1
                 && prompt.candidates.iter().any(|name| name == HARDENED_SCALES)
         ),
-        "REACH-GUARD: the copy's counter ordering is raised with two CopyToken owners parked, \
+        "REACH-GUARD: the copy's counter ordering is raised with one CopyToken owner parked, \
          saw {:?}",
         run.prompts
     );
@@ -2163,9 +2186,9 @@ fn r19b_moonlit_copy_paused_on_a_counter_prompt_is_kiki_jikis_it() {
     );
 }
 
-/// R22: R19's board with Jinnie Fay accepted on Moonlit's copy event (the Cat
-/// branch). Two substitutions: the Cat replaced Moonlit's copy, which replaced
-/// Kiki-Jiki's, so the Cat is "it" (CR 614.6 twice).
+/// R22: R19's board with Jinnie Fay accepted on the Moonlit-modified event
+/// (the Cat branch). Two substitutions: the Cat replaced Moonlit's copy, which
+/// replaced Kiki-Jiki's, so the Cat is "it" (CR 614.6 twice).
 #[test]
 fn r22_jinnie_cat_replacing_moonlits_copy_is_kiki_jikis_it() {
     let mut branch_frames = Vec::new();
@@ -2176,19 +2199,13 @@ fn r22_jinnie_cat_replacing_moonlits_copy_is_kiki_jikis_it() {
     let Some(run) = run else {
         return;
     };
-    assert_jinnie_prompted_on_moonlits_copy_event(&run);
-    // The substitute's drain went into the frame beneath Moonlit's copy owner,
-    // which the zero-token delivery of Moonlit's replaced event re-parked on
-    // top: that delivery completed having created nothing.
+    assert_jinnie_prompted_once_on_the_modified_event(&run);
+    // The branch prompt parks the replacement, not a continuation: no
+    // PostReplacement frame, and Kiki-Jiki's single CopyToken owner.
     assert_eq!(
         branch_frames,
-        vec![vec![
-            FrameKind::AbilityContinuation,
-            FrameKind::CopyToken,
-            FrameKind::PostReplacement,
-            FrameKind::CopyToken,
-        ]],
-        "REACH-GUARD: one branch prompt, raised with Moonlit's copy owner on top"
+        vec![vec![FrameKind::AbilityContinuation, FrameKind::CopyToken]],
+        "REACH-GUARD: one branch prompt, raised with Kiki-Jiki's copy owner parked"
     );
     assert_eq!(
         run.token_names[0], "Cat",
@@ -2215,16 +2232,11 @@ fn r22s_jinnie_cat_replacing_moonlits_copy_is_kiki_jikis_it_across_save_and_rest
     let Some(run) = run else {
         return;
     };
-    assert_jinnie_prompted_on_moonlits_copy_event(&run);
+    assert_jinnie_prompted_once_on_the_modified_event(&run);
     assert_eq!(
         branch_frames,
-        vec![vec![
-            FrameKind::AbilityContinuation,
-            FrameKind::CopyToken,
-            FrameKind::PostReplacement,
-            FrameKind::CopyToken,
-        ]],
-        "REACH-GUARD: one branch prompt, raised with Moonlit's copy owner on top"
+        vec![vec![FrameKind::AbilityContinuation, FrameKind::CopyToken]],
+        "REACH-GUARD: one branch prompt, raised with Kiki-Jiki's copy owner parked"
     );
     assert_eq!(
         run.token_names[0], "Cat",
@@ -2528,6 +2540,83 @@ fn r28s_terminal_then_paused_gargantuan_observer_across_save_and_restore() {
         PauseCarry::SavedAndRestored,
         GargantuanBatch::ObserveTerminalThenPaused,
     );
+}
+
+/// CR 603.6a: a creature entering in the second position also observes the first.
+#[test]
+fn r29_later_gargantuan_copy_observes_its_coentrant() {
+    let mut donors = [MEMNITE, "Soul Warden"].into_iter();
+    let driven = cast_twinflame_with(
+        &[QUICKSILVER_GARGANTUAN, QUICKSILVER_GARGANTUAN],
+        &[(P0, MEMNITE), (P1, "Soul Warden")],
+        |waiting, driven| match waiting {
+            WaitingFor::ReplacementChoice { candidates, .. } => {
+                Some(GameAction::ChooseReplacement {
+                    index: candidates
+                        .iter()
+                        .position(|candidate| candidate.description != "Decline")
+                        .expect("copy choice is offered"),
+                })
+            }
+            WaitingFor::CopyTargetChoice { valid_targets, .. } => {
+                let name = donors.next().expect("two copies choose their sources");
+                let target = driven
+                    .pre
+                    .iter()
+                    .copied()
+                    .find(|id| driven.runner.state().objects[id].name == name)
+                    .expect("the original donor exists");
+                assert!(valid_targets.contains(&target));
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(target)),
+                })
+            }
+            WaitingFor::OrderTriggers {
+                player: P1,
+                triggers,
+            } => {
+                assert_eq!(triggers.len(), 2);
+                Some(GameAction::OrderTriggers { order: vec![1, 0] })
+            }
+            WaitingFor::Priority { .. } => {
+                let state = driven.runner.state();
+                let tokens = driven.created_tokens();
+                assert_eq!(tokens.len(), 2);
+                assert_eq!(state.objects[&tokens[0]].name, MEMNITE);
+                assert_eq!(state.objects[&tokens[1]].name, "Soul Warden");
+                assert_eq!(state.stack.len(), 3);
+                assert_eq!(
+                    state
+                        .stack
+                        .iter()
+                        .filter(|entry| entry.source_id == tokens[1])
+                        .count(),
+                    1,
+                    "the copied Warden sees the earlier Memnite entry once"
+                );
+                let before = (state.players[0].life, state.players[1].life);
+                for _ in 0..MAX_PROMPTS {
+                    if driven.runner.state().stack.is_empty() {
+                        break;
+                    }
+                    driven
+                        .runner
+                        .act(GameAction::PassPriority)
+                        .expect("resolve the observer triggers");
+                }
+                let state = driven.runner.state();
+                assert_eq!(
+                    (state.players[0].life, state.players[1].life),
+                    (before.0 + 1, before.1 + 2)
+                );
+                None
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        },
+    )
+    .expect("the real Twinflame fixture is required");
+    assert_eq!(donors.next(), None);
+    assert_end_step_exiles_every_token(driven);
 }
 
 /// CR 614.12a + CR 608.2c: declining the second entry copy still publishes it.

@@ -1,3 +1,4 @@
+import { CardFoilImage } from "../animation/cardVfx/CardFoilOverlay.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -20,6 +21,7 @@ import { CardArtFallback } from "../card/CardArtFallback.tsx";
 import { getCardImageSrcSetProps } from "../card/cardImageSrcSet.ts";
 import { BossCardZone, CommanderCardZone, ConspiracyCardZone } from "./CommanderCardZone.tsx";
 import { CommandZone } from "./CommandZone.tsx";
+import { KEEP_TAP_SIZE } from "../board/useFitSeatZoom.ts";
 
 interface CommandDockProps {
   playerId: PlayerId;
@@ -169,7 +171,7 @@ function CompactCommandDock({
   const firstCard = commanders[0] ?? conspiracies?.[0] ?? bosses?.[0];
   const displayName = useLocalizedCardName(firstCard?.name ?? null) ?? firstCard?.name ?? "";
   const imageProps = firstCard ? objectImageProps(firstCard) : null;
-  const { src, isLoading, rungs, advanceFailedSource } = useCardImage(
+  const { src, isLoading, rungs, advanceFailedSource, ownerFace } = useCardImage(
     imageProps?.cardName ?? "",
     {
       size: "normal",
@@ -256,7 +258,7 @@ function CompactCommandDock({
   return (
     <div
       ref={anchorRef}
-      className="relative overflow-visible"
+      className="game-scaled-chrome relative overflow-visible"
       onMouseEnter={openDock}
       onMouseLeave={scheduleCloseDock}
       data-debug-label="Command"
@@ -266,14 +268,18 @@ function CompactCommandDock({
         type="button"
         onClick={openDock}
         className="relative flex h-12 w-12 items-center justify-center rounded-lg border border-amber-400/60 bg-stone-900 shadow-md transition-transform hover:scale-105"
+        // A split seat zoomed to fit its cards (useFitSeatZoom) must not shrink this touch target below its size.
+        style={KEEP_TAP_SIZE}
         title={label}
         aria-expanded={open}
       >
         {firstCard && isLoading ? (
           <span className="h-full w-full animate-pulse rounded-lg bg-gray-700" />
         ) : firstCard && src ? (
-          <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-lg bg-black/70">
-            <img
+          <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-lg bg-black/70">
+            <CardFoilImage
+              ownerFace={ownerFace}
+              foilObjectId={firstCard?.id}
               src={src}
               {...getCardImageSrcSetProps(src, rungs)}
               alt={displayName}
@@ -283,11 +289,15 @@ function CompactCommandDock({
             />
           </span>
         ) : firstCard ? (
-          <CardArtFallback
-            name={displayName}
-            variant="artCrop"
-            className="h-full w-full rounded-lg"
-          />
+          // The dock's zoom already scales this tile; the fallback must not zoom
+          // its name a second time.
+          <span className="contents [--screen-scale:1]">
+            <CardArtFallback
+              name={displayName}
+              variant="artCrop"
+              className="h-full w-full rounded-lg"
+            />
+          </span>
         ) : (
           <span aria-hidden className="text-2xl leading-none text-amber-500/80">✦</span>
         )}

@@ -1,13 +1,15 @@
 pub mod augment;
 pub mod bracket_lists;
+pub mod card_data_provenance;
 pub mod card_db;
+pub mod combo_table;
 pub mod contraptions;
 pub mod embalm_eternalize;
 pub mod encore;
-#[cfg(feature = "forge")]
-pub mod forge;
 pub mod haunt;
 pub mod hideaway;
+#[cfg(feature = "test-support")]
+pub mod integration_fixture;
 pub mod legality;
 pub mod meld;
 pub mod mtgjson;
@@ -34,8 +36,16 @@ mod meld_tests;
 #[cfg(test)]
 mod unearth_tests;
 
-pub use bracket_lists::{BracketLists, BracketSignals};
-pub use card_db::CardDatabase;
+pub use bracket_lists::{
+    BracketCardClass, BracketLists, BracketSignals, CuratedList, LoadedList, PolicySource,
+};
+pub use card_db::{CardDataLoadError, CardDatabase};
+pub use combo_table::{
+    combo_cardinality, detect_combos, ComboCardinality, ComboCoverage, ComboEntry,
+    ComboFilterCounts, ComboMatch, ComboOmission, ComboOutcome, ComboPiece, ComboPieceZone,
+    ComboProvenance, ComboRelevance, ComboResource, ComboSetup, ComboTable, ComboTableDoc,
+    ComboTableError, EarlyComboReading, SignalSource,
+};
 pub use search::{CardSearchQuery, CardSearchResult, CardSearchResults};
 
 /// Single authority for "is this card runnable by the engine right now?"

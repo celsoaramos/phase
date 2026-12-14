@@ -15,19 +15,24 @@ import {
   P2PDraftGuest,
   type DraftGuestConnection,
   type DraftGuestEvent,
-  type DraftGuestRecoveryFailure,
+  type DraftGuestRecoveryPointer,
 } from "./p2p-draft-guest";
+import { DraftReconnectRejected, type DraftGuestRecoveryFailure } from "./draftGuestRecoveryFailure";
+import type { DraftDeckExactIntent } from "../network/draftProtocol";
 import type {
   DraftCommanderLaunch,
   DraftMatchLaunch,
   DraftMatchSettlement,
   DraftPauseReason,
 } from "../network/draftProtocol";
+import type { ActiveDraftPointerTxn } from "../services/draftPersistence";
 import type { DraftIntergameCommand, DraftIntergameCommandAck } from "../services/intergameCommandLedger";
 import { joinRoom, type JoinResult } from "../network/connection";
 import type { DraftWorkspaceState } from "../components/draft/workspace/types";
 
 // ── Types ──────────────────────────────────────────────────────────────
+
+type DraftPodGuestDisposeOutcome = "disposed" | "acknowledged" | "terminal" | "disconnected";
 
 export type DraftPodGuestStatus =
   | "idle"
@@ -44,10 +49,11 @@ export type DraftPodGuestStatus =
 
 export type DraftPodGuestEvent =
   | { type: "statusChanged"; status: DraftPodGuestStatus }
+  | { type: "recoveryCommitted"; pointer: DraftGuestRecoveryPointer; recovery: ActiveDraftPointerTxn }
   | { type: "joined"; seatIndex: number; draftCode: string }
   | { type: "reconnected"; seatIndex: number }
   | { type: "workspaceRestored"; workspaceState: DraftWorkspaceState | null }
-  | { type: "viewUpdated"; view: DraftPlayerView }
+  | Extract<DraftGuestEvent, { type: "viewUpdated" }>
   | { type: "pickAcknowledged"; view: DraftPlayerView }
   | { type: "deckSubmissionAcknowledged"; submissionId: string; view: DraftPlayerView }
   | { type: "recoveredDeckSubmissionAccepted"; mainDeck: string[]; commanders: string[]; companion?: string | null; view: DraftPlayerView }
@@ -106,7 +112,7 @@ interface DraftPodGuestConnectionBase {
 /** New joins and credentialed reconnects are intentionally disjoint. */
 export type DraftPodGuestConfig =
   | ({ kind: "new" } & DraftPodGuestConnectionBase)
-  | ({ kind: "reconnect"; hostPeerId: string; draftToken: string } & DraftPodGuestConnectionBase);
+  | ({ kind: "reconnect"; hostPeerId: string; draftToken: string; capabilityId?: string | null } & DraftPodGuestConnectionBase);
 
 // ── DraftPodGuestAdapter ───────────────────────────────────────────────
 
@@ -146,6 +152,10 @@ export class DraftPodGuestAdapter {
 
   get seatIndex(): number | null {
     return this._seatIndex;
+  }
+
+  get draftToken(): string | null {
+    return this.guest?.token ?? null;
   }
 
   get draftCode(): string | null {
@@ -188,6 +198,7 @@ export class DraftPodGuestAdapter {
           roomCode: config.roomCode,
           displayName: config.displayName,
           draftToken: config.draftToken,
+          capabilityId: config.capabilityId,
         };
 
       // 2. Create P2PDraftGuest
@@ -220,12 +231,16 @@ export class DraftPodGuestAdapter {
       if (isAbortError(err)) throw err;
       this.setStatus("error");
       const message = err instanceof Error ? err.message : String(err);
-      if (config.kind === "reconnect" && !this.recoveryFailure) {
-        const failure: DraftGuestRecoveryFailure = err instanceof HostIdentityMismatchError
-          ? { kind: "invalid", message }
-          : { kind: "retryable", message };
-        this.recoveryFailure = failure;
-        this.emit({ type: "reconnectFailed", failure });
+      if (config.kind === "reconnect") {
+        const failure: DraftGuestRecoveryFailure = err instanceof DraftReconnectRejected
+          ? err.failure
+          : this.recoveryFailure ?? (err instanceof HostIdentityMismatchError
+            ? { kind: "invalid", message }
+            : { kind: "retryable", message });
+        if (this.recoveryFailure !== failure) {
+          this.recoveryFailure = failure;
+          this.emit({ type: "reconnectFailed", failure });
+        }
       }
       this.emit({ type: "error", message });
       throw err;
@@ -264,6 +279,9 @@ export class DraftPodGuestAdapter {
 
   private handleGuestEvent(event: DraftGuestEvent): void {
     switch (event.type) {
+      case "recoveryCommitted":
+        this.emit({ type: "recoveryCommitted", pointer: event.pointer, recovery: event.recovery });
+        break;
       case "joined":
         this._seatIndex = event.seatIndex;
         this._draftCode = event.draftCode;
@@ -275,6 +293,7 @@ export class DraftPodGuestAdapter {
         });
         break;
       case "reconnected":
+        this.recoveryFailure = null;
         this._seatIndex = event.seatIndex;
         this.emit({ type: "reconnected", seatIndex: event.seatIndex });
         break;
@@ -284,14 +303,13 @@ export class DraftPodGuestAdapter {
       case "viewUpdated":
         this._currentView = event.view;
         this.updateStatusFromView(event.view);
-        this.emit({ type: "viewUpdated", view: event.view });
+        this.emit(event);
         break;
       case "pickAcknowledged":
         this._currentView = event.view;
         this.emit({ type: "pickAcknowledged", view: event.view });
         break;
       case "deckSubmissionAcknowledged":
-        this._currentView = event.view;
         this.emit({
           type: "deckSubmissionAcknowledged",
           submissionId: event.submissionId,
@@ -377,6 +395,7 @@ export class DraftPodGuestAdapter {
         this.emit({ type: "reconnecting", attempt: event.attempt });
         break;
       case "reconnectFailed":
+        if (this.recoveryFailure === event.failure) break;
         this.setStatus("error");
         this.recoveryFailure = event.failure;
         this.emit({ type: "reconnectFailed", failure: event.failure });
@@ -478,9 +497,16 @@ export class DraftPodGuestAdapter {
     await this.guest.submitSharedStackDecision(pile, decision);
   }
 
-  async submitDeck(mainDeck: string[], commanders: string[], companion?: string | null): Promise<void> {
+  async submitDeck(
+    mainDeck: string[], commanders: string[], companion?: string | null, intent?: DraftDeckExactIntent,
+    onQueued?: (submissionId: string) => void,
+  ): Promise<void> {
     if (!this.guest) throw new Error("Guest not initialized");
-    if (companion !== undefined) {
+    if (onQueued) {
+      await this.guest.submitDeck(mainDeck, commanders, companion, intent, onQueued);
+    } else if (intent !== undefined) {
+      await this.guest.submitDeck(mainDeck, commanders, companion, intent);
+    } else if (companion !== undefined) {
       await this.guest.submitDeck(mainDeck, commanders, companion);
     } else {
       await this.guest.submitDeck(mainDeck, commanders);
@@ -524,18 +550,25 @@ export class DraftPodGuestAdapter {
    * Transport/lifecycle disposal preserves credentials by default. Only an
    * explicit participant leave is allowed to revoke durable guest recovery.
    */
-  async dispose({ preserveRecovery = true }: { preserveRecovery?: boolean } = {}): Promise<void> {
+  async dispose({
+    preserveRecovery = true,
+    onDisconnected = "dispose",
+  }: { preserveRecovery?: boolean; onDisconnected?: "dispose" | "retain" } = {}): Promise<DraftPodGuestDisposeOutcome> {
+    const guest = this.guest;
+    if (!preserveRecovery && onDisconnected === "retain"
+        && (!guest || (!guest.isRecoveryRevoked && guest.hasNoLeaveSession))) {
+      return "disconnected";
+    }
+
+    let outcome: DraftPodGuestDisposeOutcome = "disposed";
     this.disposed = true;
-    if (this.guest) {
-      if (preserveRecovery) {
-        this.guest.dispose();
-      } else if (this.guest.isRecoveryRevoked || this.guest.hasNoLeaveSession) {
-        // Terminal host events already removed the capability, or no session
-        // can carry a leave to the host: nothing can acknowledge one, so the
-        // transport ends here and a capability still held stays recoverable.
-        this.guest.dispose();
+    if (guest) {
+      if (preserveRecovery || guest.isRecoveryRevoked || guest.hasNoLeaveSession) {
+        guest.dispose();
+        if (!preserveRecovery && guest.isRecoveryRevoked) outcome = "terminal";
       } else {
-        await this.guest.leave();
+        await guest.leave();
+        outcome = "acknowledged";
       }
       this.guest = null;
     }
@@ -552,6 +585,7 @@ export class DraftPodGuestAdapter {
     this._seatIndex = null;
     this._draftCode = null;
     this.setStatus("idle");
+    return outcome;
   }
 }
 

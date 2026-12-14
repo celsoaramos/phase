@@ -28,6 +28,7 @@ import {
 } from "../../network/draftProtocol";
 import type { DraftPeerSession } from "../../network/draftPeerSession";
 import { FakeDraftDataConnection } from "../../network/__tests__/fakeDraftDataConnection";
+import type { PersistedDraftHostSession } from "../../services/draftPersistence";
 
 type PersistenceHost = {
   adapter: { exportSession: () => Promise<string> };
@@ -76,6 +77,11 @@ function ephemeralHost(hostDisplayName: string): P2PDraftHost {
     "Swiss",
     "Casual",
   );
+}
+
+/** A guest's deck command as the wire delivers it. */
+function deckCommand(submissionId: string): DraftP2PMessage {
+  return { type: "draft_submit_deck", submissionId, mainDeck: ["Island"], commanders: [] };
 }
 
 describe("P2PDraftHost persistence disposal", () => {
@@ -374,8 +380,10 @@ describe("P2PDraftHost persistence disposal", () => {
       const publicSnapshot = JSON.parse(request.snapshot_json);
       expect(publicSnapshot.booster_pack_pool).toBeUndefined();
       expect(publicSnapshot.poolInput.data.cube_list_text).toBeUndefined();
-      expect(publicSnapshot.matchLaunches[0].launch.deckPayload.booster_pack_pool).toBeUndefined();
-      expect(publicSnapshot.intergameCommands[0].launchPayload.deckPayload.booster_pack_pool).toBeUndefined();
+      // The whole launch deck payload is removed (decks are another seat's private
+      // contents), which also removes the booster pool it carried.
+      expect(publicSnapshot.matchLaunches[0].launch.deckPayload).toBeUndefined();
+      expect(publicSnapshot.intergameCommands[0].launchPayload.deckPayload).toBeUndefined();
       // The nested draft-session legs. `booster_pack_pool` is the REACH-GUARD
       // for `shared_stack`: it proves the nested redactor demonstrably ran on
       // this fixture, so an absent `shared_stack` is a redaction and not a
@@ -657,7 +665,7 @@ describe("P2PDraftHost persistence disposal", () => {
       };
       draftStarted: boolean;
       guestSessions: Map<number, { send: ReturnType<typeof vi.fn> }>;
-      handleDeckSubmission: (seat: number, cards: string[], commanders: string[], submissionId: string) => Promise<unknown>;
+      handleGuestMessage: (seat: number, message: DraftP2PMessage) => Promise<void>;
     };
     const view = {
       status: "Deckbuilding",
@@ -673,18 +681,27 @@ describe("P2PDraftHost persistence disposal", () => {
     const session = { send: vi.fn(async () => {}) };
     privateHost.guestSessions.set(1, session);
 
-    await privateHost.handleDeckSubmission(1, ["Island"], [], "submission-1");
+    await privateHost.handleGuestMessage(1, deckCommand("submission-1"));
     expect(saveDraftHostSession).toHaveBeenCalledWith("shared-recovery", expect.objectContaining({
-      deckSubmissionReceipts: [{ seat: 1, submissionId: "submission-1", payloadFingerprint: expect.any(String) }],
+      deckSubmissionReceipts: [{
+        seat: 1, submissionId: "submission-1", payloadFingerprint: expect.any(String), acceptedRevision: 1,
+      }],
     }));
     expect(saveDraftHostSession).toHaveBeenCalledBefore(session.send);
     expect(session.send).toHaveBeenCalledWith(expect.objectContaining({
       type: "draft_deck_submit_ack",
       submissionId: "submission-1",
+      acceptedRevision: 1,
     }));
 
-    await privateHost.handleDeckSubmission(1, ["Island"], [], "submission-1");
+    session.send.mockClear();
+    await privateHost.handleGuestMessage(1, deckCommand("submission-1"));
     expect(privateHost.adapter.submitDeckForSeat).toHaveBeenCalledOnce();
+    expect(session.send).toHaveBeenCalledWith(expect.objectContaining({
+      type: "draft_deck_submit_ack",
+      submissionId: "submission-1",
+      acceptedRevision: 1,
+    }));
   });
 
   it("reuses the host deck receipt after a failed immutable snapshot", async () => {
@@ -767,7 +784,7 @@ describe("P2PDraftHost persistence disposal", () => {
       draftStarted: boolean;
       guestSessions: Map<number, { send: ReturnType<typeof vi.fn> }>;
       generatePairingsInner: ReturnType<typeof vi.fn>;
-      handleDeckSubmission: (seat: number, cards: string[], commanders: string[], submissionId: string) => Promise<unknown>;
+      handleGuestMessage: (seat: number, message: DraftP2PMessage) => Promise<void>;
     };
     const view = { status: "Pairing", seats: [{ has_submitted_deck: true, is_bot: false }] };
     privateHost.draftStarted = true;
@@ -779,13 +796,13 @@ describe("P2PDraftHost persistence disposal", () => {
     privateHost.guestSessions.set(1, session);
     saveDraftHostSession.mockRejectedValueOnce(new Error("IDB unavailable"));
 
-    await expect(privateHost.handleDeckSubmission(1, ["Island"], [], "submission-1"))
+    await expect(privateHost.handleGuestMessage(1, deckCommand("submission-1")))
       .rejects.toThrow("IDB unavailable");
     expect(session.send).toHaveBeenCalledWith(expect.objectContaining({
       type: "draft_error", submissionId: "submission-1", submissionDisposition: "Retryable",
     }));
 
-    await privateHost.handleDeckSubmission(1, ["Island"], [], "submission-1");
+    await privateHost.handleGuestMessage(1, deckCommand("submission-1"));
     expect(privateHost.generatePairingsInner).toHaveBeenCalledOnce();
     const recoveredSnapshot = saveDraftHostSession.mock.calls[
       saveDraftHostSession.mock.calls.length - 1
@@ -801,18 +818,83 @@ describe("P2PDraftHost persistence disposal", () => {
       draftStarted: boolean;
       guestSessions: Map<number, { send: ReturnType<typeof vi.fn> }>;
       generatePairingsInner: ReturnType<typeof vi.fn>;
-      handleDeckSubmission: (seat: number, cards: string[], commanders: string[], submissionId: string) => Promise<unknown>;
+      handleGuestMessage: (seat: number, message: DraftP2PMessage) => Promise<void>;
     };
     recoveredPrivate.adapter.submitDeckForSeat = vi.fn(async () => view);
     recoveredPrivate.adapter.getViewForSeat = vi.fn(async () => ({ ...view, status: "MatchInProgress" }));
     recoveredPrivate.adapter.exportSession = vi.fn(async () => "{\"status\":\"Deckbuilding\"}");
     recoveredPrivate.generatePairingsInner = vi.fn(async () => {});
-    recoveredPrivate.guestSessions.set(1, { send: vi.fn(async () => {}) });
-    await recoveredPrivate.handleDeckSubmission(1, ["Island"], [], "submission-1");
+    const recoveredSession = { send: vi.fn(async () => {}) };
+    recoveredPrivate.guestSessions.set(1, recoveredSession);
+    await recoveredPrivate.handleGuestMessage(1, deckCommand("submission-1"));
 
+    // Reach: the recovered host answered the retried command from its receipt.
+    expect(recoveredSession.send).toHaveBeenCalledWith(expect.objectContaining({
+      type: "draft_deck_submit_ack", submissionId: "submission-1",
+    }));
     expect(privateHost.adapter.submitDeckForSeat).toHaveBeenCalledOnce();
     expect(recoveredPrivate.adapter.submitDeckForSeat).not.toHaveBeenCalled();
     expect(recoveredPrivate.generatePairingsInner).not.toHaveBeenCalled();
+  });
+
+  it("runs a connection's deck commands one at a time and settles each on its own command", async () => {
+    const host = recoveredHost("Host");
+    const privateHost = host as unknown as {
+      adapter: {
+        submitDeckForSeat: ReturnType<typeof vi.fn>;
+        getViewForSeat: ReturnType<typeof vi.fn>;
+        exportSession: ReturnType<typeof vi.fn>;
+      };
+      draftStarted: boolean;
+      guestSessions: Map<number, { send: ReturnType<typeof vi.fn> }>;
+      handleGuestSessionMessage: (seat: number, message: DraftP2PMessage, session: unknown) => void;
+      mutationQueue: Promise<void>;
+    };
+    const view = { status: "Deckbuilding", seats: [{ has_submitted_deck: false, is_bot: false }] };
+    let releaseFirst!: () => void;
+    const firstReduced = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    privateHost.draftStarted = true;
+    privateHost.adapter.submitDeckForSeat = vi.fn()
+      .mockImplementationOnce(async () => { await firstReduced; return view; })
+      .mockImplementation(async () => view);
+    privateHost.adapter.getViewForSeat = vi.fn(async () => view);
+    privateHost.adapter.exportSession = vi.fn(async () => "{\"status\":\"Deckbuilding\"}");
+    const session = { send: vi.fn(async (_message: DraftP2PMessage) => {}) };
+    privateHost.guestSessions.set(1, session);
+    saveDraftHostSession.mockRejectedValueOnce(new Error("IDB unavailable"));
+    const reported = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    privateHost.handleGuestSessionMessage(1, deckCommand("submission-1"), session);
+    privateHost.handleGuestSessionMessage(1, deckCommand("submission-2"), session);
+    await vi.waitFor(() => expect(privateHost.adapter.submitDeckForSeat).toHaveBeenCalledOnce());
+    // The second command waits behind the first, which is still in its reducer.
+    await Promise.resolve();
+    expect(privateHost.adapter.submitDeckForSeat).toHaveBeenCalledOnce();
+
+    releaseFirst();
+    await vi.waitFor(() => expect(privateHost.adapter.submitDeckForSeat).toHaveBeenCalledTimes(2));
+    await privateHost.mutationQueue;
+
+    const outcomes = session.send.mock.calls.flatMap(([message]): { type: string; submissionId?: string; disposition?: string }[] => {
+      switch (message.type) {
+        case "draft_error":
+          return [{ type: message.type, submissionId: message.submissionId, disposition: message.submissionDisposition }];
+        case "draft_deck_submit_ack":
+          return [{ type: message.type, submissionId: message.submissionId }];
+        default:
+          return [];
+      }
+    });
+    expect(outcomes).toEqual([
+      { type: "draft_error", submissionId: "submission-1", disposition: "Retryable" },
+      { type: "draft_deck_submit_ack", submissionId: "submission-2" },
+    ]);
+    // Reach: the first command failed inside the queue's detached mutation.
+    expect(reported).toHaveBeenCalledWith(
+      "[P2PDraftHost] guest message failed:",
+      expect.objectContaining({ message: "IDB unavailable" }),
+    );
+    reported.mockRestore();
   });
 
   it("generates pairings once for an ordinarily durable final deck submission", async () => {
@@ -1007,6 +1089,7 @@ describe("P2PDraftHost persistence disposal", () => {
           .find((message) => message.type === "draft_welcome");
         if (!welcome || welcome.type !== "draft_welcome") throw new Error("Guest was not admitted");
         expect(welcome.seatIndex).toBe(1);
+        expect(welcome.draftCode).toMatch(/^[A-Z0-9]{6}$/);
         expect(events).toHaveBeenCalledWith({ type: "seatJoined", seatIndex: 2, displayName: "Bea" });
         const session = privateHost.guestSessions.get(1);
         if (!session) throw new Error("Admitted guest has no session");
@@ -1016,6 +1099,7 @@ describe("P2PDraftHost persistence disposal", () => {
           draftView = { ...await host.getHostView(), status: "Drafting" };
           await host.startDraft(false);
           expect(privateHost.adapter.createMultiplayerDraft).toHaveBeenCalledOnce();
+          expect(privateHost.adapter.createMultiplayerDraft.mock.calls[0][4]).toBe(welcome.draftCode);
           expect(privateHost.timerContext).toBe("pick");
           expect(privateHost.timerInterval).not.toBeNull();
           expect(privateHost.paused).toBe(false);
@@ -1093,6 +1177,83 @@ describe("P2PDraftHost persistence disposal", () => {
       }
     },
   );
+
+  it.each([
+    { lobby: "saved-code", draftCode: "ABC123" },
+    { lobby: "legacy empty-code", draftCode: "" },
+  ])("keeps one public pod code across $lobby lobby recovery, reconnect, and start", async ({ draftCode }) => {
+    const snapshot: PersistedDraftHostSession = {
+      persistenceId: "shared-recovery",
+      roomCode: "ABCDE",
+      kind: "Premier",
+      podSize: 2,
+      hostDisplayName: "Host",
+      tournamentFormat: "Swiss",
+      podPolicy: "Casual",
+      seatTokens: { 1: "guest-token" },
+      seatNames: { 0: "Host", 1: "Alice" },
+      kickedTokens: [],
+      reconnectDeadlines: { 1: Date.now() + 60_000 },
+      draftStarted: false,
+      draftCode,
+      draftSessionJson: null,
+      poolInput: { type: "Set", data: { pools: [{ code: "TST" }], sequence: ["TST"] } },
+    };
+    let acceptConnection!: Parameters<ConstructorParameters<typeof P2PDraftHost>[1]>[0];
+    const host = new P2PDraftHost(
+      { id: "host" } as never,
+      (handler) => { acceptConnection = handler; return () => {}; },
+      snapshot.poolInput,
+      snapshot.kind, snapshot.podSize, snapshot.hostDisplayName,
+      snapshot.tournamentFormat, snapshot.podPolicy, undefined, snapshot.persistenceId, snapshot.roomCode,
+    );
+    const { adapter } = host as unknown as {
+      adapter: {
+        draftProcedure: ReturnType<typeof vi.fn>;
+        createMultiplayerDraft: ReturnType<typeof vi.fn>;
+        getViewForSeat: ReturnType<typeof vi.fn>;
+        exportSession: ReturnType<typeof vi.fn>;
+      };
+    };
+    const queues = host as unknown as { persistQueue: Promise<void>; mutationQueue: Promise<void> };
+    adapter.draftProcedure = vi.fn(async () => ({
+      packs_per_player: 3, min_deck_size: 40, launch_capability: "None", commanders_required: 0,
+      pick_selection_mode: "Direct", match_config: { match_type: "Bo1" }, distribution: "PickAndPass",
+    }));
+    adapter.createMultiplayerDraft = vi.fn(async () => {});
+
+    try {
+      await host.restoreFromPersisted(snapshot);
+      await host.initialize();
+      await queues.persistQueue;
+      const savedLobby = saveDraftHostSession.mock.lastCall?.[1] as PersistedDraftHostSession | undefined;
+      expect(savedLobby?.draftCode).toEqual(draftCode || expect.stringMatching(/^[A-Z0-9]{6}$/));
+      const recoveredCode = savedLobby!.draftCode;
+
+      const guest = new FakeDraftDataConnection();
+      acceptConnection(guest as never);
+      await guest.receiveRaw(await encodeDraftWireMessage({
+        type: "draft_reconnect", draftProtocolVersion: DRAFT_PROTOCOL_VERSION, draftToken: snapshot.seatTokens[1]!,
+      }));
+      await queues.mutationQueue;
+      const messages = await Promise.all(guest.sentRaw.map(decodeDraftWireMessage));
+      expect(messages).toContainEqual(expect.objectContaining({
+        type: "draft_reconnect_ack", seatIndex: 1, draftCode: recoveredCode,
+      }));
+
+      const draftView: DraftPlayerView = { ...await host.getHostView(), status: "Drafting" };
+      adapter.getViewForSeat = vi.fn(async () => draftView);
+      adapter.exportSession = vi.fn(async () => JSON.stringify(draftView));
+      await host.startDraft(false);
+      expect(adapter.createMultiplayerDraft).toHaveBeenCalledOnce();
+      expect(adapter.createMultiplayerDraft.mock.calls[0]?.[4]).toBe(recoveredCode);
+      expect(saveDraftHostSession).toHaveBeenLastCalledWith(snapshot.persistenceId, expect.objectContaining({
+        draftStarted: true, draftCode: recoveredCode,
+      }));
+    } finally {
+      await host.dispose();
+    }
+  });
 
   it("restores a leave's live recovery state when its durability fence fails", async () => {
     const host = recoveredHost("Host");

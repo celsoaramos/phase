@@ -24,9 +24,89 @@ Each entry MUST include:
 
 ## Active shims
 
-_(none)_
+Fixed Blight counts retain their canonical numeric representation in card data
+and checkpoints. An announced Blight X uses a tagged count with an explicit
+maximum expression. A checkpoint containing a numeric Blight count resumes
+with that fixed amount. Fresh Oracle parsing supplies bounded X to newly
+created card definitions.
+
+### `LEGACY_CONSPIRE_PAYMENT_ORIGIN_2026Q4`
+
+- **Covers** saved Conspire offers and tap selections recorded under the generic `Other` payment origin. Restore recognizes the exact Conspire cost and gives it a separate payment record before the cast resumes.
+- **Added in** 0.134.0.
+- **Removal trigger** the compile-time tripwire fires after 0.148.x.
+- **Source** `crates/engine/src/game/casting_costs.rs:2812`.
+
+### `LEGACY_TAP_COUNT_X_2026Q4`
+
+- **Covers:** numeric and tagged tap counts of `u32::MAX` in activated
+  ability definitions and resolution `PayCost` effects. The owning field
+  determines whether the checkpoint or card definition reads an announced X
+  or a resolution selection. Existing numeric fixed counts still decode as
+  fixed counts through the `count` alias.
+- **Added in:** 0.135.0.
+- **Removal trigger:** the compile-time check fails after 0.149.x.
+- **Source:** `crates/phase-ast/src/types/ability.rs:22096`
+  (`_LEGACY_TAP_COUNT_X_2026Q4`). The checkpoint decoder checks the phase
+  and continuation before accepting a parked variable tap selection.
+
+### `LEGACY_ORIGIN_DROPPED_SELF_LIBRARY_COST_2026Q4`
+
+- **Covers:** the activated-ability cost of Daniels, Temporal Agent ("{2},
+  Put this card from your graveyard on the bottom of your library: You gain 2
+  life.") as the v0.139.0–v0.143.0 card exports wrote it:
+  `EffectCost{PutAtLibraryPosition{SelfRef, Fixed 1, Bottom}}` with no origin,
+  the shape of Timestream Navigator's battlefield cost. `AbilityDefinition`'s
+  decoder rewrites that exact description-and-cost pair to the current
+  strict-failure leg. So a `card-data.json` kept on a data volume, a restored
+  save, or a copy's serialized abilities cannot pay it from the battlefield
+  (CR 113.6m).
+- **Added in:** 0.144.0.
+- **Removal trigger:** the compile-time check fails after 0.158.x.
+- **Source:** `crates/phase-ast/src/types/ability.rs:41116`
+  (`_LEGACY_ORIGIN_DROPPED_SELF_LIBRARY_COST_2026Q4`).
+
+### `LEGACY_COULD_PRODUCE_MANA_TAGS_2026Q4`
+
+- **Covers:** the `ManaProduction` tags merged into `AnyProduceableBy`
+  (#11883). `"type":"OpponentLandColors"` reads as `AnyProduceableBy` with
+  `measure: Colors` over "a land an opponent controls";
+  `"type":"AnyTypeProduceableBy"` reads as `AnyProduceableBy` with
+  `measure: Types` and its own `land_filter`.
+- **Added in:** 0.142.0.
+- **Removal trigger:** the compile-time check fails after 0.156.x.
+- **Source:** `crates/phase-ast/src/types/ability.rs`
+  (`_LEGACY_COULD_PRODUCE_MANA_TAGS_2026Q4`). Committed `.json.gz` dumps
+  carry the old tags; rewrite them in place when the shim is removed.
 
 ## Removed shims
+
+### `LEGACY_DESER_TRIGGER_CAUSE_CONTROLLED_CREATURE_2026Q4` — REMOVED after v0.141.0
+
+- **Covers:** the unit `TriggerCause::ControlledCreatureDealtDamage`, read as
+  `ControlledCreature { event: DealtDamage }`.
+- **Added in:** 0.130.0 (first released in v0.131.0).
+- **Removed after:** 0.141.0, whose release tripped the tripwire. The
+  `TriggerCauseWire` deserialize mirror, its `#[serde(from)]`, and the tripwire
+  were deleted. Committed fixtures were rewritten in place:
+  `"cause":"ControlledCreatureDealtDamage"` →
+  `"cause":{"ControlledCreature":{"event":"DealtDamage"}}`.
+
+### `LEGACY_SPELLS_CAST_LAST_TURN_2026Q4` — REMOVED after v0.141.0
+
+- **Covers:** the unit tag `SpellsCastLastTurn` and the `SpellsCastThisTurn` /
+  `LifeLostThisTurn` tags.
+- **Added in:** 0.128.0 (first released in v0.129.0).
+- **Removed after:** 0.141.0. The `SpellsCastLastTurn` arm of
+  `quantity_ref_from_value`, the two serde aliases on `QuantityRef`, and the
+  tripwire were deleted. Committed fixtures were rewritten in place:
+  `"type":"SpellsCastThisTurn"` → `"type":"SpellsCast"`,
+  `"type":"LifeLostThisTurn"` → `"type":"LifeLost"` (no committed fixture
+  carried `SpellsCastLastTurn`). A `scripts/migrate-dump-fixture.sh --control`
+  run on a fixture it produced now differs by these tags.
+- **Kept:** the `GameStateDecode` refusal of a nonzero table-wide
+  `spells_cast_last_turn` (`LEGACY_SPELLS_CAST_LAST_TURN_ERROR`). It refuses a
+  shape rather than accepting one, so no deadline applies.
 
 ### `LEGACY_DESER_ETB_CONTROLLER_2026Q2` — REMOVED in v0.1.54
 

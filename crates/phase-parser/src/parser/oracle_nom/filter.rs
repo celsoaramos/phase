@@ -6,16 +6,16 @@
 
 use nom::branch::alt;
 use nom::bytes::complete::tag;
-use nom::character::complete::{alphanumeric1, space1};
+use nom::character::complete::{alphanumeric1, space0, space1};
 use nom::combinator::{map, not, opt, value};
-use nom::sequence::preceded;
+use nom::sequence::{delimited, preceded, terminated};
 use nom::Parser;
 
 use super::error::OracleResult;
 use super::primitives::{
     parse_article, parse_property_keyword, parse_pt_modifier, parse_superlative_adjective,
 };
-use super::quantity::{parse_quantity_expr_number, parse_quantity_ref};
+use super::quantity::{parse_number_disjunction, parse_quantity_expr_number, parse_quantity_ref};
 use crate::types::ability::{
     AggregateFunction, Comparator, FilterProp, ObjectProperty, PtStat, PtValueScope, QuantityExpr,
     SourceExclusion,
@@ -27,8 +27,62 @@ use crate::types::counter::{parse_counter_type, CounterMatch};
 use crate::types::zones::Zone;
 
 pub use crate::types::text_grammar::{
-    parse_color_property, parse_property_filter, parse_zone_filter,
+    parse_card_type_count_property, parse_color_property, parse_property_filter, parse_zone_filter,
 };
+
+/// CR 608.2c: "not chosen this way" names the objects left out of the
+/// preceding instruction's choice. Callers handle the leading space and what follows.
+pub(crate) fn parse_not_chosen_this_way(input: &str) -> OracleResult<'_, &str> {
+    tag("not chosen this way").parse(input)
+}
+
+/// The cost slot an `{X}`-in-cost qualifier names: a spell's mana cost
+/// (CR 202.1) or an ability's activation cost (CR 602.1a: everything before
+/// the colon). A spell qualifier accepts only `Mana` and an activation
+/// qualifier only `Activation`, so the two slots never cross.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CostSlot {
+    Mana,
+    Activation,
+}
+
+pub(crate) fn parse_cost_slot(input: &str) -> OracleResult<'_, CostSlot> {
+    alt((
+        value(CostSlot::Mana, tag("mana")),
+        value(CostSlot::Activation, tag("activation")),
+    ))
+    .parse(input)
+}
+
+/// CR 107.3a + CR 202.1 / CR 602.1a: The shared filter grammar for an `{X}` in a
+/// spell's mana cost or in an ability's activation cost, after "with", in both
+/// printed forms: "(an) {x} in its/their <slot> cost(s)" (Brass Infiniscope,
+/// Magus Lucea Kane, Rosheen) and "a(n) <slot> cost that contains {x}"
+/// (Unbound Flourishing). Returns the named slot; callers decide which slot
+/// they accept.
+pub(crate) fn parse_x_in_cost_predicate(input: &str) -> OracleResult<'_, CostSlot> {
+    let cost = || terminated(tag(" cost"), opt(tag("s")));
+    terminated(
+        alt((
+            delimited(
+                (
+                    opt(tag("an ")),
+                    tag("{x} in "),
+                    alt((tag("its "), tag("their "))),
+                ),
+                parse_cost_slot,
+                cost(),
+            ),
+            delimited(
+                alt((tag("an "), tag("a "))),
+                parse_cost_slot,
+                (cost(), tag(" that contains {x}")),
+            ),
+        )),
+        not(alphanumeric1),
+    )
+    .parse(input)
+}
 
 /// CR 201.2 + CR 201.2a: "not named <name>" — a NAME predicate, lowered to
 /// `Not(Named)`. It's never a self-exclusion (`Another`): a different object
@@ -85,8 +139,9 @@ pub fn parse_enters_origin_zone(input: &str) -> OracleResult<'_, Zone> {
     .parse(input)
 }
 
-/// Parse a *bare* zone name with NO preposition lead-in: "exile",
-/// "a graveyard", "their graveyard", "a library", "their library", "the stack".
+/// Parse a bare zone name with NO preposition lead-in: "exile", "graveyard",
+/// "hand", "library", "the stack", and the corresponding battlefield,
+/// command-zone, and plural forms.
 ///
 /// Companion to [`parse_zone_filter`] (which requires an "in/on/of/from <zone>"
 /// preposition) and [`parse_enters_origin_zone`] (which requires the "from
@@ -96,15 +151,39 @@ pub fn parse_enters_origin_zone(input: &str) -> OracleResult<'_, Zone> {
 /// `tag("from exile")` does not fit because the grammatical lead-in is "being
 /// cast from ". For the plain "would enter from <zone>" suffix, prefer
 /// [`parse_enters_origin_zone`] directly. Composed in the same
-/// `value(Zone::X, tag(...))` idiom as [`parse_zone_filter`].
+/// `value(Zone::X, tag(...))` idiom as [`parse_zone_filter`]. Possessives are
+/// intentionally not part of this parser; callers that own the grammatical
+/// qualifier must parse it before calling this zone-name combinator.
 pub fn parse_zone_word(input: &str) -> OracleResult<'_, Zone> {
     alt((
-        value(Zone::Exile, tag("exile")),
-        value(Zone::Graveyard, tag("a graveyard")),
-        value(Zone::Graveyard, tag("their graveyard")),
-        value(Zone::Library, tag("a library")),
-        value(Zone::Library, tag("their library")),
-        value(Zone::Stack, tag("the stack")),
+        value(
+            Zone::Battlefield,
+            alt((
+                tag("the battlefield"),
+                tag("battlefields"),
+                tag("battlefield"),
+            )),
+        ),
+        // CR 408: the command zone is a shared zone and its printed name is
+        // commonly preceded by "the".
+        value(
+            Zone::Command,
+            alt((tag("the command zone"), tag("command zone"))),
+        ),
+        value(Zone::Graveyard, alt((tag("graveyards"), tag("graveyard")))),
+        value(
+            Zone::Exile,
+            alt((
+                tag("your exile"),
+                tag("their exile"),
+                tag("the exile"),
+                tag("exiles"),
+                tag("exile"),
+            )),
+        ),
+        value(Zone::Hand, alt((tag("hands"), tag("hand")))),
+        value(Zone::Library, alt((tag("libraries"), tag("library")))),
+        value(Zone::Stack, alt((tag("the stack"), tag("stack")))),
     ))
     .parse(input)
 }
@@ -185,6 +264,41 @@ pub fn parse_no_abilities(input: &str) -> OracleResult<'_, FilterProp> {
     value(FilterProp::HasNoAbilities, tag("no abilities")).parse(input)
 }
 
+/// CR 113.1 + CR 113.3: an object with at least one ability — the complement of
+/// [`parse_no_abilities`], so "with abilities" lowers to `Not(HasNoAbilities)`.
+/// Narrow primitive shared by the target-suffix scanner (oracle_target.rs); the
+/// call site supplies its own surrounding "with " grammar, so this matches the
+/// bare predicate only. The trailing word boundary rejects a longer word
+/// ("abilitiesX") while leaving any real tail (" of ...") for the caller.
+pub fn parse_has_abilities(input: &str) -> OracleResult<'_, FilterProp> {
+    value(
+        FilterProp::Not {
+            prop: Box::new(FilterProp::HasNoAbilities),
+        },
+        terminated(tag("abilities"), not(alphanumeric1)),
+    )
+    .parse(input)
+}
+
+/// CR 605.1: an object with a mana ability — an activated or triggered ability
+/// meeting the mana-ability criteria. Narrow primitive shared by the
+/// target-suffix scanner (oracle_target.rs) and the search-library filter
+/// scanner (oracle_effect/search.rs); each call site supplies its own
+/// surrounding "with " grammar, so this matches the bare predicate only.
+/// Both number forms are printed Oracle text: singular "a mana ability"
+/// (Raggadragga clause 2) and plural "mana abilities" (Power Sink: "tap all
+/// lands with mana abilities they control"). The predicate is "has ≥1 mana
+/// ability" regardless of subject number, so both lower to HasManaAbility.
+/// The two heads ("a ..." vs "mana ...") are disjoint, so alt order is
+/// immaterial.
+pub fn parse_mana_ability(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        value(FilterProp::HasManaAbility, tag("a mana ability")),
+        value(FilterProp::HasManaAbility, tag("mana abilities")),
+    ))
+    .parse(input)
+}
+
 /// Parse the inner content of a "with" clause.
 fn parse_with_inner(input: &str) -> OracleResult<'_, FilterProp> {
     alt((
@@ -219,9 +333,11 @@ fn parse_with_inner(input: &str) -> OracleResult<'_, FilterProp> {
 /// - optional `base ` → `PtValueScope::Base` (CR 208.4b); otherwise `Current`.
 /// - stat selector: `power or toughness` (disjunction → `AnyOf` of two
 ///   `PtComparison`), `total power and toughness`, `power`, or `toughness`.
-/// - comparison tail: either the postfix `N or less` / `N or greater` form, or
-///   the infix `less than [or equal to] N` / `greater than [or equal to] N`
-///   form (resolving to LE/GE with an `Offset` for strict `<`/`>`).
+/// - comparison tail: either the postfix `N or less` / `N or greater` form, the
+///   infix `less than [or equal to] N` / `greater than [or equal to] N` form
+///   (resolving to LE/GE with an `Offset` for strict `<`/`>`), or the
+///   exact-value list `N or M` / `N, M, ..., or K` (each value an EQ
+///   comparison, combined into `AnyOf`).
 ///
 /// The conjunctive designation "base power and toughness N/M" is not a
 /// comparison and is parsed by [`parse_base_pt_designation`].
@@ -264,14 +380,29 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
         value(&[PtStat::Toughness][..], tag("toughness")),
     ))
     .parse(input)?;
-    let (rest, (comparator, value)) = parse_pt_comparison_tail(input)?;
+    let (rest, thresholds): (_, Vec<(Comparator, QuantityExpr)>) = alt((
+        // CR 208.1: "power 4, 5, or 6" — the stat equals any one of the listed
+        // values, so each value is its own EQ comparison.
+        map(preceded(space0, parse_number_disjunction), |values| {
+            values
+                .into_iter()
+                .map(|value| (Comparator::EQ, value))
+                .collect()
+        }),
+        map(parse_pt_comparison_tail, |threshold| vec![threshold]),
+    ))
+    .parse(input)?;
     let props: Vec<FilterProp> = stats
         .iter()
-        .map(|&stat| FilterProp::PtComparison {
-            stat,
-            scope,
-            comparator,
-            value: value.clone(),
+        .flat_map(|&stat| {
+            thresholds
+                .iter()
+                .map(move |(comparator, value)| FilterProp::PtComparison {
+                    stat,
+                    scope,
+                    comparator: *comparator,
+                    value: value.clone(),
+                })
         })
         .collect();
     let prop = if props.len() == 1 {
@@ -280,6 +411,67 @@ pub fn parse_pt_comparison(input: &str) -> OracleResult<'_, FilterProp> {
         FilterProp::AnyOf { props }
     };
     Ok((rest, prop))
+}
+
+/// CR 208.1: Parse the source-relative lesser-power/toughness suffix shape
+/// without choosing its referent. The enclosing target parser owns that
+/// context-sensitive binding; keeping the grammar separate prevents a bare
+/// suffix from silently becoming a trigger-source or prior-target reference.
+pub fn parse_relative_pt_comparison(input: &str) -> OracleResult<'_, (PtStat, Comparator)> {
+    let (input, _) = tag("with").parse(input)?;
+    let (input, _) = space1.parse(input)?;
+    let (input, inclusive) = opt(terminated(tag("equal or"), space1)).parse(input)?;
+    let (input, _) = tag("lesser").parse(input)?;
+    let (input, _) = space1.parse(input)?;
+    let (input, stat) = alt((
+        value(PtStat::Power, tag("power")),
+        value(PtStat::Toughness, tag("toughness")),
+    ))
+    .parse(input)?;
+    Ok((
+        input,
+        (
+            stat,
+            if inclusive.is_some() {
+                Comparator::LE
+            } else {
+                Comparator::LT
+            },
+        ),
+    ))
+}
+
+/// CR 202.3: Parse the numeric mana-value comparison tail after the shared
+/// `mana value ` / `converted mana cost ` head. This is deliberately limited to
+/// literal/X numeric grammar; contextual and superlative mana-value phrases
+/// remain owned by `oracle_target`.
+pub(crate) fn parse_mana_value_comparison_tail(input: &str) -> OracleResult<'_, FilterProp> {
+    if let Ok((after, values)) = parse_number_disjunction(input) {
+        let props = values
+            .into_iter()
+            .map(|value| FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value,
+            })
+            .collect();
+        return Ok((after, FilterProp::AnyOf { props }));
+    }
+
+    let (after_num_raw, value) = parse_quantity_expr_number(input)?;
+    let after_num = after_num_raw.trim_start();
+    let (after, (comparator, value)) = alt((
+        map(terminated(tag("or greater"), not(alphanumeric1)), {
+            let value = value.clone();
+            move |_| (Comparator::GE, value.clone())
+        }),
+        map(terminated(tag("or less"), not(alphanumeric1)), {
+            let value = value.clone();
+            move |_| (Comparator::LE, value.clone())
+        }),
+        map(not(tag("or")), move |_| (Comparator::EQ, value.clone())),
+    ))
+    .parse(after_num)?;
+    Ok((after, FilterProp::Cmc { comparator, value }))
 }
 
 /// CR 208.1 (power and toughness) + CR 202.3 (mana value): the HEAD of a
@@ -312,8 +504,37 @@ pub(crate) fn parse_superlative_property_head(
 /// CR 208.1: Possessive phrase introducing a creature's *own* stat in a
 /// self-referential P/T comparison — "its", "their", or "that creature's".
 /// All refer to the candidate object itself, not the ability source.
-fn parse_pt_possessive(input: &str) -> OracleResult<'_, &str> {
+pub(crate) fn parse_pt_possessive(input: &str) -> OracleResult<'_, &str> {
     alt((tag("its "), tag("their "), tag("that creature's "))).parse(input)
+}
+
+/// Peel a trailing spell P/T qualifier from a cost-modifier subject.
+/// A recognized stat with an invalid comparison is an error.
+pub fn split_spell_pt_qualifier(
+    subject: &str,
+) -> Result<(&str, Option<FilterProp>), nom::Err<super::error::OracleError<'_>>> {
+    use super::primitives::split_once_on;
+    use nom::combinator::{all_consuming, eof, peek};
+
+    let Ok((_, (prefix, tail))) = split_once_on(subject, " with ") else {
+        return Ok((subject, None));
+    };
+    if peek((
+        opt(tag::<_, _, super::error::OracleError<'_>>("base ")),
+        alt((
+            tag("power"),
+            tag("toughness"),
+            tag("total power and toughness"),
+        )),
+        alt((space1, eof)),
+    ))
+    .parse(tail)
+    .is_err()
+    {
+        return Ok((subject, None));
+    }
+    let (_, prop) = all_consuming(parse_pt_comparison).parse(tail)?;
+    Ok((prefix, Some(prop)))
 }
 
 /// CR 208.1: "toughness greater than <poss> power" → [`FilterProp::ToughnessGTPower`]
@@ -692,6 +913,18 @@ mod tests {
     use super::*;
     use crate::types::mana::ManaColor;
 
+    #[test]
+    fn parse_relative_pt_comparison_lesser_and_equal() {
+        assert_eq!(
+            parse_relative_pt_comparison("with lesser power, return it"),
+            Ok((", return it", (PtStat::Power, Comparator::LT),))
+        );
+        assert_eq!(
+            parse_relative_pt_comparison("with equal or lesser toughness."),
+            Ok((".", (PtStat::Toughness, Comparator::LE)))
+        );
+    }
+
     /// CR 614.1a + CR 109.1: the single authority must cover every plural noun
     /// BOTH former copies knew, and must carry the "other" article rather than
     /// discarding it.
@@ -815,6 +1048,27 @@ mod tests {
         assert!(parse_zone_filter("under the rug").is_err());
     }
 
+    /// The zone-token vocabulary is shared by target type suffixes and
+    /// cast-origin suffixes; grammatical possessives belong to the caller's
+    /// qualifier parser rather than to this zone-name combinator.
+    #[test]
+    fn test_parse_zone_word_shared_vocabulary() {
+        for (text, expected) in [
+            ("battlefield", Zone::Battlefield),
+            ("the battlefield", Zone::Battlefield),
+            ("hands", Zone::Hand),
+            ("graveyard", Zone::Graveyard),
+            ("exiles", Zone::Exile),
+            ("libraries", Zone::Library),
+            ("the command zone", Zone::Command),
+            ("the stack", Zone::Stack),
+        ] {
+            let (rest, actual) = parse_zone_word(text).unwrap_or_else(|_| panic!("{text}"));
+            assert!(rest.is_empty(), "{text} left remainder: {rest:?}");
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
     #[test]
     fn test_parse_property_filter_tapped() {
         let (rest, p) = parse_property_filter("tapped creatures").unwrap();
@@ -833,7 +1087,13 @@ mod tests {
     #[test]
     fn test_parse_property_filter_attacking() {
         let (rest, p) = parse_property_filter("attacking").unwrap();
-        assert_eq!(p, FilterProp::Attacking { defender: None });
+        assert_eq!(
+            p,
+            FilterProp::Attacking {
+                scope: Default::default(),
+                defender: None
+            }
+        );
         assert_eq!(rest, "");
     }
 
@@ -900,6 +1160,78 @@ mod tests {
     #[test]
     fn test_parse_no_abilities_failure() {
         assert!(parse_no_abilities("flying").is_err());
+    }
+
+    #[test]
+    fn test_parse_has_abilities() {
+        // CR 113.1 + CR 113.3: bare "abilities" predicate is the complement of
+        // "no abilities" → Not(HasNoAbilities), fully consumed.
+        let (rest, prop) = parse_has_abilities("abilities").unwrap();
+        assert_eq!(
+            prop,
+            FilterProp::Not {
+                prop: Box::new(FilterProp::HasNoAbilities),
+            }
+        );
+        assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn test_parse_has_abilities_residual() {
+        // Only the bare predicate is consumed; trailing grammar is left for the
+        // call site's scanner.
+        let (rest, prop) = parse_has_abilities("abilities of that type").unwrap();
+        assert_eq!(
+            prop,
+            FilterProp::Not {
+                prop: Box::new(FilterProp::HasNoAbilities),
+            }
+        );
+        assert_eq!(rest, " of that type");
+    }
+
+    #[test]
+    fn test_parse_has_abilities_failure() {
+        // Word boundary: a longer word that merely starts with "abilities" is
+        // not the bare predicate.
+        assert!(parse_has_abilities("abilitiesx").is_err());
+        assert!(parse_has_abilities("flying").is_err());
+    }
+
+    #[test]
+    fn test_parse_mana_ability() {
+        // CR 605.1: bare "a mana ability" predicate → HasManaAbility,
+        // fully consumed.
+        let (rest, prop) = parse_mana_ability("a mana ability").unwrap();
+        assert_eq!(prop, FilterProp::HasManaAbility);
+        assert_eq!(rest, "");
+    }
+
+    #[test]
+    fn test_parse_mana_ability_residual() {
+        // Only the bare predicate is consumed; trailing grammar is left for the
+        // call site's scanner.
+        let (rest, prop) = parse_mana_ability("a mana ability and more").unwrap();
+        assert_eq!(prop, FilterProp::HasManaAbility);
+        assert_eq!(rest, " and more");
+    }
+
+    #[test]
+    fn test_parse_mana_ability_failure() {
+        assert!(parse_mana_ability("flying").is_err());
+    }
+
+    #[test]
+    fn test_parse_mana_ability_plural() {
+        // CR 605.1: plural "mana abilities" (Power Sink: "tap all lands with
+        // mana abilities they control") lowers to the same HasManaAbility
+        // predicate; trailing grammar is left for the call site's scanner.
+        let (rest, prop) = parse_mana_ability("mana abilities").unwrap();
+        assert_eq!(prop, FilterProp::HasManaAbility);
+        assert_eq!(rest, "");
+        let (rest, prop) = parse_mana_ability("mana abilities they control").unwrap();
+        assert_eq!(prop, FilterProp::HasManaAbility);
+        assert_eq!(rest, " they control");
     }
 
     #[test]
@@ -1147,6 +1479,45 @@ mod tests {
         );
     }
 
+    /// CR 208.1: Sarkhan's Unsealing — "power 4, 5, or 6" is an exact-value
+    /// list, one EQ comparison per value, and the clause comma after it stays
+    /// in the remainder.
+    #[test]
+    fn pt_comparison_value_list_power() {
+        let (rest, p) =
+            parse_pt_comparison("power 4, 5, or 6, this enchantment deals 4 damage to any target.")
+                .unwrap();
+        assert_eq!(rest, ", this enchantment deals 4 damage to any target.");
+        let power_eq = |value| FilterProp::PtComparison {
+            stat: PtStat::Power,
+            scope: PtValueScope::Current,
+            comparator: Comparator::EQ,
+            value: QuantityExpr::Fixed { value },
+        };
+        assert_eq!(
+            p,
+            FilterProp::AnyOf {
+                props: vec![power_eq(4), power_eq(5), power_eq(6)],
+            }
+        );
+
+        // Arrogant Bloodlord: a comparator tail before a clause comma is not a
+        // list and keeps its LE reading and the comma.
+        let (rest, p) =
+            parse_pt_comparison("power 1 or less, destroy this creature at end of combat.")
+                .unwrap();
+        assert_eq!(rest, ", destroy this creature at end of combat.");
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Power,
+                scope: PtValueScope::Current,
+                comparator: Comparator::LE,
+                value: QuantityExpr::Fixed { value: 1 },
+            }
+        );
+    }
+
     #[test]
     fn test_parse_pt_comparison_infix_less_than_literal() {
         // CR 208.1 + CR 107.1: "power less than 3" (infix form with a LITERAL
@@ -1336,6 +1707,43 @@ mod tests {
         assert_eq!(rest3, "");
     }
 
+    #[test]
+    fn test_parse_card_type_count_property() {
+        // Positive (reach-guard for the rejections below): the printed form.
+        let (rest, p) = parse_card_type_count_property("with two or more card types").unwrap();
+        assert_eq!(
+            p,
+            FilterProp::CardTypeCount {
+                comparator: Comparator::GE,
+                count: 2,
+            }
+        );
+        assert_eq!(rest, "");
+
+        // The digit form parses identically (same `parse_number` axis).
+        let (rest, p) = parse_card_type_count_property("with 2 or more card types").unwrap();
+        assert_eq!(
+            p,
+            FilterProp::CardTypeCount {
+                comparator: Comparator::GE,
+                count: 2,
+            }
+        );
+        assert_eq!(rest, "");
+
+        // Trailing text is left unconsumed for the caller (the play-subject
+        // arm's effect-comma check relies on this).
+        let (rest, _) =
+            parse_card_type_count_property("with two or more card types, draw a card").unwrap();
+        assert_eq!(rest, ", draw a card");
+
+        // Unprinted forms are rejected (fail closed, never partial).
+        assert!(parse_card_type_count_property("with two card types").is_err());
+        assert!(parse_card_type_count_property("with exactly two card types").is_err());
+        assert!(parse_card_type_count_property("with two or fewer card types").is_err());
+        assert!(parse_card_type_count_property("with two or more card type").is_err());
+    }
+
     /// V-FORMS (SHAPE) — CR 105.4. The printed chosen-colour qualifier must
     /// CHOMP (not peek) its text and must reject every adjacent form.
     ///
@@ -1438,5 +1846,58 @@ mod tests {
                 i + 1
             );
         }
+    }
+
+    /// CR 202.3: the shared numeric mana-value tail covers threshold,
+    /// exact-value-list, and malformed-tail behavior without accepting a
+    /// partially parsed comparator.
+    #[test]
+    fn mana_value_comparison_tail_is_shared_and_fails_closed() {
+        let fixed = |value| QuantityExpr::Fixed { value };
+        assert_eq!(
+            parse_mana_value_comparison_tail("4 or greater, rest"),
+            Ok((
+                ", rest",
+                FilterProp::Cmc {
+                    comparator: Comparator::GE,
+                    value: fixed(4),
+                },
+            ))
+        );
+        assert_eq!(
+            parse_mana_value_comparison_tail("5 or less"),
+            Ok((
+                "",
+                FilterProp::Cmc {
+                    comparator: Comparator::LE,
+                    value: fixed(5),
+                },
+            ))
+        );
+        assert_eq!(
+            parse_mana_value_comparison_tail("4, 5, or 6, rest"),
+            Ok((
+                ", rest",
+                FilterProp::AnyOf {
+                    props: vec![
+                        FilterProp::Cmc {
+                            comparator: Comparator::EQ,
+                            value: fixed(4),
+                        },
+                        FilterProp::Cmc {
+                            comparator: Comparator::EQ,
+                            value: fixed(5),
+                        },
+                        FilterProp::Cmc {
+                            comparator: Comparator::EQ,
+                            value: fixed(6),
+                        },
+                    ],
+                },
+            ))
+        );
+        assert!(parse_mana_value_comparison_tail("4 or blue").is_err());
+        assert!(parse_mana_value_comparison_tail("4 or").is_err());
+        assert!(parse_mana_value_comparison_tail("4 or greaterish").is_err());
     }
 }

@@ -114,12 +114,11 @@ function seedStore(adapter: EngineAdapter): void {
 
 const baseAdapter = (): Pick<
   EngineAdapter,
-  "initialize" | "initializeGame" | "restoreState" | "estimateBracket" | "dispose"
+  "initialize" | "initializeGame" | "restoreState" | "dispose"
 > => ({
   initialize: vi.fn().mockResolvedValue(undefined),
   initializeGame: vi.fn().mockResolvedValue({ events: [] } as SubmitResult),
   restoreState: vi.fn(),
-  estimateBracket: vi.fn().mockResolvedValue(null),
   dispose: vi.fn(),
 });
 
@@ -181,7 +180,7 @@ describe("P2P host softlock — engine advance during the animation window", () 
 
   it("drops the in-flight pair when a newer commit lands mid-animation, instead of clobbering it", async () => {
     // The other direction of the same bug: a concurrent `gameStore.dispatch`
-    // (PassButton, choice modals, mana UI — ~30 components bypass the animation
+    // (ActionButton, choice modals, mana UI — ~30 components bypass the animation
     // queue) commits the NEWER pair while `processAction` is still animating. The
     // in-flight older pair must not overwrite it on arrival.
     const engine = fakeEngine();

@@ -5,10 +5,11 @@ use engine::game::restrictions::{
     ability_confined_to_sorcery_timing, spell_confined_to_sorcery_timing,
 };
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, AbilityKind, ContinuousModification, ControllerRef, Duration,
-    Effect, EffectScope, PerpetualGrantModification, PerpetualModification, PlayerFilter, PtValue,
-    QuantityExpr, ResolvedAbility, StaticDefinition, SubAbilityLink, TapStateChange,
-    TargetChoiceTiming, TargetFilter, TargetRef, TriggerDefinition, TypeFilter,
+    AbilityCost, AbilityDefinition, AbilityKind, ChoiceAssignmentSide, ContinuousModification,
+    ControllerRef, Duration, Effect, EffectScope, PerpetualGrantModification,
+    PerpetualModification, PlayerFilter, PtValue, QuantityExpr, ResolvedAbility, StaticDefinition,
+    SubAbilityLink, TapStateChange, TargetChoiceTiming, TargetFilter, TargetRef, TriggerDefinition,
+    TypeFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::counter::CounterType;
@@ -120,12 +121,22 @@ fn counter_sign_polarity(counter_type: &CounterType) -> EffectPolarity {
 ///
 /// Every other `Quantity` shape counts up from a non-negative game quantity, and
 /// a `Fixed` modifier carries its own sign.
-fn pt_value_is_non_negative(value: &PtValue) -> bool {
+pub(crate) fn pt_value_is_non_negative(value: &PtValue) -> bool {
     match value {
         PtValue::Fixed(v) => *v >= 0,
         PtValue::Variable(name) => !name.starts_with('-'),
-        PtValue::Quantity(QuantityExpr::Multiply { factor, .. }) => *factor >= 0,
-        PtValue::Quantity(_) => true,
+        PtValue::Quantity(quantity) => quantity_is_non_negative(quantity),
+    }
+}
+
+/// Whether a signed P/T quantity is non-negative: a negative-multiplier
+/// `Multiply` negates, and every other shape counts up from a non-negative
+/// game quantity. Shared by `Pump` values and static dynamic P/T
+/// modifications ("enchanted creature gets -X/-X, where X is ...").
+pub(crate) fn quantity_is_non_negative(quantity: &QuantityExpr) -> bool {
+    match quantity {
+        QuantityExpr::Multiply { factor, .. } => *factor >= 0,
+        _ => true,
     }
 }
 
@@ -299,7 +310,7 @@ fn population_side(filter: &TargetFilter, actor: BoonTargetSide) -> Option<BoonT
         Some(
             ControllerRef::Opponent
             | ControllerRef::TargetOpponent
-            | ControllerRef::DefendingPlayer,
+            | ControllerRef::DefendingPlayer { .. },
         ) => Some(BoonTargetSide::Enemy),
         _ => None,
     }
@@ -307,6 +318,12 @@ fn population_side(filter: &TargetFilter, actor: BoonTargetSide) -> Option<BoonT
 
 pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
     match effect {
+        // CR 115.1c: a draw replacement's target slot is its substitute head's
+        // slot (Words of War's "deals 2 damage to any target"), so the slot's
+        // polarity is the substitute's.
+        Effect::CreateDrawReplacement { replacement_effect } => {
+            effect_polarity(&replacement_effect.effect)
+        }
         // Pump: beneficial only if both modifiers are non-negative. The sign
         // lives in the value (see `pt_value_is_non_negative`), so a `-X/-X`
         // shrink must not be read as a buff just because it is variable.
@@ -375,7 +392,9 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         Effect::Proliferate => EffectPolarity::Contextual,
         // CR 701.10a: Doubling base P/T on a filter set is beneficial to that set.
         Effect::DoublePTAll { .. } => EffectPolarity::Beneficial,
-        Effect::SkipNextTurn { .. } | Effect::SkipNextStep { .. } => EffectPolarity::Contextual,
+        Effect::SkipNextTurn { .. }
+        | Effect::SkipNextStep { .. }
+        | Effect::ArrangeLibraryTop { .. } => EffectPolarity::Contextual,
         Effect::Regenerate { .. }
         | Effect::RemoveAllDamage { .. }
         | Effect::PreventDamage { .. }
@@ -491,11 +510,15 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         // bottom of its owner's scheme deck — whether that is good depends on
         // the scheme (ongoing pressure vs. cycling to the next scheme).
         | Effect::AbandonScheme
+        // CR 701.32b: re-firing a face-up scheme's abilities — whether that is
+        // good depends on the scheme being set in motion again.
+        | Effect::SetSchemeInMotion { .. }
         | Effect::AddRestriction { .. }
         | Effect::AddTargetReplacement { .. }
         | Effect::Amass { .. }
         | Effect::ApplyPerpetual { .. }
         | Effect::ApplyPostReplacementDamage { .. }
+        | Effect::ResumeDamageBatch { .. }
         | Effect::ApplySticker { .. }
         | Effect::AssembleContraptionOnSprocket { .. }
         | Effect::AssembleContraptions { .. }
@@ -543,7 +566,6 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::NoteNumber { .. }
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDelayedTrigger { .. }
-        | Effect::CreateDrawReplacement { .. }
         | Effect::CreateEmblem { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::CreateTokenCopyFromPool { .. }
@@ -627,6 +649,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::RememberCard { .. }
         | Effect::RemoveFromCombat { .. }
         | Effect::BecomeBlocked { .. }
+        | Effect::ReselectAttackTarget { .. }
         // CR 725.1: crowning a player OTHER than yourself ("target opponent
         // becomes the monarch"). Whether handing out the designation helps you
         // is card-specific — Jared Carthalion wants an opponent crowned so it
@@ -689,6 +712,14 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
 /// Extract the target filter from an effect, if present.
 pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
     match effect {
+        // CR 115.1c: a draw replacement's substitute names a target only when
+        // its head surfaces the creating ability's slot (Words of War). The
+        // engine's slot authority decides; an untargeted "each player returns a
+        // permanent they control" substitute (Words of
+        // Wind) declares none.
+        Effect::CreateDrawReplacement { replacement_effect } => {
+            engine::types::ability::extract_target_filter_from_effect(&replacement_effect.effect)
+        }
         // Beneficial effects
         Effect::Pump { target, .. }
         | Effect::PutCounter { target, .. }
@@ -1035,7 +1066,11 @@ fn type_filter_domain(tf: &TypeFilter) -> TypeDomain {
         // combines Instant or Sorcery with Creature, and this engine's
         // `core_types` set does not carry both at once for any live object.
         // Provably creature-excluding, unlike the permanent types below.
-        TypeFilter::Instant | TypeFilter::Sorcery => TypeDomain::NON_CREATURE_ONLY,
+        // CR 314.1: schemes are nontraditional command-zone cards, never
+        // creatures — provably creature-excluding for the same reason.
+        TypeFilter::Instant | TypeFilter::Sorcery | TypeFilter::Scheme => {
+            TypeDomain::NON_CREATURE_ONLY
+        }
 
         // These five permanent types are NOT structurally creature-excluding
         // — real printed cards double them with Creature (Dryad Arbor is a
@@ -1132,7 +1167,7 @@ pub(crate) fn filter_domain(filter: &TargetFilter) -> FilterDomain {
         | TargetFilter::OriginalController
         | TargetFilter::PostReplacementSourceController
         | TargetFilter::PostReplacementDamageTargetOwner
-        | TargetFilter::DefendingPlayer
+        | TargetFilter::DefendingPlayer { .. }
         | TargetFilter::Owner
         | TargetFilter::AllPlayers => FilterDomain::SOME_PLAYER,
 
@@ -1174,6 +1209,12 @@ pub(crate) fn filter_domain(filter: &TargetFilter) -> FilterDomain {
 
         // A tracked set narrowed by an inner filter — the narrowing decides.
         TargetFilter::TrackedSetFiltered { filter, .. } => filter_domain(filter),
+
+        TargetFilter::ChoiceResult => FilterDomain::SOME_OBJECT,
+        TargetFilter::ChoiceAssignment { side } => match side {
+            ChoiceAssignmentSide::Objects => FilterDomain::SOME_OBJECT,
+            ChoiceAssignmentSide::PlayerForObject => FilterDomain::SOME_PLAYER,
+        },
 
         TargetFilter::Typed(typed) => {
             // Repo invariant (not a CR rule): `type_filters` is a CONJUNCTION,
@@ -1937,7 +1978,7 @@ pub(crate) fn static_mode_polarity(mode: &StaticMode) -> EffectPolarity {
         // Beneficial: enhances the enchanted permanent
         StaticMode::CantBeBlocked
         | StaticMode::CantBeBlockedExceptBy { .. }
-        | StaticMode::CantBeTargeted
+        | StaticMode::CantBeTargeted { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
         | StaticMode::Protection
@@ -2116,8 +2157,9 @@ fn boon_filter_side(filter: &TargetFilter) -> BoonTargetSide {
         | TargetFilter::ControllerAndControlledPermanents { .. }
         | TargetFilter::SelfRef
         | TargetFilter::ParentTarget => BoonTargetSide::Holder,
-        // CR 506.2: the defending player is always an opponent of the attacker.
-        TargetFilter::Opponent | TargetFilter::DefendingPlayer => BoonTargetSide::Enemy,
+        // CR 506.2: the defending player is always an opponent of the attacker,
+        // as is the player an attack was declared against (CR 508.7a).
+        TargetFilter::Opponent | TargetFilter::DefendingPlayer { .. } => BoonTargetSide::Enemy,
         TargetFilter::Player | TargetFilter::Any => BoonTargetSide::Chosen,
         TargetFilter::Typed(typed) => match typed.controller {
             // Unrestricted "target creature" — the holder aims it.
@@ -2126,7 +2168,7 @@ fn boon_filter_side(filter: &TargetFilter) -> BoonTargetSide {
             Some(
                 ControllerRef::Opponent
                 | ControllerRef::TargetOpponent
-                | ControllerRef::DefendingPlayer,
+                | ControllerRef::DefendingPlayer { .. },
             ) => BoonTargetSide::Enemy,
             // The holder targets the player first, then aims within.
             Some(ControllerRef::TargetPlayer) => BoonTargetSide::Chosen,
@@ -2329,10 +2371,10 @@ pub(crate) fn effect_is_temporary_combat_modifier(effect: &Effect) -> bool {
 fn static_definition_is_temporary_combat_modifier(static_def: &StaticDefinition) -> bool {
     matches!(static_def.mode, StaticMode::Continuous)
         && !static_def.modifications.is_empty()
-        && static_def
-            .modifications
-            .iter()
-            .all(continuous_modification_is_temporary_combat_modifier)
+        && static_def.modifications.iter().all(|modification| {
+            continuous_modification_is_temporary_combat_modifier(modification)
+                || modification_is_creature_type_rider(modification)
+        })
 }
 
 fn continuous_modification_is_temporary_combat_modifier(
@@ -2422,15 +2464,17 @@ fn modification_is_bound_to_combat(modification: &ContinuousModification) -> boo
     }
 }
 
-/// CR 702.73a: a creature-type grant pays off neither in combat nor anywhere else in
-/// particular. Beside a P/T change it leaves a trick a trick (Blades of Velis Vel), and alone
-/// it is none (Amoeboid Changeling).
+/// A creature-type grant pays off neither in combat nor anywhere else in particular, whether
+/// it is the layer-4 type change "gain all creature types" (CR 205.3m + CR 613.1d) or a granted
+/// Changeling ability (CR 702.73a). Beside a P/T change it leaves a trick a trick (Blades of
+/// Velis Vel), and alone it is none (Amoeboid Changeling).
 fn modification_is_creature_type_rider(modification: &ContinuousModification) -> bool {
     matches!(
         modification,
-        ContinuousModification::AddKeyword {
-            keyword: Keyword::Changeling
-        }
+        ContinuousModification::AddAllCreatureTypes
+            | ContinuousModification::AddKeyword {
+                keyword: Keyword::Changeling
+            }
     )
 }
 
@@ -2563,10 +2607,216 @@ fn effect_has_no_value_outside_combat(effect: &Effect) -> bool {
 fn modification_rides_a_trick(modification: &ContinuousModification) -> bool {
     modification_is_bound_to_combat(modification)
         || modification_is_creature_type_rider(modification)
-        || matches!(
-            modification,
-            ContinuousModification::AddStaticMode { mode } if static_mode_is_bound_to_combat(mode)
-        )
+        || match modification {
+            ContinuousModification::AddStaticMode { mode } => static_mode_is_bound_to_combat(mode),
+            ContinuousModification::GrantStaticAbility { definition } => {
+                definition.has_legacy_static_mode_shape() && quoted_static_rides_a_trick(definition)
+            }
+            // Exhaustive: the remaining modifications qualify only through the predicates above.
+            ContinuousModification::CopyValues { .. }
+            | ContinuousModification::CopyChosen
+            | ContinuousModification::SetName { .. }
+            | ContinuousModification::SetTextName { .. }
+            | ContinuousModification::SubstituteTextWord { .. }
+            | ContinuousModification::AddPower { .. }
+            | ContinuousModification::AddToughness { .. }
+            | ContinuousModification::SetPower { .. }
+            | ContinuousModification::SetToughness { .. }
+            | ContinuousModification::AddKeyword { .. }
+            | ContinuousModification::RemoveKeyword { .. }
+            | ContinuousModification::GrantAbility { .. }
+            | ContinuousModification::GrantAllActivatedAbilitiesOf { .. }
+            | ContinuousModification::GrantAllTriggeredAbilitiesOf { .. }
+            | ContinuousModification::GrantTrigger { .. }
+            | ContinuousModification::GrantReplacement { .. }
+            | ContinuousModification::RemoveAllAbilities
+            | ContinuousModification::AddType { .. }
+            | ContinuousModification::RemoveType { .. }
+            | ContinuousModification::AddSubtype { .. }
+            | ContinuousModification::RemoveSubtype { .. }
+            | ContinuousModification::SetCardTypes { .. }
+            | ContinuousModification::RemoveAllSubtypes { .. }
+            | ContinuousModification::SetDynamicPower { .. }
+            | ContinuousModification::SetDynamicToughness { .. }
+            | ContinuousModification::SetPowerDynamic { .. }
+            | ContinuousModification::SetToughnessDynamic { .. }
+            | ContinuousModification::AddDynamicPower { .. }
+            | ContinuousModification::AddDynamicToughness { .. }
+            | ContinuousModification::AddDynamicKeyword { .. }
+            | ContinuousModification::AddKeywordWithDerivedCost { .. }
+            | ContinuousModification::AddAllCreatureTypes
+            | ContinuousModification::AddAllBasicLandTypes
+            | ContinuousModification::AddAllLandTypes
+            | ContinuousModification::AddChosenSubtype { .. }
+            | ContinuousModification::AddChosenColor { .. }
+            | ContinuousModification::RemoveChosenKeyword
+            | ContinuousModification::AddChosenKeyword
+            | ContinuousModification::SetColor { .. }
+            | ContinuousModification::AddColor { .. }
+            | ContinuousModification::SwitchPowerToughness
+            | ContinuousModification::AssignDamageFromToughness
+            | ContinuousModification::AssignDamageAsThoughUnblocked
+            | ContinuousModification::AssignNoCombatDamage
+            | ContinuousModification::ChangeController
+            | ContinuousModification::ChangeControllerToDesignation { .. }
+            | ContinuousModification::SetBasicLandType { .. }
+            | ContinuousModification::SetChosenBasicLandType
+            | ContinuousModification::SetChosenName
+            | ContinuousModification::RetainPrintedTriggerFromSource { .. }
+            | ContinuousModification::RetainPrintedAbilityFromSource { .. }
+            | ContinuousModification::RetainAllOtherAbilitiesFromSource
+            | ContinuousModification::AddSupertype { .. }
+            | ContinuousModification::RemoveSupertype { .. }
+            | ContinuousModification::AddCounterOnEnter { .. }
+            | ContinuousModification::SetStartingLoyalty { .. }
+            | ContinuousModification::RemoveManaCost => false,
+        }
+}
+
+/// CR 508.1c + CR 509.1b: the quoted static grants that only matter as attackers and blockers
+/// are declared. A quoted "can't attack" rides a trick only when it names the creature's owner
+/// (Elrond of the White Council).
+fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
+    use engine::types::triggers::AttackTargetFilter;
+
+    match &definition.mode {
+        StaticMode::CantAttack => {
+            matches!(&definition.attack_defended, Some(AttackTargetFilter::Owner))
+        }
+        StaticMode::CantBlock
+        | StaticMode::MustAttack
+        | StaticMode::BlockRestriction { .. }
+        | StaticMode::CantBeBlocked
+        | StaticMode::CantBeBlockedByMoreThan { .. }
+        | StaticMode::CanAttackWithDefender => true,
+        StaticMode::CantBeTargetedBy { .. }
+        | // Exhaustive: classify each new StaticMode explicitly here to decide
+        // whether it rides a trick.
+        StaticMode::Continuous
+        | StaticMode::DamageNotRemovedDuringCleanup
+        | StaticMode::LethalDamageDeterminedByPower
+        | StaticMode::CantAttackOrBlock
+        | StaticMode::AttackOnlyNeighbor
+        | StaticMode::CantBecomeSuspected
+        | StaticMode::CantBeAttacked
+        | StaticMode::MaxAttackersEachCombat { .. }
+        | StaticMode::MaxBlockersEachCombat { .. }
+        | StaticMode::CantBeTargeted { .. }
+        | StaticMode::CantBeCast { .. }
+        | StaticMode::CantBeActivated { .. }
+        // A sacrifice prohibition is not decided as attackers or blockers are
+        // declared (CR 508.1).
+        | StaticMode::CantSacrifice { .. }
+        | StaticMode::CantSearchLibrary { .. }
+        | StaticMode::RestrictLibrarySearchToTop { .. }
+        | StaticMode::ControlPlayersDuringOwnLibrarySearch { .. }
+        | StaticMode::CantCauseSacrificeOrExile { .. }
+        | StaticMode::CantCauseForcedAction { .. }
+        | StaticMode::CastWithFlash
+        | StaticMode::GrantsExtraVote
+        | StaticMode::GrantsExtraVillainousChoice
+        | StaticMode::CastWithKeyword { .. }
+        | StaticMode::CastWithAlternativeCost { .. }
+        | StaticMode::AlternativeKeywordCost { .. }
+        | StaticMode::ModifyCost { .. }
+        | StaticMode::ImposeAdditionalCost { .. }
+        | StaticMode::ReduceAbilityCost { .. }
+        | StaticMode::ReduceActionCost { .. }
+        | StaticMode::ModifyActivationLimit { .. }
+        | StaticMode::ActivateAsInstant { .. }
+        | StaticMode::CantPayCost { .. }
+        | StaticMode::CantGainLife
+        | StaticMode::CantLoseLife
+        | StaticMode::PlayerProtection(..)
+        | StaticMode::MustAttackDefender { .. }
+        | StaticMode::MustBlock
+        | StaticMode::MustBlockAttacker { .. }
+        | StaticMode::CantDraw { .. }
+        | StaticMode::DrawFromBottom { .. }
+        | StaticMode::DoubleTriggers { .. }
+        | StaticMode::IgnoreHexproof
+        | StaticMode::ExtraBlockers { .. }
+        | StaticMode::RevealTopOfLibrary { .. }
+        | StaticMode::RevealHand { .. }
+        | StaticMode::GraveyardCastPermission { .. }
+        | StaticMode::TopOfLibraryCastPermission { .. }
+        | StaticMode::TopOfLibraryHasPlot
+        | StaticMode::TopOfLibraryPlotPermission
+        | StaticMode::CastFromHandFree { .. }
+        | StaticMode::ExileCastPermission { .. }
+        | StaticMode::LinkedCollectionCounterPlayPermission
+        | StaticMode::CountersPersistAcrossZones { .. }
+        | StaticMode::CantBeCountered
+        | StaticMode::CantBeCopied
+        | StaticMode::CantEnterBattlefieldFrom
+        | StaticMode::CantCastFrom { .. }
+        | StaticMode::CantCastDuring { .. }
+        | StaticMode::CantActivateDuring { .. }
+        | StaticMode::PerTurnCastLimit { .. }
+        | StaticMode::PerTurnDrawLimit { .. }
+        | StaticMode::SuppressTriggers { .. }
+        | StaticMode::CantBeBlockedExceptBy { .. }
+        | StaticMode::CantBeBlockedBy { .. }
+        | StaticMode::CantBeBlockedUnlessAllBlock
+        | StaticMode::AttachmentRestriction { .. }
+        | StaticMode::Protection
+        | StaticMode::Indestructible
+        | StaticMode::CantBeDestroyed
+        | StaticMode::CantBeRegenerated
+        | StaticMode::FlashBack
+        | StaticMode::Shroud
+        | StaticMode::Hexproof
+        | StaticMode::Vigilance
+        | StaticMode::Menace
+        | StaticMode::Reach
+        | StaticMode::Flying
+        | StaticMode::Trample
+        | StaticMode::Deathtouch
+        | StaticMode::Lifelink
+        | StaticMode::CantTap
+        | StaticMode::CantUntap
+        | StaticMode::MustBeBlocked { .. }
+        | StaticMode::MustBeBlockedByAll { .. }
+        | StaticMode::Goaded
+        | StaticMode::MustAttackAwayFromSource
+        | StaticMode::CombatAlone { .. }
+        | StaticMode::CantCrew
+        | StaticMode::CantPhaseIn
+        | StaticMode::CrewContribution { .. }
+        | StaticMode::MayLookAtTopOfLibrary { .. }
+        | StaticMode::MayLookAtFaceDown
+        | StaticMode::CantBeTurnedFaceUp
+        | StaticMode::MayChooseNotToUntap
+        | StaticMode::AdditionalLandDrop { .. }
+        | StaticMode::EmblemStatic
+        | StaticMode::NoMaximumHandSize
+        | StaticMode::MaximumHandSize { .. }
+        | StaticMode::MayPlayAdditionalLand
+        | StaticMode::CantHaveKeyword { .. }
+        | StaticMode::CantWinTheGame
+        | StaticMode::CantLoseTheGame
+        | StaticMode::LegendRuleDoesntApply
+        | StaticMode::SpeedCanIncreaseBeyondFour
+        | StaticMode::DefilerCostReduction { .. }
+        | StaticMode::SkipStep { .. }
+        | StaticMode::SpendManaAsAnyColor { .. }
+        | StaticMode::PayLifeAsColoredMana { .. }
+        | StaticMode::StepEndUnspentMana { .. }
+        | StaticMode::UnspentManaLossCausesLifeLoss
+        | StaticMode::WinFirstCoinFlipSetEachTurn
+        | StaticMode::IgnoreLandwalkForBlocking { .. }
+        | StaticMode::CanActivateAbilitiesAsThoughHaste
+        | StaticMode::CanBlockShadow
+        | StaticMode::AssignNoCombatDamage
+        | StaticMode::UntapsDuringEachOtherPlayersUntapStep
+        | StaticMode::DrawsDuringEachOtherPlayersDrawStep
+        | StaticMode::MaxUntapPerType { .. }
+        | StaticMode::EntersWithAdditionalCounters { .. }
+        | StaticMode::CountersCantBeRemoved { .. }
+        | StaticMode::CountsAsNamed { .. }
+        | StaticMode::CantSetSchemeInMotion
+        | StaticMode::Other(..) => false,
+    }
 }
 
 /// CR 508.1c + CR 508.1d + CR 509.1b + CR 509.1c: the restrictions and requirements read as
@@ -3086,6 +3336,14 @@ mod temporary_combat_modifier_tests {
             grant(Keyword::Flying),
             grant(Keyword::Changeling)
         ]));
+        // CR 613.1d: the layer-4 "gain all creature types" grant is the same rider.
+        assert!(trick_payload(vec![
+            plus_one(),
+            ContinuousModification::AddAllCreatureTypes
+        ]));
+        assert!(!trick_payload(vec![
+            ContinuousModification::AddAllCreatureTypes
+        ]));
         assert!(!trick_payload(vec![plus_one(), grant(Keyword::Undying)]));
         assert!(!trick_payload(vec![
             grant(Keyword::Flying),
@@ -3406,7 +3664,7 @@ mod temporary_combat_modifier_tests {
     fn sacrifice(target: TargetFilter) -> Effect {
         Effect::Sacrifice {
             target,
-            count: QuantityExpr::Fixed { value: 1 },
+            count: QuantityExpr::Fixed { value: 1 }.into(),
             min_count: 0,
         }
     }
@@ -3436,6 +3694,42 @@ mod temporary_combat_modifier_tests {
 
     fn beside_a_pump(effect: &Effect) -> CombatBinding {
         CombatBinding::of_resolution(&[&bare_pump(), effect])
+    }
+
+    #[test]
+    fn printed_backup_grant_is_not_a_combat_only_rider() {
+        use engine::game::scenario::{GameScenario, P0};
+        use engine::types::ability::AbilityTag;
+
+        let mut scenario = GameScenario::new();
+        let kavu = scenario.add_creature_from_oracle(
+            P0,
+            "Chomping Kavu",
+            3,
+            3,
+            r#"Backup 1 (When this creature enters, put a +1/+1 counter on target creature. If that's another creature, it gains the following ability until end of turn.)
+This creature can't be blocked by creatures with power 2 or less."#,
+        ).id();
+        let runner = scenario.build();
+        let backup = runner.state().objects[&kavu]
+            .base_trigger_definitions
+            .iter()
+            .filter_map(|trigger| trigger.execute.as_deref())
+            .find(|ability| ability.ability_tag == Some(AbilityTag::Backup))
+            .expect("synthesized Backup trigger");
+        let rider = backup.sub_ability.as_deref().expect("Backup grant");
+        let Effect::GenericEffect {
+            static_abilities, ..
+        } = rider.effect.as_ref()
+        else {
+            panic!("expected Backup's continuous grant");
+        };
+        assert!(static_abilities.iter().flat_map(|definition| &definition.modifications).any(
+            |modification| matches!(modification, ContinuousModification::GrantStaticAbility { definition }
+                if definition.affected == Some(TargetFilter::SelfRef)
+                    && matches!(definition.mode, StaticMode::CantBeBlockedBy { .. }))
+        ));
+        assert_eq!(beside_a_pump(&rider.effect), CombatBinding::Partial);
     }
 
     /// The riders read in full: every attack and block static of CR 508.1c, CR 508.1d, CR 509.1b
@@ -3636,6 +3930,57 @@ mod grant_trigger_polarity_tests {
             face_down_profile: None,
             enters_modified_if: None,
         }
+    }
+
+    #[test]
+    fn draw_replacement_polarity_is_its_substitutes() {
+        // CR 115.1c: Words of War's any-target slot is the substitute's slot,
+        // so its polarity must read the substitute (harmful damage), not a
+        // neutral carrier that lets the AI aim the damage at itself.
+        let wrap = |effect: Effect| Effect::CreateDrawReplacement {
+            replacement_effect: Box::new(AbilityDefinition::new(AbilityKind::Spell, effect)),
+        };
+        let damage = wrap(Effect::DealDamage {
+            amount: QuantityExpr::Fixed { value: 2 },
+            target: TargetFilter::Any,
+            damage_source: None,
+            excess: None,
+        });
+        assert_eq!(effect_polarity(&damage), EffectPolarity::Harmful);
+        assert_eq!(extract_target_filter(&damage), Some(&TargetFilter::Any));
+        let pump = wrap(Effect::Pump {
+            power: PtValue::Fixed(1),
+            toughness: PtValue::Fixed(1),
+            target: TargetFilter::Typed(TypedFilter::creature()),
+        });
+        assert_eq!(effect_polarity(&pump), EffectPolarity::Beneficial);
+        assert_eq!(
+            extract_target_filter(&pump),
+            Some(&TargetFilter::Typed(TypedFilter::creature()))
+        );
+        assert_eq!(extract_target_filter(&wrap(Effect::NoOp)), None);
+        // Words of Wind: an untargeted per-player return names no target, even
+        // though the bounce carries a resolution-time filter.
+        let wind = wrap(Effect::Bounce {
+            target: TargetFilter::Typed(engine::types::ability::TypedFilter {
+                type_filters: vec![TypeFilter::Permanent],
+                controller: Some(ControllerRef::ScopedPlayer),
+                properties: vec![],
+            }),
+            destination: None,
+            selection: engine::types::ability::BounceSelection::AtResolution,
+        });
+        assert_eq!(extract_target_filter(&wind), None);
+        // Reach-guard: a Bounce that does say "target" keeps its slot.
+        let targeted_bounce = wrap(Effect::Bounce {
+            target: TargetFilter::Typed(TypedFilter::creature()),
+            destination: None,
+            selection: engine::types::ability::BounceSelection::Targeted,
+        });
+        assert_eq!(
+            extract_target_filter(&targeted_bounce),
+            Some(&TargetFilter::Typed(TypedFilter::creature()))
+        );
     }
 
     #[test]
@@ -4321,6 +4666,7 @@ mod live_quantity_targeting_tests {
                         TargetRef::Player(PlayerId(0)),
                         TargetRef::Player(PlayerId(1)),
                     ],
+                    repair: None,
                 },
             },
             candidates: Vec::new(),
@@ -4383,6 +4729,7 @@ mod live_quantity_targeting_tests {
                 current_slot: 0,
                 selected_slots: Vec::new(),
                 current_legal_targets: legal_targets,
+                repair: None,
             },
         };
         exact_pending_impact_from_live_state(state, candidate)
@@ -5362,7 +5709,7 @@ mod live_quantity_targeting_tests {
         assert_ineligible_on_root_and_fixed_child!(
             "starting_with",
             |node: &mut ResolvedAbility| {
-                node.starting_with = Some(ControllerRef::You);
+                node.starting_with = Some(ControllerRef::You.into());
             }
         );
         assert_ineligible_on_root_and_fixed_child!("chosen_x", |node: &mut ResolvedAbility| {
@@ -5798,6 +6145,21 @@ mod live_quantity_targeting_tests {
             },
         };
         assert_eq!(quantity_weight(None, None, None, &unknown, 0.15), 0.15);
+    }
+}
+
+#[cfg(test)]
+mod library_arrangement_polarity_tests {
+    use super::*;
+
+    #[test]
+    fn arranging_a_target_players_library_has_no_fixed_player_impact() {
+        let effect = Effect::ArrangeLibraryTop {
+            count: QuantityExpr::Fixed { value: 5 },
+            holder: TargetFilter::Player,
+        };
+        assert_eq!(effect_polarity(&effect), EffectPolarity::Contextual);
+        assert_eq!(player_impact(None, None, None, &effect), 0.0);
     }
 }
 
@@ -6538,4 +6900,18 @@ mod host_trigger_aura_polarity_tests {
             EffectPolarity::Harmful
         );
     }
+}
+
+#[test]
+fn full_steam_ahead_reaches_the_combat_rider_reader() {
+    let parsed = engine::parser::oracle::parse_oracle_text(
+        r#"Until end of turn, each creature you control gets +2/+2 and gains trample and "This creature can't be blocked by more than one creature.""#,
+        "Full Steam Ahead",
+        &[],
+        &["Sorcery".into()],
+        &[],
+    );
+    let effect = &parsed.abilities.first().expect("parsed spell").effect;
+    assert!(!effect_is_combat_trick_payload(effect));
+    assert!(effect_has_no_value_outside_combat(effect));
 }

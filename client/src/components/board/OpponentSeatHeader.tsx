@@ -1,16 +1,20 @@
+import { turnPlateStyle } from "../hud/turnPlate.ts";
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import type { PlayerId } from "../../adapter/types.ts";
-import { useCanActForWaitingState } from "../../hooks/usePlayerId.ts";
+import { useCanActForWaitingState, usePerspectivePlayerId } from "../../hooks/usePlayerId.ts";
 import { usePlayerAvatarImage } from "../../hooks/usePlayerAvatarImage.ts";
 import { usePlayerDesignations } from "../../hooks/usePlayerDesignations.ts";
 import { getSeatColor } from "../../hooks/useSeatColor.ts";
 import { useHordeDeckMeta } from "../../hooks/useHordeDeckMeta.ts";
 import { useGameStore } from "../../stores/gameStore.ts";
 import { getOpponentDisplayName, useMultiplayerStore } from "../../stores/multiplayerStore.ts";
-import { getWaitingForPlayerChoiceIds } from "../../viewmodel/gameStateView.ts";
+import { useStateDisplay } from "../../hooks/useStateDisplay.ts";
+import { getWaitingForPlayerChoiceIds, isTeammateSeat } from "../../viewmodel/gameStateView.ts";
+import { seatTurnTone } from "../../viewmodel/stateDisplay.ts";
+import { LifeBar } from "../controls/LifeBar.tsx";
 import { LifeTotal } from "../controls/LifeTotal.tsx";
 import {
   CityBlessingBadge,
@@ -61,7 +65,15 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   // split-board seat surface, so it must offer exactly the same seats.
   const isValidPlayerTarget =
     canActForWaitingState && getWaitingForPlayerChoiceIds(waitingFor).includes(playerId);
-  const isTheirTurn = gameState?.active_player === playerId;
+  // CR 805.4a: every seat of a shared turn is marked, emerald for a teammate and
+  // rose for an opponent.
+  const stateDisplay = useStateDisplay();
+  const turnTone = seatTurnTone(stateDisplay, playerId);
+  const turnActive = turnTone !== null;
+  // Team display shares legacy OpponentHud's authority (`isTeammateSeat`,
+  // perspective seat included) so both views agree in every state.
+  const localPlayerId = usePerspectivePlayerId();
+  const isTeammate = isTeammateSeat(gameState, localPlayerId, playerId);
   const isUnderAttack = gameState?.combat?.attackers.some(
     (attacker) => attacker.attack_target.type === "Player" && attacker.attack_target.data === playerId,
   ) ?? false;
@@ -86,20 +98,45 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
   const badgeScale = compact ? "[&>*]:scale-[0.62]" : "[&>*]:scale-75";
   const identityWidth = compact ? "w-[min(72%,18rem)]" : "w-[min(64%,28rem)]";
   const rootTargetChrome = isValidPlayerTarget
-    ? "cursor-pointer hover:border-cyan-300/70 hover:bg-cyan-950/45 hover:shadow-[0_0_24px_rgba(34,211,238,0.22)]"
+    ? "cursor-pointer hover:border-lime-300/70 hover:bg-lime-950/45 hover:shadow-[0_0_24px_rgba(163,230,53,0.22)]"
     : "";
-  const activeTurnChrome = isTheirTurn
-    ? "border-rose-300/70 bg-rose-950/58 shadow-[0_10px_26px_rgba(244,63,94,0.28)] after:absolute after:inset-x-1 after:bottom-0 after:h-0.5 after:rounded-full after:bg-rose-300 after:shadow-[0_0_10px_rgba(251,113,133,0.95)]"
-    : "";
+  // Turn mark: the active seat's name plate is filled below; an opposing active
+  // seat keeps the rose opponent border as its secondary cue. A legal target
+  // keeps its dashed lime affordance instead of the fill.
+  const showTurnFill = turnActive && !isValidPlayerTarget;
+  // The root color treatment is one mutually exclusive selection, mirroring
+  // OpponentHud's borderClass: target > turn > teammate > default. The
+  // valid-target ring and hover/cursor affordances stay orthogonal (appended
+  // below), so the target arm keeps the default base — the ring, not a fill,
+  // marks a legal target. Exactly one arm applies, so competing border/bg
+  // pairs can never cascade against each other again.
+  const rootStateChrome = isValidPlayerTarget
+    ? "border-white/8 bg-slate-950/64"
+    // The outline says whose side the turn is on; the seat colour fill below
+    // says whose seat it is.
+    : turnTone === "rose"
+      ? "border-rose-300/70 bg-slate-950/64"
+    : turnTone === "emerald"
+      ? "border-emerald-300/70 bg-slate-950/64"
+      : isTeammate
+        ? "border-emerald-400/40 bg-emerald-950/25"
+        : "border-white/8 bg-slate-950/64";
 
   return (
     <div
-      className={`relative z-10 flex min-w-0 items-center justify-end rounded-sm border border-white/8 bg-slate-950/64 shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${activeTurnChrome} ${rootTargetChrome} ${
-        isValidPlayerTarget ? "ring-1 ring-cyan-300/55" : ""
+      className={`game-scaled-chrome relative z-10 flex min-w-0 items-center justify-end rounded-sm border shadow-[0_8px_18px_rgba(0,0,0,0.24)] backdrop-blur-md transition-[background-color,border-color,box-shadow] duration-150 ${rootChrome} ${rootStateChrome} ${rootTargetChrome} ${
+        isValidPlayerTarget ? "border-dashed ring-1 ring-lime-300/60" : ""
       }`}
       data-testid={`opponent-seat-header-${playerId}`}
       data-player-hud={String(playerId)}
-      style={{ borderTopColor: `${seatColor}aa` }}
+      data-turn-active={turnActive ? "true" : undefined}
+      style={showTurnFill
+        ? {
+            zoom: "var(--split-chrome-scale, var(--screen-scale))",
+            borderTopColor: `${seatColor}aa`,
+            boxShadow: `inset 0 -3px 0 ${seatColor}, inset 0 0 20px ${seatColor}44`,
+          }
+        : { borderTopColor: `${seatColor}aa`, zoom: "var(--split-chrome-scale, var(--screen-scale))" }}
     >
       <NextUpBadge
         playerId={playerId}
@@ -109,13 +146,18 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {isValidPlayerTarget ? (
         <button
           type="button"
-          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
+          data-hud-target=""
+          className="absolute inset-0 z-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-200/75 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950"
           onClick={choosePlayerTarget}
           aria-label={t("opponentHud.targetPlayer", { name: label })}
           title={t("opponentHud.clickToTarget", { name: label })}
         />
       ) : null}
-      <div className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+      <div
+        className={`pointer-events-none absolute left-1/2 top-1/2 z-10 flex min-w-0 ${identityWidth} -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-lg ${compact ? "gap-1" : "gap-1.5"}`}
+        data-turn-active={turnActive ? "true" : undefined}
+        style={showTurnFill ? turnPlateStyle(seatColor) : undefined}
+      >
         {activeAvatarSrc ? (
           // Portrait-preview on hover, matching the 1v1 OpponentHud avatar. The
           // enclosing identity block is pointer-events-none, so the tile must
@@ -127,7 +169,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
             seatColor={seatColor}
             title={isValidPlayerTarget ? t("opponentHud.clickToTarget", { name: label }) : label}
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "pointer-events-none ring-2 ring-cyan-300/70" : "pointer-events-auto"
+              isValidPlayerTarget ? "pointer-events-none outline-2 outline-dashed outline-lime-300" : "pointer-events-auto"
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             onAvatarError={avatar.advanceFailedSource}
@@ -143,7 +185,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         ) : (
           <div
             className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border bg-slate-950 font-bold text-white transition ${avatarSize} ${
-              isValidPlayerTarget ? "ring-2 ring-cyan-300/70" : ""
+              isValidPlayerTarget ? "outline-2 outline-dashed outline-lime-300" : ""
             }`}
             style={{ borderColor: `${seatColor}cc`, backgroundColor: `${seatColor}44` }}
             title={label}
@@ -154,19 +196,36 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
         )}
 
         <div className={`flex min-w-0 shrink items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
+          <div className="flex min-w-0 flex-col items-stretch">
+          <div className={`flex min-w-0 items-center justify-center ${compact ? "gap-1" : "gap-1.5"}`}>
           <span
-            className={`min-w-0 truncate text-center text-[10px] font-bold uppercase tracking-[0.16em] ${labelWidth}`}
-            style={{ color: seatColor }}
+            className={`min-w-0 truncate text-center font-bold uppercase tracking-[0.16em] ${showTurnFill ? "text-[11px]" : "text-[10px]"} ${labelWidth}`}
+            title={label}
+            style={{ color: showTurnFill ? "#f8fafc" : seatColor }}
           >
             {label}
           </span>
+          {isTeammate ? (
+            <span className="shrink-0 rounded-sm border border-emerald-300/50 bg-emerald-400/15 px-1 py-px text-[8px] font-black uppercase tracking-[0.14em] text-emerald-200">
+              {t("opponentHud.ally")}
+            </span>
+          ) : null}
           {isOnline && (
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${disconnected ? "bg-red-500" : "bg-emerald-400"}`}
               title={disconnected ? t("opponentHud.disconnected") : t("opponentHud.connected")}
             />
           )}
-          <LifeTotal playerId={playerId} size="sm" hideLabel />
+          {/* The enclosing identity block is pointer-events-none, so the clock
+              needs the same conditional override as the badge cluster below:
+              hoverable (tooltips work) except while this seat is a legal
+              target, where the header's full-area target button must win. */}
+          <div className={isValidPlayerTarget ? "pointer-events-none" : "pointer-events-auto"}>
+            <LifeTotal playerId={playerId} size="sm" hideLabel pop />
+          </div>
+          </div>
+          <LifeBar playerId={playerId} />
+          </div>
           <PlayerLatency playerId={playerId} />
           {/* The enclosing identity block is pointer-events-none (so the
               header's full-area target button owns clicks while this seat is a
@@ -183,10 +242,14 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
               <HordeRulesBadge deckLabel={hordeMeta.label} rules={hordeMeta.rules} />
             ) : null}
             <EnchantmentsBadge playerId={playerId} />
-            {designations.isMonarch ? <MonarchBadge /> : null}
-            {designations.hasInitiative ? <InitiativeBadge /> : null}
-            {designations.hasCityBlessing ? <CityBlessingBadge /> : null}
-            {designations.hasEnduringStory ? <EnduringStoryBadge /> : null}
+            {/* The badges sit in no control: the target button is a
+                full-header overlay behind this row, and this row stops taking
+                pointer events while the button shows, so a tap on a badge never
+                also targets the seat. A tap on a badge shows its explanation. */}
+            {designations.isMonarch ? <MonarchBadge touch="toggle" /> : null}
+            {designations.hasInitiative ? <InitiativeBadge touch="toggle" /> : null}
+            {designations.hasCityBlessing ? <CityBlessingBadge touch="toggle" /> : null}
+            {designations.hasEnduringStory ? <EnduringStoryBadge touch="toggle" /> : null}
             {designations.dungeonRoom ? (
               <DungeonBadge room={designations.dungeonRoom} />
             ) : null}
@@ -195,28 +258,37 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
                 kind="ring"
                 value={designations.ringLevel}
                 ringBearerName={designations.ringBearerName}
+                touch="toggle"
               />
             ) : null}
-            {designations.energy > 0 ? <CounterBadge kind="energy" value={designations.energy} /> : null}
-            {poisonCounters > 0 ? <PoisonCounterBadge playerId={playerId} value={poisonCounters} /> : null}
-            {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} /> : null}
-            {experienceCounters > 0 ? <CounterBadge kind="experience" value={experienceCounters} /> : null}
-            {speed > 0 ? <CounterBadge kind="speed" value={speed} /> : null}
+            {designations.energy > 0 ? (
+              <CounterBadge kind="energy" value={designations.energy} touch="toggle" />
+            ) : null}
+            {poisonCounters > 0 ? (
+              <PoisonCounterBadge playerId={playerId} value={poisonCounters} touch="toggle" />
+            ) : null}
+            {radCounters > 0 ? <CounterBadge kind="rad" value={radCounters} touch="toggle" /> : null}
+            {experienceCounters > 0 ? (
+              <CounterBadge kind="experience" value={experienceCounters} touch="toggle" />
+            ) : null}
+            {speed > 0 ? <CounterBadge kind="speed" value={speed} touch="toggle" /> : null}
             {designations.pendingSpellModifiers.length > 0
             || designations.pendingSpellReductions.length > 0 ? (
               <PendingSpellBadge
                 modifiers={designations.pendingSpellModifiers}
                 reductions={designations.pendingSpellReductions}
+                touch="toggle"
               />
             ) : null}
             {designations.statusConditions.map((condition, i) => (
               <ConditionBadge
                 key={`${condition.kind.type}-${condition.source ?? "x"}-${i}`}
                 condition={condition}
+                touch="toggle"
               />
             ))}
             {designations.unboundedFamilies.map(
-              (u) => <UnboundedBadge key={u.family} family={u.family} state={u.state} />,
+              (u) => <UnboundedBadge key={u.family} family={u.family} state={u.state} touch="toggle" />,
             )}
             {isPhasedOut ? <StatusBadge label={t("player.phasedOut")} tone="neutral" /> : null}
             {player.companion ? <StatusBadge label={t("badges.companion")} /> : null}
@@ -227,7 +299,7 @@ export function OpponentSeatHeader({ playerId, compact = false, onKickPlayer }: 
       {onKickPlayer && (
         <button
           type="button"
-          className="relative z-20 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-red-950/70 text-[12px] font-bold text-red-200 ring-1 ring-red-400/30 hover:bg-red-800"
+          className={`${isValidPlayerTarget ? "" : "touch-hit "}relative z-20 flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-red-950/70 text-[12px] font-bold text-red-200 ring-1 ring-red-400/30 hover:bg-red-800`}
           aria-label={t("opponentHud.kickPlayer", { seat: playerId + 1 })}
           title={t("opponentHud.kickPlayerTooltip")}
           onClick={(event) => {

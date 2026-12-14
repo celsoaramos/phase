@@ -229,11 +229,14 @@ pub fn resolve(
         // player's chosen value. This X-prompt stays adapter-side; the authority
         // pays a concrete `PayEnergy` amount only.
         AbilityCost::PayEnergy { amount } if is_pay_any_amount(amount) => {
+            // CR 107.14: the maximum is what one CHECKED payment can remove — the reserve AND
+            // the per-turn paid-or-lost tally's remaining room — not the bare reserve, so the
+            // prompt never offers an amount its own settlement would refuse.
             let max = state
                 .players
                 .iter()
                 .find(|p| p.id == payer)
-                .map(|p| p.energy)
+                .map(crate::game::effects::life::max_representable_energy_spend)
                 .unwrap_or(0);
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
@@ -285,12 +288,39 @@ pub fn resolve(
                 state.last_effect_count = Some(resolved as i32);
             }
         }
-        // All other resolution-time cost shapes (Mana without X, PayLife,
-        // PaySpeed, Composite, Discard, …) route through the single payment
-        // authority. CR 119.4: paying life IS losing life; CR 119.8: a
-        // CantLoseLife lock therefore blocks the payment (the replacement
-        // pipeline + lock both apply inside the authority's
-        // `pay_life_as_cost`).
+        // CR 608.2g + CR 605.3a: before a fresh mana payment the payer may
+        // activate mana abilities whether or not the pool already covers it.
+        // The head of "you may pay {N} and <B>" funds itself the way its
+        // conjunction verdict found leaves the conjuncts performable (Pristine
+        // Talisman under Nefarious Lich draws the card a conjoined "discard a
+        // card" needs), then the payment authority pays the cost. A resumed
+        // payment already made that choice.
+        AbilityCost::Mana { .. } => {
+            if origin.is_fresh_choice() {
+                if let casting::EffectManaFunding::ActivatingFirst(mana_source) =
+                    super::conjunction_head_funding(state, &payment_ability)
+                {
+                    let activated = casting::activate_mana_source_first(
+                        state,
+                        payer,
+                        ability.source_id,
+                        mana_source,
+                        events,
+                    );
+                    debug_assert!(
+                        activated,
+                        "the verdict selects only a funding its probe completed"
+                    );
+                }
+            }
+            prepare_pay_cost_life_amount(state, &mut payment_ability, cost);
+            resolve_ability_cost_payment(state, &payment_ability, payer, cost, origin, events)?;
+        }
+        // All other resolution-time cost shapes (PayLife, PaySpeed, Composite,
+        // Discard, …) route through the single payment authority. CR 119.4:
+        // paying life IS losing life; CR 119.8: a CantLoseLife lock therefore
+        // blocks the payment (the replacement pipeline + lock both apply inside
+        // the authority's `pay_life_as_cost`).
         _ => {
             prepare_pay_cost_life_amount(state, &mut payment_ability, cost);
             resolve_ability_cost_payment(state, &payment_ability, payer, cost, origin, events)?;
@@ -1009,6 +1039,7 @@ mod tests {
         }
         let ability = make_ability(Effect::PayCost {
             cost: AbilityCost::ManaDynamic {
+                printed: None,
                 quantity: QuantityExpr::Fixed { value: 2 },
             },
             scale: None,
@@ -1681,6 +1712,138 @@ mod tests {
         );
     }
 
+    /// CR 107.14 + CR 107.1c: the "pay any amount of {E}" prompt publishes the maximum ONE
+    /// checked payment can remove, not the bare reserve: the same edit advances the per-turn
+    /// paid-or-lost tally, so a reserve larger than that tally's remaining room is not payable.
+    /// The Harnessed Lightning shape (pay any amount, then deal that much damage) is driven
+    /// through the prompt, the settlement guard, the payment and the damage on the same bound.
+    #[test]
+    fn pay_any_amount_of_energy_publishes_only_the_representable_maximum() {
+        use crate::game::effects::resolve_ability_chain;
+        use crate::game::engine_resolution_choices::handle_resolution_choice;
+        use crate::game::zones::create_object;
+        use crate::types::ability::{QuantityExpr, QuantityRef, TargetRef};
+        use crate::types::actions::GameAction;
+        use crate::types::identifiers::CardId;
+        use crate::types::zones::Zone;
+
+        let mut state = GameState::new_two_player(42);
+        let target_id = create_object(
+            &mut state,
+            CardId(777),
+            PlayerId(1),
+            "Grizzly Bears".to_string(),
+            Zone::Battlefield,
+        );
+        let target = state.objects.get_mut(&target_id).unwrap();
+        target.card_types.core_types.push(CoreType::Creature);
+        target.toughness = Some(6);
+        target.power = Some(2);
+
+        state.players[0].energy = 9;
+        state.players[0].energy_paid_or_lost_this_turn = u32::MAX - 4;
+
+        let damage = ResolvedAbility::new(
+            Effect::DealDamage {
+                damage_source: None,
+                excess: None,
+                target: TargetFilter::Any,
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount,
+                },
+            },
+            vec![TargetRef::Object(target_id)],
+            ObjectId(500),
+            PlayerId(0),
+        );
+        let mut pay_ability = ResolvedAbility::new(
+            Effect::PayCost {
+                cost: AbilityCost::PayEnergy {
+                    amount: QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    },
+                },
+                scale: None,
+                payer: TargetFilter::Controller,
+            },
+            vec![TargetRef::Object(target_id)],
+            ObjectId(500),
+            PlayerId(0),
+        );
+        pay_ability.sub_ability = Some(Box::new(damage));
+
+        let mut events = Vec::new();
+        resolve_ability_chain(&mut state, &pay_ability, &mut events, 0).unwrap();
+        match &state.waiting_for {
+            WaitingFor::PayAmountChoice { max, .. } => {
+                assert_eq!(*max, 4, "only four more pays fit the paid-or-lost tally")
+            }
+            other => panic!("expected PayAmountChoice, got {other:?}"),
+        }
+
+        // One past the published maximum is outside the prompt's own legal range.
+        let mut over = state.clone();
+        let over_waiting_for = over.waiting_for.clone();
+        let over_events = handle_resolution_choice(
+            &mut over,
+            over_waiting_for,
+            GameAction::SubmitPayAmount { amount: 5 },
+            &mut events,
+        );
+        assert!(
+            matches!(
+                over_events,
+                Err(crate::game::engine::EngineError::InvalidAction(_))
+            ),
+            "an amount past the published maximum is outside the legal range"
+        );
+
+        // A STALE prompt (published before the tally moved) is refused at the same shared
+        // bound the checked edit enforces, rather than paid past it.
+        let mut stale = state.clone();
+        if let WaitingFor::PayAmountChoice { max, .. } = &mut stale.waiting_for {
+            *max = 9;
+        }
+        let stale_waiting_for = stale.waiting_for.clone();
+        let stale_events = handle_resolution_choice(
+            &mut stale,
+            stale_waiting_for,
+            GameAction::SubmitPayAmount { amount: 9 },
+            &mut events,
+        );
+        assert!(
+            matches!(
+                stale_events,
+                Err(crate::game::engine::EngineError::LifeChangeUnrepresentable { player })
+                    if player == PlayerId(0)
+            ),
+            "a stale prompt's over-bound amount must be the engine-capacity refusal"
+        );
+
+        // The published maximum is admitted, pays the energy and deals that much damage.
+        let waiting_for = state.waiting_for.clone();
+        handle_resolution_choice(
+            &mut state,
+            waiting_for,
+            GameAction::SubmitPayAmount { amount: 4 },
+            &mut events,
+        )
+        .expect("the published maximum is payable");
+        assert_eq!(state.players[0].energy, 5, "four energy consumed");
+        assert_eq!(
+            state.players[0].energy_paid_or_lost_this_turn,
+            u32::MAX,
+            "the payment exactly fills the tally"
+        );
+        assert_eq!(
+            state.objects.get(&target_id).map(|o| o.damage_marked),
+            Some(4),
+            "the printed shape deals the chosen amount"
+        );
+    }
+
     /// CR 107.1c + CR 107.14 + CR 603.7c: Galvanic Discharge chain shape —
     /// GainEnergy(3) → PayCost{Energy, Variable X} → DealDamage{EventContextAmount}.
     /// The player picks 2 out of 3 energy; damage equals the chosen amount.
@@ -1823,6 +1986,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
 
         let draw = ResolvedAbility::new(
@@ -2342,6 +2506,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
 
         // CR 608.2c: Build the IfYouDo SequentialSibling Draw rider — exact
@@ -2513,6 +2678,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -2721,6 +2887,7 @@ mod tests {
         state.current_trigger_event = None;
         state.current_trigger_events.clear();
         state.current_trigger_match_count = None;
+        state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
 
         let p0_before = state.players[0].life;
@@ -2915,6 +3082,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         };
         state.current_trigger_event = Some(event_b.clone());
         let context_b = ResolvingTriggerContext::capture(&state)
@@ -2998,6 +3166,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -3130,6 +3299,7 @@ mod tests {
             player_id: PlayerId(0),
             amount: 2,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
 
         let mut draw = ResolvedAbility::new(
@@ -3431,7 +3601,7 @@ mod tests {
             controller,
         );
         pay.player_scope = Some(PlayerFilter::All);
-        pay.starting_with = Some(ControllerRef::You);
+        pay.starting_with = Some(ControllerRef::You.into());
         // The sub_ability inherits player_scope: All from the parser; mirror
         // that so each iteration's draw is scoped per-player.
         let mut draw = draw;
@@ -3537,9 +3707,9 @@ mod tests {
         // All four players draw 6 cards each (= total X across the loop).
         // CR 107.3i: every Variable("X") in the chain resolves to the same
         // accumulated total.
-        for pid in 0..4 {
+        for (pid, player) in state.players.iter().enumerate().take(4) {
             assert_eq!(
-                state.players[pid].hand.len(),
+                player.hand.len(),
                 6,
                 "Player {} should have drawn 6 cards (total mana paid = 6)",
                 pid
@@ -3604,9 +3774,9 @@ mod tests {
 
         // CR 121.1: Drawing 0 cards is a legal no-op. All players should
         // have empty hands.
-        for pid in 0..3 {
+        for (pid, player) in state.players.iter().enumerate().take(3) {
             assert_eq!(
-                state.players[pid].hand.len(),
+                player.hand.len(),
                 0,
                 "Player {} should have drawn 0 cards (no mana paid)",
                 pid
@@ -3657,9 +3827,9 @@ mod tests {
             .unwrap();
         }
 
-        for pid in 0..4 {
+        for (pid, player) in state.players.iter().enumerate().take(4) {
             assert_eq!(
-                state.players[pid].hand.len(),
+                player.hand.len(),
                 0,
                 "Player {} should have drawn 0 cards on refusal path",
                 pid
@@ -3714,9 +3884,9 @@ mod tests {
             .unwrap();
         }
 
-        for pid in 0..4 {
+        for (pid, player) in state.players.iter().enumerate().take(4) {
             assert_eq!(
-                state.players[pid].hand.len(),
+                player.hand.len(),
                 5,
                 "Player {} should have drawn 5 cards (total mana paid = 5)",
                 pid
@@ -4200,6 +4370,34 @@ mod tests {
         );
     }
 
+    /// F1 gate exclusion (CR 608.2d + CR 118.5): a *scaled* optional mana
+    /// payment is never feasibility-gated, even with nothing payable — times=0
+    /// pays {0} trivially, so the offer is always possible and must surface.
+    /// Leyline Tyrant shape (base {R}, scale X) with an empty pool and no
+    /// permanents but the source. Paired negative: the unfunded extort row in
+    /// `super::tests` proves the same gate *does* suppress unscaled fixed-mana
+    /// offers, so only the `scale: None` guard flips this assertion.
+    #[test]
+    fn scaled_optional_pay_cost_is_never_feasibility_gated() {
+        use crate::game::effects::resolve_ability_chain;
+
+        let mut state = GameState::new_two_player(42);
+        let source_id = create_leyline_tyrant(&mut state);
+        assert!(
+            state.players[0].mana_pool.is_empty(),
+            "reach-guard: the payer has no mana at all"
+        );
+        let mut pay = scaled_pay(source_id, red_unit(), variable_x());
+        pay.optional = true;
+        let mut events = Vec::new();
+        resolve_ability_chain(&mut state, &pay, &mut events, 0).unwrap();
+        assert!(
+            matches!(state.waiting_for, WaitingFor::OptionalEffectChoice { .. }),
+            "an unfunded pay-any-amount offer must still surface, got {:?}",
+            state.waiting_for
+        );
+    }
+
     /// CR 107.3a + CR 107.3f: Elenda and Azor's `{X}{W}{U}{B}` still opens the
     /// X prompt with `ConcretizeX` and still demands the colored pips on submit.
     #[test]
@@ -4281,6 +4479,7 @@ mod tests {
                 player_id: PlayerId(0),
                 amount: 1,
                 new_total: crate::types::events::LifeTotalReading::default(),
+                damage_source: Default::default(),
             })),
             3,
             "the trigger event's amount must not cap a per-unit payment"
@@ -5087,6 +5286,8 @@ mod tests {
             root.context.forwarded_result_context = Some(Box::new(ForwardedResultContext {
                 targets: vec![],
                 object_incarnations: vec![],
+                battlefield_arrivals: None,
+                phase_population: false,
             }));
             root.sub_ability = Some(Box::new(ResolvedAbility::new(
                 Effect::Destroy {
@@ -5116,7 +5317,8 @@ mod tests {
             assert!(crate::game::effects::ability_chain_depends_on_missing_forward_result(&chain));
             assert!(
                 !crate::game::effects::effect_chain_depends_on_missing_forward_result(
-                    &chain.effect
+                    &chain.effect,
+                    crate::game::effects::MissingParentReferent::ForwardResult,
                 )
             );
 

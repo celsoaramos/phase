@@ -129,7 +129,7 @@
 //!   stamped like the group's retained occurrence.
 //! - Deleting the ledger half of `mirror_logical_zone_change_entry_stamps` makes R-P1 and R-P2 fail
 //!   to restore with 'current-turn ZoneChanged record has no ledger occurrence'.
-//! - Deleting its parked-trigger half makes R-P3 fail to restore with the same error.
+//! - R-P3 checks the completed return's trigger records across a Devour pause and restore.
 //! - Removing the entrant-abilities guard on the granted as-enters keyword block in
 //!   `replacement::find_applicable_replacements` gives the Dreadnought 2 counters in R-N2a.
 //! - Removing the keyword-grant gate in `replacement::object_replacement_candidate_applies`
@@ -1600,6 +1600,7 @@ fn change_zone_choice(
         enters_modified_if: None,
         duration: None,
         performed_by: None,
+        privacy_zones: None,
     }
 }
 
@@ -1911,6 +1912,7 @@ fn link_exiled_with(runner: &mut GameRunner, exiled: ObjectId, source: ObjectId)
         exiled_id: exiled,
         source_id: source,
         kind: ExileLinkKind::TrackedBySource,
+        supplier: None,
     });
 }
 
@@ -3115,11 +3117,7 @@ fn living_death_save_with_soul_wardens_trigger_on_the_stack_restores() {
 /// choice, with what it recorded at the devour pause.
 struct DevourPauseRun {
     runner: GameRunner,
-    /// Hill Giant's zone at the devour pause.
-    giant_zone_at_pause: Zone,
-    /// Each parked context whose event is Hill Giant's battlefield entry, as its source and the
-    /// record of that entry, at the devour pause.
-    giant_entry_parked_at_pause: Vec<(ObjectId, ZoneChangeRecord)>,
+    paused: GameState,
 }
 
 impl ObservedEntryOrder for DevourPauseRun {
@@ -3138,63 +3136,26 @@ fn devour_pause_run(creation: [GraveyardCard; 2]) -> (DevourPauseRun, [ObjectId;
         scenario.add_basic_land(P0, ManaColor::Green),
         scenario.add_basic_land(P0, ManaColor::Green),
     ];
-    let giant = ids[creation
-        .iter()
-        .position(|&staged| staged == GraveyardCard::HillGiant)
-        .expect("Hill Giant is staged")];
     let mut runner = scenario.build();
     runner.cast(living_death).commit();
     pass_until_devour_choice(&mut runner);
 
-    let state = runner.state();
-    let giant_zone_at_pause = state.objects[&giant].zone;
-    let giant_entry_parked_at_pause = state
-        .deferred_triggers
-        .iter()
-        .filter_map(|context| match &context.pending.trigger_event {
-            Some(GameEvent::ZoneChanged {
-                object_id,
-                to: Zone::Battlefield,
-                record,
-                ..
-            }) if *object_id == giant => Some((context.pending.source_id, record.as_ref().clone())),
-            _ => None,
-        })
-        .collect();
-
+    let paused = runner.state().clone();
     runner
         .act(GameAction::SelectCards { cards: forests })
         .expect("P0 devours both Forests");
-    (
-        DevourPauseRun {
-            runner,
-            giant_zone_at_pause,
-            giant_entry_parked_at_pause,
-        },
-        ids,
-    )
+    (DevourPauseRun { runner, paused }, ids)
 }
 
-/// R-P3 — CR 400.7 + CR 603.2c + CR 603.6a: Living Death returns Hill Giant, then pauses on
-/// Famished Worldsire's devour choice (CR 614.12a), which it makes before the Worldsire enters.
-/// Impact Tremors' trigger for the Giant is parked in the first action with an unstamped copy of
-/// the Giant's entry; the answer completes the group, and the parked copy gets the same stamp as
-/// the Giant's ledger row. A raw and a trusted save after the answer restore, and the game then
-/// finishes resolving: the Worldsire has 6 counters.
-///
-/// Pre-existing defect outside this row's claim: the devour route delivers the Worldsire before
-/// its devour choice and collects its entry twice (Impact Tremors triggers three times and the
-/// Worldsire's own enters trigger twice, at base too), so this row asserts neither the
-/// Worldsire's zone at the pause nor P1's life total.
+/// R-P3 — CR 603.2c + CR 603.6a: Impact Tremors observes both simultaneous entries once
+/// the Devour choice completes. The two Tremors triggers and the Worldsire's own trigger
+/// keep the same stamped entry records as the ledger through a raw or trusted save.
 #[test]
-fn living_death_save_after_the_devour_pause_restores_the_parked_tremors_trigger() {
+fn living_death_save_after_the_devour_pause_restores_the_completed_entry_triggers() {
     let (run, [giant, worldsire]) = with_entry_order(
         [GraveyardCard::HillGiant, GraveyardCard::FamishedWorldsire],
         devour_pause_run,
     );
-
-    // Reach, at the pause: the Giant has entered, and Impact Tremors' trigger for the Giant is
-    // parked on an unstamped copy.
     let state = run.runner.state();
     let tremors = state
         .objects
@@ -3202,27 +3163,66 @@ fn living_death_save_after_the_devour_pause_restores_the_parked_tremors_trigger(
         .find(|obj| obj.name == "Impact Tremors")
         .expect("Impact Tremors is staged")
         .id;
-    assert_eq!(run.giant_zone_at_pause, Zone::Battlefield);
-    assert_eq!(
-        run.giant_entry_parked_at_pause.len(),
-        1,
-        "{:?}",
-        run.giant_entry_parked_at_pause
-    );
-    let (parked_source, parked_record) = &run.giant_entry_parked_at_pause[0];
-    assert_eq!(*parked_source, tremors);
-    assert!(parked_record.co_entered.is_empty(), "{parked_record:?}");
-    // Reach, after the answer: completion stamped the Giant's ledger row.
-    assert_eq!(
-        ledger_battlefield_entry(state, giant).co_entered,
-        vec![worldsire]
-    );
+
+    assert_eq!(run.paused.objects[&giant].zone, Zone::Battlefield);
+    assert!(ledger_battlefield_entry(&run.paused, giant)
+        .co_entered
+        .is_empty());
+    assert!(run
+        .paused
+        .deferred_triggers
+        .iter()
+        .all(|context| context.pending.source_id != tremors));
+    let life_before_triggers = run.runner.life(P1);
     for trusted in [false, true] {
         let restored = restore_round_trip(state, trusted)
             .unwrap_or_else(|error| panic!("trusted {trusted}: {error}"));
+        assert!(
+            matches!(&restored.waiting_for, WaitingFor::OrderTriggers { player: P0, triggers } if triggers.len() == 3)
+        );
+        let groups = &restored.pending_trigger_order.as_ref().unwrap().groups;
+        let mut actual = Vec::new();
+        for context in groups.iter().flat_map(|group| &group.triggers) {
+            let Some(GameEvent::ZoneChanged {
+                object_id,
+                to: Zone::Battlefield,
+                record,
+                ..
+            }) = &context.pending.trigger_event
+            else {
+                panic!(
+                    "expected a battlefield entry for {:?}",
+                    context.pending.source_id
+                );
+            };
+            let sibling = if *object_id == giant {
+                worldsire
+            } else {
+                giant
+            };
+            assert_eq!(record.co_entered, vec![sibling]);
+            assert_eq!(
+                record.as_ref(),
+                ledger_battlefield_entry(&restored, *object_id)
+            );
+            actual.push((context.pending.source_id, *object_id));
+        }
+        actual.sort();
+        let mut expected = [
+            (tremors, giant),
+            (tremors, worldsire),
+            (worldsire, worldsire),
+        ];
+        expected.sort();
+        assert_eq!(actual, expected, "trusted {trusted}");
         let mut restored = GameRunner::from_state(restored);
         restored.advance_until_stack_empty();
 
+        assert_eq!(
+            restored.life(P1),
+            life_before_triggers - 2,
+            "trusted {trusted}"
+        );
         assert_eq!(plus_one_counters(&restored, worldsire), 6);
         let forest_zones: Vec<Zone> = restored
             .state()
@@ -3400,7 +3400,10 @@ fn answer_until_priority(
                     .act(GameAction::ChooseReplacement { index: 0 })
                     .expect("order the replacements");
             }
-            WaitingFor::EffectZoneChoice { .. } => {
+            WaitingFor::ChooseFromZoneChoice {
+                player: P0, cards, ..
+            } => {
+                assert!(selection.iter().all(|id| cards.contains(id)));
                 prompts.push(Prompt::EffectZone);
                 runner
                     .act(GameAction::SelectCards {
@@ -4016,10 +4019,12 @@ fn ever_after_save_at_the_mimics_choice_keeps_the_announced_members() {
     for trusted in [false, true] {
         let restored = restore_round_trip(runner.state(), trusted)
             .unwrap_or_else(|error| panic!("trusted {trusted}: {error}"));
+        // CR 101.4c + CR 616.1 (this PR's staged population): the paused group is
+        // the staged owner's, not a `ChangeZone` frame's. Owner-approved
+        // precondition-only edit.
         let group = &restored
-            .active_change_zone_frame()
-            .and_then(|frame| frame.pending.as_ref())
-            .expect("the paused ChangeZone frame survives the restore")
+            .active_batch_delivery()
+            .expect("the paused staged population survives the restore")
             .logical_zone_change_group;
         assert_eq!(
             group.announced_members(),
@@ -4055,7 +4060,27 @@ fn ever_after_second_mimic_choice_is_not_preceded_by_a_replacement_choice() {
         .cast(ever_after)
         .target_objects(&[mimic_a, mimic_b])
         .commit();
-    pass_until_named_choice(&mut runner);
+    // Owner-approved sequencing edit (#10806 row; CR 101.4c + CR 616.1 + CR 614.12): this PR
+    // delivers Ever After's two Mimics as ONE staged population. P0 holds both as-enters
+    // decisions and first chooses which to make, so the ordering prompt precedes the
+    // creature-type choice.
+    for _ in 0..4 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementDecisionOrder { objects, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![objects[0]],
+                    })
+                    .expect("P0 makes the first announced Mimic's decision first");
+            }
+            WaitingFor::NamedChoice { .. } => break,
+            _ => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("priority passes before the creature-type choice");
+            }
+        }
+    }
     assert_eq!(runner.state().objects[&mimic_a].zone, Zone::Graveyard);
     runner
         .act(GameAction::ChooseOption {
@@ -4063,8 +4088,10 @@ fn ever_after_second_mimic_choice_is_not_preceded_by_a_replacement_choice() {
         })
         .expect("Mimic A names Zombie");
 
-    // Reach: A is on the battlefield and B is still in the graveyard; B's own choice is next.
-    assert_eq!(runner.state().objects[&mimic_a].zone, Zone::Battlefield);
+    // Reach: B's own choice is next. Owner-approved sequencing edit (CR 614.12 + CR 614.12a):
+    // the Mimics enter at the same time, each choice is made before its permanent enters, so
+    // both are still in the graveyard when B's choice is asked (they enter together after it).
+    assert_eq!(runner.state().objects[&mimic_a].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&mimic_b].zone, Zone::Graveyard);
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::NamedChoice { .. }),

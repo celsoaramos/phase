@@ -1,26 +1,31 @@
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_till, take_until};
-use nom::character::complete::{alpha1, multispace0};
-use nom::combinator::{all_consuming, eof, map, opt, peek, rest, value, verify};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
+use nom::character::complete::{alpha1, digit1, multispace0, space0, space1};
+use nom::combinator::{
+    all_consuming, eof, map, map_opt, map_res, opt, peek, recognize, rest, value, verify,
+};
 use nom::error::ParseError;
-use nom::multi::separated_list1;
+use nom::multi::{many1_count, separated_list1};
 use nom::sequence::{pair, preceded, separated_pair, terminated};
 use nom::Parser;
 
 use super::oracle_effect::imperative::{parse_discard_card_filter, parse_say_phrase_payment};
 use super::oracle_modal::split_short_label_prefix;
 use super::oracle_nom::bridge::nom_on_lower;
+use super::oracle_nom::context::ParseContext;
+use super::oracle_nom::error::{OracleError, OracleResult};
 use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::{scan_contains, split_once_on};
 use super::oracle_nom::quantity as nom_quantity;
 use super::oracle_nom::target::{
-    parse_cost_self_reference, parse_cost_self_reference_for, split_counted_return_to_hand_object,
-    CostChannel, CountedReturnObject,
+    parse_cost_self_reference, parse_cost_self_reference_for, parse_self_reference,
+    split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{
-    distribute_shared_properties, fold_article_led_type_union, parse_shared_quality, parse_target,
-    parse_type_phrase_folding,
+    distribute_shared_properties, fold_article_led_type_union, parse_shared_quality,
+    parse_synthetic_target, parse_synthetic_target_with_ctx, parse_target,
+    parse_type_phrase_folding, target_filter_has_meaningful_content,
 };
 use super::oracle_util::parse_count_expr;
 use super::oracle_util::parse_creature_subtype;
@@ -29,26 +34,26 @@ use super::oracle_util::parse_number;
 use super::oracle_util::CountWord;
 use super::oracle_util::TextPair;
 use crate::types::ability::{
-    AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, ChoiceType, Comparator,
-    ControllerRef, CostReduction, CounterCostSelection, FilterProp, ObjectProperty, PlayerScope,
-    QuantityExpr, QuantityRef, SacrificeCost, SacrificeRequirement, TapCreaturesRequirement,
-    TargetFilter, TypedFilter, EXILE_COST_X, REMOVE_COUNTER_COST_ALL,
-    REMOVE_COUNTER_COST_ANY_NUMBER, REMOVE_COUNTER_COST_X,
+    AbilityCost, AggregateFunction, AttachmentReferent, BeholdCostAction, BlightCount, ChoiceType,
+    Comparator, ControllerRef, CostObjectCount, CostReduction, CounterCostSelection, FilterProp,
+    ObjectProperty, PlayerFilter, PlayerRelation, PlayerScope, QuantityExpr, QuantityRef,
+    SacrificeCost, SacrificeRequirement, TapCreaturesRequirement, TargetFilter, TypedFilter,
+    EXILE_COST_ANY_NUMBER, EXILE_COST_X, REMOVE_COUNTER_COST_ALL, REMOVE_COUNTER_COST_ANY_NUMBER,
+    REMOVE_COUNTER_COST_X,
 };
 use crate::types::counter::parse_counter_match;
 use crate::types::zones::Zone;
 
-/// Parse the cost portion before `:` in an Oracle activated ability.
-/// Input: the raw text before the colon, e.g., "{T}", "{2}{W}, Sacrifice a creature", "Pay 3 life".
+/// Parse a source-authored additional, alternative, or keyword cost.
 /// Returns an AbilityCost (possibly Composite for multi-part costs).
 ///
-/// CR 602.1a: this is the source-cost channel ([`CostChannel::SourceCost`]) —
-/// a cost the source's own text imposes; in its sacrifice and exile legs a bare
+/// On [`CostChannel::SourceCost`], in sacrifice and exile legs a bare
 /// "it" names the source the same clause named first. The five `behold … and
 /// exile it` additional costs, whose "it" is the beheld card, never reach this
 /// function: `parse_additional_cost_line` hands them whole to
-/// [`parse_single_cost`], whose `parse_behold_cost` arm consumes them before any
-/// leg arm runs (here `split_cost_parts` would split them at " and " first). A
+/// [`parse_single_cost_in`] on [`CostChannel::SpellAdditionalCost`], whose
+/// `parse_behold_cost` arm consumes them before any leg arm runs (here
+/// `split_cost_parts` would split them at " and " first). A
 /// resolving ability's own optional payment ("you may <cost>. When/If you do,
 /// …", CR 118.12 + CR 603.12), whose object pronoun names something that
 /// ability's text introduced, must go through [`parse_oracle_cost_in`] with
@@ -63,24 +68,41 @@ pub(crate) fn parse_oracle_cost_in(text: &str, channel: CostChannel) -> AbilityC
     let text = text.trim();
     let lower = text.to_lowercase();
 
-    if let Some(cost) = parse_oxford_mana_alternatives_nom(&lower)
-        .or_else(|| parse_binary_cost_alternatives_nom(&lower, channel))
-    {
+    if let Some(cost) = parse_oxford_mana_alternatives_nom(&lower) {
         return cost;
     }
 
-    parse_oracle_cost_no_or(text, channel)
+    let parts = split_cost_parts(text);
+    if let Some(cost) = parts
+        .alternative
+        .and_then(|(left, right)| parse_binary_cost_alternatives_nom(left, right, channel))
+    {
+        return cost;
+    }
+    parse_cost_components(text, parts.components, channel)
+}
+
+/// Parse the entire cost before the colon of an activated ability (CR 602.1a).
+pub(crate) fn parse_activation_cost(text: &str) -> AbilityCost {
+    parse_oracle_cost_in(text, CostChannel::ActivatedAbility)
 }
 
 /// CR 118.12: parse exactly two top-level cost alternatives with full input
 /// consumption. Typed-leaf validation prevents noun filters containing "or"
 /// from becoming payment branches.
-fn parse_binary_cost_alternatives_nom(text: &str, channel: CostChannel) -> Option<AbilityCost> {
-    let (left, right) = split_binary_cost_legs(text, " or ")?;
-    let costs = vec![
-        parse_oracle_cost_no_or(left, channel),
-        parse_oracle_cost_no_or(right, channel),
-    ];
+fn parse_binary_cost_alternatives_nom(
+    left: &str,
+    right: &str,
+    channel: CostChannel,
+) -> Option<AbilityCost> {
+    let (left, right) = validate_binary_cost_legs(left, right)?;
+    let costs = [left, right]
+        .into_iter()
+        .map(|leg| {
+            let lower = leg.to_lowercase();
+            parse_cost_components(&lower, split_cost_parts(&lower).components, channel)
+        })
+        .collect::<Vec<_>>();
     costs
         .iter()
         .all(is_concrete_cost_leg)
@@ -88,29 +110,31 @@ fn parse_binary_cost_alternatives_nom(text: &str, channel: CostChannel) -> Optio
 }
 
 /// CR 601.2f + CR 601.2h: two " and "-joined costs are both part of the total cost and both paid.
+#[cfg(test)]
 pub(crate) fn parse_binary_cost_conjunction_nom(text: &str) -> Option<AbilityCost> {
-    let (left, right) = split_binary_cost_legs(text, " and ")?;
-    let costs = vec![parse_single_cost(left), parse_single_cost(right)];
+    parse_binary_cost_conjunction_nom_in(text, CostChannel::SourceCost)
+}
+
+/// `parse_binary_cost_conjunction_nom` for a conjunction written on an
+/// explicit [`CostChannel`], so both legs are read with the same channel.
+pub(crate) fn parse_binary_cost_conjunction_nom_in(
+    text: &str,
+    channel: CostChannel,
+) -> Option<AbilityCost> {
+    let (_, (left, right)) = split_once_on(text, " and ").ok()?;
+    let (left, right) = validate_binary_cost_legs(left, right)?;
+    let costs = vec![
+        parse_single_cost_in(left, channel),
+        parse_single_cost_in(right, channel),
+    ];
     costs
         .iter()
         .all(is_concrete_cost_leg)
         .then_some(AbilityCost::Composite { costs })
 }
 
-/// Splits `text` into exactly two non-empty legs at the first `delimiter`; a
-/// leg ending in ',' belongs to a longer list, so the split declines.
-fn split_binary_cost_legs<'a>(
-    text: &'a str,
-    delimiter: &'static str,
-) -> Option<(&'a str, &'a str)> {
-    type E<'a> = super::oracle_nom::error::OracleError<'a>;
-    let (_, (left, right)) = all_consuming(separated_pair(
-        take_until::<_, _, E<'_>>(delimiter),
-        tag(delimiter),
-        rest,
-    ))
-    .parse(text)
-    .ok()?;
+/// A leg ending in a comma belongs to a longer list.
+fn validate_binary_cost_legs<'a>(left: &'a str, right: &'a str) -> Option<(&'a str, &'a str)> {
     if left.is_empty()
         || right.is_empty()
         || left.trim_end().ends_with(',')
@@ -167,7 +191,7 @@ fn parse_oxford_mana_alternatives_nom(text: &str) -> Option<AbilityCost> {
 /// drop) rather than silently attaching a wrong or partially payable cost.
 pub(crate) fn parse_gerund_cost(phrase: &str) -> AbilityCost {
     let original = phrase.trim();
-    let parts = split_cost_parts(original);
+    let parts = split_cost_parts(original).components;
     let Some((first, rest)) = parts.split_first() else {
         return AbilityCost::Unimplemented {
             description: original.to_string(),
@@ -267,11 +291,8 @@ fn is_reveal_chosen_attribute_noop(part: &str) -> bool {
     ) || parse_creature_subtype(attr).is_some_and(|(_, len)| len == attr.len())
 }
 
-fn parse_oracle_cost_no_or(text: &str, channel: CostChannel) -> AbilityCost {
-    let text = text.trim();
-
-    // Split on ", " for composite costs
-    let parts = fixup_from_among_remove_counter_parts(split_cost_parts(text));
+fn parse_cost_components(text: &str, components: Vec<&str>, channel: CostChannel) -> AbilityCost {
+    let parts = fixup_from_among_remove_counter_parts(components);
     // Drop no-op "reveal the <chosen attribute> you chose" components so the
     // remaining cost list is exactly the real costs (e.g. a single Sacrifice),
     // never a Composite carrying a phantom reveal-Sacrifice. Keep the original
@@ -320,14 +341,50 @@ fn parse_half_life_cost_prefix(input: &str) -> super::oracle_nom::error::OracleR
     .parse(input)
 }
 
-fn split_cost_parts(text: &str) -> Vec<&str> {
+/// CR 205.2b: a permanent can satisfy any of its card types. Here commas
+/// and the terminal "or" list the alternatives for a single sacrifice.
+fn parse_comma_type_list(input: &str) -> OracleResult<'_, &str> {
+    recognize(verify(
+        nom_primitives::parse_core_type_disjunction,
+        |types: &[crate::types::card_type::CoreType]| types.len() >= 3,
+    ))
+    .parse(input)
+}
+
+fn after_sacrifice_type_list(component: &str) -> Option<&str> {
+    let (nouns, _) = tag_no_case::<_, _, OracleError<'_>>("sacrifice ")
+        .parse(component)
+        .ok()?;
+    nom_on_lower(nouns, &nouns.to_ascii_lowercase(), |s| {
+        value(
+            (),
+            preceded(nom_primitives::parse_article, parse_comma_type_list),
+        )
+        .parse(s)
+    })
+    .map(|((), tail)| tail)
+}
+
+struct CostParts<'a> {
+    components: Vec<&'a str>,
+    alternative: Option<(&'a str, &'a str)>,
+}
+
+fn split_cost_parts(text: &str) -> CostParts<'_> {
     let mut parts = Vec::new();
+    let mut alternative = None;
     let mut start = 0;
     let mut brace_depth = 0u32;
     let bytes = text.as_bytes();
     let mut i = 0;
 
     while i < text.len() {
+        if i == start {
+            if let Some(tail) = after_sacrifice_type_list(text[start..].trim_start()) {
+                i = text.len() - tail.len();
+                continue;
+            }
+        }
         let ch = text[i..].chars().next().expect("valid UTF-8");
         match ch {
             '{' => brace_depth += 1,
@@ -359,6 +416,13 @@ fn split_cost_parts(text: &str) -> Vec<&str> {
                 start = i + " and ".len();
                 i += " and ".len() - 1;
             }
+            ' ' if brace_depth == 0 && alternative.is_none() => {
+                if let Ok((right, _)) =
+                    tag_no_case::<_, _, OracleError<'_>>(" or ").parse(&text[i..])
+                {
+                    alternative = Some((&text[..i], right));
+                }
+            }
             _ => {}
         }
         i += ch.len_utf8();
@@ -367,7 +431,10 @@ fn split_cost_parts(text: &str) -> Vec<&str> {
     if !last.is_empty() {
         parts.push(last);
     }
-    parts
+    CostParts {
+        components: parts,
+        alternative,
+    }
 }
 
 /// CR 601.2b / CR 602.2b + CR 122.1: "Remove N counters from among [type],
@@ -445,7 +512,14 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                 self_scope: crate::types::ability::DiscardSelfScope::FromHand,
                 ..
             } => last_verb = Some(PrecedingVerb::Discard),
-            AbilityCost::Unimplemented { description } if last_verb.is_some() => {
+            // A committed sacrifice list has its own verb. If it declined,
+            // its complete component must survive as an unpayable cost.
+            AbilityCost::Unimplemented { description }
+                if last_verb.is_some()
+                    && after_sacrifice_type_list(description).is_none()
+                    && nom_on_lower(description, &description.to_lowercase(), tap_x_head)
+                        .is_none() =>
+            {
                 if description.trim().is_empty() {
                     continue;
                 }
@@ -512,7 +586,7 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                 if stripped.is_empty() {
                     continue;
                 }
-                let (filter, _) = parse_target(&format!("target {}", stripped));
+                let (filter, _) = parse_synthetic_target(&format!("target {}", stripped));
                 if matches!(filter, TargetFilter::Any) {
                     continue;
                 }
@@ -660,7 +734,7 @@ fn parse_behold_cost(lower: &str) -> Option<AbilityCost> {
     })
 }
 
-/// CR 701.4a (behold) + CR 601.2b/f (additional cost) + CR 400.7j: Parse the
+/// CR 701.4a (behold) + CR 601.2b/f (additional cost): Parse the
 /// SPELLED-OUT choose-or-reveal behold cost printed without the "behold" keyword.
 ///
 /// CR 701.4a: "Behold a [quality]" means "Reveal a [quality] card from your hand
@@ -691,8 +765,38 @@ fn parse_behold_cost(lower: &str) -> Option<AbilityCost> {
 /// `eligible_behold_choices`, so that card is handled by honest deferral, not
 /// here.
 fn parse_choose_or_reveal_behold_cost(lower: &str) -> Option<AbilityCost> {
-    let (choose_type_text, reveal_type_text) =
-        parse_choose_first_behold_legs(lower).or_else(|| parse_reveal_first_behold_legs(lower))?;
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    fn choose(input: &str) -> super::oracle_nom::error::OracleResult<'_, &str> {
+        preceded(
+            (tag("choose "), alt((tag("a "), tag("an ")))),
+            terminated(take_until(" you control"), tag(" you control")),
+        )
+        .parse(input)
+    }
+
+    fn reveal(input: &str) -> super::oracle_nom::error::OracleResult<'_, &str> {
+        preceded(
+            (tag("reveal "), alt((tag("a "), tag("an ")))),
+            terminated(
+                take_until(" card from your hand"),
+                tag(" card from your hand"),
+            ),
+        )
+        .parse(input)
+    }
+
+    let (_, (choose_type_text, reveal_type_text)) = all_consuming(terminated(
+        alt((
+            separated_pair(choose, tag(" or "), reveal),
+            map(
+                separated_pair(reveal, tag(" or "), choose),
+                |(reveal, choose)| (choose, reveal),
+            ),
+        )),
+        opt(tag::<_, _, E<'_>>(".")),
+    ))
+    .parse(lower)
+    .ok()?;
 
     let (choose_filter, choose_rem) = parse_type_phrase_folding(choose_type_text.trim());
     let (reveal_filter, reveal_rem) = parse_type_phrase_folding(reveal_type_text.trim());
@@ -873,8 +977,111 @@ pub fn parse_single_cost(text: &str) -> AbilityCost {
     parse_single_cost_in(text, CostChannel::SourceCost)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlightOperand {
+    Fixed(u32),
+    AnnouncedX,
+}
+
+pub(crate) fn parse_blight_head(input: &str) -> OracleResult<'_, &str> {
+    terminated(tag("blight"), peek(alt((tag(" "), eof)))).parse(input)
+}
+
+pub(crate) fn parse_blight_operand(input: &str) -> OracleResult<'_, BlightOperand> {
+    preceded(
+        tag("blight "),
+        alt((
+            map(map_res(digit1, str::parse::<u32>), BlightOperand::Fixed),
+            value(
+                BlightOperand::AnnouncedX,
+                terminated(tag("x"), peek(alt((tag("."), tag(" "), eof)))),
+            ),
+        )),
+    )
+    .parse(input)
+}
+
+pub(crate) fn parse_fixed_blight(input: &str) -> OracleResult<'_, u32> {
+    map_opt(parse_blight_operand, |operand| match operand {
+        BlightOperand::Fixed(count) => Some(count),
+        BlightOperand::AnnouncedX => None,
+    })
+    .parse(input)
+}
+
+fn tap_x_head(input: &str) -> OracleResult<'_, bool> {
+    preceded(
+        alt((tag("tap "), tag("tapped "))),
+        map(
+            pair(
+                opt(terminated(tag("up to"), space1)),
+                terminated(alt((tag("x"), tag("{x}"))), alt((space1, eof))),
+            ),
+            |(range, _)| range.is_none(),
+        ),
+    )
+    .parse(input)
+}
+
+fn tap_cost_filter(text: &str, count_word: CountWord) -> Option<TargetFilter> {
+    let target_text = format!("target {text}");
+    let (filter, remainder) = parse_synthetic_target(&target_text);
+    remainder.trim().is_empty().then(|| match count_word {
+        CountWord::SourceExclusion => distribute_shared_properties(filter, &[FilterProp::Another]),
+        CountWord::Plain => filter,
+    })
+}
+
+fn is_meaningful_tap_x_filter(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(filter) => {
+            filter.controller == Some(ControllerRef::You)
+                && (!filter.type_filters.is_empty()
+                    || filter
+                        .properties
+                        .iter()
+                        .any(|prop| *prop != FilterProp::Another))
+        }
+        TargetFilter::Or { filters } => {
+            !filters.is_empty() && filters.iter().all(is_meaningful_tap_x_filter)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn parse_minimum_sacrifice_quantifier(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        terminated(
+            alt((tag("one or more"), tag("at least one"))),
+            alt((space1, eof)),
+        ),
+    )
+    .parse(input)
+}
+
+/// Read the entire object phrase shared by a ranged sacrifice cost and its
+/// linked instructions. A selector or unparsed restriction cannot name the set.
+pub(super) fn parse_ranged_sacrifice_filter(filter_text: &str) -> Option<TargetFilter> {
+    let phrase = format!("target {filter_text}");
+    let mut ctx = ParseContext::default();
+    let (filter, remainder) = parse_synthetic_target_with_ctx(&phrase, &mut ctx);
+    (take_until::<_, _, OracleError<'_>>(". ")
+        .parse(filter_text)
+        .is_err()
+        && remainder.trim().is_empty()
+        && ctx.diagnostics.is_empty()
+        && ctx.target_selection_mode.is_chosen()
+        && matches!(
+            &filter,
+            TargetFilter::Typed(_) | TargetFilter::Or { .. } | TargetFilter::And { .. }
+        )
+        && target_filter_has_meaningful_content(&filter))
+    .then_some(filter)
+}
+
 /// [`parse_single_cost`] for a cost leg written on an explicit [`CostChannel`].
-fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
+pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
     type E<'a> = super::oracle_nom::error::OracleError<'a>;
     let text = text.trim();
     let lower = text.to_lowercase();
@@ -966,9 +1173,12 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
         }) {
             let filter_text = rest_after_any.trim().trim_end_matches('.');
             let target_phrase = format!("target {filter_text}");
-            let (filter, remainder) = parse_target(&target_phrase);
+            let (filter, remainder) = parse_synthetic_target(&target_phrase);
             if remainder.trim().is_empty() {
-                return AbilityCost::Sacrifice(SacrificeCost::count(filter, u32::MAX));
+                return AbilityCost::Sacrifice(SacrificeCost::new(
+                    filter,
+                    SacrificeRequirement::Variable,
+                ));
             }
         }
         // CR 701.21a: only permanents the payer controls can be sacrificed, so "all <filter>" names every such permanent; no count is chosen.
@@ -982,26 +1192,52 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 },
             };
         }
+        // CR 118.8 + CR 701.21a: this minimum belongs to a spell's additional
+        // cost. Refuse an unread filter before the legacy numeric fallback.
+        if channel == CostChannel::SpellAdditionalCost {
+            if let Some(((), filter_text)) =
+                nom_on_lower(rest, &rest_lower, parse_minimum_sacrifice_quantifier)
+            {
+                if let Some(filter) = parse_ranged_sacrifice_filter(filter_text) {
+                    return AbilityCost::Sacrifice(SacrificeCost::new(
+                        filter,
+                        SacrificeRequirement::ObjectCount {
+                            bounds: CostObjectCount::at_least(1),
+                        },
+                    ));
+                }
+                return AbilityCost::Unimplemented {
+                    description: text.to_string(),
+                };
+            }
+        }
+
         // Try to extract a numeric count: "sacrifice two creatures", "sacrifice three lands"
         // CR 107.3a: `X` in an activation or additional cost is chosen as part
         // of activating or casting, so preserve it as a variable cost marker.
-        let (use_count, filter_text) = if let Some(((), rest_after_x)) =
+        let (requirement, filter_text) = if let Some(((), rest_after_x)) =
             nom_on_lower(rest, &rest_lower, |i| value((), tag("x ")).parse(i))
         {
-            (u32::MAX, rest_after_x.trim().to_string())
+            (
+                SacrificeRequirement::Variable,
+                rest_after_x.trim().to_string(),
+            )
         } else if let Some((count, rest_after_count)) = parse_number(&rest_lower) {
             if count > 1 {
                 // Parsed a count > 1 — use it and strip the count from the filter text
-                (count, rest_after_count.trim().to_string())
+                (
+                    SacrificeRequirement::count(count),
+                    rest_after_count.trim().to_string(),
+                )
             } else {
                 // Count was 1 — treat as single sacrifice with article stripping
                 let stripped = strip_article(rest, &rest_lower);
-                (1, stripped.to_string())
+                (SacrificeRequirement::default(), stripped.to_string())
             }
         } else {
             // No number found — strip article
             let stripped = strip_article(rest, &rest_lower);
-            (1, stripped.to_string())
+            (SacrificeRequirement::default(), stripped.to_string())
         };
         // CR 205.2a: a sacrifice cost's filter may be a TYPE UNION whose right
         // conjunct leads with a determiner — "Sacrifice another creature or an
@@ -1032,7 +1268,7 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 description: text.to_string(),
             };
         };
-        return AbilityCost::Sacrifice(SacrificeCost::count(filter, use_count));
+        return AbilityCost::Sacrifice(SacrificeCost::new(filter, requirement));
     }
 
     // "Pay N life" / "Pay life equal to <dynamic quantity>" / "N life"
@@ -1096,16 +1332,22 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 )
                 .parse(after_n)
                 {
-                    if let Ok((_, qty)) =
-                        nom_quantity::parse_for_each_clause_ref_complete(for_each_clause)
-                    {
-                        return AbilityCost::PayLife {
+                    return match nom_quantity::parse_for_each_clause_ref_complete(for_each_clause) {
+                        Ok((_, qty)) => AbilityCost::PayLife {
                             amount: QuantityExpr::Multiply {
                                 factor: n as i32,
                                 inner: Box::new(QuantityExpr::Ref { qty }),
                             },
-                        };
-                    }
+                        },
+                        // CR 119.4 + CR 601.2f: a multiplier the quantity grammar
+                        // cannot read (a counter-kind census of a pronoun, whose
+                        // object this cost cannot bind, or any other unread
+                        // clause) is a gap — never the flat "Pay N life" with the
+                        // "for each" dropped, which would under-charge the cost.
+                        Err(_) => AbilityCost::Unimplemented {
+                            description: text.to_string(),
+                        },
+                    };
                 }
                 // Flat "Pay N life" — no " for each " tail.
                 // The cost word ends at end-of-text or a sentence boundary; a
@@ -1194,8 +1436,11 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
             };
         }
         // CR 107.3a + CR 118.8: "Exile X card(s) from your graveyard" — variable
-        // count announced during casting (Harvest Pyre). Ordered before the typed
-        // `parse_type_phrase_folding` arm, which cannot represent a bare zone with no filter.
+        // count announced during casting (Harvest Pyre). One "x " head feeds two
+        // forms: the unconditional bare-zone form, which has no filter to carry,
+        // and the typed form below, which is scoped to a spell's additional cost
+        // because the engine's activation path (`cost_needs_activation_x_announcement`)
+        // does not yet announce X for an activation's exile cost (CR 602.1a).
         if let Some(((), rest_after_x)) =
             nom_on_lower(rest, &rest_lower, |i| value((), tag("x ")).parse(i))
         {
@@ -1216,6 +1461,73 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                     count: EXILE_COST_X,
                     zone: Some(Zone::Graveyard),
                     filter: None,
+                };
+            }
+            // CR 118.8 + CR 107.3a + CR 601.2b: only a spell's additional cost
+            // announces this graveyard-exile X. An activation's pre-colon cost
+            // (CR 602.1a) keeps the numeric fallback's 0 until the engine models
+            // X announcement for this cost class.
+            if channel == CostChannel::SpellAdditionalCost {
+                // CR 107.3a + CR 601.2b: "Exile X <type> cards from your graveyard"
+                // (Haunting Misery, Chill Haunting) carries the same announced
+                // count with the printed type restriction. Gated on the filter's
+                // zone so a non-graveyard typed exile ("Exile X artifacts you
+                // control") keeps its existing parse.
+                let (filter, remainder) = parse_type_phrase_folding(rest_after_x);
+                if remainder.trim().is_empty()
+                    && extract_filter_zone(&filter) == Some(Zone::Graveyard)
+                {
+                    return AbilityCost::Exile {
+                        count: EXILE_COST_X,
+                        zone: Some(Zone::Graveyard),
+                        filter: Some(filter),
+                    };
+                }
+            }
+        }
+        // CR 601.2b + CR 602.2b: "Exile any number of <filter>" — the count is
+        // chosen while the spell is cast or the ability activated (March
+        // cycle, Gorex). Lowers to the typed exile cost with the any-number
+        // sentinel so the quantity survives into card data; previously this
+        // fell through to the EffectCost fallback and the engine had to
+        // re-derive "any number" from the ChangeZone shape. Ordered before
+        // the generic typed arm, whose fold cannot consume the "any number
+        // of" prefix. The aggregate-threshold sibling below
+        // (`try_parse_exile_with_aggregate_cost`) still wins its own shape:
+        // its trailing threshold clause leaves a non-empty remainder here.
+        if let Some(((), rest_after_any)) = nom_on_lower(rest, &rest_lower, |i| {
+            value((), tag("any number of ")).parse(i)
+        }) {
+            // CR 118.8: bare-zone sibling first — "card(s) from your
+            // graveyard" without a type filter (Painbringer) lowers with no
+            // filter, mirroring the counted bare-graveyard arm, so the fold
+            // below never sees the bare shape.
+            let after_any_lower = rest_after_any.to_lowercase();
+            if nom_on_lower(rest_after_any, &after_any_lower, |i| {
+                value(
+                    (),
+                    all_consuming(alt((
+                        tag("card from your graveyard"),
+                        tag("cards from your graveyard"),
+                    ))),
+                )
+                .parse(i)
+            })
+            .is_some()
+            {
+                return AbilityCost::Exile {
+                    count: EXILE_COST_ANY_NUMBER,
+                    zone: Some(Zone::Graveyard),
+                    filter: None,
+                };
+            }
+            let (filter, remainder) = parse_type_phrase_folding(rest_after_any);
+            if remainder.trim().is_empty() {
+                let zone = extract_filter_zone(&filter);
+                return AbilityCost::Exile {
+                    count: EXILE_COST_ANY_NUMBER,
+                    zone,
+                    filter: Some(filter),
                 };
             }
         }
@@ -1264,10 +1576,15 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
     }
 
     // "Blight N"
-    if let Some(((), rest)) = nom_on_lower(text, &lower, |i| value((), tag("blight ")).parse(i)) {
-        let rest_lower = rest.to_lowercase();
-        let count = parse_number(&rest_lower).map(|(n, _)| n).unwrap_or(1);
-        return AbilityCost::Blight { count };
+    if parse_blight_head(&lower).is_ok() {
+        return match all_consuming(parse_fixed_blight).parse(lower.as_str()) {
+            Ok((_, count)) => AbilityCost::Blight {
+                count: BlightCount::Fixed(count),
+            },
+            Err(_) => AbilityCost::Unimplemented {
+                description: text.to_string(),
+            },
+        };
     }
 
     // "Remove N {type} counter(s) from ~" or "Remove all {type} counters from ~"
@@ -1305,8 +1622,48 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
         }
     }
 
+    // CR 107.3a and CR 107.3f: the owner determines when the tap count is bound.
+    // Commit the X head before the generic cost and effect fallbacks.
+    if let Some((exact, tap_rest)) = nom_on_lower(text, &lower, tap_x_head) {
+        let tap_lower = tap_rest.to_lowercase();
+        let parsed = nom_on_lower(tap_rest, &tap_lower, |input| {
+            map(
+                terminated(
+                    opt(terminated(tag("other"), space1)),
+                    terminated(tag("untapped"), space1),
+                ),
+                |other| {
+                    if other.is_some() {
+                        CountWord::SourceExclusion
+                    } else {
+                        CountWord::Plain
+                    }
+                },
+            )
+            .parse(input)
+        });
+        let requirement = match channel {
+            CostChannel::ActivatedAbility => Some(TapCreaturesRequirement::AnnouncedX),
+            CostChannel::ResolutionPayment => Some(TapCreaturesRequirement::ResolutionX),
+            CostChannel::SourceCost | CostChannel::SpellAdditionalCost => None,
+        };
+        if let (true, Some(requirement), Some((word, filter_text))) = (exact, requirement, parsed) {
+            if let Some(filter) = tap_cost_filter(&filter_text.to_lowercase(), word)
+                .filter(is_meaningful_tap_x_filter)
+            {
+                return AbilityCost::TapCreatures {
+                    requirement,
+                    filter,
+                };
+            }
+        }
+        return AbilityCost::Unimplemented {
+            description: text.to_string(),
+        };
+    }
+
     // "Tap an untapped creature you control" / "Tap two untapped creatures you control"
-    // / "Tap another untapped creature you control" / "Tap X untapped [type] you control"
+    // / "Tap another untapped creature you control"
     if let Some(((), tap_rest)) = nom_on_lower(text, &lower, |i| {
         value((), alt((tag("tap "), tag("tapped ")))).parse(i)
     }) {
@@ -1328,15 +1685,6 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 .parse(i)
             }) {
             (1u32, r.to_lowercase(), word)
-        } else if let Some((word, r)) = nom_on_lower(tap_rest, &tap_lower, |i| {
-            // "X untapped [type]" — variable count, use u32::MAX as sentinel.
-            alt((
-                value(CountWord::Plain, tag("x untapped ")),
-                value(CountWord::SourceExclusion, tag("x other untapped ")),
-            ))
-            .parse(i)
-        }) {
-            (u32::MAX, r.to_lowercase(), word)
         } else if let Some((n, r)) = super::oracle_util::parse_number(&tap_lower) {
             let r = nom_on_lower(
                 &tap_rest[tap_lower.len() - r.len()..],
@@ -1355,21 +1703,14 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
             (0, String::new(), CountWord::Plain)
         };
 
-        if count > 0 {
-            let target_text = format!("target {filter_text}");
-            let (filter, remainder) = parse_target(&target_text);
-            if remainder.trim().is_empty() {
-                let filter = match count_word {
-                    CountWord::SourceExclusion => {
-                        distribute_shared_properties(filter, &[FilterProp::Another])
-                    }
-                    CountWord::Plain => filter,
-                };
-                return AbilityCost::TapCreatures {
-                    requirement: TapCreaturesRequirement::count(count),
-                    filter,
-                };
-            }
+        if let Some(filter) = (count > 0)
+            .then(|| tap_cost_filter(&filter_text, count_word))
+            .flatten()
+        {
+            return AbilityCost::TapCreatures {
+                requirement: TapCreaturesRequirement::count(count),
+                filter,
+            };
         }
     }
 
@@ -1447,27 +1788,45 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
         }
     }
 
-    // CR 118.3 + CR 119.3 + CR 115.10a: "have an opponent gain N life" — an effect
-    // performed as a cost (Invigorate). The opponent is CHOSEN by the payer during
-    // payment, not targeted. The effect fallback below happens to lower this text to
-    // the same value today, but only incidentally (via subject stripping); this arm
-    // is the explicit, tested authority for the recipient-cost shape that
-    // `AbilityCost::player_recipient_cost` recognizes.
-    if let Some((amount, _)) = nom_on_lower(text, &lower, |i| {
-        let (i, _) = (tag("have "), tag("an opponent ")).parse(i)?;
+    // CR 118.3 + CR 119.3 + CR 115.10a: "have an opponent gain N life" (Invigorate)
+    // and "have each other player gain N life" (Reverent Silence, Skyshroud Cutter)
+    // — an effect performed as a cost. "An opponent" is CHOSEN by the payer during
+    // payment, not targeted; "each other player" (CR 102.3: teammates included)
+    // reaches every player but the payer. This arm is the explicit, tested
+    // authority for the recipient-cost shapes `AbilityCost::player_recipient_cost`
+    // recognizes; the effect fallback below would lower "each other player" to a
+    // per-player scope the cost payer cannot perform.
+    if let Some(((recipient, amount), _)) = nom_on_lower(text, &lower, |i| {
+        let (i, recipient) = preceded(
+            tag("have "),
+            alt((
+                value(
+                    TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+                    tag("an opponent "),
+                ),
+                value(
+                    TargetFilter::PlayerMatching {
+                        player: Box::new(PlayerFilter::AllExcept {
+                            exclude: Box::new(PlayerFilter::Controller),
+                            relation: PlayerRelation::All,
+                        }),
+                    },
+                    tag("each other player "),
+                ),
+            )),
+        )
+        .parse(i)?;
         let (i, _) = alt((tag("gains "), tag("gain "))).parse(i)?;
         let (i, amount) = nom_primitives::parse_number(i)?;
         let (i, _) = (tag(" life"), opt(tag(".")), eof).parse(i)?;
-        Ok((i, amount))
+        Ok((i, (recipient, amount)))
     }) {
         return AbilityCost::EffectCost {
             effect: Box::new(crate::types::ability::Effect::GainLife {
                 amount: QuantityExpr::Fixed {
                     value: amount as i32,
                 },
-                player: TargetFilter::Typed(
-                    TypedFilter::default().controller(ControllerRef::Opponent),
-                ),
+                player: recipient,
             }),
         };
     }
@@ -1519,18 +1878,28 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 selection: crate::types::ability::CardSelectionMode::Chosen,
                 choice_optional: false,
                 reveal: true,
+                cardinality: crate::types::ability::ObjectSelectionCardinality::SINGLE,
             }),
         };
     }
 
-    // "Reveal this card from your hand" / "Reveal this card in your hand" — reveal self cost
+    // CR 701.20a: "Reveal this card / ~ from your hand" — the source reveals itself.
     if nom_on_lower(text, &lower, |i| {
         value(
             (),
-            alt((
-                tag("reveal this card from your hand"),
-                tag("reveal this card in your hand"),
-            )),
+            (
+                tag("reveal "),
+                alt((
+                    value((), tag("this card")),
+                    value(
+                        (),
+                        verify(parse_cost_self_reference, |f| {
+                            matches!(f, TargetFilter::SelfRef)
+                        }),
+                    ),
+                )),
+                alt((tag(" from your hand"), tag(" in your hand"))),
+            ),
         )
         .parse(i)
     })
@@ -1608,7 +1977,7 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
                 .unwrap_or(filter_raw)
                 .trim();
             let phrase = format!("target {filter_raw}");
-            let (filter, remainder) = parse_target(&phrase);
+            let (filter, remainder) = parse_synthetic_target(&phrase);
             if !remainder.trim().is_empty() {
                 return unimplemented();
             }
@@ -1709,6 +2078,16 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
         return cost;
     }
 
+    // CR 113.6m + CR 118.3: an explicit-origin self-to-library cost (Daniels,
+    // Temporal Agent's "Put this card from your graveyard on the bottom of your
+    // library") must not reach the EffectCost fallback, which would drop the
+    // origin and make the cost payable from the battlefield.
+    if nom_on_lower(text, &lower, self_library_cost_with_origin).is_some() {
+        return AbilityCost::Unimplemented {
+            description: text.to_string(),
+        };
+    }
+
     // CR 118.3: Fallback — try parsing the cost text as an effect. Many
     // activation costs are structurally identical to effects ("Put a -1/-1
     // counter on ~", "Return a land you control to its owner's hand") and
@@ -1727,6 +2106,32 @@ fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityCost {
     AbilityCost::Unimplemented {
         description: text.to_string(),
     }
+}
+
+/// CR 113.6m + CR 118.3: a cost that moves the source out of a named zone
+/// functions only from that zone; `PutAtLibraryPosition` carries no origin, so
+/// the explicit-origin form is a strict failure until it does.
+///
+/// Matches (lowercase) "put <self> from your graveyard on (top of|the bottom
+/// of) (your|its owner's) library". "from your graveyard" is the only origin
+/// printed in the class; another origin zone is added as a further `alt` arm
+/// of that leg.
+fn self_library_cost_with_origin(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("put "),
+            verify(parse_self_reference, |filter| {
+                *filter == TargetFilter::SelfRef
+            }),
+            tag(" from your graveyard"),
+            alt((tag(" on top of "), tag(" on the bottom of "))),
+            alt((tag("your library"), tag("its owner's library"))),
+            opt(tag(".")),
+            eof,
+        ),
+    )
+    .parse(input)
 }
 
 /// CR 701.20a + CR 107.3a: Strict grammar for a counted reveal-from-hand
@@ -1873,7 +2278,7 @@ pub(crate) fn parse_discard_cost_body(text: &str, body: &str) -> Option<AbilityC
     // leading count token ("a "/"two ") and the remainder is the typed noun
     // phrase. Ordered before the plain `parse_number` arm so "two creature
     // cards" is not swallowed as an untyped count.
-    let (count, after_count) = parse_count_expr(body)?;
+    let (count, after_count) = parse_count_expr(body).ok()??;
     let noun = after_count.trim_start();
     if let Some(filter) = parse_discard_card_filter(noun) {
         return Some(AbilityCost::Discard {
@@ -2246,7 +2651,13 @@ fn ensure_another_sacrifice_filter(filter: TargetFilter, phrase: &str) -> Target
 /// channel, and the corpus proves it.
 fn parse_sacrifice_cost_filter(filter_text: &str) -> Option<TargetFilter> {
     let phrase = format!("target {filter_text}");
-    let (base, rest) = parse_target(&phrase);
+    let (base, rest) = parse_synthetic_target(&phrase);
+    let lower = filter_text.to_ascii_lowercase();
+    if let Ok((suffix, _)) = parse_comma_type_list(&lower) {
+        // Only the bare list is modeled here. The target grammar can consume
+        // a selection mode such as "chosen at random" outside its filter.
+        return (suffix.is_empty() && rest.trim().is_empty()).then_some(base);
+    }
     // ORDER IS LOAD-BEARING: `another` is applied to the LEFT conjunct and the
     // union is folded AFTER — see `fold_article_led_type_union`'s doc comment for
     // why an artifact-ified source may still pay the right conjunct of
@@ -2359,7 +2770,10 @@ fn sacrifice_filter_lost_a_restriction(filter: &TargetFilter, tail: &str) -> boo
 /// is deliberately just `~`: the recipient-anaphoric "attached to it" of
 /// `oracle_nom::quantity::parse_for_each_attached_to_source` has no recipient in
 /// a cost, and no corpus sacrifice cost uses it.
-fn fold_attached_to_source_rider(filter: TargetFilter, tail: &str) -> (TargetFilter, &str) {
+pub(crate) fn fold_attached_to_source_rider(
+    filter: TargetFilter,
+    tail: &str,
+) -> (TargetFilter, &str) {
     if !matches!(filter, TargetFilter::Typed(_)) {
         return (filter, tail);
     }
@@ -2566,6 +2980,9 @@ fn try_parse_energy_cost(lower: &str) -> Option<QuantityExpr> {
         .map(|((), rest)| rest)
         .unwrap_or(lower)
         .trim();
+    if let Ok((_, value)) = all_consuming(parse_fixed_energy_amount).parse(text) {
+        return Some(QuantityExpr::Fixed { value });
+    }
     // Count {e} symbols
     if scan_contains(text, "{e}") {
         let count = text.matches("{e}").count() as u32;
@@ -2592,6 +3009,17 @@ fn try_parse_energy_cost(lower: &str) -> Option<QuantityExpr> {
         }
     }
     None
+}
+
+pub(crate) fn parse_fixed_energy_amount(input: &str) -> OracleResult<'_, i32> {
+    alt((
+        map_res(many1_count(terminated(tag("{e}"), space0)), i32::try_from),
+        map_res(
+            terminated(nom_primitives::parse_number, preceded(space1, tag("{e}"))),
+            i32::try_from,
+        ),
+    ))
+    .parse(input)
 }
 
 /// Parse "return [count|article] <filter> to <its owner's hand | their owner's
@@ -2636,7 +3064,7 @@ fn try_parse_return_to_hand_cost(rest_lower: &str) -> Option<AbilityCost> {
     }
 
     let target_text = format!("target {filter_text}");
-    let (filter, rem) = parse_target(&target_text);
+    let (filter, rem) = parse_synthetic_target(&target_text);
     let filter = if rem.trim().is_empty() {
         filter
     } else {
@@ -2848,6 +3276,151 @@ mod tests {
     use crate::types::counter::CounterMatch;
     use crate::types::mana::{ManaCost, ManaCostShard};
 
+    fn assert_sacrifice_type_list(cost: &AbilityCost, expected: &[TypeFilter]) {
+        fn collect(filter: &TargetFilter, leaves: &mut Vec<TypeFilter>) {
+            match filter {
+                TargetFilter::Or { filters } if !filters.is_empty() => {
+                    for branch in filters {
+                        collect(branch, leaves);
+                    }
+                }
+                TargetFilter::Typed(typed)
+                    if typed.properties.is_empty() && typed.controller.is_none() =>
+                {
+                    match typed.type_filters.as_slice() {
+                        [TypeFilter::AnyOf(types)] if !types.is_empty() => {
+                            leaves.extend_from_slice(types)
+                        }
+                        [single] => leaves.push(single.clone()),
+                        _ => panic!("expected one disjunctive type per branch: {typed:?}"),
+                    }
+                }
+                other => panic!("expected a typed disjunction: {other:?}"),
+            }
+        }
+        let AbilityCost::Sacrifice(sacrifice) = cost else {
+            panic!("expected one sacrifice: {cost:?}")
+        };
+        assert_eq!(sacrifice.requirement.fixed_count(), Some(1));
+        let mut types = Vec::new();
+        collect(&sacrifice.target, &mut types);
+        assert_eq!(types, expected);
+    }
+
+    #[test]
+    fn sacrifice_type_list_preserves_all_alternatives() {
+        use TypeFilter::*;
+        assert_sacrifice_type_list(
+            &parse_oracle_cost("Sacrifice an artifact, creature, or land"),
+            &[Artifact, Creature, Land],
+        );
+        assert_sacrifice_type_list(
+            &parse_oracle_cost(
+                "Sacrifice an artifact, creature, enchantment, land or planeswalker",
+            ),
+            &[Artifact, Creature, Enchantment, Land, Planeswalker],
+        );
+    }
+
+    #[test]
+    fn sacrifice_type_list_keeps_adjacent_costs() {
+        for text in [
+            "{1}, Sacrifice an artifact, creature, or land, Discard a card",
+            "{1}, Sacrifice an artifact, creature or land and discard a card",
+        ] {
+            let AbilityCost::Composite { costs } = parse_oracle_cost(text) else {
+                panic!("expected three costs: {text}")
+            };
+            assert_eq!(costs.len(), 3);
+            assert_eq!(costs[0], parse_oracle_cost("{1}"));
+            assert_sacrifice_type_list(
+                &costs[1],
+                &[TypeFilter::Artifact, TypeFilter::Creature, TypeFilter::Land],
+            );
+            assert_eq!(costs[2], parse_oracle_cost("Discard a card"));
+        }
+        let AbilityCost::OneOf { costs } =
+            parse_oracle_cost("Sacrifice an artifact, creature, or land or pay 2 life")
+        else {
+            panic!("expected two alternative costs")
+        };
+        assert_eq!(costs.len(), 2);
+        assert_sacrifice_type_list(
+            &costs[0],
+            &[TypeFilter::Artifact, TypeFilter::Creature, TypeFilter::Land],
+        );
+        assert_eq!(costs[1], parse_oracle_cost("Pay 2 life"));
+        assert_eq!(
+            parse_oracle_cost("{1}, {T}, Sacrifice an artifact"),
+            AbilityCost::Composite {
+                costs: vec![
+                    parse_oracle_cost("{1}"),
+                    AbilityCost::Tap,
+                    parse_oracle_cost("Sacrifice an artifact")
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn sacrifice_type_list_declines_unread_restrictions() {
+        assert_sacrifice_type_list(
+            &parse_oracle_cost("Sacrifice an artifact, creature, or land"),
+            &[TypeFilter::Artifact, TypeFilter::Creature, TypeFilter::Land],
+        );
+        for text in [
+            "Sacrifice an artifact, creature, or land with a frobnosticator",
+            "Sacrifice an artifact, creature, or landlocked",
+            "Sacrifice an artifact, creature, or land with a frobnosticator chosen at random",
+            "Sacrifice an artifact, creature, or land chosen at random",
+        ] {
+            assert_eq!(
+                parse_oracle_cost(text),
+                AbilityCost::Unimplemented {
+                    description: text.to_string()
+                },
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn sacrifice_type_list_keeps_a_declined_explicit_cost_after_other_costs() {
+        let list = "Sacrifice an artifact, creature, or land";
+        let restricted = format!("{list} with a frobnosticator");
+        for first in [
+            "{1}",
+            "Sacrifice a creature",
+            "Exile a card from your hand",
+            "Tap two untapped creatures you control",
+        ] {
+            let first_cost = parse_oracle_cost(first);
+            assert!(!first_cost.contains_unimplemented(), "{first}");
+            let AbilityCost::Composite { costs } = parse_oracle_cost(&format!("{first}, {list}"))
+            else {
+                panic!("expected two independent costs after {first}");
+            };
+            assert_eq!(costs.len(), 2);
+            assert_eq!(costs[0], first_cost);
+            assert_sacrifice_type_list(
+                &costs[1],
+                &[TypeFilter::Artifact, TypeFilter::Creature, TypeFilter::Land],
+            );
+            assert_eq!(
+                parse_oracle_cost(&format!("{first}, {restricted}")),
+                AbilityCost::Composite {
+                    costs: vec![
+                        first_cost,
+                        AbilityCost::Unimplemented {
+                            description: restricted.clone()
+                        }
+                    ]
+                },
+                "{first}"
+            );
+        }
+    }
+
     #[test]
     fn half_life_activation_cost_keeps_rounding_in_its_component() {
         for (text, expected) in [
@@ -2955,7 +3528,9 @@ mod tests {
             };
             assert_eq!(
                 *requirement,
-                SacrificeRequirement::Count { count: 1 },
+                SacrificeRequirement::ObjectCount {
+                    bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 }
+                },
                 "one permanent is sacrificed"
             );
             let TargetFilter::Or { filters } = target else {
@@ -3062,6 +3637,7 @@ mod tests {
         let AbilityCost::Sacrifice(SacrificeCost {
             target: plain_t,
             requirement,
+            ..
         }) = &plain
         else {
             panic!("expected a Sacrifice cost, got {plain:?}");
@@ -3550,7 +4126,10 @@ mod tests {
                 &costs[1],
                 AbilityCost::Sacrifice(SacrificeCost {
                     target: TargetFilter::Or { .. },
-                    requirement: SacrificeRequirement::Count { count: 1 },
+                    requirement: SacrificeRequirement::ObjectCount {
+                        bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 }
+                    },
+                    ..
                 })
             ),
             "the sacrifice leg must union artifact/creature at count 1, got {:?}",
@@ -3589,12 +4168,18 @@ mod tests {
             let AbilityCost::Sacrifice(SacrificeCost {
                 target: TargetFilter::Typed(TypedFilter { type_filters, .. }),
                 requirement,
+                ..
             }) = leg
             else {
                 panic!("S6 leg must be a typed Sacrifice, got {leg:?}");
             };
             assert_eq!(type_filters, &[expected]);
-            assert_eq!(requirement, &SacrificeRequirement::Count { count: 1 });
+            assert_eq!(
+                requirement,
+                &SacrificeRequirement::ObjectCount {
+                    bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 }
+                }
+            );
         }
     }
 
@@ -3671,7 +4256,7 @@ mod tests {
                     costs.iter().any(|c| matches!(
                         c,
                         AbilityCost::Sacrifice(sc)
-                            if matches!(sc.requirement, SacrificeRequirement::Count { count: 1 })
+                            if matches!(sc.requirement, SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 } })
                                 && matches!(&sc.target, TargetFilter::Typed(t)
                                     if t.controller == Some(ControllerRef::You))
                     )),
@@ -3755,7 +4340,7 @@ mod tests {
                     costs.iter().any(|c| matches!(
                         c,
                         AbilityCost::Sacrifice(sc)
-                            if matches!(sc.requirement, SacrificeRequirement::Count { count: 2 })
+                            if matches!(sc.requirement, SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::Exactly { count: 2 } })
                                 && matches!(&sc.target, TargetFilter::Typed(t)
                                     if t.controller == Some(ControllerRef::You)
                                         && t.properties.contains(&FilterProp::Another))
@@ -3778,7 +4363,7 @@ mod tests {
                 assert!(costs.iter().all(|c| matches!(
                     c,
                     AbilityCost::Sacrifice(sc)
-                        if matches!(sc.requirement, SacrificeRequirement::Count { count: 1 })
+                        if matches!(sc.requirement, SacrificeRequirement::ObjectCount { bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 } })
                 )));
             }
             other => panic!("expected Composite, got {other:#?}"),
@@ -4233,6 +4818,7 @@ mod tests {
             matches!(&digger, AbilityCost::Sacrifice(SacrificeCost {
                 target: TargetFilter::Typed(tf),
                 requirement,
+                ..
             }) if requirement.fixed_count() == Some(1)
                 && tf.type_filters == vec![TypeFilter::Land]
                 && !tf.properties.is_empty()),
@@ -4388,7 +4974,7 @@ mod tests {
             AbilityCost::Sacrifice(cost) => {
                 assert_eq!(
                     cost.requirement,
-                    crate::types::ability::SacrificeRequirement::Count { count: u32::MAX }
+                    crate::types::ability::SacrificeRequirement::Variable
                 );
                 assert!(matches!(
                     cost.target,
@@ -4433,11 +5019,13 @@ mod tests {
         };
         assert_eq!(
             requirement("Sacrifice a creature"),
-            SacrificeRequirement::Count { count: 1 }
+            SacrificeRequirement::ObjectCount {
+                bounds: crate::types::ability::CostObjectCount::Exactly { count: 1 }
+            }
         );
         assert_eq!(
             requirement("Sacrifice any number of creatures"),
-            SacrificeRequirement::Count { count: u32::MAX }
+            SacrificeRequirement::Variable
         );
         assert!(matches!(
             parse_single_cost("Sacrifice all creatures you control that are quantically entangled"),
@@ -4451,7 +5039,7 @@ mod tests {
             AbilityCost::Sacrifice(cost) => {
                 assert_eq!(
                     cost.requirement,
-                    crate::types::ability::SacrificeRequirement::Count { count: u32::MAX }
+                    crate::types::ability::SacrificeRequirement::Variable
                 );
                 assert!(matches!(
                     cost.target,
@@ -4476,6 +5064,61 @@ mod tests {
                 filter: None,
             }
         );
+    }
+
+    /// CR 602.1a + CR 107.3a: an activated ability's pre-colon cost keeps the
+    /// base numeric fallback for "Exile X <type> cards from your graveyard"
+    /// (Winter, Cursed Rider's Exhaust). The announced-X marker is scoped to a
+    /// spell's additional cost (`CostChannel::SpellAdditionalCost`).
+    #[test]
+    fn cost_activation_exile_x_artifact_cards_from_graveyard_keeps_base_zero() {
+        match parse_oracle_cost("{2}{U}{B}, {T}, Exile X artifact cards from your graveyard") {
+            AbilityCost::Composite { costs } => {
+                let Some(AbilityCost::Exile {
+                    count,
+                    zone,
+                    filter,
+                }) = costs
+                    .iter()
+                    .find(|cost| matches!(cost, AbilityCost::Exile { .. }))
+                else {
+                    panic!("expected the exile leg: {costs:?}")
+                };
+                assert_eq!(*count, 0, "activation keeps the base numeric fallback");
+                assert_eq!(*zone, Some(Zone::Graveyard));
+                let Some(TargetFilter::Typed(tf)) = filter else {
+                    panic!("the artifact restriction must survive as a typed filter");
+                };
+                assert!(tf.type_filters.contains(&TypeFilter::Artifact));
+                assert!(tf.properties.contains(&FilterProp::InZone {
+                    zone: Zone::Graveyard
+                }));
+            }
+            other => panic!("Expected Composite exhaust cost, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cost_exile_x_typed_non_graveyard_keeps_its_existing_parse() {
+        // Drives the same input through the channel that owns the typed
+        // X-exile gate (CR 107.3a + CR 601.2b), so a dropped graveyard
+        // predicate in that gate turns this input into the X/graveyard form
+        // and fails the assertions below.
+        match parse_single_cost_in(
+            "Exile X artifacts you control",
+            CostChannel::SpellAdditionalCost,
+        ) {
+            AbilityCost::Exile {
+                count,
+                zone,
+                filter,
+            } => {
+                assert_ne!(count, EXILE_COST_X);
+                assert_ne!(zone, Some(Zone::Graveyard));
+                assert!(matches!(filter, Some(TargetFilter::Typed(_))));
+            }
+            other => panic!("Expected Exile cost, got {other:?}"),
+        }
     }
 
     #[test]
@@ -4563,6 +5206,36 @@ mod tests {
                 },
             }
         );
+    }
+
+    /// CR 119.4 + CR 601.2f: a "Pay N life for each <clause>" whose clause the
+    /// quantity grammar cannot read — here the counter-kind census of a
+    /// pronoun, whose object a cost cannot bind — is an explicit gap, never the
+    /// flat "Pay N life" with the multiplier dropped (which under-charges).
+    #[test]
+    fn cost_pay_life_with_an_unread_for_each_is_a_gap() {
+        // Reach guard: Hand of Vecna's printed multiplier still reads.
+        let (_, hand) = nom_quantity::parse_for_each_clause_ref_complete("card in your hand")
+            .expect("for-each clause");
+        assert_eq!(
+            parse_oracle_cost("Pay 1 life for each card in your hand"),
+            AbilityCost::PayLife {
+                amount: QuantityExpr::Multiply {
+                    factor: 1,
+                    inner: Box::new(QuantityExpr::Ref { qty: hand }),
+                },
+            }
+        );
+        for text in [
+            "Pay 1 life for each kind of counter on it",
+            "Pay 2 life for each kind of counter on them",
+        ] {
+            assert!(
+                matches!(parse_oracle_cost(text), AbilityCost::Unimplemented { .. }),
+                "{text:?}: {:?}",
+                parse_oracle_cost(text)
+            );
+        }
     }
 
     #[test]
@@ -5007,10 +5680,104 @@ mod tests {
     }
 
     #[test]
+    fn cost_exile_any_number_of_colored_cards_from_hand() {
+        // March of Otherworldly Light's cost phrase, verbatim: the "any
+        // number" quantity must survive as the typed sentinel, not fall
+        // through to the EffectCost fallback.
+        match parse_oracle_cost("Exile any number of white cards from your hand") {
+            AbilityCost::Exile {
+                count,
+                zone,
+                filter,
+            } => {
+                assert_eq!(count, EXILE_COST_ANY_NUMBER);
+                assert_eq!(zone, Some(crate::types::zones::Zone::Hand));
+                let Some(TargetFilter::Typed(typed)) = filter else {
+                    panic!("expected a typed exile filter");
+                };
+                assert_eq!(
+                    typed.controller,
+                    Some(crate::types::ability::ControllerRef::You)
+                );
+                assert!(typed.properties.iter().any(|p| matches!(
+                    p,
+                    FilterProp::HasColor {
+                        color: crate::types::mana::ManaColor::White
+                    }
+                )));
+            }
+            other => panic!("Expected Exile, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cost_exile_any_number_of_subtype_cards_from_graveyard() {
+        // Gorex, the Tombshell's cost phrase, verbatim: the graveyard sibling
+        // of the March shape lowers to the same sentinel with its own zone
+        // and filter.
+        match parse_oracle_cost("Exile any number of creature cards from your graveyard") {
+            AbilityCost::Exile {
+                count,
+                zone,
+                filter,
+            } => {
+                assert_eq!(count, EXILE_COST_ANY_NUMBER);
+                assert_eq!(zone, Some(crate::types::zones::Zone::Graveyard));
+                let Some(TargetFilter::Typed(typed)) = filter else {
+                    panic!("expected a typed exile filter");
+                };
+                assert!(typed
+                    .type_filters
+                    .iter()
+                    .any(|t| matches!(t, crate::types::ability::TypeFilter::Creature)));
+            }
+            other => panic!("Expected Exile, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cost_exile_any_number_bare_graveyard() {
+        // Painbringer's cost, verbatim: the bare-zone sibling lowers with no
+        // filter, mirroring the counted bare-graveyard arm.
+        match parse_oracle_cost("{T}, Exile any number of cards from your graveyard") {
+            AbilityCost::Composite { costs } => {
+                assert!(
+                    costs.iter().any(|cost| matches!(
+                        cost,
+                        AbilityCost::Exile {
+                            count,
+                            zone: Some(crate::types::zones::Zone::Graveyard),
+                            filter: None,
+                        } if *count == EXILE_COST_ANY_NUMBER
+                    )),
+                    "expected a bare any-number exile leg, got {costs:?}"
+                );
+            }
+            other => panic!("Expected Composite, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn cost_exile_any_number_matches_across_cost_channels() {
+        // The any-number exile production lives in the shared single-cost
+        // authority, so a resolution-time ("unless") phrasing of the March
+        // shape lowers identically rather than falling back to EffectCost.
+        assert_eq!(
+            parse_oracle_cost_in(
+                "Exile any number of white cards from your hand",
+                CostChannel::ResolutionPayment
+            ),
+            parse_oracle_cost("Exile any number of white cards from your hand")
+        );
+    }
+
+    #[test]
     fn cost_blight() {
         assert_eq!(
             parse_oracle_cost("Blight 2"),
-            AbilityCost::Blight { count: 2 }
+            AbilityCost::Blight {
+                count: BlightCount::Fixed(2)
+            }
         );
     }
 
@@ -5018,7 +5785,9 @@ mod tests {
     fn cost_blight_one() {
         assert_eq!(
             parse_oracle_cost("Blight 1"),
-            AbilityCost::Blight { count: 1 }
+            AbilityCost::Blight {
+                count: BlightCount::Fixed(1)
+            }
         );
     }
 
@@ -5436,14 +6205,28 @@ mod tests {
 
     #[test]
     fn cost_reveal_self_from_hand() {
-        assert_eq!(
-            parse_oracle_cost("Reveal this card from your hand"),
+        for text in [
+            "Reveal this card from your hand",
+            "Reveal this card in your hand",
+            "Reveal ~ from your hand",
+        ] {
+            assert_eq!(
+                parse_oracle_cost(text),
+                AbilityCost::Reveal {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    filter: None,
+                    shared_quality: None,
+                },
+                "{text}"
+            );
+        }
+        assert!(matches!(
+            parse_oracle_cost("Reveal a Dragon card from your hand"),
             AbilityCost::Reveal {
-                count: QuantityExpr::Fixed { value: 1 },
-                filter: None,
-                shared_quality: None,
+                filter: Some(_),
+                ..
             }
-        );
+        ));
     }
 
     /// CR 701.20a: revealing the source itself ("this creature", "~", "this card").
@@ -5481,10 +6264,9 @@ mod tests {
     /// dropping the clause (Illuminated Folio: "that share a color").
     #[test]
     fn cost_reveal_unrepresentable_forms_are_unimplemented() {
-        for text in [
-            "Reveal two cards from your hand that share a color",
-            "Reveal this creature card from your hand",
-        ] {
+        // "two cards from your hand that share a color" is represented
+        // (`shared_quality`, Illuminated Folio), so it is not listed here.
+        for text in ["Reveal this creature card from your hand"] {
             assert!(
                 matches!(parse_oracle_cost(text), AbilityCost::Unimplemented { .. }),
                 "{text} must be Unimplemented, got {:?}",
@@ -5918,7 +6700,12 @@ mod tests {
                 assert_eq!(costs.len(), 3);
                 assert!(matches!(costs[0], AbilityCost::Mana { .. }));
                 assert_eq!(costs[1], AbilityCost::Tap);
-                assert_eq!(costs[2], AbilityCost::Blight { count: 1 });
+                assert_eq!(
+                    costs[2],
+                    AbilityCost::Blight {
+                        count: BlightCount::Fixed(1)
+                    }
+                );
             }
             other => panic!("Expected Composite, got {:?}", other),
         }
@@ -6128,6 +6915,104 @@ mod tests {
         );
     }
 
+    /// CR 601.2f + CR 122.1: Deepwood Denizen — the rider counts +1/+1
+    /// counters summed over the controlled creature population.
+    #[test]
+    fn cost_reduction_for_each_counter_on_a_controlled_population() {
+        use crate::types::ability::{
+            ControllerRef, QuantityExpr, QuantityRef, TargetFilter, TypedFilter,
+        };
+        use crate::types::counter::CounterType;
+        use crate::types::statics::CostModifyMode;
+
+        let reduction = try_parse_cost_reduction(
+            "This ability costs {1} less to activate for each +1/+1 counter on creatures you control.",
+        )
+        .expect("Deepwood Denizen discount should parse");
+        assert_eq!(reduction.mode, CostModifyMode::Reduce);
+        assert_eq!(reduction.amount_per, 1);
+        assert_eq!(reduction.condition, None);
+        assert_eq!(
+            reduction.count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::CountersOnObjects {
+                    counter_type: Some(CounterType::Plus1Plus1),
+                    filter: TargetFilter::Typed(
+                        TypedFilter::creature().controller(ControllerRef::You)
+                    ),
+                },
+            },
+        );
+        // An unanchored population is declined: no cost reduction is produced.
+        assert!(
+            try_parse_cost_reduction(
+                "This ability costs {1} less to activate for each +1/+1 counter on creatures.",
+            )
+            .is_none(),
+            "an unanchored population must not produce a cost reduction"
+        );
+    }
+
+    /// CR 601.2c + CR 602.2b: Warrior's Blades — the equip discount counts the
+    /// +1/+1 counters on the creature the ability targets (Dragonfire Blade's
+    /// counter-kind sibling).
+    #[test]
+    fn cost_reduction_for_each_counter_on_creature_it_targets() {
+        use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef};
+        use crate::types::counter::CounterType;
+
+        let reduction = try_parse_cost_reduction(
+            "this ability costs {1} less to activate for each +1/+1 counter on the creature it targets",
+        )
+        .expect("Warrior's Blades equip discount should parse");
+        assert_eq!(reduction.amount_per, 1);
+        assert_eq!(reduction.condition, None);
+        assert_eq!(
+            reduction.count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::CountersOn {
+                    scope: ObjectScope::Target,
+                    counter_type: Some(CounterType::Plus1Plus1),
+                },
+            },
+        );
+    }
+
+    /// CR 122.1 + CR 601.2f: the activated-ability cost-modification rider
+    /// never reads a counter-kind census it cannot bind — the pronoun census,
+    /// the "different" and "of the kinds of" forms — as a type phrase: no
+    /// reduction is produced, so the sentence stays an explicit gap. The
+    /// census over a named population still reads.
+    #[test]
+    fn cost_reduction_declines_an_unbound_counter_kind_census() {
+        use crate::types::ability::{ControllerRef, TargetFilter, TypedFilter};
+
+        let population = try_parse_cost_reduction(
+            "This ability costs {1} less to activate for each kind of counter among creatures \
+             you control.",
+        )
+        .expect("reach guard: the population census reads on this route");
+        assert_eq!(
+            population.count,
+            QuantityExpr::Ref {
+                qty: QuantityRef::DistinctCounterKindsAmong {
+                    filter: TargetFilter::Typed(
+                        TypedFilter::creature().controller(ControllerRef::You)
+                    ),
+                },
+            },
+        );
+        for text in [
+            "This ability costs {1} less to activate for each kind of counter on it.",
+            "This ability costs {1} less to activate for each kind of counter on them.",
+            "This ability costs {1} more to activate for each kind of counter on it.",
+            "This ability costs {1} less to activate for each different kind of counter on it.",
+            "This ability costs {1} less to activate for each of the kinds of counters on it.",
+        ] {
+            assert_eq!(try_parse_cost_reduction(text), None, "{text:?}");
+        }
+    }
+
     /// #3223: the self cost-reduction *head* recognizer matches both the bare
     /// sentence and a sentence carrying a trailing "if [condition]" tail; it
     /// rejects unrelated effect sentences. Drives the upstream
@@ -6288,7 +7173,8 @@ mod tests {
                 reduction.count,
                 QuantityExpr::Ref {
                     qty: QuantityRef::Power {
-                        scope: ObjectScope::Source
+                        scope: ObjectScope::Source,
+                        ..
                     }
                 }
             ),
@@ -6419,13 +7305,104 @@ mod tests {
         }
     }
 
+    /// CR 118.3 + CR 119.3 + CR 102.3: "have each other player gain N life" is an
+    /// effect-as-cost reaching every player but the payer (Reverent Silence,
+    /// Skyshroud Cutter), teammates included.
+    #[test]
+    fn have_each_other_player_gain_life_cost_parses_to_each_recipient_cost() {
+        let expected = AbilityCost::EffectCost {
+            effect: Box::new(crate::types::ability::Effect::GainLife {
+                amount: QuantityExpr::Fixed { value: 6 },
+                player: TargetFilter::PlayerMatching {
+                    player: Box::new(PlayerFilter::AllExcept {
+                        exclude: Box::new(PlayerFilter::Controller),
+                        relation: PlayerRelation::All,
+                    }),
+                },
+            }),
+        };
+        for text in [
+            "have each other player gain 6 life",
+            "Have each other player gain 6 life.",
+            "have each other player gain six life",
+        ] {
+            assert_eq!(parse_oracle_cost(text), expected, "{text}");
+        }
+        match expected.player_recipient_cost() {
+            Some(crate::types::ability::PlayerRecipientCost::GainLife {
+                amount,
+                selection,
+                ..
+            }) => {
+                assert_eq!(amount, &QuantityExpr::Fixed { value: 6 });
+                assert_eq!(
+                    selection,
+                    crate::types::ability::CostRecipientSelection::Each
+                );
+            }
+            None => panic!("expected recipient cost, got {expected:?}"),
+        }
+    }
+
+    /// CR 113.6m + CR 118.3: Daniels, Temporal Agent's explicit-origin
+    /// self-to-library cost is a strict failure (the effect AST has no origin),
+    /// while Timestream Navigator's battlefield form still parses to the
+    /// effect cost the shared `is_self_library_position_cost` predicate admits.
+    #[test]
+    fn self_library_cost_with_origin_is_strict_failure() {
+        let daniels = parse_oracle_cost(
+            "{2}, Put this card from your graveyard on the bottom of your library",
+        );
+        let AbilityCost::Composite { costs } = &daniels else {
+            panic!("expected composite cost, got {daniels:?}");
+        };
+        assert!(
+            costs
+                .iter()
+                .any(|c| matches!(c, AbilityCost::Unimplemented { .. })),
+            "explicit-origin self library leg must be Unimplemented: {daniels:?}"
+        );
+
+        let navigator = parse_oracle_cost(
+            "{2}{U}{U}, {T}, Put this creature on the bottom of its owner's library",
+        );
+        let AbilityCost::Composite { costs } = &navigator else {
+            panic!("expected composite cost, got {navigator:?}");
+        };
+        let leg = costs
+            .iter()
+            .find(|c| matches!(c, AbilityCost::EffectCost { .. }))
+            .unwrap_or_else(|| panic!("expected an EffectCost leg: {navigator:?}"));
+        let AbilityCost::EffectCost { effect } = leg else {
+            unreachable!()
+        };
+        assert_eq!(
+            effect.as_ref(),
+            &crate::types::ability::Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                count: QuantityExpr::Fixed { value: 1 },
+                position: crate::types::ability::LibraryPosition::Bottom,
+                arranger: None,
+            }
+        );
+        assert!(leg.is_self_library_position_cost());
+    }
+
     /// Only the chosen-opponent gain shape is a recipient cost. The positive
     /// case is the reach-guard for every negative in this test.
     #[test]
     fn player_recipient_cost_recognizes_only_chosen_opponent_gain() {
         let cost = parse_oracle_cost("have an opponent gain 3 life");
         match cost.player_recipient_cost() {
-            Some(crate::types::ability::PlayerRecipientCost::GainLife { amount, recipient }) => {
+            Some(crate::types::ability::PlayerRecipientCost::GainLife {
+                amount,
+                recipient,
+                selection,
+            }) => {
+                assert_eq!(
+                    selection,
+                    crate::types::ability::CostRecipientSelection::ChosenOne
+                );
                 assert_eq!(amount, &QuantityExpr::Fixed { value: 3 });
                 assert_eq!(
                     recipient,
@@ -6480,7 +7457,6 @@ mod tests {
             None
         );
     }
-
     fn chosen_discard(filter: Option<TargetFilter>) -> AbilityCost {
         AbilityCost::Discard {
             count: QuantityExpr::Fixed { value: 1 },
@@ -6768,5 +7744,65 @@ mod tests {
                 ..
             }
         ));
+    }
+}
+
+#[cfg(test)]
+mod ranged_spell_sacrifice_tests {
+    use super::*;
+    use crate::types::ability::TypeFilter;
+
+    #[test]
+    fn spell_additional_sacrifice_quantifiers_keep_their_bounds_and_filter() {
+        for (quantifier, expected) in [
+            (
+                "one or more",
+                SacrificeRequirement::ObjectCount {
+                    bounds: CostObjectCount::at_least(1),
+                },
+            ),
+            // Plumb the Forbidden uses "one or more". The alternate wording
+            // is synthetic and checks that the synonym retains the same bounds.
+            (
+                "at least one",
+                SacrificeRequirement::ObjectCount {
+                    bounds: CostObjectCount::at_least(1),
+                },
+            ),
+            ("any number of", SacrificeRequirement::Variable), // Torgaar, Famine Incarnate
+            ("x", SacrificeRequirement::Variable),             // Eliminate the Competition
+        ] {
+            let input = format!("sacrifice {quantifier} creatures");
+            let AbilityCost::Sacrifice(cost) =
+                parse_single_cost_in(&input, CostChannel::SpellAdditionalCost)
+            else {
+                panic!("expected sacrifice cost for {input}");
+            };
+            assert_eq!(cost.requirement, expected);
+            assert!(matches!(cost.target, TargetFilter::Typed(typed)
+                if typed.type_filters == [TypeFilter::Creature]));
+        }
+    }
+
+    #[test]
+    fn ranged_spell_sacrifice_refuses_unread_filters_and_full_sentence_tails() {
+        // Plumb the Forbidden supplies the complete printed operand, and its
+        // follow-up is parsed at the declaration layer. These malformed inputs
+        // isolate rejection of missing or partially read filters and ensure
+        // the cost operand parser never consumes a separate sentence.
+        for phrase in [
+            "sacrifice one or more",
+            "sacrifice one or more unknownings",
+            "sacrifice one or more creatures chosen at random",
+            "sacrifice one or more creatures. When you do, draw two cards",
+        ] {
+            assert!(
+                matches!(
+                    parse_single_cost_in(phrase, CostChannel::SpellAdditionalCost),
+                    AbilityCost::Unimplemented { .. }
+                ),
+                "{phrase}"
+            );
+        }
     }
 }

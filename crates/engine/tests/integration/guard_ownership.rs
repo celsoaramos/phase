@@ -6,8 +6,8 @@
 //! then keep an EVENT-guarded body alive:
 //!
 //! - **O1a** — CR 614.1a + CR 608.2n: a graveyard-redirect rider that is the direct
-//!   `sub_ability` of an `Effect::CastFromZone`. Corpus-backed: V3/V4/V5 are verbatim
-//!   Torrential Gearhulk / Mission Briefing / Power Pack.
+//!   `sub_ability` of an `Effect::CastFromZone`, or metadata on a timed casting grant.
+//!   V3/V4/V5 are verbatim Torrential Gearhulk / Mission Briefing / Power Pack.
 //! - **O1b** — CR 608.2c + CR 614.1a: an exile rider that is the direct `sub_ability`
 //!   of an `Effect::Counter`. **A FORWARD GUARD WITH NO CORPUS MEMBER, and the arm's own
 //!   comment naming Force of Negation and No More Lies does not make it one.** Both print
@@ -43,8 +43,8 @@
 
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
 use engine::types::ability::{
-    AbilityCondition, AbilityDefinition, Effect, SpellStackToGraveyardReplacement, SubAbilityLink,
-    TargetFilter,
+    AbilityCondition, AbilityDefinition, CastingPermission, Effect,
+    SpellStackToGraveyardReplacement, SubAbilityLink, TargetFilter,
 };
 use engine::types::ability_visit::{
     visit_ability_def, visit_replacement, visit_static, visit_trigger,
@@ -113,10 +113,16 @@ source is prevented this way, Comeuppance deals that much damage to the source's
 // V11's fixture const is deleted with the row (see the "V11 — WITHDRAWN" block below).
 // The claim's surviving venue-S row carries its own copy of the guard sentence.
 
-/// V12 — Hallowed Moonlight, verbatim.
-const HALLOWED_MOONLIGHT: &str =
-    "Until end of turn, if a creature would enter and it wasn't cast, exile it instead.\nDraw a \
-card.";
+/// V12 — **DECLARED SYNTHETIC, two real donors, one composed pairing** (the V7s / V17
+/// convention). The frame — the leading "Until end of turn," window, the head EVENT guard
+/// with its "exile it instead" rider, and the following "Draw a card." line — is Hallowed
+/// Moonlight's printed text; the guard's gate "and it wasn't cast or no mana was spent to
+/// cast it" is Primeval Spawn's printed one. It keeps V12's routing (leading window, head
+/// EVENT guard with an exile rider, no parent, a following clause) while the resolution-
+/// install front door `parse_windowed_enter_wasnt_cast_exile_install` declines it: the
+/// shared builder's `all_consuming` grammar fails at " or no mana…".
+const UNOWNED_HEAD_ENTER_RIDER: &str = "Until end of turn, if a creature would enter and it \
+wasn't cast or no mana was spent to cast it, exile it instead.\nDraw a card.";
 
 /// V13p — Phyrexian Vindicator, verbatim.
 const PHYREXIAN_VINDICATOR: &str = "Flying\nIf damage would be dealt to this creature, prevent \
@@ -276,15 +282,15 @@ fn chain(def: &AbilityDefinition) -> Vec<&AbilityDefinition> {
 //
 //   * The clause is a STATE guard (CR 608.2c — no "would"), and under the amended rule
 //     only the EVENT reading gaps, so it falls through to base behaviour by design.
-//   * The guard is VACUOUS, not merely unowned: its truth condition is entailed by the
-//     effect it gates. `Effect::SearchLibrary`'s own doc says the trailing sentence "is
-//     the effect's own Shuffle sub-ability and is always reached in the multi-zone case
-//     because Library is in the set", and `swallow_check`'s escape for it says "the
-//     engine's SearchLibrary effect auto-shuffles, so the 'if' gates nothing". Gapping it
-//     would DELETE a correctly-represented instruction, and two pre-existing rows assert
-//     that `Shuffle` on this very sentence:
+//   * The guard is represented, not unowned: it lowers to `ScopedPlayerMatches`
+//     `PerformedActionThisWay { Controller, SearchedLibrary }` on the sentence's own `Shuffle`
+//     (`library_search_this_way.rs`), true only when the chain's own search looked through the
+//     library (a `CantSearchLibrary` effect leaves a graveyard-only search without it).
+//     Gapping it would DELETE a correctly-represented instruction, and two rows assert the
+//     gated `Shuffle` on this very sentence:
 //     `oracle_effect::tests::hunger_tide_rises_chapter_iv_sacrifice_search_put_chain` and
-//     `oracle_effect::tests::claim_jumper_parses_repeat_once_while_opponent_lands`.
+//     `oracle_effect::tests::claim_jumper_parses_repeat_once_while_opponent_lands` (the latter
+//     previously asserted the repeat, not the `Shuffle`, before the guard was lowered).
 //
 // The claim V1 was meant to carry — a non-candidate guard gaps at the seam with no body
 // emitted — is true of the EVENT reading, and V13 already carries exactly that claim at
@@ -334,32 +340,32 @@ fn v3_o1a_rider_under_its_cast_from_zone_owner_survives() {
     assert_no_live_guard_mark(&parsed, "V3");
 }
 
-/// V4. CR 608.2c + CR 614.1a + CR 608.2n: Mission Briefing's "You may cast it this turn"
-/// names the card chosen IN THE GRAVEYARD, so the cast is a lingering
-/// `CastFromZone { ParentTarget }` — the same owner Torrential Gearhulk's rider has — and
-/// the "would be put into your graveyard, exile it instead" rider is consumed by it, as in
-/// V3. (Before the MagicFinder fork's Mission Briefing fix the head was a
-/// `GrantCastingPermission` that consumed nothing and the body gapped; that parse left the
-/// chosen card uncastable and exiled Mission Briefing itself.)
+/// V4. Mission Briefing's grant carries the redirect for a future cast.
 #[test]
-fn v4_o1a_rider_under_mission_briefings_cast_from_zone_owner_survives() {
-    let parsed = parse(MISSION_BRIEFING, "Mission Briefing", &[], &["Sorcery"]);
+fn v4_o1a_body_is_consumed_by_timed_cast_grant() {
+    let parsed = parse(MISSION_BRIEFING, "Mission Briefing", &[], &["Instant"]);
 
-    // Reach-guard: the owning head the fix produces.
     assert!(
-        all_effects(&parsed)
-            .iter()
-            .any(|effect| matches!(effect, Effect::CastFromZone { .. })),
-        "V4 reach-guard: the CastFromZone head must be present"
-    );
-    assert!(
-        has_exile_parent_target_rider(&parsed),
-        "V4: the rider must survive as ChangeZone {{ Exile, ParentTarget }} under its owner"
+        all_effects(&parsed).iter().any(|effect| matches!(
+            effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    graveyard_replacement: Some(SpellStackToGraveyardReplacement::Exile),
+                    ..
+                },
+                ..
+            }
+        )),
+        "V4: the grant must carry the exile redirect"
     );
     assert!(
         gaps(&parsed).is_empty(),
-        "V4: an owned body gaps nowhere, got {:?}",
+        "V4: the owned rider gaps nowhere, got {:?}",
         gaps(&parsed)
+    );
+    assert!(
+        !has_exile_parent_target_rider(&parsed),
+        "V4: the rider belongs on the grant, with no immediate move"
     );
     assert_no_live_guard_mark(&parsed, "V4");
 }
@@ -719,11 +725,25 @@ fn v9_o2_is_an_ancestor_test_so_the_second_rider_survives() {
 // V12 — an unowned rider with no parent at all.
 // ---------------------------------------------------------------------------
 
-/// V12. Hallowed Moonlight's rider is the chain's *head*, so it has no parent effect to
-/// be owned by. It is read as a turn-scoped replacement of its own, never as a guard.
+/// V12. The rider is the chain's *head*, so it has no parent effect to be owned by. Any
+/// fall-through keeps it.
+///
+/// Rehomed from Hallowed Moonlight, which the resolution-install front door now lowers to a
+/// floating replacement (see `tests/integration/mistcaller_enter_wasnt_cast_exile.rs`). No
+/// printed card can host the claim any more: at the base of that change the only card with a
+/// leading-window `unparsed_replacement` exile-rider gap followed by a sibling clause was
+/// Hallowed Moonlight. Census: python over `client/public/card-data.json`, selecting
+/// abilities whose `effect` is `Unimplemented { name: "unparsed_replacement" }` with
+/// "exile it instead" in its description, `duration` set and a `sub_ability` present (base
+/// result: Hallowed Moonlight only). Hence the declared-synthetic fixture.
 #[test]
 fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
-    let parsed = parse(HALLOWED_MOONLIGHT, "Hallowed Moonlight", &[], &["Instant"]);
+    let parsed = parse(
+        UNOWNED_HEAD_ENTER_RIDER,
+        "Unowned Head Enter Rider",
+        &[],
+        &["Instant"],
+    );
 
     // Reach-guard: line routing still worked and the second printed line is intact.
     assert!(
@@ -732,19 +752,12 @@ fn v12_unowned_rider_with_no_parent_gaps_and_keeps_the_following_clause() {
             .any(|effect| matches!(effect, Effect::Draw { .. })),
         "V12 reach-guard: the printed \"Draw a card.\" must still be present and lowered"
     );
-    // The head rider is now read as its own turn-scoped replacement (CR 614.1a +
-    // CR 611.2a: "until end of turn, if a creature would enter and it wasn't cast,
-    // exile it instead"), installed by the spell — not a guard on a parent.
     assert!(
-        gaps(&parsed).is_empty(),
-        "V12: the turn-scoped rider is read, got {:?}",
-        gaps(&parsed)
-    );
-    assert!(
-        all_effects(&parsed)
+        gap_names(&parsed)
             .iter()
-            .any(|effect| matches!(effect, Effect::AddTargetReplacement { .. })),
-        "V12: the rider installs a turn-scoped replacement"
+            .any(|i| i == "unparsed_replacement"),
+        "V12: the EVENT-guarded rider must gap, got {:?}",
+        gaps(&parsed)
     );
     assert!(
         !has_exile_parent_target_rider(&parsed),
@@ -775,7 +788,7 @@ fn v13p_dispatcher_named_gap_is_not_re_derived_as_a_guard_gap() {
 
     let names = gap_names(&parsed);
     assert!(
-        names.contains(&"replacement_structure".to_string()),
+        names.iter().any(|i| i == "replacement_structure"),
         "V13p: the dispatcher must name this gap, got {:?}",
         gaps(&parsed)
     );

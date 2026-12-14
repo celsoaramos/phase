@@ -8,7 +8,7 @@ use crate::types::game_state::{
     GameState, PendingCounterAddition, PendingEffectResolved, UnrepresentablePolicy,
 };
 use crate::types::player::{PlayerCounterKind, PlayerId};
-use crate::types::proposed_event::{CounterPlacement, ProposedEvent};
+use crate::types::proposed_event::{CounterCause, CounterPlacement, ProposedEvent};
 use crate::types::resolved_commands::ResolvedPlayerEdit;
 
 /// The replacement-aware outcome of attempting to add player counters.
@@ -47,6 +47,7 @@ pub fn add_player_counter_with_replacement(
     player_id: PlayerId,
     counter_kind: PlayerCounterKind,
     count: u32,
+    cause: CounterCause,
     events: &mut Vec<GameEvent>,
 ) -> PlayerCounterAdditionOutcome {
     life::ordinary_settlement(
@@ -56,6 +57,7 @@ pub fn add_player_counter_with_replacement(
             player_id,
             counter_kind,
             count,
+            cause,
             UnrepresentablePolicy::IgnoreImpossible,
             events,
         ),
@@ -76,21 +78,33 @@ pub(crate) fn try_add_player_counter_with_replacement(
     player_id: PlayerId,
     counter_kind: PlayerCounterKind,
     count: u32,
+    cause: CounterCause,
     events: &mut Vec<GameEvent>,
 ) -> Result<PlayerCounterAdditionOutcome, LifeChangeUnrepresentable> {
     life::within_rejecting_ingress_window(state, |state, policy| {
-        add_player_counter_core(state, actor, player_id, counter_kind, count, policy, events)
+        add_player_counter_core(
+            state,
+            actor,
+            player_id,
+            counter_kind,
+            count,
+            cause,
+            policy,
+            events,
+        )
     })
 }
 
 /// The policy-parameterized player-counter add pipeline: replacement, then the
 /// shared settle step (`apply_player_counter_addition`).
+#[allow(clippy::too_many_arguments)]
 fn add_player_counter_core(
     state: &mut GameState,
     actor: PlayerId,
     player_id: PlayerId,
     counter_kind: PlayerCounterKind,
     count: u32,
+    cause: CounterCause,
     policy: UnrepresentablePolicy,
     events: &mut Vec<GameEvent>,
 ) -> Result<PlayerCounterAdditionOutcome, LifeChangeUnrepresentable> {
@@ -100,12 +114,15 @@ fn add_player_counter_core(
 
     // CR 122.1 + CR 614.17: Player-counter additions pass through the
     // replacement pipeline so "players can't get counters" effects can prevent
-    // the event before any player state is mutated.
+    // the event before any player state is mutated. The caller stamps the CR
+    // 614.16 cause: only it knows whether this is a resolving effect, a
+    // replacement or prevention, or neither (cost / turn-based action).
     let proposed = ProposedEvent::AddCounter {
         placement: CounterPlacement::Player {
             actor,
             player_id,
             counter_kind,
+            cause,
         },
         count,
         applied: HashSet::new(),
@@ -213,6 +230,7 @@ pub fn preview_player_counter_addition(
     player_id: PlayerId,
     counter_kind: PlayerCounterKind,
     count: u32,
+    cause: CounterCause,
 ) -> PlayerCounterAdditionPreview {
     if count == 0 {
         return PlayerCounterAdditionPreview::Applied { count };
@@ -223,6 +241,7 @@ pub fn preview_player_counter_addition(
             actor,
             player_id,
             counter_kind,
+            cause,
         },
         count,
         applied: HashSet::new(),
@@ -374,13 +393,18 @@ pub fn resolve(
         targeted
     };
 
+    // CR 101.3 + CR 800.4i: A departed event player can still supply last
+    // known information to the branch predicate, but cannot receive counters.
     let additions: Vec<_> = players
-        .iter()
+        .into_iter()
+        .filter(|&player_id| crate::game::players::is_alive(state, player_id))
         .map(|player_id| PendingCounterAddition::Player {
             actor: ability.controller,
-            player_id: *player_id,
+            player_id,
             counter_kind: *counter_kind,
             count: amount,
+            // CR 614.16: resolving-effect placements are eligible.
+            cause: CounterCause::ResolvingEffect,
         })
         .collect();
     let completion = PendingEffectResolved::new(EffectKind::GivePlayerCounter, ability.source_id);
@@ -390,12 +414,20 @@ pub fn resolve(
             player_id,
             counter_kind,
             count,
+            cause,
         } = addition
         else {
             continue;
         };
-        if add_player_counter_with_replacement(state, actor, player_id, counter_kind, count, events)
-            == PlayerCounterAdditionOutcome::NeedsChoice
+        if add_player_counter_with_replacement(
+            state,
+            actor,
+            player_id,
+            counter_kind,
+            count,
+            cause,
+            events,
+        ) == PlayerCounterAdditionOutcome::NeedsChoice
         {
             super::counters::stash_pending_counter_additions(
                 state,
@@ -494,13 +526,14 @@ pub(super) fn remove_player_counters_of_kind(
 
 /// CR 122.1: Remove every counter of every kind from the resolving
 /// target player(s). Covers "target opponent loses all counters" (Suncleanser)
-/// and "each opponent loses all counters" (Final Act). Clears both the
-/// dedicated `poison_counters` field (CR 104.3d routing, mirrored here) and
-/// every entry in the generic `player_counters` map. One
-/// `PlayerCounterChanged` event is emitted per journaled edit so animations and
-/// logs see an itemized record of the removal; a kind above `i32::MAX` is
-/// drained in several edits of at most `i32::MAX` each (the edit delta is
-/// `i32`).
+/// and "each opponent loses all counters" (Final Act). Clears the dedicated
+/// `poison_counters` field (CR 104.3d routing, mirrored here), the dedicated
+/// `energy` field (CR 107.14: energy counters are counters too), and every
+/// entry in the generic `player_counters` map. One `PlayerCounterChanged` (or,
+/// for energy, `EnergyChanged`) event is emitted per journaled edit so
+/// animations and logs see an itemized record of the removal; a kind above
+/// `i32::MAX` is drained in several edits of at most `i32::MAX` each (the edit
+/// delta is `i32`).
 pub fn resolve_lose_all(
     state: &mut GameState,
     ability: &ResolvedAbility,
@@ -551,15 +584,19 @@ pub fn resolve_lose_all(
 }
 
 /// CR 122.1: Zero out every counter kind on a single player. Poison counters
-/// live in their own field (CR 104.3d state-based action routing); every other
-/// kind is tracked in the `player_counters` map. Both paths drain to zero
-/// through `drain_player_counter_kind`, which emits one `PlayerCounterChanged`
-/// event per journaled edit so replay and UI can itemize what was removed.
+/// live in their own field (CR 104.3d state-based action routing), energy
+/// counters in theirs (CR 107.14), and every other kind in the
+/// `player_counters` map. Poison and the map drain through
+/// `drain_player_counter_kind` (one `PlayerCounterChanged` per journaled
+/// edit); energy drains through `drain_player_energy` (one `EnergyChanged` per
+/// journaled edit), so replay and UI can itemize what was removed.
 fn clear_all_player_counters(
     state: &mut GameState,
     player_id: PlayerId,
     events: &mut Vec<GameEvent>,
 ) {
+    drain_player_energy(state, player_id, events);
+
     let poison = state
         .players
         .iter()
@@ -582,6 +619,54 @@ fn clear_all_player_counters(
         .collect();
     for (counter_kind, count) in drained {
         drain_player_counter_kind(state, player_id, counter_kind, count, events);
+    }
+}
+
+/// CR 122.1 + CR 107.14: Remove every energy counter from a player. The removal
+/// goes through the same energy edit a payment of {E} uses, so it counts toward
+/// the player's "{E} you've paid or lost this turn" tally (Blaster Hulk, Izzet
+/// Generatorium). Each edit removes at most `life::max_representable_energy_spend`,
+/// which bounds both the `i32` edit delta and the tally's remaining room, with
+/// one `EnergyChanged` event per edit. When the tally has no room left, the
+/// rest cannot be recorded: that is the engine's numeric capacity, not a rules
+/// outcome, and it settles under the ordinary `IgnoreImpossible` policy.
+fn drain_player_energy(state: &mut GameState, player_id: PlayerId, events: &mut Vec<GameEvent>) {
+    loop {
+        let player = state
+            .players
+            .iter()
+            .find(|player| player.id == player_id)
+            .expect("counter target must be a live player");
+        if player.energy == 0 {
+            return;
+        }
+        let step = life::max_representable_energy_spend(player);
+        let applied = if step == 0 {
+            Err(LifeChangeUnrepresentable { player: player_id })
+        } else {
+            let delta = -crate::game::arithmetic::u32_to_i32_saturating(step);
+            life::apply_final_player_resource_edit(
+                state,
+                player_id,
+                ResolvedPlayerEdit::Energy { delta },
+            )
+            .map(|()| delta)
+        };
+        match applied {
+            Ok(delta) => events.push(GameEvent::EnergyChanged {
+                player: player_id,
+                delta,
+            }),
+            Err(unrepresentable) => {
+                let _ = life::settle_unrepresentable(
+                    state,
+                    unrepresentable,
+                    UnrepresentablePolicy::IgnoreImpossible,
+                    "lose all energy",
+                );
+                return;
+            }
+        }
     }
 }
 
@@ -642,7 +727,9 @@ mod tests {
             coin_branches: None,
             declares_chosen_group: None,
             reads_chosen_group: None,
+            linked_exile_role: None,
             declares_return_result: None,
+            instruction_card_type: None,
             reads_return_result: None,
             detached_remainder: crate::types::ability::DetachedRemainder::NoProducer,
             effect: Effect::GivePlayerCounter {
@@ -656,6 +743,7 @@ mod tests {
             target_chooser: None,
             source_id: ObjectId(1),
             cast_occurrence: None,
+            cycling_occurrence: None,
             source_incarnation: None,
             announced_source_incarnation: None,
             trigger_source: None,
@@ -669,6 +757,7 @@ mod tests {
             illegal_target_slots: Vec::new(),
             unjudged_target_slots: Vec::new(),
             illegal_local_target_slots: Vec::new(),
+            declared_player_target_slots: Vec::new(),
             targets: vec![],
             kind: AbilityKind::Spell,
             sub_ability: None,
@@ -678,6 +767,7 @@ mod tests {
             context: SpellContext::default(),
             optional_targeting: false,
             optional: false,
+            accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
             multi_target: None,
@@ -697,6 +787,7 @@ mod tests {
             ability_index: None,
             may_trigger_origin: None,
             repeat_for: None,
+            repeat_timing: crate::types::ability::RepeatForTiming::Sequential,
             min_x_value: 0,
             announced_x: None,
             cant_be_copied: false,
@@ -714,11 +805,13 @@ mod tests {
             target_reads: Default::default(),
             entry_onset: crate::types::ability::ContinuousEffectOnset::WhenFollowed,
             sibling_condition: crate::types::ability::SiblingCondition::Dependent,
+            instruction_join: Some(crate::types::ability::InstructionJoin::Own),
             modal: None,
             mode_abilities: vec![],
             parent_target_missing_reason: None,
             activation_cost_reduction: None,
             activation_record: None,
+            announced_usage_key: None,
             control_change_instruction: None,
         }
     }
@@ -866,7 +959,9 @@ mod tests {
             coin_branches: None,
             declares_chosen_group: None,
             reads_chosen_group: None,
+            linked_exile_role: None,
             declares_return_result: None,
+            instruction_card_type: None,
             reads_return_result: None,
             detached_remainder: crate::types::ability::DetachedRemainder::NoProducer,
             effect: Effect::LoseAllPlayerCounters { target },
@@ -876,6 +971,7 @@ mod tests {
             target_chooser: None,
             source_id: ObjectId(1),
             cast_occurrence: None,
+            cycling_occurrence: None,
             source_incarnation: None,
             announced_source_incarnation: None,
             trigger_source: None,
@@ -889,6 +985,7 @@ mod tests {
             illegal_target_slots: Vec::new(),
             unjudged_target_slots: Vec::new(),
             illegal_local_target_slots: Vec::new(),
+            declared_player_target_slots: Vec::new(),
             targets: vec![],
             kind: AbilityKind::Spell,
             sub_ability: None,
@@ -898,6 +995,7 @@ mod tests {
             context: SpellContext::default(),
             optional_targeting: false,
             optional: false,
+            accepted_counter_placement: None,
             optional_player: None,
             optional_for: None,
             multi_target: None,
@@ -917,6 +1015,7 @@ mod tests {
             ability_index: None,
             may_trigger_origin: None,
             repeat_for: None,
+            repeat_timing: crate::types::ability::RepeatForTiming::Sequential,
             min_x_value: 0,
             announced_x: None,
             cant_be_copied: false,
@@ -934,11 +1033,13 @@ mod tests {
             target_reads: Default::default(),
             entry_onset: crate::types::ability::ContinuousEffectOnset::WhenFollowed,
             sibling_condition: crate::types::ability::SiblingCondition::Dependent,
+            instruction_join: Some(crate::types::ability::InstructionJoin::Own),
             modal: None,
             mode_abilities: vec![],
             parent_target_missing_reason: None,
             activation_cost_reduction: None,
             activation_record: None,
+            announced_usage_key: None,
             control_change_instruction: None,
         }
     }
@@ -974,6 +1075,8 @@ mod tests {
         state.players[1]
             .player_counters
             .insert(PlayerCounterKind::Ticket, 1);
+        // CR 107.14: energy counters are counters too (Suncleanser's targeted route).
+        state.players[1].energy = 3;
 
         let mut ability = make_lose_all(TargetFilter::Any, PlayerId(0));
         ability.targets = vec![TargetRef::Player(PlayerId(1))];
@@ -999,8 +1102,91 @@ mod tests {
                 }
             )
         });
+        let energy_event = events.iter().any(|e| {
+            matches!(
+                e,
+                GameEvent::EnergyChanged {
+                    player: PlayerId(1),
+                    delta: -3,
+                }
+            )
+        });
         assert!(poison_event, "expected poison -5 event");
         assert!(ticket_event, "expected ticket -1 event");
+        assert!(energy_event, "expected energy -3 event");
+        assert_eq!(state.players[1].energy, 0);
+    }
+
+    fn energy_deltas(events: &[GameEvent], player: PlayerId) -> Vec<i32> {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                GameEvent::EnergyChanged { player: p, delta } if *p == player => Some(*delta),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// CR 122.1 + CR 107.14: energy counters are counters, so losing all counters
+    /// removes them (Final Act ruling: "Counters that players could have include
+    /// energy counters ..."). Removing them is losing them, so the amount counts
+    /// toward "{E} you've paid or lost this turn".
+    #[test]
+    fn lose_all_clears_energy_and_counts_it_as_lost() {
+        let mut state = GameState::default();
+        let mut events = Vec::new();
+        state.players[0].energy = 5;
+        state.players[0].poison_counters = 2;
+
+        let ability = make_lose_all(TargetFilter::Controller, PlayerId(0));
+        resolve_lose_all(&mut state, &ability, &mut events).unwrap();
+
+        assert_eq!(state.players[0].energy, 0);
+        assert_eq!(state.players[0].poison_counters, 0);
+        assert_eq!(state.players[0].energy_paid_or_lost_this_turn, 5);
+        assert_eq!(energy_deltas(&events, PlayerId(0)), vec![-5]);
+        // The other player is not in scope and keeps nothing it never had.
+        assert_eq!(state.players[1].energy_paid_or_lost_this_turn, 0);
+    }
+
+    /// CR 122.1 + CR 107.14: more energy than one `i32` edit can carry is removed in
+    /// several edits of at most `i32::MAX`, whose deltas sum to the true count, and the
+    /// whole amount counts as lost.
+    #[test]
+    fn lose_all_drains_energy_above_i32_max_in_bounded_edits() {
+        let mut state = GameState::default();
+        let mut events = Vec::new();
+        let energy = i32::MAX as u32 + 3;
+        state.players[0].energy = energy;
+
+        let ability = make_lose_all(TargetFilter::Controller, PlayerId(0));
+        resolve_lose_all(&mut state, &ability, &mut events).unwrap();
+
+        assert_eq!(state.players[0].energy, 0);
+        assert_eq!(energy_deltas(&events, PlayerId(0)), vec![-i32::MAX, -3]);
+        assert_eq!(state.players[0].energy_paid_or_lost_this_turn, energy);
+    }
+
+    /// CR 107.14: the per-turn paid-or-lost tally is a `u32`. When it has room for only
+    /// part of the energy, that part is removed and the rest is the engine's numeric
+    /// capacity limit (not a rules outcome): it is skipped under the ordinary
+    /// `IgnoreImpossible` policy, without a panic, and the other counter kinds are still
+    /// cleared.
+    #[test]
+    fn lose_all_energy_stops_at_a_saturated_paid_or_lost_tally() {
+        let mut state = GameState::default();
+        let mut events = Vec::new();
+        state.players[0].energy = 5;
+        state.players[0].energy_paid_or_lost_this_turn = u32::MAX - 2;
+        state.players[0].poison_counters = 4;
+
+        let ability = make_lose_all(TargetFilter::Controller, PlayerId(0));
+        resolve_lose_all(&mut state, &ability, &mut events).unwrap();
+
+        assert_eq!(energy_deltas(&events, PlayerId(0)), vec![-2]);
+        assert_eq!(state.players[0].energy, 3);
+        assert_eq!(state.players[0].energy_paid_or_lost_this_turn, u32::MAX);
+        assert_eq!(state.players[0].poison_counters, 0);
     }
 
     #[test]
@@ -1119,6 +1305,7 @@ mod tests {
             PlayerId(0),
             PlayerCounterKind::Experience,
             1,
+            CounterCause::ResolvingEffect,
             &mut events,
         );
 
@@ -1144,6 +1331,7 @@ mod tests {
             PlayerId(0),
             PlayerCounterKind::Experience,
             1,
+            CounterCause::ResolvingEffect,
             &mut events,
         );
         assert_eq!(experience(&state, PlayerId(0)), 3);
@@ -1169,6 +1357,7 @@ mod tests {
                 PlayerId(0),
                 PlayerCounterKind::Poison,
                 2,
+                CounterCause::ResolvingEffect,
             ),
             PlayerCounterAdditionPreview::Unsupported
         );
@@ -1186,6 +1375,7 @@ mod tests {
                 PlayerId(0),
                 PlayerCounterKind::Poison,
                 2,
+                CounterCause::ResolvingEffect,
             ),
             PlayerCounterAdditionPreview::Transformed { count: 4 }
         );

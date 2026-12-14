@@ -12,14 +12,17 @@ use super::ast::{with_clause_chain_duration, ClauseBoundary, ContinuationAst, Pa
 use super::context::PlayerAntecedents;
 use super::doc::{OracleDocBuilder, OracleSourceSpan, OracleUnitSource};
 use crate::parser::oracle_effect::lower::strip_trailing_duration;
+use crate::parser::oracle_nom::condition::AffirmativeReflexiveConnector;
 use crate::parser::oracle_nom::filter::ChosenColorGrantReference;
+use crate::parser::oracle_nom::primitives::scan_at_word_boundaries;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationManaPaymentRestriction, ActivationRestriction, ChoiceType, ChosenGroupId,
     ControllerRef, CostReduction, DelayedTriggerCondition, Duration, Effect, ExileConcealment,
-    ManaSpendPermission, MultiTargetSpec, OpponentMayScope, PlayerFilter, QuantityExpr,
-    QuantityRef, ReturnResultReadSpec, RoundingMode, SiblingCondition, SubAbilityLink,
-    TargetChoiceTiming, TargetFilter, TargetReadOrigin, TargetSelectionMode, UnlessPayModifier,
+    InstructionJoin, InstructionResultRead, ManaSpendPermission, MultiTargetSpec, OpponentMayScope,
+    PlayerFilter, QuantityExpr, QuantityRef, RepeatForTiming, RoundingMode, SiblingCondition,
+    SubAbilityLink, TargetChoiceTiming, TargetFilter, TargetReadOrigin, TargetSelectionMode,
+    TurnOrderAnchor, UnlessPayModifier,
 };
 use crate::types::keywords::Keyword;
 use crate::types::mana::ManaExpiry;
@@ -231,6 +234,8 @@ fn ability_definition_has_result_table_roll_die(def: &AbilityDefinition) -> bool
 /// for the one-line rule each obeys.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct AbilityShellIr {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pawprint_row: Option<crate::types::ability::PawprintRow>,
     /// CR 608.2c: how the lowered root attaches to its parent — a resolution step
     /// of the parent's instruction, or an independent following instruction that
     /// resolves even when an optional parent is declined.
@@ -427,10 +432,6 @@ fn is_zero(v: &u32) -> bool {
 // Boast, Exhaust, Forecast), each of which lists them in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(crate) enum ShellStage {
-    /// CR 106.6: normalize an activated mana ability's `instead` alternative
-    /// into the additional-mana delta used by the existing mana authority.
-    /// Runs `oracle::normalize_activated_mana_instead_delta`.
-    NormalizeActivatedManaInstead,
     /// CR 601.2f: fold a trailing self-referential "this ability costs {X} less
     /// to activate" node out of the `sub_ability` chain into `cost_reduction`.
     /// Runs `oracle::extract_cost_reduction_from_chain`.
@@ -583,6 +584,23 @@ pub(crate) enum DoesTheSameSubject {
 /// its output nodes by `ClauseId` within a chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub(crate) struct ClauseId(pub(crate) u32);
+
+pub(crate) const UNPROVED_TOKEN_CREATION_RESULT: &str = "unproved_token_creation_result";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenCreationResultGuard {
+    Standalone,
+    Unproved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenCreationResultRead {
+    Bound {
+        producer: ClauseId,
+        payment: Option<ClauseId>,
+    },
+    Unproved,
+}
 
 /// The object class and chooser role named by a selected-return instruction.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -820,7 +838,15 @@ pub(crate) enum ReplaceMeaningKind {
     /// clause's definition via Cow-swap; tail clauses are stashed in the
     /// override's `else_ability`. This remains distinct from the cross-document-
     /// item `DocumentRelationIr::SelfReplacementOverride` relation.
-    Instead(Box<AbilityDefinition>),
+    ///
+    /// `antecedent` is the clause the override restates when its body names one
+    /// through an anaphor, declared at parse time ("create two of those tokens
+    /// instead" names the chain's token-creating clause — Conquest Mission).
+    /// `None` keeps the override's default antecedent, the first instruction.
+    Instead {
+        def: Box<AbilityDefinition>,
+        antecedent: Option<ClauseId>,
+    },
     /// CR 608.2c: build this clause's def from `parsed` + condition, attach as the
     /// prior def's `sub_ability` (keyword-instead override).
     KeywordOverride,
@@ -906,9 +932,21 @@ pub(crate) struct ClauseIr {
     /// chunk loop's trailing-guard pass.
     #[serde(skip_serializing_if = "SiblingCondition::is_default")]
     pub(crate) sibling_condition: SiblingCondition,
+    /// CR 608.2c: lowered onto the node's `instruction_join`; written only by
+    /// the chunk loop when a verbless target chunk takes the previous chunk's
+    /// verb ("destroy target artifact, target creature, ...").
+    #[serde(skip_serializing_if = "InstructionJoin::is_own")]
+    pub(crate) instruction_join: InstructionJoin,
     /// The prior return instruction whose actual results a delayed clause names.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) reads_return_result: Option<(ClauseId, ReturnResultReadSpec)>,
+    pub(crate) reads_return_result: Option<(ClauseId, InstructionResultRead)>,
+    /// The creation instruction named by a standalone result guard, with its
+    /// payment decision when creation is conditional on that decision.
+    #[serde(skip)]
+    pub(crate) token_creation_result: Option<TokenCreationResultRead>,
+    /// Form consumed by the shared Nom recognizer before this gate was lowered.
+    #[serde(skip)]
+    pub(crate) affirmative_connector: Option<AffirmativeReflexiveConnector>,
     /// Honest chain-relative source (`SpanPrecision::ChainRelative`): exact byte
     /// range within this chain + verbatim fragment. Replaces the former
     /// unaddressed `source_text` string (Plan 01 §5, line 341). Upgrades to a
@@ -923,6 +961,8 @@ pub(crate) struct ClauseIr {
     pub(crate) parsed: ParsedEffectClause,
     /// Clause boundary from split_clause_sequence.
     pub(crate) boundary: Option<ClauseBoundary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) incoming_link: Option<crate::types::ability::SubAbilityLink>,
     /// CR 608.2c: Leading or suffix conditional guard.
     pub(crate) condition: Option<AbilityCondition>,
     /// CR 608.2d: "You may" optional effect.
@@ -936,6 +976,12 @@ pub(crate) struct ClauseIr {
     pub(crate) accepting_player_bindings: Vec<AcceptingPlayerBinding>,
     /// CR 608.2c: "for each" / "N times" repeat quantity.
     pub(crate) repeat_for: Option<QuantityExpr>,
+    /// CR 608.2: the iteration relation of `repeat_for`. Set from a [`RepeatCount`]
+    /// at push; a direct write only resets it to `Sequential` beside its count
+    /// ("repeat this process" counts, `replace_with_gap`), so a
+    /// `SimultaneousInstances` never exists without its count.
+    #[serde(skip_serializing_if = "RepeatForTiming::is_sequential")]
+    pub(crate) repeat_timing: RepeatForTiming,
     /// Player scope iteration ("each opponent", "each player").
     pub(crate) player_scope: Option<PlayerFilter>,
     /// CR 101.4 + CR 800.4: Turn-order override for `player_scope` iteration.
@@ -943,7 +989,7 @@ pub(crate) struct ClauseIr {
     /// `Some(ControllerRef::You)` = start with the controller (Join Forces
     /// "Starting with you, each player may pay any amount of mana").
     /// Stamped onto the produced `AbilityDefinition` during lowering.
-    pub(crate) starting_with: Option<ControllerRef>,
+    pub(crate) starting_with: Option<TurnOrderAnchor>,
     /// CR 603.7: Temporal suffix delayed trigger condition.
     pub(crate) delayed_condition: Option<DelayedTriggerCondition>,
     /// CR 603.7a: Temporal prefix delayed trigger condition.
@@ -959,6 +1005,8 @@ pub(crate) struct ClauseIr {
     /// it: the text says what to count, this says whose. Empty (the default)
     /// means no antecedent was in scope, which fails closed to `oracle_target`'s
     /// documented legacy seeds — the behavior before this field existed.
+    /// The set's characteristic rung carries, the same way, the object a
+    /// possessive pronoun in the count ("where X is its power") names (CR 608.2k).
     ///
     /// Skipped from `ClauseIr`'s `Serialize` (the parser trace surface) rather
     /// than given a `Serialize` impl of its own: this is a lowering-time
@@ -1061,6 +1109,42 @@ pub(crate) struct ClauseIr {
 }
 
 impl ClauseIr {
+    pub(crate) fn declared_group(&self) -> Option<ChosenGroupId> {
+        self.declares_chosen_clause
+            .map(|id| ChosenGroupId(id.0))
+            .or(self.declared_player_group)
+    }
+
+    pub(crate) fn incoming_link(
+        &self,
+        previous: Option<ClauseBoundary>,
+    ) -> crate::types::ability::SubAbilityLink {
+        self.incoming_link
+            .unwrap_or_else(|| super::ast::sub_link_after_boundary(previous))
+    }
+
+    pub(crate) fn is_flat_token_result_clause(&self) -> bool {
+        self.placement == ClausePlacement::Sibling && self.disposition.is_plain_emit()
+    }
+
+    fn is_token_result_antecedent(&self, before: &[Self]) -> bool {
+        self.is_flat_token_result_clause()
+            && self.token_creation_result.is_none()
+            && self.opponent_may_scope.is_none()
+            && self.player_scope.is_none()
+            && self.repeat_for.is_none()
+            && self.delayed_condition.is_none()
+            && self.prefix_delayed_condition.is_none()
+            && self.unless_pay.is_none()
+            && self.parsed.unless_pay.is_none()
+            && self.parsed.sub_ability.is_none()
+            && self.parsed.unlowered_guard.is_none()
+            && self.instruction_join == InstructionJoin::Own
+            && (before.is_empty()
+                || self.incoming_link(before.last().and_then(|clause| clause.boundary))
+                    == SubAbilityLink::SequentialSibling)
+    }
+
     /// CR 107.3i + CR 608.2c: this clause's where-X clause paired with the
     /// antecedents its count's controller anaphor binds to. The single spelling
     /// assembly uses, so the expression and its antecedents cannot drift apart
@@ -1086,22 +1170,34 @@ impl ClauseIr {
     /// classified here before this compiles.
     pub(crate) fn replace_with_gap(&mut self, name: &str) {
         let fragment = self.source.fragment().unwrap_or_default().to_string();
+        self.reset_with_effect(Effect::unimplemented(name, fragment));
+    }
+
+    /// Reset this clause, in place, to `effect` alone: the same draft defaults
+    /// [`Self::replace_with_gap`] restores, for a pass that re-reads a clause's
+    /// printed text and installs the effect it means.
+    pub(crate) fn reset_with_effect(&mut self, effect: Effect) {
         let ClauseIr {
             id: _,
             declares_chosen_clause,
             reads_chosen_clause,
             target_reads,
             sibling_condition,
+            instruction_join,
             reads_return_result,
+            token_creation_result,
+            affirmative_connector,
             source: _,
             disposition,
             parsed,
             boundary: _,
+            incoming_link,
             condition,
             is_optional,
             opponent_may_scope,
             accepting_player_bindings,
             repeat_for,
+            repeat_timing,
             player_scope,
             starting_with,
             delayed_condition,
@@ -1125,18 +1221,23 @@ impl ClauseIr {
         *reads_chosen_clause = None;
         *target_reads = TargetReadOrigin::OwnAnnouncement;
         *sibling_condition = SiblingCondition::Dependent;
+        *instruction_join = InstructionJoin::Own;
         *reads_return_result = None;
+        // The replacement effect cannot inherit a proved creation result.
+        *token_creation_result = token_creation_result.map(|_| TokenCreationResultRead::Unproved);
+        *incoming_link = None;
         *disposition = ClauseDisposition::Emit {
             followup: None,
             intrinsic: None,
         };
-        *parsed =
-            crate::parser::oracle_ir::ast::parsed_clause(Effect::unimplemented(name, fragment));
+        *parsed = crate::parser::oracle_ir::ast::parsed_clause(effect);
         *condition = None;
+        *affirmative_connector = None;
         *is_optional = false;
         *opponent_may_scope = None;
         accepting_player_bindings.clear();
         *repeat_for = None;
+        *repeat_timing = RepeatForTiming::Sequential;
         *player_scope = None;
         *starting_with = None;
         *delayed_condition = None;
@@ -1160,6 +1261,16 @@ impl ClauseIr {
 }
 
 impl ClauseDisposition {
+    fn is_plain_emit(&self) -> bool {
+        matches!(
+            self,
+            Self::Emit {
+                followup: None,
+                intrinsic: None
+            }
+        )
+    }
+
     /// The self-patch continuation parsed from a clause's own text (formerly the
     /// `intrinsic_continuation` field): applied to this clause's own lowered def
     /// after it emits. `Emit`/`FoldSearchIntoElse` carry it; the other dispositions
@@ -1314,6 +1425,8 @@ impl ClauseIrBuilder {
             boundary,
             disposition,
             condition: None,
+            token_creation_result_guard: None,
+            affirmative_connector: None,
             is_optional: false,
             opponent_may_scope: None,
             accepting_player_bindings: Vec::new(),
@@ -1402,10 +1515,17 @@ impl ClauseIrBuilder {
             c.disposition,
         )
         .condition(c.condition)
+        .affirmative_connector(c.affirmative_connector)
+        // A nested ClauseId belongs to the old chain and cannot authorize the
+        // re-minted reader, even if its producer stays adjacent.
+        .token_creation_result_guard(
+            c.token_creation_result
+                .map(|_| TokenCreationResultGuard::Unproved),
+        )
         .is_optional(c.is_optional)
         .opponent_may_scope(c.opponent_may_scope)
         .accepting_player_bindings(c.accepting_player_bindings)
-        .repeat_for(c.repeat_for)
+        .repeat_for(RepeatCount::from_parts(c.repeat_for, c.repeat_timing))
         .player_scope(c.player_scope)
         .starting_with(c.starting_with)
         .delayed_condition(c.delayed_condition)
@@ -1424,12 +1544,68 @@ impl ClauseIrBuilder {
         if let Some(absorbed) = self.clauses.last_mut() {
             absorbed.target_reads = c.target_reads;
             absorbed.sibling_condition = c.sibling_condition;
+            absorbed.instruction_join = c.instruction_join;
         }
     }
 
     /// Consume the builder, yielding the source-ordered clause list.
     pub(crate) fn finish(self) -> Vec<ClauseIr> {
         self.clauses
+    }
+}
+
+/// A counted repeat (`repeat_for`) carried together with its iteration
+/// relation, from the peel that produced it to the [`ClauseIr`] push. Fields are
+/// private and constructors are named, so a timing cannot exist without its
+/// count (a `SimultaneousInstances` with no count is unrepresentable) and no
+/// caller can drop or re-derive the timing the peel stamped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RepeatCount {
+    count: QuantityExpr,
+    timing: RepeatForTiming,
+}
+
+impl RepeatCount {
+    /// CR 608.2c + CR 101.4: the single stamp authority — a leading
+    /// "for each <count>," peel. Every iteration is an instance of one
+    /// instruction.
+    pub(crate) fn for_each_prefix(count: QuantityExpr) -> Self {
+        Self {
+            count,
+            timing: RepeatForTiming::SimultaneousInstances,
+        }
+    }
+
+    /// A counted repeat whose repetitions are each done separately (Torment of
+    /// Hailfire's ruling, 2017-07-14: "Each repetition through this process is
+    /// done separately.").
+    pub(crate) fn sequential(count: QuantityExpr) -> Self {
+        Self {
+            count,
+            timing: RepeatForTiming::Sequential,
+        }
+    }
+
+    pub(crate) fn count(&self) -> &QuantityExpr {
+        &self.count
+    }
+
+    pub(crate) fn timing(&self) -> RepeatForTiming {
+        self.timing
+    }
+
+    /// Rebuilds a carrier from the sibling `ClauseIr` fields. A timing without
+    /// a count has nothing to relate and is dropped.
+    pub(crate) fn from_parts(count: Option<QuantityExpr>, timing: RepeatForTiming) -> Option<Self> {
+        count.map(|count| Self { count, timing })
+    }
+
+    /// Splits a carrier into the sibling fields; no carrier is `Sequential`.
+    pub(crate) fn into_parts(repeat: Option<Self>) -> (Option<QuantityExpr>, RepeatForTiming) {
+        match repeat {
+            Some(Self { count, timing }) => (Some(count), timing),
+            None => (None, RepeatForTiming::Sequential),
+        }
     }
 }
 
@@ -1444,12 +1620,14 @@ pub(crate) struct ClauseDraft<'a> {
     boundary: Option<ClauseBoundary>,
     disposition: ClauseDisposition,
     condition: Option<AbilityCondition>,
+    token_creation_result_guard: Option<TokenCreationResultGuard>,
+    affirmative_connector: Option<AffirmativeReflexiveConnector>,
     is_optional: bool,
     opponent_may_scope: Option<OpponentMayScope>,
     accepting_player_bindings: Vec<AcceptingPlayerBinding>,
-    repeat_for: Option<QuantityExpr>,
+    repeat_for: Option<RepeatCount>,
     player_scope: Option<PlayerFilter>,
-    starting_with: Option<ControllerRef>,
+    starting_with: Option<TurnOrderAnchor>,
     delayed_condition: Option<DelayedTriggerCondition>,
     prefix_delayed_condition: Option<DelayedTriggerCondition>,
     multi_target: Option<MultiTargetSpec>,
@@ -1470,6 +1648,106 @@ impl ClauseDraft<'_> {
         self.condition = v;
         self
     }
+    pub(crate) fn token_creation_result_guard(
+        mut self,
+        guard: Option<TokenCreationResultGuard>,
+    ) -> Self {
+        self.token_creation_result_guard = guard;
+        self
+    }
+
+    pub(crate) fn affirmative_connector(
+        mut self,
+        connector: Option<AffirmativeReflexiveConnector>,
+    ) -> Self {
+        self.affirmative_connector = connector;
+        self
+    }
+
+    fn declare_token_creation_result(&self) -> Option<TokenCreationResultRead> {
+        let guard = self.token_creation_result_guard?;
+        let bind = || {
+            let (producer, before_producer) = self.builder.clauses.split_last()?;
+            if guard != TokenCreationResultGuard::Standalone
+                || !self.disposition.is_plain_emit()
+                || self.placement != ClausePlacement::Sibling
+                || super::ast::sub_link_after_boundary(producer.boundary)
+                    != SubAbilityLink::SequentialSibling
+                || self.condition.is_some()
+                || self.parsed.condition.is_some()
+                || self.is_optional
+                || self.parsed.optional
+                || self.opponent_may_scope.is_some()
+                || self.player_scope.is_some()
+                || self.repeat_for.is_some()
+                || self.delayed_condition.is_some()
+                || self.prefix_delayed_condition.is_some()
+                || self.unless_pay.is_some()
+                || self.parsed.unless_pay.is_some()
+                || self.parsed.sub_ability.is_some()
+                || self.parsed.unlowered_guard.is_some()
+                || matches!(&self.parsed.effect, Effect::Unimplemented { .. })
+            {
+                return None;
+            }
+            let after_repeat = |clause: &ClauseIr| {
+                self.builder
+                    .repeated_process_end
+                    .is_none_or(|end| clause.id >= end)
+            };
+            if !producer.is_token_result_antecedent(before_producer)
+                || !after_repeat(producer)
+                || producer.is_optional
+                || producer.parsed.optional
+                || !matches!(
+                    &producer.parsed.effect,
+                    Effect::Token { .. } | Effect::CopyTokenOf { .. }
+                )
+            {
+                return None;
+            }
+            let payment = match producer
+                .condition
+                .as_ref()
+                .or(producer.parsed.condition.as_ref())
+            {
+                None => None,
+                Some(condition)
+                    if condition.is_optional_effect_performed()
+                        && producer.affirmative_connector
+                            == Some(AffirmativeReflexiveConnector::BareControllerIf) =>
+                {
+                    let (payment, before_payment) = before_producer.split_last()?;
+                    if !payment.is_token_result_antecedent(before_payment)
+                        || !after_repeat(payment)
+                        || !(payment.is_optional || payment.parsed.optional)
+                        || !matches!(
+                            &payment.parsed.effect,
+                            Effect::PayCost {
+                                payer: TargetFilter::Controller,
+                                ..
+                            }
+                        )
+                        || payment
+                            .condition
+                            .as_ref()
+                            .or(payment.parsed.condition.as_ref())
+                            .is_some_and(AbilityCondition::has_when_you_do_marker)
+                    {
+                        return None;
+                    }
+                    Some(payment.id)
+                }
+                Some(_) => return None,
+            };
+            Some(TokenCreationResultRead::Bound {
+                producer: producer.id,
+                payment,
+            })
+        };
+        Some(bind().unwrap_or(TokenCreationResultRead::Unproved))
+    }
+
     // Consuming builder setter mirroring the `is_optional` field name; the
     // `is_*`-takes-`&self` convention does not apply to a chainable builder.
     #[allow(clippy::wrong_self_convention)]
@@ -1485,7 +1763,7 @@ impl ClauseDraft<'_> {
         self.accepting_player_bindings = v;
         self
     }
-    pub(crate) fn repeat_for(mut self, v: Option<QuantityExpr>) -> Self {
+    pub(crate) fn repeat_for(mut self, v: Option<RepeatCount>) -> Self {
         self.repeat_for = v;
         self
     }
@@ -1493,7 +1771,7 @@ impl ClauseDraft<'_> {
         self.player_scope = v;
         self
     }
-    pub(crate) fn starting_with(mut self, v: Option<ControllerRef>) -> Self {
+    pub(crate) fn starting_with(mut self, v: Option<TurnOrderAnchor>) -> Self {
         self.starting_with = v;
         self
     }
@@ -1690,6 +1968,72 @@ impl ClauseDraft<'_> {
         let delayed_result_reader = self.delayed_condition.is_some()
             || self.prefix_delayed_condition.is_some()
             || matches!(&self.parsed.effect, Effect::CreateDelayedTrigger { .. });
+        if let Effect::ChangeZone {
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Battlefield,
+            target,
+            ..
+        } = &self.parsed.effect
+        {
+            if let Some(spec) = scan_at_word_boundaries(
+                &self.source_text.to_ascii_lowercase(),
+                crate::parser::oracle_effect::graveyard_arrival_return_spec,
+            ) {
+                // CR 400.7j + CR 608.2c: "this way" only reads the exact
+                // earlier destruction instruction in this chain.
+                let mut producers = self
+                    .builder
+                    .clauses
+                    .iter()
+                    .filter(|clause| matches!(clause.parsed.effect, Effect::DestroyAll { .. }));
+                let producer = producers.next().filter(|clause| {
+                    producers.next().is_none()
+                        && matches!(
+                            clause.disposition,
+                            ClauseDisposition::Emit {
+                                followup: None,
+                                intrinsic: None
+                            }
+                        )
+                        && matches!(clause.placement, ClausePlacement::Sibling)
+                        && clause.condition.is_none()
+                        && !clause.is_optional
+                        && clause.opponent_may_scope.is_none()
+                        && clause.repeat_for.is_none()
+                        && clause.player_scope.is_none()
+                        && clause.delayed_condition.is_none()
+                        && clause.prefix_delayed_condition.is_none()
+                        && clause.unless_pay.is_none()
+                        && self
+                            .builder
+                            .repeated_process_end
+                            .is_none_or(|end| clause.id >= end)
+                });
+                if let Some(producer) = producer.filter(|_| {
+                    *target == spec.noun
+                        && matches!(
+                            self.disposition,
+                            ClauseDisposition::Emit {
+                                followup: None,
+                                intrinsic: None
+                            }
+                        )
+                        && matches!(self.placement, ClausePlacement::Sibling)
+                        && !self.is_optional
+                        && self.opponent_may_scope.is_none()
+                        && self.repeat_for.is_none()
+                        && self.player_scope.is_none()
+                        && !delayed_result_reader
+                        && self.unless_pay.is_none()
+                }) {
+                    reads_return_result =
+                        Some((producer.id, InstructionResultRead::ZoneChanges(spec)));
+                    self.declared_target_choice_timing = Some(TargetChoiceTiming::Resolution);
+                } else {
+                    self.parsed.effect = Effect::unimplemented("return", &self.source_text);
+                }
+            }
+        }
         if let Some(parsed_reader) = delayed_result_reader
             .then(|| {
                 crate::parser::oracle_effect::imperative::parse_returned_this_way_quantity(
@@ -1766,7 +2110,7 @@ impl ClauseDraft<'_> {
             });
             if body_valid {
                 if let (Some(spec), Some(id)) = (parsed_reader, antecedent) {
-                    reads_return_result = Some((id, spec));
+                    reads_return_result = Some((id, InstructionResultRead::ZoneChanges(spec)));
                 } else {
                     self.parsed.effect = Effect::unimplemented("create", &self.source_text);
                 }
@@ -1801,22 +2145,29 @@ impl ClauseDraft<'_> {
         }
         self.builder.next_clause_id += 1;
         let exile_concealment = classify_exile_concealment(&self.parsed.effect, &self.source_text);
+        let token_creation_result = self.declare_token_creation_result();
+        let (repeat_for, repeat_timing) = RepeatCount::into_parts(self.repeat_for);
         self.builder.clauses.push(ClauseIr {
             id,
             declares_chosen_clause,
             reads_chosen_clause,
             target_reads: TargetReadOrigin::OwnAnnouncement,
             sibling_condition: SiblingCondition::Dependent,
+            instruction_join: InstructionJoin::Own,
             reads_return_result,
+            token_creation_result,
+            affirmative_connector: self.affirmative_connector,
             source,
             disposition: self.disposition,
             parsed: self.parsed,
             boundary: self.boundary,
+            incoming_link: None,
             condition: self.condition,
             is_optional: self.is_optional,
             opponent_may_scope: self.opponent_may_scope,
             accepting_player_bindings: self.accepting_player_bindings,
-            repeat_for: self.repeat_for,
+            repeat_for,
+            repeat_timing,
             player_scope: self.player_scope,
             starting_with: self.starting_with,
             delayed_condition: self.delayed_condition,
@@ -1894,6 +2245,63 @@ mod tests {
     use super::*;
     use crate::parser::oracle_ir::ast::parsed_clause;
     use crate::types::ability::{Duration, Effect};
+
+    #[test]
+    fn token_creation_result_does_not_inherit_ids_when_absorbed() {
+        use crate::parser::oracle_effect::{lower::lower_effect_chain_ir, parse_effect_chain_ir};
+
+        let text = "Create a 1/1 green Insect creature token. If you didn't create a token this way, draw a card.";
+        let nested = parse_effect_chain_ir(text, AbilityKind::Spell, &mut Default::default());
+        let [producer, reader] = nested.clauses.as_slice() else {
+            panic!("expected the creation and its reader: {nested:#?}");
+        };
+        assert_eq!(
+            reader.token_creation_result,
+            Some(TokenCreationResultRead::Bound {
+                producer: producer.id,
+                payment: None,
+            })
+        );
+        let unabsorbed = lower_effect_chain_ir(&nested);
+        assert!(
+            matches!(
+                unabsorbed
+                    .sub_ability
+                    .as_deref()
+                    .and_then(|draw| draw.condition.as_ref()),
+                Some(AbilityCondition::QuantityCheck { .. })
+            ),
+            "{unabsorbed:#?}"
+        );
+
+        let leading = "You gain 1 life.";
+        let parent_text = format!("{leading} {text}");
+        let mut builder = ClauseIrBuilder::new(&parent_text);
+        let mut parent =
+            parse_effect_chain_ir(leading, AbilityKind::Spell, &mut Default::default());
+        for clause in parent
+            .clauses
+            .drain(..)
+            .chain(nested.clauses.iter().cloned())
+        {
+            builder.absorb_clause(clause);
+        }
+        parent.clauses = builder.finish();
+        let [_, reminted_producer, reminted_reader] = parent.clauses.as_slice() else {
+            panic!("expected the leading instruction and two absorbed clauses: {parent:#?}");
+        };
+        assert_ne!(reminted_producer.id, producer.id);
+        assert_ne!(reminted_reader.id, reader.id);
+        assert_eq!(
+            reminted_reader.token_creation_result,
+            Some(TokenCreationResultRead::Unproved)
+        );
+        let def = lower_effect_chain_ir(&parent);
+        assert!(
+            matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == UNPROVED_TOKEN_CREATION_RESULT),
+            "{def:#?}"
+        );
+    }
 
     #[test]
     fn chosen_return_ir_links_the_matching_producer_past_an_unrelated_return() {

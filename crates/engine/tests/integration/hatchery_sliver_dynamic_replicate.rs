@@ -2,10 +2,11 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0};
 use engine::types::ability::{
-    AbilityCost, AdditionalCost, AdditionalCostOrigin, AdditionalCostRepeatability,
+    AbilityCondition, AbilityCost, AdditionalCost, AdditionalCostOrigin,
+    AdditionalCostRepeatability,
 };
 use engine::types::actions::GameAction;
-use engine::types::game_state::{CastPaymentMode, WaitingFor};
+use engine::types::game_state::{CastPaymentMode, StackEntryKind, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -60,6 +61,7 @@ fn assert_replicate_prompt(runner: &GameRunner, expected_ordinal: u32, expected_
     let AdditionalCost::Optional {
         cost,
         repeatability,
+        ..
     } = cost
     else {
         panic!("expected optional Replicate cost, got {cost:?}");
@@ -131,25 +133,27 @@ fn muscle_token_count(runner: &GameRunner) -> usize {
 #[test]
 fn hatchery_granted_replicate_charges_the_recipient_slivers_mana_cost_once() {
     let (mut runner, muscle) = hatchery_grants_replicate_scenario(1);
-    add_green_mana(&mut runner, 6); // Muscle's {1}{G}, one granted Replicate {1}{G}, plus a payable second offer to decline (CR 601.2f).
+    add_green_mana(&mut runner, 4); // Muscle's {1}{G}, then one granted Replicate {1}{G}.
 
     cast_creature(&mut runner, muscle);
     assert_replicate_prompt(&runner, 0, 0);
 
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("paying the granted Replicate cost must be accepted");
-    assert_replicate_prompt(&runner, 0, 1);
-
-    runner
-        .act(GameAction::DecideOptionalCost { pay: false })
-        .expect("declining another Replicate payment must finish casting");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
+    assert!(runner
+        .act(GameAction::DecideOptionalCost { index: 0 })
+        .is_err());
 
     assert_replicate_payment_records(&runner, muscle, &[(0, 1)]);
     assert_eq!(
         runner.state().players[P0.0 as usize].mana_pool.total(),
-        2,
-        "the recipient's base and granted Replicate costs must consume exactly four green mana"
+        0,
+        "the recipient's base and granted Replicate costs must consume all four green mana"
     );
 
     runner.advance_until_stack_empty();
@@ -169,25 +173,25 @@ fn hatchery_granted_replicate_charges_the_recipient_slivers_mana_cost_once() {
 fn one_hatchery_grant_paid_four_times_creates_exactly_four_tokens() {
     let (mut runner, muscle) = hatchery_grants_replicate_scenario(1);
     // Muscle's {1}{G}, then four granted Replicate {1}{G} payments.
-    add_green_mana(&mut runner, 12); // Four payments plus a payable fifth offer to decline (CR 601.2f).
+    add_green_mana(&mut runner, 10);
 
     cast_creature(&mut runner, muscle);
     for payment in 0..4 {
         assert_replicate_prompt(&runner, 0, payment);
         runner
-            .act(GameAction::DecideOptionalCost { pay: true })
+            .act(GameAction::DecideOptionalCost { index: 0 })
             .expect("each granted Replicate payment must be accepted");
     }
-    assert_replicate_prompt(&runner, 0, 4);
-    runner
-        .act(GameAction::DecideOptionalCost { pay: false })
-        .expect("declining a fifth payment must finish casting");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
 
     assert_replicate_payment_records(&runner, muscle, &[(0, 1), (0, 1), (0, 1), (0, 1)]);
     assert_eq!(
         runner.state().players[P0.0 as usize].mana_pool.total(),
-        2,
-        "the base cost and four granted Replicate payments must consume exactly ten green mana"
+        0,
+        "the base cost and four granted Replicate payments must consume all ten green mana"
     );
 
     runner.advance_until_stack_empty();
@@ -227,31 +231,26 @@ fn printed_and_granted_replicate_instances_each_copy_only_their_own_payments() {
         .id();
     let mut runner = scenario.build();
     // Hatchery's {1}{G}, two printed Replicate payments, three granted payments.
-    add_green_mana(&mut runner, 14); // Five payments plus a payable last offer to decline (CR 601.2f).
+    add_green_mana(&mut runner, 12);
 
     cast_creature(&mut runner, cast_hatchery);
     for payment in 0..2 {
         assert_replicate_prompt(&runner, 0, payment);
         runner
-            .act(GameAction::DecideOptionalCost { pay: true })
+            .act(GameAction::DecideOptionalCost { index: 0 })
             .expect("each printed Replicate payment must be accepted");
     }
     assert_replicate_prompt(&runner, 0, 2);
     runner
-        .act(GameAction::DecideOptionalCost { pay: false })
+        .act(GameAction::DecideOptionalCost { index: 1 })
         .expect("declining a third printed payment must advance to the granted instance");
 
     for payment in 0..3 {
         assert_replicate_prompt(&runner, 1, payment);
         runner
-            .act(GameAction::DecideOptionalCost { pay: true })
+            .act(GameAction::DecideOptionalCost { index: 0 })
             .expect("each granted Replicate payment must be accepted");
     }
-    assert_replicate_prompt(&runner, 1, 3);
-    runner
-        .act(GameAction::DecideOptionalCost { pay: false })
-        .expect("declining a fourth granted payment must finish casting");
-
     // Reach-guard: both instances really took payments, on their own ordinals.
     assert_replicate_payment_records(
         &runner,
@@ -260,10 +259,65 @@ fn printed_and_granted_replicate_instances_each_copy_only_their_own_payments() {
     );
     assert_eq!(
         runner.state().players[P0.0 as usize].mana_pool.total(),
-        2,
-        "the base cost and five Replicate payments must consume exactly twelve green mana"
+        0,
+        "the base cost and five Replicate payments must consume all twelve green mana"
     );
 
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::OrderTriggers { player: P0, triggers } if triggers.len() == 2
+    ));
+    runner
+        .act(GameAction::OrderTriggers { order: vec![1, 0] })
+        .expect("order the independent Replicate triggers");
+    let mut resolved_ordinals = [false; 2];
+    for _ in 0..2 {
+        let trigger = runner.state().stack.last().expect("next Replicate trigger");
+        let StackEntryKind::TriggeredAbility { description, .. } = &trigger.kind else {
+            panic!("expected a Replicate trigger");
+        };
+        let expected_ordinal = match description.as_deref() {
+            Some("Replicate") => 1, // Granted by the other Hatchery Sliver.
+            Some(
+                "Replicate \u{2014} copy this spell once for each time its replicate cost was paid",
+            ) => 0,
+            other => panic!("unexpected Replicate trigger description {other:?}"),
+        };
+        let Some(AbilityCondition::AdditionalCostPaid {
+            origin: Some(AdditionalCostOrigin::Replicate),
+            origin_ordinal: Some(ordinal),
+            ..
+        }) = trigger.ability().expect("trigger ability").condition
+        else {
+            panic!("expected an ordinal-bound Replicate trigger");
+        };
+        assert_eq!(
+            ordinal, expected_ordinal,
+            "printed and granted instances retain their payment ordinals"
+        );
+        for _ in 0..2 {
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve one trigger");
+        }
+        let copies = runner
+            .state()
+            .stack
+            .iter()
+            .filter(|entry| {
+                entry.id != cast_hatchery && matches!(entry.kind, StackEntryKind::Spell { .. })
+            })
+            .count();
+        // CR 702.56b: each trigger copies only for payments of its own instance.
+        assert_eq!(copies, [2, 3][ordinal as usize], "ordinal {ordinal}");
+        resolved_ordinals[ordinal as usize] = true;
+        for _ in 0..(2 * copies) {
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve the copies before the next trigger");
+        }
+    }
+    assert_eq!(resolved_ordinals, [true; 2]);
     runner.advance_until_stack_empty();
     let hatchery_tokens = runner
         .state()
@@ -281,35 +335,34 @@ fn printed_and_granted_replicate_instances_each_copy_only_their_own_payments() {
 #[test]
 fn two_hatchery_grants_keep_replicate_payments_on_distinct_ordinals() {
     let (mut runner, muscle) = hatchery_grants_replicate_scenario(2);
-    add_green_mana(&mut runner, 8); // Muscle's {1}{G}, one {1}{G} payment per grant, plus a payable offer to decline (CR 601.2f).
+    add_green_mana(&mut runner, 6); // Muscle's {1}{G}, then one {1}{G} payment for each grant.
 
     cast_creature(&mut runner, muscle);
     assert_replicate_prompt(&runner, 0, 0);
 
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("first granted Replicate payment must be accepted");
     assert_replicate_prompt(&runner, 0, 1);
 
     runner
-        .act(GameAction::DecideOptionalCost { pay: false })
+        .act(GameAction::DecideOptionalCost { index: 1 })
         .expect("declining another payment for the first grant must advance the queue");
     assert_replicate_prompt(&runner, 1, 0);
 
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("second granted Replicate payment must be accepted");
-    assert_replicate_prompt(&runner, 1, 1);
-
-    runner
-        .act(GameAction::DecideOptionalCost { pay: false })
-        .expect("declining another payment for the second grant must finish casting");
+    assert!(matches!(
+        &runner.state().waiting_for,
+        WaitingFor::OrderTriggers { player: P0, triggers } if triggers.len() == 2
+    ));
 
     assert_replicate_payment_records(&runner, muscle, &[(0, 1), (1, 1)]);
     assert_eq!(
         runner.state().players[P0.0 as usize].mana_pool.total(),
-        2,
-        "the recipient's base and two granted Replicate costs must consume exactly six green mana"
+        0,
+        "the recipient's base and two granted Replicate costs must consume all six green mana"
     );
 
     runner.advance_until_stack_empty();
@@ -330,23 +383,21 @@ fn printed_hatchery_replicate_keeps_its_fixed_cost() {
         .with_subtypes(vec!["Sliver"])
         .id();
     let mut runner = scenario.build();
-    add_green_mana(&mut runner, 6); // Hatchery's {1}{G}, printed Replicate {1}{G}, plus a payable second offer to decline (CR 601.2f).
+    add_green_mana(&mut runner, 4); // Hatchery's {1}{G}, then printed Replicate {1}{G}.
 
     cast_creature(&mut runner, hatchery);
     assert_replicate_prompt(&runner, 0, 0);
 
     runner
-        .act(GameAction::DecideOptionalCost { pay: true })
+        .act(GameAction::DecideOptionalCost { index: 0 })
         .expect("paying printed Replicate must be accepted");
-    assert_replicate_prompt(&runner, 0, 1);
-
-    runner
-        .act(GameAction::DecideOptionalCost { pay: false })
-        .expect("declining another printed Replicate payment must finish casting");
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { player: P0 }
+    ));
 
     assert_replicate_payment_records(&runner, hatchery, &[(0, 1)]);
-    // Two green stay floating: the extra that made the declined offer payable.
-    assert_eq!(runner.state().players[P0.0 as usize].mana_pool.total(), 2);
+    assert_eq!(runner.state().players[P0.0 as usize].mana_pool.total(), 0);
 
     runner.advance_until_stack_empty();
     let hatchery_tokens = runner
@@ -360,4 +411,77 @@ fn printed_hatchery_replicate_keeps_its_fixed_cost() {
         hatchery_tokens, 1,
         "one printed Replicate payment must create one Hatchery Sliver token"
     );
+}
+
+#[test]
+fn one_paid_hatchery_instance_produces_only_its_trigger_and_tokens() {
+    for paid_ordinal in [0, 1] {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario
+            .add_creature_from_oracle(P0, "Hatchery Sliver", 2, 2, HATCHERY_SLIVER_ORACLE)
+            .with_mana_cost(sliver_mana_cost())
+            .with_subtypes(vec!["Sliver"]);
+        let spell = scenario
+            .add_creature_to_hand_from_oracle(P0, "Hatchery Sliver", 2, 2, HATCHERY_SLIVER_ORACLE)
+            .with_mana_cost(sliver_mana_cost())
+            .with_subtypes(vec!["Sliver"])
+            .id();
+        let mut runner = scenario.build();
+        add_green_mana(&mut runner, 8);
+        cast_creature(&mut runner, spell);
+        for ordinal in [0, 1] {
+            let payments = if ordinal == paid_ordinal { 2 } else { 0 };
+            for count in 0..=payments {
+                assert_replicate_prompt(&runner, ordinal, count);
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: usize::from(count == payments),
+                    })
+                    .expect("accept the election");
+            }
+        }
+        assert_replicate_payment_records(&runner, spell, &[(paid_ordinal, 1); 2]);
+        assert_eq!(runner.state().players[0].mana_pool.total(), 2);
+        assert_eq!(runner.state().stack.len(), 2);
+        assert!(matches!(
+            runner.state().stack[1].kind,
+            StackEntryKind::TriggeredAbility { .. }
+        ));
+        for _ in 0..2 {
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve the one trigger");
+        }
+        assert_eq!(runner.state().stack.len(), 3);
+        assert_eq!(
+            runner
+                .state()
+                .stack
+                .iter()
+                .filter(
+                    |entry| entry.id != spell && matches!(entry.kind, StackEntryKind::Spell { .. })
+                )
+                .count(),
+            2
+        );
+        runner.advance_until_stack_empty();
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ));
+        assert_eq!(
+            runner
+                .state()
+                .battlefield
+                .iter()
+                .filter(|id| {
+                    let object = &runner.state().objects[id];
+                    object.name == "Hatchery Sliver" && object.is_token
+                })
+                .count(),
+            2
+        );
+    }
 }

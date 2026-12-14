@@ -21,8 +21,15 @@ use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::ability::{
     Effect, QuantityExpr, ResolvedAbility, ShieldKind, TargetFilter, TargetRef,
 };
+use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
+use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+
+use crate::impulsive_maneuvers_batch_shield::{
+    assert_damage_complete, declare_attacks, reach_combat_damage,
+};
 
 const AWE_STRIKE: &str = "The next time target creature would deal damage this turn, prevent that damage. You gain life equal to the damage prevented this way.";
 
@@ -143,6 +150,8 @@ fn awe_strike_zero_damage_event_does_not_consume_shield_or_fire_rider() {
             target: TargetRef::Player(P0),
             amount: 0,
             is_combat: false,
+            source_name: None,
+            source_incarnation: None,
             applied: std::collections::HashSet::new(),
         },
         &mut events,
@@ -428,38 +437,144 @@ fn awe_strike_cast_surfaces_single_creature_slot_and_source_scoped_shield() {
 /// the "that creature" one-shot prevention binds to the chosen creature.
 #[test]
 fn dazzling_reflection_target_power_gain_and_that_creature_prevent() {
-    const DAZZLING_REFLECTION: &str = "You gain life equal to target creature's power. The next time that creature would deal damage this turn, prevent that damage.";
+    use engine::game::scenario_db::GameScenarioDbExt;
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::zones::Zone;
+
+    let db = crate::support::shared_card_db().expect("integration card fixture");
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let b1 = scenario.add_creature(P1, "B1", 5, 5).id();
-    let spell = scenario
-        .add_spell_to_hand_from_oracle(P0, "Dazzling Reflection", true, DAZZLING_REFLECTION)
-        .id();
+    let chosen = scenario.add_real_card(P0, "Triskelion", Zone::Battlefield, db);
+    let unchosen = scenario.add_real_card(P1, "Triskelion", Zone::Battlefield, db);
+    let spell = scenario.add_real_card(P0, "Dazzling Reflection", Zone::Hand, db);
+    scenario.with_mana_pool(
+        P0,
+        vec![
+            ManaUnit::new(ManaType::White, spell, false, vec![]),
+            ManaUnit::new(ManaType::White, spell, false, vec![]),
+        ],
+    );
 
     let mut runner = scenario.build();
+    // Shrink the chosen Triskelion to power 3 through its own ability, so a
+    // gain that read the unchosen (power 4) creature would fail below. Both
+    // keep counters to activate again afterward.
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chosen,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate the chosen Triskelion");
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Player(P1)),
+        })
+        .expect("aim the chosen Triskelion at P1");
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("pass priority");
+    }
+    assert!(runner.state().stack.is_empty());
+    assert_eq!(runner.state().objects[&chosen].power, Some(3));
+    assert_eq!(runner.state().objects[&unchosen].power, Some(4));
     let p0_before = runner.life(P0);
-    let _outcome = runner.cast(spell).target_objects(&[b1]).resolve();
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id: runner.state().objects[&spell].card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Dazzling Reflection");
+    let WaitingFor::TargetSelection { target_slots, .. } = &runner.state().waiting_for else {
+        panic!(
+            "expected Dazzling Reflection's target prompt, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(target_slots.len(), 1);
+    assert!(!target_slots[0].optional);
+    let legal = &target_slots[0].legal_targets;
+    assert_eq!(legal.len(), 2);
+    assert!(legal.contains(&TargetRef::Object(chosen)));
+    assert!(legal.contains(&TargetRef::Object(unchosen)));
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(chosen)),
+        })
+        .expect("commit Dazzling Reflection's shared target");
+    for _ in 0..2 {
+        runner.act(GameAction::PassPriority).expect("pass priority");
+    }
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
 
-    // The first instruction gains life equal to b1's power.
+    let after_gain = p0_before + 3;
     assert_eq!(
         runner.life(P0),
-        p0_before + 5,
-        "Dazzling Reflection's own gain-life must equal the target creature's power (5)"
+        after_gain,
+        "the gain reads the chosen Triskelion's power (3), not the unchosen one's (4)"
     );
 
-    // The one-shot prevention still protects the chosen creature.
-    let mut events = Vec::new();
-    deal_damage::resolve(
-        runner.state_mut(),
-        &damage_ability(b1, TargetRef::Player(P0), 2),
-        &mut events,
-    )
-    .expect("b1's damage resolves");
-    assert_eq!(
-        runner.life(P0),
-        p0_before + 5,
-        "the 'that creature' one-shot prevention must still prevent b1's damage"
-    );
+    // After the spell resolves, pass the active player's priority to P1.
+    runner
+        .act(GameAction::PassPriority)
+        .expect("give P1 priority");
+    for source in [unchosen, chosen] {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: source,
+                ability_index: 0,
+                payment_mode: CastPaymentMode::Auto,
+            })
+            .expect("activate Triskelion");
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ));
+        runner
+            .act(GameAction::ChooseTarget {
+                target: Some(TargetRef::Player(P0)),
+            })
+            .expect("aim Triskelion at P0");
+        assert_eq!(runner.state().stack.len(), 1);
+        runner.act(GameAction::PassPriority).expect("pass priority");
+        let resolution = runner
+            .act(GameAction::PassPriority)
+            .expect("resolve damage ability");
+        let damage_done = resolution.events.iter().any(|event| {
+            matches!(
+                event,
+                GameEvent::DamageDealt { source_id, target: TargetRef::Player(P0), amount: 1, .. }
+                    if *source_id == source
+            )
+        });
+        let damage_prevented = resolution.events.iter().any(|event| {
+            matches!(
+                event,
+                GameEvent::DamagePrevented {
+                    target: TargetRef::Player(P0),
+                    amount: 1,
+                    ..
+                }
+            )
+        });
+        assert_eq!(damage_done, source == unchosen, "damage from {source:?}");
+        assert_eq!(
+            damage_prevented,
+            source == chosen,
+            "prevention for {source:?}"
+        );
+        assert!(runner.state().stack.is_empty());
+        assert!(matches!(
+            runner.state().waiting_for,
+            WaitingFor::Priority { player: P0, .. }
+        ));
+        assert_eq!(runner.life(P0), after_gain - 1, "damage from {source:?}");
+    }
 }
 
 /// CR 609.7 + CR 615.3: a Dromoka's Command source-scoped prevention shield
@@ -646,9 +761,11 @@ fn awe_strike_prevents_both_trample_portions_and_gains_five_life_once() {
     assert!(damage_amounts(&events, attacker, TargetRef::Object(blocker)).is_empty());
     assert!(damage_amounts(&events, attacker, TargetRef::Player(P1)).is_empty());
 
-    // CR 615.13 + CR 615.5: retain per-recipient prevention provenance; only
-    // the runtime rider is aggregated. No sentinel-source aggregate event may
-    // be added to these two real prevented portions.
+    // CR 615.13 + CR 615.5: one `DamagePrevented` per (shield, recipient)
+    // through the shared `fire_batch_prevention_riders` contract — the two
+    // trample portions keep per-recipient amounts, while `source_id` names the
+    // preventing shield (the `ObjectId(0)` sentinel: Awe Strike's one-shot has
+    // no host permanent), not the damage source.
     let prevented: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -661,8 +778,9 @@ fn awe_strike_prevents_both_trample_portions_and_gains_five_life_once() {
         })
         .collect();
     assert_eq!(prevented.len(), 2);
-    assert!(prevented.contains(&(attacker, TargetRef::Object(blocker), 2)));
-    assert!(prevented.contains(&(attacker, TargetRef::Player(P1), 3)));
+    let shield = engine::types::identifiers::ObjectId(0);
+    assert!(prevented.contains(&(shield, TargetRef::Object(blocker), 2)));
+    assert!(prevented.contains(&(shield, TargetRef::Player(P1), 3)));
     let gains: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -674,4 +792,117 @@ fn awe_strike_prevents_both_trample_portions_and_gains_five_life_once() {
         .collect();
     assert_eq!(gains, vec![5], "the rider must gain five life in ONE event");
     assert_eq!(runner.life(P0), 25);
+}
+
+/// CR 510.2 + CR 615.8 + CR 616.1: the next instance of a trampler's damage
+/// spans every portion of its simultaneous combat damage, even when a
+/// replacement-order choice on one portion parks the batch. The trampler
+/// assigns 2 to a plain blocker, 2 to a self-shielded blocker and 2 to the
+/// player. Awe Strike applies to the plain blocker's portion; on the shielded
+/// blocker's portion its controller orders Awe Strike against the blocker's
+/// own shield (choosing the shield), and the batch is saved and restored at
+/// that choice. The player's portion is proposed after the pause and is still
+/// part of the instance Awe Strike prevents: P1 loses no life and the rider
+/// gains P0 the 4 Awe Strike prevented, once.
+#[test]
+fn awe_strike_covers_portions_after_a_parked_ordering_choice() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let attacker = scenario.add_creature(P0, "Trampler", 6, 6).trample().id();
+    let plain = scenario.add_creature(P1, "Plain Blocker", 0, 2).id();
+    // Full printed Fog Bank: this row only deals combat damage. Flying and
+    // defender do not restrict this block; power 0 creates no return damage.
+    let shielded = scenario
+        .add_creature_from_oracle(
+            P1,
+            "Fog Bank",
+            0,
+            2,
+            "Defender (This creature can't attack.)\nFlying\nPrevent all combat damage \
+             that would be dealt to and dealt by this creature.",
+        )
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Awe Strike", true, AWE_STRIKE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    scenario.with_mana_pool(
+        P0,
+        vec![ManaUnit::new(ManaType::White, spell, false, vec![])],
+    );
+    let mut runner = scenario.build();
+    runner.cast(spell).target_objects(&[attacker]).resolve();
+
+    let mut events = declare_attacks(&mut runner, &[attacker]);
+    events.extend(reach_combat_damage(
+        &mut runner,
+        &[(plain, attacker), (shielded, attacker)],
+    ));
+    events.extend(
+        runner
+            .act(GameAction::AssignCombatDamage {
+                mode: engine::types::game_state::CombatDamageAssignmentMode::Normal,
+                assignments: vec![(plain, 2), (shielded, 2)],
+                trample_damage: 2,
+                controller_damage: 0,
+            })
+            .expect("submit the trample split")
+            .events,
+    );
+
+    // The shielded blocker's portion meets Awe Strike (already applied to
+    // this instance) and the blocker's own shield: P1 orders them.
+    let WaitingFor::ReplacementChoice {
+        player, candidates, ..
+    } = runner.state().waiting_for.clone()
+    else {
+        panic!(
+            "expected the shielded portion's ordering choice, got {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(player, P1, "CR 616.1: the affected object's controller");
+    assert!(
+        candidates.iter().any(|c| c.source_id != shielded),
+        "Awe Strike still applies to the instance after its first portion"
+    );
+    let index = candidates
+        .iter()
+        .position(|c| c.source_id == shielded)
+        .expect("the blocker's own shield is a candidate");
+
+    // Persist the parked batch at the choice and continue on the restored game.
+    let json = serde_json::to_string(runner.state()).expect("serialize parked state");
+    *runner.state_mut() = serde_json::from_str::<GameState>(&json).expect("restore");
+
+    events.extend(
+        runner
+            .act(GameAction::ChooseReplacement { index })
+            .expect("order the blocker's shield first")
+            .events,
+    );
+    assert_damage_complete(&runner);
+
+    assert_eq!(
+        runner.life(P1),
+        20,
+        "the player's portion, proposed after the pause, is prevented"
+    );
+    let gains: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            GameEvent::LifeChanged {
+                player_id, amount, ..
+            } if *player_id == P0 && *amount > 0 => Some(*amount),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        gains,
+        vec![4],
+        "the rider gains what Awe Strike prevented (2 + 2) once"
+    );
 }

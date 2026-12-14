@@ -78,6 +78,10 @@ export class GameObjectFactory extends Factory<GameObject> {
     return this.params({ zone: "Exile", entered_battlefield_turn: null });
   }
 
+  inLibrary() {
+    return this.params({ zone: "Library", entered_battlefield_turn: null });
+  }
+
   inCommandZone() {
     return this.params({ zone: "Command", entered_battlefield_turn: null });
   }
@@ -107,6 +111,12 @@ export class GameObjectFactory extends Factory<GameObject> {
     return this.params({ mana_cost: { type: "Cost", shards, generic } });
   }
 
+  /** CR 702.143a: Foretell with the given foretell cost, current and printed. */
+  foretell(shards: string[], generic = 0) {
+    const keyword = { Foretell: { type: "Cost", shards, generic } };
+    return this.params({ keywords: [keyword], base_keywords: [keyword] });
+  }
+
   commander() {
     return this.inCommandZone().legendary().creature(3, 3).params({
       is_commander: true,
@@ -121,6 +131,15 @@ export class GameObjectFactory extends Factory<GameObject> {
   /** CR 701.42a: a melded permanent represented by `components`, topmost first. */
   melded(components: ObjectId[]) {
     return this.onBattlefield().params({ merge_kind: "Meld", merged_components: components });
+  }
+
+  /** Current and printed power; `null` for a permanent that reports none. */
+  withPower(power: number | null) {
+    return this.params({ power, base_power: power });
+  }
+
+  colored(...color: GameObject["color"]) {
+    return this.params({ color, base_color: color });
   }
 }
 

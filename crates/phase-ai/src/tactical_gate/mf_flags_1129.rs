@@ -54,7 +54,10 @@ pub(super) fn assess_zero_toughness_x_creature(ctx: &PolicyContext<'_>) -> Optio
     // (statics, keywords, enters/dies triggers, other replacements) fails open.
     // Combat and evasion keywords never matter to a creature that dies on
     // entering (04/12: Goldvein Hydra has vigilance, trample and haste).
-    if !object.keywords.iter().all(keyword_is_inert_at_zero_toughness)
+    if !object
+        .keywords
+        .iter()
+        .all(keyword_is_inert_at_zero_toughness)
         || object.static_definitions.iter_unchecked().next().is_some()
         || object.trigger_definitions.iter_unchecked().any(|entry| {
             let definition = entry.definition();
@@ -181,7 +184,8 @@ fn dies_trigger_scales_with_own_power(definition: &TriggerDefinition) -> bool {
         Effect::Token {
             count: QuantityExpr::Ref {
                 qty: QuantityRef::Power {
-                    scope: ObjectScope::Source
+                    scope: ObjectScope::Source,
+                    ..
                 }
             },
             ..

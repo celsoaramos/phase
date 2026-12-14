@@ -82,6 +82,7 @@ fn restore_trigger_context(state: &mut GameState, context: Option<&ResolvingTrig
     state.current_trigger_event = context.event.clone();
     state.current_trigger_events = context.events.clone();
     state.current_trigger_match_count = context.match_count;
+    state.current_trigger_damage_total = context.damage_total;
     state.die_result_this_resolution = context.die_result;
 }
 
@@ -365,17 +366,16 @@ fn settle_canonical_tail(
         return Ok(());
     };
     engine::resume_pending_continuation_if_priority(state, events)?;
-    let completed = Some(carrier).filter(|_| {
-        state.resolving_stack_entry.is_none()
-            && matches!(
-                state.waiting_for,
-                crate::types::game_state::WaitingFor::Priority { .. }
-            )
-            && state.game_end.is_none()
-            && state.payment_transaction.is_none()
-            && !state.payment_transaction_replay
-            && !triggers::is_pending_trigger_construction_active(state)
-    });
+    let completed = (state.resolving_stack_entry.is_none()
+        && matches!(
+            state.waiting_for,
+            crate::types::game_state::WaitingFor::Priority { .. }
+        )
+        && state.game_end.is_none()
+        && state.payment_transaction.is_none()
+        && !state.payment_transaction_replay
+        && !triggers::is_pending_trigger_construction_active(state))
+    .then_some(carrier);
     let default_wf = state.waiting_for.clone();
     let waiting_for = engine_priority::run_post_action_pipeline_for_canonical_tail(
         state,
@@ -595,7 +595,9 @@ pub(crate) fn settle_after_outside_action(
         let mut events = checkpoint.events.clone();
         let mut log_entries = checkpoint.log_entries.clone();
         let mut mirrored = Vec::new();
-        crate::game::elimination::concede(&mut shadow, departing, &mut mirrored);
+        // The shadow replays only the departure; a parked zone-change tail it
+        // reports is resumed by the real action, not here.
+        let _ = crate::game::elimination::concede(&mut shadow, departing, &mut mirrored);
         restore_trigger_context(&mut shadow, transaction.resolving_trigger_context.as_ref());
         // CR 104.3a: the checkpoint can only stay if it includes this departure.
         // A parked draw that no longer settles on the departed shadow is a
@@ -671,7 +673,9 @@ fn settle_accepted_prefix_after_departure(
         shadow.consumed_before_priority_trigger_events.clear();
     }
     let mut mirrored = Vec::new();
-    crate::game::elimination::concede(&mut shadow, departing, &mut mirrored);
+    // The shadow replays only the departure; a parked zone-change tail it
+    // reports is resumed by the real action, not here.
+    let _ = crate::game::elimination::concede(&mut shadow, departing, &mut mirrored);
     restore_trigger_context(&mut shadow, transaction.resolving_trigger_context.as_ref());
     // A parked prompt that no longer settles on the departed prefix is a failed
     // recovery, as on the checkpoint branch: the caller's failed-recovery
@@ -922,6 +926,9 @@ fn hydrate_runtime_authorities(shadow: &mut GameState, live: &GameState) {
     shadow.booster_shelf = live.booster_shelf.clone();
     shadow.all_card_names = live.all_card_names.clone();
     shadow.log_player_names = live.log_player_names.clone();
+    // Runtime-only (serde-skipped) published identity: a checkpoint-derived shadow must not
+    // install an older counter and repeat a value already published.
+    shadow.priority_windows_opened = live.priority_windows_opened;
     // CR 701.24a + CR 706.1a + CR 118.12: the accepted prefix's outcomes (including any
     // recorded shuffle permutation) are already in the shadow's state; the
     // future stream belongs to the restored host, whose fresh reseed must not
@@ -1487,59 +1494,82 @@ mod tests {
     }
 
     #[test]
-    fn persisted_recovery_checkpoint_rejects_combat_damage_on_its_stack() {
-        let mut state = GameState::new_two_player(7);
-        let mut checkpoint_state = GameState::new_two_player(7);
-        checkpoint_state.waiting_for = WaitingFor::Priority {
-            player: PlayerId(0),
+    fn persisted_recovery_checkpoint_rejects_unsupported_stack_objects() {
+        use crate::types::ability::KeywordAction;
+        use crate::types::game_state::{
+            CombatDamageSubStep, PersistedRestoreError, StackEntry, StackEntryKind,
         };
-        state.waiting_for = WaitingFor::Priority {
-            player: PlayerId(0),
-        };
-        checkpoint_state
-            .stack
-            .push_back(crate::types::game_state::StackEntry {
-                id: crate::types::identifiers::ObjectId(1),
-                source_id: crate::types::identifiers::ObjectId(2),
-                controller: PlayerId(0),
-                kind: crate::types::game_state::StackEntryKind::CombatDamage {
-                    sub_step: crate::types::game_state::CombatDamageSubStep::Regular,
+        use crate::types::identifiers::{ObjectIncarnationRef, LEGACY_INCARNATION};
+
+        for (kind, reason) in [
+            (
+                StackEntryKind::CombatDamage {
+                    sub_step: CombatDamageSubStep::Regular,
                     assignments: Vec::new(),
                 },
-            });
-        state.payment_transaction = Some(Box::new(ResolutionPaymentTransaction {
-            wire_version: 1,
-            owner: PlayerId(0),
-            root: Box::new(crate::types::ability::ResolvedAbility::new(
-                crate::types::ability::Effect::NoOp,
-                vec![],
-                ObjectId(1),
-                PlayerId(0),
-            )),
-            transcript: Vec::new(),
-            base_waiting_for: WaitingFor::Priority {
+                "combat damage on the stack is not resolvable in this build",
+            ),
+            (
+                StackEntryKind::KeywordAction {
+                    action: KeywordAction::Equip {
+                        equipment: ObjectIncarnationRef::of(ObjectId(2), 0),
+                        target_creature: ObjectIncarnationRef::of(ObjectId(3), LEGACY_INCARNATION),
+                    },
+                },
+                "pending Equip is missing the Equipment or target creature incarnation",
+            ),
+        ] {
+            let mut state = GameState::new_two_player(7);
+            let mut checkpoint_state = GameState::new_two_player(7);
+            checkpoint_state.waiting_for = WaitingFor::Priority {
                 player: PlayerId(0),
-            },
-            resolving_trigger_context: None,
-            recovered: Some(Box::new(PaymentRecoveryCheckpoint {
-                state: Box::new(checkpoint_state),
-                events: Vec::new(),
-                log_entries: Vec::new(),
-                consumed: 0,
-            })),
-        }));
-        let restored = serde_json::from_value::<PersistedGameState>(
-            serde_json::to_value(PersistedGameState::capture(state))
-                .expect("the trusted shape serializes"),
-        )
-        .expect("the wire shape remains decodable");
-        let error = restored
-            .into_game_state()
-            .expect_err("restore must reject combat damage in the checkpoint");
-        assert!(
-            error.to_string().contains("combat damage"),
-            "unexpected error: {error}"
-        );
+            };
+            state.waiting_for = WaitingFor::Priority {
+                player: PlayerId(0),
+            };
+            checkpoint_state.stack.push_back(StackEntry {
+                id: ObjectId(1),
+                source_id: ObjectId(2),
+                controller: PlayerId(0),
+                kind,
+            });
+            state.payment_transaction = Some(Box::new(ResolutionPaymentTransaction {
+                wire_version: 1,
+                owner: PlayerId(0),
+                root: Box::new(crate::types::ability::ResolvedAbility::new(
+                    crate::types::ability::Effect::NoOp,
+                    vec![],
+                    ObjectId(1),
+                    PlayerId(0),
+                )),
+                transcript: Vec::new(),
+                base_waiting_for: WaitingFor::Priority {
+                    player: PlayerId(0),
+                },
+                resolving_trigger_context: None,
+                recovered: Some(Box::new(PaymentRecoveryCheckpoint {
+                    state: Box::new(checkpoint_state),
+                    events: Vec::new(),
+                    log_entries: Vec::new(),
+                    consumed: 0,
+                })),
+            }));
+            let restored = serde_json::from_value::<PersistedGameState>(
+                serde_json::to_value(PersistedGameState::capture(state))
+                    .expect("the trusted shape serializes"),
+            )
+            .expect("the wire shape remains decodable");
+            let error = restored
+                .into_game_state()
+                .expect_err("restore must reject the unsupported entry in the checkpoint");
+            assert_eq!(
+                error,
+                PersistedRestoreError::InvalidPaymentTransaction(format!(
+                    "recovery checkpoint: {}",
+                    PersistedRestoreError::UnsupportedStackObject(reason)
+                ))
+            );
+        }
     }
 
     #[test]
@@ -2169,6 +2199,7 @@ mod tests {
             player_id: PlayerId(1),
             amount: 3,
             new_total: crate::types::events::LifeTotalReading::default(),
+            damage_source: Default::default(),
         });
         state.current_trigger_events = state.current_trigger_event.clone().into_iter().collect();
         let root = ResolvedAbility::new(

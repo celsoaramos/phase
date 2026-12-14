@@ -260,7 +260,7 @@ do, tap target creature an opponent controls and put a stun counter on it.";
         match runner.state().waiting_for.clone() {
             WaitingFor::OptionalCostChoice { .. } => {
                 runner
-                    .act(GameAction::DecideOptionalCost { pay: true })
+                    .act(GameAction::DecideOptionalCost { index: 0 })
                     .expect("pay {2}");
             }
             WaitingFor::OptionalEffectChoice { .. } => {

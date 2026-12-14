@@ -49,6 +49,7 @@ fn imprint(runner: &mut GameRunner, scepter: ObjectId, card: ObjectId) {
         source_id: scepter,
         exiled_id: card,
         kind: ExileLinkKind::TrackedBySource,
+        supplier: None,
     });
     state
         .tracked_object_sets

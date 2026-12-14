@@ -1137,7 +1137,7 @@ fn stamp_permission_printed_slot(
             enters_with_modifications,
             ..
         } => stamp_retained_mods(&mut enters_with_modifications.modifications, slot, kind),
-        CastingPermission::AdventureCreature | CastingPermission::ExileWithEnergyCost => {}
+        CastingPermission::AdventureCreature => {}
         CastingPermission::PlayFromExile { .. }
         | CastingPermission::ExileWithAltAbilityCost { .. }
         | CastingPermission::WarpExile { .. }
@@ -1297,7 +1297,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::StartYourEngines { .. } => {}
         Effect::ChangeSpeed { .. } => {}
         Effect::DealDamage { .. } => {}
-        Effect::ApplyPostReplacementDamage { .. } => {}
+        Effect::ApplyPostReplacementDamage { .. } | Effect::ResumeDamageBatch { .. } => {}
         Effect::EachDealsDamageEqualToPower { .. } => {}
         Effect::EachSourceDealsDamage { .. } => {}
         Effect::Draw { .. } => {}
@@ -1422,10 +1422,11 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::PreventDamage { .. } => {}
         Effect::CreateDamageReplacement { .. } => {}
         // Nested-definition boundary — intentionally NOT recursed. Both carry a
-        // nested substitute (`replacement_effect: Box<Effect>`) parsed by
-        // `parse_effect` (the calls in `oracle_replacement::parse_oneshot_draw_replacement`
-        // and `oracle_replacement::parse_planar_die_planeswalk_replacement`), which threads a bare
-        // `ParseContext::default()` (constructed in `oracle_effect::parse_effect`) — an index-less ctx.
+        // nested substitute parsed with a fresh, index-less context:
+        // `oracle_replacement::parse_oneshot_draw_replacement` via
+        // `parse_effect_chain` (a `Box<AbilityDefinition>`), and
+        // `oracle_replacement::parse_planar_die_planeswalk_replacement` via
+        // `parse_effect` (a `Box<Effect>`, `ParseContext::default()`).
         // `parse_has_this_ability` reads `ctx.current_{trigger,ability}_index`, both
         // `None` there, so it declines and no `RetainPrinted*FromSource` can be
         // produced past this boundary; the `=> {}` is correct, not a missed carrier.
@@ -1444,9 +1445,10 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::VentureIntoDungeon => {}
         Effect::VentureInto { .. } => {}
         Effect::TakeTheInitiative => {}
-        Effect::ArrangePlanarDeckTop { .. } => {}
+        Effect::ArrangeLibraryTop { .. } | Effect::ArrangePlanarDeckTop { .. } => {}
         Effect::Planeswalk => {}
         Effect::AbandonScheme => {}
+        Effect::SetSchemeInMotion { .. } => {}
         Effect::ChaosEnsues => {}
         Effect::ReverseTurnOrder => {}
         Effect::RedistributeLifeTotals => {}
@@ -1528,6 +1530,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::GiveControl { .. } => {}
         Effect::RemoveFromCombat { .. } => {}
         Effect::BecomeBlocked { .. } => {}
+        Effect::ReselectAttackTarget { .. } => {}
         Effect::Conjure { .. } => {}
         Effect::CreateCardCopyByName { .. } => {}
         Effect::ApplyPerpetual { .. } => {}
