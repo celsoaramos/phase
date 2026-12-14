@@ -626,3 +626,91 @@ fn completed_a_dungeon_cards_have_no_coverage_gaps() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------- Rilsa Rael, Kingpin
+
+const RILSA_RAEL: &str = "Deathtouch\nWhen Rilsa Rael enters, you take the initiative.\nWhenever you attack, target attacking creature gains deathtouch until end of turn. If you've completed a dungeon, that creature also gets +5/+0 and gains first strike and menace until end of turn.";
+
+/// P0 controls Rilsa and attacks with a 2/2; `completed` gives P0 a finished
+/// dungeon. Returns (attacker power, deathtouch, first strike, menace).
+fn rilsa_attack(completed: bool) -> (i32, bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Rilsa Rael, Kingpin", 2, 2, RILSA_RAEL);
+    let raider = scenario.add_creature(P0, "Raider", 2, 2).id();
+    let mut runner = scenario.build();
+    if completed {
+        let mut progress = engine::game::dungeon::DungeonProgress::default();
+        progress
+            .completed
+            .insert(engine::game::dungeon::DungeonId::LostMineOfPhandelver);
+        runner.state_mut().dungeon_progress.insert(P0, progress);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(raider, AttackTarget::Player(P1))])
+        .expect("attack");
+    answer_prompts_picking(&mut runner, raider);
+    runner.advance_until_stack_empty();
+    let o = &runner.state().objects[&raider];
+    let has = |k: fn(&Keyword) -> bool| o.keywords.iter().any(k);
+    (
+        o.power.unwrap_or_default(),
+        has(|k| matches!(k, Keyword::Deathtouch)),
+        has(|k| matches!(k, Keyword::FirstStrike)),
+        has(|k| matches!(k, Keyword::Menace)),
+    )
+}
+
+#[test]
+fn rilsa_rael_adds_the_dungeon_bonus_only_after_a_completed_dungeon() {
+    assert_eq!(rilsa_attack(false), (2, true, false, false));
+    assert_eq!(rilsa_attack(true), (7, true, true, true));
+}
+
+#[test]
+fn rilsa_rael_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_keywords("Rilsa Rael, Kingpin", &["Legendary", "Creature"], &["Deathtouch"], RILSA_RAEL),
+        Vec::<String>::new()
+    );
+}
+
+// ---------------------------------------------------------------- Umbris, Fear Manifest
+
+const UMBRIS: &str = "Umbris gets +1/+1 for each card your opponents own in exile.\nWhenever Umbris or another Nightmare or Horror you control enters, target opponent exiles cards from the top of their library until they exile a land card.";
+
+/// Umbris (P0, 1/1) with `theirs` P1-owned and `mine` P0-owned cards in exile.
+fn umbris_power(theirs: usize, mine: usize) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let umbris = scenario
+        .add_creature_from_oracle(P0, "Umbris, Fear Manifest", 1, 1, UMBRIS)
+        .id();
+    for i in 0..theirs {
+        scenario.add_land_to_exile(P1, &format!("Their Land {i}"));
+    }
+    for i in 0..mine {
+        scenario.add_land_to_exile(P0, &format!("My Land {i}"));
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&umbris].power.unwrap_or_default()
+}
+
+#[test]
+fn umbris_counts_only_cards_your_opponents_own_in_exile() {
+    assert_eq!(umbris_power(2, 1), 3);
+    assert_eq!(umbris_power(0, 3), 1);
+}
+
+#[test]
+fn umbris_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps("Umbris, Fear Manifest", &["Legendary", "Creature", "Nightmare", "Horror"], UMBRIS),
+        Vec::<String>::new()
+    );
+}
