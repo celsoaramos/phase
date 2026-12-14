@@ -124,7 +124,7 @@ fn spell_meta(types: &[&str]) -> SpellMeta {
         types: types.iter().map(|t| t.to_string()).collect(),
         subtypes: vec![],
         keyword_kinds: vec![],
-        cast_from_zone: Some(Zone::Hand),
+        cast_origin: Some(engine::types::zones::CastProvenance::Zone(Zone::Hand)),
         mana_value: None,
         color_count: None,
         colors: vec![],

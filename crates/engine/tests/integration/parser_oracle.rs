@@ -789,7 +789,7 @@ fn census_variant_names(body: &str) -> Vec<String> {
 /// it.
 #[test]
 fn render_net_effect_carrier_census() {
-    // 239 = base 237 + `Effect::HordePlayCard` (Turtle Team-Up; bare-`u32`
+    // 240 = base 237 + `Effect::CreateCardCopyByName` (Garth One-Eye) + `Effect::HordePlayCard` (Turtle Team-Up; bare-`u32`
     // payload, reaches no `description`, so no RENDER_DESCEND arm) +
     // `Effect::AbandonScheme` (CR 701.33b; fieldless, reaches no `description`).
     // `Effect::CreateCardCopyByName` (Garth One-Eye) carries a card name, a zone and a

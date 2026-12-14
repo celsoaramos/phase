@@ -8293,7 +8293,10 @@ fn parse_for_each_blocking_source_type(input: &str) -> OracleResult<'_, Quantity
         // the source is the blocker.
         value(
             FilterProp::CombatRelation {
-                relation: CombatRelation::BlockedBySubject { scope: None },
+                relation: CombatRelation::BlockPairing {
+                    direction: crate::types::ability::BlockPairDirection::SubjectIsBlocker,
+                    scope: None,
+                },
                 subject: CombatRelationSubject::Source,
             },
             alt((

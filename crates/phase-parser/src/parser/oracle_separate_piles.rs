@@ -36,8 +36,9 @@ use crate::types::ability::{
 };
 use crate::types::zones::{EtbTapState, Zone};
 
-use super::oracle_effect::parse_effect_chain_with_context;
+use super::oracle_effect::parse_effect_chain_with_context_and_provenance;
 use super::oracle_ir::context::ParseContext;
+use super::oracle_ir::history_provenance::{InstructionStep, PendingHistory, PileDisposition};
 use super::oracle_ir::trigger::PileIr;
 
 /// CR 700.3: Detect and parse the full pile-separation block into typed trigger
@@ -62,55 +63,71 @@ pub(crate) fn parse_separate_into_piles_ir(
     ctx: &ParseContext,
 ) -> Option<PileIr> {
     // Try the reveal-from-library shape first (Fact or Fiction family).
+    let mut history = Vec::new();
     let effect = try_parse_reveal_separate(text, kind)
         .or_else(|| try_parse_target_player_separate(text, kind))
         .or_else(|| {
-            // Fall through to the battlefield partition shape (Make an Example family).
-            let (rest, partition_subject) = parse_separates_line(text)?;
-            let (rest, chooser) = parse_choose_line(rest)?;
-            let trailing = rest.trim_start();
-            if trailing.is_empty() {
-                return None;
-            }
-            // Parse the trailing sentence (the per-pile sub-effect) through the
-            // standard imperative chain parser. For Make an Example this yields a
-            // `Sacrifice { target: ParentTarget }` chain — the runtime resolver
-            // re-binds `controller` to each subject before applying it.
-            //
-            // CR 700.3b: the pile is not an object — the sub-effect's target is
-            // wired by the resolver per-object, not via the parsed `target_filter`.
-            // CR 608.2c: this continues the partition/choice instruction; it is
-            // applied per selected object, not placed on the stack as a new ability.
-            let parsed =
-                parse_effect_chain_with_context(trailing, kind, &mut ParseContext::default());
-            // Reject if the trailing sentence didn't yield a real effect (the parser
-            // returns an Unimplemented stub on failure).
-            if matches!(*parsed.effect, Effect::Unimplemented { .. }) {
-                return None;
-            }
-            // CR 700.3 + CR 608.2c: Build a sub-effect with a generic ParentTarget
-            // filter so the runtime's per-object loop in `apply_pile_effect` sets
-            // the target via `TargetRef::Object`. Force-rewrite the sub-effect's
-            // target filter to `ParentTarget` so the per-object pipeline routes
-            // through the standard sacrifice handler unambiguously.
-            let mut sub_def = parsed;
-            rewrite_sub_effect_target_to_parent(&mut sub_def.effect);
-
-            Some(Effect::SeparateIntoPiles {
-                partition_subject,
-                // CR 700.3: Make an Example partitions creatures specifically;
-                // the Liliana −6 follow-up will pass a wider filter. Defaulting
-                // to the parsed subject filter is a future extension — for now
-                // we hardcode Creature, which is the only printed shape.
-                object_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
-                chooser,
-                chosen_pile_effect: Box::new(sub_def),
-                pile_source: crate::types::ability::PileSource::Battlefield,
-                unchosen_pile_effect: None,
+        // Fall through to the battlefield partition shape (Make an Example family).
+        let (rest, partition_subject) = parse_separates_line(text)?;
+        let (rest, chooser) = parse_choose_line(rest)?;
+        let trailing = rest.trim_start();
+        if trailing.is_empty() {
+            return None;
+        }
+        // Parse the trailing sentence (the per-pile sub-effect) through the
+        // standard imperative chain parser. For Make an Example this yields a
+        // `Sacrifice { target: ParentTarget }` chain — the runtime resolver
+        // re-binds `controller` to each subject before applying it.
+        //
+        // CR 700.3b: the pile is not an object — the sub-effect's target is
+        // wired by the resolver per-object, not via the parsed `target_filter`.
+        // CR 608.2c: this continues the partition/choice instruction; it is
+        // applied per selected object, not placed on the stack as a new ability.
+        let parsed = parse_effect_chain_with_context_and_provenance(
+            trailing,
+            kind,
+            &mut ParseContext::default(),
+        );
+        // Reject if the trailing sentence didn't yield a real effect (the parser
+        // returns an Unimplemented stub on failure).
+        if matches!(*parsed.value.effect, Effect::Unimplemented { .. }) {
+            return None;
+        }
+        // CR 700.3 + CR 608.2c: Build a sub-effect with a generic ParentTarget
+        // filter so the runtime's per-object loop in `apply_pile_effect` sets
+        // the target via `TargetRef::Object`. Force-rewrite the sub-effect's
+        // target filter to `ParentTarget` so the per-object pipeline routes
+        // through the standard sacrifice handler unambiguously.
+        history = parsed
+            .history
+            .into_iter()
+            .map(|record| {
+                PendingHistory::nested(record, InstructionStep::Pile(PileDisposition::Chosen))
             })
-        })?;
+            .collect();
+        let mut sub_def = parsed.value;
+        rewrite_sub_effect_target_to_parent(&mut sub_def.effect);
 
-    Some(PileIr::new(effect).with_source(text).with_context(ctx))
+        Some(Effect::SeparateIntoPiles {
+            partition_subject,
+            // CR 700.3: Make an Example partitions creatures specifically;
+            // the Liliana −6 follow-up will pass a wider filter. Defaulting
+            // to the parsed subject filter is a future extension — for now
+            // we hardcode Creature, which is the only printed shape.
+            object_filter: TargetFilter::Typed(TypedFilter::new(TypeFilter::Creature)),
+            chooser,
+            chosen_pile_effect: Box::new(sub_def),
+            pile_source: crate::types::ability::PileSource::Battlefield,
+            unchosen_pile_effect: None,
+        })
+    })?;
+
+    Some(
+        PileIr::new(effect)
+            .with_history(history)
+            .with_source(text)
+            .with_context(ctx),
+    )
 }
 
 /// CR 700.3 + CR 115.1: "Separate all permanents target player controls into
@@ -149,11 +166,12 @@ fn try_parse_target_player_separate(text: &str, kind: AbilityKind) -> Option<Eff
     let subject: nom::IResult<&str, &str, OracleError<'_>> =
         tag_no_case("that player ").parse(verb_clause);
     subject.ok()?;
-    let parsed = parse_effect_chain_with_context(
+    let parsed = parse_effect_chain_with_context_and_provenance(
         &format!("{verb_clause}."),
         kind,
         &mut ParseContext::default(),
-    );
+    )
+    .value;
     if !matches!(*parsed.effect, Effect::Sacrifice { .. }) || parsed.sub_ability.is_some() {
         return None;
     }

@@ -5452,6 +5452,7 @@ mod tests {
                 AbilityCost::Reveal {
                     count: QuantityExpr::Fixed { value: 1 },
                     filter: None,
+                    shared_quality: None,
                 },
                 "{text}"
             );
@@ -5464,6 +5465,7 @@ mod tests {
             AbilityCost::Reveal {
                 count: QuantityExpr::Fixed { value: 1 },
                 filter: Some(TargetFilter::GrantingObject { bound: None }),
+                shared_quality: None,
             }
         );
     }
