@@ -262,19 +262,23 @@
   },
   {
    "carta": "Master Biomancer",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-11"
   },
   {
    "carta": "Sanctum Lurker",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'Planeswalkers you control aren't put into their owners' graveyards for having 0 loyalty' muda a ação baseada em estado da lealdade 0 (CR 704.5i); o motor não tem estática que isente permanente dessa checagem"
   },
   {
    "carta": "Sin, Unending Cataclysm",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'As Sin enters, remove all counters from any number of artifacts, creatures, and enchantments' pede uma escolha de vários permanentes no 'As ~ enters' com remoção de marcadores, e o X ('twice the number of counters removed this way') lê a contagem dessa remoção dentro da própria substituição; o motor não tem as duas peças"
   },
   {
    "carta": "Turntimber Symbiosis",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'If that card has mana value 3 or less, it enters with three additional +1/+1 counters' é marcador condicional na ENTRADA da carta escolhida no Dig; Effect::Dig não carrega marcadores de entrada (só enter_tapped/enters_attacking, que passam pelo DigChoice e pelas completions em lote). Pôr os marcadores depois da entrada seria erro calado (gatilhos de entrada veriam a criatura sem eles)"
   },
   {
    "carta": "Banefire",
@@ -283,7 +287,8 @@
   },
   {
    "carta": "Breeches, Brazen Plunderer",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'the top card of each of those opponents' libraries' pede um escopo de jogador = os oponentes que levaram dano NESTE evento do gatilho em lote; não há PlayerFilter de recipiente do evento (EventContextPlayerCount só conta). OpponentDealtDamage é do turno inteiro e repetiria o oponente de um dano anterior"
   },
   {
    "carta": "Chain Assassination",
