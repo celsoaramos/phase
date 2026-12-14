@@ -2704,6 +2704,9 @@ pub(crate) fn finalize_persisted_restore(
     recovered_terminal_rest: bool,
 ) -> Result<(), PersistedRestoreError> {
     finalize_rules_state(state);
+    super::casting_costs::restore_conspire_payment_origin(state);
+    super::casting_costs::validate_restored_replicate_payment(state)
+        .map_err(PersistedRestoreError::InvalidPaymentTransaction)?;
     restore_engine_derived_retarget_prompts(state)?;
     let recovered_terminal_rest =
         recovered_terminal_rest || recover_terminal_resolution_rest_on_restore(state)?;
@@ -6553,10 +6556,11 @@ fn submit_ordinary_phyrexian_choices(
                 Some(spell_object),
                 Some(&activation_ctx),
             );
-            let permissions = super::static_abilities::build_cost_permission_context(
+            let permissions = super::static_abilities::build_cost_permission_context_for_payment(
                 state,
                 player,
                 mana_spend_permission,
+                Some(&activation_ctx),
             );
             mana_payment::compute_phyrexian_shards(
                 &player_pool,
@@ -9766,11 +9770,14 @@ fn drain_pending_deferred_life_cost_resume(
                         "Deferred life payment is missing its cast or activation root".to_string(),
                     )
                 })?;
+                let pay_life = if super::casting::pending_suspend(&pending, player).is_some() {
+                    super::life_costs::pay_life_as_cost
+                } else {
+                    super::life_costs::pay_life_as_cast_or_activation_cost
+                };
                 let mut remaining = remaining_life_payments.into_iter();
                 while let Some(amount) = remaining.next() {
-                    match super::life_costs::pay_life_as_cast_or_activation_cost(
-                        state, player, amount, events,
-                    ) {
+                    match pay_life(state, player, amount, events) {
                         super::life_costs::PayLifeCostResult::Paid { .. } => {}
                         super::life_costs::PayLifeCostResult::PaidWithDeferredSubstitution {
                             ..
@@ -15200,7 +15207,7 @@ fn apply_non_priority_pass_action(
             wf
         }
         (WaitingFor::ManaPayment { player, .. }, GameAction::CancelCast) => {
-            // CR 601.2i: Cancelling at mana payment rolls back the cast — pop
+            // CR 601.2 + CR 733.1: Cancelling at mana payment rolls back the cast — pop
             // the stack entry placed at announcement and return the object to
             // its origin zone via `cancel_pending_cast`.
             ensure_assist_cancellation_is_allowed(state)?;
@@ -15256,7 +15263,7 @@ fn apply_non_priority_pass_action(
             waiting_for
         }
         (WaitingFor::ChooseXValue { player, .. }, GameAction::CancelCast) => {
-            // CR 601.2f + CR 601.2i: Caster may back out before committing to an
+            // CR 601.2f + CR 733.1: Caster may back out before committing to an
             // X value. Pop the stack entry placed at announcement and restore.
             ensure_assist_cancellation_is_allowed(state)?;
             let player = *player;
@@ -15710,7 +15717,7 @@ fn apply_non_priority_pass_action(
                 )?,
             }
         }
-        // CR 601.2i: CancelCast during Phyrexian payment rolls back the cast —
+        // CR 601.2 + CR 733.1: CancelCast during Phyrexian payment rolls back the cast —
         // mirrors the ManaPayment CancelCast path.
         (WaitingFor::PhyrexianPayment { player, .. }, GameAction::CancelCast) => {
             ensure_assist_cancellation_is_allowed(state)?;
@@ -18892,6 +18899,13 @@ pub(crate) fn validate_retarget_submission(
                 .unwrap_or(false)
         })
     };
+    if !crate::game::ability_utils::changed_target_runs_satisfy_shared_qualities(
+        state, &mutated, &derived, &changed,
+    ) {
+        return Err(EngineError::InvalidAction(
+            "Retarget: targets do not satisfy the declaration's shared quality".into(),
+        ));
+    }
     crate::game::ability_utils::unchanged_targets_stay_legal(
         state,
         pre,

@@ -309,7 +309,7 @@ pub enum InteractionManaComparator {
 pub enum InteractionManaAbilityActivationScope {
     OfSpellType,
     Any,
-    NonSpellUnrestricted,
+    AnyNonSpellPayment,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +335,8 @@ pub enum InteractionManaSpecialAction {
     EndContinuousEffect,
     /// CR 116.2h: pay {2} to foretell a card from hand.
     Foretell,
+    /// CR 116.2f: pay a card’s Suspend cost.
+    Suspend,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

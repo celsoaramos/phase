@@ -396,12 +396,12 @@ pub enum SpecialAction {
     /// activation, so mana restricted to spells or activated abilities MUST be
     /// rejected here, while special-action-restricted mana is eligible.
     Foretell,
+    /// CR 116.2f: Pay the printed Suspend cost to exile the card from hand.
+    Suspend,
 }
 
-/// CR 106.6: The ability-activation half of a "spend only to cast [X] spell or
-/// activate …" restriction. Parameterizes *which* ability activations the mana
-/// may also be spent on, so the spell-type + ability-activation OR restriction
-/// needs a single variant rather than a sibling per ability scope.
+/// CR 106.6: Non-spell payment eligibility for mana whose spell spending is
+/// limited to a named type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AbilityActivationScope {
     /// "… or activate abilities of [the spell's type]" — only abilities on a
@@ -411,15 +411,9 @@ pub enum AbilityActivationScope {
     /// "… or to activate an ability" — any ability activation is permitted
     /// (e.g. Sage of the Unknowable, "a colorless spell or to activate an ability").
     Any,
-    /// CR 106.6: the negative "this mana can't be spent to cast non[TYPE]
-    /// spells" reading (powerstones, The Mightstone and Weakstone, Karn,
-    /// Legacy Reforged). Only spell casting is constrained: every payment that
-    /// is not a spell cast — ability activation, a cost paid while a spell or
-    /// ability resolves ("you may pay {2}", Ultron, Artificial Malevolence), a
-    /// special action — stays unrestricted. Distinct from [`Self::Any`], whose
-    /// positive "only to … or to activate an ability" reading still forbids
-    /// resolution-time payments.
-    NonSpellUnrestricted,
+    /// "This mana can't be spent to cast a non-[type] spell" — the prohibition
+    /// applies only to casts. All non-spell payments are permitted.
+    AnyNonSpellPayment,
 }
 
 /// CR 106.6 + CR 400.7: Whether a zone-gated spend restriction names the zone a
@@ -525,11 +519,10 @@ pub enum ManaRestriction {
     /// "Spend this mana only to cast a creature spell of the chosen type."
     /// The `String` is the chosen creature type (e.g., "Elf").
     OnlyForCreatureType(String),
-    /// CR 106.6: "Spend this mana only to cast creature spells or activate abilities of creatures."
-    /// Allows spending for spells of `spell_type` (checked via `allows_spell`) OR for ability
-    /// activations whose scope is described by `ability` (checked via `allows_activation`):
-    /// `OfSpellType` restricts to abilities of permanents of `spell_type`; `Any` permits any
-    /// ability activation ("… or to activate an ability").
+    /// CR 106.6: Allows spending for spells of `spell_type`. Positive
+    /// restrictions also allow activations of that type (`OfSpellType`) or of
+    /// any type (`Any`). A prohibition on casting spells outside that type
+    /// allows all other payments (`AnyNonSpellPayment`).
     OnlyForTypeSpellsOrAbilities {
         spell_type: String,
         ability: AbilityActivationScope,
@@ -895,7 +888,7 @@ impl ManaRestriction {
             // CR 106.6: The ability-activation half of the OR. `OfSpellType`
             // restricts to abilities of permanents whose type matches the
             // restriction ("Elemental sources" includes creature type Elemental —
-            // consult subtypes too); `Any` permits any ability activation.
+            // consult subtypes too). Both broader scopes permit any activation.
             ManaRestriction::OnlyForTypeSpellsOrAbilities {
                 spell_type,
                 ability,
@@ -904,7 +897,7 @@ impl ManaRestriction {
                     spell_type,
                     source_types.iter().chain(source_subtypes.iter()),
                 ),
-                AbilityActivationScope::Any | AbilityActivationScope::NonSpellUnrestricted => true,
+                AbilityActivationScope::Any | AbilityActivationScope::AnyNonSpellPayment => true,
             },
             // Activation-only mana always allows ability activation.
             ManaRestriction::OnlyForActivation => true,
@@ -937,13 +930,11 @@ impl ManaRestriction {
                 mana_color_constraint: _,
             } => self.allows_activation(source_types, source_subtypes, *ability_tag),
             PaymentContext::Effect => match self {
-                // CR 106.6: a restriction that only prohibits a class of spell
-                // casts leaves resolution-time cost payments unrestricted.
-                ManaRestriction::CannotCastSpellFromZone(_)
-                | ManaRestriction::OnlyForTypeSpellsOrAbilities {
-                    ability: AbilityActivationScope::NonSpellUnrestricted,
-                    ..
-                } => true,
+                ManaRestriction::CannotCastSpellFromZone(_) => true,
+                ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
+                    AbilityActivationScope::AnyNonSpellPayment => true,
+                    AbilityActivationScope::OfSpellType | AbilityActivationScope::Any => false,
+                },
                 ManaRestriction::OnlyForAny(subs) => subs.iter().any(|r| r.allows(ctx)),
                 _ => false,
             },
@@ -963,18 +954,17 @@ impl ManaRestriction {
     pub fn allows_special_action(&self, action: SpecialAction) -> bool {
         match self {
             ManaRestriction::OnlyForSpecialAction(allowed) => *allowed == action,
-            ManaRestriction::CannotCastSpellFromZone(_)
-            | ManaRestriction::OnlyForTypeSpellsOrAbilities {
-                ability: AbilityActivationScope::NonSpellUnrestricted,
-                ..
-            } => true,
+            ManaRestriction::CannotCastSpellFromZone(_) => true,
+            ManaRestriction::OnlyForTypeSpellsOrAbilities { ability, .. } => match ability {
+                AbilityActivationScope::AnyNonSpellPayment => true,
+                AbilityActivationScope::OfSpellType | AbilityActivationScope::Any => false,
+            },
             ManaRestriction::OnlyForAny(subs) => {
                 subs.iter().any(|r| r.allows_special_action(action))
             }
             ManaRestriction::OnlyForSpell
             | ManaRestriction::OnlyForSpellType(_)
             | ManaRestriction::OnlyForCreatureType(_)
-            | ManaRestriction::OnlyForTypeSpellsOrAbilities { .. }
             | ManaRestriction::OnlyForActivation
             | ManaRestriction::OnlyForTaggedActivation(_)
             | ManaRestriction::OnlyForXCosts
@@ -3091,7 +3081,7 @@ mod tests {
 
     // CR 106.6: Hydraulic Helper — "{T}: Add {U}. This mana can't be spent to
     // cast a nonartifact spell." The negative phrasing lowers to
-    // `OnlyForTypeSpellsOrAbilities { spell_type: "Artifact", ability: Any }`:
+    // `OnlyForTypeSpellsOrAbilities` with `AnyNonSpellPayment`:
     // the produced {U} may pay for an artifact spell but not for any nonartifact
     // spell (here, an instant), while leaving EVERY ability activation payable.
     // This is the runtime half of the discriminating coverage — it exercises the
@@ -3104,7 +3094,7 @@ mod tests {
     fn hydraulic_helper_artifact_mana_casts_artifacts_and_pays_any_ability() {
         let restriction = ManaRestriction::OnlyForTypeSpellsOrAbilities {
             spell_type: "Artifact".to_string(),
-            ability: AbilityActivationScope::Any,
+            ability: AbilityActivationScope::AnyNonSpellPayment,
         };
         let artifact_spell = SpellMeta {
             types: vec!["Artifact".to_string()],

@@ -5343,6 +5343,9 @@ fn scan_trigger_definition(
         // CR 509.3e: the blocker-count threshold's blocker filter is an event
         // matcher like `valid_target` (scanned below); `minimum` is a literal.
         blocker_count,
+        // CR 508.3a: later declarations derive their ordinals from this turn's
+        // exact attack history, so the matcher can observe its growth.
+        attack_declaration_ordinal,
 
         // ---- read-free: the Room-half (door) STAMP — a matcher key like the
         //      filters above, at its most inert end. `RoomDoor` is a fieldless two-variant
@@ -5440,7 +5443,11 @@ fn scan_trigger_definition(
         ));
     }
     // CR 603.2 event matchers — context rationale in the destructure above.
-    let mut matcher = Axes::NONE;
+    let mut matcher = if attack_declaration_ordinal.is_some() {
+        Axes::history_of(HistoryMember::AttackerDeclarationsThisTurn)
+    } else {
+        Axes::NONE
+    };
     for f in [valid_card, valid_target, valid_subject_player, valid_source]
         .into_iter()
         .flatten()
@@ -5673,7 +5680,9 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             kicker_cost: _,
             min_count: _,
         } => Axes::NONE,
-        TriggerCondition::SourceIsAttacking => Axes::NONE,
+        TriggerCondition::SourceIsAttacking { player } => player
+            .as_ref()
+            .map_or(Axes::NONE, |player| scan_player_filter(player, mode)),
         TriggerCondition::CastVariantPaid { variant: _ } => {
             Axes::history_of(HistoryMember::TurnNumber)
         }
@@ -14727,10 +14736,37 @@ mod tests {
         }
     }
 
+    /// Chocobo Camp's REAL parsed `abilities[0]` sub-ability effect, with the real
+    /// condition kept and the body swapped for the read-free one: the card's real body
+    /// now parses as a pinned entry replacement, which the scan keeps conservative, so
+    /// the paired positives below would otherwise measure that body instead of their own
+    /// coordinate. `uses_tracked_set` is kept as parsed.
+    fn chocobo_delayed_node() -> Effect {
+        let node = chocobo_real_delayed_node();
+        let Effect::CreateDelayedTrigger {
+            condition,
+            effect,
+            uses_tracked_set,
+        } = node
+        else {
+            panic!("fixture pin: the parsed sub-ability effect is a `CreateDelayedTrigger`");
+        };
+        assert!(
+            matches!(effect.effect.as_ref(), Effect::AddTargetReplacement { .. }),
+            "fixture pin: the real body is the entry replacement the scan keeps \
+             conservative; the swap below is what restores the paired positives"
+        );
+        Effect::CreateDelayedTrigger {
+            condition,
+            effect: Box::new(inert_delayed_body()),
+            uses_tracked_set,
+        }
+    }
+
     /// Chocobo Camp's REAL parsed `abilities[0]` sub-ability effect — the
     /// `Effect::CreateDelayedTrigger` this arm classifies — from the card's VERBATIM
-    /// Oracle text, never a paraphrase.
-    fn chocobo_delayed_node() -> Effect {
+    /// Oracle text, never a paraphrase. Body included, unlike `chocobo_delayed_node`.
+    fn chocobo_real_delayed_node() -> Effect {
         let parsed = crate::parser::parse_oracle_text(
             "This land enters tapped unless you control a legendary creature.\n\
              {T}: Add {G}. When you next cast a Bird creature spell this turn, it enters with \
@@ -15065,13 +15101,14 @@ mod tests {
              against. The unclassifiable read surface fails closed"
         );
 
-        // PAIRED POSITIVE: the same printed definition without the flag is relieved, so the
-        // veto above is the flag's and not the payload's.
+        // PAIRED POSITIVE: the same definition with the read-free body, without the flag,
+        // is relieved, so the veto above is the flag's and not the payload's.
         let printed = scan_effect(&chocobo_delayed_node(), ScanMode::LoopFirewall).detached();
         assert_eq!(
             (printed.event, printed.sibling.is_read(), printed.projected),
             (false, false, false),
-            "paired positive: one field apart, the printed definition is relieved"
+            "paired positive: one field apart, the parsed definition with the read-free \
+             body is relieved"
         );
     }
 
@@ -15089,7 +15126,7 @@ mod tests {
             inert_delayed_body(),
         );
         for (label, node) in [
-            ("printed card", chocobo_delayed_node()),
+            ("chocobo camp body", chocobo_delayed_node()),
             ("filter-bearing", filter_bearing),
         ] {
             let axes = scan_effect(&node, ScanMode::Conservative);
@@ -15102,8 +15139,8 @@ mod tests {
             );
         }
 
-        // PAIRED POSITIVE: the same printed definition under `LoopFirewall` descends, so the
-        // row above is byte-identity and not an assertion that nothing ever descends.
+        // PAIRED POSITIVE: the same fixture under `LoopFirewall` descends, so the row
+        // above is byte-identity and not an assertion that nothing ever descends.
         let firewall = scan_effect(&chocobo_delayed_node(), ScanMode::LoopFirewall).detached();
         assert_eq!(
             (
@@ -15113,6 +15150,22 @@ mod tests {
             ),
             (false, false, false),
             "paired positive: the identical node descends under `LoopFirewall`"
+        );
+    }
+
+    /// Chocobo Camp's OWN parsed delayed body is a pinned entry replacement, which the
+    /// scan keeps conservative: the fixture above swaps it out so each paired positive
+    /// isolates its own coordinate.
+    ///
+    /// REVERT-PROBE: relieve `Effect::AddTargetReplacement` in `scan_effect` ⇒ **FAILS**.
+    #[test]
+    fn chocobo_camp_real_delayed_body_stays_conservative_under_loop_firewall() {
+        let axes = scan_effect(&chocobo_real_delayed_node(), ScanMode::LoopFirewall).detached();
+        assert_eq!(
+            (axes.event, axes.sibling.is_read(), axes.projected),
+            (true, true, true),
+            "CR 732.2a: the real body is an entry replacement the scan cannot classify, \
+             so it fails closed even under the loop firewall"
         );
     }
 

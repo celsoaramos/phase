@@ -141,7 +141,7 @@ fn negative_spell_type_restriction_only_gates_spell_casts() {
     // CR 106.6: "can't be spent to cast nonartifact spells".
     let negative = ManaRestriction::OnlyForTypeSpellsOrAbilities {
         spell_type: "Artifact".to_string(),
-        ability: AbilityActivationScope::NonSpellUnrestricted,
+        ability: AbilityActivationScope::AnyNonSpellPayment,
     };
     assert!(negative.allows(&PaymentContext::Spell(&spell_meta(&["Artifact"]))));
     assert!(!negative.allows(&PaymentContext::Spell(&spell_meta(&["Instant"]))));
