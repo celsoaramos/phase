@@ -42657,10 +42657,20 @@ fn granted_casting_permission_indicated_action_strict_fails() {
         "{:?}",
         plain.mode
     );
+    // The body is an optional lingering `CastFromZone` of the card itself from
+    // the graveyard (it was a `GrantCastingPermission` on the exile set, which
+    // never reached a graveyard card).
     let execute = plain.execute.as_deref().expect("grant body");
     assert!(execute.optional);
     assert!(
-        matches!(&*execute.effect, Effect::GrantCastingPermission { .. }),
+        matches!(
+            &*execute.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::SelfRef,
+                driver: crate::types::ability::CastFromZoneDriver::LingeringPermission,
+                ..
+            }
+        ),
         "{:?}",
         execute.effect
     );

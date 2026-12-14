@@ -12760,6 +12760,14 @@ fn parse_effect_clause_inner_with_damage_context(
         return parsed_clause(effect);
     }
 
+    // CR 601.2a + CR 611.2a: "you may cast it/this card from your graveyard this
+    // turn" — a lingering permission to cast the source card itself from its
+    // owner's graveyard. Ahead of the exile-permission reader, which reads "it"
+    // as the preceding effect's exile set and drops "from your graveyard".
+    if let Some(clause) = try_parse_cast_self_from_graveyard_this_turn(tp.lower) {
+        return clause;
+    }
+
     // CR 400.7i: "you may play/cast that card [this turn]" — impulse draw permission.
     if let Some(clause) = try_parse_play_from_exile(tp, ctx) {
         return clause;
@@ -17640,6 +17648,42 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
     } else {
         clause
     })
+}
+
+/// CR 601.2a + CR 611.2a: "[you may] cast it/this card/~ from your graveyard
+/// this turn" (Ichor Aberration, Skyclave Shade). On these cards the anaphor is
+/// the source card, which the trigger reads while it is in the graveyard
+/// (CR 113.6k); the permission lasts until end of turn.
+fn try_parse_cast_self_from_graveyard_this_turn(lower: &str) -> Option<ParsedEffectClause> {
+    let lower = lower.trim().trim_end_matches('.');
+    let (rest, _) = (
+        opt(tag::<_, _, OracleError<'_>>("you may ")),
+        tag("cast "),
+        alt((tag("it"), tag("this card"), tag("~"))),
+        tag(" from your graveyard this turn"),
+    )
+        .parse(lower)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let effect = Effect::CastFromZone {
+        target: TargetFilter::SelfRef,
+        without_paying_mana_cost: false,
+        mode: CardPlayMode::Cast,
+        cast_transformed: false,
+        alt_ability_cost: None,
+        constraint: None,
+        duration: None,
+        driver: CastFromZoneDriver::LingeringPermission,
+        mana_spend_permission: None,
+        additional_cost: None,
+        cast_cost_modifier: None,
+    };
+    Some(with_clause_duration(
+        parsed_clause(effect),
+        Duration::UntilEndOfTurn,
+    ))
 }
 
 /// CR 400.7i: Parse "you may play/cast that card [this turn]" — impulse draw permission.
