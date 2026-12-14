@@ -1185,7 +1185,8 @@
   },
   {
    "carta": "Intercessor's Arrest",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'Its activated abilities can't be activated unless they're mana abilities' sai com a fonte = a própria Aura (SelfRef), não a permanente encantada, e o 'unless they're mana abilities' fica como condição não lida. O leitor de estática não sabe o sujeito da frase anterior."
   },
   {
    "carta": "Intet, the Dreamer",
@@ -1374,7 +1375,8 @@
   },
   {
    "carta": "Crimson Honor Guard",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Cryptic Spires",
@@ -1483,7 +1485,8 @@
   },
   {
    "carta": "Nevinyrral, Urborg Tyrant",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Nicanzil, Current Conductor",
@@ -1508,7 +1511,8 @@
   },
   {
    "carta": "Raggadragga, Goreguts Boss",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Rakdos, the Showstopper",
@@ -1520,7 +1524,8 @@
   },
   {
    "carta": "Shadows' Verdict",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Soulfire Eruption",
@@ -1541,7 +1546,8 @@
   },
   {
    "carta": "The Balrog, Durin's Bane",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "The Best of Both Worlds",
@@ -1717,7 +1723,8 @@
   },
   {
    "carta": "Minimus Containment",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Mistbind Clique",
@@ -1783,7 +1790,8 @@
   },
   {
    "carta": "Soul Tithe",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Stalking Leonin",
@@ -1853,7 +1861,8 @@
   },
   {
    "carta": "Withercrown",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Within Range",
@@ -2001,7 +2010,8 @@
   },
   {
    "carta": "Hadana's Climb",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Hate Mirage",
@@ -2041,7 +2051,8 @@
   },
   {
    "carta": "Jon Irenicus, Shattered One",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Kaito Shizuki",
@@ -2335,7 +2346,8 @@
   },
   {
    "carta": "Crypsis",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Custodi Squire",
@@ -2462,7 +2474,8 @@
   },
   {
    "carta": "Hydra Trainer",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "In Search of Greatness",
@@ -2638,7 +2651,8 @@
   },
   {
    "carta": "Skyfire Phoenix",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Sojourner's Companion",
@@ -2647,7 +2661,8 @@
   },
   {
    "carta": "Spare from Evil",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Spectral Adversary",
@@ -2770,7 +2785,8 @@
   },
   {
    "carta": "+2 Mace",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Anowon, the Ruin Thief",
@@ -3288,7 +3304,8 @@
   },
   {
    "carta": "Sigrid, God-Favored",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Sigurd, Jarl of Ravensthorpe",
@@ -3625,7 +3642,8 @@
   },
   {
    "carta": "Devoted Caretaker",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Diligent Zookeeper",
@@ -3734,7 +3752,8 @@
   },
   {
    "carta": "Giant's Grasp",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Gideon, Champion of Justice",
@@ -3892,7 +3911,8 @@
   },
   {
    "carta": "Manor Gargoyle",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "A condição 'as long as it has defender' de uma estática é avaliada com a palavra-chave impressa: quando a própria habilidade tira o defensor, a carta continua indestrutível (a regra diz que perde). Ligar 'it' à fonte deixaria a carta como suportada com esse erro; precisa de a condição ler o estado da camada 6."
   },
   {
    "carta": "Martyrdom",
@@ -4251,7 +4271,8 @@
   },
   {
    "carta": "Town-Razer Tyrant",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "'loses all abilities except mana abilities' vira RemoveAllAbilities sem a exceção: o terreno perderia a habilidade de mana. O sacrifício de si mesmo no gatilho dado já é lido (Withercrown), mas tirar a lacuna do 'unless' entre aspas deixaria esse erro como suportado."
   },
   {
    "carta": "Treacherous Pit-Dweller",
@@ -4367,7 +4388,8 @@
   },
   {
    "carta": "Wurmweaver Coil",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Absolving Lammasu",
@@ -4452,7 +4474,8 @@
   },
   {
    "carta": "Avacyn's Judgment",
-   "estado": "aberta"
+   "estado": "bloqueada",
+   "motivo": "Ler 'if this spell's madness cost was paid' é simples (falta só marcar a mágica conjurada por madness), mas o X da Avacyn precisa ser dividido entre os alvos já na conjuração e o motor anuncia a divisão do 2; o 'those permanents and/or players' do instead vira um conjunto vazio. Fica junto com From Under the Floorboards, que funcionaria."
   },
   {
    "carta": "B.O.B. (Bevy of Beebles)",
@@ -4544,7 +4567,8 @@
   },
   {
    "carta": "Call to Serve",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Capricious Hellraiser",
@@ -4697,7 +4721,8 @@
   },
   {
    "carta": "Deepway Navigator",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Desert Cenote",
@@ -4721,7 +4746,8 @@
   },
   {
    "carta": "Divine Sacrament",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Doom Foretold",
@@ -4774,7 +4800,8 @@
   },
   {
    "carta": "Evin, Waterdeep Opportunist",
-   "estado": "aberta"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261214-madrugada"
   },
   {
    "carta": "Evolved Spinoderm",
@@ -5835,6 +5862,11 @@
   {
    "carta": "Yotia Declares War",
    "estado": "aberta"
+  },
+  {
+   "carta": "Paroxysm",
+   "estado": "bloqueada",
+   "motivo": "A condição 'if that card is a land card' confere a criatura encantada, não a carta revelada, e o +3/+3 não chega a ela. Não tinha lacuna; registrada para não passar por suportada."
   }
  ]
 }
