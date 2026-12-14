@@ -5193,35 +5193,6 @@ fn inherit_missing_parent_referent(child: &mut ResolvedAbility, parent: &Resolve
     }
 }
 
-/// CR 115.1 + CR 608.2c: "Choose target creature you control. You gain life
-/// equal to that creature's power" (Predator's Rapport). The choose-only
-/// instruction produces no event, so the earlier-instruction referent the next
-/// sentence's "that creature" reads (`ObjectScope::Demonstrative`) was never
-/// stamped. A single-player `TargetOnly` with exactly one object target names
-/// that object; a per-player fan-out (`scoped_player`) publishes a tracked set
-/// instead and is left alone.
-fn target_only_referent(
-    state: &GameState,
-    ability: &ResolvedAbility,
-) -> Option<CostPaidObjectSnapshot> {
-    if !matches!(ability.effect, Effect::TargetOnly { .. }) || ability.scoped_player.is_some() {
-        return None;
-    }
-    let mut objects = ability.targets.iter().filter_map(|target| match target {
-        TargetRef::Object(id) => Some(*id),
-        TargetRef::Player(_) => None,
-    });
-    let id = objects.next()?;
-    if objects.next().is_some() {
-        return None;
-    }
-    let object = state.objects.get(&id)?;
-    Some(CostPaidObjectSnapshot::capture(
-        object,
-        object.snapshot_public_characteristics(),
-    ))
-}
-
 pub(crate) fn apply_parent_chain_context(
     child: &mut ResolvedAbility,
     parent: &ResolvedAbility,
@@ -27131,8 +27102,7 @@ fn resolve_chain_body(
             })
             .then(|| library_move_metadata_context_from_events(state, effect_events))
             .flatten()
-    })
-    .or_else(|| target_only_referent(state, ability));
+    });
     let amassed_army_object = amassed_army_context_from_events(state, &events[events_before..]);
 
     // CR 610.3a / CR 610.3b + CR 118.12: a bounded zone move refused because its "until"

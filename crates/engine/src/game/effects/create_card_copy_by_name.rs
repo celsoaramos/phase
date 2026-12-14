@@ -62,17 +62,14 @@ pub fn resolve(
                 .map(|values| CopyIdentity::Object(Box::new(values)))
         }
         CardCopyTemplate::NamedCard => {
-            // CR 201.2a: an absent literal name means "the card with the chosen
-            // name" — the name this source committed through a preceding
-            // `Effect::Choose`.
-            let card_name = match name {
-                Some(name) => Some(name),
-                None => state
-                    .objects
-                    .get(&ability.source_id)
-                    .and_then(|source| source.chosen_card_name())
-                    .map(str::to_string),
-            };
+            // CR 201.4 + CR 608.2c: an absent literal name means "the card with
+            // the chosen name" — the name THIS resolution's preceding
+            // `Effect::Choose` named. Not the source's stored history: an
+            // impossible choice (an exhausted closed domain, CR 609.3) names
+            // nothing, so no earlier name may be reused, and a source that has
+            // left the battlefield (CR 113.7a) stores nothing, yet its choice
+            // still names a card.
+            let card_name = name.or_else(|| state.named_card_name_this_resolution.clone());
             // The registry is keyed by lowercase name (see `conjure.rs`). A name
             // that is not in it is one the engine has no characteristics for.
             card_name
@@ -86,6 +83,9 @@ pub fn resolve(
         }
     };
     let Some(identity) = identity else {
+        // Nothing was created: a following "cast the copy" must bind nothing,
+        // never a referent left over from an earlier clause.
+        state.last_created_token_ids = Vec::new();
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::CreateCardCopyByName,
             source_id: ability.source_id,
@@ -126,6 +126,10 @@ pub fn resolve(
             // what CR 704.5e reads.
             obj.is_token = false;
             obj.is_copy = true;
+            // CR 707.13 + CR 400.11: a copy placed anywhere but the battlefield is
+            // staged there for a following cast; it was created outside the game,
+            // and the staging zone is never a cast origin.
+            obj.created_outside_game = destination != Zone::Battlefield;
 
             if destination == Zone::Battlefield {
                 obj.reset_for_battlefield_entry(
