@@ -8249,6 +8249,32 @@ fn matches_target_filter_on_lki_snapshot_with_incarnation(
 /// predicate walk and skips both the ledger recomputation
 /// (`effective_off_zone_keywords` collects every applicable continuous effect)
 /// and the snapshot clone.
+/// Fork (MagicFinder): a top-level `Typed` filter (or an `And` of them) that
+/// requires `FilterProp::Modified`.
+fn typed_filter_has_modified(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(tf) => tf.properties.contains(&FilterProp::Modified),
+        TargetFilter::And { filters } => filters.iter().any(typed_filter_has_modified),
+        _ => false,
+    }
+}
+
+/// Fork (MagicFinder): `filter` with the `Modified` requirement removed from its
+/// top-level `Typed` legs — used when a counter already makes the object modified.
+fn without_modified(filter: &TargetFilter) -> TargetFilter {
+    match filter {
+        TargetFilter::Typed(tf) => {
+            let mut tf = tf.clone();
+            tf.properties.retain(|prop| *prop != FilterProp::Modified);
+            TargetFilter::Typed(tf)
+        }
+        TargetFilter::And { filters } => TargetFilter::And {
+            filters: filters.iter().map(without_modified).collect(),
+        },
+        other => other.clone(),
+    }
+}
+
 pub fn matches_target_filter_on_cost_paid_reference(
     state: &GameState,
     snapshot: &crate::types::ability::CostPaidObjectSnapshot,
@@ -8260,6 +8286,24 @@ pub fn matches_target_filter_on_cost_paid_reference(
     }
     let object_id = snapshot.object_id;
     let lki = &snapshot.lki;
+    // Fork (MagicFinder) — CR 700.9 + CR 608.2h: a permanent is modified if it
+    // has a counter, is equipped, or is enchanted by an Aura its controller
+    // controls. The departure record built from this snapshot below answers
+    // `Modified` only through a battlefield-departure context, which a payment
+    // snapshot never has, so a sacrificed modified creature read as unmodified
+    // (Lethal Throwdown). The payment snapshot carries the counters and the
+    // attachments: read them here.
+    let lki_modified = lki.counters.values().any(|&count| count > 0)
+        || lki.attachments.iter().any(|attachment| {
+            attachment_modifies_permanent(&attachment.kind, attachment.controller, lki.controller)
+        });
+    let counter_modified;
+    let filter = if lki_modified && typed_filter_has_modified(filter) {
+        counter_modified = without_modified(filter);
+        &counter_modified
+    } else {
+        filter
+    };
     let refreshed = filter
         .queries_keyword_kind()
         // CR 400.7 + CR 608.2h: the live refresh is only legitimate while the

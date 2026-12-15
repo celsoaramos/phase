@@ -11353,6 +11353,9 @@ pub(super) fn strip_inverse_control_otherwise_connector(text: &str) -> Option<St
 }
 
 fn parse_cost_paid_object_matches_filter_condition(lower: &str) -> Option<AbilityCondition> {
+    if let Some(condition) = parse_cost_paid_modified_creature_form(lower) {
+        return Some(condition);
+    }
     if let Some(condition) = parse_cost_paid_object_subject_verb_form(lower) {
         return Some(condition);
     }
@@ -11360,6 +11363,27 @@ fn parse_cost_paid_object_matches_filter_condition(lower: &str) -> Option<Abilit
         return Some(condition);
     }
     parse_cost_paid_object_definite_noun_form(lower)
+}
+
+/// Fork (MagicFinder) — CR 700.9 + CR 117.1: "the modified creature was
+/// sacrificed" (Lethal Throwdown, whose additional cost is "sacrifice a creature
+/// or sacrifice a modified creature"): the creature paid as the cost was
+/// modified (it had a counter, or an Equipment / Aura of its controller's
+/// attached) as it was sacrificed — read from its last-known information.
+fn parse_cost_paid_modified_creature_form(lower: &str) -> Option<AbilityCondition> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the modified creature was sacrificed")
+        .parse(lower)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(AbilityCondition::CostPaidObjectMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Creature],
+            properties: vec![FilterProp::Modified],
+            ..Default::default()
+        }),
+    })
 }
 
 /// Subject-verb form: "you sacrificed/exiled/discarded a [type] this way".

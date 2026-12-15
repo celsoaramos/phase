@@ -1202,6 +1202,15 @@ impl CostPaidObjectSnapshot {
         if let Some(refreshed) = Self::recapture_from_live(state, self.object_id) {
             self.lki = refreshed.lki;
             self.incarnation = refreshed.incarnation;
+            // Fork (MagicFinder) — CR 700.9 + CR 608.2h: keep the attachments the
+            // live object has as it is paid ("the modified creature was
+            // sacrificed", Lethal Throwdown).
+            if self.lki.attachments.is_empty() {
+                if let Some(object) = state.objects.get(&self.object_id) {
+                    self.lki.attachments =
+                        crate::game::zones::capture_attachment_snapshot(state, object);
+                }
+            }
         }
     }
 

@@ -5150,7 +5150,14 @@ fn capture_cost_paid_snapshots(
         .iter()
         .map(|object_id| {
             let object = state.objects.get(object_id).expect(invariant);
-            CostPaidObjectSnapshot::capture(object, object.snapshot_for_mana_spent())
+            // Fork (MagicFinder) — CR 700.9 + CR 608.2h: keep the Equipment /
+            // Auras attached as the object is paid, so "if the modified creature
+            // was sacrificed" (Lethal Throwdown) reads them from LKI.
+            let mut lki = object.snapshot_for_mana_spent();
+            if lki.attachments.is_empty() {
+                lki.attachments = crate::game::zones::capture_attachment_snapshot(state, object);
+            }
+            CostPaidObjectSnapshot::capture(object, lki)
         })
         .collect()
 }

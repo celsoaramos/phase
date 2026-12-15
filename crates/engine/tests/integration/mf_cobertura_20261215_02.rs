@@ -905,3 +905,129 @@ fn merciful_mandate_only_untaps_outside_combat() {
         "the Mandate resolves normally"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lethal Throwdown — "As an additional cost to cast this spell, sacrifice a
+// creature or sacrifice a modified creature. Destroy target creature or
+// planeswalker. If the modified creature was sacrificed, draw a card."
+// (CR 700.9 + CR 117.1)
+// ---------------------------------------------------------------------------
+
+const LETHAL_THROWDOWN: &str = "As an additional cost to cast this spell, sacrifice a creature or sacrifice a modified creature. (Equipment, Auras you control, and counters are modifications.)\nDestroy target creature or planeswalker. If the modified creature was sacrificed, draw a card.";
+
+#[test]
+fn lethal_throwdown_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Lethal Throwdown", &[], &["Instant"], &[], LETHAL_THROWDOWN);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 sacrifices its only creature (with a +1/+1 counter when `modified`) to
+/// destroy P1's creature. Returns the runner, the fodder, the victim and P0's
+/// hand size before the cast.
+fn throwdown(modified: bool) -> (GameRunner, ObjectId, ObjectId, usize) {
+    throwdown_with(modified, false)
+}
+
+/// Like [`throwdown`]; with `equipped`, the fodder carries one of P0's
+/// Equipment instead of a counter.
+fn throwdown_with(modified: bool, equipped: bool) -> (GameRunner, ObjectId, ObjectId, usize) {
+    use engine::game::effects::attach;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"; 5]);
+    let fodder = scenario.add_creature(P0, "Fodder", 1, 1).id();
+    let victim = scenario.add_creature(P1, "Victim", 3, 3).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Lethal Throwdown", true, LETHAL_THROWDOWN)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let gear = scenario
+        .add_artifact_from_oracle(P0, "Test Sword", "Equipped creature gets +1/+1.")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    if equipped {
+        attach::attach_to(runner.state_mut(), gear, fodder);
+    }
+    if modified {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&fodder)
+            .unwrap()
+            .counters
+            .insert(CounterType::Plus1Plus1, 1);
+    }
+    let hand_before = runner.state().players[0].hand.len();
+    runner
+        .cast(spell)
+        .target_object(victim)
+        .sacrifice_with(&[fodder])
+        .resolve();
+    answer_prompts(&mut runner);
+    (runner, fodder, victim, hand_before)
+}
+
+/// The sacrificed creature had a +1/+1 counter: destroy and draw a card.
+#[test]
+fn lethal_throwdown_draws_when_the_sacrificed_creature_was_modified() {
+    let (runner, fodder, victim, hand_before) = throwdown(true);
+    assert_eq!(
+        zone_of(&runner, fodder),
+        Zone::Graveyard,
+        "fodder sacrificed"
+    );
+    assert_eq!(
+        zone_of(&runner, victim),
+        Zone::Graveyard,
+        "target destroyed"
+    );
+    // −1 for the spell itself, +1 for the draw.
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before,
+        "drew a card"
+    );
+}
+
+/// Control: an unmodified creature was sacrificed — destroy, no draw.
+#[test]
+fn lethal_throwdown_does_not_draw_for_an_unmodified_creature() {
+    let (runner, fodder, victim, hand_before) = throwdown(false);
+    assert_eq!(
+        zone_of(&runner, fodder),
+        Zone::Graveyard,
+        "fodder sacrificed"
+    );
+    assert_eq!(
+        zone_of(&runner, victim),
+        Zone::Graveyard,
+        "target destroyed"
+    );
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before - 1,
+        "no draw"
+    );
+}
+
+/// The sacrificed creature was modified by its controller's Equipment: draw.
+#[test]
+fn lethal_throwdown_draws_when_the_sacrificed_creature_was_equipped() {
+    let (runner, fodder, victim, hand_before) = throwdown_with(false, true);
+    assert_eq!(
+        zone_of(&runner, fodder),
+        Zone::Graveyard,
+        "fodder sacrificed"
+    );
+    assert_eq!(
+        zone_of(&runner, victim),
+        Zone::Graveyard,
+        "target destroyed"
+    );
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before,
+        "drew a card"
+    );
+}
