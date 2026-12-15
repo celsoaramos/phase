@@ -604,8 +604,9 @@
   },
   {
    "carta": "Reclaim the Wastes",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-16"
   },
   {
    "carta": "Hinder",
@@ -636,8 +637,9 @@
   },
   {
    "carta": "So Tiny",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-16"
   },
   {
    "carta": "Tangle Wire",
@@ -1517,8 +1519,9 @@
   },
   {
    "carta": "Karfell Harbinger",
-   "estado": "aberta",
-   "grupo": 74
+   "estado": "corrigida",
+   "grupo": 74,
+   "branch": "card/mf-cobertura-20261215-16"
   },
   {
    "carta": "Motivated Pony",
@@ -2859,13 +2862,15 @@
   },
   {
    "carta": "Volshe Tideturner",
-   "estado": "aberta",
-   "grupo": 334
+   "estado": "bloqueada",
+   "grupo": 334,
+   "motivo": "o pagamento da mana não enxerga o kicker escolhido: ele fica só no PendingCast local de pay_and_push_with_lock (não está em state.pending_cast nem no objeto), então build_spell_meta não sabe que a mágica foi kickada; gravar no objeto deixaria resto se o cast for cancelado. Precisa levar o contexto do cast até a SpellMeta do pagamento."
   },
   {
    "carta": "Unblinking Observer",
-   "estado": "aberta",
-   "grupo": 335
+   "estado": "corrigida",
+   "grupo": 335,
+   "branch": "card/mf-cobertura-20261215-16"
   },
   {
    "carta": "Whims of the Fates",
