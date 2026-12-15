@@ -50317,6 +50317,71 @@ fn normalize_all_player_ordinary_library_wheel_chain(def: &mut AbilityDefinition
     }
 }
 
+/// CR 614.15 + CR 702.33d: "Search your library for a <filter> card, …, then
+/// shuffle. If this spell was kicked, search your library for two <filter>
+/// cards instead of one." (Reclaim the Wastes). The kicked sentence replaces
+/// only the first search's QUANTITY, but the chain attaches its override after
+/// the last clause (the shuffle), so a kicked cast would search twice. Move the
+/// `AdditionalCostPaidInstead` search to sit right after the first search and
+/// give it the first search's continuation (put into hand, shuffle) as its
+/// sequential tail: unkicked runs search(1) → tail, kicked runs search(2) → tail.
+fn normalize_paid_instead_search_count(def: &mut AbilityDefinition) {
+    let Effect::SearchLibrary {
+        filter: root_filter,
+        count: root_count,
+        reveal: root_reveal,
+        ..
+    } = &*def.effect
+    else {
+        return;
+    };
+    let (root_filter, root_count, root_reveal) =
+        (root_filter.clone(), root_count.clone(), *root_reveal);
+    // Find the node (below the root) whose sub is the paid-instead search.
+    let mut depth = 0usize;
+    let mut cursor = def.sub_ability.as_deref();
+    let mut found = None;
+    while let Some(node) = cursor {
+        depth += 1;
+        if let Some(sub) = node.sub_ability.as_deref() {
+            if sub.condition == Some(AbilityCondition::AdditionalCostPaidInstead)
+                && !matches!(&*node.effect, Effect::SearchLibrary { .. })
+                && matches!(
+                    &*sub.effect,
+                    Effect::SearchLibrary { filter, count, .. }
+                        if *filter == root_filter && *count != root_count
+                )
+            {
+                found = Some(depth);
+                break;
+            }
+        }
+        cursor = node.sub_ability.as_deref();
+    }
+    let Some(depth) = found else {
+        return;
+    };
+    let mut holder = def.sub_ability.as_deref_mut();
+    for _ in 1..depth {
+        holder = holder.and_then(|n| n.sub_ability.as_deref_mut());
+    }
+    let Some(holder) = holder else {
+        return;
+    };
+    let Some(mut instead) = holder.sub_ability.take() else {
+        return;
+    };
+    if let Effect::SearchLibrary { reveal, .. } = &mut *instead.effect {
+        *reveal = root_reveal;
+    }
+    let Some(mut tail) = def.sub_ability.take() else {
+        return;
+    };
+    tail.sub_link = SubAbilityLink::SequentialSibling;
+    instead.sub_ability = Some(tail);
+    def.sub_ability = Some(instead);
+}
+
 fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     if !matches!(def.player_scope, Some(PlayerFilter::All)) {
         return;
@@ -53615,6 +53680,7 @@ pub(crate) fn lower_ability_ir_with_provenance(
     // Reapply the same narrow structural normalizer here, where the whole
     // Move→Shuffle→Draw chain is stable.
     normalize_all_player_library_shuffle_chain(&mut def);
+    normalize_paid_instead_search_count(&mut def);
     apply_owner_library_reveal_anchor_from_text(&mut def, &ir.source_text);
     // CR 608.2c: a root the chain cannot describe (it has no previous boundary).
     if let Some(sub_link) = ir.shell.sub_link {

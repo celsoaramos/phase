@@ -293,3 +293,107 @@ fn so_tiny_reads_the_enchanted_creatures_controller_not_the_auras() {
     // Controle: é o cemitério de P1 (dono da criatura) que conta, não o de P0.
     assert_eq!(so_tiny_power(0, 7), 6);
 }
+
+// ---------------------------------------------------------------------------
+// Reclaim the Wastes — "Search your library for a basic land card, reveal it,
+// put it into your hand, then shuffle. If this spell was kicked, search your
+// library for two basic land cards instead of one." (CR 614.15 + CR 702.33d)
+// ---------------------------------------------------------------------------
+
+const RECLAIM_THE_WASTES: &str = "Kicker {3} (You may pay an additional {3} as you cast this spell.)\nSearch your library for a basic land card, reveal it, put it into your hand, then shuffle. If this spell was kicked, search your library for two basic land cards instead of one.";
+
+#[test]
+fn reclaim_the_wastes_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Reclaim the Wastes",
+        &["Kicker"],
+        &["Sorcery"],
+        &[],
+        RECLAIM_THE_WASTES,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Conjura Reclaim the Wastes (kicker pago ou não) com quatro Florestas e três
+/// Florestas básicas no grimório; escolhe o máximo na busca. Devolve quantos
+/// terrenos básicos foram para a mão e quantas buscas houve.
+fn reclaim_lands_to_hand(kick: bool) -> (usize, usize) {
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for _ in 0..4 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let spell = scenario
+        .add_spell_to_hand(P0, "Reclaim the Wastes", false)
+        .from_oracle_text_with_keywords(&["Kicker"], RECLAIM_THE_WASTES)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        })
+        .id();
+    let mut lands = Vec::new();
+    for i in 0..3 {
+        let id = scenario
+            .add_land_to_library_top(P0, &format!("Forest {i}"))
+            .with_subtypes(vec!["Forest"])
+            .id();
+        lands.push(id);
+    }
+    let mut runner = scenario.build();
+    for id in &lands {
+        let obj = runner.state_mut().objects.get_mut(id).unwrap();
+        obj.card_types
+            .supertypes
+            .push(engine::types::card_type::Supertype::Basic);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast Reclaim the Wastes");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::OptionalCostChoice { .. }
+    ) {
+        runner
+            .act(GameAction::DecideOptionalCost {
+                index: usize::from(!kick),
+            })
+            .expect("decide kicker");
+    }
+    runner.resolve_top();
+    let mut searches = 0;
+    for _ in 0..4 {
+        let WaitingFor::SearchChoice { cards, count, .. } = runner.state().waiting_for.clone()
+        else {
+            break;
+        };
+        searches += 1;
+        let pick: Vec<_> = cards.into_iter().take(count).collect();
+        runner
+            .act(GameAction::SelectCards { cards: pick })
+            .expect("pick lands");
+    }
+    let in_hand = lands
+        .iter()
+        .filter(|id| runner.state().objects[*id].zone == Zone::Hand)
+        .count();
+    (in_hand, searches)
+}
+
+#[test]
+fn reclaim_the_wastes_kicked_finds_two_basic_lands_in_one_search() {
+    assert_eq!(reclaim_lands_to_hand(true), (2, 1));
+}
+
+#[test]
+fn reclaim_the_wastes_unkicked_finds_one_basic_land() {
+    assert_eq!(reclaim_lands_to_hand(false), (1, 1));
+}

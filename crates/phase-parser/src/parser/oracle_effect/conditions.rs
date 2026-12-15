@@ -1182,9 +1182,18 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
     match body {
         Some(body) => {
             let body_lower = body.to_lowercase();
+            // CR 614.15: "… instead of <N>" names the antecedent quantity it
+            // displaces (Reclaim the Wastes: "search your library for two basic
+            // land cards instead of one") — same replacement marker as a bare
+            // trailing "instead".
+            let instead_of_n = nom_primitives::split_once_on(body_lower.as_str(), " instead of ")
+                .ok()
+                .filter(|(_, (_, tail))| is_replacement_marker_tail(&format!("of {tail}")))
+                .map(|(_, (head, _))| &body[..head.len()]);
             let (body, condition) = if let Some(stripped) = body_lower
                 .strip_suffix(" instead")
                 .map(|_| &body[..body.len() - " instead".len()])
+                .or(instead_of_n)
             {
                 (
                     stripped.to_string(),
