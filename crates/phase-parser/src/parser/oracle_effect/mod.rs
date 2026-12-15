@@ -37117,11 +37117,14 @@ fn bind_die_exile_rider_antecedent(
                     .cloned()
                     .collect();
             if filters.len() > 1 {
-                if let Some(index) = parse_definite_anaphor(subject)
-                    .ok()
-                    .and_then(|(_, anaphor)| {
-                        crate::parser::oracle_target::unique_slot_for_anaphor(&anaphor, &filters)
-                    })
+                if let Some(index) =
+                    parse_definite_anaphor(subject)
+                        .ok()
+                        .and_then(|(_, anaphor)| {
+                            crate::parser::oracle_target::unique_slot_for_anaphor(
+                                &anaphor, &filters,
+                            )
+                        })
                 {
                     if let Effect::AddTargetReplacement { target, .. } = &mut *rider.effect {
                         *target = TargetFilter::ParentTargetSlot { index };

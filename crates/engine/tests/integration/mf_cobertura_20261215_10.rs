@@ -80,7 +80,6 @@ fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
     runner.state().objects[&id].zone
 }
 
-
 fn fund(runner: &mut GameRunner, mana: ManaType, n: usize) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for _ in 0..n {
@@ -277,8 +276,16 @@ fn transporter_malfunction_beams_from_graveyard() {
         .resolve();
     answer_prompts(&mut runner);
     assert_eq!(runner.state().players[1].life, life - 3, "3 damage");
-    assert_eq!(zone_of(&runner, creature), Zone::Hand, "the creature was returned");
-    assert_eq!(zone_of(&runner, spell), Zone::Exile, "then exile this spell");
+    assert_eq!(
+        zone_of(&runner, creature),
+        Zone::Hand,
+        "the creature was returned"
+    );
+    assert_eq!(
+        zone_of(&runner, spell),
+        Zone::Exile,
+        "then exile this spell"
+    );
 }
 
 /// Controle: sem criatura para devolver, não dá para conjurar do cemitério.
@@ -287,7 +294,9 @@ fn transporter_malfunction_needs_a_creature_to_return() {
     let (runner, spell, _) = transporter_in_graveyard(false);
     let actions = engine::ai_support::legal_actions(runner.state());
     assert!(
-        !actions.iter().any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell)),
+        !actions
+            .iter()
+            .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell)),
         "no creature to return: no beam me up cast, got {actions:?}"
     );
 }
@@ -322,7 +331,9 @@ fn aggression(mine: (i32, i32), theirs: (i32, i32)) -> (GameRunner, ObjectId, Ob
         })
         .id();
     let my = scenario.add_creature(P0, "My Bear", mine.0, mine.1).id();
-    let their = scenario.add_creature(P1, "Their Bear", theirs.0, theirs.1).id();
+    let their = scenario
+        .add_creature(P1, "Their Bear", theirs.0, theirs.1)
+        .id();
     let mut runner = scenario.build();
     fund(&mut runner, ManaType::Green, 3);
     runner
@@ -339,7 +350,11 @@ fn aggression(mine: (i32, i32), theirs: (i32, i32)) -> (GameRunner, ObjectId, Ob
 #[test]
 fn unnatural_aggression_exiles_only_the_opponents_creature() {
     let (runner, my, their) = aggression((3, 3), (3, 3));
-    assert_eq!(zone_of(&runner, their), Zone::Exile, "opponent's creature is exiled");
+    assert_eq!(
+        zone_of(&runner, their),
+        Zone::Exile,
+        "opponent's creature is exiled"
+    );
     assert_eq!(zone_of(&runner, my), Zone::Graveyard, "yours dies normally");
 }
 
@@ -531,7 +546,8 @@ fn garruk_relentless_stays_at_three_loyalty() {
 // as though it had flash." (CR 601.2f)
 // ---------------------------------------------------------------------------
 
-const SCOUTS_WARNING: &str = "The next creature card you play this turn can be played as though it had flash.\nDraw a card.";
+const SCOUTS_WARNING: &str =
+    "The next creature card you play this turn can be played as though it had flash.\nDraw a card.";
 
 #[test]
 fn scouts_warning_has_no_coverage_gaps() {
@@ -575,7 +591,12 @@ fn scouts_board() -> (GameRunner, ObjectId, [ObjectId; 2]) {
     let bears = [bear(&mut scenario, "Bear A"), bear(&mut scenario, "Bear B")];
     scenario.with_library_top(P0, &["Library A", "Library B"]);
     let mut mana = vec![ManaUnit::new(ManaType::Green, ObjectId(9_900), false, vec![]); 6];
-    mana.push(ManaUnit::new(ManaType::White, ObjectId(9_901), false, vec![]));
+    mana.push(ManaUnit::new(
+        ManaType::White,
+        ObjectId(9_901),
+        false,
+        vec![],
+    ));
     scenario.with_mana_pool(P0, mana);
     (scenario.build(), warning, bears)
 }
@@ -583,7 +604,10 @@ fn scouts_board() -> (GameRunner, ObjectId, [ObjectId; 2]) {
 #[test]
 fn scouts_warning_lets_the_next_creature_be_cast_at_instant_speed() {
     let (mut runner, warning, bears) = scouts_board();
-    assert!(try_cast(&mut runner, warning), "Scout's Warning is an instant");
+    assert!(
+        try_cast(&mut runner, warning),
+        "Scout's Warning is an instant"
+    );
     runner.advance_until_stack_empty();
     assert_eq!(runner.state().phase, Phase::Upkeep);
     assert!(try_cast(&mut runner, bears[0]), "next creature has flash");
@@ -641,7 +665,10 @@ fn willow_attack(treasure: bool) -> (GameRunner, ObjectId, Option<ObjectId>, Obj
         runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
     }
     for _ in 0..8 {
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
             break;
         }
         runner.act(GameAction::PassPriority).expect("pass");
@@ -736,14 +763,20 @@ fn moat_allows_attack(color: engine::types::mana::ManaColor, flying: bool) -> bo
         .chosen_attributes
         .push(ChosenAttribute::Color(ManaColor::Green));
     for _ in 0..8 {
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
             break;
         }
         if runner.act(GameAction::PassPriority).is_err() {
             break;
         }
     }
-    if !matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+    if !matches!(
+        runner.state().waiting_for,
+        WaitingFor::DeclareAttackers { .. }
+    ) {
         // Sem atacante válido o motor pula a declaração.
         return false;
     }
@@ -808,7 +841,10 @@ fn fanatic_then_cast_spark(named: &str) -> bool {
     runner.state_mut().all_card_names =
         vec!["Spark".to_string(), "Lightning Bolt".to_string()].into();
     for _ in 0..8 {
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
             break;
         }
         runner.act(GameAction::PassPriority).expect("pass");
@@ -828,7 +864,10 @@ fn fanatic_then_cast_spark(named: &str) -> bool {
             runner.act(GameAction::PassPriority).expect("pass");
             continue;
         }
-        assert!(matches!(waiting, WaitingFor::NamedChoice { .. }), "{waiting:?}");
+        assert!(
+            matches!(waiting, WaitingFor::NamedChoice { .. }),
+            "{waiting:?}"
+        );
         runner
             .act(GameAction::ChooseOption {
                 choice: named.to_string(),
@@ -1009,11 +1048,7 @@ fn mutation_at_bear(at_spell: bool) -> (GameRunner, ObjectId, ObjectId) {
     } else {
         vec![mine]
     };
-    runner
-        .cast(mutation)
-        .x(1)
-        .target_objects(&targets)
-        .commit();
+    runner.cast(mutation).x(1).target_objects(&targets).commit();
     runner.resolve_top();
     (runner, bear_spell, mine)
 }
@@ -1053,7 +1088,8 @@ fn repulsive_mutation_paid_lets_the_spell_resolve() {
 // turn." (CR 702.14a)
 // ---------------------------------------------------------------------------
 
-const HAMMERHEIM: &str = "{T}: Add {R}.\n{T}: Target creature loses all landwalk abilities until end of turn.";
+const HAMMERHEIM: &str =
+    "{T}: Add {R}.\n{T}: Target creature loses all landwalk abilities until end of turn.";
 
 #[test]
 fn hammerheim_has_no_coverage_gaps() {
@@ -1066,7 +1102,9 @@ fn hammerheim_strips_every_landwalk_from_the_target() {
     use engine::types::keywords::{Keyword, KeywordKind};
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let hammerheim = scenario.add_land_from_oracle(P0, "Hammerheim", HAMMERHEIM).id();
+    let hammerheim = scenario
+        .add_land_from_oracle(P0, "Hammerheim", HAMMERHEIM)
+        .id();
     let walker = scenario
         .add_creature_from_oracle(P1, "Bog Walker", 2, 2, "Swampwalk\nIslandwalk\nFlying")
         .id();
@@ -1074,10 +1112,14 @@ fn hammerheim_strips_every_landwalk_from_the_target() {
         .add_creature_from_oracle(P1, "Other Walker", 2, 2, "Swampwalk")
         .id();
     let mut runner = scenario.build();
-    let has_landwalk =
-        |runner: &GameRunner, id| runner.state().objects[&id].has_keyword_kind(KeywordKind::Landwalk);
+    let has_landwalk = |runner: &GameRunner, id| {
+        runner.state().objects[&id].has_keyword_kind(KeywordKind::Landwalk)
+    };
     assert!(has_landwalk(&runner, walker), "reach guard");
-    runner.activate(hammerheim, 1).target_object(walker).resolve();
+    runner
+        .activate(hammerheim, 1)
+        .target_object(walker)
+        .resolve();
     assert!(!has_landwalk(&runner, walker), "every landwalk is gone");
     assert!(
         runner.state().objects[&walker].has_keyword(&Keyword::Flying),

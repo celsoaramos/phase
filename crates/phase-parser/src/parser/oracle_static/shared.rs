@@ -7262,9 +7262,11 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
     // phrase with the "of the chosen color" anaphor lifted out and
     // `FilterProp::IsChosenColor` added. The rest of the phrase must still fold
     // completely; anything else stays an honest gap.
-    if let Some((head, tail)) =
-        crate::parser::oracle_nom::bridge::split_once_on_lower(subject, &lower, " of the chosen color")
-    {
+    if let Some((head, tail)) = crate::parser::oracle_nom::bridge::split_once_on_lower(
+        subject,
+        &lower,
+        " of the chosen color",
+    ) {
         let joined = format!("{}{}", head.trim_end(), tail);
         let (filter, rest) = parse_type_phrase_folding(&joined);
         if rest.trim().is_empty() {
