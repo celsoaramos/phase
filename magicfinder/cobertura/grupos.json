@@ -24,11 +24,9 @@
     "Elderscale Wurm",
     "Pulmonic Sliver",
     "Martyrdom",
-    "Reclaim the Wastes",
     "Hinder",
     "Anthem of Rakdos",
-    "Glimpse the Cosmos",
-    "So Tiny"
+    "Glimpse the Cosmos"
    ],
    "tambem_em": []
   },
@@ -704,15 +702,6 @@
    "exemplo": "repeat this process for an enchantment and a planeswalker",
    "cartas": [
     "Invoke Despair"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 74,
-   "frase": "spend this mana only to foretell a card from your hand or cast an T or T",
-   "exemplo": "Spend this mana only to foretell a card from your hand or cast an instant or sorcery spell",
-   "cartas": [
-    "Karfell Harbinger"
    ],
    "tambem_em": []
   },
@@ -2851,24 +2840,6 @@
    "exemplo": "shuffle their libraries",
    "cartas": [
     "Void Stalker"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 334,
-   "frase": "spend this mana only to cast an T or T or a kicked T",
-   "exemplo": "Spend this mana only to cast an instant or sorcery spell or a kicked spell",
-   "cartas": [
-    "Volshe Tideturner"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 335,
-   "frase": "spend this mana only to pay a disturb cost or cast an T or T",
-   "exemplo": "Spend this mana only to pay a disturb cost or cast an instant or sorcery spell",
-   "cartas": [
-    "Unblinking Observer"
    ],
    "tambem_em": []
   },
