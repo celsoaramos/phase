@@ -7777,6 +7777,32 @@ fn parse_current_phase_condition(
     Ok((rest, maybe_negate(condition, negated)))
 }
 
+/// Fork (MagicFinder) — CR 506.1 + CR 608.2c: "it's a combat phase" (Merciful
+/// Mandate) — any player's combat phase, so the live phase alone, without the
+/// `IsYourTurn` half of "your [phase]".
+fn parse_any_combat_phase_condition(
+    input: &str,
+) -> super::super::oracle_nom::error::OracleResult<'_, AbilityCondition> {
+    let (rest, negated) = alt((
+        value(
+            true,
+            alt((
+                tag::<_, _, OracleError<'_>>("it isn't a "),
+                tag("it is not a "),
+                tag("it's not a "),
+            )),
+        ),
+        value(false, alt((tag("it is a "), tag("it's a ")))),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag("combat phase").parse(rest)?;
+    let (_, phases) = parse_phase_name_set("combat phase")?;
+    Ok((
+        rest,
+        maybe_negate(AbilityCondition::CurrentPhaseIs { phases }, negated),
+    ))
+}
+
 fn parse_mana_color_spent_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.to_ascii_lowercase();
     nom_parse_lower(&lower, parse_mana_color_spent_condition)
@@ -10196,6 +10222,12 @@ fn try_routed_nom_condition_in_scope(
     // Placed before every anaphoric arm: the subject "it" here is an expletive
     // (it never anaphors to a target), and the `all_consuming` wrap over the
     // unique "it … your <phase>" shape forbids any partial / mis-bound match.
+    // Fork (MagicFinder): "it's a combat phase" — any player's combat (Merciful Mandate).
+    if let Ok((_, condition)) =
+        all_consuming(parse_any_combat_phase_condition).parse(lower.as_str())
+    {
+        return Some((condition, LeadingConditionRoute::General));
+    }
     if let Ok((_, condition)) = all_consuming(parse_current_phase_condition).parse(lower.as_str()) {
         return Some((condition, LeadingConditionRoute::General));
     }
@@ -10760,6 +10792,38 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
                 );
                 return Some(maybe_negate(cond, negated));
             }
+        }
+    }
+
+    // Fork (MagicFinder) — CR 301.5 + CR 303.4 + CR 608.2c: "if it's equipped" /
+    // "if it's enchanted" (Awaken the Sleeper) — the instruction's target has an
+    // Equipment / Aura attached right now.
+    {
+        let parse_attached = alt((
+            value(
+                crate::types::ability::AttachmentKind::Equipment,
+                tag::<_, _, OracleError<'_>>("it's equipped"),
+            ),
+            value(
+                crate::types::ability::AttachmentKind::Aura,
+                tag("it's enchanted"),
+            ),
+        ));
+        if let Ok((rest, kind)) = all_consuming(parse_attached).parse(lower.trim()) {
+            debug_assert!(rest.is_empty());
+            return Some(referent_condition(
+                TargetFilter::Typed(TypedFilter {
+                    properties: vec![FilterProp::HasAttachment {
+                        kind,
+                        controller: None,
+                        exclude_source: crate::types::ability::SourceExclusion::Include,
+                    }],
+                    ..Default::default()
+                }),
+                ReferentTense::Present,
+                ObjectScope::Target,
+                None,
+            ));
         }
     }
 

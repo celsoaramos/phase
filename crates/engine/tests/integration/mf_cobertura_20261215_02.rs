@@ -733,3 +733,175 @@ fn bonds_of_faith_locks_down_a_non_human() {
     assert_eq!((obj.power, obj.toughness), (Some(2), Some(2)));
     assert!(!can_attack(&runner, bear));
 }
+
+// ---------------------------------------------------------------------------
+// Awaken the Sleeper — "If it's equipped, you may destroy all Equipment
+// attached to that creature." (CR 301.5 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const AWAKEN_THE_SLEEPER: &str = "Gain control of target creature until end of turn. Untap that creature. It gains haste until end of turn. If it's equipped, you may destroy all Equipment attached to that creature.";
+
+#[test]
+fn awaken_the_sleeper_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Awaken the Sleeper",
+        &[],
+        &["Sorcery"],
+        &[],
+        AWAKEN_THE_SLEEPER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P1's creature, equipped (when `equipped`) by one of P1's Equipment; P1 has
+/// another Equipment on a different creature. P0 casts Awaken the Sleeper on
+/// the first creature and accepts every "you may".
+fn awaken_on(equipped: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    use engine::game::effects::attach;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = scenario.add_creature(P1, "Sleeper", 2, 2).id();
+    let other = scenario.add_creature(P1, "Bystander", 2, 2).id();
+    let gear = scenario
+        .add_artifact_from_oracle(P1, "Test Sword", "Equipped creature gets +1/+1.")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let other_gear = scenario
+        .add_artifact_from_oracle(P1, "Other Sword", "Equipped creature gets +1/+1.")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Awaken the Sleeper", false, AWAKEN_THE_SLEEPER)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    if equipped {
+        attach::attach_to(runner.state_mut(), gear, target);
+    }
+    attach::attach_to(runner.state_mut(), other_gear, other);
+    runner.state_mut().objects.get_mut(&target).unwrap().tapped = true;
+    runner
+        .cast(spell)
+        .target_object(target)
+        .accept_optional()
+        .resolve();
+    for _ in 0..8 {
+        match &runner.state().waiting_for {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the \"you may\"");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            other => {
+                eprintln!("awaken: waiting {other:?}");
+                break;
+            }
+        }
+    }
+    (runner, target, gear, other_gear)
+}
+
+/// Equipped: P0 gains control, the creature untaps, and the Equipment on it is
+/// destroyed; the Equipment on another creature stays.
+#[test]
+fn awaken_the_sleeper_destroys_the_equipment_on_an_equipped_target() {
+    let (runner, target, gear, other_gear) = awaken_on(true);
+    let creature = &runner.state().objects[&target];
+    assert_eq!(creature.controller, P0, "P0 gains control");
+    assert!(!creature.tapped, "the creature untaps");
+    assert_eq!(
+        zone_of(&runner, gear),
+        Zone::Graveyard,
+        "its Equipment is destroyed"
+    );
+    assert_eq!(
+        zone_of(&runner, other_gear),
+        Zone::Battlefield,
+        "other Equipment stays"
+    );
+}
+
+/// Control: an unequipped target — nothing is destroyed.
+#[test]
+fn awaken_the_sleeper_destroys_nothing_on_an_unequipped_target() {
+    let (runner, target, gear, other_gear) = awaken_on(false);
+    assert_eq!(
+        runner.state().objects[&target].controller,
+        P0,
+        "P0 gains control"
+    );
+    assert_eq!(
+        zone_of(&runner, gear),
+        Zone::Battlefield,
+        "unattached Equipment stays"
+    );
+    assert_eq!(
+        zone_of(&runner, other_gear),
+        Zone::Battlefield,
+        "other Equipment stays"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Merciful Mandate — "Untap all creatures you control. If it's a combat phase,
+// you may end the combat phase." (CR 506.1 + CR 724.2)
+// ---------------------------------------------------------------------------
+
+const MERCIFUL_MANDATE: &str = "Untap all creatures you control. If it's a combat phase, you may end the combat phase. (Remove all attackers and blockers from combat. Exile all spells and abilities from the stack, including this spell.)";
+
+#[test]
+fn merciful_mandate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Merciful Mandate", &[], &["Instant"], &[], MERCIFUL_MANDATE);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Casts Merciful Mandate in `phase` with a tapped creature of P0's and
+/// accepts the "you may". Returns the runner, the creature and the spell.
+fn mandate_in(phase: Phase) -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(phase);
+    let bear = scenario.add_creature(P0, "Tired Bear", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Merciful Mandate", true, MERCIFUL_MANDATE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&bear).unwrap().tapped = true;
+    runner.cast(spell).accept_optional().resolve();
+    (runner, bear, spell)
+}
+
+/// In combat: the creature untaps, the combat phase ends (straight to the
+/// postcombat main phase) and the spell is exiled with the stack (CR 724.2b).
+#[test]
+fn merciful_mandate_ends_the_combat_phase_during_combat() {
+    let (runner, bear, spell) = mandate_in(Phase::DeclareAttackers);
+    assert!(!runner.state().objects[&bear].tapped, "the creature untaps");
+    assert_eq!(runner.state().phase, Phase::PostCombatMain, "combat ended");
+    assert_eq!(
+        zone_of(&runner, spell),
+        Zone::Exile,
+        "the Mandate is exiled"
+    );
+}
+
+/// Control: in a main phase the creature untaps and nothing else happens —
+/// the spell goes to the graveyard and the phase does not move.
+#[test]
+fn merciful_mandate_only_untaps_outside_combat() {
+    let (runner, bear, spell) = mandate_in(Phase::PreCombatMain);
+    assert!(!runner.state().objects[&bear].tapped, "the creature untaps");
+    assert_eq!(
+        runner.state().phase,
+        Phase::PreCombatMain,
+        "phase unchanged"
+    );
+    assert_eq!(
+        zone_of(&runner, spell),
+        Zone::Graveyard,
+        "the Mandate resolves normally"
+    );
+}
