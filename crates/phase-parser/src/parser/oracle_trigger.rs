@@ -22281,6 +22281,14 @@ fn parse_source_counter_state_condition(after_keyword: &str) -> Option<StaticCon
             minimum: 1..,
             maximum: None,
             ..
+        } | StaticCondition::HasCounters {
+            // CR 603.8: "when ~ has two or fewer loyalty counters on him"
+            // (Garruk Relentless). Self-limiting the same way: CR 603.8 keeps
+            // it from triggering again while it is on the stack, and the
+            // effect (transform) removes the trigger from the source.
+            minimum: 0,
+            maximum: Some(1..),
+            ..
         }
     )
     .then_some(static_cond)

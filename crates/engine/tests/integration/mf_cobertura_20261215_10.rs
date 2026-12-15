@@ -438,3 +438,90 @@ fn deathforge_shaman_kicked_twice_deals_four() {
 fn deathforge_shaman_unkicked_deals_nothing() {
     assert_eq!(deathforge_damage(0), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Garruk Relentless — "When Garruk Relentless has two or fewer loyalty
+// counters on him, transform him." (CR 603.8, gatilho de estado)
+// ---------------------------------------------------------------------------
+
+const GARRUK: &str = "When Garruk Relentless has two or fewer loyalty counters on him, transform him.\n[0]: Garruk Relentless deals 3 damage to target creature. That creature deals damage equal to its power to him.\n[0]: Create a 2/2 green Wolf creature token.";
+
+#[test]
+fn garruk_relentless_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Garruk Relentless",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Garruk"],
+        GARRUK,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+fn veil_cursed() -> engine::game::game_object::BackFaceData {
+    use engine::types::card_type::{CardType, Supertype};
+    engine::game::game_object::BackFaceData {
+        is_swap_snapshot: false,
+        trigger_printed_origins: Vec::new(),
+        name: "Garruk, the Veil-Cursed".to_string(),
+        power: None,
+        toughness: None,
+        loyalty: None,
+        printed_loyalty: None,
+        defense: None,
+        card_types: CardType {
+            supertypes: vec![Supertype::Legendary],
+            core_types: vec![CoreType::Planeswalker],
+            subtypes: vec!["Garruk".to_string()],
+        },
+        mana_cost: ManaCost::default(),
+        keywords: vec![],
+        abilities: vec![],
+        trigger_definitions: Default::default(),
+        replacement_definitions: Default::default(),
+        static_definitions: Default::default(),
+        color: vec![],
+        printed_ref: None,
+        modal: None,
+        additional_cost: None,
+        strive_cost: None,
+        casting_restrictions: vec![],
+        casting_options: vec![],
+        layout_kind: None,
+        parse_warnings: vec![],
+    }
+}
+
+/// Garruk em campo com `loyalty` marcadores; devolve se ele transformou depois
+/// de a mesa assentar.
+fn garruk_transforms_at(loyalty: u32) -> bool {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let garruk = scenario
+        .add_planeswalker_from_oracle(P0, "Garruk Relentless", "Garruk", 3, GARRUK)
+        .id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&garruk).unwrap();
+        obj.back_face = Some(veil_cursed());
+        obj.counters.insert(CounterType::Loyalty, loyalty);
+        obj.loyalty = Some(loyalty);
+    }
+    // Uma jogada qualquer para a mesa conferir os gatilhos de estado.
+    runner.act(GameAction::PassPriority).expect("pass");
+    answer_prompts(&mut runner);
+    assert_eq!(zone_of(&runner, garruk), Zone::Battlefield, "reach guard");
+    runner.state().objects[&garruk].transformed
+}
+
+#[test]
+fn garruk_relentless_transforms_at_two_loyalty() {
+    assert!(garruk_transforms_at(2));
+}
+
+/// Controle: com 3 marcadores ele não transforma.
+#[test]
+fn garruk_relentless_stays_at_three_loyalty() {
+    assert!(!garruk_transforms_at(3));
+}
