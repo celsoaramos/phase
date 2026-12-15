@@ -5719,6 +5719,22 @@ fn detect_condition_if(
     if statics_have_subtype_instead_split(parsed) {
         return;
     }
+    // CR 115.9b + CR 602.2b: "<ability> costs {N} less to activate if it
+    // targets <filter>" carries the gate as the cost modifier's `targets`
+    // filter (Ghostfire Blade).
+    if parsed.statics.iter().any(|def| {
+        matches!(
+            def.mode,
+            StaticMode::ReduceAbilityCost {
+                targets: Some(_),
+                ..
+            }
+        )
+    }) && cleaned.contains(" if it targets ")
+    // allow-noncombinator: swallow detector marker scan on classified text
+    {
+        return;
+    }
     // CR 119.7 + CR 608.2c: Screaming Nemesis's "If a player is dealt damage
     // this way, they can't gain life for the rest of the game" rider. The
     // "this way" anaphor is not an independent game-state condition — it is

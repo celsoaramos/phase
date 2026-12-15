@@ -3881,21 +3881,43 @@ pub(crate) fn parse_static_line_inner(
     // granted ability "This Equipment's equip abilities cost {2} less to activate"
     // (keyword = "equip", subject = SelfRef). Distinct from the "<keyword>
     // abilities of [subject]" form above by its possessive ("'s") grammar.
-    if let Some(((subject, keyword, amount, mode), _)) = nom_on_lower(tp.original, tp.lower, |i| {
-        let (i, subject) = take_until("'s ").parse(i)?;
-        let (i, _) = tag("'s ").parse(i)?;
-        let (i, keyword) = parse_taggable_ability_keyword(i)?;
-        let (i, _) = tag(" abilities cost ").parse(i)?;
-        let (i, amount) =
-            nom::sequence::delimited(tag("{"), nom_primitives::parse_number, tag("}")).parse(i)?;
-        let (i, _) = tag(" ").parse(i)?;
-        let (i, mode) = alt((
-            value(CostModifyMode::Reduce, tag("less to activate")),
-            value(CostModifyMode::Raise, tag("more to activate")),
-        ))
-        .parse(i)?;
-        Ok((i, (subject.to_string(), keyword, amount, mode)))
-    }) {
+    // CR 115.9b + CR 602.2b: an optional "if it targets <filter>" tail gates the
+    // modifier on the activation's committed targets (Ghostfire Blade: "This
+    // Equipment's equip ability costs {2} less to activate if it targets a
+    // colorless creature"). A tail that does not read whole declines the line.
+    if let Some(((subject, keyword, amount, mode, targets), _)) =
+        nom_on_lower(tp.original, tp.lower, |i| {
+            let (i, subject) = take_until("'s ").parse(i)?;
+            let (i, _) = tag("'s ").parse(i)?;
+            let (i, keyword) = parse_taggable_ability_keyword(i)?;
+            let (i, _) = alt((tag(" abilities cost "), tag(" ability costs "))).parse(i)?;
+            let (i, amount) =
+                nom::sequence::delimited(tag("{"), nom_primitives::parse_number, tag("}"))
+                    .parse(i)?;
+            let (i, _) = tag(" ").parse(i)?;
+            let (i, mode) = alt((
+                value(CostModifyMode::Reduce, tag("less to activate")),
+                value(CostModifyMode::Raise, tag("more to activate")),
+            ))
+            .parse(i)?;
+            let (i, targets) = opt(preceded(
+                tag(" if it targets "),
+                nom::bytes::complete::take_till(|c| c == '.'),
+            ))
+            .parse(i)?;
+            let targets = match targets {
+                None => None,
+                Some(target_text) => {
+                    let (filter, remainder) = parse_type_phrase_folding(target_text.trim());
+                    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+                        return Err(oracle_err(i));
+                    }
+                    Some(filter)
+                }
+            };
+            Ok((i, (subject.to_string(), keyword, amount, mode, targets)))
+        })
+    {
         // CR 109.5: "This Equipment's …" (and other "this <type>" possessives)
         // self-reference the source permanent → SelfRef, so the static affects
         // only this object's equip ability — not every Equipment. Mirrors the
@@ -3921,7 +3943,7 @@ pub(crate) fn parse_static_line_inner(
                 // Source-scoped ("<subject>'s <keyword> abilities"): scope is the
                 // `affected` filter below; no activator gate.
                 activator: None,
-                targets: None,
+                targets,
                 frequency: None,
             })
             .affected(affected)

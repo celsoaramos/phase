@@ -210,3 +210,81 @@ fn final_word_phantom_does_not_flash_in_its_controllers_end_step() {
 fn final_word_phantom_does_not_flash_in_an_opponents_main_phase() {
     assert!(!phantom_lets_sorcery(Phase::PreCombatMain, P1));
 }
+
+// ---------------------------------------------------------------------------
+// Ghostfire Blade — "This Equipment's equip ability costs {2} less to activate
+// if it targets a colorless creature." (CR 602.2b + CR 115.9b)
+// ---------------------------------------------------------------------------
+
+const GHOSTFIRE_BLADE: &str = "Equipped creature gets +2/+2.\nEquip {3}\nThis Equipment's equip ability costs {2} less to activate if it targets a colorless creature.";
+
+#[test]
+fn ghostfire_blade_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Ghostfire Blade",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+        GHOSTFIRE_BLADE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Com `mana` incolores na reserva, tenta equipar a Ghostfire Blade numa
+/// criatura incolor (artefato) ou verde. Devolve se a ativação foi paga.
+fn ghostfire_equip(colorless: bool, mana: usize) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let blade = scenario
+        .add_artifact_from_oracle(P0, "Ghostfire Blade", GHOSTFIRE_BLADE)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let holder = if colorless {
+        scenario
+            .add_creature_from_oracle(P0, "Clockwork Drone", 1, 1, "")
+            .as_artifact_creature()
+            .id()
+    } else {
+        scenario
+            .add_creature_from_oracle(P0, "Green Bear", 2, 2, "")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 1,
+            })
+            .id()
+    };
+    let mut runner = scenario.build();
+    let equip = runner.state().objects[&blade]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.starts_with("Equip"))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "equip ability: {:?}",
+                runner.state().objects[&blade].abilities
+            )
+        });
+    fund(&mut runner, ManaType::Colorless, mana);
+    let paid = runner
+        .activate(blade, equip)
+        .target_object(holder)
+        .try_resolve()
+        .is_ok();
+    paid && runner.state().objects[&blade].attached_to.is_some()
+}
+
+#[test]
+fn ghostfire_blade_equips_a_colorless_creature_for_one() {
+    assert!(ghostfire_equip(true, 1));
+}
+
+#[test]
+fn ghostfire_blade_still_costs_three_for_a_colored_creature() {
+    assert!(!ghostfire_equip(false, 1));
+    // Controle: com {3} a mesma criatura verde é equipada.
+    assert!(ghostfire_equip(false, 3));
+}
