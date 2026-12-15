@@ -849,3 +849,105 @@ fn cheering_fanatic_reduces_the_named_spell() {
 fn cheering_fanatic_does_not_reduce_other_names() {
     assert!(!fanatic_then_cast_spark("Lightning Bolt"));
 }
+
+// ---------------------------------------------------------------------------
+// Thassa's Intervention — "Counter target spell unless its controller pays
+// twice {X}." (CR 107.3a + CR 118.12)
+// ---------------------------------------------------------------------------
+
+const THASSAS_INTERVENTION: &str = "Choose one —\n• Look at the top X cards of your library. Put up to two of them into your hand and the rest on the bottom of your library in a random order.\n• Counter target spell unless its controller pays twice {X}.";
+
+#[test]
+fn thassas_intervention_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Thassa's Intervention",
+        &[],
+        &["Instant"],
+        &[],
+        THASSAS_INTERVENTION,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 conjura um 2/2; P1 responde com o modo de anular de Thassa's
+/// Intervention com `x`. Devolve o runner na pergunta de pagamento e a mágica.
+fn thassa_at_bear(x: u32) -> (GameRunner, ObjectId) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let thassa = scenario
+        .add_spell_to_hand_from_oracle(P1, "Thassa's Intervention", true, THASSAS_INTERVENTION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    for _ in 0..6 {
+        scenario.add_basic_land(P1, ManaColor::Blue);
+    }
+    let mut runner = scenario.build();
+    runner.cast(bear).commit();
+    let bear_spell = runner.state().stack.back().expect("bear spell").id;
+    engine::game::engine::apply_as_current_for_simulation(
+        runner.state_mut(),
+        GameAction::PassPriority,
+    )
+    .expect("P0 passes");
+    runner
+        .cast(thassa)
+        .modes(&[1])
+        .x(x)
+        .target_object(bear_spell)
+        .commit();
+    runner.resolve_top();
+    (runner, bear_spell)
+}
+
+fn unless_generic(runner: &GameRunner) -> Option<engine::types::ability::AbilityCost> {
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPayment { player, cost, .. } if *player == P0 => Some(cost.clone()),
+        _ => None,
+    }
+}
+
+#[test]
+fn thassas_intervention_asks_for_twice_x() {
+    use engine::types::ability::AbilityCost;
+    let (mut runner, bear) = thassa_at_bear(2);
+    assert_eq!(
+        unless_generic(&runner),
+        Some(AbilityCost::Mana {
+            cost: ManaCost::generic(4)
+        }),
+        "X = 2 asks for {{4}}: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("decline");
+    assert_eq!(zone_of(&runner, bear), Zone::Graveyard, "countered");
+}
+
+/// Controle: com X = 1 o preço é {2}; pagando, a mágica fica.
+#[test]
+fn thassas_intervention_paid_lets_the_spell_resolve() {
+    use engine::types::ability::AbilityCost;
+    let (mut runner, bear) = thassa_at_bear(1);
+    assert_eq!(
+        unless_generic(&runner),
+        Some(AbilityCost::Mana {
+            cost: ManaCost::generic(2)
+        })
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("pay");
+    assert_eq!(zone_of(&runner, bear), Zone::Stack);
+}

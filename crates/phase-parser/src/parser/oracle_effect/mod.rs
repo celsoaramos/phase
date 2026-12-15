@@ -65103,6 +65103,26 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
             });
         }
     }
+    // CR 107.3a + CR 118.12: "pays twice {X}" (Thassa's Intervention) — two
+    // times the announced X of the spell carrying this counter.
+    if let Ok((after_cost, _)) = tag::<_, _, OracleError<'_>>("twice {x}").parse(cost_str) {
+        if all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+            .parse(after_cost.trim())
+            .is_ok()
+        {
+            return Some(AbilityCost::ManaDynamic {
+                printed: None,
+                quantity: QuantityExpr::Multiply {
+                    factor: 2,
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string(),
+                        },
+                    }),
+                },
+            });
+        }
+    }
     // Check for dynamic {X} with "where X is" clause
     if let Ok((after_cost, _)) = tag::<_, _, OracleError<'_>>("{x}").parse(cost_str) {
         if tag::<_, _, OracleError<'_>>("{")
