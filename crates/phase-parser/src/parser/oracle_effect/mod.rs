@@ -7723,6 +7723,25 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .ok()
         .map(|(r, _)| r)?;
 
+    // CR 305.1 + CR 601.2: "the next creature card you play this turn can be
+    // played as though it had flash" (Scout's Warning). A creature card is never
+    // a land, so "play" here is casting it: the same grant as the "spell you
+    // cast" wording.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("creature card you play this turn "),
+        tag("can be played as though it had flash"),
+        opt(tag(".")),
+    ))
+    .parse(rest)
+    .is_ok()
+    {
+        return Some(parsed_clause(Effect::GrantNextSpellAbility {
+            modifier: NextSpellModifier::CastAsThoughFlash,
+            player: PlayerScope::Controller,
+            spell_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+        }));
+    }
+
     // Extract optional spell type filter before "spell you cast this turn"
     // Patterns: "spell you cast this turn", "creature spell you cast this turn",
     // "instant or sorcery spell you cast this turn", "noncreature spell you cast this turn",

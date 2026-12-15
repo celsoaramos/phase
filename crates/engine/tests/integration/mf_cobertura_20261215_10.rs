@@ -525,3 +525,79 @@ fn garruk_relentless_transforms_at_two_loyalty() {
 fn garruk_relentless_stays_at_three_loyalty() {
     assert!(!garruk_transforms_at(3));
 }
+
+// ---------------------------------------------------------------------------
+// Scout's Warning — "The next creature card you play this turn can be played
+// as though it had flash." (CR 601.2f)
+// ---------------------------------------------------------------------------
+
+const SCOUTS_WARNING: &str = "The next creature card you play this turn can be played as though it had flash.\nDraw a card.";
+
+#[test]
+fn scouts_warning_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Scout's Warning", &[], &["Instant"], &[], SCOUTS_WARNING);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+/// Na manutenção, com duas criaturas {1}{G} na mão e mana para tudo.
+/// Devolve (runner, warning, [criatura1, criatura2]).
+fn scouts_board() -> (GameRunner, ObjectId, [ObjectId; 2]) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::Upkeep);
+    let warning = scenario
+        .add_spell_to_hand_from_oracle(P0, "Scout's Warning", true, SCOUTS_WARNING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White],
+            generic: 0,
+        })
+        .id();
+    let bear = |scenario: &mut GameScenario, name: &str| {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, name, 2, 2, "")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 1,
+            })
+            .id()
+    };
+    let bears = [bear(&mut scenario, "Bear A"), bear(&mut scenario, "Bear B")];
+    scenario.with_library_top(P0, &["Library A", "Library B"]);
+    let mut mana = vec![ManaUnit::new(ManaType::Green, ObjectId(9_900), false, vec![]); 6];
+    mana.push(ManaUnit::new(ManaType::White, ObjectId(9_901), false, vec![]));
+    scenario.with_mana_pool(P0, mana);
+    (scenario.build(), warning, bears)
+}
+
+#[test]
+fn scouts_warning_lets_the_next_creature_be_cast_at_instant_speed() {
+    let (mut runner, warning, bears) = scouts_board();
+    assert!(try_cast(&mut runner, warning), "Scout's Warning is an instant");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().phase, Phase::Upkeep);
+    assert!(try_cast(&mut runner, bears[0]), "next creature has flash");
+    runner.advance_until_stack_empty();
+    assert_eq!(zone_of(&runner, bears[0]), Zone::Battlefield);
+    assert!(
+        !try_cast(&mut runner, bears[1]),
+        "only the NEXT creature card gets flash"
+    );
+}
+
+/// Controle: sem Scout's Warning a criatura não sai na manutenção.
+#[test]
+fn creature_without_scouts_warning_waits_for_sorcery_timing() {
+    let (mut runner, _warning, bears) = scouts_board();
+    assert!(!try_cast(&mut runner, bears[0]));
+}

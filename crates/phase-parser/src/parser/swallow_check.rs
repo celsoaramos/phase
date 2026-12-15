@@ -6812,6 +6812,11 @@ fn detect_duration_this_turn(
         // window (`FilterProp::CrewedThisTurn`, cleared at turn start), same class
         // as "saddled it this turn". Getaway Car, Subterranean Schooner, Turtle Van.
         "crewed it this turn",
+        // CR 601.2f: "the next creature card you play this turn can be played as
+        // though it had flash" (Scout's Warning) — the "this turn" scopes which
+        // next spell the `GrantNextSpellAbility` waits for, the same class as
+        // "the next … spell you cast this turn" above.
+        "card you play this turn",
     ];
     // Only exempt when EVERY occurrence of "this turn" is part of a quantity
     // context. Counting occurrences ensures we still fire on cards that have
