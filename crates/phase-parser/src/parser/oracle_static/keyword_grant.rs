@@ -2356,6 +2356,25 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }];
     }
 
+    // CR 614.1a + CR 700.4: "If ~ would die, exile it instead." granted to
+    // another object (Can't Stay Away: the returned creature gains it). The
+    // self-replacement grammar already reads the line; grant it so the `~`
+    // binds to the object that gains it.
+    let die_exile = (
+        tag::<_, _, OracleError<'_>>("if ~ would die, exile it instead"),
+        opt(tag(".")),
+    );
+    if all_consuming(die_exile).parse(lower.trim()).is_ok() {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
     // Fallback: no static/trigger/keyword/replacement shape matched above —
     // parse the remaining text as an ability body and wrap it in GrantAbility.
     vec![ContinuousModification::GrantAbility {

@@ -435,3 +435,63 @@ fn skeletons_without_swarming_are_plain() {
     // Controle: sem o encantamento, 1/1 sem atropelar e sem obrigação.
     assert_eq!(skeleton_board(false), (1, false, true));
 }
+
+// ---------------------------------------------------------------------------
+// Can't Stay Away — "Return target creature card with mana value 3 or less
+// from your graveyard to the battlefield. It gains \"If this creature would
+// die, exile it instead.\"" (CR 614.1a)
+// ---------------------------------------------------------------------------
+
+const CANT_STAY_AWAY: &str = "Return target creature card with mana value 3 or less from your graveyard to the battlefield. It gains \"If this creature would die, exile it instead.\"\nFlashback {3}{W}{B}";
+
+#[test]
+fn cant_stay_away_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Can't Stay Away", &[], &["Sorcery"], &[], CANT_STAY_AWAY);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn cant_stay_away_exiles_the_returned_creature_when_it_dies() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let returned = scenario
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let plain = scenario.add_creature_from_oracle(P0, "Hill Giant", 3, 3, "").id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Can't Stay Away", false, CANT_STAY_AWAY)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let murder = scenario
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let murder2 = scenario
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_object(returned).commit();
+    runner.resolve_top();
+    assert_eq!(zone_of(&runner, returned), Zone::Battlefield);
+    runner.cast(murder).target_object(returned).commit();
+    runner.resolve_top();
+    assert_eq!(zone_of(&runner, returned), Zone::Exile, "morre → exílio");
+    // Controle: outra criatura que não ganhou a habilidade vai ao cemitério.
+    runner.cast(murder2).target_object(plain).commit();
+    runner.resolve_top();
+    assert_eq!(zone_of(&runner, plain), Zone::Graveyard);
+}
