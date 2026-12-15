@@ -1,5 +1,5 @@
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_till, take_till1, take_while1};
+use nom::bytes::complete::{tag, take_till, take_till1, take_until, take_while1};
 use nom::character::complete::{multispace0, one_of, satisfy, space0, space1};
 use nom::combinator::{
     all_consuming, cut, eof, map, map_opt, not, opt, peek, success, value, verify,
@@ -10588,6 +10588,10 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
     let trimmed = text.trim_start();
     let leading_ws = text.len() - trimmed.len();
     let (after_with, _) = tag::<_, _, OracleError<'_>>("with ").parse(trimmed).ok()?;
+    if let Some(found) = parse_keyword_ability_suffix(after_with) {
+        let (suffix, len) = found;
+        return Some((suffix, leading_ws + "with ".len() + len));
+    }
     let mut remaining = after_with;
     let mut consumed = leading_ws + "with ".len();
     let mut properties = Vec::new();
@@ -10651,6 +10655,67 @@ fn parse_keyword_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
             consumed,
         ))
     }
+}
+
+/// CR 702.37b: "with a <keyword> ability" — the noun form of a keyword-kind
+/// restriction ("turn target creature with a morph ability face down": Backslide,
+/// Master of the Veil). Only a single keyword followed by the word "ability" is
+/// read; anything else is left to the bare-keyword list above. Megamorph is a
+/// variant of the morph ability (CR 702.37b), so "a morph ability" also matches a
+/// megamorph creature.
+fn parse_keyword_ability_suffix(text: &str) -> Option<(KeywordSuffix, usize)> {
+    let (after_article, article) = alt((
+        tag::<_, _, OracleError<'_>>("a "),
+        tag::<_, _, OracleError<'_>>("an "),
+    ))
+    .parse(text)
+    .ok()?;
+    // The keyword is the text up to " ability"; it must be read WHOLE (a
+    // keyword with a cost parameter would otherwise swallow "ability" as its
+    // cost).
+    let (after_keyword, keyword_text) = take_until::<_, _, OracleError<'_>>(" ability")
+        .parse(after_article)
+        .ok()?;
+    let keyword_len = keyword_text.len();
+    // Morph carries a cost parameter, so the generic keyword reader does not
+    // name its class from the bare word; read it as the keyword kind here.
+    let keyword_match = if keyword_text == "morph" {
+        KeywordMatch::Kind(KeywordKind::Morph)
+    } else {
+        let (keyword_match, read) = parse_leading_keyword_match(keyword_text)?;
+        if read != keyword_len {
+            return None;
+        }
+        keyword_match
+    };
+    if let KeywordMatch::Concrete(crate::types::keywords::Keyword::Unknown(_)) = keyword_match {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" ability")
+        .parse(after_keyword)
+        .ok()?;
+    // "ability" must end the word, so "abilities" is not half-read.
+    if rest.starts_with(|c: char| c.is_alphanumeric()) {
+        return None;
+    }
+    let kind = match keyword_match {
+        KeywordMatch::Concrete(keyword) => keyword.kind(),
+        KeywordMatch::Kind(kind) => kind,
+    };
+    let mut properties = vec![FilterProp::HasKeywordKind { value: kind }];
+    if kind == KeywordKind::Morph {
+        properties.push(FilterProp::HasKeywordKind {
+            value: KeywordKind::Megamorph,
+        });
+    }
+    let disjunctive = properties.len() > 1;
+    Some((
+        KeywordSuffix {
+            properties,
+            disjunctive,
+        },
+        article.len() + keyword_len + " ability".len(),
+    ))
 }
 
 /// CR 201.2: Parse a "with the same name as <referent>" filter suffix, mapping

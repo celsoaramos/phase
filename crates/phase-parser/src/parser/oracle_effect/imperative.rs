@@ -29443,22 +29443,35 @@ mod tests {
         );
     }
 
-    /// CR 608.2b: "turn target creature with a morph ability face down" (Backslide)
-    /// carries a target restriction ("with a morph ability") the parser cannot
-    /// model. Rather than silently drop it — which would illegally widen the
-    /// legal-target set to any creature — the verb arm must reject the clause
-    /// (returning `None`) so it falls through to `Unimplemented`. The unrestricted
-    /// "turn target creature face down" still parses, pinning the guard's other
-    /// end.
+    /// CR 608.2b: a target restriction the parser cannot model must not be
+    /// silently dropped — that would illegally widen the legal-target set to any
+    /// creature — so the verb arm rejects the clause (returning `None`) and it
+    /// falls through to `Unimplemented`. "with a morph ability" (Backslide) IS
+    /// modeled (CR 702.37b: the morph keyword class, megamorph included), and
+    /// the unrestricted "turn target creature face down" still parses, pinning
+    /// both ends of the guard.
     #[test]
     fn turn_face_down_with_unmodeled_restriction_falls_through() {
-        let text = "turn target creature with a morph ability face down";
+        let text = "turn target creature with a hat on its head face down";
         let lower = text.to_lowercase();
         let ast = parse_imperative_family_ast(text, &lower, &mut ParseContext::default());
         assert!(
             ast.is_none(),
             "an unmodeled target restriction must not silently widen the target; \
              expected fall-through to Unimplemented, got {ast:?}"
+        );
+
+        // "with a morph ability" narrows the target to the morph keyword class.
+        let text = "turn target creature with a morph ability face down";
+        let lower = text.to_lowercase();
+        let ast = parse_imperative_family_ast(text, &lower, &mut ParseContext::default());
+        let Some(ImperativeFamilyAst::TurnFaceDown { target, .. }) = ast else {
+            panic!("expected TurnFaceDown, got {ast:?}");
+        };
+        let rendered = format!("{target:?}");
+        assert!(
+            rendered.contains("Morph") && rendered.contains("Megamorph"),
+            "the target must require a morph (or megamorph) ability, got {rendered}"
         );
 
         // The unrestricted subject still parses to TurnFaceDown.

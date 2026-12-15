@@ -116835,10 +116835,26 @@ mod targeted_opponent_causative_tests {
     fn assert_hand_origin_bound_to_you(effect: &Effect) {
         let Effect::ChangeZone {
             origin: Some(crate::types::zones::Zone::Hand),
-            target: TargetFilter::Typed(tf),
+            target,
             ..
         } = effect
         else {
+            panic!("expected a hand-origin ChangeZone, got {effect:?}");
+        };
+        // A disjunctive keyword-kind restriction ("a creature card with a morph
+        // ability" — morph or megamorph, Dermoplasm) splits the typed filter into
+        // one leg per kind; every leg must stay bound to the controller's hand.
+        let legs: Vec<&TargetFilter> = match target {
+            TargetFilter::Or { filters } => filters.iter().collect(),
+            other => vec![other],
+        };
+        for leg in legs {
+            assert_typed_hand_leg_bound_to_you(leg, effect);
+        }
+    }
+
+    fn assert_typed_hand_leg_bound_to_you(leg: &TargetFilter, effect: &Effect) {
+        let TargetFilter::Typed(tf) = leg else {
             panic!("expected a hand-origin ChangeZone over a typed filter, got {effect:?}");
         };
         assert_eq!(tf.controller, Some(ControllerRef::You), "{tf:?}");
