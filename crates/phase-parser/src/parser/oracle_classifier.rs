@@ -1182,6 +1182,21 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if is_as_enters_choose_pattern(lower) {
         return true;
     }
+    // CR 614.1c + CR 614.12: "As ~ enters, mill N cards …" (Urborg Lhurgoyf)
+    // routes to `parse_replacement_line` (`parse_as_enters_mill`).
+    if (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, mill "),
+            tag("this creature enters, mill "),
+            tag("this permanent enters, mill "),
+        )),
+    )
+        .parse(lower)
+        .is_ok()
+    {
+        return true;
+    }
     // CR 614.1c + CR 614.12a: "As ~ enters, pay any amount of life" entry
     // payments (Phyrexian Processor class) route to `parse_replacement_line`;
     // the builder carries the anchored-`as ` frame guard (F7).

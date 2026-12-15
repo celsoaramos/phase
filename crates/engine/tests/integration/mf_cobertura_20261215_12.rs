@@ -495,3 +495,100 @@ fn cant_stay_away_exiles_the_returned_creature_when_it_dies() {
     runner.resolve_top();
     assert_eq!(zone_of(&runner, plain), Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Urborg Lhurgoyf — "As this creature enters, mill three cards for each time
+// it was kicked." (CR 614.1c + CR 702.33)
+// ---------------------------------------------------------------------------
+
+const URBORG_LHURGOYF: &str = "Kicker {U} and/or {B} (You may pay an additional {U} and/or {B} as you cast this spell.)\nAs this creature enters, mill three cards for each time it was kicked.\nUrborg Lhurgoyf's power is equal to the number of creature cards in your graveyard and its toughness is equal to that number plus 1.";
+
+#[test]
+fn urborg_lhurgoyf_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Urborg Lhurgoyf",
+        &["Kicker:{U}", "Kicker:{B}"],
+        &["Creature"],
+        &["Lhurgoyf"],
+        URBORG_LHURGOYF,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Conjura Urborg Lhurgoyf pagando `kicks` dos dois kickers e devolve quantas
+/// cartas foram do grimório para o cemitério.
+fn urborg_lhurgoyf_milled(kicks: u32) -> usize {
+    use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostRepeatability};
+    use engine::types::game_state::CastPaymentMode;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let lhurgoyf = scenario
+        .add_creature_to_hand_from_oracle(P0, "Urborg Lhurgoyf", 0, 1, URBORG_LHURGOYF)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 0,
+            shards: vec![],
+        })
+        .with_additional_cost(AdditionalCost::Kicker {
+            costs: vec![
+                AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 0,
+                        shards: vec![ManaCostShard::Blue],
+                    },
+                },
+                AbilityCost::Mana {
+                    cost: ManaCost::Cost {
+                        generic: 0,
+                        shards: vec![ManaCostShard::Black],
+                    },
+                },
+            ],
+            repeatability: AdditionalCostRepeatability::Once,
+        })
+        .id();
+    for i in 0..10 {
+        scenario.add_card_to_library_top(P0, &format!("Filler {i}"));
+    }
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Blue, 1);
+    fund(&mut runner, ManaType::Black, 1);
+    let card = runner.state().objects[&lhurgoyf].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: lhurgoyf,
+            card_id: card,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    let mut paid = 0u32;
+    for _ in 0..4 {
+        if !matches!(runner.state().waiting_for, WaitingFor::OptionalCostChoice { .. }) {
+            break;
+        }
+        let pay = paid < kicks;
+        runner
+            .act(GameAction::DecideOptionalCost {
+                index: if pay { 0 } else { 1 },
+            })
+            .expect("kicker");
+        if pay {
+            paid += 1;
+        }
+    }
+    assert_eq!(paid, kicks, "reach guard");
+    answer_prompts(&mut runner);
+    assert_eq!(zone_of(&runner, lhurgoyf), Zone::Battlefield, "reach guard");
+    runner.state().players[0].graveyard.len()
+}
+
+#[test]
+fn urborg_lhurgoyf_mills_three_per_kick() {
+    assert_eq!(urborg_lhurgoyf_milled(2), 6);
+    assert_eq!(urborg_lhurgoyf_milled(1), 3);
+}
+
+#[test]
+fn urborg_lhurgoyf_unkicked_mills_nothing() {
+    assert_eq!(urborg_lhurgoyf_milled(0), 0);
+}

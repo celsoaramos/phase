@@ -148,6 +148,9 @@ fn parse_replacement_line_inner(
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
     // enters-with gate below.
+    if let Some(def) = parse_as_enters_mill(&norm_lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_as_enters_sacrifice_for_counters(&norm_lower, &text) {
         return Some(def);
     }
@@ -1501,6 +1504,42 @@ fn parse_as_enters_exile_from_graveyards(
             .execute(continuation)
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 614.12: "As ~ enters, mill N cards [for each time it was
+/// kicked]." (Urborg Lhurgoyf) — a one-shot instruction performed as the
+/// permanent enters, before its characteristic-defining P/T is first read. It
+/// lowers to the same `Moved` self-replacement the Devour-shaped "As ~ enters,
+/// you may sacrifice …" line uses, with the mill as its execute. Only a plain
+/// mill is accepted; any other instruction stays a gap.
+fn parse_as_enters_mill(norm_lower: &str, original_text: &str) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    if !rest.starts_with("mill ") {
+        return None;
+    }
+    let mill = parse_effect_chain(rest.trim_end_matches('.'), AbilityKind::Spell);
+    if mill.sub_ability.is_some() || mill.condition.is_some() {
+        return None;
+    }
+    if !matches!(&*mill.effect, Effect::Mill { .. }) {
+        return None;
+    }
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(mill)
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
             .description(original_text.to_string()),
     )
