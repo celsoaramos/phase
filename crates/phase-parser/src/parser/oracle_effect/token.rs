@@ -815,6 +815,18 @@ fn parse_token_description_with_context(
     ctx: &ParseContext,
 ) -> Option<TokenDescription> {
     let text = text.trim().trim_end_matches('.');
+    // CR 111.1: "create an additional <token>" (Skeletal Swarming: "If a
+    // creature died this turn, create an additional tapped 1/1 … token") is
+    // one more token of that description — the same count as "a".
+    let additional_owned;
+    let head_lower = text.to_lowercase();
+    let text = match tag::<_, _, OracleError<'_>>("an additional ").parse(head_lower.as_str()) {
+        Ok((rest, _)) => {
+            additional_owned = format!("a {}", &text[text.len() - rest.len()..]);
+            additional_owned.as_str()
+        }
+        Err(_) => text,
+    };
     let lower = text.to_lowercase();
 
     // CR 303.4: Strip the attachment clause and capture its target. Oracle

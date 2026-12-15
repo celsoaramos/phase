@@ -337,3 +337,101 @@ fn unrepresented_if_after_a_return_stays_a_gap() {
     let gaps = gaps_with_subtypes("Long Rest", &[], &["Sorcery"], &[], text);
     assert!(!gaps.is_empty(), "Long Rest should still have a gap");
 }
+
+// ---------------------------------------------------------------------------
+// Skeletal Swarming — "At the beginning of your end step, create a tapped 1/1
+// black Skeleton creature token. If a creature died this turn, create an
+// additional tapped 1/1 black Skeleton creature token." (CR 111.1)
+// ---------------------------------------------------------------------------
+
+const SKELETAL_SWARMING: &str = "Each Skeleton you control has trample, attacks each combat if able, and gets +X/+0, where X is the number of other Skeletons you control.\nAt the beginning of your end step, create a tapped 1/1 black Skeleton creature token. If a creature died this turn, create an additional tapped 1/1 black Skeleton creature token.";
+
+#[test]
+fn skeletal_swarming_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Skeletal Swarming", &[], &["Enchantment"], &[], SKELETAL_SWARMING);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Passa até a etapa final com Skeletal Swarming e conta os Esqueletos
+/// criados; com `kill`, uma criatura morre antes.
+fn skeletons_after_end_step(kill: bool) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Skeletal Swarming", SKELETAL_SWARMING);
+    let bear = scenario.add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "").id();
+    let murder = scenario
+        .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    if kill {
+        runner.cast(murder).target_object(bear).commit();
+        runner.resolve_top();
+        assert_eq!(zone_of(&runner, bear), Zone::Graveyard);
+    }
+    runner.advance_to_phase(Phase::End);
+    runner.advance_until_stack_empty();
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Skeleton" && o.controller == P0)
+        .count()
+}
+
+#[test]
+fn skeletal_swarming_makes_an_additional_skeleton_after_a_death() {
+    assert_eq!(skeletons_after_end_step(true), 2);
+}
+
+#[test]
+fn skeletal_swarming_makes_one_skeleton_without_a_death() {
+    assert_eq!(skeletons_after_end_step(false), 1);
+}
+
+/// Dois Esqueletos com Skeletal Swarming: cada um tem atropelar, +1/+0 pelo
+/// outro, e precisa atacar. Devolve (poder, atropelar, declarar ninguém foi
+/// aceito).
+fn skeleton_board(with_swarming: bool) -> (i32, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if with_swarming {
+        scenario.add_enchantment_from_oracle(P0, "Skeletal Swarming", SKELETAL_SWARMING);
+    }
+    let a = scenario
+        .add_creature_from_oracle(P0, "Skeleton A", 1, 1, "")
+        .with_subtypes(vec!["Skeleton"])
+        .id();
+    scenario
+        .add_creature_from_oracle(P0, "Skeleton B", 1, 1, "")
+        .with_subtypes(vec!["Skeleton"]);
+    let mut runner = scenario.build();
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let power = power_of(&runner, a);
+    let trample = runner.state().objects[&a].has_keyword(&Keyword::Trample);
+    let empty_ok = runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![],
+            bands: vec![],
+        })
+        .is_ok();
+    (power, trample, empty_ok)
+}
+
+#[test]
+fn skeletal_swarming_skeletons_get_trample_power_and_must_attack() {
+    let (power, trample, empty_ok) = skeleton_board(true);
+    assert_eq!(power, 2, "+1/+0 pelo outro Esqueleto");
+    assert!(trample);
+    assert!(!empty_ok, "Esqueletos atacam se puderem");
+}
+
+#[test]
+fn skeletons_without_swarming_are_plain() {
+    // Controle: sem o encantamento, 1/1 sem atropelar e sem obrigação.
+    assert_eq!(skeleton_board(false), (1, false, true));
+}

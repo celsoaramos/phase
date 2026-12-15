@@ -1132,11 +1132,39 @@ pub(crate) fn try_split_and_must_attack_block(text: &str) -> Option<Vec<StaticDe
         ))
         .parse(i)
     })?;
-    let tail_predicates = parse_rule_static_tail_predicates(rest)?;
     let cut_end = before
         .trim_end_matches(|ch: char| ch == ',' || ch.is_whitespace())
         .len();
-    let line_a = format!("{}.", text[..cut_end].trim_end_matches('.'));
+    // CR 508.1d: the requirement may sit in the MIDDLE of a three-item list
+    // ("Each Skeleton you control has trample, attacks each combat if able,
+    // and gets +X/+0, where X is …", Skeletal Swarming). Splice it out and keep
+    // the other two conjuncts as one continuous line ("… has trample and gets
+    // +X/+0, where X is …"); otherwise the trailing items are rule-static
+    // predicates as before.
+    let (line_a, tail_predicates) = match parse_rule_static_tail_predicates(rest) {
+        Some(tail) => (format!("{}.", text[..cut_end].trim_end_matches('.')), tail),
+        None => {
+            let (after_and, _) = (
+                tag::<_, _, VE>(","),
+                nom::character::complete::multispace0,
+                tag("and "),
+            )
+                .parse(rest)
+                .ok()?;
+            let tail_text = text.get(text.len() - after_and.len()..)?;
+            if tail_text.trim().is_empty() {
+                return None;
+            }
+            (
+                format!(
+                    "{} and {}",
+                    text[..cut_end].trim_end_matches('.'),
+                    tail_text.trim()
+                ),
+                Vec::new(),
+            )
+        }
+    };
     let mut defs = parse_static_line_multi(&line_a);
     if defs.is_empty() {
         return None;

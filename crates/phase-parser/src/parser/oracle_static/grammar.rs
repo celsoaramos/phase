@@ -332,6 +332,19 @@ pub(crate) fn typed_filter_for_subtype(subtype: &str) -> TypedFilter {
     // rather than fabricating a zero-match `Subtype("Legendary Human")` (General's
     // Enforcer "Legendary Humans you control", Kashi-Tribe Elite "Legendary
     // Snakes you control").
+    // CR 205.3m: "Each <subtype> you control has …" (Skeletal Swarming: "Each
+    // Skeleton you control has trample") is the singular distributive form of
+    // "<subtypes> you control have …"; the quantifier is not part of the
+    // subtype. Without the peel the descriptor became `Subtype("Each
+    // Skeleton")`, which no object has.
+    let subtype_lower = subtype.to_lowercase();
+    if let Ok((rest_lower, _)) = tag::<_, _, OracleError<'_>>("each ").parse(subtype_lower.as_str())
+    {
+        let rest = subtype[subtype.len() - rest_lower.len()..].trim();
+        if !rest.is_empty() {
+            return typed_filter_for_subtype(rest);
+        }
+    }
     if let Some((supertype, rest)) = split_leading_supertype(subtype) {
         let mut filter = typed_filter_for_subtype(rest);
         filter
