@@ -699,3 +699,72 @@ fn old_man_willow_without_fodder_sacrifices_nothing() {
     assert_eq!(zone_of(&runner, willow), Zone::Battlefield);
     assert_eq!(zone_of(&runner, foe), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Teferi's Moat — "Creatures of the chosen color without flying can't attack
+// you." (CR 508.1c + CR 105.4)
+// ---------------------------------------------------------------------------
+
+const TEFERIS_MOAT: &str = "As this enchantment enters, choose a color.\nCreatures of the chosen color without flying can't attack you.";
+
+#[test]
+fn teferis_moat_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Teferi's Moat", &[], &["Enchantment"], &[], TEFERIS_MOAT);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P1 tem o Moat com verde escolhido. P0 tenta atacar com `attacker`
+/// (cor `color`, com ou sem voar). Devolve se a declaração foi aceita.
+fn moat_allows_attack(color: engine::types::mana::ManaColor, flying: bool) -> bool {
+    use engine::types::ability::ChosenAttribute;
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let moat = scenario
+        .add_enchantment_from_oracle(P1, "Teferi's Moat", TEFERIS_MOAT)
+        .id();
+    let text = if flying { "Flying" } else { "" };
+    let mut builder = scenario.add_creature_from_oracle(P0, "Attacker", 2, 2, text);
+    builder.with_color(vec![color]);
+    let attacker = builder.id();
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&moat)
+        .unwrap()
+        .chosen_attributes
+        .push(ChosenAttribute::Color(ManaColor::Green));
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+            break;
+        }
+        if runner.act(GameAction::PassPriority).is_err() {
+            break;
+        }
+    }
+    if !matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+        // Sem atacante válido o motor pula a declaração.
+        return false;
+    }
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(attacker, engine::game::combat::AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .is_ok()
+}
+
+#[test]
+fn teferis_moat_stops_ground_creatures_of_the_chosen_color() {
+    use engine::types::mana::ManaColor;
+    assert!(!moat_allows_attack(ManaColor::Green, false));
+}
+
+/// Controle: outra cor, ou a mesma cor com voar, ataca normalmente.
+#[test]
+fn teferis_moat_lets_other_colors_and_fliers_attack() {
+    use engine::types::mana::ManaColor;
+    assert!(moat_allows_attack(ManaColor::Red, false));
+    assert!(moat_allows_attack(ManaColor::Green, true));
+}

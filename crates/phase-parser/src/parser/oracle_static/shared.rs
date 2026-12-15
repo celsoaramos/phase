@@ -7256,6 +7256,30 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
         }
     }
 
+    // CR 105.4 + CR 607.2d: "<type> of the chosen color [qualifiers]" (Teferi's
+    // Moat: "Creatures of the chosen color without flying can't attack you").
+    // The color was chosen as the source entered, so the subject is the typed
+    // phrase with the "of the chosen color" anaphor lifted out and
+    // `FilterProp::IsChosenColor` added. The rest of the phrase must still fold
+    // completely; anything else stays an honest gap.
+    if let Some((head, tail)) =
+        crate::parser::oracle_nom::bridge::split_once_on_lower(subject, &lower, " of the chosen color")
+    {
+        let joined = format!("{}{}", head.trim_end(), tail);
+        let (filter, rest) = parse_type_phrase_folding(&joined);
+        if rest.trim().is_empty() {
+            if let TargetFilter::Typed(mut tf) = filter {
+                if !tf.type_filters.is_empty() {
+                    tf.properties.push(FilterProp::IsChosenColor);
+                    return Some(match attachment_prop {
+                        Some(prop) => merge_filter_prop(TargetFilter::Typed(tf), prop),
+                        None => TargetFilter::Typed(tf),
+                    });
+                }
+            }
+        }
+    }
+
     None
 }
 
