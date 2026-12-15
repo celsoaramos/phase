@@ -6324,6 +6324,31 @@ fn parse_keyword_choice(
         return Some((operation, keywords, duration));
     }
 
+    // Shape 1b: "lose X or Y" with no "your choice of" (Urborg: "Target creature
+    // loses first strike or swampwalk until end of turn"). CR 608.2d: an "or"
+    // between two keywords the object loses is a choice made as the effect is
+    // applied, the same menu as "lose your choice of X or Y". Exactly two
+    // items, each a keyword; anything else falls through.
+    if let Ok((choice_text, _)) = tag::<_, _, OracleError<'_>>("lose ").parse(lower.as_str()) {
+        let (keyword_text, duration) = super::strip_trailing_duration(choice_text);
+        if let Ok((_, (left, right))) =
+            nom_primitives::split_once_on(keyword_text.trim(), " or ")
+        {
+            if !left.contains(',') && !right.contains(',') && !right.contains(" or ") {
+                if let (Some(first), Some(second)) = (
+                    parse_granted_keyword_fragment(left.trim()),
+                    parse_granted_keyword_fragment(right.trim()),
+                ) {
+                    return Some((
+                        KeywordChoiceOperation::Remove,
+                        vec![first, second],
+                        duration,
+                    ));
+                }
+            }
+        }
+    }
+
     // Shape 2: "gain/have protection from X or from the color of your choice"
     // (Angelic Intervention, Apostle's Blessing, Giver of Runes, Jeweled Spirit,
     // Razor Barrier). The predicate arrives DECONJUGATED (gains→gain, has→have),
