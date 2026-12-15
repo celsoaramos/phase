@@ -1945,10 +1945,21 @@ pub fn parse_mana_spend_restriction(
     // sorcery spell"). The cast side is the same single-clause grammar.
     if let Some((leaf, cast_rest)) = nom_on_lower(base, &base_lower, |i| {
         let (i, _) = tag("to ").parse(i)?;
-        let (i, leaf) = value(
-            ManaSpendRestriction::ForetellCard,
-            tag("foretell a card from your hand"),
-        )
+        let (i, leaf) = alt((
+            value(
+                ManaSpendRestriction::ForetellCard,
+                tag("foretell a card from your hand"),
+            ),
+            // CR 702.146a: disturb is cast from the graveyard; "pay a disturb
+            // cost" is that cast (Unblinking Observer).
+            value(
+                ManaSpendRestriction::SpellWithKeywordKindFromZone {
+                    kind: KeywordKind::Disturb,
+                    zone: Zone::Graveyard,
+                },
+                tag("pay a disturb cost"),
+            ),
+        ))
         .parse(i)?;
         let (i, _) = tag(" or cast ").parse(i)?;
         Ok((i, leaf))

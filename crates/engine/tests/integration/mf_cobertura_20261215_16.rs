@@ -173,3 +173,63 @@ fn creature_only_mana_does_not_pay_foretell() {
     // Controle: a restrição de criatura não abre o foretell nem a instantânea.
     assert_eq!(spend_with(CREATURE_ONLY_MANA), (false, false, true));
 }
+
+// ---------------------------------------------------------------------------
+// Unblinking Observer — "{T}: Add {U}. Spend this mana only to pay a disturb
+// cost or cast an instant or sorcery spell." (CR 106.6 + CR 702.146a)
+// ---------------------------------------------------------------------------
+
+const UNBLINKING_OBSERVER: &str =
+    "{T}: Add {U}. Spend this mana only to pay a disturb cost or cast an instant or sorcery spell.";
+
+#[test]
+fn unblinking_observer_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Unblinking Observer",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+        UNBLINKING_OBSERVER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 tem o Observer e uma Planície. Lunarch Veteran (perturbar {1}{W}) está no
+/// cemitério e uma criatura {1}{W} na mão. Devolve (perturbar saiu, a criatura
+/// da mão saiu), cada um numa mesa nova.
+fn unblinking_pays() -> Option<(bool, bool)> {
+    use engine::game::scenario_db::GameScenarioDbExt;
+    let db = crate::support::shared_card_db()?;
+    let build = || {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_creature_from_oracle(P0, "Unblinking Observer", 1, 3, UNBLINKING_OBSERVER);
+        scenario.add_basic_land(P0, engine::types::mana::ManaColor::White);
+        let veteran = scenario.add_real_card(P0, "Lunarch Veteran", Zone::Graveyard, db);
+        let knight = scenario
+            .add_creature_to_hand_from_oracle(P0, "White Knight", 2, 2, "")
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::White],
+                generic: 1,
+            })
+            .id();
+        (scenario.build(), veteran, knight)
+    };
+    let (mut runner, veteran, _) = build();
+    let attempt = runner
+        .cast(veteran)
+        .casting_variant(engine::types::game_state::CastingVariant::Disturb)
+        .try_resolve();
+    let disturbed = attempt.is_ok() && runner.state().objects[&veteran].zone == Zone::Battlefield;
+    let (mut runner, _, knight) = build();
+    let knight_cast = try_cast(&mut runner, knight);
+    Some((disturbed, knight_cast))
+}
+
+#[test]
+fn unblinking_observer_mana_pays_disturb_but_not_a_creature() {
+    let Some(result) = unblinking_pays() else {
+        return;
+    };
+    assert_eq!(result, (true, false));
+}

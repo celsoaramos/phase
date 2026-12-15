@@ -4139,6 +4139,25 @@ pub(crate) fn effective_spell_keyword_kinds_for(
             kinds.push(kind);
         }
     }
+    // CR 702.146a-b: a disturb cast puts the card's back face on the stack,
+    // which does not print disturb; the spell is still the one cast for its
+    // disturb cost ("Spend this mana only to pay a disturb cost": Unblinking
+    // Observer).
+    // While cast, the swapped-out front face is stored on the object.
+    if !kinds.contains(&KeywordKind::Disturb)
+        && spell_cast_provenance(state, object_id)
+            .is_some_and(|origin| origin.is_from(Zone::Graveyard))
+        && state.objects.get(&object_id).is_some_and(|obj| {
+            obj.back_face.as_ref().is_some_and(|front| {
+                front
+                    .keywords
+                    .iter()
+                    .any(|k| k.kind() == KeywordKind::Disturb)
+            })
+        })
+    {
+        kinds.push(KeywordKind::Disturb);
+    }
 
     kinds
 }
