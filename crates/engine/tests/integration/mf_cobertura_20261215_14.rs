@@ -351,3 +351,89 @@ fn glory_chaser_menace_before_and_after() -> (bool, bool) {
 fn goblin_glory_chaser_gains_menace_once_renowned() {
     assert_eq!(glory_chaser_menace_before_and_after(), (false, true));
 }
+
+// ---------------------------------------------------------------------------
+// Grave Scrabbler — "When this creature enters, if its madness cost was paid,
+// you may return target creature card from a graveyard to its owner's hand."
+// (CR 702.35a + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const GRAVE_SCRABBLER: &str = "Madness {1}{B}\nWhen this creature enters, if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand.";
+
+#[test]
+fn grave_scrabbler_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Grave Scrabbler",
+        &[],
+        &["Creature"],
+        &["Zombie"],
+        GRAVE_SCRABBLER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 tem Grave Scrabbler na mão ({1}{B}{B}, madness {1}{B}) e um Grizzly Bears
+/// no cemitério. `madness`: descarta e conjura pela loucura (2 manas pretas);
+/// senão conjura do jeito normal (3 manas pretas). Devolve a zona do urso.
+fn grave_scrabbler_bear_zone(madness: bool) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let scrabbler = scenario
+        .add_creature_to_hand(P0, "Grave Scrabbler", 2, 2)
+        .from_oracle_text(GRAVE_SCRABBLER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Black, ManaCostShard::Black],
+            generic: 1,
+        })
+        .id();
+    let discard = scenario
+        .add_spell_to_hand_from_oracle(P0, "Discard Spell", false, "Discard a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let bear = scenario.add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2).id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Black, if madness { 2 } else { 3 });
+    if madness {
+        runner.cast(discard).commit();
+    } else {
+        assert!(try_cast(&mut runner, scrabbler), "hard-cast");
+    }
+    for _ in 0..60 {
+        let settled = runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && runner.state().objects[&scrabbler].zone == Zone::Battlefield;
+        if settled {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true }))
+            })
+            .cloned();
+        let next = match pick {
+            Some(action) => action,
+            None if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) => {
+                GameAction::PassPriority
+            }
+            None => actions.first().cloned().expect("a legal answer"),
+        };
+        runner.act(next).expect("answer the prompt");
+    }
+    assert_eq!(runner.state().objects[&scrabbler].zone, Zone::Battlefield);
+    zone_of(&runner, bear)
+}
+
+#[test]
+fn grave_scrabbler_cast_for_madness_returns_a_creature_card() {
+    assert_eq!(grave_scrabbler_bear_zone(true), Zone::Hand);
+}
+
+#[test]
+fn grave_scrabbler_hard_cast_returns_nothing() {
+    assert_eq!(grave_scrabbler_bear_zone(false), Zone::Graveyard);
+}

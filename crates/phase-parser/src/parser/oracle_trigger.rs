@@ -13003,7 +13003,7 @@ fn parse_additional_cost_intervening_if(
 /// needs (the generic-instead route accepts `Emerge` and `Mayhem`). Sharing the
 /// pairs keeps the recognized strings from drifting between the two consumers.
 /// Per-variant CR cites: Surge CR 702.117a, Spectacle CR 702.137a, Prowl
-/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b.
+/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b, Madness CR 702.35a.
 pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("sneak cost was paid", CastVariantPaid::Sneak),
     ("ninjutsu cost was paid", CastVariantPaid::Ninjutsu),
@@ -13012,6 +13012,7 @@ pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("prowl cost was paid", CastVariantPaid::Prowl),
     ("emerge cost was paid", CastVariantPaid::Emerge),
     ("mayhem cost was paid", CastVariantPaid::Mayhem),
+    ("madness cost was paid", CastVariantPaid::Madness),
 ];
 
 fn try_extract_cast_variant_paid_condition(

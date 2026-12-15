@@ -4236,6 +4236,18 @@ fn finish_stack_resolution(
                 }
             }
 
+            // CR 702.35a + CR 603.4: a permanent cast for its madness cost is
+            // tagged so "if its madness cost was paid" ETB triggers (Grave
+            // Scrabbler) can tell a madness cast from a hard-cast.
+            if casting_variant == CastingVariant::Madness {
+                if let Some(obj) = state.objects.get_mut(&entry.id) {
+                    obj.cast_variant_paid = Some((
+                        crate::types::ability::CastVariantPaid::Madness,
+                        state.turn_number,
+                    ));
+                }
+            }
+
             // CR 702.117a: Surge-cast permanent is tagged so "if its surge cost
             // was paid" ETB triggers (Reckless Bushwhacker, Tyrant of Valakut)
             // can distinguish a surge cast from a hard-cast. The intervening-if

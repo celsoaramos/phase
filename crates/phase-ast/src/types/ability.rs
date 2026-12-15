@@ -20845,6 +20845,10 @@ pub enum CastVariantPaid {
     /// Full Bore. The warp permanent is exiled at the next end step (same turn),
     /// so the per-object marker only ever needs to be read on its cast turn.
     Warp,
+    /// CR 702.35a + CR 603.4: Madness alternative cast cost was paid (the card
+    /// was cast from exile for its madness cost after being discarded). Read by
+    /// the "if its madness cost was paid" ETB intervening-if (Grave Scrabbler).
+    Madness,
     /// CR 702.187b + CR 608.2c: Mayhem alternative cast cost was paid (the card
     /// was cast from a graveyard for its mayhem cost after being discarded this
     /// turn). Read by the "if this spell's mayhem cost was paid, … instead"
