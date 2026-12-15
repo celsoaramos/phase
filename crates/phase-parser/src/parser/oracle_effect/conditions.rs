@@ -10795,26 +10795,18 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         }
     }
 
-    // Fork (MagicFinder) — CR 301.5 + CR 303.4 + CR 608.2c: "if it's equipped" /
-    // "if it's enchanted" (Awaken the Sleeper) — the instruction's target has an
-    // Equipment / Aura attached right now.
-    {
-        let parse_attached = alt((
-            value(
-                crate::types::ability::AttachmentKind::Equipment,
-                tag::<_, _, OracleError<'_>>("it's equipped"),
-            ),
-            value(
-                crate::types::ability::AttachmentKind::Aura,
-                tag("it's enchanted"),
-            ),
-        ));
-        if let Ok((rest, kind)) = all_consuming(parse_attached).parse(lower.trim()) {
-            debug_assert!(rest.is_empty());
+    // Fork (MagicFinder) — CR 301.5 + CR 608.2c: "if it's equipped" (Awaken the
+    // Sleeper) — the instruction's target has an Equipment attached right now.
+    // Spells and activated abilities only: in a trigger "it" may name the event
+    // object, which the trigger grammar binds (the bare-`it` guard there).
+    if !ctx.in_trigger {
+        if let Ok((_, _)) =
+            all_consuming(tag::<_, _, OracleError<'_>>("it's equipped")).parse(lower.trim())
+        {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
                     properties: vec![FilterProp::HasAttachment {
-                        kind,
+                        kind: crate::types::ability::AttachmentKind::Equipment,
                         controller: None,
                         exclude_source: crate::types::ability::SourceExclusion::Include,
                     }],
