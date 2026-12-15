@@ -65103,6 +65103,25 @@ fn parse_unless_mana_or_energy_payment(cost_str: &str) -> Option<AbilityCost> {
             });
         }
     }
+    // CR 118.12 + CR 107.1b: "pays mana equal to <quantity>" (Repulsive
+    // Mutation: "the greatest power among creatures you control") — a generic
+    // payment whose size is read when the payer is asked.
+    if let Ok((after, qty)) = preceded(
+        tag::<_, _, OracleError<'_>>("mana equal to "),
+        nom_quantity::parse_quantity_ref,
+    )
+    .parse(cost_str)
+    {
+        if all_consuming(opt(tag::<_, _, OracleError<'_>>(".")))
+            .parse(after.trim())
+            .is_ok()
+        {
+            return Some(AbilityCost::ManaDynamic {
+                printed: None,
+                quantity: QuantityExpr::Ref { qty },
+            });
+        }
+    }
     // CR 107.3a + CR 118.12: "pays twice {X}" (Thassa's Intervention) — two
     // times the announced X of the spell carrying this counter.
     if let Ok((after_cost, _)) = tag::<_, _, OracleError<'_>>("twice {x}").parse(cost_str) {

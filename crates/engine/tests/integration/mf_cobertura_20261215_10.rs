@@ -951,3 +951,99 @@ fn thassas_intervention_paid_lets_the_spell_resolve() {
         .expect("pay");
     assert_eq!(zone_of(&runner, bear), Zone::Stack);
 }
+
+// ---------------------------------------------------------------------------
+// Repulsive Mutation — "Then counter up to one target spell unless its
+// controller pays mana equal to the greatest power among creatures you
+// control." (CR 118.12)
+// ---------------------------------------------------------------------------
+
+const REPULSIVE_MUTATION: &str = "Put X +1/+1 counters on target creature you control. Then counter up to one target spell unless its controller pays mana equal to the greatest power among creatures you control.";
+
+#[test]
+fn repulsive_mutation_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Repulsive Mutation",
+        &[],
+        &["Instant"],
+        &[],
+        REPULSIVE_MUTATION,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 conjura um 2/2; P1 (com uma criatura 2/2) responde com Repulsive
+/// Mutation X = 1 mirando a própria criatura e, se `at_spell`, a mágica.
+fn mutation_at_bear(at_spell: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature_to_hand(P0, "Bear", 2, 2)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    for _ in 0..6 {
+        scenario.add_basic_land(P0, ManaColor::Green);
+    }
+    let mine = scenario.add_creature(P1, "Mutant", 2, 2).id();
+    let mutation = scenario
+        .add_spell_to_hand_from_oracle(P1, "Repulsive Mutation", true, REPULSIVE_MUTATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Green, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    for color in [ManaColor::Green, ManaColor::Blue, ManaColor::Blue] {
+        scenario.add_basic_land(P1, color);
+    }
+    let mut runner = scenario.build();
+    runner.cast(bear).commit();
+    let bear_spell = runner.state().stack.back().expect("bear spell").id;
+    engine::game::engine::apply_as_current_for_simulation(
+        runner.state_mut(),
+        GameAction::PassPriority,
+    )
+    .expect("P0 passes");
+    let targets: Vec<ObjectId> = if at_spell {
+        vec![mine, bear_spell]
+    } else {
+        vec![mine]
+    };
+    runner
+        .cast(mutation)
+        .x(1)
+        .target_objects(&targets)
+        .commit();
+    runner.resolve_top();
+    (runner, bear_spell, mine)
+}
+
+#[test]
+fn repulsive_mutation_asks_for_the_greatest_power() {
+    use engine::types::ability::AbilityCost;
+    let (mut runner, bear, mine) = mutation_at_bear(true);
+    assert_eq!(power_of(&runner, mine), 3, "X = 1 counter first");
+    assert_eq!(
+        unless_generic(&runner),
+        Some(AbilityCost::Mana {
+            cost: ManaCost::generic(3)
+        }),
+        "greatest power is 3: {:?}",
+        runner.state().waiting_for
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("decline");
+    assert_eq!(zone_of(&runner, bear), Zone::Graveyard, "countered");
+}
+
+/// Controle: pagando os {3}, a mágica fica na pilha.
+#[test]
+fn repulsive_mutation_paid_lets_the_spell_resolve() {
+    let (mut runner, bear, mine) = mutation_at_bear(true);
+    assert_eq!(power_of(&runner, mine), 3);
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("pay");
+    assert_eq!(zone_of(&runner, bear), Zone::Stack);
+}
