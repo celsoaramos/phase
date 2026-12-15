@@ -282,3 +282,70 @@ fn getaway_glamer_spares_a_creature_outpowered_by_another() {
     );
     assert_eq!(zone_of(&runner, big), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Dreadlight Monstrosity — "{3}{U}{U}: This creature can't be blocked this
+// turn. Activate only if you own a card in exile." (CR 602.5b + CR 406.1)
+// ---------------------------------------------------------------------------
+
+const DREADLIGHT: &str = "Ward {2} (Whenever this creature becomes the target of a spell or ability an opponent controls, counter it unless that player pays {2}.)\n{3}{U}{U}: This creature can't be blocked this turn. Activate only if you own a card in exile.";
+
+#[test]
+fn dreadlight_monstrosity_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Dreadlight Monstrosity",
+        &["Ward"],
+        &["Creature"],
+        &["Horror"],
+        DREADLIGHT,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Tries to activate the ability with five Islands; `exiled_owner` puts a
+/// land card owned by that player in exile first.
+fn dreadlight_activation(exiled_owner: Option<engine::types::player::PlayerId>) -> bool {
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let monster = scenario
+        .add_creature_from_oracle(P0, "Dreadlight Monstrosity", 5, 5, DREADLIGHT)
+        .id();
+    for _ in 0..5 {
+        scenario.add_basic_land(P0, ManaColor::Blue);
+    }
+    if let Some(owner) = exiled_owner {
+        scenario.add_land_to_exile(owner, "Exiled Land");
+    }
+    let mut runner = scenario.build();
+    let index = runner.state().objects[&monster]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.contains("can't be blocked"))
+        })
+        .expect("the activated ability");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: monster,
+            ability_index: index,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .is_ok()
+}
+
+/// With a card P0 owns in exile, the ability can be activated.
+#[test]
+fn dreadlight_activates_with_an_owned_card_in_exile() {
+    assert!(dreadlight_activation(Some(P0)));
+}
+
+/// Control: nothing in exile, or only an opponent's card — no activation.
+#[test]
+fn dreadlight_cannot_activate_without_an_owned_card_in_exile() {
+    assert!(!dreadlight_activation(None), "empty exile");
+    assert!(!dreadlight_activation(Some(P1)), "only the opponent's card");
+}

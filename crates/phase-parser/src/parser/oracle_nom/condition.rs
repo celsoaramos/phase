@@ -1978,8 +1978,33 @@ fn parse_turn_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
 /// CR 725.1 / CR 702.131a: Parse player-state conditions.
 ///
 /// Handles "you're the monarch", "you have the initiative", and "you have the city's blessing".
+/// Fork (MagicFinder) — CR 406.1 + CR 108.3: "you own a card in exile" /
+/// "you own one or more cards in exile" (Dreadlight Monstrosity). Exile is
+/// shared; the count reads the cards whose owner is you.
+fn parse_you_own_card_in_exile_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("you own "),
+        alt((tag("a card"), tag("one or more cards"))),
+        tag(" in exile"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::ZoneCardCount {
+                zone: ZoneRef::Exile,
+                card_types: vec![],
+                filter: None,
+                scope: CountScope::Controller,
+            },
+            1,
+        ),
+    ))
+}
+
 fn parse_player_state_conditions(input: &str) -> OracleResult<'_, StaticCondition> {
     alt((
+        parse_you_own_card_in_exile_condition,
         // CR 725.1 + CR 109.5: monarch identity, decomposed into
         // subject × predicate. The subject is one `alt()`; the predicate tag is
         // matched once. Do NOT enumerate (subject × predicate) full-phrase tags.
