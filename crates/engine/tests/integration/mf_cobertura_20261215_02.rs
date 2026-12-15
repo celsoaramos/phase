@@ -407,7 +407,13 @@ const CABAL_THERAPIST: &str = "Menace\nAt the beginning of your first main phase
 #[test]
 fn cabal_therapy_and_therapist_have_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Cabal Therapy", &["Flashback"], &["Sorcery"], &[], CABAL_THERAPY),
+        gaps_with_subtypes(
+            "Cabal Therapy",
+            &["Flashback"],
+            &["Sorcery"],
+            &[],
+            CABAL_THERAPY
+        ),
         Vec::<String>::new()
     );
     assert_eq!(
@@ -436,9 +442,8 @@ fn cabal_therapy_names(name: &str) -> (GameRunner, [ObjectId; 4]) {
     let forest = scenario.add_land_to_hand(P1, "Forest").id();
     let mut runner = scenario.build();
     // The real game fills the card-name domain from the card database.
-    runner.state_mut().all_card_names = std::sync::Arc::from(
-        ["Ponder", "Opt", "Forest", "Cabal Therapy"].map(|n| n.to_string()),
-    );
+    runner.state_mut().all_card_names =
+        std::sync::Arc::from(["Ponder", "Opt", "Forest", "Cabal Therapy"].map(|n| n.to_string()));
     runner.cast(therapy).target_player(P1).resolve();
     match &runner.state().waiting_for {
         WaitingFor::NamedChoice { player, .. } => assert_eq!(*player, P0),
@@ -504,7 +509,13 @@ fn jace_minus_two(side: engine::types::game_state::PileSide) -> (GameRunner, Vec
         .collect();
     lib.reverse();
     let jace = scenario
-        .add_planeswalker_from_oracle(P0, "Jace, Architect of Thought", "Jace", 4, JACE_AOT_MINUS_TWO)
+        .add_planeswalker_from_oracle(
+            P0,
+            "Jace, Architect of Thought",
+            "Jace",
+            4,
+            JACE_AOT_MINUS_TWO,
+        )
         .id();
     let mut runner = scenario.build();
     runner
@@ -516,7 +527,9 @@ fn jace_minus_two(side: engine::types::game_state::PileSide) -> (GameRunner, Vec
         .expect("activate the -2");
     runner.pass_both_players();
     match &runner.state().waiting_for {
-        WaitingFor::SeparatePilesPartition { player, eligible, .. } => {
+        WaitingFor::SeparatePilesPartition {
+            player, eligible, ..
+        } => {
             assert_eq!(*player, P1, "the opponent separates");
             assert_eq!(eligible.len(), 3);
         }
@@ -655,7 +668,13 @@ const BONDS_OF_FAITH: &str = "Enchant creature\nEnchanted creature gets +2/+2 as
 #[test]
 fn bonds_of_faith_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Bonds of Faith", &[], &["Enchantment"], &["Aura"], BONDS_OF_FAITH),
+        gaps_with_subtypes(
+            "Bonds of Faith",
+            &[],
+            &["Enchantment"],
+            &["Aura"],
+            BONDS_OF_FAITH
+        ),
         Vec::<String>::new()
     );
 }
@@ -677,7 +696,10 @@ fn bonds_on(subtype: &str) -> (GameRunner, ObjectId) {
     let mut runner = scenario.build();
     attach::attach_to(runner.state_mut(), bonds, creature);
     for _ in 0..10 {
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
             break;
         }
         runner.pass_both_players();

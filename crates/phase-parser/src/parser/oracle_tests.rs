@@ -774,13 +774,16 @@ fn diagnostic_provenance_printed_cards() {
             vec!["Cat".into(), "Performer".into()],
             vec![diagnostic_must_block(1)],
         ),
+        // Fork (MagicFinder): Jace, Architect of Thought's −2 now reads ("the
+        // other on the bottom of your library in any order"), so the
+        // target-fallback route is exercised by another printed card.
         (
-            "Jace, Architect of Thought",
-            "[+1]: Until your next turn, whenever a creature an opponent controls attacks, it gets -1/-0 until end of turn.\n[−2]: Reveal the top three cards of your library. An opponent separates those cards into two piles. Put one pile into your hand and the other on the bottom of your library in any order.\n[−8]: For each player, search that player's library for a nonland card and exile it, then that player shuffles. You may cast those cards without paying their mana costs.",
+            "Blow Your House Down",
+            "Up to three target creatures can't block this turn. Destroy any of them that are Walls.",
             vec![],
-            vec!["Planeswalker".into()],
-            vec!["Jace".into()],
-            vec![diagnostic_fallback("parse_target could not classify", "pile into your hand and the other", 1)],
+            vec!["Sorcery".into()],
+            vec![],
+            vec![diagnostic_fallback("parse_target could not classify", "any of them that are Walls", 0)],
         ),
         (
             "Rankle, Master of Pranksters",

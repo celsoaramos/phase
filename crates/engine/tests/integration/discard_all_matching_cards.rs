@@ -12,7 +12,8 @@
 //!
 //! **Cabal Therapy** and **Cabal Therapist** discard "all cards with that name" after
 //! a "nonland card name" choice. The name choice cannot enforce that characteristic
-//! (CR 201.4a), so their discard is fenced: it moves no card, whatever name is chosen.
+//! (CR 201.4a). Fork (MagicFinder): the discard carries that characteristic, so a
+//! nonland name discards those cards and a land name discards nothing.
 //! The Cabal Therapist rows also pin the CR 603.12 reflexive-trigger boundaries: the
 //! trigger-target prompt, its own stack entry, and the priority window before it
 //! resolves.
@@ -403,31 +404,33 @@ fn definition_chain(def: &AbilityDefinition) -> Vec<&AbilityDefinition> {
     out
 }
 
-/// True when some reveal's next node in `defs` is the fence gap.
-fn reveal_is_followed_by_the_fence<'a>(
+/// True when some reveal's next node in `defs` is a real discard (not the
+/// upstream fence gap).
+/// Fork (MagicFinder): the discard now carries the "nonland" characteristic of
+/// the name choice instead of lowering to `CHOSEN_NAME_CHARACTERISTIC_GAP`.
+fn reveal_is_followed_by_a_discard<'a>(
     defs: impl IntoIterator<Item = &'a AbilityDefinition>,
 ) -> bool {
     defs.into_iter().any(|def| {
         matches!(&*def.effect, Effect::RevealHand { .. })
             && def.sub_ability.as_deref().is_some_and(|next| {
-                matches!(
+                !matches!(
                     &*next.effect,
                     Effect::Unimplemented { name, .. } if name == CHOSEN_NAME_CHARACTERISTIC_GAP
-                )
+                ) && !matches!(&*next.effect, Effect::Unimplemented { .. })
             })
     })
 }
 
 /// R6. CR 201.4a + CR 608.2c: Cabal Therapy's "discards all cards with that name"
-/// follows a "nonland card name" choice whose characteristic the name choice cannot
-/// enforce, so the discard is fenced and moves no card, for a land name (naming
-/// Forest must not discard Forests) and for a legal nonland name alike. Fails at the
-/// unfenced parse: the named copies are discarded. Reach-guards: the name was chosen
-/// (the unrestricted choice accepts a land name, the premise of the fence), the target
-/// revealed their hand before the fenced discard, and the live spell's reveal is
-/// followed by the fence gap, so an upstream short-circuit cannot make this vacuous.
+/// follows a "nonland card name" choice. Fork (MagicFinder): upstream fenced the
+/// discard (it moved no card for any name); the discard now carries the "nonland"
+/// characteristic, so a legal nonland name discards every nonland card with it and
+/// a land name (still accepted by the unrestricted name prompt) discards nothing —
+/// never the Forests. Reach-guards: the name was chosen, the target revealed their
+/// hand, and the live spell's reveal is followed by a real discard.
 #[test]
-fn cabal_therapy_fenced_discard_moves_no_card_for_any_name() {
+fn cabal_therapy_discard_takes_named_nonland_cards_and_never_lands() {
     for name in ["Forest", "Lightning Bolt"] {
         let mut scenario = GameScenario::new();
         scenario.at_phase(Phase::PreCombatMain);
@@ -441,13 +444,13 @@ fn cabal_therapy_fenced_discard_moves_no_card_for_any_name() {
         let mut runner = scenario.build();
         with_card_names(&mut runner);
         assert!(
-            reveal_is_followed_by_the_fence(
+            reveal_is_followed_by_a_discard(
                 runner.state().objects[&spell]
                     .abilities
                     .iter()
                     .flat_map(definition_chain)
             ),
-            "reach-guard: Cabal Therapy's discard is the fence gap: {:?}",
+            "reach-guard: Cabal Therapy's reveal is followed by a real discard: {:?}",
             runner.state().objects[&spell].abilities
         );
 
@@ -473,15 +476,23 @@ fn cabal_therapy_fenced_discard_moves_no_card_for_any_name() {
             )),
             "{name}: reach-guard: P1 revealed their hand"
         );
-        assert!(
-            discarded(outcome.events()).is_empty(),
-            "{name}: the fenced discard moves no card"
+        // Naming a land (out of the "nonland" characteristic) discards nothing;
+        // naming Lightning Bolt discards both of P1's Bolts and nothing else.
+        let bolt_zone = if name == "Forest" {
+            Zone::Hand
+        } else {
+            Zone::Graveyard
+        };
+        assert_eq!(
+            discarded(outcome.events()).len(),
+            if name == "Forest" { 0 } else { 2 },
+            "{name}: discarded cards"
         );
         assert_zones(
             &runner,
             &[
-                ("P1 first Lightning Bolt", bolt_a, Zone::Hand),
-                ("P1 second Lightning Bolt", bolt_b, Zone::Hand),
+                ("P1 first Lightning Bolt", bolt_a, bolt_zone),
+                ("P1 second Lightning Bolt", bolt_b, bolt_zone),
                 ("P1 Shock", shock, Zone::Hand),
                 ("P1 Forest", forest, Zone::Hand),
                 ("caster's Lightning Bolt", casters_bolt, Zone::Hand),
@@ -586,9 +597,10 @@ fn resolved_chain(ability: &ResolvedAbility) -> Vec<&ResolvedAbility> {
 /// the name is chosen only as it resolves (Cabal Therapist ruling). An inline
 /// continuation of the parent fails at the trigger-target prompt or at the priority
 /// window. CR 201.4a: the "with that name" discard after the "nonland card name" choice
-/// is fenced, so the reflexive resolves fully and the named cards stay in hand.
+/// discards the nonland cards with that name. Fork (MagicFinder): upstream fenced
+/// this discard (it moved nothing); now both of P1's Lightning Bolts are discarded.
 #[test]
-fn cabal_therapist_reflexive_trigger_targets_on_the_stack_and_its_fenced_discard_moves_nothing() {
+fn cabal_therapist_reflexive_trigger_targets_on_the_stack_and_discards_the_named_cards() {
     let mut board = therapist_board();
     let runner = &mut board.runner;
     let mut events = Vec::new();
@@ -744,26 +756,27 @@ fn cabal_therapist_reflexive_trigger_targets_on_the_stack_and_its_fenced_discard
     );
     let therapist = &runner.state().objects[&board.therapist];
     assert!(
-        reveal_is_followed_by_the_fence(
+        reveal_is_followed_by_a_discard(
             therapist
                 .trigger_definitions
                 .iter_unchecked()
                 .filter_map(|entry| entry.definition().execute.as_deref())
                 .flat_map(definition_chain)
         ),
-        "reach-guard: the Therapist's discard is the fence gap"
+        "reach-guard: the Therapist's reveal is followed by a real discard"
     );
-    assert!(
-        discarded(&events).is_empty(),
-        "the fenced discard moves no card"
+    assert_eq!(
+        discarded(&events).len(),
+        2,
+        "both of P1's Lightning Bolts are discarded"
     );
     assert_zones(
         runner,
         &[
             ("sacrificed fodder", board.fodder, Zone::Graveyard),
             ("Cabal Therapist", board.therapist, Zone::Battlefield),
-            ("P1 first Lightning Bolt", board.bolts[0], Zone::Hand),
-            ("P1 second Lightning Bolt", board.bolts[1], Zone::Hand),
+            ("P1 first Lightning Bolt", board.bolts[0], Zone::Graveyard),
+            ("P1 second Lightning Bolt", board.bolts[1], Zone::Graveyard),
             ("P1 Shock", board.shock, Zone::Hand),
             ("caster's Lightning Bolt", board.casters_bolt, Zone::Hand),
         ],

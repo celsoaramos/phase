@@ -855,10 +855,9 @@ pub(crate) fn parse_enchanted_equipped_predicate(
                 // or block."). The restriction is hosted on the source like every
                 // attached restriction, under the strict complement of the head's
                 // condition; the head keeps its own gate.
-                if let Some(modes) = attached_restriction_modes(
-                    tail_lower.trim_end().trim_end_matches('.'),
-                )
-                .filter(|modes| !modes.is_empty())
+                if let Some(modes) =
+                    attached_restriction_modes(tail_lower.trim_end().trim_end_matches('.'))
+                        .filter(|modes| !modes.is_empty())
                 {
                     let otherwise = StaticCondition::Not {
                         condition: Box::new(head_condition),
