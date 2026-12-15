@@ -8940,6 +8940,22 @@ fn parse_life_history_condition(input: &str) -> OracleResult<'_, StaticCondition
                 },
             ))
         },
+        // Fork (MagicFinder) — CR 119.3 + CR 102.1: "a player other than you
+        // lost life this turn" (Ludevic, Necro-Alchemist) — every player except
+        // the ability's controller, teammates included (not just opponents).
+        value(
+            make_quantity_ge(
+                life_lost_in_window(
+                    PlayerScope::AllPlayers {
+                        aggregate: AggregateFunction::Sum,
+                        exclude: Some(Box::new(PlayerScope::Controller)),
+                    },
+                    TurnWindow::ThisTurn,
+                ),
+                1,
+            ),
+            tag("a player other than you lost life this turn"),
+        ),
         parse_lost_life_in_window,
         parse_opponent_lost_life_this_turn,
         // CR 119.4 + CR 603.4: "an opponent gained life this turn" — sum across

@@ -349,3 +349,81 @@ fn dreadlight_cannot_activate_without_an_owned_card_in_exile() {
     assert!(!dreadlight_activation(None), "empty exile");
     assert!(!dreadlight_activation(Some(P1)), "only the opponent's card");
 }
+
+// ---------------------------------------------------------------------------
+// Ludevic, Necro-Alchemist — "At the beginning of each player's end step, that
+// player may draw a card if a player other than you lost life this turn."
+// (CR 119.3 + CR 102.1)
+// ---------------------------------------------------------------------------
+
+const LUDEVIC: &str = "At the beginning of each player's end step, that player may draw a card if a player other than you lost life this turn.\nPartner (You can have two commanders if both have partner.)";
+
+#[test]
+fn ludevic_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Ludevic, Necro-Alchemist",
+        &["Partner"],
+        &["Legendary", "Creature"],
+        &["Human", "Wizard"],
+        LUDEVIC,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controls Ludevic. In P0's main phase a 2-damage spell hits `victim`;
+/// then the game runs to P0's end step, accepting the "may". Returns P0's hand
+/// size change across the end step (the spell itself already left the hand).
+fn ludevic_draws(victim: engine::types::player::PlayerId) -> i64 {
+    ludevic_draws_with(victim, LUDEVIC)
+}
+
+fn ludevic_draws_with(victim: engine::types::player::PlayerId, oracle: &str) -> i64 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"; 5]);
+    scenario.add_creature_from_oracle(P0, "Ludevic, Necro-Alchemist", 1, 4, oracle);
+    let zap = scenario
+        .add_spell_to_hand_from_oracle(P0, "Zap", true, "Zap deals 2 damage to any target.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(zap).target_player(victim).resolve();
+    let before = runner.state().players[0].hand.len() as i64;
+    let start_turn = runner.state().turn_number;
+    for _ in 0..80 {
+        let state = runner.state();
+        if state.phase == Phase::Cleanup || state.turn_number > start_turn {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .act(GameAction::DeclareAttackers {
+                        attacks: vec![],
+                        bands: vec![],
+                    })
+                    .expect("no attack");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the may");
+            }
+            WaitingFor::Priority { .. } => runner.pass_both_players(),
+            _ => answer_prompts(&mut runner),
+        }
+    }
+    runner.state().players[0].hand.len() as i64 - before
+}
+
+/// The opponent lost life this turn: P0 draws at its end step.
+#[test]
+fn ludevic_draws_when_another_player_lost_life() {
+    assert_eq!(ludevic_draws(P1), 1);
+}
+
+/// Control: only Ludevic's controller lost life — no draw.
+#[test]
+fn ludevic_does_not_draw_when_only_you_lost_life() {
+    assert_eq!(ludevic_draws(P0), 0);
+}
