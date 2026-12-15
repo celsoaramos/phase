@@ -427,3 +427,143 @@ fn ludevic_draws_when_another_player_lost_life() {
 fn ludevic_does_not_draw_when_only_you_lost_life() {
     assert_eq!(ludevic_draws(P0), 0);
 }
+
+/// Plays out the current turn (no attacks, accepting every "may") until it ends.
+fn finish_turn(runner: &mut GameRunner) {
+    let start_turn = runner.state().turn_number;
+    for _ in 0..80 {
+        let state = runner.state();
+        if state.phase == Phase::Cleanup || state.turn_number > start_turn {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .act(GameAction::DeclareAttackers {
+                        attacks: vec![],
+                        bands: vec![],
+                    })
+                    .expect("no attack");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("accept the may");
+            }
+            WaitingFor::Priority { .. } => runner.pass_both_players(),
+            _ => answer_prompts(runner),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ennis, Debate Moderator — "At the beginning of your end step, if one or more
+// cards were put into exile this turn, put a +1/+1 counter on Ennis."
+// ---------------------------------------------------------------------------
+
+const ENNIS: &str = "When Ennis enters, exile up to one other target creature you control. Return that card to the battlefield under its owner's control at the beginning of the next end step.\nAt the beginning of your end step, if one or more cards were put into exile this turn, put a +1/+1 counter on Ennis.";
+
+#[test]
+fn ennis_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Ennis, Debate Moderator",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Advisor"],
+        ENNIS,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Ennis on P0's battlefield; when `exile` P0 exiles P1's creature in the main
+/// phase. Returns the +1/+1 counters on Ennis after P0's end step.
+fn ennis_counters(exile: bool) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let ennis = scenario
+        .add_creature_from_oracle(P0, "Ennis, Debate Moderator", 1, 1, ENNIS)
+        .id();
+    let victim = scenario.add_creature(P1, "Victim", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Banish", true, "Exile target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    if exile {
+        runner.cast(spell).target_object(victim).resolve();
+        assert_eq!(zone_of(&runner, victim), Zone::Exile);
+    }
+    finish_turn(&mut runner);
+    runner.state().objects[&ennis]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// A card was exiled this turn: Ennis gets a +1/+1 counter.
+#[test]
+fn ennis_grows_when_a_card_was_exiled() {
+    assert_eq!(ennis_counters(true), 1);
+}
+
+/// Control: nothing exiled — no counter.
+#[test]
+fn ennis_does_not_grow_without_an_exile() {
+    assert_eq!(ennis_counters(false), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Sarevok, Deathbringer — "At the beginning of each player's end step, if no
+// permanents left the battlefield this turn, that player loses X life, where X
+// is Sarevok's power."
+// ---------------------------------------------------------------------------
+
+const SAREVOK: &str = "At the beginning of each player's end step, if no permanents left the battlefield this turn, that player loses X life, where X is Sarevok's power.\nChoose a Background (You can have a Background as a second commander.)";
+
+#[test]
+fn sarevok_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Sarevok, Deathbringer",
+        // The card database stores "Choose a Background" as the Partner keyword.
+        &["Partner"],
+        &["Legendary", "Creature"],
+        &["Human", "Knight"],
+        SAREVOK,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Sarevok (5/5) is P1's; P0 plays its turn. When `kill`, P0 destroys a
+/// creature in its main phase. Returns P0's life lost over the turn.
+fn sarevok_life_lost(kill: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P1, "Sarevok, Deathbringer", 5, 5, SAREVOK);
+    let victim = scenario.add_creature(P1, "Victim", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].life;
+    if kill {
+        runner.cast(spell).target_object(victim).resolve();
+        assert_eq!(zone_of(&runner, victim), Zone::Graveyard);
+    }
+    finish_turn(&mut runner);
+    before - runner.state().players[0].life
+}
+
+/// Nothing left the battlefield: the active player loses 5.
+#[test]
+fn sarevok_drains_when_no_permanent_left() {
+    assert_eq!(sarevok_life_lost(false), 5);
+}
+
+/// Control: a creature died this turn — no life loss.
+#[test]
+fn sarevok_does_not_drain_after_a_permanent_left() {
+    assert_eq!(sarevok_life_lost(true), 0);
+}

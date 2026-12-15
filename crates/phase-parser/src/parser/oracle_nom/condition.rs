@@ -8455,6 +8455,36 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         ),
         parse_you_created_token_this_turn,
         parse_you_sacrificed_this_turn,
+        // Fork (MagicFinder) — CR 603.6c + CR 700.4: "no permanents left the
+        // battlefield this turn" (Sarevok, Deathbringer).
+        value(
+            make_quantity_comparison(
+                QuantityRef::ZoneChangeCountThisTurn {
+                    from: Some(Zone::Battlefield),
+                    to: None,
+                    filter: TargetFilter::Typed(TypedFilter::permanent()),
+                },
+                Comparator::EQ,
+                0,
+            ),
+            tag("no permanents left the battlefield this turn"),
+        ),
+        // Fork (MagicFinder) — CR 406.1 + CR 108.2: "one or more cards were put
+        // into exile this turn" (Ennis, Debate Moderator), from any zone; a
+        // token is not a card.
+        value(
+            make_quantity_ge(
+                QuantityRef::ZoneChangeCountThisTurn {
+                    from: None,
+                    to: Some(Zone::Exile),
+                    filter: TargetFilter::Typed(
+                        TypedFilter::default().properties(vec![FilterProp::NonToken]),
+                    ),
+                },
+                1,
+            ),
+            tag("one or more cards were put into exile this turn"),
+        ),
     ))
     .parse(input)
 }
