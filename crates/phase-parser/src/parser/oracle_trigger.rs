@@ -13281,27 +13281,53 @@ fn try_extract_adamant_condition(
     // shared with the symbolic-form extractor.
     let (rest, _) = nom_primitives::parse_number(after).ok()?;
     let rest = rest.trim_start();
+    // `None` = "N mana of the same color" (Clockwork Servant).
     let (rest, color) = alt((
-        value(ManaColor::White, tag::<_, _, OracleError<'_>>("white")),
-        value(ManaColor::Blue, tag("blue")),
-        value(ManaColor::Black, tag("black")),
-        value(ManaColor::Red, tag("red")),
-        value(ManaColor::Green, tag("green")),
+        map(
+            terminated(
+                alt((
+                    value(ManaColor::White, tag::<_, _, OracleError<'_>>("white")),
+                    value(ManaColor::Blue, tag("blue")),
+                    value(ManaColor::Black, tag("black")),
+                    value(ManaColor::Red, tag("red")),
+                    value(ManaColor::Green, tag("green")),
+                )),
+                tag(" mana"),
+            ),
+            Some,
+        ),
+        value(None, tag("mana of the same color")),
     ))
     .parse(rest)
     .ok()?;
-    let (rest, _) = preceded(tag(" mana"), parse_spent_to_cast_tail)
-        .parse(rest)
-        .ok()?;
+    let (rest, _) = parse_spent_to_cast_tail(rest).ok()?;
     // Re-parse N from the original to get the number
     let (_, n) = nom_primitives::parse_number(&lower[pos + prefix.len()..]).ok()?;
     let clause_len = prefix.len() + (after.len() - rest.len());
+    let spent = |color| TriggerCondition::ManaColorSpent {
+        color: SpentColor::ColorWord { color },
+        minimum: n,
+    };
+    let condition = match color {
+        Some(color) => spent(color),
+        // Fork (MagicFinder) — CR 601.2h: "at least three mana of the same
+        // color" holds when some single color reached N.
+        None => TriggerCondition::Or {
+            conditions: [
+                ManaColor::White,
+                ManaColor::Blue,
+                ManaColor::Black,
+                ManaColor::Red,
+                ManaColor::Green,
+            ]
+            .into_iter()
+            .map(spent)
+            .collect(),
+        },
+    };
     Some((
         strip_condition_clause(text, pos, clause_len),
-        Some(TriggerCondition::ManaColorSpent {
-            color: SpentColor::ColorWord { color },
-            minimum: n,
-        }),
+        Some(condition),
     ))
 }
 

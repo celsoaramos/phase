@@ -758,3 +758,71 @@ fn kumenas_awakening_with_blessing_only_you_draw() {
 fn kumenas_awakening_without_blessing_each_player_draws() {
     assert_eq!(kumena_draws(false), (2, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Clockwork Servant — "Adamant — When this creature enters, if at least three
+// mana of the same color was spent to cast it, draw a card." (CR 601.2h)
+// ---------------------------------------------------------------------------
+
+const CLOCKWORK_SERVANT: &str = "Adamant — When this creature enters, if at least three mana of the same color was spent to cast it, draw a card.";
+
+#[test]
+fn clockwork_servant_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Clockwork Servant",
+        &[],
+        &["Artifact", "Creature"],
+        &["Construct"],
+        CLOCKWORK_SERVANT,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Casts Clockwork Servant ({5}) paying exactly the given pool. Returns the
+/// cards drawn.
+fn clockwork_draws(paid: &[(engine::types::mana::ManaType, usize)]) -> usize {
+    use engine::types::mana::ManaUnit;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"; 3]);
+    let servant = scenario
+        .add_creature_to_hand_from_oracle(P0, "Clockwork Servant", 2, 3, CLOCKWORK_SERVANT)
+        .with_mana_cost(ManaCost::generic(5))
+        .id();
+    let units: Vec<ManaUnit> = paid
+        .iter()
+        .flat_map(|(kind, n)| vec![ManaUnit::new(*kind, ObjectId(0), false, vec![]); *n])
+        .collect();
+    scenario.with_mana_pool(P0, units);
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].hand.len();
+    runner.cast(servant).resolve();
+    answer_prompts(&mut runner);
+    assert_eq!(zone_of(&runner, servant), Zone::Battlefield);
+    // The Servant itself left the hand.
+    runner.state().players[0].hand.len() + 1 - before
+}
+
+/// Three blue and two black: three of one color — draw a card.
+#[test]
+fn clockwork_servant_draws_with_three_of_one_color() {
+    use engine::types::mana::ManaType;
+    assert_eq!(
+        clockwork_draws(&[(ManaType::Blue, 3), (ManaType::Black, 2)]),
+        1
+    );
+}
+
+/// Control: two blue, two black and one red — no color reached three.
+#[test]
+fn clockwork_servant_does_not_draw_without_three_of_one_color() {
+    use engine::types::mana::ManaType;
+    assert_eq!(
+        clockwork_draws(&[
+            (ManaType::Blue, 2),
+            (ManaType::Black, 2),
+            (ManaType::Red, 1)
+        ]),
+        0
+    );
+}
