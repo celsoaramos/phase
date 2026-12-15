@@ -1098,14 +1098,17 @@ pub(crate) fn try_parse_cost_modification(
                 .and_then(|(after, _)| {
                     let (keyword_match, len) =
                         crate::types::text_grammar::parse_leading_keyword_match(after)?;
-                    after[len..].trim().is_empty().then(|| match keyword_match {
-                        crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
-                            FilterProp::WithKeyword { value: keyword }
-                        }
-                        crate::types::text_grammar::KeywordMatch::Kind(kind) => {
-                            FilterProp::HasKeywordKind { value: kind }
-                        }
-                    })
+                    after[len..]
+                        .trim()
+                        .is_empty()
+                        .then_some(match keyword_match {
+                            crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+                                FilterProp::WithKeyword { value: keyword }
+                            }
+                            crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+                                FilterProp::HasKeywordKind { value: kind }
+                            }
+                        })
                 });
             if targets_gate_consumed && gate_is_targets_clause {
                 // Lowered into `spell_filter` above.

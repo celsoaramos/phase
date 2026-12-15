@@ -29383,9 +29383,7 @@ fn try_parse_radiance_color_fanout_damage_inner(
     })
     .filter(|(_, rest)| rest.trim().is_empty())
     .map(|(same_name, _)| same_name);
-    let Some(same_name) = matched else {
-        return None;
-    };
+    let same_name = matched?;
 
     // Build the fan-out filter: same object type as the target, restricted to
     // color-sharers (or same-named objects) of the target, excluding the
