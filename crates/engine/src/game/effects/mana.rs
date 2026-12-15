@@ -902,6 +902,10 @@ pub(crate) fn resolve_restrictions(
             ManaSpendRestriction::UnlockDoor => Some(ManaRestriction::OnlyForSpecialAction(
                 crate::types::mana::SpecialAction::UnlockDoor,
             )),
+            // CR 116.2h + CR 702.143a: the foretell special action's payment.
+            ManaSpendRestriction::ForetellCard => Some(ManaRestriction::OnlyForSpecialAction(
+                crate::types::mana::SpecialAction::Foretell,
+            )),
             // CR 106.6 + CR 708.4: Lower the face-down-cast leaf into the runtime
             // gate checked against `SpellMeta.is_face_down` by `allows_spell`. The
             // gate reads cast face-down intent (not `obj.face_down`), so it

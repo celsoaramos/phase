@@ -1939,6 +1939,30 @@ pub fn parse_mana_spend_restriction(
     // "to unlock doors"). The "to cast " strip below would reject these, so try
     // the standalone special-action clauses first (Overgrown Zealot's second
     // ability is turn-face-up-only). The clause parsers tolerate the leading "to ".
+    // CR 106.6 + CR 116.2h: "<non-cast way to spend> or cast <spell>" — a
+    // special action or an alternative cost on one side of the disjunction
+    // (Karfell Harbinger: "foretell a card from your hand or cast an instant or
+    // sorcery spell"). The cast side is the same single-clause grammar.
+    if let Some((leaf, cast_rest)) = nom_on_lower(base, &base_lower, |i| {
+        let (i, _) = tag("to ").parse(i)?;
+        let (i, leaf) = value(
+            ManaSpendRestriction::ForetellCard,
+            tag("foretell a card from your hand"),
+        )
+        .parse(i)?;
+        let (i, _) = tag(" or cast ").parse(i)?;
+        Ok((i, leaf))
+    }) {
+        if let Some(mut cast) = parse_single_cast_clause(cast_rest.trim()) {
+            if cast.len() == 1 {
+                return Some((
+                    vec![ManaSpendRestriction::Any(vec![leaf, cast.remove(0)])],
+                    vec![],
+                ));
+            }
+        }
+    }
+
     if let Some(restriction) = parse_turn_face_up_clause(base, &base_lower) {
         return Some((vec![restriction], vec![]));
     }

@@ -4735,6 +4735,11 @@ pub enum ManaSpendRestriction {
     /// enforced when a Room's CR 709.5e unlock cost is paid through
     /// [`PaymentContext::SpecialAction`](super::mana::PaymentContext::SpecialAction).
     UnlockDoor,
+    /// CR 106.6 + CR 116.2h + CR 702.143a: "Spend this mana only to foretell a
+    /// card from your hand" — the foretell special action's {2} (Karfell
+    /// Harbinger). Lowered to
+    /// [`ManaRestriction::OnlyForSpecialAction(SpecialAction::Foretell)`](super::mana::ManaRestriction::OnlyForSpecialAction).
+    ForetellCard,
     /// CR 106.6 + CR 708.4: "Spend this mana only to cast face-down spells"
     /// (Tin Street Gossip). Lowered to
     /// [`ManaRestriction::OnlyForFaceDownSpell`](super::mana::ManaRestriction::OnlyForFaceDownSpell),
@@ -4827,7 +4832,10 @@ impl ManaSpendRestriction {
             | ManaSpendRestriction::SpellOfSourceChosenColor
             | ManaSpendRestriction::SpellFromZone(_)
             | ManaSpendRestriction::CannotCastSpellFromZone(_)
-            | ManaSpendRestriction::UnlockDoor => true,
+            | ManaSpendRestriction::UnlockDoor
+            // CR 116.2h: the foretell special action pays through
+            // `PaymentContext::SpecialAction(Foretell)`.
+            | ManaSpendRestriction::ForetellCard => true,
             // CR 106.6: coverage for a disjunction requires every named branch to
             // be production-live (`.all()`). Partial absorption would drop
             // unsupported branches from coverage accounting. With `FaceDownSpell`
