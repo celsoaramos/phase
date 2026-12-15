@@ -214,3 +214,61 @@ fn gideon_of_the_trials_plus_one_stops_the_targets_damage() {
     // Só o pinger livre causa dano (controle); o alvo do Gideon causa 0.
     assert_eq!(runner.state().players[1].life, 19);
 }
+
+// ---------------------------------------------------------------------------
+// Kianne, Corrupted Memory — "As long as Kianne's power is even, you may cast
+// noncreature spells as though they had flash. As long as Kianne's power is
+// odd, you may cast creature spells as though they had flash." (CR 107.1 +
+// CR 702.8d)
+// ---------------------------------------------------------------------------
+
+const KIANNE: &str = "As long as Kianne's power is even, you may cast noncreature spells as though they had flash.\nAs long as Kianne's power is odd, you may cast creature spells as though they had flash.\nWhenever you draw a card, put a +1/+1 counter on Kianne.";
+
+#[test]
+fn kianne_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kianne, Corrupted Memory",
+        &["Legendary"],
+        &["Creature"],
+        &["Illusion", "Wizard"],
+        KIANNE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Kianne com a força dada, na etapa final de P0 (fora da fase principal).
+/// Devolve (feitiço conjurável, criatura conjurável).
+fn kianne_flash(power: i32) -> (bool, bool) {
+    let free = ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::End);
+    scenario.add_creature_from_oracle(P0, "Kianne, Corrupted Memory", power, 2, KIANNE);
+    let sorcery = scenario
+        .add_spell_to_hand_from_oracle(P0, "Late Sorcery", false, "You gain 1 life.")
+        .with_mana_cost(free.clone())
+        .id();
+    let creature = scenario
+        .add_creature_to_hand_from_oracle(P0, "Late Bear", 2, 2, "")
+        .with_mana_cost(free)
+        .id();
+    let mut runner = scenario.build();
+    let sorcery_ok = try_cast(&mut runner, sorcery);
+    if sorcery_ok {
+        runner.resolve_top();
+    }
+    let creature_ok = try_cast(&mut runner, creature);
+    (sorcery_ok, creature_ok)
+}
+
+#[test]
+fn kianne_even_power_gives_noncreature_spells_flash() {
+    assert_eq!(kianne_flash(2), (true, false));
+}
+
+#[test]
+fn kianne_odd_power_gives_creature_spells_flash() {
+    assert_eq!(kianne_flash(3), (false, true));
+}

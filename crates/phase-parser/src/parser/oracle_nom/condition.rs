@@ -3698,6 +3698,18 @@ pub(crate) fn parse_source_power_toughness_condition(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, qty) = alt((parse_possessive_property, parse_subject_has_property)).parse(input)?;
+    // CR 107.1 + CR 208.1: "~'s power is even" / "its toughness is odd"
+    // (Kianne, Corrupted Memory) — the arithmetic quality of the stat, the same
+    // `QuantityQuality` the "prime number of lands" count condition builds.
+    if let Ok((rest, quality)) = parse_number_quality(rest) {
+        return Ok((
+            rest,
+            StaticCondition::QuantityQuality {
+                quantity: QuantityExpr::Ref { qty },
+                quality,
+            },
+        ));
+    }
     let (rest, (comparator, n)) = parse_pt_threshold(rest)?;
     Ok((
         rest,
