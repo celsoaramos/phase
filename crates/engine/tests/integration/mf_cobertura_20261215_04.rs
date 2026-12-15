@@ -567,3 +567,58 @@ fn sarevok_drains_when_no_permanent_left() {
 fn sarevok_does_not_drain_after_a_permanent_left() {
     assert_eq!(sarevok_life_lost(true), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Cerebral Vortex — "Target player draws two cards, then ~ deals damage to that
+// player equal to the number of cards they've drawn this turn." (CR 121.1)
+// ---------------------------------------------------------------------------
+
+const CEREBRAL_VORTEX: &str = "Target player draws two cards, then Cerebral Vortex deals damage to that player equal to the number of cards they've drawn this turn.";
+
+#[test]
+fn cerebral_vortex_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Cerebral Vortex", &[], &["Instant"], &[], CEREBRAL_VORTEX);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Before the Vortex, `pre_drawer` (if any) draws one card with another spell.
+/// Then P0 casts Cerebral Vortex on P1. Returns the damage P1 took.
+fn vortex_damage(pre_drawer: Option<engine::types::player::PlayerId>) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"; 5]);
+    scenario.with_library_top(P1, &["Library Card"; 5]);
+    let divination = scenario
+        .add_spell_to_hand_from_oracle(P0, "Peek", true, "Target player draws a card.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let vortex = scenario
+        .add_spell_to_hand_from_oracle(P0, "Cerebral Vortex", true, CEREBRAL_VORTEX)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    if let Some(who) = pre_drawer {
+        runner.cast(divination).target_player(who).resolve();
+    }
+    let before = runner.state().players[1].life;
+    runner.cast(vortex).target_player(P1).resolve();
+    before - runner.state().players[1].life
+}
+
+/// P1 draws two: 2 damage.
+#[test]
+fn cerebral_vortex_deals_damage_for_the_cards_drawn() {
+    assert_eq!(vortex_damage(None), 2);
+}
+
+/// P1 had already drawn one card this turn: 3 damage.
+#[test]
+fn cerebral_vortex_counts_the_targets_earlier_draws() {
+    assert_eq!(vortex_damage(Some(P1)), 3);
+}
+
+/// Control: the caster's own draw does not count — still 2.
+#[test]
+fn cerebral_vortex_ignores_the_casters_draws() {
+    assert_eq!(vortex_damage(Some(P0)), 2);
+}

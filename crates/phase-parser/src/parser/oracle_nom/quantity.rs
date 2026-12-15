@@ -851,6 +851,18 @@ fn parse_number_of_cards_drawn_this_turn(input: &str) -> OracleResult<'_, Quanti
             PlayerScope::ScopedPlayer,
             tag("that player has drawn this turn"),
         ),
+        // Fork (MagicFinder) — CR 115.1 + CR 121.1: "they've drawn this turn"
+        // names the ability's player target (Cerebral Vortex: "Target player
+        // draws two cards, then ~ deals damage to that player equal to the
+        // number of cards they've drawn this turn"), like "they lost life this
+        // turn" in the condition grammar.
+        value(
+            PlayerScope::Target,
+            alt((
+                tag("they've drawn this turn"),
+                tag("they have drawn this turn"),
+            )),
+        ),
     ))
     .parse(rest)?;
     Ok((rest, QuantityRef::CardsDrawnThisTurn { player }))
