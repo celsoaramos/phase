@@ -291,3 +291,62 @@ fn transporter_malfunction_needs_a_creature_to_return() {
         "no creature to return: no beam me up cast, got {actions:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Unnatural Aggression — "If the creature an opponent controls would die this
+// turn, exile it instead." (CR 608.2c: o sujeito definido nomeia o 2º alvo.)
+// ---------------------------------------------------------------------------
+
+const UNNATURAL_AGGRESSION: &str = "Devoid (This card has no color.)\nTarget creature you control fights target creature an opponent controls. If the creature an opponent controls would die this turn, exile it instead.";
+
+#[test]
+fn unnatural_aggression_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Unnatural Aggression",
+        &["Devoid"],
+        &["Instant"],
+        &[],
+        UNNATURAL_AGGRESSION,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+fn aggression(mine: (i32, i32), theirs: (i32, i32)) -> (GameRunner, ObjectId, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Unnatural Aggression", true, UNNATURAL_AGGRESSION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 2,
+        })
+        .id();
+    let my = scenario.add_creature(P0, "My Bear", mine.0, mine.1).id();
+    let their = scenario.add_creature(P1, "Their Bear", theirs.0, theirs.1).id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Green, 3);
+    runner
+        .cast(spell)
+        .target_object(my)
+        .target_object(their)
+        .resolve();
+    answer_prompts(&mut runner);
+    (runner, my, their)
+}
+
+/// As duas morrem na luta: a do oponente vai para o exílio, a sua para o
+/// cemitério.
+#[test]
+fn unnatural_aggression_exiles_only_the_opponents_creature() {
+    let (runner, my, their) = aggression((3, 3), (3, 3));
+    assert_eq!(zone_of(&runner, their), Zone::Exile, "opponent's creature is exiled");
+    assert_eq!(zone_of(&runner, my), Zone::Graveyard, "yours dies normally");
+}
+
+/// Controle: só a sua morre — e vai para o cemitério, não para o exílio.
+#[test]
+fn unnatural_aggression_leaves_your_creature_to_the_graveyard() {
+    let (runner, my, their) = aggression((1, 1), (5, 5));
+    assert_eq!(zone_of(&runner, my), Zone::Graveyard);
+    assert_eq!(zone_of(&runner, their), Zone::Battlefield);
+}

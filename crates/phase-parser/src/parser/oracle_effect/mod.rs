@@ -5479,6 +5479,10 @@ fn try_parse_die_exile_rider(lower: &str, kind: AbilityKind) -> Option<AbilityDe
             TypeFilter::Permanent => None,
             noun => Some(noun),
         }),
+        // CR 608.2c: a definite noun phrase naming a declared target ("the
+        // creature an opponent controls", Unnatural Aggression). The clause
+        // loop's `bind_die_exile_rider_antecedent` binds it to that slot.
+        value(None, nom::combinator::recognize(parse_definite_anaphor)),
         value(None, tag("it")),
     ))
     .parse(rest)
@@ -37035,9 +37039,39 @@ fn bind_die_exile_rider_antecedent(
         }
         return rider;
     }
-    let Some((_, earlier)) = clauses.split_last() else {
+    let Some((last, earlier)) = clauses.split_last() else {
         return rider;
     };
+    // CR 701.14a + CR 608.2c: a fight is one effect with two declared slots,
+    // which the chain registry does not enumerate. When it is the chain's only
+    // clause, its slots are the ability's first ones, in the order
+    // `fight_declared_slot_filters` lists them, so a definite subject ("the
+    // creature an opponent controls", Unnatural Aggression) names one of them.
+    if earlier.is_empty() {
+        if let Effect::Fight {
+            subject: fighter,
+            target: fought,
+        } = &last.parsed.effect
+        {
+            let filters: Vec<TargetFilter> =
+                crate::types::ability::fight_declared_slot_filters(fighter, fought)
+                    .cloned()
+                    .collect();
+            if filters.len() > 1 {
+                if let Some(index) = parse_definite_anaphor(subject)
+                    .ok()
+                    .and_then(|(_, anaphor)| {
+                        crate::parser::oracle_target::unique_slot_for_anaphor(&anaphor, &filters)
+                    })
+                {
+                    if let Effect::AddTargetReplacement { target, .. } = &mut *rider.effect {
+                        *target = TargetFilter::ParentTargetSlot { index };
+                    }
+                    return rider;
+                }
+            }
+        }
+    }
     let (DeclaredSlotRegistry::Known(before), DeclaredSlotRegistry::Known(all)) = (
         chain_declared_slot_registry(earlier),
         &ctx.chain_declared_slots,
@@ -37076,7 +37110,11 @@ fn bind_die_exile_rider_antecedent(
                 &previous_filters,
             )
             .is_some();
-            let is_demonstrative = tag::<_, _, OracleError<'_>>("that ").parse(subject).is_ok();
+            // A definite "the <noun>" subject is held to the same rule as "that":
+            // never left on `Any` while another slot could be its antecedent.
+            let is_demonstrative = alt((tag::<_, _, OracleError<'_>>("that "), tag("the ")))
+                .parse(subject)
+                .is_ok();
             if is_demonstrative && !names_previous {
                 AbilityDefinition::new(
                     rider.kind,
