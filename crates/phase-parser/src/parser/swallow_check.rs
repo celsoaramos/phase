@@ -2167,6 +2167,18 @@ fn any_ability_has_instead_condition(parsed: &ParsedAbilities) -> bool {
                 .as_deref()
                 .is_some_and(def_tree_has_instead_condition)
         })
+        // CR 113.3 + CR 608.2c: the "instead" override can live inside a quoted
+        // ability a static grants ("Equipped creature has \"{T}: … If this
+        // creature is a Wizard, it deals 2 damage instead.\"" — Sorcerer's Wand).
+        || parsed.statics.iter().any(|s| {
+            s.modifications.iter().any(|m| {
+                matches!(
+                    m,
+                    ContinuousModification::GrantAbility { definition }
+                        if def_tree_has_instead_condition(definition)
+                )
+            })
+        })
 }
 
 /// CR 614: replacement semantics carried by an EFFECT or a STATIC rather than by a

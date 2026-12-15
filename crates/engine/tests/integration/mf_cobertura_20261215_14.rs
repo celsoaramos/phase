@@ -501,3 +501,58 @@ fn the_motherlode_counts_the_chosen_opponents_nonbasic_lands() {
     answer_prompts(&mut runner);
     assert_eq!(runner.state().players[0].energy, 2);
 }
+
+// ---------------------------------------------------------------------------
+// Sorcerer's Wand — o "instead" dentro da habilidade concedida já jogava
+// certo; o alarme de "instead engolido" não olhava dentro da concessão.
+// ---------------------------------------------------------------------------
+
+const SORCERERS_WAND: &str = "Equipped creature has \"{T}: This creature deals 1 damage to target player or planeswalker. If this creature is a Wizard, it deals 2 damage instead.\"\nEquip {3}";
+
+#[test]
+fn sorcerers_wand_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Sorcerer's Wand",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+        SORCERERS_WAND,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// A criatura que carrega a varinha usa a habilidade concedida em P1.
+/// Devolve a vida de P1.
+fn sorcerers_wand_ping(wizard: bool) -> i32 {
+    use engine::game::game_object::AttachTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut holder = scenario.add_creature_from_oracle(P0, "Holder", 1, 1, "");
+    if wizard {
+        holder.with_subtypes(vec!["Wizard"]);
+    }
+    let holder = holder.id();
+    let wand = scenario
+        .add_artifact_from_oracle(P0, "Sorcerer's Wand", SORCERERS_WAND)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&wand).unwrap().attached_to = Some(AttachTarget::Object(holder));
+    state.objects.get_mut(&holder).unwrap().attachments.push(wand);
+    state.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let granted = runner.state().objects[&holder].abilities.len() - 1;
+    runner.activate(holder, granted).target_player(P1).resolve();
+    runner.state().players[1].life
+}
+
+#[test]
+fn sorcerers_wand_deals_two_from_a_wizard() {
+    assert_eq!(sorcerers_wand_ping(true), 18);
+}
+
+#[test]
+fn sorcerers_wand_deals_one_from_a_non_wizard() {
+    assert_eq!(sorcerers_wand_ping(false), 19);
+}
