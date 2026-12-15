@@ -711,8 +711,10 @@
     },
     {
       "carta": "Getaway Glamer",
-      "estado": "aberta",
-      "grupo": 5
+      "estado": "corrigida",
+      "grupo": 5,
+      "motivo": "\"if no other creature has greater power\" no modo de destruir; antes destruía sempre (teste: destrói a 4/4, poupa a 2/2 com uma 4/4 na mesa)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Glissa Sunseeker",
@@ -781,8 +783,10 @@
     },
     {
       "carta": "Barrowgoyf",
-      "estado": "aberta",
-      "grupo": 5
+      "estado": "bloqueada",
+      "grupo": 5,
+      "motivo": "o \"If you do\" depois de \"you may mill\" se perde quando a instrução seguinte é \"you may put … from among them\" (montagem do parser)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Black Panther, Wakandan King",
@@ -802,8 +806,10 @@
     },
     {
       "carta": "Debt of Loyalty",
-      "estado": "aberta",
-      "grupo": 5
+      "estado": "bloqueada",
+      "grupo": 5,
+      "motivo": "o ganho de controle não espera a regeneração: \"if it regenerates this way\" precisa ligar o escudo de regeneração ao efeito de controle",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Guinan, Ancient Advisor",
@@ -828,8 +834,10 @@
     },
     {
       "carta": "Kaya, Intangible Slayer",
-      "estado": "aberta",
-      "grupo": 5
+      "estado": "corrigida",
+      "grupo": 5,
+      "motivo": "−3: \"If it wasn't an Aura\" passou a ser lido; antes a cópia saía também de Aura (teste: criatura vira ficha 1/1, Aura só é exilada)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Khârn the Betrayer",
@@ -848,8 +856,10 @@
     },
     {
       "carta": "Modify Memory",
-      "estado": "aberta",
-      "grupo": 5
+      "estado": "corrigida",
+      "grupo": 5,
+      "motivo": "\"you control neither creature\" passou a ser lido; antes sempre comprava (teste com 3 jogadores: compra quando as duas são de outros, não compra quando uma é sua)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Peer Pressure",
@@ -998,8 +1008,10 @@
     },
     {
       "carta": "Matter Reshaper",
-      "estado": "aberta",
-      "grupo": 20
+      "estado": "bloqueada",
+      "grupo": 20,
+      "motivo": "\"if it's a permanent card with mana value 3 or less. Otherwise\" não é lido nem na forma do fim nem na do começo",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Blood Lust",
@@ -1321,8 +1333,10 @@
     },
     {
       "carta": "Katilda, Dawnhart Prime",
-      "estado": "aberta",
-      "grupo": 31
+      "estado": "bloqueada",
+      "grupo": 31,
+      "motivo": "\"one mana of any of this creature's colors\" precisa de mana limitada às cores da própria criatura; o motor só tem qualquer cor",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Sigarda's Splendor",
@@ -1951,8 +1965,10 @@
     },
     {
       "carta": "Regna, the Redeemer",
-      "estado": "aberta",
-      "grupo": 140
+      "estado": "bloqueada",
+      "grupo": 140,
+      "motivo": "\"if your team gained life this turn\" (CR 102.4) — sem escopo de time no motor; ler como \"você\" erraria no Two-Headed Giant",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Flowering Lumberknot",
@@ -2451,13 +2467,17 @@
     },
     {
       "carta": "Nature's Chosen",
-      "estado": "aberta",
-      "grupo": 221
+      "estado": "bloqueada",
+      "grupo": 221,
+      "motivo": "\"Activate only if enchanted creature is white and untapped\": a conjunção de duas qualidades da criatura encantada não é lida",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Dreadlight Monstrosity",
-      "estado": "aberta",
-      "grupo": 222
+      "estado": "corrigida",
+      "grupo": 222,
+      "motivo": "\"if you own a card in exile\" passou a ser lido (teste: ativa com carta sua no exílio; não ativa sem nada ou só com carta do oponente)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Flickerform",
@@ -2756,8 +2776,10 @@
     },
     {
       "carta": "Clockwork Servant",
-      "estado": "aberta",
-      "grupo": 284
+      "estado": "corrigida",
+      "grupo": 284,
+      "motivo": "\"at least three mana of the same color\" vira \"três de alguma cor\" (teste: 3 azuis + 2 pretas compra; 2+2+1 não compra)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Selenia, the Cursed Heart",
@@ -2786,8 +2808,10 @@
     },
     {
       "carta": "Ennis, Debate Moderator",
-      "estado": "aberta",
-      "grupo": 291
+      "estado": "corrigida",
+      "grupo": 291,
+      "motivo": "\"if one or more cards were put into exile this turn\" (teste: marcador +1/+1 com exílio no turno; nada sem exílio)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Ashnod the Uncaring",
@@ -2796,8 +2820,10 @@
     },
     {
       "carta": "Sarevok, Deathbringer",
-      "estado": "aberta",
-      "grupo": 293
+      "estado": "corrigida",
+      "grupo": 293,
+      "motivo": "\"if no permanents left the battlefield this turn\" (teste: o jogador da vez perde 5; nada quando uma criatura morreu)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Kaito Shizuki",
@@ -2826,8 +2852,10 @@
     },
     {
       "carta": "Ever-Watching Threshold",
-      "estado": "aberta",
-      "grupo": 299
+      "estado": "bloqueada",
+      "grupo": 299,
+      "motivo": "reescrever como \"attacks you and/or a planeswalker you control\" acerta o gatilho, mas falta representar a condição do ataque (o detector de if engolido segue)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Ramses, Assassin Lord",
@@ -4036,8 +4064,10 @@
     },
     {
       "carta": "Cerebral Vortex",
-      "estado": "aberta",
-      "grupo": 549
+      "estado": "corrigida",
+      "grupo": 549,
+      "motivo": "\"the number of cards they've drawn this turn\" conta as compras do jogador alvo (teste: 2 de dano, 3 com compra anterior dele, compra de quem conjurou não conta)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Angel's Trumpet",
@@ -4116,13 +4146,17 @@
     },
     {
       "carta": "Ludevic, Necro-Alchemist",
-      "estado": "aberta",
-      "grupo": 565
+      "estado": "corrigida",
+      "grupo": 565,
+      "motivo": "\"if a player other than you lost life this turn\" (teste: compra quando o oponente perdeu vida; não compra quando só você perdeu)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Marcus, Mutant Mayor",
-      "estado": "aberta",
-      "grupo": 566
+      "estado": "bloqueada",
+      "grupo": 566,
+      "motivo": "o \"If it doesn't,\" depois de uma condição no fim não vira o ramo do contrário; ler só a condição faria comprar e pôr marcador juntos (erro calado)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Mindstorm Crown",
@@ -4766,8 +4800,10 @@
     },
     {
       "carta": "Kumena's Awakening",
-      "estado": "aberta",
-      "grupo": 708
+      "estado": "corrigida",
+      "grupo": 708,
+      "motivo": "\"instead only you draw a card\" passou a ser lido (teste: com a bênção da cidade só você compra; sem ela, todos compram)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Nissa, Steward of Elements",
@@ -4781,8 +4817,10 @@
     },
     {
       "carta": "Shadow of Doubt",
-      "estado": "aberta",
-      "grupo": 711
+      "estado": "corrigida",
+      "grupo": 711,
+      "motivo": "\"Players can't search libraries this turn\" virou proibição de busca por jogador até o fim do turno (teste: o tutor depois do Shadow não acha nada; controle sem o Shadow acha)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Serene Sunset",
@@ -4816,8 +4854,10 @@
     },
     {
       "carta": "Swallow Whole",
-      "estado": "aberta",
-      "grupo": 718
+      "estado": "bloqueada",
+      "grupo": 718,
+      "motivo": "o custo de virar não guarda a criatura virada como objeto pago (só sacrifício, descarte e exílio guardam)",
+      "branch": "card/mf-cobertura-20261215-04"
     },
     {
       "carta": "Ecstatic Beauty",
