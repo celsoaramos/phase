@@ -8455,14 +8455,17 @@ fn parse_zone_history_condition(input: &str) -> OracleResult<'_, StaticCondition
         ),
         parse_you_created_token_this_turn,
         parse_you_sacrificed_this_turn,
-        // Fork (MagicFinder) — CR 603.6c + CR 700.4: "no permanents left the
-        // battlefield this turn" (Sarevok, Deathbringer).
+        // Fork (MagicFinder) — CR 603.6c + CR 700.4 + CR 110.1: "no permanents
+        // left the battlefield this turn" (Sarevok, Deathbringer). Everything that
+        // leaves the battlefield was a permanent, so the filter is `Any`: a typed
+        // `permanent()` filter would miss a typeless permanent leaving and drain
+        // wrongly.
         value(
             make_quantity_comparison(
                 QuantityRef::ZoneChangeCountThisTurn {
                     from: Some(Zone::Battlefield),
                     to: None,
-                    filter: TargetFilter::Typed(TypedFilter::permanent()),
+                    filter: TargetFilter::Any,
                 },
                 Comparator::EQ,
                 0,
@@ -30672,20 +30675,37 @@ mod intervening_if_state_condition_tests {
         ));
     }
 
-    /// Sandstalker Moloch ("a blue and/or black spell") and Sarevok, Deathbringer
-    /// ("no permanents left the battlefield this turn") are deliberately not parsed
-    /// here: their resolution is not yet correct (the shared dig path, ticket 359;
-    /// a typeless permanent leaving), so both gates stay unparsed and the trigger
-    /// fails closed rather than resolving wrongly.
+    /// Sandstalker Moloch ("a blue and/or black spell") is deliberately not parsed
+    /// here: its resolution is not yet correct (the shared dig path, ticket 359),
+    /// so the gate stays unparsed and the trigger fails closed rather than
+    /// resolving wrongly.
     #[test]
     fn unclaimed_history_gates_stay_unparsed() {
         assert!(
             parse_inner_condition("an opponent cast a blue and/or black spell this turn")
                 .map_or(true, |(rest, _)| !rest.is_empty())
         );
-        assert!(
-            parse_inner_condition("no permanents left the battlefield this turn")
-                .map_or(true, |(rest, _)| !rest.is_empty())
+    }
+
+    /// Fork (MagicFinder): Sarevok, Deathbringer's "no permanents left the
+    /// battlefield this turn" counts every battlefield departure (`Any`), so a
+    /// typeless permanent leaving is not missed.
+    #[test]
+    fn no_permanents_left_counts_every_battlefield_departure() {
+        let (rest, condition) =
+            parse_inner_condition("no permanents left the battlefield this turn").unwrap();
+        assert_eq!(rest, "");
+        assert_eq!(
+            condition,
+            super::make_quantity_comparison(
+                QuantityRef::ZoneChangeCountThisTurn {
+                    from: Some(crate::types::zones::Zone::Battlefield),
+                    to: None,
+                    filter: TargetFilter::Any,
+                },
+                Comparator::EQ,
+                0,
+            )
         );
     }
 }
