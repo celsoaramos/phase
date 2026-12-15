@@ -445,3 +445,67 @@ fn lullmages_domination_costs_three_less_against_a_full_graveyard() {
 fn lullmages_domination_full_price_below_eight_cards() {
     assert!(!lullmage_steals_with_uu(7));
 }
+
+// ---------------------------------------------------------------------------
+// Glissa Sunseeker — "{T}: Destroy target artifact if its mana value is equal
+// to the amount of unspent mana you have." (CR 106.4 + CR 608.2c). Antes a
+// condição era engolida e destruía qualquer artefato.
+// ---------------------------------------------------------------------------
+
+const GLISSA_SUNSEEKER: &str = "First strike\n{T}: Destroy target artifact if its mana value is equal to the amount of unspent mana you have.";
+
+#[test]
+fn glissa_sunseeker_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Glissa Sunseeker",
+        &["First strike"],
+        &["Creature"],
+        &["Phyrexian", "Elf"],
+        GLISSA_SUNSEEKER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 ativa a Glissa num artefato de valor de mana 2 com `floating` manas na
+/// reserva. Devolve a zona do artefato depois de resolver.
+fn glissa_with_floating(floating: usize) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let glissa = scenario
+        .add_creature_from_oracle(P0, "Glissa Sunseeker", 3, 5, GLISSA_SUNSEEKER)
+        .id();
+    let relic = scenario
+        .add_artifact_from_oracle(P1, "Two Drop Relic", "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 2,
+        })
+        .id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Green, floating);
+    let ability = runner.state().objects[&glissa]
+        .abilities
+        .iter()
+        .position(|a| {
+            a.description
+                .as_deref()
+                .is_some_and(|d| d.starts_with("{T}"))
+        })
+        .expect("tap ability");
+    runner
+        .activate(glissa, ability)
+        .target_object(relic)
+        .resolve();
+    zone_of(&runner, relic)
+}
+
+#[test]
+fn glissa_sunseeker_destroys_when_mana_value_matches_unspent_mana() {
+    assert_eq!(glissa_with_floating(2), Zone::Graveyard);
+}
+
+#[test]
+fn glissa_sunseeker_spares_the_artifact_when_mana_differs() {
+    assert_eq!(glissa_with_floating(1), Zone::Battlefield);
+    assert_eq!(glissa_with_floating(3), Zone::Battlefield);
+}

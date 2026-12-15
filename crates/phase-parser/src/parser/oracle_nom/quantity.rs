@@ -1454,6 +1454,9 @@ pub fn parse_quantity_ref(input: &str) -> OracleResult<'_, QuantityRef> {
         alt((
             parse_controlled_object_count_extremum,
             parse_extremum_cards_drawn_this_turn,
+            // CR 106.4: "the amount of unspent [color] mana you have" (Glissa
+            // Sunseeker) — the same pool read as the "for each unspent mana" form.
+            preceded(tag("the amount of "), parse_for_each_unspent_mana),
         )),
         parse_the_number_of,
         // The cast journal is an occurrence population, not a live-object type
