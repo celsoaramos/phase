@@ -1084,8 +1084,31 @@ pub(crate) fn try_parse_cost_modification(
             ))
             .parse(gate_text)
             .is_ok();
+            // CR 601.2f + CR 702.140a: "<spells> you cast cost {N} less to cast
+            // if it has <keyword>" (Pollywog Symbiote: "… if it has mutate")
+            // is a property of the spell being cast, not a game condition:
+            // fold it into the spell filter.
+            let spell_keyword_gate = (!is_self_spell)
+                .then(|| tag::<_, _, OracleError<'_>>("it has ").parse(gate_text).ok())
+                .flatten()
+                .and_then(|(after, _)| {
+                    let (keyword_match, len) =
+                        crate::types::text_grammar::parse_leading_keyword_match(after)?;
+                    after[len..].trim().is_empty().then(|| match keyword_match {
+                        crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+                            FilterProp::WithKeyword { value: keyword }
+                        }
+                        crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+                            FilterProp::HasKeywordKind { value: kind }
+                        }
+                    })
+                });
             if targets_gate_consumed && gate_is_targets_clause {
                 // Lowered into `spell_filter` above.
+            } else if let Some(prop) = spell_keyword_gate {
+                if let StaticMode::ModifyCost { spell_filter, .. } = &mut definition.mode {
+                    *spell_filter = compose_cost_mod_property(spell_filter.take(), Some(prop));
+                }
             } else if definition.condition.is_some() {
                 // A leading/branch gate plus a trailing gate: the single condition
                 // slot cannot carry both faithfully — fail closed.

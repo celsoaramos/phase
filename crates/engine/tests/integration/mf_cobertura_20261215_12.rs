@@ -229,3 +229,45 @@ fn thrasta_one_spell_only_reduces_three() {
     assert!(!thrasta_castable_after(1, 4));
     assert!(thrasta_castable_after(1, 7));
 }
+
+// ---------------------------------------------------------------------------
+// Pollywog Symbiote — "Each creature spell you cast costs {1} less to cast if
+// it has mutate." (CR 601.2f + CR 702.140a)
+// ---------------------------------------------------------------------------
+
+const POLLYWOG: &str = "Each creature spell you cast costs {1} less to cast if it has mutate.\nWhenever you cast a creature spell, if it has mutate, draw a card, then discard a card.";
+
+#[test]
+fn pollywog_symbiote_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Pollywog Symbiote", &[], &["Creature"], &["Frog"], POLLYWOG);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Com a Pollywog no campo, tenta conjurar (sem mutar) uma criatura de custo
+/// {3}{G} usando só {2}{G}.
+fn pollywog_discounts(creature_text: &str) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Pollywog Symbiote", 1, 3, POLLYWOG);
+    let spell = scenario
+        .add_creature_to_hand_from_oracle(P0, "Test Beast", 4, 4, creature_text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 3,
+        })
+        .id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Green, 3);
+    try_cast(&mut runner, spell)
+}
+
+#[test]
+fn pollywog_symbiote_discounts_mutate_creature_spells() {
+    assert!(pollywog_discounts("Mutate {1}{G}{G}\nReach, trample"));
+}
+
+#[test]
+fn pollywog_symbiote_does_not_discount_other_creatures() {
+    // Controle: a mesma criatura sem mutar custa {3}{G} cheio.
+    assert!(!pollywog_discounts("Reach, trample"));
+}

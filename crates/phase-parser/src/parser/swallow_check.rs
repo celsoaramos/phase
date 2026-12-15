@@ -5700,6 +5700,24 @@ fn detect_condition_if(
     if any_static_has_target_gated_cost_modification(parsed) {
         return;
     }
+    // CR 601.2f + CR 702.140a: "costs {N} less to cast if it has <keyword>"
+    // (Pollywog Symbiote) lowers the guard into the cost modifier's spell
+    // filter as a keyword property on the spell being cast.
+    if scan_contains(cleaned, "if it has ")
+        && parsed.statics.iter().any(|def| {
+            matches!(
+                &def.mode,
+                StaticMode::ModifyCost { spell_filter: Some(TargetFilter::Typed(tf)), .. }
+                    if tf.properties.iter().any(|prop| matches!(
+                        prop,
+                        crate::types::ability::FilterProp::HasKeywordKind { .. }
+                            | crate::types::ability::FilterProp::WithKeyword { .. }
+                    ))
+            )
+        })
+    {
+        return;
+    }
     // Strip the "If you search your library this way, …" sentence ONLY when this
     // unit's parse represents the guard. The sentence is the search effect's own
     // conditional shuffle instruction, so a parse that lowered its guard owns it,
