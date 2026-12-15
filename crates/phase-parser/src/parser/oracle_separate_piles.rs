@@ -31,7 +31,7 @@ use crate::parser::oracle_nom::error::OracleError;
 use crate::parser::oracle_nom::primitives::parse_number;
 use crate::parser::oracle_nom::target::{controller_phrase_among_mixed_case, ControllerPhrase};
 use crate::types::ability::{
-    AbilityDefinition, AbilityKind, ControllerRef, Effect, PileSource, PlayerScope, QuantityExpr,
+    AbilityDefinition, AbilityKind, ControllerRef, Effect, LibraryPosition, PileSource, PlayerScope, QuantityExpr,
     TargetFilter, TypeFilter, TypedFilter, VoterScope,
 };
 use crate::types::zones::{EtbTapState, Zone};
@@ -289,7 +289,7 @@ fn try_parse_reveal_separate(text: &str, kind: AbilityKind) -> Option<Effect> {
     ));
     let unchosen_pile_effect = Some(Box::new(AbilityDefinition::new(
         kind,
-        make_change_zone_effect(unchosen_zone),
+        make_unchosen_pile_effect(unchosen_zone),
     )));
 
     Some(Effect::SeparateIntoPiles {
@@ -358,8 +358,9 @@ fn parse_opponent_separates_sentence(input: &str) -> Option<(&str, VoterScope)> 
 
 /// Parse "Put one pile into your hand and the other into your graveyard." —
 /// returns (chosen_zone, unchosen_zone). Also accepts "the rest" and handles
-/// both zone orderings.
-fn parse_pile_disposition_sentence(input: &str) -> Option<(Zone, Zone)> {
+/// both zone orderings. `None` for the unchosen zone is "on the bottom of your
+/// library in any order" (Fork, MagicFinder: Jace, Architect of Thought −2).
+fn parse_pile_disposition_sentence(input: &str) -> Option<(Zone, Option<Zone>)> {
     // CR 700.3 + card text: the pile the controller selects is put into their
     // chosen zone (hand), the unchosen pile into the other named zone.
     let res: nom::IResult<&str, (), OracleError<'_>> =
@@ -372,10 +373,18 @@ fn parse_pile_disposition_sentence(input: &str) -> Option<(Zone, Zone)> {
     let res: nom::IResult<&str, (), OracleError<'_>> =
         value((), alt((tag_no_case("the other"), tag_no_case("the rest")))).parse(rest);
     let (rest, ()) = res.ok()?;
-    let res: nom::IResult<&str, (), OracleError<'_>> =
-        value((), tag_no_case(" into your ")).parse(rest);
-    let (rest, ()) = res.ok()?;
-    let (rest, unchosen_zone) = parse_zone_name(rest)?;
+    let res: nom::IResult<&str, Option<Zone>, OracleError<'_>> = alt((
+        value(
+            None,
+            tag_no_case(" on the bottom of your library in any order"),
+        ),
+        value(Some(Zone::Hand), tag_no_case(" into your hand")),
+        value(Some(Zone::Graveyard), tag_no_case(" into your graveyard")),
+        value(Some(Zone::Library), tag_no_case(" into your library")),
+        value(Some(Zone::Exile), tag_no_case(" into your exile")),
+    ))
+    .parse(rest);
+    let (rest, unchosen_zone) = res.ok()?;
     // Only allow optional trailing period/whitespace then EOF; reject any
     // remaining rules text so cards with riders are not marked supported.
     let rest = rest.trim_start_matches('.');
@@ -396,6 +405,23 @@ fn parse_zone_name(input: &str) -> Option<(&str, Zone)> {
     ))
     .parse(input);
     res.ok()
+}
+
+/// The unchosen pile's per-card effect: a move to `zone`, or (`None`) "on the
+/// bottom of your library in any order". Fork (MagicFinder) — CR 401.4: Jace,
+/// Architect of Thought −2. Limit: the sub-effect runs once per card, so the
+/// cards go to the bottom one at a time in pile order; the controller does not
+/// choose that order.
+fn make_unchosen_pile_effect(zone: Option<Zone>) -> Effect {
+    match zone {
+        Some(zone) => make_change_zone_effect(zone),
+        None => Effect::PutAtLibraryPosition {
+            target: TargetFilter::ParentTarget,
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Bottom,
+            arranger: None,
+        },
+    }
 }
 
 /// Build a minimal `Effect::ChangeZone` for pile sub-effects. The target is
@@ -466,7 +492,7 @@ pub(crate) fn try_parse_mid_chain_opponent_separates(
         ));
         let unchosen_pile_effect = Some(Box::new(AbilityDefinition::new(
             kind,
-            make_change_zone_effect(unchosen_zone),
+            make_unchosen_pile_effect(unchosen_zone),
         )));
         return Some(AbilityDefinition::new(
             kind,
@@ -715,7 +741,7 @@ mod tests {
         let result = parse_pile_disposition_sentence(
             "Put one pile into your hand and the rest into your graveyard.",
         );
-        assert_eq!(result, Some((Zone::Hand, Zone::Graveyard)));
+        assert_eq!(result, Some((Zone::Hand, Some(Zone::Graveyard))));
     }
 
     #[test]
@@ -723,7 +749,7 @@ mod tests {
         let rider_free = "Put one pile into your hand and the other into your graveyard.";
         assert_eq!(
             parse_pile_disposition_sentence(rider_free),
-            Some((Zone::Hand, Zone::Graveyard))
+            Some((Zone::Hand, Some(Zone::Graveyard)))
         );
 
         let with_rider = "Put one pile into your hand and the other into your graveyard. \

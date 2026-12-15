@@ -1976,6 +1976,9 @@ fn discard_all_filter_is_representable(filter: &TargetFilter) -> bool {
 /// CR 201.4a: the gap an "all … with that name" discard lowers to when the
 /// preceding card-name choice prints a characteristic `ChoiceType::CardName`
 /// cannot carry ("choose a nonland card name").
+// Fork (MagicFinder): no longer emitted (the discard carries the characteristic);
+// kept for the tests that assert the gap is gone.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const DISCARD_CHOSEN_NAME_CHARACTERISTIC_GAP: &str =
     "discard_chosen_name_characteristic";
 
@@ -2961,24 +2964,36 @@ pub(super) fn parse_targeted_action_ast(
             }
             // CR 201.4a + CR 608.2c: "with that name" reads the name an earlier "choose a
             // <characteristic> card name" instruction chose, and `ChoiceType::CardName`
-            // cannot carry that characteristic, so an out-of-characteristic name (a land,
-            // for "nonland") would discard every copy. Fail closed with an explicit gap
-            // until the choice enforces it.
-            if ctx.pending_card_name_characteristic.is_some()
-                && crate::types::ability::filter_grammar_any(&filter, &|node| {
-                    matches!(
-                        node,
-                        crate::types::ability::FilterGrammarNode::Filter(
-                            TargetFilter::HasChosenName
+            // cannot carry that characteristic. Fork (MagicFinder): carry it on the
+            // DISCARD instead — "discards all cards with that name" after "choose a
+            // nonland card name" discards the nonland cards with that name. For every
+            // legal name (one with the characteristic) the discarded set is the same.
+            // Limit: the name prompt itself still accepts an out-of-characteristic name
+            // (a land name for Cabal Therapy); such a name now discards nothing, never
+            // the lands. Upstream lowered this to `DISCARD_CHOSEN_NAME_CHARACTERISTIC_GAP`.
+            let filter = match ctx.pending_card_name_characteristic.clone() {
+                Some(characteristic)
+                    if crate::types::ability::filter_grammar_any(&filter, &|node| {
+                        matches!(
+                            node,
+                            crate::types::ability::FilterGrammarNode::Filter(
+                                TargetFilter::HasChosenName
+                            )
                         )
-                    )
-                })
-            {
-                return Some(TargetedImperativeAst::Unimplemented {
-                    gap: DISCARD_CHOSEN_NAME_CHARACTERISTIC_GAP,
-                    fragment: text.to_string(),
-                });
-            }
+                    }) =>
+                {
+                    TargetFilter::And {
+                        filters: vec![
+                            filter,
+                            TargetFilter::Typed(TypedFilter {
+                                type_filters: vec![characteristic],
+                                ..Default::default()
+                            }),
+                        ],
+                    }
+                }
+                _ => filter,
+            };
             return Some(TargetedImperativeAst::Discard {
                 count: QuantityExpr::Ref {
                     qty: QuantityRef::ZoneCardCount {

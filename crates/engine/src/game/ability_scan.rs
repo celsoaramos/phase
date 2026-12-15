@@ -4604,6 +4604,7 @@ fn scan_ability_condition(x: &AbilityCondition, mode: ScanMode) -> Axes<'_> {
         }
         AbilityCondition::HasObjectTarget => Axes::NONE,
         AbilityCondition::NoPlayerChosen => Axes::NONE,
+        AbilityCondition::TargetPlayerIsController => Axes::NONE,
         AbilityCondition::TriggeringSpellTargetsFilter { filter } => {
             let mut acc = Axes {
                 event: true,

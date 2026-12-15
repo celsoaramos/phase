@@ -114348,6 +114348,20 @@ fn is_chosen_name_characteristic_gap(def: &AbilityDefinition) -> bool {
     ) && def.effect.unimplemented_description() == Some("discard all cards with that name")
 }
 
+/// Fork (MagicFinder): "all cards with that name" after a characteristic name
+/// choice — the chosen name AND the characteristic.
+fn chosen_name_with_characteristic(characteristic: TypeFilter) -> TargetFilter {
+    TargetFilter::And {
+        filters: vec![
+            TargetFilter::HasChosenName,
+            TargetFilter::Typed(TypedFilter {
+                type_filters: vec![characteristic],
+                ..Default::default()
+            }),
+        ],
+    }
+}
+
 /// F1 (SHAPE, fail closed). CR 201.4a + CR 608.2c: a "choose a nonland card name"
 /// instruction prints a characteristic `ChoiceType::CardName` cannot carry, so a
 /// later "discards all cards with that name" would discard every copy of an
@@ -114404,16 +114418,24 @@ fn discard_all_after_a_characteristic_card_name_choice_is_fenced() {
             .sub_ability
             .as_deref()
             .unwrap_or_else(|| panic!("{name}: reveal must have a next node"));
+        // Fork (MagicFinder): the discard carries the "nonland" characteristic
+        // the name choice cannot (see `parse_targeted_action_ast`); upstream
+        // lowered it to the `discard_chosen_name_characteristic` gap.
         assert!(
-            is_chosen_name_characteristic_gap(next),
-            "{name}: the reveal's next node is the fence gap: {:?}",
+            !is_chosen_name_characteristic_gap(next),
+            "{name}: no fence gap: {:?}",
             next.effect
         );
         assert!(
-            !nodes
-                .iter()
-                .any(|d| matches!(&*d.effect, Effect::Discard { .. })),
-            "{name}: no discard executes: {nodes:#?}"
+            matches!(
+                &*next.effect,
+                Effect::Discard { filter: Some(filter), .. }
+                    if *filter == chosen_name_with_characteristic(
+                        TypeFilter::Non(Box::new(TypeFilter::Land))
+                    )
+            ),
+            "{name}: the reveal's next node discards the nonland cards with that name: {:?}",
+            next.effect
         );
         if *name == "Cabal Therapist" {
             // CR 603.12: the reflexive body keeps its gate on the choice and the
@@ -114485,24 +114507,10 @@ fn card_name_characteristic_record_gates_the_all_discard() {
         None
     );
 
-    // (ii) The fence keys on the recorded characteristic.
+    // (ii) The discard keys on the recorded characteristic. Fork (MagicFinder):
+    // it ANDs the characteristic into the discard filter instead of lowering to
+    // the `discard_chosen_name_characteristic` gap.
     let discard = "discard all cards with that name";
-    for characteristic in [TypeFilter::Creature, TypeFilter::Land] {
-        let mut ctx = ParseContext {
-            pending_card_name_characteristic: Some(characteristic.clone()),
-            ..Default::default()
-        };
-        assert_eq!(
-            imperative::parse_targeted_action_ast(discard, discard, &mut ctx),
-            Some(TargetedImperativeAst::Unimplemented {
-                gap: imperative::DISCARD_CHOSEN_NAME_CHARACTERISTIC_GAP,
-                fragment: discard.to_string(),
-            }),
-            "{characteristic:?}"
-        );
-    }
-    // POSITIVE: with no recorded characteristic the building block still lowers to
-    // the filtered census discard.
     let chosen_name_census = |filter: TargetFilter| TargetedImperativeAst::Discard {
         count: QuantityExpr::Ref {
             qty: QuantityRef::ZoneCardCount {
@@ -114521,6 +114529,19 @@ fn card_name_characteristic_record_gates_the_all_discard() {
         imperative::parse_targeted_action_ast(discard, discard, &mut ParseContext::default()),
         Some(chosen_name_census(TargetFilter::HasChosenName))
     );
+    for characteristic in [TypeFilter::Creature, TypeFilter::Land] {
+        let mut ctx = ParseContext {
+            pending_card_name_characteristic: Some(characteristic.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            imperative::parse_targeted_action_ast(discard, discard, &mut ctx),
+            Some(chosen_name_census(chosen_name_with_characteristic(
+                characteristic.clone()
+            ))),
+            "{characteristic:?}"
+        );
+    }
     // Not over-broad: a characteristic is recorded but the noun does not bind the
     // chosen name, so the discard still lowers.
     let nonland = "discard all nonland cards";
@@ -114588,15 +114609,17 @@ fn card_name_characteristic_record_gates_the_all_discard() {
     assert!(
         interleaved.iter().any(|e| matches!(
             e,
-            Effect::Unimplemented { name, .. }
-                if name == imperative::DISCARD_CHOSEN_NAME_CHARACTERISTIC_GAP
+            Effect::Discard { filter: Some(filter), .. }
+                if *filter == chosen_name_with_characteristic(
+                    TypeFilter::Non(Box::new(TypeFilter::Land))
+                )
         )),
         "{interleaved:#?}"
     );
     assert!(
         !interleaved
             .iter()
-            .any(|e| matches!(e, Effect::Discard { .. })),
+            .any(|e| matches!(e, Effect::Unimplemented { .. })),
         "{interleaved:#?}"
     );
 }

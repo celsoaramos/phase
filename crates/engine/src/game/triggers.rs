@@ -20387,6 +20387,7 @@ pub(crate) fn gate_binding_diverges(condition: &AbilityCondition, reader: Bindin
         // its cost-paid referent, both empty at fire time — the condition-axis
         // counterpart of `ObjectScope::Target` / `CostPaidObject`.
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::ObjectsShareQuality { .. }
         | AbilityCondition::TargetSharesNameWithOtherExiledThisWay { .. }
         | AbilityCondition::CostPaidObjectMatchesFilter { .. }

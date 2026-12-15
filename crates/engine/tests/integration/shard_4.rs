@@ -437,6 +437,7 @@ mod mf_cobertura_20261214_11;
 mod mf_cobertura_20261214_16;
 mod mf_cobertura_20261214_21;
 mod mf_cobertura_20261214_madrugada;
+mod mf_cobertura_20261215_02;
 mod mf_dice_rolls;
 mod mf_field_reports_alt_costs;
 mod mf_fireweaver_tapped_artifact_tokens;

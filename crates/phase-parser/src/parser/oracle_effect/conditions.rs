@@ -6315,6 +6315,18 @@ pub(super) fn strip_routed_suffix_conditional(
             return (general(cond), text[..if_pos].trim().to_string());
         }
     }
+    // CR 608.2c + CR 702.1: a trailing "if it has <keyword>" stays in
+    // NON_REHOMEABLE_CONDITION_PREFIXES so a trigger hoists it as an
+    // intervening-if. The hoist declines when an "Otherwise" sentence follows
+    // (Miles "Tails" Prower: "draw a card if it has flying. Otherwise, put a
+    // flying counter on it."); without this arm the clause stayed unparsed.
+    // Re-home it as the same referent gate the leading "If it has <keyword>,"
+    // form builds, so the "Otherwise" sentence attaches as its else branch.
+    if ctx.in_trigger {
+        if let Some(cond) = parse_trailing_pronoun_has_keyword_condition(condition_text) {
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
     if !condition_text_is_rehomeable(condition_text) {
         return (None, text.to_string());
     }
@@ -7257,6 +7269,7 @@ pub(super) fn reads_cast_time_snapshot(condition: &AbilityCondition) -> bool {
         | AbilityCondition::IsRingBearer
         | AbilityCondition::HasObjectTarget
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::IsYourTurn
         | AbilityCondition::FirstCombatPhaseOfTurn
         | AbilityCondition::FirstEndStepOfTurn
@@ -9695,6 +9708,7 @@ pub fn ability_condition_to_static_condition(ac: &AbilityCondition) -> Option<St
         // a resolution-flow guard with no continuous-effect (StaticCondition) form.
         | AbilityCondition::HasObjectTarget
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::TriggeringSpellTargetsFilter { .. }
         | AbilityCondition::ZoneChangeObjectMatchesFilter { .. }
         | AbilityCondition::ZoneChangedThisWay { .. }
@@ -10506,6 +10520,20 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(AbilityCondition::Not {
             condition: Box::new(AbilityCondition::effect_performed()),
         });
+    }
+
+    // CR 608.2c + CR 115.1: "if that player is you" after an instruction that
+    // targets a player (The Ghoul, Gunslinger — the only printed card with the
+    // phrase). Reads the resolution's player target; with no player target the
+    // gate fails closed. Fork (MagicFinder).
+    if all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("that player is you"),
+        (multispace0, opt(char('.')), multispace0),
+    ))
+    .parse(lower.as_str())
+    .is_ok()
+    {
+        return Some(AbilityCondition::TargetPlayerIsController);
     }
 
     // CR 608.2c + CR 608.2d: "if you can't choose an opponent/a player this
@@ -12078,6 +12106,24 @@ fn parse_zone_change_object_matches_filter_condition(lower: &str) -> Option<Abil
 /// can early-except ONLY this form (its `"that <noun> has "` prefixes live in
 /// `NON_REHOMEABLE_CONDITION_PREFIXES`), while the copula form keeps flowing
 /// through its existing downstream `try_nom_condition_as_ability_condition` route.
+/// CR 608.2c + CR 702.1: "it has <keyword>" as a whole trailing condition —
+/// the affirmative keyword gate of the leading "If it has <keyword>," arm in
+/// `try_unrouted_nom_condition_tail`, with the same referent binding.
+fn parse_trailing_pronoun_has_keyword_condition(lower: &str) -> Option<AbilityCondition> {
+    let (keyword_text, _) = tag::<_, _, OracleError<'_>>("it has ").parse(lower).ok()?;
+    let keyword: Keyword = keyword_text.trim().parse().ok()?;
+    let value = keyword_presence_kind(&keyword)?;
+    Some(referent_condition(
+        TargetFilter::Typed(TypedFilter {
+            properties: vec![FilterProp::HasKeywordKind { value }],
+            ..Default::default()
+        }),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
 pub(super) fn parse_zone_change_object_has_keyword_condition(
     lower: &str,
 ) -> Option<AbilityCondition> {

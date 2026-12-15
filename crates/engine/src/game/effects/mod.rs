@@ -12719,6 +12719,7 @@ fn condition_reads_filter_population(
         | AbilityCondition::TargetHasKeywordInstead { .. }
         | AbilityCondition::HasObjectTarget
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::IsYourTurn
         | AbilityCondition::WasStartingPlayer { .. }
         | AbilityCondition::PlayerAttackedPlayer { .. }
@@ -15804,6 +15805,7 @@ fn should_resolve_subability_on_optional_decline(ability: &ResolvedAbility) -> b
             // declining the optional effect does not pick a `HasObjectTarget` branch.
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::TriggeringSpellTargetsFilter { .. }
             | AbilityCondition::SourceMatchesFilter { .. }
             | AbilityCondition::PostReplacementDamageSourceMatchesFilter { .. }
@@ -39499,6 +39501,19 @@ pub fn evaluate_condition(
         // preceding player choice had no legal option, so it appended nobody to
         // the resolution's `chosen_players`.
         AbilityCondition::NoPlayerChosen => ability.chosen_players.is_empty(),
+        // CR 608.2c + CR 115.1: "If that player is you" — the targeted player is
+        // the ability's controller. No player target fails closed.
+        AbilityCondition::TargetPlayerIsController => {
+            let controller = ability.original_controller.unwrap_or(ability.controller);
+            ability
+                .targets
+                .iter()
+                .find_map(|t| match t {
+                    TargetRef::Player(player) => Some(*player),
+                    _ => None,
+                })
+                .is_some_and(|player| player == controller)
+        }
         // CR 608.2c: Compound condition — all inner conditions must be true.
         AbilityCondition::And { conditions } => conditions
             .iter()

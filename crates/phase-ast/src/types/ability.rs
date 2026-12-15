@@ -43146,6 +43146,13 @@ pub enum AbilityCondition {
     /// ability's `chosen_players`, which the choice appends to and the chain
     /// propagates to its subs.
     NoPlayerChosen,
+    /// CR 608.2c + CR 115.1: "If that player is you" after an instruction that
+    /// targets a player — true when the resolution's first chosen player target
+    /// is the ability's controller (The Ghoul, Gunslinger: "target player gets
+    /// two rad counters. If that player is you, create a Treasure token.").
+    /// Reads `ability.targets`, which the chain propagates to its subs. Fork
+    /// (MagicFinder).
+    TargetPlayerIsController,
     /// CR 608.2c + CR 603.2: "if it targets a [filter]" on a triggered ability —
     /// gates the sub_ability on whether the triggering spell's chosen targets
     /// include at least one permanent or player matching `filter`. The pronoun
@@ -43410,6 +43417,7 @@ impl AbilityCondition {
             | AbilityCondition::IsRingBearer
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::FirstCombatPhaseOfTurn
             | AbilityCondition::FirstEndStepOfTurn
@@ -43541,6 +43549,7 @@ impl AbilityCondition {
             | AbilityCondition::TargetHasKeywordInstead { .. }
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::WasStartingPlayer { .. }
             | AbilityCondition::SpellCastWithVariantThisTurn { .. }
@@ -43660,6 +43669,7 @@ impl AbilityCondition {
             | AbilityCondition::IsRingBearer
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::FirstCombatPhaseOfTurn
             | AbilityCondition::FirstEndStepOfTurn
@@ -43746,6 +43756,7 @@ impl AbilityCondition {
             | AbilityCondition::IsRingBearer
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::FirstCombatPhaseOfTurn
             | AbilityCondition::FirstEndStepOfTurn
@@ -43906,6 +43917,7 @@ impl AbilityCondition {
             | AbilityCondition::IsRingBearer
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::FirstCombatPhaseOfTurn
             | AbilityCondition::FirstEndStepOfTurn
@@ -43990,6 +44002,7 @@ impl AbilityCondition {
             | AbilityCondition::IsRingBearer
             | AbilityCondition::HasObjectTarget
             | AbilityCondition::NoPlayerChosen
+            | AbilityCondition::TargetPlayerIsController
             | AbilityCondition::IsYourTurn
             | AbilityCondition::FirstCombatPhaseOfTurn
             | AbilityCondition::FirstEndStepOfTurn

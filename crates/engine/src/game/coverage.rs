@@ -5435,6 +5435,7 @@ fn fmt_ability_condition(cond: &AbilityCondition) -> String {
         }
         AbilityCondition::HasObjectTarget => "has an object target".into(),
         AbilityCondition::NoPlayerChosen => "no player was chosen".into(),
+        AbilityCondition::TargetPlayerIsController => "that player is you".into(),
         AbilityCondition::TargetMatchesFilter {
             filter,
             use_lki: _,
@@ -12416,6 +12417,7 @@ fn extract_ability_condition_features(
         | AbilityCondition::TargetMatchesFilter { .. }
         | AbilityCondition::HasObjectTarget
         | AbilityCondition::NoPlayerChosen
+        | AbilityCondition::TargetPlayerIsController
         | AbilityCondition::TriggeringSpellTargetsFilter { .. }
         | AbilityCondition::SourceMatchesFilter { .. }
         | AbilityCondition::PostReplacementDamageSourceMatchesFilter { .. }
@@ -12895,6 +12897,7 @@ fn condition_feature(cond: &AbilityCondition) -> (&'static str, FeatureSupport) 
         // CR 608.2c + CR 608.2d: resolved by `evaluate_condition` against the
         // ability's resolution-scoped `chosen_players`.
         AbilityCondition::NoPlayerChosen => ("NoPlayerChosen", Handled),
+        AbilityCondition::TargetPlayerIsController => ("TargetPlayerIsController", Handled),
         AbilityCondition::TargetMatchesFilter { .. } => ("TargetMatchesFilter", Handled),
         AbilityCondition::TriggeringSpellTargetsFilter { .. } => {
             ("TriggeringSpellTargetsFilter", Handled)
