@@ -8073,7 +8073,12 @@ fn split_forward_instead_clause(text: &str) -> Option<(String, String, InsteadCl
             InsteadClauseOrder::ForwardTrailingInstead,
         )
     } else if let Some((_, rest)) = nom_on_lower(trimmed_body, &trimmed_lower, |i| {
-        value((), tag("instead ")).parse(i)
+        // Fork (MagicFinder) — CR 614.1a: "instead only you draw a card" /
+        // "instead only creatures your opponents control get -2/-2" (Kumena's
+        // Awakening, Golden Demise): "only" narrows the replacement's subject
+        // against the replaced "each player"/"all creatures", so the
+        // replacement body is the clause after it.
+        value((), (tag("instead "), opt(tag("only ")))).parse(i)
     }) {
         (
             rest.trim().to_string(),

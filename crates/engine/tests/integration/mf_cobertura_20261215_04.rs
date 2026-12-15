@@ -5,6 +5,7 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaCost;
@@ -687,4 +688,73 @@ fn shadow_of_doubt_stops_searches_this_turn() {
 fn tutor_finds_the_card_without_shadow_of_doubt() {
     let (zone, _) = tutor_after_shadow(false);
     assert_eq!(zone, Zone::Hand);
+}
+
+// ---------------------------------------------------------------------------
+// Kumena's Awakening — "At the beginning of your upkeep, each player draws a
+// card. If you have the city's blessing, instead only you draw a card."
+// (CR 614.1a + CR 702.131a)
+// ---------------------------------------------------------------------------
+
+const KUMENAS_AWAKENING: &str = "Ascend (If you control ten or more permanents, you get the city's blessing for the rest of the game.)\nAt the beginning of your upkeep, each player draws a card. If you have the city's blessing, instead only you draw a card.";
+
+#[test]
+fn kumenas_awakening_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kumena's Awakening",
+        &["Ascend"],
+        &["Enchantment"],
+        &[],
+        KUMENAS_AWAKENING,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Runs P0's upkeep and draw step with Kumena's Awakening. Returns the cards
+/// each player drew (P0 includes the draw step's card).
+fn kumena_draws(blessing: bool) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    let mut enchantment = scenario.add_creature(P0, "Kumena's Awakening", 0, 0);
+    enchantment.from_oracle_text(KUMENAS_AWAKENING);
+    let enchantment = enchantment.id();
+    scenario.with_library_top(P0, &["Library Card"; 5]);
+    scenario.with_library_top(P1, &["Library Card"; 5]);
+    let mut runner = scenario.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&enchantment)
+        .unwrap()
+        .card_types
+        .core_types = vec![CoreType::Enchantment];
+    if blessing {
+        runner.state_mut().city_blessing.insert(P0);
+    }
+    runner.state_mut().turn_number = 2;
+    runner.state_mut().phase = Phase::Untap;
+    runner.state_mut().active_player = P0;
+    runner.state_mut().priority_player = P0;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    let before = (
+        runner.state().players[0].hand.len(),
+        runner.state().players[1].hand.len(),
+    );
+    runner.auto_advance_to_main_phase();
+    runner.advance_until_stack_empty();
+    (
+        runner.state().players[0].hand.len() - before.0,
+        runner.state().players[1].hand.len() - before.1,
+    )
+}
+
+/// With the city's blessing only P0 draws (plus its draw step).
+#[test]
+fn kumenas_awakening_with_blessing_only_you_draw() {
+    assert_eq!(kumena_draws(true), (2, 0));
+}
+
+/// Control: without the blessing each player draws.
+#[test]
+fn kumenas_awakening_without_blessing_each_player_draws() {
+    assert_eq!(kumena_draws(false), (2, 1));
 }
