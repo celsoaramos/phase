@@ -140,7 +140,17 @@ fn is_library_search_prohibited(
             return true;
         }
     }
-    false
+    // Fork (MagicFinder) — CR 611.2a: a resolved spell's "Players can't search
+    // libraries this turn" (Shadow of Doubt) is a transient grant on each
+    // player, not a battlefield static.
+    crate::game::static_abilities::transient_grants_static_mode_to_player(
+        state,
+        searcher,
+        &StaticMode::CantSearchLibrary {
+            cause: crate::types::statics::ProhibitionScope::AllPlayers,
+            subject: SearchProhibitionSubject::Searcher,
+        },
+    )
 }
 
 /// CR 701.23f + CR 614.1a: smallest active top-N library-search restriction

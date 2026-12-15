@@ -8694,6 +8694,8 @@ fn build_restriction_clause(
                     | StaticMode::CantLoseLife
                     | StaticMode::CantLoseTheGame
                     | StaticMode::CantWinTheGame
+                    // Fork (MagicFinder) — CR 701.23 (Shadow of Doubt).
+                    | StaticMode::CantSearchLibrary { .. }
             ) || matches!(m, StaticMode::Other(name) if name == "CantPlayLand")
         });
     let affected = if all_modes_are_player_scoped {
@@ -8937,6 +8939,10 @@ pub(crate) fn static_mode_needs_grant_propagation(mode: &StaticMode) -> bool {
             | StaticMode::CantLoseLife
             | StaticMode::CantLoseTheGame
             | StaticMode::CantWinTheGame
+            // Fork (MagicFinder) — CR 701.23 + CR 611.2a: a resolved "can't
+            // search libraries this turn" is read off each player's transient
+            // grant (Shadow of Doubt).
+            | StaticMode::CantSearchLibrary { .. }
             // CR 701.19c: CantBeRegenerated is granted to a target/anaphor creature
             // and must propagate onto its `static_definitions` so the regen-shield
             // bypass in replacement.rs::destroy_applier observes it via
@@ -9241,6 +9247,23 @@ pub(crate) fn parse_restriction_modes(lower: &str) -> Option<Vec<StaticMode>> {
     .is_ok()
     {
         return Some(vec![StaticMode::Other("CantPlayLand".to_string())]);
+    }
+    // Fork (MagicFinder) — CR 701.23 + CR 611.2a: "can't search libraries"
+    // as a resolving effect's grant ("Players can't search libraries this
+    // turn", Shadow of Doubt). The grant names each player, so the mode's own
+    // scope is the plain searcher form; the runtime reads it through the
+    // transient player grants.
+    if all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("can't "), tag("cannot "))),
+        tag("search libraries"),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(vec![StaticMode::CantSearchLibrary {
+            cause: crate::types::statics::ProhibitionScope::AllPlayers,
+            subject: crate::types::statics::SearchProhibitionSubject::Searcher,
+        }]);
     }
     // CR 119.8: "can't lose life" — life-loss events are prevented.
     if all_consuming(alt((

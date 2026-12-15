@@ -622,3 +622,69 @@ fn cerebral_vortex_counts_the_targets_earlier_draws() {
 fn cerebral_vortex_ignores_the_casters_draws() {
     assert_eq!(vortex_damage(Some(P0)), 2);
 }
+
+// ---------------------------------------------------------------------------
+// Shadow of Doubt — "Players can't search libraries this turn. Draw a card."
+// (CR 701.23 + CR 611.2a)
+// ---------------------------------------------------------------------------
+
+const SHADOW_OF_DOUBT: &str = "({U/B} can be paid with either {U} or {B}.)\nPlayers can't search libraries this turn.\nDraw a card.";
+
+#[test]
+fn shadow_of_doubt_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Shadow of Doubt", &[], &["Instant"], &[], SHADOW_OF_DOUBT);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 may cast Shadow of Doubt, then a tutor. Returns where the library card
+/// ended up and P0's hand size after the Shadow resolved (before the tutor).
+fn tutor_after_shadow(cast_shadow: bool) -> (Zone, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let wanted = scenario.add_card_to_library_top(P0, "Wanted Card");
+    scenario.add_card_to_library_top(P0, "Top Card");
+    let shadow = scenario
+        .add_spell_to_hand_from_oracle(P0, "Shadow of Doubt", true, SHADOW_OF_DOUBT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let tutor = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Tutor",
+            true,
+            "Search your library for a card, put that card into your hand, then shuffle.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    if cast_shadow {
+        runner.cast(shadow).resolve();
+    }
+    let hand_after_shadow = runner.state().players[0].hand.len();
+    runner.cast(tutor).resolve();
+    if let WaitingFor::SearchChoice { cards, .. } = &runner.state().waiting_for {
+        assert!(cards.contains(&wanted));
+        runner
+            .act(GameAction::SelectCards {
+                cards: vec![wanted],
+            })
+            .expect("pick the wanted card");
+    }
+    answer_prompts(&mut runner);
+    (zone_of(&runner, wanted), hand_after_shadow)
+}
+
+/// The Shadow draws a card and the tutor that follows finds nothing.
+#[test]
+fn shadow_of_doubt_stops_searches_this_turn() {
+    let (zone, hand) = tutor_after_shadow(true);
+    assert_eq!(hand, 2, "Shadow drew a card (tutor + the drawn card)");
+    assert_eq!(zone, Zone::Library);
+}
+
+/// Control: without the Shadow the tutor finds the card.
+#[test]
+fn tutor_finds_the_card_without_shadow_of_doubt() {
+    let (zone, _) = tutor_after_shadow(false);
+    assert_eq!(zone, Zone::Hand);
+}
