@@ -1133,8 +1133,9 @@
   },
   {
    "carta": "Devouring Hellion",
-   "estado": "aberta",
-   "grupo": 34
+   "estado": "corrigida",
+   "grupo": 34,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Isperia the Inscrutable",
@@ -1238,8 +1239,9 @@
   },
   {
    "carta": "Skeletal Swarming",
-   "estado": "aberta",
-   "grupo": 34
+   "estado": "corrigida",
+   "grupo": 34,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "The Golden Throne",
@@ -1631,8 +1633,9 @@
   },
   {
    "carta": "Homing Lightning",
-   "estado": "aberta",
-   "grupo": 97
+   "estado": "corrigida",
+   "grupo": 97,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Rex, Cyber-Hound",
@@ -2312,8 +2315,9 @@
   },
   {
    "carta": "Urborg Lhurgoyf",
-   "estado": "aberta",
-   "grupo": 217
+   "estado": "corrigida",
+   "grupo": 217,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Vedalken Squirrel-Whacker",
@@ -2567,8 +2571,9 @@
   },
   {
    "carta": "Can't Stay Away",
-   "estado": "aberta",
-   "grupo": 270
+   "estado": "corrigida",
+   "grupo": 270,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Wheel of Sun and Moon",
@@ -3379,8 +3384,9 @@
   },
   {
    "carta": "Urborg",
-   "estado": "aberta",
-   "grupo": 440
+   "estado": "corrigida",
+   "grupo": 440,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Obeka, Brute Chronologist",
@@ -3414,8 +3420,9 @@
   },
   {
    "carta": "Thrasta, Tempest's Roar",
-   "estado": "aberta",
-   "grupo": 447
+   "estado": "corrigida",
+   "grupo": 447,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Obsidian Charmaw",
@@ -3980,8 +3987,9 @@
   },
   {
    "carta": "Pollywog Symbiote",
-   "estado": "aberta",
-   "grupo": 564
+   "estado": "corrigida",
+   "grupo": 564,
+   "branch": "card/mf-cobertura-20261215-12"
   },
   {
    "carta": "Skoa, Embermage",
