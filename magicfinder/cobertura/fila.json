@@ -614,8 +614,9 @@
   },
   {
    "carta": "Relic Axe",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Sorcerer's Wand",
@@ -695,8 +696,9 @@
   },
   {
    "carta": "Glissa Sunseeker",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Hulking Metamorph",
@@ -1308,8 +1310,9 @@
   },
   {
    "carta": "Linvala, Shield of Sea Gate",
-   "estado": "aberta",
-   "grupo": 37
+   "estado": "corrigida",
+   "grupo": 37,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Kaheera, the Orphanguard",
@@ -1725,8 +1728,9 @@
   },
   {
    "carta": "Final-Word Phantom",
-   "estado": "aberta",
-   "grupo": 115
+   "estado": "corrigida",
+   "grupo": 115,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Bend or Break",
@@ -1995,8 +1999,9 @@
   },
   {
    "carta": "Ghostfire Blade",
-   "estado": "aberta",
-   "grupo": 168
+   "estado": "corrigida",
+   "grupo": 168,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Drana, the Last Bloodchief",
@@ -3169,8 +3174,9 @@
   },
   {
    "carta": "Elfhame Sanctuary",
-   "estado": "aberta",
-   "grupo": 401
+   "estado": "corrigida",
+   "grupo": 401,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Myra the Magnificent",
@@ -3437,8 +3443,9 @@
   },
   {
    "carta": "Lullmage's Domination",
-   "estado": "aberta",
-   "grupo": 449
+   "estado": "corrigida",
+   "grupo": 449,
+   "branch": "card/mf-cobertura-20261215-15"
   },
   {
    "carta": "Nahiri's Wrath",
