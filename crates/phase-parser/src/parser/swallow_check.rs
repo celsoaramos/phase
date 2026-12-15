@@ -1186,7 +1186,7 @@ fn detect_optional_you_may(
     if !cleaned.contains("you may ") {
         return;
     }
-    if any_ability_is_optional(parsed) {
+    if any_ability_is_optional(parsed) || replacement_has_up_to_sacrifice_count_rider(parsed) {
         return;
     }
     // CR 700.2a / CR 601.2b: "you may choose both instead" grants a modal
@@ -2614,6 +2614,45 @@ fn any_static_has_target_gated_cost_modification(parsed: &ParsedAbilities) -> bo
         .statics
         .iter()
         .any(static_has_target_gated_cost_modification)
+}
+
+/// CR 701.21a + CR 608.2d + CR 614.1c: an "as ~ enters, you may sacrifice any
+/// number of <permanents>. If you do, it enters with <N> that many counters"
+/// replacement (Devouring Hellion) lowers the "you may" into the ranged
+/// `UpTo` sacrifice count (zero is a legal choice) and the "if you do" into a
+/// counter rider that reads `PreviousEffectCount` (zero sacrificed → zero
+/// counters), so neither guard word is swallowed.
+fn replacement_has_up_to_sacrifice_count_rider(parsed: &ParsedAbilities) -> bool {
+    parsed.replacements.iter().any(|r| {
+        let Some(execute) = r.execute.as_deref() else {
+            return false;
+        };
+        let Effect::Sacrifice {
+            count: crate::types::ability::SacrificeSelection::Count(QuantityExpr::UpTo { .. }),
+            ..
+        } = execute.effect.as_ref()
+        else {
+            return false;
+        };
+        execute.sub_ability.as_deref().is_some_and(|sub| {
+            matches!(
+                sub.effect.as_ref(),
+                Effect::PutCounter {
+                    count: QuantityExpr::Multiply { inner, .. },
+                    ..
+                } if matches!(
+                    inner.as_ref(),
+                    QuantityExpr::Ref { qty: QuantityRef::PreviousEffectCount }
+                )
+            ) || matches!(
+                sub.effect.as_ref(),
+                Effect::PutCounter {
+                    count: QuantityExpr::Ref { qty: QuantityRef::PreviousEffectCount },
+                    ..
+                }
+            )
+        })
+    })
 }
 
 fn any_ability_is_optional(parsed: &ParsedAbilities) -> bool {
@@ -5697,7 +5736,9 @@ fn detect_condition_if(
     if any_ability_has_cast_from_zone_alt_ability_cost(parsed) {
         return;
     }
-    if any_static_has_target_gated_cost_modification(parsed) {
+    if any_static_has_target_gated_cost_modification(parsed)
+        || replacement_has_up_to_sacrifice_count_rider(parsed)
+    {
         return;
     }
     // CR 601.2f + CR 702.140a: "costs {N} less to cast if it has <keyword>"

@@ -312,3 +312,28 @@ fn homing_lightning_hits_every_creature_with_the_targets_name_once() {
     // Controle: a criatura de outro nome não leva nada.
     assert_eq!(damage(other), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Devouring Hellion — "As this creature enters, you may sacrifice any number of
+// creatures and/or planeswalkers. If you do, it enters with twice that many
+// +1/+1 counters on it." O jogo já funcionava (testes de comportamento em
+// `mf_relatos_1117_a.rs`: sacrificar dois = 4 marcadores; recusar = 0); a
+// cobertura ainda acusava o "you may" e o "if you do" como engolidos.
+// ---------------------------------------------------------------------------
+
+const DEVOURING_HELLION: &str = "As this creature enters, you may sacrifice any number of creatures and/or planeswalkers. If you do, it enters with twice that many +1/+1 counters on it.";
+
+#[test]
+fn devouring_hellion_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Devouring Hellion", &[], &["Creature"], &["Hellion"], DEVOURING_HELLION);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn unrepresented_if_after_a_return_stays_a_gap() {
+    // Controle: o reconhecimento é da forma "sacrifique até N + marcadores pela
+    // contagem"; um "if" que o parser não representa continua lacuna.
+    let text = "Return X target cards with different mana values from your graveyard to your hand. If eight or more cards were returned to your hand this way, your life total becomes equal to your starting life total. Exile Long Rest.";
+    let gaps = gaps_with_subtypes("Long Rest", &[], &["Sorcery"], &[], text);
+    assert!(!gaps.is_empty(), "Long Rest should still have a gap");
+}
