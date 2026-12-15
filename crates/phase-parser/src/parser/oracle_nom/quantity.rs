@@ -1409,9 +1409,33 @@ pub(crate) fn parse_extreme_chosen_number_ref(input: &str) -> OracleResult<'_, Q
     .parse(input)
 }
 
+/// CR 702.33c + CR 702.33f: "the number of times it was kicked" inside a
+/// larger quantity ("damage equal to twice the number of times it was kicked",
+/// Deathforge Shaman). Same self-only subjects as the where-X reading.
+fn parse_kicker_count_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::KickerCount,
+        (
+            tag("the number of times "),
+            alt((
+                tag("~"),
+                tag("this spell"),
+                tag("it"),
+                tag("he"),
+                tag("she"),
+                tag("they"),
+            )),
+            alt((tag(" was kicked"), tag(" were kicked"))),
+            nom::combinator::not(satisfy(|c: char| c.is_alphanumeric())),
+        ),
+    )
+    .parse(input)
+}
+
 pub fn parse_quantity_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         alt((
+            parse_kicker_count_number_ref,
             parse_guessed_number_ref,
             parse_object_count_by_shared_quality,
             parse_chosen_number_ref,

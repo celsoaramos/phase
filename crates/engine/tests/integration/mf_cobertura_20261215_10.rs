@@ -350,3 +350,91 @@ fn unnatural_aggression_leaves_your_creature_to_the_graveyard() {
     assert_eq!(zone_of(&runner, my), Zone::Graveyard);
     assert_eq!(zone_of(&runner, their), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Deathforge Shaman — "deals damage to target player or planeswalker equal to
+// twice the number of times it was kicked" (CR 702.33c).
+// ---------------------------------------------------------------------------
+
+const DEATHFORGE: &str = "Multikicker {R} (You may pay an additional {R} any number of times as you cast this spell.)\nWhen this creature enters, it deals damage to target player or planeswalker equal to twice the number of times it was kicked.";
+
+#[test]
+fn deathforge_shaman_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Deathforge Shaman",
+        &["Multikicker:{R}"],
+        &["Creature"],
+        &["Ogre", "Shaman"],
+        DEATHFORGE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Life lost by both players together after Deathforge Shaman enters kicked
+/// `kicks` times (the target is whichever player the first legal answer picks).
+fn deathforge_damage(kicks: u32) -> i32 {
+    use engine::types::ability::{AbilityCost, AdditionalCost, AdditionalCostRepeatability};
+    use engine::types::game_state::CastPaymentMode;
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let shaman = scenario
+        .add_creature_to_hand_from_oracle(P0, "Deathforge Shaman", 4, 3, DEATHFORGE)
+        .with_mana_cost(ManaCost::Cost {
+            generic: 4,
+            shards: vec![ManaCostShard::Red],
+        })
+        .with_additional_cost(AdditionalCost::Kicker {
+            costs: vec![AbilityCost::Mana {
+                cost: ManaCost::Cost {
+                    generic: 0,
+                    shards: vec![ManaCostShard::Red],
+                },
+            }],
+            repeatability: AdditionalCostRepeatability::Repeatable,
+        })
+        .id();
+    for _ in 0..9 {
+        scenario.add_basic_land(P0, ManaColor::Red);
+    }
+    let mut runner = scenario.build();
+    let before = runner.state().players[0].life + runner.state().players[1].life;
+    let card = runner.state().objects[&shaman].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: shaman,
+            card_id: card,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast");
+    let mut paid = 0u32;
+    while let WaitingFor::OptionalCostChoice { .. } = &runner.state().waiting_for {
+        let pay = paid < kicks;
+        runner
+            .act(GameAction::DecideOptionalCost {
+                index: if pay { 0 } else { 1 },
+            })
+            .expect("multikicker");
+        if pay {
+            paid += 1;
+        } else {
+            break;
+        }
+    }
+    assert_eq!(paid, kicks, "reach guard: kicked {kicks} times");
+    answer_prompts(&mut runner);
+    assert_eq!(zone_of(&runner, shaman), Zone::Battlefield, "reach guard");
+    before - (runner.state().players[0].life + runner.state().players[1].life)
+}
+
+#[test]
+fn deathforge_shaman_kicked_twice_deals_four() {
+    assert_eq!(deathforge_damage(2), 4);
+}
+
+/// Controle: sem kicker, 0 de dano.
+#[test]
+fn deathforge_shaman_unkicked_deals_nothing() {
+    assert_eq!(deathforge_damage(0), 0);
+}
