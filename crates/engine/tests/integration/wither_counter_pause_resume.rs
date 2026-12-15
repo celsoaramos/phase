@@ -1510,21 +1510,24 @@ fn loyalty_cost_under_doubling_season_is_not_doubled() {
                 GIDEON_OF_THE_TRIALS_ORACLE,
             )
             .id();
-        if doubler {
-            scenario.add_creature_from_oracle(
-                P0,
-                "Vorinclex, Monstrous Raider",
-                6,
-                6,
-                VORINCLEX_ORACLE,
-            );
+        // CR 115.1: the [+1] targets a permanent ("prevent all damage target
+        // permanent would deal"); the doubler is that target.
+        let shield_target = if doubler {
+            scenario
+                .add_creature_from_oracle(P0, "Vorinclex, Monstrous Raider", 6, 6, VORINCLEX_ORACLE)
+                .id()
         } else {
-            scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON_ORACLE);
-        }
+            scenario
+                .add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON_ORACLE)
+                .id()
+        };
 
         let mut runner = scenario.build();
         give_priority(&mut runner, P0);
-        runner.activate(gideon, 0).resolve();
+        runner
+            .activate(gideon, 0)
+            .target_object(shield_target)
+            .resolve();
 
         assert!(
             matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
@@ -1578,11 +1581,17 @@ fn loyalty_cost_under_doubling_season_and_vorinclex_compounds_to_seven() {
         )
         .id();
     scenario.add_enchantment_from_oracle(P0, "Doubling Season", DOUBLING_SEASON_ORACLE);
-    scenario.add_creature_from_oracle(P0, "Vorinclex, Monstrous Raider", 6, 6, VORINCLEX_ORACLE);
+    // CR 115.1: the [+1] targets a permanent; Vorinclex is that target.
+    let shield_target = scenario
+        .add_creature_from_oracle(P0, "Vorinclex, Monstrous Raider", 6, 6, VORINCLEX_ORACLE)
+        .id();
 
     let mut runner = scenario.build();
     give_priority(&mut runner, P0);
-    runner.activate(gideon, 0).resolve();
+    runner
+        .activate(gideon, 0)
+        .target_object(shield_target)
+        .resolve();
 
     assert!(
         matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),

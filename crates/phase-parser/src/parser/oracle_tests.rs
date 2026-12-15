@@ -34490,14 +34490,17 @@ fn gideon_of_the_trials_emblem_full_parse() {
         "three loyalty abilities, got {:#?}",
         r.abilities
     );
+    // CR 609.7a + CR 615.2: "prevent all damage target permanent would deal"
+    // names the chosen permanent as the damage SOURCE — the same source-scoped
+    // shield as "dealt by target attacking creature" (Warning).
     assert!(matches!(
         r.abilities[0].effect.as_ref(),
-        Effect::Unimplemented { name, .. }
-            if name == "prevent_damage_recipient_target_role"
+        Effect::PreventDamage {
+            damage_source_filter: Some(TargetFilter::And { .. }),
+            ..
+        }
     ));
-    // The unsupported source-prevention clause must not demote either of the
-    // other loyalty abilities.
-    for def in r.abilities.iter().skip(1) {
+    for def in r.abilities.iter() {
         assert!(
             !has_unimplemented(def),
             "no residual Unimplemented node, got {:#?}",

@@ -104386,7 +104386,6 @@ fn prevent_unsupported_target_placements_fail_closed() {
         "Prevent all damage that would be dealt to this creature by target creature this turn.",
         "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",
-        "Prevent all damage target permanent would deal this turn.",
     ] {
         let ability = parse_effect_chain(text, AbilityKind::Spell);
         assert!(matches!(*ability.effect, Effect::Unimplemented { .. }), "{text}: {:?}", ability.effect);
@@ -104406,6 +104405,31 @@ fn prevent_unsupported_target_placements_fail_closed() {
                 }
             ),
             "{text}"
+        );
+    }
+}
+
+/// CR 609.7a + CR 615.2: a qualified permanent named before "would deal" is the
+/// shield's chosen SOURCE (Inquisitor's Snare, Gideon of the Trials); the bare
+/// "target creature" stays fail-closed above (Awe Strike's one-shot shape).
+#[test]
+fn prevent_damage_qualified_permanent_would_deal_is_source_scoped() {
+    for text in [
+        "Prevent all damage target permanent would deal this turn.",
+        "Prevent all damage target attacking or blocking creature would deal this turn.",
+    ] {
+        let ability = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(
+                &*ability.effect,
+                Effect::PreventDamage {
+                    target: TargetFilter::Any,
+                    damage_source_filter: Some(TargetFilter::And { .. }),
+                    ..
+                }
+            ),
+            "{text}: {:?}",
+            ability.effect
         );
     }
 }
