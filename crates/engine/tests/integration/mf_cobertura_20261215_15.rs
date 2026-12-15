@@ -509,3 +509,107 @@ fn glissa_sunseeker_spares_the_artifact_when_mana_differs() {
     assert_eq!(glissa_with_floating(1), Zone::Battlefield);
     assert_eq!(glissa_with_floating(3), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Linvala, Shield of Sea Gate — "… choose target nonland permanent an opponent
+// controls. Until your next turn, it can't attack or block, and its activated
+// abilities can't be activated." (CR 602.5 + CR 611.2a)
+// ---------------------------------------------------------------------------
+
+const LINVALA_SHIELD: &str = "Flying\nAt the beginning of combat on your turn, if you have a full party, choose target nonland permanent an opponent controls. Until your next turn, it can't attack or block, and its activated abilities can't be activated.";
+
+#[test]
+fn linvala_shield_of_sea_gate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Linvala, Shield of Sea Gate",
+        &["Flying"],
+        &["Creature"],
+        &["Angel", "Wizard"],
+        LINVALA_SHIELD,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn linvala_locks_the_permanent_until_its_controllers_next_turn() {
+    let pinger = "{T}: You gain 1 life.";
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_creature_from_oracle(P0, "Linvala, Shield of Sea Gate", 3, 3, LINVALA_SHIELD)
+        .with_subtypes(vec!["Angel", "Wizard"]);
+    scenario
+        .add_creature_from_oracle(P0, "Party Cleric", 1, 1, "")
+        .with_subtypes(vec!["Human", "Cleric"]);
+    scenario
+        .add_creature_from_oracle(P0, "Party Rogue", 1, 1, "")
+        .with_subtypes(vec!["Human", "Rogue"]);
+    scenario
+        .add_creature_from_oracle(P0, "Party Warrior", 1, 1, "")
+        .with_subtypes(vec!["Human", "Warrior"]);
+    let locked = scenario
+        .add_creature_from_oracle(P1, "Locked Healer", 1, 1, pinger)
+        .id();
+    let free = scenario
+        .add_creature_from_oracle(P1, "Free Healer", 1, 1, pinger)
+        .id();
+    for player in [P0, P1] {
+        for i in 0..3 {
+            scenario.add_card_to_library_top(player, &format!("Library Card {i}"));
+        }
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().active_player = P0;
+    runner.state_mut().turn_number = 3;
+    // Passa até o começo do combate de P0; o gatilho mira o Locked Healer.
+    for _ in 0..40 {
+        let state = runner.state();
+        if state.active_player == P1 && state.phase == Phase::PreCombatMain {
+            break;
+        }
+        match &state.waiting_for {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("no attack");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("no block");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{locked:?}")))
+                    .cloned()
+                    .or_else(|| actions.into_iter().next())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "no action at {:?} {:?}: {:?}",
+                            runner.state().active_player,
+                            runner.state().phase,
+                            runner.state().waiting_for
+                        )
+                    });
+                runner.act(pick).expect("answer");
+            }
+        }
+    }
+    let state = runner.state();
+    assert_eq!(
+        (state.active_player, state.phase),
+        (P1, Phase::PreCombatMain)
+    );
+    let activations: Vec<ObjectId> = engine::ai_support::legal_actions(state)
+        .into_iter()
+        .filter_map(|a| match a {
+            GameAction::ActivateAbility { source_id, .. } => Some(source_id),
+            _ => None,
+        })
+        .collect();
+    // No turno de P1 (antes do próximo turno de P0) o alvo segue travado.
+    assert!(!activations.contains(&locked), "{activations:?}");
+    // Controle: a outra criatura de P1 ativa normalmente.
+    assert!(activations.contains(&free), "{activations:?}");
+}

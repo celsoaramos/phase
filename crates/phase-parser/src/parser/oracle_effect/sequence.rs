@@ -3126,6 +3126,17 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return Some((ClauseBoundary::Comma, whitespace_len));
     }
 
+    // CR 602.5: "<it> can't attack or block, and its activated abilities can't
+    // be activated" (Linvala, Shield of Sea Gate) — the possessive prohibition is
+    // its own instruction on the same object, also after a leading duration.
+    if nom_primitives::scan_contains(&current_lower, "can't attack or block")
+        && tag::<_, _, OracleError<'_>>("and its activated abilities can't be activated")
+            .parse(trimmed_lower.as_str())
+            .is_ok()
+    {
+        return Some((ClauseBoundary::Comma, whitespace_len));
+    }
+
     if starts_prefix_clause(&current_lower) {
         return None;
     }
