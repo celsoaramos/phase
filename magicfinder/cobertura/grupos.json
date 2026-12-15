@@ -344,7 +344,6 @@
     "Illusionist's Gambit",
     "Conundrum Sphinx",
     "Dementia Sliver",
-    "Devouring Hellion",
     "Isperia the Inscrutable",
     "Jhoira's Timebug",
     "Nalfeshnee",
@@ -365,7 +364,6 @@
     "Midnight Crusader Shuttle",
     "Peer Pressure",
     "Sex Appeal",
-    "Skeletal Swarming",
     "The Golden Throne",
     "Titania's Song",
     "Vesuvan Drifter"
@@ -919,15 +917,6 @@
    "exemplo": "~ deals damage to any target equal to three times the number of creatures tapped this way.",
    "cartas": [
     "Burn at the Stake"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 97,
-   "frase": "~ deals N damage to target T and each other T with the same name as that T",
-   "exemplo": "~ deals 4 damage to target creature and each other creature with the same name as that creature.",
-   "cartas": [
-    "Homing Lightning"
    ],
    "tambem_em": []
   },
@@ -2002,15 +1991,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 217,
-   "frase": "as ~ enters, mill N cards for each time it was kicked",
-   "exemplo": "As ~ enters, mill three cards for each time it was kicked.",
-   "cartas": [
-    "Urborg Lhurgoyf"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 218,
    "frase": "as ~ enters, roll a N-sided die N. its base power becomes the N result and its base toughness becomes the N result",
    "exemplo": "As ~ enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.",
@@ -2457,15 +2437,6 @@
    "exemplo": "If ~ is still on the battlefield, put that Aura card onto the battlefield attached to it",
    "cartas": [
     "Auratouched Mage"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 270,
-   "frase": "if ~ would die, exile it instead",
-   "exemplo": "If ~ would die, exile it instead.",
-   "cartas": [
-    "Can't Stay Away"
    ],
    "tambem_em": []
   },
@@ -3849,15 +3820,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 440,
-   "frase": "{M}: target T loses N strike or swampwalk until end of turn",
-   "exemplo": "{T}: Target creature loses first strike or swampwalk until end of turn.",
-   "cartas": [
-    "Urborg"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 441,
    "frase": "{M}: the player whose turn it is may end the turn",
    "exemplo": "{T}: The player whose turn it is may end the turn.",
@@ -3908,15 +3870,6 @@
    "exemplo": "This spell costs {2} less to cast for each counter removed this way.",
    "cartas": [
     "Hierophant Bio-Titan"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 447,
-   "frase": "~ costs {M} less to cast for each other T cast this turn",
-   "exemplo": "This spell costs {3} less to cast for each other spell cast this turn.",
-   "cartas": [
-    "Thrasta, Tempest's Roar"
    ],
    "tambem_em": []
   },
@@ -4916,15 +4869,6 @@
    "exemplo": "Each instant and sorcery spell you cast costs {1} less to cast for each creature it targets.",
    "cartas": [
     "Battlefield Thaumaturge"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 564,
-   "frase": "each T you cast costs {M} less to cast if it has mutate",
-   "exemplo": "Each creature spell you cast costs {1} less to cast if it has mutate.",
-   "cartas": [
-    "Pollywog Symbiote"
    ],
    "tambem_em": []
   },
