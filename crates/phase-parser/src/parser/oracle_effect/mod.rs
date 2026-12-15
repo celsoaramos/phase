@@ -29347,30 +29347,58 @@ fn try_parse_radiance_color_fanout_damage_inner(
 
     // The remainder must be exactly the color fan-out suffix.
     let rem_lower = remainder.trim().trim_end_matches('.').trim().to_lowercase();
+    // CR 201.2: the same fan-out shape also names the target's NAME ("and
+    // each other creature with the same name as that creature", Homing
+    // Lightning) instead of its color.
     let matched = nom_on_lower(remainder.trim(), &rem_lower, |i| {
         let (i, _) = opt(tag::<_, _, OracleError<'_>>(",")).parse(i)?;
         let (i, _) = tag("and each other ").parse(i.trim_start())?;
         // Consume the fan-out noun (must be a type word — creature/enchantment/…)
-        // then the fixed "that shares a color with it" tail. The noun value is not
-        // needed: the fan-out reuses the primary target's typed filter.
-        let (i, _) =
-            take_until::<_, _, OracleError<'_>>(" that shares a color with it").parse(i)?;
-        let (i, _) = tag(" that shares a color with it").parse(i)?;
-        Ok((i, ()))
+        // then the fixed tail. The noun value is not needed: the fan-out reuses
+        // the primary target's typed filter.
+        alt((
+            value(
+                false,
+                (
+                    take_until::<_, _, OracleError<'_>>(" that shares a color with it"),
+                    tag(" that shares a color with it"),
+                ),
+            ),
+            value(
+                true,
+                (
+                    take_until(" with the same name as that "),
+                    tag(" with the same name as that "),
+                    alt((
+                        tag("creature"),
+                        tag("permanent"),
+                        tag("artifact"),
+                        tag("enchantment"),
+                        tag("planeswalker"),
+                    )),
+                ),
+            ),
+        ))
+        .parse(i)
     })
-    .map(|(_, rest)| rest.trim().is_empty())
-    .unwrap_or(false);
-    if !matched {
+    .filter(|(_, rest)| rest.trim().is_empty())
+    .map(|(same_name, _)| same_name);
+    let Some(same_name) = matched else {
         return None;
-    }
+    };
 
     // Build the fan-out filter: same object type as the target, restricted to
-    // color-sharers of the target, excluding the target itself.
+    // color-sharers (or same-named objects) of the target, excluding the
+    // target itself.
     let mut fanout = target_typed.clone();
-    fanout.properties.push(FilterProp::SharesQuality {
-        quality: SharedQuality::Color,
-        reference: Some(Box::new(TargetFilter::ParentTarget)),
-        relation: SharedQualityRelation::Shares,
+    fanout.properties.push(if same_name {
+        FilterProp::SameNameAsParentTarget
+    } else {
+        FilterProp::SharesQuality {
+            quality: SharedQuality::Color,
+            reference: Some(Box::new(TargetFilter::ParentTarget)),
+            relation: SharedQualityRelation::Shares,
+        }
     });
     fanout.properties.push(FilterProp::DistinctFrom {
         reference: Box::new(TargetFilter::ParentTarget),

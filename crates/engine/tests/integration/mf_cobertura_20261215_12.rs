@@ -271,3 +271,44 @@ fn pollywog_symbiote_does_not_discount_other_creatures() {
     // Controle: a mesma criatura sem mutar custa {3}{G} cheio.
     assert!(!pollywog_discounts("Reach, trample"));
 }
+
+// ---------------------------------------------------------------------------
+// Homing Lightning — "deals 4 damage to target creature and each other
+// creature with the same name as that creature." (CR 201.2)
+// ---------------------------------------------------------------------------
+
+const HOMING_LIGHTNING: &str = "Homing Lightning deals 4 damage to target creature and each other creature with the same name as that creature.";
+
+#[test]
+fn homing_lightning_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Homing Lightning", &[], &["Instant"], &[], HOMING_LIGHTNING);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn homing_lightning_hits_every_creature_with_the_targets_name_once() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = scenario.add_creature_from_oracle(P1, "Big Ox", 5, 5, "").id();
+    let twin = scenario.add_creature_from_oracle(P1, "Big Ox", 5, 5, "").id();
+    let my_twin = scenario.add_creature_from_oracle(P0, "Big Ox", 5, 5, "").id();
+    let other = scenario.add_creature_from_oracle(P1, "Hill Giant", 5, 5, "").id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Homing Lightning", true, HOMING_LIGHTNING)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Red, 3);
+    runner.cast(spell).target_object(target).commit();
+    runner.resolve_top();
+    let damage = |id: ObjectId| runner.state().objects[&id].damage_marked;
+    // O alvo leva 4 uma vez só (não 8), e todo "Big Ox" de qualquer lado leva 4.
+    assert_eq!(damage(target), 4);
+    assert_eq!(damage(twin), 4);
+    assert_eq!(damage(my_twin), 4);
+    // Controle: a criatura de outro nome não leva nada.
+    assert_eq!(damage(other), 0);
+}
