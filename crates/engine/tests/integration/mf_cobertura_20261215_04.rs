@@ -218,3 +218,67 @@ fn modify_memory_does_not_draw_when_you_control_one_creature() {
         "no draw"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Getaway Glamer — "+ {2} — Destroy target creature if no other creature has
+// greater power." (CR 208.1 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const GETAWAY_GLAMER: &str = "Spree (Choose one or more additional costs.)\n+ {1} — Exile target nontoken creature. Return it to the battlefield under its owner's control at the beginning of the next end step.\n+ {2} — Destroy target creature if no other creature has greater power.";
+
+#[test]
+fn getaway_glamer_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Getaway Glamer",
+        &["Spree"],
+        &["Instant"],
+        &[],
+        GETAWAY_GLAMER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P1 has a 4/4 and a 2/2, P0 a 3/3. Glamer's second mode targets `pick`.
+fn glamer_on(pick_big: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let big = scenario.add_creature(P1, "Big One", 4, 4).id();
+    let small = scenario.add_creature(P1, "Small One", 2, 2).id();
+    scenario.add_creature(P0, "Middle One", 3, 3);
+    for _ in 0..2 {
+        scenario.add_basic_land(P0, ManaColor::White);
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Getaway Glamer", true, GETAWAY_GLAMER)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let target = if pick_big { big } else { small };
+    runner
+        .cast(spell)
+        .modes(&[1])
+        .target_object(target)
+        .resolve();
+    (runner, big, small)
+}
+
+/// The creature with the greatest power is destroyed.
+#[test]
+fn getaway_glamer_destroys_the_creature_with_greatest_power() {
+    let (runner, big, small) = glamer_on(true);
+    assert_eq!(zone_of(&runner, big), Zone::Graveyard, "the 4/4 dies");
+    assert_eq!(zone_of(&runner, small), Zone::Battlefield);
+}
+
+/// Control: a creature with less power than another one survives.
+#[test]
+fn getaway_glamer_spares_a_creature_outpowered_by_another() {
+    let (runner, big, small) = glamer_on(false);
+    assert_eq!(
+        zone_of(&runner, small),
+        Zone::Battlefield,
+        "the 2/2 survives"
+    );
+    assert_eq!(zone_of(&runner, big), Zone::Battlefield);
+}

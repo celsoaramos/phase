@@ -6327,6 +6327,31 @@ pub(super) fn strip_routed_suffix_conditional(
             return (general(cond), text[..if_pos].trim().to_string());
         }
     }
+    // Fork (MagicFinder) — CR 208.1 + CR 608.2c: "Destroy target creature if no
+    // other creature has greater power" (Getaway Glamer). The target has the
+    // greatest power among creatures on the battlefield, ties included, as the
+    // instruction resolves.
+    if !ctx.in_trigger
+        && all_consuming(terminated(
+            tag::<_, _, OracleError<'_>>("no other creature has greater power"),
+            opt(char('.')),
+        ))
+        .parse(condition_text.trim())
+        .is_ok()
+    {
+        let greatest = crate::parser::oracle_target::superlative_property_filter_prop(
+            crate::types::ability::AggregateFunction::Max,
+            crate::types::ability::ObjectProperty::Power,
+            TargetFilter::Typed(TypedFilter::creature()),
+        );
+        let cond = referent_condition(
+            TargetFilter::Typed(TypedFilter::creature().properties(vec![greatest])),
+            ReferentTense::Present,
+            ObjectScope::Target,
+            None,
+        );
+        return (general(cond), text[..if_pos].trim().to_string());
+    }
     if !condition_text_is_rehomeable(condition_text) {
         return (None, text.to_string());
     }
