@@ -24912,6 +24912,12 @@ fn try_parse_gain_energy(
                     .ok()
                     .map(|(_, qty)| qty)
                     .map(|qty| QuantityExpr::Ref { qty })
+            })
+            // CR 107.14: the same count reader "draw cards equal to …" uses, so a
+            // typed population ("the number of artifact creatures you control" —
+            // Robobrain War Mind) reads here too.
+            .or_else(|| {
+                crate::parser::oracle_quantity::parse_cda_quantity_with_context(qty_text, ctx)
             })?;
         let amount = nom_quantity::parse_quantity_ref_complete(qty_text)
             .ok()

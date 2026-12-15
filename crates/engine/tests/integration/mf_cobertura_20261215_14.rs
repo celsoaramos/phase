@@ -437,3 +437,67 @@ fn grave_scrabbler_cast_for_madness_returns_a_creature_card() {
 fn grave_scrabbler_hard_cast_returns_nothing() {
     assert_eq!(grave_scrabbler_bear_zone(false), Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Robobrain War Mind / The Motherlode, Excavator — "you get an amount of {E}
+// equal to the number of <typed permanents> …" (CR 107.14): a energia lia só
+// populações simples ("creatures you control") e perdia "artifact creatures"
+// e "nonbasic lands that player controls".
+// ---------------------------------------------------------------------------
+
+const ROBOBRAIN_ETB: &str = "When this creature enters, you get an amount of {E} (energy counters) equal to the number of artifact creatures you control.";
+const MOTHERLODE_ETB: &str = "When The Motherlode enters, choose target opponent. You get an amount of {E} (energy counters) equal to the number of nonbasic lands that player controls.";
+
+#[test]
+fn energy_amount_cards_have_no_coverage_gaps() {
+    for (name, text) in [
+        ("Robobrain War Mind", ROBOBRAIN_ETB),
+        ("The Motherlode, Excavator", MOTHERLODE_ETB),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &["Creature"], &[], text);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+#[test]
+fn robobrain_war_mind_counts_only_artifact_creatures() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let robobrain = scenario
+        .add_creature_to_hand_from_oracle(P0, "Robobrain War Mind", 0, 5, ROBOBRAIN_ETB)
+        .as_artifact_creature()
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    scenario
+        .add_creature_from_oracle(P0, "Ornithopter", 0, 2, "")
+        .as_artifact_creature();
+    // Controle: criatura sem ser artefato não conta.
+    scenario.add_creature_from_oracle(P0, "Grizzly Bears", 2, 2, "");
+    let mut runner = scenario.build();
+    runner.cast(robobrain).commit();
+    runner.resolve_top();
+    answer_prompts(&mut runner);
+    // Ornithopter + o próprio Robobrain.
+    assert_eq!(runner.state().players[0].energy, 2);
+}
+
+#[test]
+fn the_motherlode_counts_the_chosen_opponents_nonbasic_lands() {
+    use engine::types::mana::ManaColor;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let motherlode = scenario
+        .add_creature_to_hand_from_oracle(P0, "The Motherlode, Excavator", 5, 5, MOTHERLODE_ETB)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    scenario.add_land_from_oracle(P1, "Watery Grave", "");
+    scenario.add_land_from_oracle(P1, "Steam Vents", "");
+    scenario.add_basic_land(P1, ManaColor::Blue);
+    // Controle: o terreno não básico do próprio jogador não conta.
+    scenario.add_land_from_oracle(P0, "Overgrown Tomb", "");
+    let mut runner = scenario.build();
+    runner.cast(motherlode).commit();
+    runner.resolve_top();
+    answer_prompts(&mut runner);
+    assert_eq!(runner.state().players[0].energy, 2);
+}
