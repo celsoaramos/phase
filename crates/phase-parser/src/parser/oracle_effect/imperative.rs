@@ -11237,11 +11237,42 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     // The candidate must consume the entire source descriptor and resolve to a
     // choosable spell on the stack — otherwise this is not the source-scoped
     // form (e.g. "target creature" recipient).
-    if rem.trim().is_empty() && filter_is_choosable_stack_source(&source_filter) {
-        Some(source_filter)
-    } else {
-        None
+    if !rem.trim().is_empty() {
+        return None;
     }
+    if filter_is_choosable_stack_source(&source_filter) {
+        return Some(source_filter);
+    }
+    // CR 609.7a + CR 615.2: a permanent named as the source ("prevent all damage
+    // target attacking or blocking creature would deal this turn" — Inquisitor's
+    // Snare; "… target permanent would deal" — Gideon of the Trials) is the same
+    // continuous source-scoped shield. The bare "target creature" leaf is left
+    // out: `is_oneshot_target_source_prevent_shape` reads exactly that shape as
+    // Awe Strike's one-shot "the next time" shield, and the two must not share
+    // a representation.
+    let source_scope = TargetFilter::And {
+        filters: vec![TargetFilter::ParentTargetSlot { index: 0 }, source_filter.clone()],
+    };
+    fn names_permanent(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::Typed(tf) => tf.type_filters.iter().any(|t| {
+                matches!(
+                    t,
+                    TypeFilter::Creature
+                        | TypeFilter::Permanent
+                        | TypeFilter::Artifact
+                        | TypeFilter::Enchantment
+                        | TypeFilter::Planeswalker
+                )
+            }),
+            TargetFilter::Or { filters } => {
+                !filters.is_empty() && filters.iter().all(names_permanent)
+            }
+            _ => false,
+        }
+    }
+    (names_permanent(&source_filter) && !is_oneshot_target_source_prevent_shape(&source_scope))
+        .then_some(source_filter)
 }
 
 /// CR 609.7a: A source-scope prevent's chosen source must be a choosable object
