@@ -8190,6 +8190,40 @@ fn try_parse_temporary_enters_with_additional_counters(
     }))
 }
 
+/// CR 601.2f + CR 611.2c: "Spells with the chosen name cost {N} less to cast"
+/// as a resolution-created effect (Cheering Fanatic: "choose a card name.
+/// Spells with the chosen name cost {1} less to cast this turn."). The static
+/// authority already lowers the line to `ModifyCost { spell_filter:
+/// HasChosenName }`; the grant rides `GrantStaticAbility` on `SelfRef` because
+/// `HasChosenName` reads the name persisted on the source by the preceding
+/// `Choose { CardName, persist: true }`. The lifetime ("this turn") is stamped
+/// by the chunk, as for `try_parse_temporary_enters_with_additional_counters`,
+/// and shares that family's known compromise: the grant ends early if the
+/// source leaves the battlefield.
+fn try_parse_chosen_name_spell_cost_grant(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
+    tag::<_, _, OracleError<'_>>("spells with the chosen name cost ")
+        .parse(tp.lower)
+        .ok()?;
+    let static_def = super::oracle_static::parse_static_line(tp.original)?;
+    let StaticMode::ModifyCost {
+        spell_filter: Some(TargetFilter::HasChosenName),
+        ..
+    } = &static_def.mode
+    else {
+        return None;
+    };
+    Some(parsed_clause(Effect::GenericEffect {
+        static_abilities: vec![StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(vec![ContinuousModification::GrantStaticAbility {
+                definition: Box::new(static_def.resolution_installed()),
+            }])],
+        duration: None,
+        target: Some(TargetFilter::SelfRef),
+        end_cost: None,
+    }))
+}
+
 fn try_parse_temporary_spell_cost_modification(tp: TextPair<'_>) -> Option<ParsedEffectClause> {
     // The "this turn" subject duration is the structural discriminator that
     // separates this temporary effect from a printed cost-mod static. The
@@ -15622,6 +15656,12 @@ fn parse_effect_clause_inner_with_damage_context(
     // +1/+1 counter on it" as a duration-bound effect (Arlinn, the Pack's Hope
     // [+1]'s recovered conjunct) rather than a printed static.
     if let Some(clause) = try_parse_temporary_enters_with_additional_counters(tp, ctx) {
+        return clause;
+    }
+
+    // CR 601.2f + CR 611.2c: "Spells with the chosen name cost {N} less to cast
+    // [this turn]" (Cheering Fanatic) — the chosen name lives on the source.
+    if let Some(clause) = try_parse_chosen_name_spell_cost_grant(tp) {
         return clause;
     }
 

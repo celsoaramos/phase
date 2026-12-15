@@ -768,3 +768,84 @@ fn teferis_moat_lets_other_colors_and_fliers_attack() {
     assert!(moat_allows_attack(ManaColor::Red, false));
     assert!(moat_allows_attack(ManaColor::Green, true));
 }
+
+// ---------------------------------------------------------------------------
+// Cheering Fanatic — "Whenever this creature attacks, choose a card name.
+// Spells with the chosen name cost {1} less to cast this turn." (CR 601.2f)
+// ---------------------------------------------------------------------------
+
+const CHEERING_FANATIC: &str = "Whenever this creature attacks, choose a card name. Spells with the chosen name cost {1} less to cast this turn.";
+
+#[test]
+fn cheering_fanatic_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Cheering Fanatic",
+        &[],
+        &["Creature"],
+        &["Goblin"],
+        CHEERING_FANATIC,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// O Fanático ataca e o jogador nomeia `named`. Depois, com só {R} na reserva,
+/// tenta conjurar "Spark" ({1}{R}, instantânea). Devolve se conseguiu.
+fn fanatic_then_cast_spark(named: &str) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let fanatic = scenario
+        .add_creature_from_oracle(P0, "Cheering Fanatic", 2, 2, CHEERING_FANATIC)
+        .id();
+    let spark = scenario
+        .add_spell_to_hand_from_oracle(P0, "Spark", true, "You gain 1 life.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let mut runner = scenario.build();
+    // CR 201.4: o domínio de "nomeie uma carta" é a referência de cartas.
+    runner.state_mut().all_card_names =
+        vec!["Spark".to_string(), "Lightning Bolt".to_string()].into();
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(fanatic, engine::game::combat::AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Fanatic attacks");
+    for _ in 0..16 {
+        let waiting = runner.state().waiting_for.clone();
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        assert!(matches!(waiting, WaitingFor::NamedChoice { .. }), "{waiting:?}");
+        runner
+            .act(GameAction::ChooseOption {
+                choice: named.to_string(),
+            })
+            .expect("name a card");
+    }
+    fund(&mut runner, ManaType::Red, 1);
+    try_cast(&mut runner, spark)
+}
+
+#[test]
+fn cheering_fanatic_reduces_the_named_spell() {
+    assert!(fanatic_then_cast_spark("Spark"));
+}
+
+/// Controle: nomeada outra carta, a mágica custa o preço cheio e não sai com {R}.
+#[test]
+fn cheering_fanatic_does_not_reduce_other_names() {
+    assert!(!fanatic_then_cast_spark("Lightning Bolt"));
+}
