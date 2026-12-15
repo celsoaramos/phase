@@ -1899,7 +1899,22 @@ pub(super) fn parse_continuous_modifications_for(
         // "loses all creature types" maps to no keyword: its layer-4 removal
         // comes from `scan_loss_enumeration` (CR 205.1a + CR 613.1d).
         for part in split_keyword_list(keyword_text.trim().trim_end_matches('.')) {
-            if let Some(kw) = map_keyword(part.trim().trim_end_matches('.')) {
+            let part = part.as_ref().trim().trim_end_matches('.');
+            let part_lower = part.to_lowercase();
+            // CR 702.14a: "loses all landwalk abilities" (Hammerheim) — every
+            // landwalk variant. `RemoveKeyword` removes by keyword
+            // discriminant (`keyword_matches_removal`), so one `Landwalk` entry
+            // strips Islandwalk, Swampwalk, nonbasic landwalk and the rest.
+            if all_consuming(tag::<_, _, OracleError<'_>>("all landwalk abilities"))
+                .parse(part_lower.as_str())
+                .is_ok()
+            {
+                modifications.push(ContinuousModification::RemoveKeyword {
+                    keyword: Keyword::Landwalk(String::new()),
+                });
+                continue;
+            }
+            if let Some(kw) = map_keyword(part) {
                 modifications.push(ContinuousModification::RemoveKeyword { keyword: kw });
             }
         }

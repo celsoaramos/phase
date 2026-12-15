@@ -1047,3 +1047,42 @@ fn repulsive_mutation_paid_lets_the_spell_resolve() {
         .expect("pay");
     assert_eq!(zone_of(&runner, bear), Zone::Stack);
 }
+
+// ---------------------------------------------------------------------------
+// Hammerheim — "{T}: Target creature loses all landwalk abilities until end of
+// turn." (CR 702.14a)
+// ---------------------------------------------------------------------------
+
+const HAMMERHEIM: &str = "{T}: Add {R}.\n{T}: Target creature loses all landwalk abilities until end of turn.";
+
+#[test]
+fn hammerheim_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Hammerheim", &[], &["Legendary", "Land"], &[], HAMMERHEIM);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn hammerheim_strips_every_landwalk_from_the_target() {
+    use engine::types::keywords::{Keyword, KeywordKind};
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let hammerheim = scenario.add_land_from_oracle(P0, "Hammerheim", HAMMERHEIM).id();
+    let walker = scenario
+        .add_creature_from_oracle(P1, "Bog Walker", 2, 2, "Swampwalk\nIslandwalk\nFlying")
+        .id();
+    let other = scenario
+        .add_creature_from_oracle(P1, "Other Walker", 2, 2, "Swampwalk")
+        .id();
+    let mut runner = scenario.build();
+    let has_landwalk =
+        |runner: &GameRunner, id| runner.state().objects[&id].has_keyword_kind(KeywordKind::Landwalk);
+    assert!(has_landwalk(&runner, walker), "reach guard");
+    runner.activate(hammerheim, 1).target_object(walker).resolve();
+    assert!(!has_landwalk(&runner, walker), "every landwalk is gone");
+    assert!(
+        runner.state().objects[&walker].has_keyword(&Keyword::Flying),
+        "other keywords stay"
+    );
+    // Controle: a outra criatura, que não foi alvo, segue com a dela.
+    assert!(has_landwalk(&runner, other));
+}
