@@ -11076,6 +11076,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -11960,6 +11961,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -14491,6 +14493,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
@@ -15584,6 +15587,14 @@ pub enum QuantityRef {
     /// 0 outside cost/trigger resolution, whereas this one is correct any time
     /// the resolver has a `source_id` (cost payment, ability resolution, etc.).
     SelfManaValue,
+    /// CR 702.140: The number of times the source permanent has mutated —
+    /// "where X is the number of times this creature has mutated" (Auspicious
+    /// Starrix, Archipelagore, Huntmaster Liger, Insatiable Hemophage). Read
+    /// from the merged permanent's component list: every mutation adds one
+    /// component (CR 730.2), and no rule removes a single component from a
+    /// merged permanent while it stays on the battlefield. A non-mutated
+    /// object reads 0.
+    TimesMutated,
     /// CR 202.3: Aggregate query (max/min/sum) over a property of objects in the
     /// zones the `filter` declares (battlefield by default; e.g. an `InZone`
     /// graveyard filter aggregates over the graveyard). The resolver scans
@@ -16486,6 +16497,7 @@ impl QuantityRef {
             | QuantityRef::ObjectTypelineComponentCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::TimesMutated
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -16654,6 +16666,7 @@ impl QuantityRef {
             | QuantityRef::TargetControllerCounter { .. }
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::TimesMutated
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }
@@ -16767,6 +16780,7 @@ impl QuantityRef {
             | QuantityRef::ObjectTypelineComponentCount { .. }
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
+            | QuantityRef::TimesMutated
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -17697,6 +17711,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         QuantityRef::TargetObjectManaValue { .. }
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -31769,6 +31784,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }

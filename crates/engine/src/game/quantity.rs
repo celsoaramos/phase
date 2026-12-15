@@ -2629,6 +2629,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::PropertyAggregate(_)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -2995,6 +2996,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -3282,6 +3284,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::ObjectManaValue { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
+        // CR 730.2: the merge structure is not a characteristic.
+        QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
         // CR 202.3 + CR 115.1: mana value of the object chosen for this ref's own
         // target slot, whose candidates are `filter`.
         QuantityRef::TargetObjectManaValue { filter } => CharacteristicKinds::MANA_COST
@@ -3636,6 +3640,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectTypelineComponentCount { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -6341,6 +6346,15 @@ fn resolve_ref(
                     source_lki_for_context(state, &ctx)
                         .map(|lki| u32_to_i32_saturating(lki.mana_value))
                 })
+                .unwrap_or(0)
+        }
+        // CR 702.140 + CR 730.2: number of times the source has mutated. The
+        // merged permanent lists itself plus one component per mutation; the
+        // trigger may also run from a component's id, so look up the merged
+        // permanent that holds it.
+        QuantityRef::TimesMutated => {
+            source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
+                .map(|object| times_mutated(state, object))
                 .unwrap_or(0)
         }
         // Aggregate over objects matching `filter` in its zone; id population
@@ -31840,4 +31854,26 @@ mod intensity_tests {
             4
         );
     }
+}
+
+/// CR 702.140 + CR 730.2: how many times `object` (or the merged permanent that
+/// absorbed it) has mutated. Each mutation adds exactly one component to the
+/// merged permanent's list, which also holds the original creature.
+fn times_mutated(state: &GameState, object: &GameObject) -> i32 {
+    use crate::game::game_object::MergeKind;
+    let count = |host: &GameObject| -> i32 {
+        if host.merge_kind == Some(MergeKind::Mutate) {
+            i32::try_from(host.merged_components.len().saturating_sub(1)).unwrap_or(i32::MAX)
+        } else {
+            0
+        }
+    };
+    if !object.merged_components.is_empty() {
+        return count(object);
+    }
+    state
+        .objects
+        .values()
+        .find(|host| host.id != object.id && host.merged_components.contains(&object.id))
+        .map_or(0, count)
 }

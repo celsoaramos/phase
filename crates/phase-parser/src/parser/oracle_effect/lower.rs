@@ -14780,6 +14780,20 @@ fn parse_where_x_quantity_with_owner(
     {
         return bound.ok().map(|qty| QuantityExpr::Ref { qty });
     }
+    // CR 702.140 + CR 730.2: "the number of times this creature has mutated"
+    // (Auspicious Starrix, Huntmaster Liger) counts the source's mutations.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("the number of times "),
+        alt((tag("this creature"), tag("~"))),
+        tag(" has mutated"),
+    ))
+    .parse(expression_lower)
+    .is_ok()
+    {
+        return Some(QuantityExpr::Ref {
+            qty: QuantityRef::TimesMutated,
+        });
+    }
     // CR 701.54a + CR 208.1: the ability controller's current Ring-bearer.
     if all_consuming((
         tag::<_, _, OracleError<'_>>("your ring-bearer"),

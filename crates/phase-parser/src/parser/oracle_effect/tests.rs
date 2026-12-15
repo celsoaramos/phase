@@ -6871,9 +6871,19 @@ fn where_x_times_kicked_uses_kicker_count() {
 }
 
 #[test]
-fn where_x_unknown_times_clause_remains_unparsed() {
+fn where_x_times_mutated_reads_the_mutation_count() {
     assert_eq!(
         parse_where_x_quantity_expression("the number of times this creature has mutated"),
+        Some(QuantityExpr::Ref {
+            qty: QuantityRef::TimesMutated
+        })
+    );
+}
+
+#[test]
+fn where_x_unknown_times_clause_remains_unparsed() {
+    assert_eq!(
+        parse_where_x_quantity_expression("the number of times this creature has attacked"),
         None
     );
 }

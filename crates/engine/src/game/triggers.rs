@@ -20876,6 +20876,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::PlayerCount { .. }
         | QuantityRef::PlayerCounter { .. }
         | QuantityRef::SelfManaValue
+        | QuantityRef::TimesMutated
         | QuantityRef::Devotion { .. }
         // Turtle Team-Up: global command-zone pile census — binds identically
         // on both legs (not resolution-scoped like the linked-exile family).

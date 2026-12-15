@@ -3684,6 +3684,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc
         }
         QuantityRef::SelfManaValue => Axes::NONE,
+        QuantityRef::TimesMutated => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
             scan_property_aggregate_source(aggregate.source(), mode)
         }
