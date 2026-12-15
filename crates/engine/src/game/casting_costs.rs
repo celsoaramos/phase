@@ -23712,9 +23712,22 @@ pub(super) fn max_x_value_excluding(
     // when the printed cost has none. In that shape `formula_max`, calculated
     // from the complete pending cost, is the finite authority; use the existing
     // bounded search instead of an unbounded exponential probe.
+    // CR 601.2b + CR 601.2c: X is announced before targets are chosen, so a
+    // discount that depends on the targets (Lullmage's Domination) is priced at
+    // its best case here; payment checks the chosen targets.
+    let targets_unchosen = pending.ability.targets.is_empty();
     let predicate = |x| {
-        super::casting::recompute_pending_mana_total(state, player, pending, Some(x)).mana_value()
-            <= available
+        let total = targets_unchosen
+            .then(|| {
+                super::casting::preview_mana_total_with_unchosen_targets_for_x(
+                    state, player, pending, x,
+                )
+            })
+            .flatten()
+            .unwrap_or_else(|| {
+                super::casting::recompute_pending_mana_total(state, player, pending, Some(x))
+            });
+        total.mana_value() <= available
     };
     if cost_has_x(base_cost) {
         largest_x_satisfying(formula_max, predicate)

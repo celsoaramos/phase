@@ -10911,6 +10911,30 @@ fn parse_ownership_or_controller_suffix(
             });
             return own_ctrl_offset + (own_ctrl.len() - rest.len());
         }
+        // CR 109.4 + CR 404.1: "whose controller has <N> or more cards in their
+        // graveyard" (Lullmage's Domination) — the per-player graveyard-size
+        // attribute, read on the target's controller.
+        if let Ok((rest, n)) = delimited(
+            tag::<_, _, OracleError<'_>>("has "),
+            nom_primitives::parse_number,
+            tag(" or more cards in their graveyard"),
+        )
+        .parse(predicate)
+        {
+            if let Ok(value) = i32::try_from(n) {
+                properties.push(FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::PlayerAttribute {
+                        relation: PlayerRelation::All,
+                        attr: Box::new(QuantityRef::GraveyardSize {
+                            player: crate::types::ability::PlayerScope::ScopedPlayer,
+                        }),
+                        comparator: Comparator::GE,
+                        value: Box::new(QuantityExpr::Fixed { value }),
+                    }),
+                });
+                return own_ctrl_offset + (own_ctrl.len() - rest.len());
+            }
+        }
     }
 
     let (ctrl, ctrl_len) = bind_population_controller_suffix(text, ctx).unwrap_or((None, 0));

@@ -379,3 +379,69 @@ fn elfhame_sanctuary_declined_still_draws() {
     assert_eq!(hand, 1);
     assert!(!forest_in_hand);
 }
+
+// ---------------------------------------------------------------------------
+// Lullmage's Domination — "This spell costs {3} less to cast if it targets a
+// creature whose controller has eight or more cards in their graveyard."
+// (CR 601.2f + CR 109.4)
+// ---------------------------------------------------------------------------
+
+const LULLMAGES_DOMINATION: &str = "This spell costs {3} less to cast if it targets a creature whose controller has eight or more cards in their graveyard.\nGain control of target creature with mana value X.";
+
+#[test]
+fn lullmages_domination_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Lullmage's Domination",
+        &[],
+        &["Sorcery"],
+        &[],
+        LULLMAGES_DOMINATION,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P1 tem `graveyard` cartas no cemitério e um Urso de valor de mana 2; P0 tem
+/// só {U}{U} e conjura a Domination com X = 2 mirando o Urso. Devolve se P0
+/// ficou com o Urso.
+fn lullmage_steals_with_uu(graveyard: usize) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario
+        .add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    for i in 0..graveyard {
+        scenario.add_creature_to_graveyard(P1, &format!("Dead {i}"), 1, 1);
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Lullmage's Domination", false, LULLMAGES_DOMINATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Blue, 2);
+    let cast = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        runner.cast(spell).x(2).target_object(bear).commit();
+    }))
+    .is_ok();
+    if !cast {
+        return false;
+    }
+    runner.resolve_top();
+    runner.state().objects[&bear].controller == P0
+}
+
+#[test]
+fn lullmages_domination_costs_three_less_against_a_full_graveyard() {
+    assert!(lullmage_steals_with_uu(8));
+}
+
+#[test]
+fn lullmages_domination_full_price_below_eight_cards() {
+    assert!(!lullmage_steals_with_uu(7));
+}

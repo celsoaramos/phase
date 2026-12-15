@@ -14399,6 +14399,36 @@ pub(super) fn replicate_mana_total_with_unchosen_targets(
     pending: &PendingCast,
     ctx: &CostFinalizeContext,
 ) -> Option<ManaCost> {
+    mana_total_with_unchosen_targets_for_x(state, player, pending, pending.ability.chosen_x, ctx)
+}
+
+/// [`mana_total_with_unchosen_targets_for_x`] in the preview context (the X cap).
+pub(super) fn preview_mana_total_with_unchosen_targets_for_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    x: u32,
+) -> Option<ManaCost> {
+    mana_total_with_unchosen_targets_for_x(
+        state,
+        player,
+        pending,
+        Some(x),
+        &CostFinalizeContext::PREVIEW,
+    )
+}
+
+/// CR 601.2b + CR 601.2f: X is announced before targets are chosen. Price the
+/// best possible target-dependent discounts for a candidate `x` (the X cap is
+/// an upper bound; payment still checks the chosen targets). `None` when the
+/// spell has no target-dependent reduction.
+pub(super) fn mana_total_with_unchosen_targets_for_x(
+    state: &GameState,
+    player: PlayerId,
+    pending: &PendingCast,
+    x: Option<u32>,
+    ctx: &CostFinalizeContext,
+) -> Option<ManaCost> {
     if !target_dependent_cost_reduction_present(
         state,
         player,
@@ -14424,11 +14454,7 @@ pub(super) fn replicate_mana_total_with_unchosen_targets(
         CollectedCostFloors::collect_target_independent(&view),
     );
     Some(recompute_pending_mana_total_using(
-        &view,
-        pending,
-        pending.ability.chosen_x,
-        ctx,
-        &collected,
+        &view, pending, x, ctx, &collected,
     ))
 }
 
