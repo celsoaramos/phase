@@ -288,3 +288,94 @@ fn ghostfire_blade_still_costs_three_for_a_colored_creature() {
     // Controle: com {3} a mesma criatura verde é equipada.
     assert!(ghostfire_equip(false, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Elfhame Sanctuary — "At the beginning of your upkeep, you may search your
+// library for a basic land card … If you do, you skip your draw step this
+// turn." (CR 614.10)
+// ---------------------------------------------------------------------------
+
+const ELFHAME_SANCTUARY: &str = "At the beginning of your upkeep, you may search your library for a basic land card, reveal that card, put it into your hand, then shuffle. If you do, you skip your draw step this turn.";
+
+#[test]
+fn elfhame_sanctuary_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Elfhame Sanctuary",
+        &[],
+        &["Enchantment"],
+        &[],
+        ELFHAME_SANCTUARY,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Upkeep de P0 com a Sanctuary; `search` aceita ou recusa a busca. Devolve
+/// (cartas na mão na fase principal, Floresta foi para a mão).
+fn elfhame_upkeep(search: bool) -> (usize, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::Untap);
+    scenario.add_enchantment_from_oracle(P0, "Elfhame Sanctuary", ELFHAME_SANCTUARY);
+    scenario.add_card_to_library_top(P0, "Filler One");
+    scenario.add_card_to_library_top(P0, "Filler Two");
+    let forest = scenario
+        .add_land_to_library_top(P0, "Forest")
+        .with_subtypes(vec!["Forest"])
+        .id();
+    scenario.add_card_to_library_top(P0, "Filler Three");
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&forest).unwrap();
+        obj.card_types
+            .supertypes
+            .push(engine::types::card_type::Supertype::Basic);
+        obj.base_card_types = obj.card_types.clone();
+    }
+    runner.state_mut().active_player = P0;
+    // CR 103.8a: fora do 1º turno, para a compra normal acontecer.
+    runner.state_mut().turn_number = 3;
+    runner.advance_to_phase(Phase::Upkeep);
+    for _ in 0..24 {
+        match &runner.state().waiting_for {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: search })
+                    .expect("decide");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::SelectCards { cards } if cards.contains(&forest)))
+                    .cloned()
+                    .or_else(|| actions.into_iter().next())
+                    .expect("an action");
+                runner.act(pick).expect("answer");
+            }
+        }
+    }
+    for _ in 0..16 {
+        if runner.state().phase == Phase::PreCombatMain {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass to main");
+    }
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+    let hand = runner.state().players[0].hand.len();
+    (hand, zone_of(&runner, forest) == Zone::Hand)
+}
+
+#[test]
+fn elfhame_sanctuary_search_skips_the_draw_step() {
+    assert_eq!(elfhame_upkeep(true), (1, true));
+}
+
+#[test]
+fn elfhame_sanctuary_declined_still_draws() {
+    let (hand, forest_in_hand) = elfhame_upkeep(false);
+    assert_eq!(hand, 1);
+    assert!(!forest_in_hand);
+}

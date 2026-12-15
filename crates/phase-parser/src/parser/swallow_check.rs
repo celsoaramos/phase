@@ -6859,6 +6859,26 @@ fn detect_duration_this_turn(
     if total_this_turn > 0 && total_this_turn == case_solve_this_turn {
         return;
     }
+    // CR 614.10: "skip your draw step this turn" lowers to a next-occurrence
+    // `SkipNextStep` on the draw step — the "this turn" names which draw step
+    // (Elfhame Sanctuary), not an effect duration.
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if total_this_turn == 1
+        && cleaned.contains("skip your draw step this turn")
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::SkipNextStep {
+                    step: crate::types::ability::StepSkipTarget::Step(
+                        crate::types::phase::Phase::Draw
+                    ),
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // CR 603.4 / CR 307.5: "Activate only if ... this turn" routes the clause
     // to an `ActivationRestriction::RequiresCondition`; "this turn" there
     // scopes the activation condition, never an effect duration. Exempt ONLY

@@ -19126,6 +19126,31 @@ fn try_parse_skip_next_step(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEf
         }
     }
 
+    // CR 614.10: "[you ]skip your draw step this turn" (Elfhame Sanctuary, read
+    // in your upkeep) names this turn's still-upcoming draw step — the next
+    // occurrence of it. Only the draw step is accepted: it is the one step a
+    // "this turn" skip can name from an upkeep trigger.
+    if let Some((step, rest)) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = alt((
+            tag::<_, _, OracleError<'_>>("you skip your "),
+            tag("skip your "),
+        ))
+        .parse(input)?;
+        let (input, step) =
+            value(StepSkipTarget::Step(Phase::Draw), tag("draw step")).parse(input)?;
+        let (input, _) = tag(" this turn").parse(input)?;
+        Ok((input, step))
+    }) {
+        if rest.trim().trim_end_matches('.').is_empty() {
+            return Some(parsed_clause(Effect::SkipNextStep {
+                target: TargetFilter::Controller,
+                step,
+                count: QuantityExpr::Fixed { value: 1 },
+                scope: SkipScope::NextOccurrence,
+            }));
+        }
+    }
+
     // CR 614.10 + CR 614.10a + CR 502.3: "Skip the [step] step of that turn" —
     // the current-turn-anaphor sibling of the "skip your next [step] step" form
     // above. Printed on extra-turn spells that take an extra turn, then skip a
