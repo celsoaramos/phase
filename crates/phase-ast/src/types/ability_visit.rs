@@ -1602,6 +1602,7 @@ pub(crate) fn static_condition(condition: &$($mut_)? StaticCondition, v: &mut im
         | StaticCondition::SourceIsBlocked
         | StaticCondition::IsMonarch { .. }
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::IsDefendingPlayer { .. }
         | StaticCondition::HasBoon { .. }

@@ -6034,6 +6034,7 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
         SC::Unrecognized { .. } => "unrecognized".into(),
         SC::DuringYourTurn => "during your turn".into(),
         SC::DuringYourEndStep => "during your end step".into(),
+        SC::DuringOpponentsEndStep => "during each opponent's end step".into(),
         SC::DuringOpponentsTurn => "during an opponent's turn".into(),
         SC::SharesColorWithMostCommonColorAmongPermanents => {
             "shares a color with the most common color among all permanents".into()
@@ -13468,6 +13469,7 @@ fn static_condition_feature(cond: &StaticCondition) -> (&'static str, FeatureSup
         StaticCondition::FirstCombatPhaseOfTurn => ("FirstCombatPhaseOfTurn", Handled),
         StaticCondition::DuringOpponentsTurn => ("DuringOpponentsTurn", Handled),
         StaticCondition::DuringYourEndStep => ("DuringYourEndStep", Handled),
+        StaticCondition::DuringOpponentsEndStep => ("DuringOpponentsEndStep", Handled),
         StaticCondition::DayNightIs { .. } => ("DayNightIs", Handled),
         StaticCondition::SharesColorWithMostCommonColorAmongPermanents => {
             ("SharesColorWithMostCommonColorAmongPermanents", Handled)

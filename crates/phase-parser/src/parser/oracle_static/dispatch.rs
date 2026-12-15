@@ -4313,6 +4313,19 @@ pub(crate) fn parse_static_line_inner(
         return Some(def);
     }
 
+    // CR 601.3b + CR 513.1: "During each opponent's end step, you may cast
+    // [type] spells as though they had flash." (Final-Word Phantom) — the same
+    // flash grant, gated on an opponent's end step.
+    if let Some(rest) = nom_tag_tp(&tp, "during each opponent's end step, ")
+        .or_else(|| nom_tag_tp(&tp, "during each opponent\u{2019}s end step, "))
+    {
+        if let Some(mut def) = parse_cast_as_though_flash_static(&rest, rest.original) {
+            def.condition = Some(StaticCondition::DuringOpponentsEndStep);
+            def.description = Some(text.to_string());
+            return Some(def);
+        }
+    }
+
     // --- "[Type] spells you cast [from zone] have [keyword]" (CR 702.51a) ---
     // E.g., "Creature spells you cast have convoke."
     // Also: "Creature cards you own that aren't on the battlefield have flash."

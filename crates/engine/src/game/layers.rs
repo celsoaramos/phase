@@ -2466,6 +2466,7 @@ fn static_condition_uses_object_population(condition: &StaticCondition) -> bool 
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -2648,6 +2649,7 @@ fn static_condition_characteristic_reads_at(
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -2790,6 +2792,7 @@ fn entered_object_perturbs_static_condition(
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
         | StaticCondition::SourceExertedThisTurn
@@ -3121,6 +3124,19 @@ fn evaluate_condition_inner(
             });
             state.phase == crate::types::phase::Phase::End
                 && state.active_player == source_controller
+        }
+        // CR 513.1 + CR 102.1: "During each opponent's end step" — the End
+        // phase of a turn whose active player is an opponent of the controller.
+        StaticCondition::DuringOpponentsEndStep => {
+            let source_controller = context.ability_holder.unwrap_or_else(|| {
+                state
+                    .objects
+                    .get(&source_id)
+                    .map(|obj| obj.controller)
+                    .unwrap_or(controller)
+            });
+            state.phase == crate::types::phase::Phase::End
+                && super::players::is_opponent(state, source_controller, state.active_player)
         }
         // CR 500.8 + CR 506.1 + CR 608.2c: the first combat phase of the turn
         // must be the phase in progress (shared predicate; the composed
@@ -6013,6 +6029,7 @@ fn static_condition_reads_life(condition: &StaticCondition) -> bool {
         | StaticCondition::DuringYourTurn
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
         | StaticCondition::SourceEnteredThisTurn
         | StaticCondition::SourceHasDealtDamage { .. }
@@ -6117,6 +6134,7 @@ fn static_condition_reads_monarch(condition: &StaticCondition) -> bool {
         | StaticCondition::TopOfLibraryMatches { .. }
         | StaticCondition::RecipientMatchesFilter { .. } => false,
         StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | // Payload-free conditions — none read the monarch family. Enumerated

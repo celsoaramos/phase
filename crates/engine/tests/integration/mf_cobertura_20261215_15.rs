@@ -100,7 +100,6 @@ fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
         .is_ok()
 }
 
-
 // ---------------------------------------------------------------------------
 // Relic Axe — "Equipped creature gets +1/+1. If it's a Warrior, it gets +2/+1
 // instead." (CR 613.4c). Antes a frase do "instead" virava um bônus na
@@ -132,11 +131,19 @@ fn relic_axe_bonus(warrior: bool) -> (i32, i32) {
     let mut runner = scenario.build();
     let state = runner.state_mut();
     state.objects.get_mut(&axe).unwrap().attached_to = Some(AttachTarget::Object(holder));
-    state.objects.get_mut(&holder).unwrap().attachments.push(axe);
+    state
+        .objects
+        .get_mut(&holder)
+        .unwrap()
+        .attachments
+        .push(axe);
     state.layers_dirty.mark_full();
     engine::game::layers::evaluate_layers(runner.state_mut());
     let obj = &runner.state().objects[&holder];
-    (obj.power.unwrap_or_default(), obj.toughness.unwrap_or_default())
+    (
+        obj.power.unwrap_or_default(),
+        obj.toughness.unwrap_or_default(),
+    )
 }
 
 #[test]
@@ -147,4 +154,59 @@ fn relic_axe_gives_a_warrior_plus_two_plus_one() {
 #[test]
 fn relic_axe_gives_a_non_warrior_plus_one_plus_one() {
     assert_eq!(relic_axe_bonus(false), (2, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Final-Word Phantom — "During each opponent's end step, you may cast spells
+// as though they had flash." (CR 601.3b + CR 513.1)
+// ---------------------------------------------------------------------------
+
+const FINAL_WORD_PHANTOM: &str =
+    "Flash\nFlying\nDuring each opponent's end step, you may cast spells as though they had flash.";
+
+#[test]
+fn final_word_phantom_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Final-Word Phantom",
+        &["Flash", "Flying"],
+        &["Creature"],
+        &["Spirit"],
+        FINAL_WORD_PHANTOM,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controla a Phantom e tenta conjurar um feitiço de custo zero com a
+/// prioridade, na fase dada e no turno de `active`.
+fn phantom_lets_sorcery(phase: Phase, active: engine::types::player::PlayerId) -> bool {
+    let free = ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    };
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(phase);
+    scenario.add_creature_from_oracle(P0, "Final-Word Phantom", 2, 2, FINAL_WORD_PHANTOM);
+    let sorcery = scenario
+        .add_spell_to_hand_from_oracle(P0, "Late Sorcery", false, "You gain 1 life.")
+        .with_mana_cost(free)
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().active_player = active;
+    runner.state_mut().waiting_for = WaitingFor::Priority { player: P0 };
+    try_cast(&mut runner, sorcery)
+}
+
+#[test]
+fn final_word_phantom_flashes_sorceries_in_an_opponents_end_step() {
+    assert!(phantom_lets_sorcery(Phase::End, P1));
+}
+
+#[test]
+fn final_word_phantom_does_not_flash_in_its_controllers_end_step() {
+    assert!(!phantom_lets_sorcery(Phase::End, P0));
+}
+
+#[test]
+fn final_word_phantom_does_not_flash_in_an_opponents_main_phase() {
+    assert!(!phantom_lets_sorcery(Phase::PreCombatMain, P1));
 }

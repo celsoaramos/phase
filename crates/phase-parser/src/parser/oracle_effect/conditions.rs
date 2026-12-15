@@ -9459,6 +9459,7 @@ pub(crate) fn static_condition_to_ability_condition(
         // lowering it to `Not(IsYourTurn)`, which would be wrong in 2HG.
         | StaticCondition::DuringOpponentsTurn
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         // CR 508.6 + CR 608.2: no `AbilityCondition` equivalent on either scope;
         // `None` for DIFFERENT reasons.
         //
@@ -9551,6 +9552,7 @@ fn source_zone_ability_condition(sc: &StaticCondition) -> Option<AbilityConditio
         | StaticCondition::SourceIsAttacking
         | StaticCondition::SourceIsBlocking
         | StaticCondition::DuringYourEndStep
+        | StaticCondition::DuringOpponentsEndStep
         | StaticCondition::SourceCaseSolved
         | StaticCondition::RecipientBlockingOrBlockedBy { .. }
         | StaticCondition::SourceIsBlocked

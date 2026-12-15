@@ -1279,6 +1279,7 @@ impl<'a> ZoneConditionNode<'a> {
             | StaticCondition::FirstCombatPhaseOfTurn
             | StaticCondition::DuringOpponentsTurn
             | StaticCondition::DuringYourEndStep
+            | StaticCondition::DuringOpponentsEndStep
             | StaticCondition::SharesColorWithMostCommonColorAmongPermanents
             | StaticCondition::SourceEnteredThisTurn
             | StaticCondition::SourceHasDealtDamage { .. }
@@ -7775,7 +7776,10 @@ fn parse_bonus_with_subtype_instead(text: &str, lower: &str) -> Option<Vec<Stati
         return None;
     }
     Some(vec![
-        narrow(base, TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype.clone()))))?,
+        narrow(
+            base,
+            TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype.clone()))),
+        )?,
         narrow(instead, TypeFilter::Subtype(subtype))?,
     ])
 }
