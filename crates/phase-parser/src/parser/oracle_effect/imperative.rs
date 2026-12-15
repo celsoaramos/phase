@@ -2102,6 +2102,37 @@ fn parse_discard_all_filter(noun: &str) -> Option<Option<TargetFilter>> {
 /// treats `controller: None` as Any — letting the actor sacrifice / discard /
 /// return any object on the battlefield, violating CR 701.21a (sacrifice) and
 /// the analogous owner / controller restrictions on other actor-bound verbs.
+/// CR 111.1 + CR 701.21a: fold a trailing " or a token" leg onto a typed
+/// sacrifice filter. Returns `None` unless the remainder is exactly that leg
+/// (optionally followed by a period) and the base is a plain typed filter.
+fn fold_sacrifice_token_leg(base: &TargetFilter, rest: &str) -> Option<TargetFilter> {
+    if !matches!(base, TargetFilter::Typed(_)) {
+        return None;
+    }
+    let lower = rest.to_lowercase();
+    all_consuming((
+        space0::<_, OracleError<'_>>,
+        tag("or a token"),
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    let (token, token_rest) = parse_type_phrase_folding("token");
+    if !token_rest.trim().is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(ref typed) = token else {
+        return None;
+    };
+    if typed.properties.is_empty() {
+        return None;
+    }
+    Some(TargetFilter::Or {
+        filters: vec![base.clone(), token],
+    })
+}
+
 fn apply_actor_default(filter: &mut TargetFilter, ctx: &mut ParseContext) {
     if let Some(actor) = ctx.actor.as_ref() {
         attach_controller_if_absent(filter, actor.clone());
@@ -2691,6 +2722,15 @@ pub(super) fn parse_targeted_action_ast(
         let (target, rem) = crate::parser::oracle_cost::fold_attached_to_source_rider(target, rem);
         let base_was_typed = matches!(target, TargetFilter::Typed(_));
         let (target, folded_rest) = fold_article_led_type_union(target, rem);
+        // CR 111.1 + CR 701.21a: "sacrifice another creature or a token" (Old Man
+        // Willow) — the right leg is the bare token property, which the shared
+        // type-union fold deliberately refuses (it only folds type-bearing legs).
+        // Accept it here, in the sacrifice imperative only, and only as the whole
+        // remainder: any token you control, of any type (a Treasure counts).
+        let (target, folded_rest) = match fold_sacrifice_token_leg(&target, folded_rest) {
+            Some(folded) => (folded, ""),
+            None => (target, folded_rest),
+        };
         // CR 608.2c: A union can leave a third leg whether the base is already
         // folded or the article-led fold declined a right-hand Or. Reject the
         // unfinished connector even when the resulting target is only Typed.

@@ -601,3 +601,101 @@ fn creature_without_scouts_warning_waits_for_sorcery_timing() {
     let (mut runner, _warning, bears) = scouts_board();
     assert!(!try_cast(&mut runner, bears[0]));
 }
+
+// ---------------------------------------------------------------------------
+// Old Man Willow — "Whenever Old Man Willow attacks, you may sacrifice another
+// creature or a token. When you do, target creature an opponent controls gets
+// -2/-2 until end of turn." (CR 701.21a)
+// ---------------------------------------------------------------------------
+
+const OLD_MAN_WILLOW: &str = "Old Man Willow's power and toughness are each equal to the number of lands you control.\nWhenever Old Man Willow attacks, you may sacrifice another creature or a token. When you do, target creature an opponent controls gets -2/-2 until end of turn.";
+
+#[test]
+fn old_man_willow_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Old Man Willow",
+        &[],
+        &["Legendary", "Creature"],
+        &["Treefolk"],
+        OLD_MAN_WILLOW,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Willow ataca; com `treasure` o jogador tem uma ficha de artefato (nenhuma
+/// outra criatura). Devolve (willow, ficha, criatura do oponente) depois de
+/// tudo resolver.
+fn willow_attack(treasure: bool) -> (GameRunner, ObjectId, Option<ObjectId>, ObjectId) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let willow = scenario
+        .add_creature_from_oracle(P0, "Old Man Willow", 0, 0, OLD_MAN_WILLOW)
+        .id();
+    for i in 0..3 {
+        scenario.add_land(P0, &format!("Forest {i}"));
+    }
+    let token = treasure.then(|| scenario.add_artifact_from_oracle(P0, "Treasure", "").id());
+    let foe = scenario.add_creature(P1, "Foe", 2, 2).id();
+    let mut runner = scenario.build();
+    if let Some(token) = token {
+        runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+    }
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::DeclareAttackers { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass");
+    }
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(willow, engine::game::combat::AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("Willow attacks");
+    for _ in 0..24 {
+        let waiting = runner.state().waiting_for.clone();
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass priority");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        // Aceita o "você pode" do gatilho; o resto, a primeira opção.
+        let accept = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true }))
+            .cloned();
+        let Some(action) = accept.or_else(|| actions.into_iter().next()) else {
+            break;
+        };
+        runner.act(action).expect("answer");
+    }
+    (runner, willow, token, foe)
+}
+
+#[test]
+fn old_man_willow_sacrifices_a_noncreature_token() {
+    let (runner, willow, token, foe) = willow_attack(true);
+    // CR 111.7: a ficha sacrificada deixa de existir.
+    assert!(
+        runner
+            .state()
+            .objects
+            .get(&token.unwrap())
+            .is_none_or(|o| o.zone != Zone::Battlefield),
+        "Treasure sacrificed"
+    );
+    assert_eq!(zone_of(&runner, willow), Zone::Battlefield);
+    assert_eq!(zone_of(&runner, foe), Zone::Graveyard, "2/2 gets -2/-2");
+}
+
+/// Controle: sem outra criatura nem ficha, nada é sacrificado (o Willow não se
+/// sacrifica) e a criatura do oponente fica.
+#[test]
+fn old_man_willow_without_fodder_sacrifices_nothing() {
+    let (runner, willow, _token, foe) = willow_attack(false);
+    assert_eq!(zone_of(&runner, willow), Zone::Battlefield);
+    assert_eq!(zone_of(&runner, foe), Zone::Battlefield);
+}

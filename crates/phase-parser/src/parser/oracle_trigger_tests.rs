@@ -1127,9 +1127,11 @@ fn gut_attack_trigger_sacrifice_is_a_scoped_type_union() {
     );
 }
 
-/// SHAPE — keep the real property-only alternative visible as unsupported.
+/// SHAPE — Old Man Willow's property-only "or a token" leg folds into the
+/// sacrifice filter: another creature you control OR any token you control
+/// (CR 111.1 + CR 701.21a).
 #[test]
-fn old_man_willow_token_rhs_remains_honestly_unsupported() {
+fn old_man_willow_token_rhs_folds_into_sacrifice() {
     let parsed = parse_oracle_text(
         "Old Man Willow's power and toughness are each equal to the number of lands you control.\nWhenever Old Man Willow attacks, you may sacrifice another creature or a token. When you do, target creature an opponent controls gets -2/-2 until end of turn.",
         "Old Man Willow",
@@ -1144,23 +1146,32 @@ fn old_man_willow_token_rhs_remains_honestly_unsupported() {
     assert_eq!(trigger.mode, TriggerMode::Attacks);
     assert_eq!(trigger.valid_card, Some(TargetFilter::SelfRef));
     let effects = trigger_chain_effects(trigger);
-    assert!(
-        effects.iter().any(|effect| matches!(
-            effect,
-            Effect::Unimplemented {
-                name,
-                description: Some(description),
-                ..
-            } if name == "unparsed_verb_arguments"
-                && description == "sacrifice another creature or a token"
-        )),
-        "the complete unsupported sacrifice must stay visible: {effects:?}"
-    );
+    let sacrifice = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::Sacrifice { target, .. } => Some(target.clone()),
+            _ => None,
+        })
+        .expect("Willow's sacrifice is parsed");
+    let TargetFilter::Or { filters } = sacrifice else {
+        panic!("sacrifice must be a two-leg union: {sacrifice:?}");
+    };
+    assert_eq!(filters.len(), 2);
+    let TargetFilter::Typed(creature) = &filters[0] else {
+        panic!("creature leg: {filters:?}");
+    };
+    assert_eq!(creature.type_filters, vec![TypeFilter::Creature]);
+    assert!(creature.properties.contains(&FilterProp::Another));
+    let TargetFilter::Typed(token) = &filters[1] else {
+        panic!("token leg: {filters:?}");
+    };
+    assert!(token.type_filters.is_empty());
+    assert!(token.properties.contains(&FilterProp::Token));
     assert!(
         !effects
             .iter()
-            .any(|effect| matches!(effect, Effect::Sacrifice { .. })),
-        "Willow must not claim a truncated creature-only sacrifice: {effects:?}"
+            .any(|effect| matches!(effect, Effect::Unimplemented { .. })),
+        "nothing left unparsed: {effects:?}"
     );
 
     // CR 608.2c: Gut's independently determined alternatives scope "another"
