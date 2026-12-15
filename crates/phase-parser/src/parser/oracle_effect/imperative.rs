@@ -11251,7 +11251,10 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     // Awe Strike's one-shot "the next time" shield, and the two must not share
     // a representation.
     let source_scope = TargetFilter::And {
-        filters: vec![TargetFilter::ParentTargetSlot { index: 0 }, source_filter.clone()],
+        filters: vec![
+            TargetFilter::ParentTargetSlot { index: 0 },
+            source_filter.clone(),
+        ],
     };
     fn names_permanent(filter: &TargetFilter) -> bool {
         match filter {

@@ -100,7 +100,6 @@ fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
         .is_ok()
 }
 
-
 // ---------------------------------------------------------------------------
 // Inquisitor's Snare — "Prevent all damage target attacking or blocking
 // creature would deal this turn. If that creature is black or red, destroy
@@ -111,7 +110,13 @@ const INQUISITORS_SNARE: &str = "Prevent all damage target attacking or blocking
 
 #[test]
 fn inquisitors_snare_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Inquisitor's Snare", &[], &["Instant"], &[], INQUISITORS_SNARE);
+    let gaps = gaps_with_subtypes(
+        "Inquisitor's Snare",
+        &[],
+        &["Instant"],
+        &[],
+        INQUISITORS_SNARE,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -125,7 +130,9 @@ fn snare_attack(color: engine::types::mana::ManaColor) -> (i32, Zone) {
         .add_creature_from_oracle(P0, "Snared Beast", 3, 3, "")
         .with_color(vec![color])
         .id();
-    let other = scenario.add_creature_from_oracle(P0, "Other Beast", 3, 3, "").id();
+    let other = scenario
+        .add_creature_from_oracle(P0, "Other Beast", 3, 3, "")
+        .id();
     let snare = scenario
         .add_spell_to_hand_from_oracle(P0, "Inquisitor's Snare", true, INQUISITORS_SNARE)
         .with_mana_cost(ManaCost::Cost {
@@ -147,10 +154,16 @@ fn snare_attack(color: engine::types::mana::ManaColor) -> (i32, Zone) {
     runner.cast(snare).target_object(snared).commit();
     runner.resolve_top();
     for _ in 0..20 {
-        if matches!(runner.state().phase, Phase::EndCombat | Phase::PostCombatMain) {
+        if matches!(
+            runner.state().phase,
+            Phase::EndCombat | Phase::PostCombatMain
+        ) {
             break;
         }
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
             runner.declare_blockers(&[]).expect("no blocks");
         } else {
             runner.act(GameAction::PassPriority).expect("pass");
@@ -181,7 +194,8 @@ fn inquisitors_snare_destroys_a_red_target() {
 // permanent would deal." (CR 609.7a)
 // ---------------------------------------------------------------------------
 
-const GIDEON_PLUS: &str = "[+1]: Until your next turn, prevent all damage target permanent would deal.";
+const GIDEON_PLUS: &str =
+    "[+1]: Until your next turn, prevent all damage target permanent would deal.";
 
 #[test]
 fn gideon_of_the_trials_plus_one_has_no_coverage_gaps() {
@@ -203,8 +217,12 @@ fn gideon_of_the_trials_plus_one_stops_the_targets_damage() {
     let gideon = scenario
         .add_planeswalker_from_oracle(P0, "Gideon of the Trials", "Gideon", 3, GIDEON_PLUS)
         .id();
-    let stopped = scenario.add_creature_from_oracle(P0, "Pinger A", 1, 1, pinger_text).id();
-    let free = scenario.add_creature_from_oracle(P0, "Pinger B", 1, 1, pinger_text).id();
+    let stopped = scenario
+        .add_creature_from_oracle(P0, "Pinger A", 1, 1, pinger_text)
+        .id();
+    let free = scenario
+        .add_creature_from_oracle(P0, "Pinger B", 1, 1, pinger_text)
+        .id();
     let mut runner = scenario.build();
     runner.activate(gideon, 0).target_object(stopped).resolve();
     // Os dois pingers mandam 1 de dano em P1.
@@ -316,7 +334,9 @@ fn glory_chaser_menace_before_and_after() -> (bool, bool) {
         .id();
     let mut runner = scenario.build();
     let has_menace = |runner: &GameRunner| {
-        runner.state().objects[&goblin].keywords.contains(&Keyword::Menace)
+        runner.state().objects[&goblin]
+            .keywords
+            .contains(&Keyword::Menace)
     };
     runner.advance_to_phase(Phase::DeclareAttackers);
     let before = has_menace(&runner);
@@ -330,7 +350,10 @@ fn glory_chaser_menace_before_and_after() -> (bool, bool) {
         if matches!(runner.state().phase, Phase::PostCombatMain) {
             break;
         }
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
             runner.declare_blockers(&[]).expect("no blocks");
         } else {
             runner.act(GameAction::PassPriority).expect("pass");
@@ -390,7 +413,9 @@ fn grave_scrabbler_bear_zone(madness: bool) -> Zone {
         .add_spell_to_hand_from_oracle(P0, "Discard Spell", false, "Discard a card.")
         .with_mana_cost(ManaCost::generic(0))
         .id();
-    let bear = scenario.add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2).id();
+    let bear = scenario
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .id();
     let mut runner = scenario.build();
     fund(&mut runner, ManaType::Black, if madness { 2 } else { 3 });
     if madness {
@@ -539,7 +564,12 @@ fn sorcerers_wand_ping(wizard: bool) -> i32 {
     let mut runner = scenario.build();
     let state = runner.state_mut();
     state.objects.get_mut(&wand).unwrap().attached_to = Some(AttachTarget::Object(holder));
-    state.objects.get_mut(&holder).unwrap().attachments.push(wand);
+    state
+        .objects
+        .get_mut(&holder)
+        .unwrap()
+        .attachments
+        .push(wand);
     state.layers_dirty.mark_full();
     engine::game::layers::evaluate_layers(runner.state_mut());
     let granted = runner.state().objects[&holder].abilities.len() - 1;
