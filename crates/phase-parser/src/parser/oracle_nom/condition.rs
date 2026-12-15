@@ -2869,6 +2869,19 @@ fn parse_source_is_modified(input: &str) -> OracleResult<'_, StaticCondition> {
     .parse(rest)
 }
 
+/// CR 702.112b: "<subject> is renowned" (Goblin Glory Chaser, Honored
+/// Hierarch) → `SourceMatchesFilter` over `FilterProp::Renowned`, the same
+/// designation the renown trigger sets on the object.
+fn parse_source_is_renowned(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = parse_source_subject(input)?;
+    let filter = TargetFilter::Typed(TypedFilter::default().properties(vec![FilterProp::Renowned]));
+    value(
+        StaticCondition::SourceMatchesFilter { filter },
+        tag("is renowned"),
+    )
+    .parse(rest)
+}
+
 /// CR 702.1 + CR 702.3b: "<explicit self> has <keyword>" ("if ~ has defender" —
 /// Guardian of the Ages) → `SourceMatchesFilter` over a `WithKeyword` property
 /// filter. Explicit-self subjects only: a bare "it" can name an enchanted or
@@ -3129,6 +3142,7 @@ fn parse_source_state_conditions(input: &str) -> OracleResult<'_, StaticConditio
         // before the generic `parse_source_is_type` so the specific predicate wins
         // over "is <type>" dispatch.
         parse_source_is_modified,
+        parse_source_is_renowned,
         // CR 122.1: "<subject> has <quantity> <counter_type> counter(s) on it"
         // — covers Unleash/Outlast/Renown bodies, Primordial Hydra's trample gate,
         // and every "as long as it has …" counter-comparator static.

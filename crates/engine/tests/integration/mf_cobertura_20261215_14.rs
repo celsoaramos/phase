@@ -228,7 +228,7 @@ const KIANNE: &str = "As long as Kianne's power is even, you may cast noncreatur
 fn kianne_has_no_coverage_gaps() {
     let gaps = gaps_with_subtypes(
         "Kianne, Corrupted Memory",
-        &["Legendary"],
+        &[],
         &["Creature"],
         &["Illusion", "Wizard"],
         KIANNE,
@@ -271,4 +271,83 @@ fn kianne_even_power_gives_noncreature_spells_flash() {
 #[test]
 fn kianne_odd_power_gives_creature_spells_flash() {
     assert_eq!(kianne_flash(3), (false, true));
+}
+
+// ---------------------------------------------------------------------------
+// Goblin Glory Chaser / Honored Hierarch — "As long as this creature is
+// renowned, it has menace." (CR 702.112b)
+// ---------------------------------------------------------------------------
+
+const GLORY_CHASER: &str = "Renown 1\nAs long as this creature is renowned, it has menace.";
+const HONORED_HIERARCH: &str = "Renown 1\nAs long as this creature is renowned, it has vigilance and \"{T}: Add one mana of any color.\"";
+
+#[test]
+fn renowned_condition_cards_have_no_coverage_gaps() {
+    for (name, text) in [
+        ("Goblin Glory Chaser", GLORY_CHASER),
+        ("Honored Hierarch", HONORED_HIERARCH),
+    ] {
+        let gaps = gaps_with_subtypes(name, &["Renown:1"], &["Creature"], &[], text);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// O gatilho de renome que a carta real ganha na síntese da palavra-chave.
+fn renown_trigger(n: u32) -> engine::types::ability::TriggerDefinition {
+    let mut face = engine::types::card::CardFace {
+        keywords: vec![engine::types::keywords::Keyword::Renown(n)],
+        ..Default::default()
+    };
+    engine::database::synthesis::synthesize_renown(&mut face);
+    face.triggers.remove(0)
+}
+
+/// Goblin Glory Chaser ataca sozinho, sem bloqueio. Devolve se tem ameaça
+/// antes do ataque e depois do dano de combate.
+fn glory_chaser_menace_before_and_after() -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let goblin = scenario
+        .add_creature_from_oracle(P0, "Goblin Glory Chaser", 1, 1, GLORY_CHASER)
+        .with_keyword(Keyword::Renown(1))
+        .with_trigger_definition(renown_trigger(1))
+        .id();
+    let mut runner = scenario.build();
+    let has_menace = |runner: &GameRunner| {
+        runner.state().objects[&goblin].keywords.contains(&Keyword::Menace)
+    };
+    runner.advance_to_phase(Phase::DeclareAttackers);
+    let before = has_menace(&runner);
+    runner
+        .act(GameAction::DeclareAttackers {
+            attacks: vec![(goblin, AttackTarget::Player(P1))],
+            bands: vec![],
+        })
+        .expect("declare");
+    for _ in 0..30 {
+        if matches!(runner.state().phase, Phase::PostCombatMain) {
+            break;
+        }
+        if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("no blocks");
+        } else {
+            runner.act(GameAction::PassPriority).expect("pass");
+        }
+    }
+    assert!(
+        runner.state().objects[&goblin].is_renowned,
+        "renown fired: life {} phase {:?} kw {:?} trig {}",
+        runner.state().players[1].life,
+        runner.state().phase,
+        runner.state().objects[&goblin].keywords,
+        runner.state().objects[&goblin].trigger_definitions.len()
+    );
+    (before, has_menace(&runner))
+}
+
+#[test]
+fn goblin_glory_chaser_gains_menace_once_renowned() {
+    assert_eq!(glory_chaser_menace_before_and_after(), (false, true));
 }
