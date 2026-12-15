@@ -872,8 +872,25 @@ pub(crate) fn try_parse_cost_modification(
             .parse(count_lower.as_str())
             .ok()
             .map(|(_, qty)| qty);
+        // CR 601.2f + CR 601.2i: "for each [other] spell cast this turn"
+        // (Thrasta, Tempest's Roar) counts every player's casts. The spell
+        // being cast is not in the journal yet while its cost is determined
+        // (the cast completes at 601.2i), so "other" names the same count.
+        let any_player_casts = all_consuming((
+            opt(tag::<_, _, OracleError<'_>>("other ")),
+            alt((tag("spells"), tag("spell"))),
+            tag(" cast this turn"),
+        ))
+        .parse(count_lower.as_str())
+        .ok()
+        .map(|_| QuantityRef::SpellsCast {
+            scope: CountScope::All,
+            filter: None,
+            window: TurnWindow::ThisTurn,
+        });
         let count = named_like_spell
             .or(population_union)
+            .or(any_player_casts)
             .or_else(|| super::oracle_quantity::parse_for_each_clause(count_text))
             .or_else(|| {
                 parse_cda_quantity(count_text).and_then(|expr| match expr {

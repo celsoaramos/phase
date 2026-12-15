@@ -162,3 +162,70 @@ fn urborg_removes_only_the_chosen_keyword() {
     assert_eq!(urborg_choose(0), (false, true));
     assert_eq!(urborg_choose(1), (true, false));
 }
+
+// ---------------------------------------------------------------------------
+// Thrasta, Tempest's Roar — "This spell costs {3} less to cast for each other
+// spell cast this turn." (CR 601.2f; a contagem é de todos os jogadores)
+// ---------------------------------------------------------------------------
+
+const THRASTA_COST: &str = "This spell costs {3} less to cast for each other spell cast this turn.";
+
+#[test]
+fn thrasta_cost_line_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Thrasta, Tempest's Roar",
+        &[],
+        &["Legendary", "Creature"],
+        &["Dinosaur"],
+        THRASTA_COST,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Conjura `before` mágicas grátis, põe {G}{G} + `generic` manas verdes na
+/// reserva e tenta conjurar Thrasta ({10}{G}{G}).
+fn thrasta_castable_after(before: usize, generic: usize) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut freebies = Vec::new();
+    for i in 0..before {
+        freebies.push(
+            scenario
+                .add_spell_to_hand_from_oracle(P0, &format!("Freebie {i}"), true, "You gain 1 life.")
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![],
+                    generic: 0,
+                })
+                .id(),
+        );
+    }
+    let thrasta = scenario
+        .add_creature_to_hand_from_oracle(P0, "Thrasta, Tempest's Roar", 7, 7, THRASTA_COST)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+            generic: 10,
+        })
+        .id();
+    let mut runner = scenario.build();
+    for spell in freebies {
+        runner.cast(spell).commit();
+        runner.resolve_top();
+    }
+    fund(&mut runner, ManaType::Green, 2 + generic);
+    try_cast(&mut runner, thrasta)
+}
+
+#[test]
+fn thrasta_costs_three_less_for_each_spell_cast_this_turn() {
+    // Duas mágicas antes: {10}{G}{G} − {6} = {4}{G}{G}.
+    assert!(thrasta_castable_after(2, 4), "6 manas pagam com 2 mágicas antes");
+    // A própria Thrasta não conta: com 3 manas a menos não dá.
+    assert!(!thrasta_castable_after(2, 3), "5 manas não pagam {{4}}{{G}}{{G}}");
+}
+
+#[test]
+fn thrasta_one_spell_only_reduces_three() {
+    // Controle: uma mágica só = {7}{G}{G}; 6 manas não pagam.
+    assert!(!thrasta_castable_after(1, 4));
+    assert!(thrasta_castable_after(1, 7));
+}
