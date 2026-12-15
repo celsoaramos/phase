@@ -45627,11 +45627,25 @@ fn self_spell_targets_gate_cohort_is_preserved() {
         .iter()
         .any(|p| matches!(p, FilterProp::Targets { .. })));
 
-    // Lullmage's Domination: the targets gate does not lower — fail closed.
-    assert!(parse_static_line(
+    // Lullmage's Domination: "whose controller has N or more cards in their
+    // graveyard" lowers into the targets gate (a controller predicate).
+    let lullmage = parse_static_line(
         "This spell costs {3} less to cast if it targets a creature whose controller has eight or more cards in their graveyard.",
     )
-    .is_none());
+    .expect("Lullmage's Domination reduction must parse");
+    let StaticMode::ModifyCost {
+        spell_filter: Some(TargetFilter::Typed(tf)),
+        ..
+    } = &lullmage.mode
+    else {
+        panic!("expected a Targets spell filter, got {:?}", lullmage.mode);
+    };
+    assert!(tf.properties.iter().any(|p| matches!(
+        p,
+        FilterProp::Targets { filter }
+            if matches!(filter.as_ref(), TargetFilter::Typed(t)
+                if t.properties.iter().any(|q| matches!(q, FilterProp::ControllerMatches { .. })))
+    )));
 }
 
 /// CR 601.2f: a leading "If <condition>, …" gate the typed surface cannot carry
