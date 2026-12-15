@@ -10728,6 +10728,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         let mut lki_prefix = alt((
             value(true, tag::<_, _, OracleError<'_>>("it was not a ")),
             value(true, tag("it wasn't a ")),
+            // Fork (MagicFinder): the "an" spelling of the negated form
+            // ("If it wasn't an Aura", Kaya, Intangible Slayer).
+            value(true, tag("it was not an ")),
+            value(true, tag("it wasn't an ")),
             value(false, tag("it was a ")),
             value(false, tag("it was an ")),
         ));
@@ -10793,6 +10797,35 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
                 return Some(maybe_negate(cond, negated));
             }
         }
+    }
+
+    // Fork (MagicFinder) — CR 608.2c: "if you control neither creature" (Modify
+    // Memory, after "Exchange control of two target creatures …") — neither
+    // declared target slot (0 and 1) is controlled by you as the rider resolves.
+    if all_consuming(tag::<_, _, OracleError<'_>>("you control neither creature"))
+        .parse(lower.trim())
+        .is_ok()
+    {
+        let controlled_by_you = |slot: usize| AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Creature],
+                controller: Some(ControllerRef::You),
+                ..Default::default()
+            }),
+            use_lki: false,
+            subject_slot: Some(slot),
+            subject: ObjectScope::Target,
+        };
+        return Some(AbilityCondition::And {
+            conditions: vec![
+                AbilityCondition::Not {
+                    condition: Box::new(controlled_by_you(0)),
+                },
+                AbilityCondition::Not {
+                    condition: Box::new(controlled_by_you(1)),
+                },
+            ],
+        });
     }
 
     // Fork (MagicFinder) — CR 301.5 + CR 608.2c: "if it's equipped" (Awaken the

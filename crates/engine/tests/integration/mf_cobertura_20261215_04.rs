@@ -1,0 +1,220 @@
+//! Cartas da fila de cobertura do motor (rodada das 04h UTC de 15/12/2026,
+//! sessão manual). Cada carta tem um teste que a JOGA e o caso de controle.
+
+#![allow(dead_code)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::ManaCost;
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+
+fn gaps_with_subtypes(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    let mut face_keywords: Vec<engine::types::keywords::Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<engine::types::keywords::Keyword>().ok())
+        .filter(|k| !matches!(k, engine::types::keywords::Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+fn answer_prompts(runner: &mut GameRunner) {
+    for _ in 0..24 {
+        let waiting = &runner.state().waiting_for;
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass priority");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        // "Up to N" card choices: take as many as allowed.
+        let widest = actions
+            .iter()
+            .filter_map(|a| match a {
+                GameAction::SelectCards { cards } => Some((cards.len(), a.clone())),
+                _ => None,
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, a)| a);
+        let Some(action) = widest.or_else(|| actions.into_iter().next()) else {
+            break;
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+// ---------------------------------------------------------------------------
+// Kaya, Intangible Slayer −3 — "Exile target creature or enchantment. If it
+// wasn't an Aura, create a token that's a copy of it, except it's a 1/1 white
+// Spirit creature with flying in addition to its other types." (CR 608.2h)
+// ---------------------------------------------------------------------------
+
+const KAYA: &str = "Hexproof\n[+2]: Each opponent loses 3 life and you gain 3 life.\n[0]: You draw two cards. Then each opponent may scry 1.\n[−3]: Exile target creature or enchantment. If it wasn't an Aura, create a token that's a copy of it, except it's a 1/1 white Spirit creature with flying in addition to its other types.";
+
+#[test]
+fn kaya_intangible_slayer_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kaya, Intangible Slayer",
+        &["Hexproof"],
+        &["Legendary", "Planeswalker"],
+        &["Kaya"],
+        KAYA,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P1 has a 3/3 creature enchanted by its own Aura. Kaya's −3 targets
+/// `pick(creature, aura)`; returns the runner and the ids.
+fn kaya_minus_three(target_aura: bool) -> (GameRunner, ObjectId, ObjectId) {
+    use engine::game::effects::attach;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P1, "Big Bear", 3, 3).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P1, "Test Aura", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let kaya = scenario
+        .add_planeswalker_from_oracle(P0, "Kaya, Intangible Slayer", "Kaya", 7, KAYA)
+        .id();
+    let mut runner = scenario.build();
+    attach::attach_to(runner.state_mut(), aura, bear);
+    let target = if target_aura { aura } else { bear };
+    runner.activate(kaya, 2).target_object(target).resolve();
+    (runner, bear, aura)
+}
+
+fn p0_tokens(runner: &GameRunner) -> Vec<ObjectId> {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == P0 && o.is_token)
+        .map(|o| o.id)
+        .collect()
+}
+
+/// A creature (not an Aura) is exiled and P0 gets a 1/1 flying Spirit copy.
+#[test]
+fn kaya_minus_three_copies_an_exiled_creature() {
+    let (runner, bear, _) = kaya_minus_three(false);
+    assert_eq!(
+        zone_of(&runner, bear),
+        Zone::Exile,
+        "the creature is exiled"
+    );
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1, "one token copy");
+    let token = &runner.state().objects[&tokens[0]];
+    assert_eq!(token.name, "Big Bear");
+    assert_eq!((token.power, token.toughness), (Some(1), Some(1)));
+}
+
+/// Control: an Aura is exiled and no token is created.
+#[test]
+fn kaya_minus_three_does_not_copy_an_aura() {
+    let (runner, bear, aura) = kaya_minus_three(true);
+    assert_eq!(zone_of(&runner, aura), Zone::Exile, "the Aura is exiled");
+    assert_eq!(
+        zone_of(&runner, bear),
+        Zone::Battlefield,
+        "the creature stays"
+    );
+    assert!(p0_tokens(&runner).is_empty(), "no token for an Aura");
+}
+
+// ---------------------------------------------------------------------------
+// Modify Memory — "Exchange control of two target creatures controlled by
+// different players. If you control neither creature, draw three cards."
+// ---------------------------------------------------------------------------
+
+const MODIFY_MEMORY: &str = "Exchange control of two target creatures controlled by different players. If you control neither creature, draw three cards.";
+
+#[test]
+fn modify_memory_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Modify Memory", &[], &["Sorcery"], &[], MODIFY_MEMORY);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Three players. P0 casts Modify Memory on `a` and `b` (controlled by two
+/// different players). Returns the runner, the two creatures and P0's hand
+/// size before casting.
+fn modify_memory(mine_involved: bool) -> (GameRunner, ObjectId, ObjectId, usize) {
+    use engine::types::player::PlayerId;
+    let p2 = PlayerId(2);
+    let mut scenario = GameScenario::new_n_player(3, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"; 5]);
+    let a_owner = if mine_involved { P0 } else { p2 };
+    let a = scenario.add_creature(a_owner, "Creature A", 2, 2).id();
+    let b = scenario.add_creature(P1, "Creature B", 3, 3).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Modify Memory", false, MODIFY_MEMORY)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let hand_before = runner.state().players[0].hand.len();
+    runner.cast(spell).target_objects(&[a, b]).resolve();
+    (runner, a, b, hand_before)
+}
+
+/// The two creatures belong to the opponents: they swap and P0 (who controls
+/// neither) draws three.
+#[test]
+fn modify_memory_draws_three_when_you_control_neither_creature() {
+    let (runner, a, b, hand_before) = modify_memory(false);
+    assert_eq!(runner.state().objects[&a].controller, P1, "A goes to P1");
+    assert_eq!(runner.state().objects[&b].controller.0, 2, "B goes to P2");
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before - 1 + 3,
+        "drew three"
+    );
+}
+
+/// Control: one creature is P0's — after the swap P0 controls the other, so no draw.
+#[test]
+fn modify_memory_does_not_draw_when_you_control_one_creature() {
+    let (runner, a, b, hand_before) = modify_memory(true);
+    assert_eq!(runner.state().objects[&a].controller, P1, "A goes to P1");
+    assert_eq!(runner.state().objects[&b].controller, P0, "B comes to P0");
+    assert_eq!(
+        runner.state().players[0].hand.len(),
+        hand_before - 1,
+        "no draw"
+    );
+}
