@@ -3433,6 +3433,12 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         }
     }
 
+    // CR 613.4c: "<subject> gets +A/+B. If it's a <subtype>, it gets +C/+D
+    // instead." (Relic Axe) — two complementary statics.
+    if let Some(defs) = parse_bonus_with_subtype_instead(&stripped, &lower) {
+        return defs;
+    }
+
     // CR 508.1c + CR 509.1b: "<subject> can't attack you or block creatures you
     // control" — two scoped statics (defender-scoped CantAttack + BlockRestriction).
     // Must precede generic combat-rule dispatch, which would collapse the whole
@@ -7728,4 +7734,48 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
         defended
     };
     Ok((rest, defended))
+}
+
+/// CR 613.4c + CR 608.2c: "<subject> gets +A/+B. If it's a[n] <subtype>, it gets
+/// +C/+D instead." (Relic Axe) — two complementary statics over the same
+/// subject: the base bonus for the subject that is NOT that subtype, the
+/// "instead" bonus for the subject that is. Reading it as one static plus a
+/// second bonus on the source gave the Equipment itself the "instead" bonus.
+fn parse_bonus_with_subtype_instead(text: &str, lower: &str) -> Option<Vec<StaticDefinition>> {
+    let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". if it's ").ok()?;
+    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("an "), tag("a ")))
+        .parse(rest)
+        .ok()?;
+    let (subtype, consumed) = crate::types::text_grammar::parse_subtype(rest)?;
+    let (_, bonus) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>(", it gets "),
+        take_until(" instead"),
+        (tag(" instead"), opt(tag("."))),
+    ))
+    .parse(&rest[consumed..])
+    .ok()?;
+    let (_, (subject_lower, _)) = nom_primitives::split_once_on(first, " gets ").ok()?;
+    let subject = &text[..subject_lower.len()];
+    let base = super::parse_static_line(&format!("{}.", &text[..first.len()]))?;
+    let instead = super::parse_static_line(&format!("{subject} gets {bonus}."))?;
+    let narrow = |mut def: StaticDefinition, type_filter: TypeFilter| {
+        let Some(TargetFilter::Typed(tf)) = def.affected.as_mut() else {
+            return None;
+        };
+        tf.type_filters.push(type_filter);
+        def.description = Some(text.to_string());
+        Some(def)
+    };
+    if base.affected != instead.affected
+        || !matches!(base.mode, StaticMode::Continuous)
+        || !matches!(instead.mode, StaticMode::Continuous)
+        || base.condition.is_some()
+        || instead.condition.is_some()
+    {
+        return None;
+    }
+    Some(vec![
+        narrow(base, TypeFilter::Non(Box::new(TypeFilter::Subtype(subtype.clone()))))?,
+        narrow(instead, TypeFilter::Subtype(subtype))?,
+    ])
 }

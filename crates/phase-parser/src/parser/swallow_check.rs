@@ -1008,6 +1008,9 @@ fn detect_replacement_instead(
     if any_ability_has_instead_condition(parsed) {
         return;
     }
+    if statics_have_subtype_instead_split(parsed) {
+        return;
+    }
     // CR 608.2m + CR 614.1a + CR 614.11: the remaining replacement carriers live
     // in an effect or a static rather than in `parsed.replacements`.
     if any_ability_has_replacement_carrier(parsed) {
@@ -2153,6 +2156,31 @@ fn def_tree_has_instead_condition(def: &AbilityDefinition) -> bool {
     def.mode_abilities
         .iter()
         .any(def_tree_has_instead_condition)
+}
+
+/// CR 613.4c: the complementary pair `parse_bonus_with_subtype_instead` builds —
+/// two statics over the same subject, one narrowed to "not <subtype>" and the
+/// other to "<subtype>". The pair IS the "if it's a <subtype> … instead".
+fn statics_have_subtype_instead_split(parsed: &ParsedAbilities) -> bool {
+    let subtype_leg = |def: &StaticDefinition, negated: bool| -> Option<String> {
+        let Some(TargetFilter::Typed(tf)) = &def.affected else {
+            return None;
+        };
+        tf.type_filters.iter().find_map(|t| match (t, negated) {
+            (TypeFilter::Non(inner), true) => match inner.as_ref() {
+                TypeFilter::Subtype(s) => Some(s.clone()),
+                _ => None,
+            },
+            (TypeFilter::Subtype(s), false) => Some(s.clone()),
+            _ => None,
+        })
+    };
+    parsed.statics.windows(2).any(|pair| {
+        pair[0].description.is_some()
+            && pair[0].description == pair[1].description
+            && subtype_leg(&pair[0], true).is_some()
+            && subtype_leg(&pair[0], true) == subtype_leg(&pair[1], false)
+    })
 }
 
 fn any_ability_has_instead_condition(parsed: &ParsedAbilities) -> bool {
@@ -5683,6 +5711,12 @@ fn detect_condition_if(
     // Un-card Gotcha: "If an opponent <behavior>" is the typed `gotcha_condition`
     // the trigger watches for, not a swallowed game-state condition.
     if parsed.triggers.iter().any(|t| t.gotcha_condition.is_some()) {
+        return;
+    }
+    // CR 613.4c: "<subject> gets +A/+B. If it's a <subtype>, it gets +C/+D
+    // instead." is two complementary statics; the subtype gate lives in their
+    // affected filters (Relic Axe).
+    if statics_have_subtype_instead_split(parsed) {
         return;
     }
     // CR 119.7 + CR 608.2c: Screaming Nemesis's "If a player is dealt damage

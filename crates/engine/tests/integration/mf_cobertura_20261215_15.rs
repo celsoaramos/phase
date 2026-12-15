@@ -1,0 +1,150 @@
+//! Cartas da fila de cobertura do motor (rodada das 15h UTC de 15/12/2026,
+//! sessão manual). Cada carta tem um teste que a JOGA e o caso de controle.
+
+#![allow(dead_code)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+
+fn gaps_with_subtypes(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    let mut face_keywords: Vec<engine::types::keywords::Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<engine::types::keywords::Keyword>().ok())
+        .filter(|k| !matches!(k, engine::types::keywords::Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+fn answer_prompts(runner: &mut GameRunner) {
+    for _ in 0..24 {
+        let waiting = &runner.state().waiting_for;
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass priority");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        // "Up to N" card choices: take as many as allowed.
+        let widest = actions
+            .iter()
+            .filter_map(|a| match a {
+                GameAction::SelectCards { cards } => Some((cards.len(), a.clone())),
+                _ => None,
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, a)| a);
+        let Some(action) = widest.or_else(|| actions.into_iter().next()) else {
+            break;
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+fn fund(runner: &mut GameRunner, mana: ManaType, n: usize) {
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for _ in 0..n {
+        pool.add(ManaUnit::new(mana, ObjectId(0), false, vec![]));
+    }
+}
+
+fn power_of(runner: &GameRunner, id: ObjectId) -> i32 {
+    runner.state().objects[&id].power.unwrap_or_default()
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+
+// ---------------------------------------------------------------------------
+// Relic Axe — "Equipped creature gets +1/+1. If it's a Warrior, it gets +2/+1
+// instead." (CR 613.4c). Antes a frase do "instead" virava um bônus na
+// própria Axe.
+// ---------------------------------------------------------------------------
+
+const RELIC_AXE: &str = "When this Equipment enters, attach it to target creature you control.\nEquipped creature gets +1/+1. If it's a Warrior, it gets +2/+1 instead.\nEquip {2}";
+
+#[test]
+fn relic_axe_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Relic Axe", &[], &["Artifact"], &["Equipment"], RELIC_AXE);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Uma criatura 1/1 (Warrior ou não) equipada com a Relic Axe. Devolve P/T.
+fn relic_axe_bonus(warrior: bool) -> (i32, i32) {
+    use engine::game::game_object::AttachTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mut holder = scenario.add_creature_from_oracle(P0, "Holder", 1, 1, "");
+    if warrior {
+        holder.with_subtypes(vec!["Warrior"]);
+    }
+    let holder = holder.id();
+    let axe = scenario
+        .add_artifact_from_oracle(P0, "Relic Axe", RELIC_AXE)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&axe).unwrap().attached_to = Some(AttachTarget::Object(holder));
+    state.objects.get_mut(&holder).unwrap().attachments.push(axe);
+    state.layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&holder];
+    (obj.power.unwrap_or_default(), obj.toughness.unwrap_or_default())
+}
+
+#[test]
+fn relic_axe_gives_a_warrior_plus_two_plus_one() {
+    assert_eq!(relic_axe_bonus(true), (3, 2));
+}
+
+#[test]
+fn relic_axe_gives_a_non_warrior_plus_one_plus_one() {
+    assert_eq!(relic_axe_bonus(false), (2, 2));
+}
