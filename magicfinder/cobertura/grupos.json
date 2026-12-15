@@ -27,7 +27,6 @@
     "Reclaim the Wastes",
     "Hinder",
     "Relic Axe",
-    "Sorcerer's Wand",
     "Anthem of Rakdos",
     "Glimpse the Cosmos",
     "So Tiny"
@@ -1641,17 +1640,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 179,
-   "frase": "lacuna: Static:Unrecognized(~ is renowned)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(~ is renowned)",
-   "cartas": [
-    "Goblin Glory Chaser",
-    "Honored Hierarch"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 180,
    "frase": "lacuna: Swallow:ActivateOnlyDuring",
    "sem_frase": true,
@@ -1690,15 +1678,6 @@
    "cartas": [
     "Savage Summoning",
     "Vigor Mortis"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 184,
-   "frase": "[+N]: until your next turn, prevent all damage target T would deal",
-   "exemplo": "[+1]: Until your next turn, prevent all damage target permanent would deal.",
-   "cartas": [
-    "Gideon of the Trials"
    ],
    "tambem_em": []
   },
@@ -2383,24 +2362,6 @@
    "exemplo": "get {A}",
    "cartas": [
     "Acornelia, Fashionable Filcher"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 264,
-   "frase": "get an amount of {M} equal to the number of nonbasic T that player controls",
-   "exemplo": "get an amount of {E}  equal to the number of nonbasic lands that player controls",
-   "cartas": [
-    "The Motherlode, Excavator"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 265,
-   "frase": "get an amount of {M} equal to the number of T you control",
-   "exemplo": "get an amount of {E}  equal to the number of artifact creatures you control",
-   "cartas": [
-    "Robobrain War Mind"
    ],
    "tambem_em": []
   },
@@ -5413,15 +5374,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 628,
-   "frase": "if its madness cost was paid, you may return target T card from a graveyard to its owner's hand",
-   "exemplo": "if its madness cost was paid, you may return target creature card from a graveyard to its owner's hand",
-   "cartas": [
-    "Grave Scrabbler"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 629,
    "frase": "if its power was different from its base power, draw a card",
    "exemplo": "if its power was different from its base power, draw a card",
@@ -5530,15 +5482,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 642,
-   "frase": "instead gain control of that T",
-   "exemplo": "instead gain control of that creature",
-   "cartas": [
-    "Welcome to the Fold"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 643,
    "frase": "isn't an T",
    "exemplo": "isn't an Equipment",
@@ -5589,16 +5532,6 @@
    "exemplo": "Its foretell cost is its mana cost reduced by {2}",
    "cartas": [
     "Ethereal Valkyrie"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 649,
-   "frase": "lacuna: Static:Unrecognized(~'s power is even)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(~'s power is even)",
-   "cartas": [
-    "Kianne, Corrupted Memory"
    ],
    "tambem_em": []
   },
@@ -5925,15 +5858,6 @@
    "exemplo": "Prevent all damage one or two target creatures would deal",
    "cartas": [
     "Soul Parry"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 693,
-   "frase": "prevent all damage target attacking or blocking T would deal",
-   "exemplo": "Prevent all damage target attacking or blocking creature would deal",
-   "cartas": [
-    "Inquisitor's Snare"
    ],
    "tambem_em": []
   },
