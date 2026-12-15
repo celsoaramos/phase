@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use crate::parser::oracle_nom::error::{OracleError, OracleResult};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, tag_no_case, take_till, take_until};
+use nom::bytes::complete::{tag, tag_no_case, take_till, take_until, take_while1};
 use nom::character::complete::{alpha1, alphanumeric1, space0, space1};
 use nom::combinator::{all_consuming, eof, not, opt, peek, recognize, value};
 use nom::sequence::{preceded, terminated};
@@ -2129,6 +2129,27 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         }
     }
 
+    // "Beam me up {cost}" (Star Trek): "You may cast this card from your
+    // graveyard for {cost} if you also return a creature you control to its
+    // owner's hand. Then exile this spell." That is flashback (CR 702.34a) whose
+    // cost adds the return as a non-mana part, so it lowers to the same keyword
+    // with a composite cost. Limit: an effect that asks whether a card "has
+    // flashback" would also see these.
+    if let Ok((rest, mana)) = preceded(
+        tag::<_, _, OracleError<'_>>("beam me up "),
+        take_while1(|c: char| c == '{' || c == '}' || c.is_ascii_alphanumeric() || c == '/'),
+    )
+    .parse(text)
+    {
+        let tail = rest.trim();
+        if tail.is_empty() || tail.starts_with('(') {
+            let cost_text = format!("{mana}, return a creature you control to its owner's hand");
+            if let Some(fb_cost) = parse_flashback_cost(&cost_text) {
+                return Some((Keyword::Flashback(fb_cost), ""));
+            }
+        }
+    }
+
     // CR 702.103a + CR 118.9: Bestow with em-dash cost — covers compound costs
     // such as Detective's Phoenix "Bestow—{R}, Collect evidence 6." Pure-mana
     // bestow ("Bestow {3}{G}{G}") arrives via MTGJSON's keywords array (FromStr
@@ -3523,10 +3544,11 @@ fn type_filter_subject_name(tf: &TypeFilter) -> String {
 /// exactly how a candidate recognizer starts silently swallowing card text.
 ///
 /// CR 702.29e adds the one NON-fixed rule (typecycling), handled separately below.
-pub(crate) const KEYWORD_COST_PREFIXES: [&str; 99] = [
+pub(crate) const KEYWORD_COST_PREFIXES: [&str; 100] = [
     "cycling",
     "basic landcycling",
     "flashback",
+    "beam me up",
     "crew",
     "ward",
     "equip", // already handled earlier but as safety
@@ -7365,6 +7387,11 @@ mod router_registry_tests {
         RouterKeywordCase {
             prefix: "flashback",
             valid_line: "Flashback {B}",
+            reach: ProductionReach::KeywordCostLine,
+        },
+        RouterKeywordCase {
+            prefix: "beam me up",
+            valid_line: "Beam me up {1}{B}",
             reach: ProductionReach::KeywordCostLine,
         },
         RouterKeywordCase {

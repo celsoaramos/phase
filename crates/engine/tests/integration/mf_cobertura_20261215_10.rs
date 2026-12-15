@@ -221,3 +221,73 @@ fn huntmaster_liger_cast_normally_does_not_trigger() {
     assert_eq!(zone_of(&runner, liger), Zone::Battlefield);
     assert_eq!(power_of(&runner, other), 1, "no mutation, no bonus");
 }
+
+// ---------------------------------------------------------------------------
+// "Beam me up {cost}" — flashback cujo custo também devolve uma criatura sua à
+// mão (Transporter Malfunction, Federation Resupply, There's Coffee in that
+// Nebula, Pattern Buffer Preservation).
+// ---------------------------------------------------------------------------
+
+const TRANSPORTER: &str = "Transporter Malfunction deals 3 damage to any target.\nBeam me up {3}{R}{R}{R} (You may cast this card from your graveyard for {3}{R}{R}{R} if you also return a creature you control to its owner's hand. Then exile this spell.)";
+const RESUPPLY: &str = "Search your library for an Aura, Equipment, or Spacecraft card, reveal it, put it into your hand, then shuffle.\nBeam me up {3}{W} (You may cast this card from your graveyard for {3}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)";
+const COFFEE: &str = "Look at the top five cards of your library. You may reveal a Plains card or nonland permanent card with mana value 3 or less from among them and put it into your hand. Put the rest on the bottom in a random order.\nBeam me up {2}{W} (You may cast this card from your graveyard for {2}{W} if you also return a creature you control to its owner's hand. Then exile this spell.)";
+const PATTERN: &str = "Look at the top two cards of your library. Put one of them into your hand and the other into your graveyard.\nBeam me up {1}{B} (You may cast this card from your graveyard for {1}{B} if you also return a creature you control to its owner's hand. Then exile this spell.)";
+
+#[test]
+fn beam_me_up_cards_have_no_coverage_gaps() {
+    for (name, oracle, ty) in [
+        ("Transporter Malfunction", TRANSPORTER, "Instant"),
+        ("Federation Resupply", RESUPPLY, "Sorcery"),
+        ("There's Coffee in that Nebula", COFFEE, "Sorcery"),
+        ("Pattern Buffer Preservation", PATTERN, "Instant"),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], &[ty], &[], oracle);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+fn transporter_in_graveyard(with_creature: bool) -> (GameRunner, ObjectId, Option<ObjectId>) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_graveyard(P0, "Transporter Malfunction", true)
+        .from_oracle_text(TRANSPORTER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        })
+        .id();
+    let creature = with_creature.then(|| scenario.add_creature(P0, "Crewman", 1, 1).id());
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Red, 6);
+    (runner, spell, creature)
+}
+
+/// Do cemitério: paga {3}{R}{R}{R}, devolve a criatura à mão, causa 3 de dano
+/// e vai para o exílio.
+#[test]
+fn transporter_malfunction_beams_from_graveyard() {
+    let (mut runner, spell, creature) = transporter_in_graveyard(true);
+    let creature = creature.unwrap();
+    let life = runner.state().players[1].life;
+    runner
+        .cast(spell)
+        .target_player(P1)
+        .pay_cost_with(&[creature])
+        .resolve();
+    answer_prompts(&mut runner);
+    assert_eq!(runner.state().players[1].life, life - 3, "3 damage");
+    assert_eq!(zone_of(&runner, creature), Zone::Hand, "the creature was returned");
+    assert_eq!(zone_of(&runner, spell), Zone::Exile, "then exile this spell");
+}
+
+/// Controle: sem criatura para devolver, não dá para conjurar do cemitério.
+#[test]
+fn transporter_malfunction_needs_a_creature_to_return() {
+    let (runner, spell, _) = transporter_in_graveyard(false);
+    let actions = engine::ai_support::legal_actions(runner.state());
+    assert!(
+        !actions.iter().any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == spell)),
+        "no creature to return: no beam me up cast, got {actions:?}"
+    );
+}
