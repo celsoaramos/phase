@@ -619,8 +619,9 @@
   },
   {
    "carta": "Sorcerer's Wand",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Anthem of Rakdos",
@@ -2105,13 +2106,15 @@
   },
   {
    "carta": "Goblin Glory Chaser",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "corrigida",
+   "grupo": 179,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Honored Hierarch",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "corrigida",
+   "grupo": 179,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Q, Stacking the Deck",
@@ -2150,8 +2153,9 @@
   },
   {
    "carta": "Gideon of the Trials",
-   "estado": "aberta",
-   "grupo": 184
+   "estado": "corrigida",
+   "grupo": 184,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Chandra Ablaze",
@@ -2541,13 +2545,15 @@
   },
   {
    "carta": "The Motherlode, Excavator",
-   "estado": "aberta",
-   "grupo": 264
+   "estado": "corrigida",
+   "grupo": 264,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Robobrain War Mind",
-   "estado": "aberta",
-   "grupo": 265
+   "estado": "corrigida",
+   "grupo": 265,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Ebony Fly",
@@ -4293,8 +4299,9 @@
   },
   {
    "carta": "Grave Scrabbler",
-   "estado": "aberta",
-   "grupo": 628
+   "estado": "corrigida",
+   "grupo": 628,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Jason Bright, Glowing Prophet",
@@ -4358,8 +4365,9 @@
   },
   {
    "carta": "Welcome to the Fold",
-   "estado": "aberta",
-   "grupo": 642
+   "estado": "bloqueada",
+   "grupo": 642,
+   "motivo": "com a loucura reconhecida no \"instead\" a carta joga errado: a condição de base (\"if its toughness is 2 or less\") fica na raiz e barra o ramo da loucura (X=3 não toma a criatura de resistência 3); precisa a troca do \"instead\" antes da condição da raiz"
   },
   {
    "carta": "Dancing Sword",
@@ -4393,8 +4401,9 @@
   },
   {
    "carta": "Kianne, Corrupted Memory",
-   "estado": "aberta",
-   "grupo": 649
+   "estado": "corrigida",
+   "grupo": 649,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Groom's Finery",
@@ -4573,8 +4582,9 @@
   },
   {
    "carta": "Inquisitor's Snare",
-   "estado": "aberta",
-   "grupo": 693
+   "estado": "corrigida",
+   "grupo": 693,
+   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Exotic Pets",
