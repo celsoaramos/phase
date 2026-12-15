@@ -26,7 +26,6 @@
     "Martyrdom",
     "Reclaim the Wastes",
     "Hinder",
-    "Relic Axe",
     "Anthem of Rakdos",
     "Glimpse the Cosmos",
     "So Tiny"
@@ -50,7 +49,6 @@
     "Make an Example",
     "Sanctum Prelate",
     "Suspend Aggression",
-    "Glissa Sunseeker",
     "Hulking Metamorph",
     "In Search of Greatness",
     "Lim-Dûl's Hex",
@@ -396,15 +394,6 @@
    "exemplo": "a creature that fought this way dies",
    "cartas": [
     "T'Pring, Never Parted"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 37,
-   "frase": "can't attack or block, and its activated abilities can't be activated",
-   "exemplo": "can't attack or block, and its activated abilities can't be activated",
-   "cartas": [
-    "Linvala, Shield of Sea Gate"
    ],
    "tambem_em": []
   },
@@ -1073,15 +1062,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 115,
-   "frase": "during each opponent's end step, you may cast T as though they had flash",
-   "exemplo": "During each opponent's end step, you may cast spells as though they had flash.",
-   "cartas": [
-    "Final-Word Phantom"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 116,
    "frase": "each player separates all nontoken T they control into N piles. for each player, N of their piles is chosen by N of their opponents of their choice. destroy all T in the chosen piles. tap all T in the other piles",
    "exemplo": "Each player separates all nontoken lands they control into two piles. For each player, one of their piles is chosen by one of their opponents of their choice. Destroy all lands in the chosen piles. Tap all lands in the other piles.",
@@ -1526,15 +1506,6 @@
     "Jötun Grunt",
     "Karplusan Minotaur",
     "Varchild's War-Riders"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 168,
-   "frase": "~'s equip ability costs {M} less to activate if it targets a colorless T",
-   "exemplo": "~'s equip ability costs {2} less to activate if it targets a colorless creature.",
-   "cartas": [
-    "Ghostfire Blade"
    ],
    "tambem_em": []
   },
@@ -3451,15 +3422,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 401,
-   "frase": "you skip your draw step this turn",
-   "exemplo": "you skip your draw step this turn",
-   "cartas": [
-    "Elfhame Sanctuary"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 402,
    "frase": "you visit it",
    "exemplo": "you visit it",
@@ -3840,15 +3802,6 @@
    "exemplo": "This spell costs {1} less to cast for each land your opponents control that could produce {C}.",
    "cartas": [
     "Obsidian Charmaw"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 449,
-   "frase": "~ costs {M} less to cast if it targets a T whose controller has N or more cards in their graveyard. gain control of target T with mana value N",
-   "exemplo": "This spell costs {3} less to cast if it targets a creature whose controller has eight or more cards in their graveyard.\nGain control of target creature with mana value X.",
-   "cartas": [
-    "Lullmage's Domination"
    ],
    "tambem_em": []
   },
