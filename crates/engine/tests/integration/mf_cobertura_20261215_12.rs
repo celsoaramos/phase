@@ -88,7 +88,6 @@ fn power_of(runner: &GameRunner, id: ObjectId) -> i32 {
     runner.state().objects[&id].power.unwrap_or_default()
 }
 
-
 fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
     let card_id = runner.state().objects[&spell].card_id;
     runner
@@ -106,7 +105,8 @@ fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
 // turn." (CR 608.2d: quem ativa escolhe qual das duas)
 // ---------------------------------------------------------------------------
 
-const URBORG: &str = "{T}: Add {B}.\n{T}: Target creature loses first strike or swampwalk until end of turn.";
+const URBORG: &str =
+    "{T}: Add {B}.\n{T}: Target creature loses first strike or swampwalk until end of turn.";
 
 #[test]
 fn urborg_has_no_coverage_gaps() {
@@ -191,7 +191,12 @@ fn thrasta_castable_after(before: usize, generic: usize) -> bool {
     for i in 0..before {
         freebies.push(
             scenario
-                .add_spell_to_hand_from_oracle(P0, &format!("Freebie {i}"), true, "You gain 1 life.")
+                .add_spell_to_hand_from_oracle(
+                    P0,
+                    &format!("Freebie {i}"),
+                    true,
+                    "You gain 1 life.",
+                )
                 .with_mana_cost(ManaCost::Cost {
                     shards: vec![],
                     generic: 0,
@@ -218,9 +223,15 @@ fn thrasta_castable_after(before: usize, generic: usize) -> bool {
 #[test]
 fn thrasta_costs_three_less_for_each_spell_cast_this_turn() {
     // Duas mágicas antes: {10}{G}{G} − {6} = {4}{G}{G}.
-    assert!(thrasta_castable_after(2, 4), "6 manas pagam com 2 mágicas antes");
+    assert!(
+        thrasta_castable_after(2, 4),
+        "6 manas pagam com 2 mágicas antes"
+    );
     // A própria Thrasta não conta: com 3 manas a menos não dá.
-    assert!(!thrasta_castable_after(2, 3), "5 manas não pagam {{4}}{{G}}{{G}}");
+    assert!(
+        !thrasta_castable_after(2, 3),
+        "5 manas não pagam {{4}}{{G}}{{G}}"
+    );
 }
 
 #[test]
@@ -289,10 +300,18 @@ fn homing_lightning_has_no_coverage_gaps() {
 fn homing_lightning_hits_every_creature_with_the_targets_name_once() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
-    let target = scenario.add_creature_from_oracle(P1, "Big Ox", 5, 5, "").id();
-    let twin = scenario.add_creature_from_oracle(P1, "Big Ox", 5, 5, "").id();
-    let my_twin = scenario.add_creature_from_oracle(P0, "Big Ox", 5, 5, "").id();
-    let other = scenario.add_creature_from_oracle(P1, "Hill Giant", 5, 5, "").id();
+    let target = scenario
+        .add_creature_from_oracle(P1, "Big Ox", 5, 5, "")
+        .id();
+    let twin = scenario
+        .add_creature_from_oracle(P1, "Big Ox", 5, 5, "")
+        .id();
+    let my_twin = scenario
+        .add_creature_from_oracle(P0, "Big Ox", 5, 5, "")
+        .id();
+    let other = scenario
+        .add_creature_from_oracle(P1, "Hill Giant", 5, 5, "")
+        .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Homing Lightning", true, HOMING_LIGHTNING)
         .with_mana_cost(ManaCost::Cost {
@@ -325,7 +344,13 @@ const DEVOURING_HELLION: &str = "As this creature enters, you may sacrifice any 
 
 #[test]
 fn devouring_hellion_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Devouring Hellion", &[], &["Creature"], &["Hellion"], DEVOURING_HELLION);
+    let gaps = gaps_with_subtypes(
+        "Devouring Hellion",
+        &[],
+        &["Creature"],
+        &["Hellion"],
+        DEVOURING_HELLION,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -348,7 +373,13 @@ const SKELETAL_SWARMING: &str = "Each Skeleton you control has trample, attacks 
 
 #[test]
 fn skeletal_swarming_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Skeletal Swarming", &[], &["Enchantment"], &[], SKELETAL_SWARMING);
+    let gaps = gaps_with_subtypes(
+        "Skeletal Swarming",
+        &[],
+        &["Enchantment"],
+        &[],
+        SKELETAL_SWARMING,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -358,7 +389,9 @@ fn skeletons_after_end_step(kill: bool) -> usize {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     scenario.add_enchantment_from_oracle(P0, "Skeletal Swarming", SKELETAL_SWARMING);
-    let bear = scenario.add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "").id();
+    let bear = scenario
+        .add_creature_from_oracle(P1, "Grizzly Bears", 2, 2, "")
+        .id();
     let murder = scenario
         .add_spell_to_hand_from_oracle(P0, "Murder", true, "Destroy target creature.")
         .with_mana_cost(ManaCost::Cost {
@@ -461,7 +494,9 @@ fn cant_stay_away_exiles_the_returned_creature_when_it_dies() {
             generic: 1,
         })
         .id();
-    let plain = scenario.add_creature_from_oracle(P0, "Hill Giant", 3, 3, "").id();
+    let plain = scenario
+        .add_creature_from_oracle(P0, "Hill Giant", 3, 3, "")
+        .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Can't Stay Away", false, CANT_STAY_AWAY)
         .with_mana_cost(ManaCost::Cost {
@@ -563,7 +598,10 @@ fn urborg_lhurgoyf_milled(kicks: u32) -> usize {
         .expect("cast");
     let mut paid = 0u32;
     for _ in 0..4 {
-        if !matches!(runner.state().waiting_for, WaitingFor::OptionalCostChoice { .. }) {
+        if !matches!(
+            runner.state().waiting_for,
+            WaitingFor::OptionalCostChoice { .. }
+        ) {
             break;
         }
         let pay = paid < kicks;

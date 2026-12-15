@@ -2647,7 +2647,9 @@ fn replacement_has_up_to_sacrifice_count_rider(parsed: &ParsedAbilities) -> bool
             ) || matches!(
                 sub.effect.as_ref(),
                 Effect::PutCounter {
-                    count: QuantityExpr::Ref { qty: QuantityRef::PreviousEffectCount },
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::PreviousEffectCount
+                    },
                     ..
                 }
             )

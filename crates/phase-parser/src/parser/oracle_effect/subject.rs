@@ -6331,9 +6331,7 @@ fn parse_keyword_choice(
     // items, each a keyword; anything else falls through.
     if let Ok((choice_text, _)) = tag::<_, _, OracleError<'_>>("lose ").parse(lower.as_str()) {
         let (keyword_text, duration) = super::strip_trailing_duration(choice_text);
-        if let Ok((_, (left, right))) =
-            nom_primitives::split_once_on(keyword_text.trim(), " or ")
-        {
+        if let Ok((_, (left, right))) = nom_primitives::split_once_on(keyword_text.trim(), " or ") {
             if !left.contains(',') && !right.contains(',') && !right.contains(" or ") {
                 if let (Some(first), Some(second)) = (
                     parse_granted_keyword_fragment(left.trim()),

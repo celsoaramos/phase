@@ -1089,7 +1089,11 @@ pub(crate) fn try_parse_cost_modification(
             // is a property of the spell being cast, not a game condition:
             // fold it into the spell filter.
             let spell_keyword_gate = (!is_self_spell)
-                .then(|| tag::<_, _, OracleError<'_>>("it has ").parse(gate_text).ok())
+                .then(|| {
+                    tag::<_, _, OracleError<'_>>("it has ")
+                        .parse(gate_text)
+                        .ok()
+                })
                 .flatten()
                 .and_then(|(after, _)| {
                     let (keyword_match, len) =
