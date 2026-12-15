@@ -1011,6 +1011,9 @@ fn detect_replacement_instead(
     if statics_have_subtype_instead_split(parsed) {
         return;
     }
+    if statics_have_condition_instead_split(parsed) {
+        return;
+    }
     // CR 608.2m + CR 614.1a + CR 614.11: the remaining replacement carriers live
     // in an effect or a static rather than in `parsed.replacements`.
     if any_ability_has_replacement_carrier(parsed) {
@@ -2161,6 +2164,20 @@ fn def_tree_has_instead_condition(def: &AbilityDefinition) -> bool {
 /// CR 613.4c: the complementary pair `parse_bonus_with_subtype_instead` builds —
 /// two statics over the same subject, one narrowed to "not <subtype>" and the
 /// other to "<subtype>". The pair IS the "if it's a <subtype> … instead".
+/// CR 613.4c + CR 611.3a: "It gets +C/+D instead as long as <cond>" lowered
+/// by `parse_bonus_with_condition_instead` into two statics with the same
+/// description, gated by `Not(cond)` and `cond`.
+fn statics_have_condition_instead_split(parsed: &ParsedAbilities) -> bool {
+    parsed.statics.windows(2).any(|pair| {
+        pair[0].description.is_some()
+            && pair[0].description == pair[1].description
+            && matches!(
+                (&pair[0].condition, &pair[1].condition),
+                (Some(StaticCondition::Not { condition }), Some(other)) if condition.as_ref() == other
+            )
+    })
+}
+
 fn statics_have_subtype_instead_split(parsed: &ParsedAbilities) -> bool {
     let subtype_leg = |def: &StaticDefinition, negated: bool| -> Option<String> {
         let Some(TargetFilter::Typed(tf)) = &def.affected else {

@@ -233,3 +233,63 @@ fn unblinking_observer_mana_pays_disturb_but_not_a_creature() {
     };
     assert_eq!(result, (true, false));
 }
+
+// ---------------------------------------------------------------------------
+// So Tiny — "Enchanted creature gets -2/-0. It gets -6/-0 instead as long as
+// its controller has seven or more cards in their graveyard." (CR 613.4c)
+// ---------------------------------------------------------------------------
+
+const SO_TINY: &str = "Flash\nEnchant creature\nEnchanted creature gets -2/-0. It gets -6/-0 instead as long as its controller has seven or more cards in their graveyard.";
+
+#[test]
+fn so_tiny_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "So Tiny",
+        &["Flash", "Enchant"],
+        &["Enchantment"],
+        &["Aura"],
+        SO_TINY,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controla So Tiny presa a uma criatura 8/4 de P1. P1 tem `theirs` cartas
+/// no cemitério e P0 tem `mine`. Devolve o poder da criatura.
+fn so_tiny_power(theirs: usize, mine: usize) -> i32 {
+    use engine::game::game_object::AttachTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let host = scenario.add_creature(P1, "Big Target", 8, 4).id();
+    let aura = scenario
+        .add_enchantment_from_oracle(P0, "So Tiny", SO_TINY)
+        .id();
+    for i in 0..theirs {
+        scenario.add_creature_to_graveyard(P1, &format!("Their Dead {i}"), 1, 1);
+    }
+    for i in 0..mine {
+        scenario.add_creature_to_graveyard(P0, &format!("My Dead {i}"), 1, 1);
+    }
+    let mut runner = scenario.build();
+    let state = runner.state_mut();
+    state.objects.get_mut(&aura).unwrap().attached_to = Some(AttachTarget::Object(host));
+    state.objects.get_mut(&host).unwrap().attachments.push(aura);
+    state.layers_dirty.mark_full();
+    engine::game::layers::flush_layers(runner.state_mut());
+    runner.state().objects[&host].power.unwrap()
+}
+
+#[test]
+fn so_tiny_gives_minus_six_when_the_creatures_controller_has_seven_in_graveyard() {
+    assert_eq!(so_tiny_power(7, 0), 2);
+}
+
+#[test]
+fn so_tiny_gives_minus_two_with_six_cards_in_graveyard() {
+    assert_eq!(so_tiny_power(6, 0), 6);
+}
+
+#[test]
+fn so_tiny_reads_the_enchanted_creatures_controller_not_the_auras() {
+    // Controle: é o cemitério de P1 (dono da criatura) que conta, não o de P0.
+    assert_eq!(so_tiny_power(0, 7), 6);
+}

@@ -3440,6 +3440,13 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         return defs;
     }
 
+    // CR 613.4c + CR 611.3a: "<subject> gets +A/+B. It gets +C/+D instead as
+    // long as <condition>." (So Tiny) — the base bonus applies only while the
+    // condition is false, the instead bonus only while it is true.
+    if let Some(defs) = parse_bonus_with_condition_instead(&stripped, &lower) {
+        return defs;
+    }
+
     // CR 508.1c + CR 509.1b: "<subject> can't attack you or block creatures you
     // control" — two scoped statics (defender-scoped CantAttack + BlockRestriction).
     // Must precede generic combat-rule dispatch, which would collapse the whole
@@ -7742,6 +7749,63 @@ pub(crate) fn parse_cant_attack_rule_static_predicate_nom(
 /// subject: the base bonus for the subject that is NOT that subtype, the
 /// "instead" bonus for the subject that is. Reading it as one static plus a
 /// second bonus on the source gave the Equipment itself the "instead" bonus.
+/// CR 404.1 + CR 613.4c: "its controller has N or more cards in their
+/// graveyard" — "its" is the object the static is modifying (So Tiny's
+/// enchanted creature), read through `PlayerScope::RecipientController`.
+fn parse_recipient_controller_graveyard_condition(lower: &str) -> Option<StaticCondition> {
+    let (_, count) = all_consuming(nom::sequence::delimited(
+        tag::<_, _, OracleError<'_>>("its controller has "),
+        nom_primitives::parse_number,
+        tag(" or more cards in their graveyard"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::GraveyardSize {
+                player: PlayerScope::RecipientController,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: count as i32,
+        },
+    })
+}
+
+fn parse_bonus_with_condition_instead(text: &str, lower: &str) -> Option<Vec<StaticDefinition>> {
+    let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". it gets ").ok()?;
+    let (_, (bonus, cond)) = nom_primitives::split_once_on(rest, " instead as long as ").ok()?;
+    let cond = cond.trim_end_matches('.');
+    let condition = parse_recipient_controller_graveyard_condition(cond)?;
+    let (_, (subject_lower, _)) = nom_primitives::split_once_on(first, " gets ").ok()?;
+    let subject = &text[..subject_lower.len()];
+    let base = super::parse_static_line(&format!("{}.", &text[..first.len()]))?;
+    let instead = super::parse_static_line(&format!("{subject} gets {bonus}."))?;
+    if base.affected != instead.affected
+        || !matches!(base.mode, StaticMode::Continuous)
+        || !matches!(instead.mode, StaticMode::Continuous)
+        || base.condition.is_some()
+        || instead.condition.is_some()
+    {
+        return None;
+    }
+    let with = |mut def: StaticDefinition, condition: StaticCondition| {
+        def.condition = Some(condition);
+        def.description = Some(text.to_string());
+        def
+    };
+    Some(vec![
+        with(
+            base,
+            StaticCondition::Not {
+                condition: Box::new(condition.clone()),
+            },
+        ),
+        with(instead, condition),
+    ])
+}
+
 fn parse_bonus_with_subtype_instead(text: &str, lower: &str) -> Option<Vec<StaticDefinition>> {
     let (_, (first, rest)) = nom_primitives::split_once_on(lower, ". if it's ").ok()?;
     let (rest, _) = alt((tag::<_, _, OracleError<'_>>("an "), tag("a ")))
