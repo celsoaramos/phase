@@ -25677,8 +25677,8 @@ mod tests {
             ("the power of the exiled card.", |qty| {
                 matches!(qty, QuantityRef::PropertyAggregate(_))
             }),
-            ("the number of times it was kicked.", |qty| {
-                matches!(qty, QuantityRef::KickerCount)
+            ("the number of times this creature has mutated.", |qty| {
+                matches!(qty, QuantityRef::TimesMutated)
             }),
         ];
         for (definition, core_reading) in witnesses {

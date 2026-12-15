@@ -50357,10 +50357,13 @@ fn where_x_snow_mana_spent_binds_mana_spent_from_snow_source() {
 /// to 0: Porcuparrot dealt ZERO damage while the coverage report called it
 /// supported. The ability must lower to an Unimplemented gap so the report shows
 /// red instead.
+///
+/// The mutate count itself is modeled now (`QuantityRef::TimesMutated`), so the
+/// witness is a count the engine still has no home for ("has attacked").
 #[test]
 fn where_x_unrepresentable_quantity_fails_honestly_instead_of_fabricating() {
     let def = parse_effect_chain(
-        "~ deals X damage to any target, where X is the number of times ~ has mutated",
+        "~ deals X damage to any target, where X is the number of times ~ has attacked",
         AbilityKind::Activated,
     );
     assert!(
@@ -104590,14 +104593,14 @@ fn exile_from_top_until_reads_the_match_count() {
     );
 }
 
-/// An X the engine cannot represent ("the number of times this
-/// creature has mutated" — Auspicious Starrix) is an honest gap, never a
-/// one-card loop.
+/// An X the engine cannot represent ("the number of times this creature has
+/// attacked" — synthetic; the mutate count of Auspicious Starrix is
+/// `QuantityRef::TimesMutated` now) is an honest gap, never a one-card loop.
 #[test]
 fn exile_from_top_until_with_an_unrepresentable_x_is_a_gap() {
     let def = parse_effect_chain(
         "Exile cards from the top of your library until you exile X permanent cards, \
-         where X is the number of times this creature has mutated. Put those permanent \
+         where X is the number of times this creature has attacked. Put those permanent \
          cards onto the battlefield.",
         AbilityKind::Spell,
     );
