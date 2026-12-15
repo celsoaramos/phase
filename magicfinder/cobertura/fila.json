@@ -1,6 +1,6 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-15T10:43:15.828Z",
+ "gerada_em": "2026-12-15T21:32:57.517Z",
  "cartas": [
   {
    "carta": "Queen's Diamond",
@@ -58,17 +58,22 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Teferi, Who Slows the Sunset",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Quicksilver Elemental",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
    "carta": "Nils, Discipline Enforcer",
+   "estado": "ja_joga",
+   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+  },
+  {
+   "carta": "Champions of Minas Tirith",
+   "estado": "ja_joga",
+   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+  },
+  {
+   "carta": "Teferi, Who Slows the Sunset",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -103,11 +108,6 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Champions of Minas Tirith",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Mjölnir, Storm Hammer",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
@@ -123,22 +123,12 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Septic Rats",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Zilortha, Strength Incarnate",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
    "carta": "Bringer of the Last Gift",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
-   "carta": "Jasmine Boreal of the Seven",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -169,6 +159,11 @@
   },
   {
    "carta": "Dathon, His Heart Open",
+   "estado": "ja_joga",
+   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+  },
+  {
+   "carta": "Jasmine Boreal of the Seven",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -218,11 +213,6 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Words of Waste",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Faramir, Prince of Ithilien",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
@@ -254,11 +244,6 @@
   },
   {
    "carta": "Yidaro, Wandering Monster",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
-   "carta": "Tunnel Tipster",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -299,11 +284,6 @@
   },
   {
    "carta": "Mog, Moogle Warrior",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
-   "carta": "Squandered Resources",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -393,11 +373,6 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Steadfast Armasaur",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Unexpected Request",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
@@ -473,11 +448,6 @@
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
   {
-   "carta": "Armored Transport",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
    "carta": "Thrilling Encore",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
@@ -509,11 +479,6 @@
   },
   {
    "carta": "Thieving Varmint",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
-  },
-  {
-   "carta": "Ancient Cellarspawn",
    "estado": "ja_joga",
    "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
   },
@@ -603,27 +568,9 @@
    "grupo": 2
   },
   {
-   "carta": "Reclaim the Wastes",
-   "estado": "corrigida",
-   "grupo": 2,
-   "branch": "card/mf-cobertura-20261215-16"
-  },
-  {
    "carta": "Hinder",
    "estado": "aberta",
    "grupo": 2
-  },
-  {
-   "carta": "Relic Axe",
-   "estado": "corrigida",
-   "grupo": 2,
-   "branch": "card/mf-cobertura-20261215-15"
-  },
-  {
-   "carta": "Sorcerer's Wand",
-   "estado": "corrigida",
-   "grupo": 2,
-   "branch": "card/mf-cobertura-20261215-14"
   },
   {
    "carta": "Anthem of Rakdos",
@@ -634,12 +581,6 @@
    "carta": "Glimpse the Cosmos",
    "estado": "aberta",
    "grupo": 2
-  },
-  {
-   "carta": "So Tiny",
-   "estado": "corrigida",
-   "grupo": 2,
-   "branch": "card/mf-cobertura-20261215-16"
   },
   {
    "carta": "Tangle Wire",
@@ -697,12 +638,6 @@
    "grupo": 3
   },
   {
-   "carta": "Glissa Sunseeker",
-   "estado": "corrigida",
-   "grupo": 3,
-   "branch": "card/mf-cobertura-20261215-15"
-  },
-  {
    "carta": "Hulking Metamorph",
    "estado": "aberta",
    "grupo": 3
@@ -729,11 +664,6 @@
   },
   {
    "carta": "Takeno, Samurai General",
-   "estado": "aberta",
-   "grupo": 3
-  },
-  {
-   "carta": "Tempt with Mayhem",
    "estado": "aberta",
    "grupo": 3
   },
@@ -824,6 +754,11 @@
   },
   {
    "carta": "Tectonic Split",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Tempt with Mayhem",
    "estado": "aberta",
    "grupo": 3
   },
@@ -993,6 +928,4138 @@
    "grupo": 24
   },
   {
+   "carta": "Gyome, Master Chef",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não cobre BattlefieldEntriesThisTurn de ficha/não-ficha (CR 611.3c); o jogo conta, a cobertura marca lacuna",
+   "grupo": 25
+  },
+  {
+   "carta": "Sigarda's Splendor",
+   "estado": "aberta",
+   "grupo": 26
+  },
+  {
+   "carta": "Change of Plans",
+   "estado": "aberta",
+   "grupo": 28
+  },
+  {
+   "carta": "Arbiter of the Ideal",
+   "estado": "aberta",
+   "grupo": 29
+  },
+  {
+   "carta": "Akroma, Vision of Ixidor",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Chief Montgomery Scott",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Flood of Tears",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Signal the Clans",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Spelltwine",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Etrata, the Silencer",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Farideh, Devil's Chosen",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Furygale Flocking",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Illusionist's Gambit",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Conundrum Sphinx",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Dementia Sliver",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Isperia the Inscrutable",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Jhoira's Timebug",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Nine-Fingers Keene",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Oath of Druids",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Sphinx Ambassador",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "The Mimeoplasm",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Verdant Mastery",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Waking the Trolls",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Wheel of Potential",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Auditore Ambush",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Black Panther, Wakandan King",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Chorus of the Conclave",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Guinan, Ancient Advisor",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Haunting Imitation",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Khârn the Betrayer",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Long Rest",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Midnight Crusader Shuttle",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Nalfeshnee",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Peer Pressure",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Sex Appeal",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "The Golden Throne",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Titania's Song",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Vesuvan Drifter",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Riders of Gavony",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Sanctuary Blade",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Crypsis",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"criaturas que seus oponentes controlam\" (filtro de controlador relativo); lacuna honesta",
+   "grupo": 31
+  },
+  {
+   "carta": "Emrakul, the Aeons Torn",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Geyadrone Dihada",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Spectra Ward",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Devoted Caretaker",
+   "estado": "aberta",
+   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"mágicas instantâneas e feitiços\" (filtro da pilha); lacuna honesta",
+   "grupo": 31
+  },
+  {
+   "carta": "Haktos the Unscarred",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "T'Pring, Never Parted",
+   "estado": "aberta",
+   "grupo": 32
+  },
+  {
+   "carta": "Kaheera, the Orphanguard",
+   "estado": "aberta",
+   "grupo": 33
+  },
+  {
+   "carta": "Kalitas, Bloodchief of Ghet",
+   "estado": "aberta",
+   "grupo": 34
+  },
+  {
+   "carta": "Voracious Dragon",
+   "estado": "aberta",
+   "grupo": 35
+  },
+  {
+   "carta": "Falkenrath Gorger",
+   "estado": "aberta",
+   "grupo": 36
+  },
+  {
+   "carta": "Tom, Bert, and William",
+   "estado": "aberta",
+   "grupo": 37
+  },
+  {
+   "carta": "Eventide's Shadow",
+   "estado": "aberta",
+   "grupo": 39
+  },
+  {
+   "carta": "Jade Orb of Dragonkind",
+   "estado": "aberta",
+   "grupo": 40
+  },
+  {
+   "carta": "Scourge of Nel Toth",
+   "estado": "aberta",
+   "grupo": 41
+  },
+  {
+   "carta": "Sphinx of Foresight",
+   "estado": "aberta",
+   "grupo": 42
+  },
+  {
+   "carta": "Aluren",
+   "estado": "aberta",
+   "grupo": 43
+  },
+  {
+   "carta": "Spry and Mighty",
+   "estado": "aberta",
+   "grupo": 44
+  },
+  {
+   "carta": "Liesa, Shroud of Dusk",
+   "estado": "aberta",
+   "grupo": 45
+  },
+  {
+   "carta": "Cultivator Drone",
+   "estado": "aberta",
+   "grupo": 46
+  },
+  {
+   "carta": "Tivit, Seller of Secrets",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Twinning Staff",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Grell Philosopher",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Hurkyl, Master Wizard",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Oura, the Imitator",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "The Valeyard",
+   "estado": "aberta",
+   "grupo": 47
+  },
+  {
+   "carta": "Hateful Eidolon",
+   "estado": "aberta",
+   "grupo": 48
+  },
+  {
+   "carta": "Stone Haven Outfitter",
+   "estado": "aberta",
+   "grupo": 48
+  },
+  {
+   "carta": "Kiora, the Crashing Wave",
+   "estado": "aberta",
+   "grupo": 49
+  },
+  {
+   "carta": "Dovin Baan",
+   "estado": "aberta",
+   "grupo": 50
+  },
+  {
+   "carta": "Goldberry, River-Daughter",
+   "estado": "aberta",
+   "grupo": 51
+  },
+  {
+   "carta": "Aven Soulgazer",
+   "estado": "aberta",
+   "grupo": 52
+  },
+  {
+   "carta": "Altar of the Pantheon",
+   "estado": "aberta",
+   "grupo": 54
+  },
+  {
+   "carta": "Yidris, Maelstrom Wielder",
+   "estado": "aberta",
+   "grupo": 55
+  },
+  {
+   "carta": "Curse of Bounty",
+   "estado": "aberta",
+   "grupo": 56
+  },
+  {
+   "carta": "Green Sun's Twilight",
+   "estado": "aberta",
+   "grupo": 57
+  },
+  {
+   "carta": "Ian the Reckless",
+   "estado": "aberta",
+   "grupo": 58
+  },
+  {
+   "carta": "Combustion Man",
+   "estado": "aberta",
+   "grupo": 59
+  },
+  {
+   "carta": "See the Unwritten",
+   "estado": "aberta",
+   "grupo": 60
+  },
+  {
+   "carta": "Divergent Transformations",
+   "estado": "aberta",
+   "grupo": 61
+  },
+  {
+   "carta": "Bounding Felidar",
+   "estado": "aberta",
+   "grupo": 62
+  },
+  {
+   "carta": "O-Kagachi, Vengeful Kami",
+   "estado": "aberta",
+   "grupo": 63
+  },
+  {
+   "carta": "Éowyn, Lady of Rohan",
+   "estado": "aberta",
+   "grupo": 64
+  },
+  {
+   "carta": "Bane's Contingency",
+   "estado": "aberta",
+   "grupo": 65
+  },
+  {
+   "carta": "Izzet Generatorium",
+   "estado": "aberta",
+   "grupo": 66
+  },
+  {
+   "carta": "Invoke Despair",
+   "estado": "aberta",
+   "grupo": 67
+  },
+  {
+   "carta": "Motivated Pony",
+   "estado": "aberta",
+   "grupo": 68
+  },
+  {
+   "carta": "Axebane Ferox",
+   "estado": "aberta",
+   "grupo": 69
+  },
+  {
+   "carta": "Three Dog, Galaxy News DJ",
+   "estado": "aberta",
+   "grupo": 70
+  },
+  {
+   "carta": "Ravenous Rotbelly",
+   "estado": "aberta",
+   "grupo": 71
+  },
+  {
+   "carta": "Cait, Cage Brawler",
+   "estado": "aberta",
+   "grupo": 72
+  },
+  {
+   "carta": "Nelly Borca, Impulsive Accuser",
+   "estado": "aberta",
+   "grupo": 73
+  },
+  {
+   "carta": "Abstruse Appropriation",
+   "estado": "aberta",
+   "grupo": 74
+  },
+  {
+   "carta": "Dynaheir, Invoker Adept",
+   "estado": "aberta",
+   "grupo": 76
+  },
+  {
+   "carta": "Old Fat Spider Can't See Me",
+   "estado": "aberta",
+   "grupo": 77
+  },
+  {
+   "carta": "Custodi Squire",
+   "estado": "aberta",
+   "grupo": 78
+  },
+  {
+   "carta": "Sigarda's Vanguard",
+   "estado": "aberta",
+   "grupo": 79
+  },
+  {
+   "carta": "Sigardian Zealot",
+   "estado": "aberta",
+   "grupo": 79
+  },
+  {
+   "carta": "Ajani Goldmane",
+   "estado": "aberta",
+   "grupo": 80
+  },
+  {
+   "carta": "Ajani Steadfast",
+   "estado": "aberta",
+   "grupo": 81
+  },
+  {
+   "carta": "Serra the Benevolent",
+   "estado": "aberta",
+   "grupo": 82
+  },
+  {
+   "carta": "Karn, Living Legacy",
+   "estado": "aberta",
+   "grupo": 83
+  },
+  {
+   "carta": "Ashiok, Nightmare Muse",
+   "estado": "aberta",
+   "grupo": 84
+  },
+  {
+   "carta": "Luck Bobblehead",
+   "estado": "aberta",
+   "grupo": 85
+  },
+  {
+   "carta": "Gauntlets of Chaos",
+   "estado": "aberta",
+   "grupo": 86
+  },
+  {
+   "carta": "Fractured Powerstone",
+   "estado": "aberta",
+   "grupo": 87
+  },
+  {
+   "carta": "Burn at the Stake",
+   "estado": "aberta",
+   "grupo": 88
+  },
+  {
+   "carta": "Rex, Cyber-Hound",
+   "estado": "aberta",
+   "grupo": 89
+  },
+  {
+   "carta": "Fallaji Wayfarer",
+   "estado": "aberta",
+   "grupo": 90
+  },
+  {
+   "carta": "Aeve, Progenitor Ooze",
+   "estado": "aberta",
+   "grupo": 91
+  },
+  {
+   "carta": "Trickbind",
+   "estado": "aberta",
+   "grupo": 92
+  },
+  {
+   "carta": "Outmuscle",
+   "estado": "aberta",
+   "grupo": 93
+  },
+  {
+   "carta": "Ixidron",
+   "estado": "aberta",
+   "grupo": 94
+  },
+  {
+   "carta": "Ulamog's Despoiler",
+   "estado": "aberta",
+   "grupo": 95
+  },
+  {
+   "carta": "Dance with Calamity",
+   "estado": "aberta",
+   "grupo": 96
+  },
+  {
+   "carta": "Irencrag Feat",
+   "estado": "aberta",
+   "grupo": 97
+  },
+  {
+   "carta": "Eye of Doom",
+   "estado": "aberta",
+   "grupo": 98
+  },
+  {
+   "carta": "Azra Oddsmaker",
+   "estado": "aberta",
+   "grupo": 99
+  },
+  {
+   "carta": "Chandra, Pyromaster",
+   "estado": "aberta",
+   "grupo": 100
+  },
+  {
+   "carta": "Riddles in the Dark",
+   "estado": "aberta",
+   "grupo": 101
+  },
+  {
+   "carta": "Mythos of Snapdax",
+   "estado": "aberta",
+   "grupo": 102
+  },
+  {
+   "carta": "Consuming Blob",
+   "estado": "aberta",
+   "grupo": 103
+  },
+  {
+   "carta": "Grothama, All-Devouring",
+   "estado": "aberta",
+   "grupo": 104
+  },
+  {
+   "carta": "Bend or Break",
+   "estado": "aberta",
+   "grupo": 105
+  },
+  {
+   "carta": "Ninja's Kunai",
+   "estado": "aberta",
+   "grupo": 106
+  },
+  {
+   "carta": "Conjured Currency",
+   "estado": "aberta",
+   "grupo": 107
+  },
+  {
+   "carta": "Watchers of the Dead",
+   "estado": "aberta",
+   "grupo": 108
+  },
+  {
+   "carta": "Sculpted Sunburst",
+   "estado": "aberta",
+   "grupo": 109
+  },
+  {
+   "carta": "Discerning Taste",
+   "estado": "aberta",
+   "grupo": 110
+  },
+  {
+   "carta": "Overclocked Electromancer",
+   "estado": "aberta",
+   "grupo": 111
+  },
+  {
+   "carta": "Octomancer",
+   "estado": "aberta",
+   "grupo": 112
+  },
+  {
+   "carta": "Worldfire",
+   "estado": "aberta",
+   "grupo": 113
+  },
+  {
+   "carta": "Primeval Spawn",
+   "estado": "aberta",
+   "grupo": 114
+  },
+  {
+   "carta": "From Under the Floorboards",
+   "estado": "aberta",
+   "grupo": 115
+  },
+  {
+   "carta": "Zabaz, the Glimmerwasp",
+   "estado": "aberta",
+   "grupo": 116
+  },
+  {
+   "carta": "Guile",
+   "estado": "aberta",
+   "grupo": 117
+  },
+  {
+   "carta": "Command the Stage",
+   "estado": "aberta",
+   "grupo": 118
+  },
+  {
+   "carta": "Adrestia",
+   "estado": "aberta",
+   "grupo": 119
+  },
+  {
+   "carta": "Norn's Decree",
+   "estado": "aberta",
+   "grupo": 120
+  },
+  {
+   "carta": "Firkraag, Cunning Instigator",
+   "estado": "aberta",
+   "grupo": 121
+  },
+  {
+   "carta": "Orator of Ojutai",
+   "estado": "aberta",
+   "grupo": 122
+  },
+  {
+   "carta": "Flowering Lumberknot",
+   "estado": "aberta",
+   "grupo": 123
+  },
+  {
+   "carta": "Demonfire",
+   "estado": "aberta",
+   "grupo": 124
+  },
+  {
+   "carta": "Abstract Performance",
+   "estado": "aberta",
+   "grupo": 125
+  },
+  {
+   "carta": "Page, Loose Leaf",
+   "estado": "aberta",
+   "grupo": 126
+  },
+  {
+   "carta": "Anowon, the Ruin Thief",
+   "estado": "aberta",
+   "grupo": 127
+  },
+  {
+   "carta": "The Holodeck",
+   "estado": "aberta",
+   "grupo": 128
+  },
+  {
+   "carta": "Berserker's Frenzy",
+   "estado": "aberta",
+   "grupo": 129
+  },
+  {
+   "carta": "Jared Carthalion",
+   "estado": "aberta",
+   "grupo": 131
+  },
+  {
+   "carta": "Underdark Rift",
+   "estado": "aberta",
+   "grupo": 132
+  },
+  {
+   "carta": "Capricopian",
+   "estado": "aberta",
+   "grupo": 133
+  },
+  {
+   "carta": "Pia's Revolution",
+   "estado": "aberta",
+   "grupo": 134
+  },
+  {
+   "carta": "Stalking Leonin",
+   "estado": "aberta",
+   "grupo": 135
+  },
+  {
+   "carta": "Split the Spoils",
+   "estado": "aberta",
+   "grupo": 137
+  },
+  {
+   "carta": "Myr Superion",
+   "estado": "aberta",
+   "grupo": 138
+  },
+  {
+   "carta": "The Akroan War",
+   "estado": "aberta",
+   "grupo": 139
+  },
+  {
+   "carta": "Cone of Cold",
+   "estado": "aberta",
+   "grupo": 140
+  },
+  {
+   "carta": "Sylvia Brightspear",
+   "estado": "aberta",
+   "grupo": 141
+  },
+  {
+   "carta": "Rushblade Commander",
+   "estado": "aberta",
+   "grupo": 142
+  },
+  {
+   "carta": "Gate to the Aether",
+   "estado": "aberta",
+   "grupo": 143
+  },
+  {
+   "carta": "Master of Predicaments",
+   "estado": "aberta",
+   "grupo": 144
+  },
+  {
+   "carta": "Frontline Heroism",
+   "estado": "aberta",
+   "grupo": 145
+  },
+  {
+   "carta": "Scion of Halaster",
+   "estado": "aberta",
+   "grupo": 146
+  },
+  {
+   "carta": "Salvation Colossus",
+   "estado": "aberta",
+   "grupo": 147
+  },
+  {
+   "carta": "Summon: Kujata",
+   "estado": "aberta",
+   "grupo": 148
+  },
+  {
+   "carta": "Critical Hit",
+   "estado": "aberta",
+   "grupo": 149
+  },
+  {
+   "carta": "Karmic Justice",
+   "estado": "aberta",
+   "grupo": 150
+  },
+  {
+   "carta": "Firesong and Sunspeaker",
+   "estado": "aberta",
+   "grupo": 151
+  },
+  {
+   "carta": "Ertha Jo, Frontier Mentor",
+   "estado": "aberta",
+   "grupo": 152
+  },
+  {
+   "carta": "Razorfield Ripper",
+   "estado": "aberta",
+   "grupo": 153
+  },
+  {
+   "carta": "Anzrag's Rampage",
+   "estado": "aberta",
+   "grupo": 154
+  },
+  {
+   "carta": "Juxtapose",
+   "estado": "aberta",
+   "grupo": 155
+  },
+  {
+   "carta": "Enhanced Surveillance",
+   "estado": "aberta",
+   "grupo": 156
+  },
+  {
+   "carta": "Sheltering Ancient",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Herald of Leshrac",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Jötun Grunt",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Karplusan Minotaur",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Varchild's War-Riders",
+   "estado": "aberta",
+   "grupo": 157
+  },
+  {
+   "carta": "Drana, the Last Bloodchief",
+   "estado": "aberta",
+   "grupo": 159
+  },
+  {
+   "carta": "Hollow Marauder",
+   "estado": "aberta",
+   "grupo": 160
+  },
+  {
+   "carta": "Sen Triplets",
+   "estado": "aberta",
+   "grupo": 161
+  },
+  {
+   "carta": "Karai, Future of the Foot",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Balthier and Fran",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Chandra, Fire of Kaladesh",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Cut Short",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Stunning Reversal",
+   "estado": "aberta",
+   "grupo": 162
+  },
+  {
+   "carta": "Scrambleverse",
+   "estado": "aberta",
+   "grupo": 163
+  },
+  {
+   "carta": "Seize the Spotlight",
+   "estado": "aberta",
+   "grupo": 163
+  },
+  {
+   "carta": "Inniaz, the Gale Force",
+   "estado": "aberta",
+   "grupo": 163
+  },
+  {
+   "carta": "Runner's Bane",
+   "estado": "aberta",
+   "grupo": 164
+  },
+  {
+   "carta": "Hazezon, Shaper of Sand",
+   "estado": "aberta",
+   "grupo": 164
+  },
+  {
+   "carta": "Library of Lat-Nam",
+   "estado": "aberta",
+   "grupo": 164
+  },
+  {
+   "carta": "Nick Fury, Spymaster",
+   "estado": "aberta",
+   "grupo": 165
+  },
+  {
+   "carta": "Savage Punch",
+   "estado": "aberta",
+   "grupo": 165
+  },
+  {
+   "carta": "Radiant Performer",
+   "estado": "aberta",
+   "grupo": 166
+  },
+  {
+   "carta": "Radiate",
+   "estado": "aberta",
+   "grupo": 166
+  },
+  {
+   "carta": "Devious Cover-Up",
+   "estado": "aberta",
+   "grupo": 167
+  },
+  {
+   "carta": "Transcendent Dragon",
+   "estado": "aberta",
+   "grupo": 167
+  },
+  {
+   "carta": "Jace Reawakened",
+   "estado": "aberta",
+   "grupo": 168
+  },
+  {
+   "carta": "Oscorp Industries",
+   "estado": "aberta",
+   "grupo": 168
+  },
+  {
+   "carta": "Q, Stacking the Deck",
+   "estado": "aberta",
+   "grupo": 169
+  },
+  {
+   "carta": "Intet, the Dreamer",
+   "estado": "aberta",
+   "grupo": 170
+  },
+  {
+   "carta": "Jacob Hauken, Inspector",
+   "estado": "aberta",
+   "grupo": 170
+  },
+  {
+   "carta": "Scalpelexis",
+   "estado": "aberta",
+   "grupo": 171
+  },
+  {
+   "carta": "Demonlord Belzenlok",
+   "estado": "aberta",
+   "grupo": 171
+  },
+  {
+   "carta": "Chandra Ablaze",
+   "estado": "aberta",
+   "grupo": 172
+  },
+  {
+   "carta": "Feroz, Ulgrotha's Warden",
+   "estado": "aberta",
+   "grupo": 173
+  },
+  {
+   "carta": "Dovin, Hand of Control",
+   "estado": "aberta",
+   "grupo": 174
+  },
+  {
+   "carta": "Zariel, Archduke of Avernus",
+   "estado": "aberta",
+   "grupo": 175
+  },
+  {
+   "carta": "Volo, Itinerant Scholar",
+   "estado": "aberta",
+   "grupo": 176
+  },
+  {
+   "carta": "Horn of Deafening",
+   "estado": "aberta",
+   "grupo": 177
+  },
+  {
+   "carta": "Helm of Obedience",
+   "estado": "aberta",
+   "grupo": 178
+  },
+  {
+   "carta": "Bamboozling Beeble",
+   "estado": "aberta",
+   "grupo": 179
+  },
+  {
+   "carta": "Pit Automaton",
+   "estado": "aberta",
+   "grupo": 180
+  },
+  {
+   "carta": "Mirror of Fate",
+   "estado": "aberta",
+   "grupo": 181
+  },
+  {
+   "carta": "Cryptic Spires",
+   "estado": "aberta",
+   "grupo": 182
+  },
+  {
+   "carta": "Magar of the Magic Strings",
+   "estado": "aberta",
+   "grupo": 183
+  },
+  {
+   "carta": "General Tazri",
+   "estado": "aberta",
+   "grupo": 184
+  },
+  {
+   "carta": "Brutal Hordechief",
+   "estado": "aberta",
+   "grupo": 185
+  },
+  {
+   "carta": "Ward of Piety",
+   "estado": "aberta",
+   "grupo": 186
+  },
+  {
+   "carta": "Soulfire Grand Master",
+   "estado": "aberta",
+   "grupo": 187
+  },
+  {
+   "carta": "Belt of Giant Strength",
+   "estado": "aberta",
+   "grupo": 188
+  },
+  {
+   "carta": "Kang, Suspicious Captain",
+   "estado": "aberta",
+   "grupo": 189
+  },
+  {
+   "carta": "Valiant Changeling",
+   "estado": "aberta",
+   "grupo": 190
+  },
+  {
+   "carta": "Impact Resonance",
+   "estado": "aberta",
+   "grupo": 191
+  },
+  {
+   "carta": "Master Chef",
+   "estado": "aberta",
+   "grupo": 192
+  },
+  {
+   "carta": "Phyrexian Ingester",
+   "estado": "aberta",
+   "grupo": 193
+  },
+  {
+   "carta": "Tahngarth, First Mate",
+   "estado": "aberta",
+   "grupo": 194
+  },
+  {
+   "carta": "Soul Partition",
+   "estado": "aberta",
+   "grupo": 195
+  },
+  {
+   "carta": "Touch of Moonglove",
+   "estado": "aberta",
+   "grupo": 196
+  },
+  {
+   "carta": "Sanwell, Avenger Ace",
+   "estado": "aberta",
+   "grupo": 197
+  },
+  {
+   "carta": "Kaito, Dancing Shadow",
+   "estado": "aberta",
+   "grupo": 198
+  },
+  {
+   "carta": "Churning Reservoir",
+   "estado": "aberta",
+   "grupo": 199
+  },
+  {
+   "carta": "Flickerform",
+   "estado": "aberta",
+   "grupo": 200
+  },
+  {
+   "carta": "Frenzied Saddlebrute",
+   "estado": "aberta",
+   "grupo": 201
+  },
+  {
+   "carta": "Aetherflux Conduit",
+   "estado": "aberta",
+   "grupo": 202
+  },
+  {
+   "carta": "Vedalken Squirrel-Whacker",
+   "estado": "aberta",
+   "grupo": 203
+  },
+  {
+   "carta": "Dragon's Disciple",
+   "estado": "aberta",
+   "grupo": 204
+  },
+  {
+   "carta": "Mirrormind Crown",
+   "estado": "aberta",
+   "grupo": 205
+  },
+  {
+   "carta": "Dearly Departed",
+   "estado": "aberta",
+   "grupo": 206
+  },
+  {
+   "carta": "Plasm Capture",
+   "estado": "aberta",
+   "grupo": 208
+  },
+  {
+   "carta": "Fumble",
+   "estado": "aberta",
+   "grupo": 209
+  },
+  {
+   "carta": "Sigurd, Jarl of Ravensthorpe",
+   "estado": "aberta",
+   "grupo": 210
+  },
+  {
+   "carta": "Intellect Devourer",
+   "estado": "aberta",
+   "grupo": 211
+  },
+  {
+   "carta": "Suncleanser",
+   "estado": "aberta",
+   "grupo": 212
+  },
+  {
+   "carta": "Fortunate Few",
+   "estado": "aberta",
+   "grupo": 214
+  },
+  {
+   "carta": "Creeping Renaissance",
+   "estado": "aberta",
+   "grupo": 215
+  },
+  {
+   "carta": "Mirkwood Trapper",
+   "estado": "aberta",
+   "grupo": 216
+  },
+  {
+   "carta": "Distended Mindbender",
+   "estado": "aberta",
+   "grupo": 217
+  },
+  {
+   "carta": "Noxious Vapors",
+   "estado": "aberta",
+   "grupo": 218
+  },
+  {
+   "carta": "Geth's Summons",
+   "estado": "aberta",
+   "grupo": 219
+  },
+  {
+   "carta": "Travel Through Caradhras",
+   "estado": "aberta",
+   "grupo": 220
+  },
+  {
+   "carta": "Selvala's Stampede",
+   "estado": "aberta",
+   "grupo": 221
+  },
+  {
+   "carta": "Pick the Brain",
+   "estado": "aberta",
+   "grupo": 222
+  },
+  {
+   "carta": "Harsh Mercy",
+   "estado": "aberta",
+   "grupo": 223
+  },
+  {
+   "carta": "Void",
+   "estado": "aberta",
+   "grupo": 224
+  },
+  {
+   "carta": "Loamcrafter Faun",
+   "estado": "aberta",
+   "grupo": 225
+  },
+  {
+   "carta": "Vastwood Hydra",
+   "estado": "aberta",
+   "grupo": 226
+  },
+  {
+   "carta": "Biomantic Mastery",
+   "estado": "aberta",
+   "grupo": 227
+  },
+  {
+   "carta": "Pendant of Prosperity",
+   "estado": "aberta",
+   "grupo": 228
+  },
+  {
+   "carta": "Tevesh Szat, Doom of Fools",
+   "estado": "aberta",
+   "grupo": 229
+  },
+  {
+   "carta": "Galvanic Relay",
+   "estado": "aberta",
+   "grupo": 230
+  },
+  {
+   "carta": "Undiscovered Paradise",
+   "estado": "aberta",
+   "grupo": 231
+  },
+  {
+   "carta": "Entirely Normal Armchair",
+   "estado": "aberta",
+   "grupo": 232
+  },
+  {
+   "carta": "Trove of Temptation",
+   "estado": "aberta",
+   "grupo": 233
+  },
+  {
+   "carta": "Kasmina, Enigma Sage",
+   "estado": "aberta",
+   "grupo": 234
+  },
+  {
+   "carta": "Stick Together",
+   "estado": "aberta",
+   "grupo": 235
+  },
+  {
+   "carta": "Herigast, Erupting Nullkite",
+   "estado": "aberta",
+   "grupo": 236
+  },
+  {
+   "carta": "Overwhelming Splendor",
+   "estado": "aberta",
+   "grupo": 237
+  },
+  {
+   "carta": "Blinding Powder",
+   "estado": "aberta",
+   "grupo": 238
+  },
+  {
+   "carta": "Selective Obliteration",
+   "estado": "aberta",
+   "grupo": 239
+  },
+  {
+   "carta": "Arcade Gannon",
+   "estado": "aberta",
+   "grupo": 240
+  },
+  {
+   "carta": "Aminatou's Augury",
+   "estado": "aberta",
+   "grupo": 241
+  },
+  {
+   "carta": "Clown Car",
+   "estado": "aberta",
+   "grupo": 242
+  },
+  {
+   "carta": "Soul of Emancipation",
+   "estado": "aberta",
+   "grupo": 243
+  },
+  {
+   "carta": "Celebr-8000",
+   "estado": "aberta",
+   "grupo": 244
+  },
+  {
+   "carta": "Escape Detection",
+   "estado": "aberta",
+   "grupo": 245
+  },
+  {
+   "carta": "Drain Life",
+   "estado": "aberta",
+   "grupo": 246
+  },
+  {
+   "carta": "Feast of the Victorious Dead",
+   "estado": "aberta",
+   "grupo": 247
+  },
+  {
+   "carta": "Acornelia, Fashionable Filcher",
+   "estado": "aberta",
+   "grupo": 248
+  },
+  {
+   "carta": "Ebony Fly",
+   "estado": "aberta",
+   "grupo": 249
+  },
+  {
+   "carta": "Diligent Farmhand",
+   "estado": "aberta",
+   "grupo": 250
+  },
+  {
+   "carta": "Death Spark",
+   "estado": "aberta",
+   "grupo": 251
+  },
+  {
+   "carta": "Auratouched Mage",
+   "estado": "aberta",
+   "grupo": 252
+  },
+  {
+   "carta": "War's Toll",
+   "estado": "aberta",
+   "grupo": 253
+  },
+  {
+   "carta": "Quicksilver Fountain",
+   "estado": "aberta",
+   "grupo": 254
+  },
+  {
+   "carta": "Selenia, the Cursed Heart",
+   "estado": "aberta",
+   "grupo": 255
+  },
+  {
+   "carta": "Verity Circle",
+   "estado": "aberta",
+   "grupo": 256
+  },
+  {
+   "carta": "Rampaging Geoderm",
+   "estado": "aberta",
+   "grupo": 257
+  },
+  {
+   "carta": "Alaundo the Seer",
+   "estado": "aberta",
+   "grupo": 258
+  },
+  {
+   "carta": "Multiple Choice",
+   "estado": "aberta",
+   "grupo": 259
+  },
+  {
+   "carta": "Ashnod the Uncaring",
+   "estado": "aberta",
+   "grupo": 261
+  },
+  {
+   "carta": "Kaito Shizuki",
+   "estado": "aberta",
+   "grupo": 262
+  },
+  {
+   "carta": "Ertai's Meddling",
+   "estado": "aberta",
+   "grupo": 263
+  },
+  {
+   "carta": "Ingenious Mastery",
+   "estado": "aberta",
+   "grupo": 264
+  },
+  {
+   "carta": "Ramses, Assassin Lord",
+   "estado": "aberta",
+   "grupo": 265
+  },
+  {
+   "carta": "Visions of Phyrexia",
+   "estado": "aberta",
+   "grupo": 266
+  },
+  {
+   "carta": "Ephara, God of the Polis",
+   "estado": "aberta",
+   "grupo": 267
+  },
+  {
+   "carta": "Knights of the Black Rose",
+   "estado": "aberta",
+   "grupo": 268
+  },
+  {
+   "carta": "Melira, the Living Cure",
+   "estado": "aberta",
+   "grupo": 269
+  },
+  {
+   "carta": "Mavinda, Students' Advocate",
+   "estado": "aberta",
+   "grupo": 271
+  },
+  {
+   "carta": "Nantuko Slicer",
+   "estado": "aberta",
+   "grupo": 272
+  },
+  {
+   "carta": "Anrakyr the Traveller",
+   "estado": "aberta",
+   "grupo": 273
+  },
+  {
+   "carta": "Kaervek's Torch",
+   "estado": "aberta",
+   "grupo": 274
+  },
+  {
+   "carta": "Armament of Nyx",
+   "estado": "aberta",
+   "grupo": 275
+  },
+  {
+   "carta": "Protection Racket",
+   "estado": "aberta",
+   "grupo": 276
+  },
+  {
+   "carta": "Vortex Elemental",
+   "estado": "aberta",
+   "grupo": 277
+  },
+  {
+   "carta": "Rogue Class",
+   "estado": "aberta",
+   "grupo": 278
+  },
+  {
+   "carta": "Hostile Negotiations",
+   "estado": "aberta",
+   "grupo": 279
+  },
+  {
+   "carta": "Shadowgrange Archfiend",
+   "estado": "aberta",
+   "grupo": 280
+  },
+  {
+   "carta": "Caravan Vigil",
+   "estado": "aberta",
+   "grupo": 281
+  },
+  {
+   "carta": "Iron Mastiff",
+   "estado": "aberta",
+   "grupo": 282
+  },
+  {
+   "carta": "Monitor Monitor",
+   "estado": "aberta",
+   "grupo": 283
+  },
+  {
+   "carta": "Soul Diviner",
+   "estado": "aberta",
+   "grupo": 288
+  },
+  {
+   "carta": "Verrak, Warped Sengir",
+   "estado": "aberta",
+   "grupo": 290
+  },
+  {
+   "carta": "Karn's Sylex",
+   "estado": "aberta",
+   "grupo": 291
+  },
+  {
+   "carta": "Leonin Arbiter",
+   "estado": "aberta",
+   "grupo": 292
+  },
+  {
+   "carta": "Aurelia's Fury",
+   "estado": "aberta",
+   "grupo": 293
+  },
+  {
+   "carta": "Hog-Monkey Rampage",
+   "estado": "aberta",
+   "grupo": 294
+  },
+  {
+   "carta": "Galadriel, Elven-Queen",
+   "estado": "aberta",
+   "grupo": 295
+  },
+  {
+   "carta": "Denry Klin, Editor in Chief",
+   "estado": "aberta",
+   "grupo": 296
+  },
+  {
+   "carta": "Smelting Vat",
+   "estado": "aberta",
+   "grupo": 297
+  },
+  {
+   "carta": "Brightflame",
+   "estado": "aberta",
+   "grupo": 298
+  },
+  {
+   "carta": "Garza's Assassin",
+   "estado": "aberta",
+   "grupo": 299
+  },
+  {
+   "carta": "Jace, Mirror Mage",
+   "estado": "aberta",
+   "grupo": 300
+  },
+  {
+   "carta": "Galloping Lizrog",
+   "estado": "aberta",
+   "grupo": 302
+  },
+  {
+   "carta": "Firemind's Foresight",
+   "estado": "aberta",
+   "grupo": 303
+  },
+  {
+   "carta": "Cleansing Meditation",
+   "estado": "aberta",
+   "grupo": 304
+  },
+  {
+   "carta": "Legion Angel",
+   "estado": "aberta",
+   "grupo": 305
+  },
+  {
+   "carta": "Guided Passage",
+   "estado": "aberta",
+   "grupo": 306
+  },
+  {
+   "carta": "Keranos, God of Storms",
+   "estado": "aberta",
+   "grupo": 307
+  },
+  {
+   "carta": "Guardian Archon",
+   "estado": "aberta",
+   "grupo": 308
+  },
+  {
+   "carta": "Assemble the Team",
+   "estado": "aberta",
+   "grupo": 310
+  },
+  {
+   "carta": "Turtles Forever",
+   "estado": "aberta",
+   "grupo": 311
+  },
+  {
+   "carta": "Trap the Trespassers",
+   "estado": "aberta",
+   "grupo": 312
+  },
+  {
+   "carta": "Become Anonymous",
+   "estado": "aberta",
+   "grupo": 313
+  },
+  {
+   "carta": "Void Stalker",
+   "estado": "aberta",
+   "grupo": 314
+  },
+  {
+   "carta": "Whims of the Fates",
+   "estado": "aberta",
+   "grupo": 315
+  },
+  {
+   "carta": "Valgavoth, the Lifeline",
+   "estado": "aberta",
+   "grupo": 317
+  },
+  {
+   "carta": "Olórin's Searing Light",
+   "estado": "aberta",
+   "grupo": 318
+  },
+  {
+   "carta": "Tomik, Distinguished Advokist",
+   "estado": "aberta",
+   "grupo": 319
+  },
+  {
+   "carta": "Arcanum Wings",
+   "estado": "aberta",
+   "grupo": 320
+  },
+  {
+   "carta": "Hall of Gemstone",
+   "estado": "aberta",
+   "grupo": 321
+  },
+  {
+   "carta": "Skybreen",
+   "estado": "aberta",
+   "grupo": 322
+  },
+  {
+   "carta": "Academy Loremaster",
+   "estado": "aberta",
+   "grupo": 323
+  },
+  {
+   "carta": "Carth the Lion",
+   "estado": "aberta",
+   "grupo": 324
+  },
+  {
+   "carta": "Extract Brain",
+   "estado": "aberta",
+   "grupo": 325
+  },
+  {
+   "carta": "The Aesir Escape Valhalla",
+   "estado": "aberta",
+   "grupo": 327
+  },
+  {
+   "carta": "Cruel Entertainment",
+   "estado": "aberta",
+   "grupo": 328
+  },
+  {
+   "carta": "Weftwalking",
+   "estado": "aberta",
+   "grupo": 329
+  },
+  {
+   "carta": "Rescue from the Underworld",
+   "estado": "aberta",
+   "grupo": 330
+  },
+  {
+   "carta": "Elrond of the White Council",
+   "estado": "aberta",
+   "grupo": 331
+  },
+  {
+   "carta": "Urabrask, Heretic Praetor",
+   "estado": "aberta",
+   "grupo": 332
+  },
+  {
+   "carta": "Flying Drone",
+   "estado": "aberta",
+   "grupo": 333
+  },
+  {
+   "carta": "Wayta, Trainer Prodigy",
+   "estado": "aberta",
+   "grupo": 334
+  },
+  {
+   "carta": "Candlekeep Inspiration",
+   "estado": "aberta",
+   "grupo": 335
+  },
+  {
+   "carta": "March of Reckless Joy",
+   "estado": "aberta",
+   "grupo": 336
+  },
+  {
+   "carta": "Círdan the Shipwright",
+   "estado": "aberta",
+   "grupo": 337
+  },
+  {
+   "carta": "Bronze Bombshell",
+   "estado": "aberta",
+   "grupo": 338
+  },
+  {
+   "carta": "Mistbind Clique",
+   "estado": "aberta",
+   "grupo": 339
+  },
+  {
+   "carta": "Saruman of Many Colors",
+   "estado": "aberta",
+   "grupo": 340
+  },
+  {
+   "carta": "Naya Soulbeast",
+   "estado": "aberta",
+   "grupo": 341
+  },
+  {
+   "carta": "Medomai's Prophecy",
+   "estado": "aberta",
+   "grupo": 342
+  },
+  {
+   "carta": "Havengul Lich",
+   "estado": "aberta",
+   "grupo": 343
+  },
+  {
+   "carta": "Narset of the Ancient Way",
+   "estado": "aberta",
+   "grupo": 344
+  },
+  {
+   "carta": "Divine Intervention",
+   "estado": "aberta",
+   "grupo": 345
+  },
+  {
+   "carta": "Forger's Foundry",
+   "estado": "aberta",
+   "grupo": 346
+  },
+  {
+   "carta": "Agrus Kos, Eternal Soldier",
+   "estado": "aberta",
+   "grupo": 347
+  },
+  {
+   "carta": "The Red Terror",
+   "estado": "aberta",
+   "grupo": 348
+  },
+  {
+   "carta": "Scythe of the Wretched",
+   "estado": "aberta",
+   "grupo": 349
+  },
+  {
+   "carta": "Reyhan, Last of the Abzan",
+   "estado": "aberta",
+   "grupo": 350
+  },
+  {
+   "carta": "Sentinel Tower",
+   "estado": "aberta",
+   "grupo": 351
+  },
+  {
+   "carta": "Leyline of Combustion",
+   "estado": "aberta",
+   "grupo": 352
+  },
+  {
+   "carta": "Search the City",
+   "estado": "aberta",
+   "grupo": 353
+  },
+  {
+   "carta": "Fall of Cair Andros",
+   "estado": "aberta",
+   "grupo": 354
+  },
+  {
+   "carta": "Alexander, Ship's Fool",
+   "estado": "aberta",
+   "grupo": 355
+  },
+  {
+   "carta": "Mount Velus Manticore",
+   "estado": "aberta",
+   "grupo": 356
+  },
+  {
+   "carta": "Niv-Mizzet, Guildpact",
+   "estado": "aberta",
+   "grupo": 357
+  },
+  {
+   "carta": "Officious Interrogation",
+   "estado": "aberta",
+   "grupo": 359
+  },
+  {
+   "carta": "Infernal Offering",
+   "estado": "aberta",
+   "grupo": 360
+  },
+  {
+   "carta": "Desolation",
+   "estado": "aberta",
+   "grupo": 361
+  },
+  {
+   "carta": "Erestor of the Council",
+   "estado": "aberta",
+   "grupo": 362
+  },
+  {
+   "carta": "The Fourth Doctor",
+   "estado": "aberta",
+   "grupo": 363
+  },
+  {
+   "carta": "Eumidian Wastewaker",
+   "estado": "aberta",
+   "grupo": 364
+  },
+  {
+   "carta": "Model of Unity",
+   "estado": "aberta",
+   "grupo": 365
+  },
+  {
+   "carta": "Reins of Power",
+   "estado": "aberta",
+   "grupo": 366
+  },
+  {
+   "carta": "Melira, Sylvok Outcast",
+   "estado": "aberta",
+   "grupo": 367
+  },
+  {
+   "carta": "Mind Spike",
+   "estado": "aberta",
+   "grupo": 368
+  },
+  {
+   "carta": "Master Warcraft",
+   "estado": "aberta",
+   "grupo": 369
+  },
+  {
+   "carta": "Brokkos, Apex of Forever",
+   "estado": "aberta",
+   "grupo": 371
+  },
+  {
+   "carta": "Ninja Teen",
+   "estado": "aberta",
+   "grupo": 372
+  },
+  {
+   "carta": "Mariposa Military Base",
+   "estado": "aberta",
+   "grupo": 373
+  },
+  {
+   "carta": "God-Eternal Kefnet",
+   "estado": "aberta",
+   "grupo": 374
+  },
+  {
+   "carta": "Inquisitor Eisenhorn",
+   "estado": "aberta",
+   "grupo": 375
+  },
+  {
+   "carta": "Priority Boarding",
+   "estado": "aberta",
+   "grupo": 376
+  },
+  {
+   "carta": "Myra the Magnificent",
+   "estado": "aberta",
+   "grupo": 377
+  },
+  {
+   "carta": "Druid of the Emerald Grove",
+   "estado": "aberta",
+   "grupo": 379
+  },
+  {
+   "carta": "Out of Time",
+   "estado": "aberta",
+   "grupo": 379
+  },
+  {
+   "carta": "Kor Chant",
+   "estado": "aberta",
+   "grupo": 380
+  },
+  {
+   "carta": "Kor Dirge",
+   "estado": "aberta",
+   "grupo": 380
+  },
+  {
+   "carta": "Goldwardens' Gambit",
+   "estado": "aberta",
+   "grupo": 381
+  },
+  {
+   "carta": "Reckless Crew",
+   "estado": "aberta",
+   "grupo": 381
+  },
+  {
+   "carta": "Curse of Fool's Wisdom",
+   "estado": "aberta",
+   "grupo": 382
+  },
+  {
+   "carta": "Psychic Possession",
+   "estado": "aberta",
+   "grupo": 382
+  },
+  {
+   "carta": "Mikey & Don, Party Planners",
+   "estado": "aberta",
+   "grupo": 383
+  },
+  {
+   "carta": "Seluma, Light of Aysen",
+   "estado": "aberta",
+   "grupo": 384
+  },
+  {
+   "carta": "Valko Indorian",
+   "estado": "aberta",
+   "grupo": 384
+  },
+  {
+   "carta": "Forgotten Lore",
+   "estado": "aberta",
+   "grupo": 385
+  },
+  {
+   "carta": "Shrouded Lore",
+   "estado": "aberta",
+   "grupo": 385
+  },
+  {
+   "carta": "Coalition Flag",
+   "estado": "aberta",
+   "grupo": 386
+  },
+  {
+   "carta": "Coalition Honor Guard",
+   "estado": "aberta",
+   "grupo": 386
+  },
+  {
+   "carta": "Rowan Kenrith",
+   "estado": "aberta",
+   "grupo": 387
+  },
+  {
+   "carta": "Space Beleren",
+   "estado": "aberta",
+   "grupo": 388
+  },
+  {
+   "carta": "Sivitri, Dragon Master",
+   "estado": "aberta",
+   "grupo": 389
+  },
+  {
+   "carta": "Nahiri, the Unforgiving",
+   "estado": "aberta",
+   "grupo": 390
+  },
+  {
+   "carta": "Arzakon",
+   "estado": "aberta",
+   "grupo": 391
+  },
+  {
+   "carta": "Worzel, the Protector",
+   "estado": "aberta",
+   "grupo": 392
+  },
+  {
+   "carta": "Mordenkainen",
+   "estado": "aberta",
+   "grupo": 393
+  },
+  {
+   "carta": "Narset Transcendent",
+   "estado": "aberta",
+   "grupo": 395
+  },
+  {
+   "carta": "Ob Nixilis of the Black Oath",
+   "estado": "aberta",
+   "grupo": 396
+  },
+  {
+   "carta": "Pyxis of Pandemonium",
+   "estado": "aberta",
+   "grupo": 397
+  },
+  {
+   "carta": "Tarmogoyf Nest",
+   "estado": "aberta",
+   "grupo": 398
+  },
+  {
+   "carta": "Cephalid Illusionist",
+   "estado": "aberta",
+   "grupo": 399
+  },
+  {
+   "carta": "Marshland Bloodcaster",
+   "estado": "aberta",
+   "grupo": 400
+  },
+  {
+   "carta": "Urza's Fun House",
+   "estado": "aberta",
+   "grupo": 401
+  },
+  {
+   "carta": "Surveyor's Scope",
+   "estado": "aberta",
+   "grupo": 402
+  },
+  {
+   "carta": "Dark Sphere",
+   "estado": "aberta",
+   "grupo": 403
+  },
+  {
+   "carta": "Sivriss, Nightmare Speaker",
+   "estado": "aberta",
+   "grupo": 404
+  },
+  {
+   "carta": "Baba Lysaga, Night Witch",
+   "estado": "aberta",
+   "grupo": 405
+  },
+  {
+   "carta": "Desert Cenote",
+   "estado": "aberta",
+   "grupo": 407
+  },
+  {
+   "carta": "Discerning Financier",
+   "estado": "aberta",
+   "grupo": 408
+  },
+  {
+   "carta": "Daxos the Returned",
+   "estado": "aberta",
+   "grupo": 409
+  },
+  {
+   "carta": "Helm of Kaldra",
+   "estado": "aberta",
+   "grupo": 410
+  },
+  {
+   "carta": "Soldevi Digger",
+   "estado": "aberta",
+   "grupo": 411
+  },
+  {
+   "carta": "The Beamtown Bullies",
+   "estado": "aberta",
+   "grupo": 412
+  },
+  {
+   "carta": "Obeka, Brute Chronologist",
+   "estado": "aberta",
+   "grupo": 413
+  },
+  {
+   "carta": "Prairie Dog",
+   "estado": "aberta",
+   "grupo": 414
+  },
+  {
+   "carta": "Dragon Hunter",
+   "estado": "aberta",
+   "grupo": 415
+  },
+  {
+   "carta": "Wall of Shadows",
+   "estado": "aberta",
+   "grupo": 416
+  },
+  {
+   "carta": "Lumbering Megasloth",
+   "estado": "aberta",
+   "grupo": 417
+  },
+  {
+   "carta": "Hierophant Bio-Titan",
+   "estado": "aberta",
+   "grupo": 418
+  },
+  {
+   "carta": "Obsidian Charmaw",
+   "estado": "aberta",
+   "grupo": 419
+  },
+  {
+   "carta": "Nahiri's Wrath",
+   "estado": "aberta",
+   "grupo": 420
+  },
+  {
+   "carta": "Angrath, Minotaur Pirate",
+   "estado": "aberta",
+   "grupo": 421
+  },
+  {
+   "carta": "Mana Clash",
+   "estado": "aberta",
+   "grupo": 422
+  },
+  {
+   "carta": "Apocalypse Hydra",
+   "estado": "aberta",
+   "grupo": 423
+  },
+  {
+   "carta": "Scheming Fence",
+   "estado": "aberta",
+   "grupo": 424
+  },
+  {
+   "carta": "Planar Nexus",
+   "estado": "aberta",
+   "grupo": 425
+  },
+  {
+   "carta": "Escape Velocity",
+   "estado": "aberta",
+   "grupo": 426
+  },
+  {
+   "carta": "Explosion of Riches",
+   "estado": "aberta",
+   "grupo": 427
+  },
+  {
+   "carta": "Perilous Predicament",
+   "estado": "aberta",
+   "grupo": 428
+  },
+  {
+   "carta": "Hydroponics Architect",
+   "estado": "aberta",
+   "grupo": 429
+  },
+  {
+   "carta": "Ambassador of Evendo",
+   "estado": "aberta",
+   "grupo": 430
+  },
+  {
+   "carta": "Nemesis Phoenix",
+   "estado": "aberta",
+   "grupo": 431
+  },
+  {
+   "carta": "Urza Assembles the Titans",
+   "estado": "aberta",
+   "grupo": 432
+  },
+  {
+   "carta": "Conduit of Storms",
+   "estado": "aberta",
+   "grupo": 434
+  },
+  {
+   "carta": "Night Shift of the Living Dead",
+   "estado": "aberta",
+   "grupo": 435
+  },
+  {
+   "carta": "Turn the Tables",
+   "estado": "aberta",
+   "grupo": 436
+  },
+  {
+   "carta": "Mark of Eviction",
+   "estado": "aberta",
+   "grupo": 437
+  },
+  {
+   "carta": "Naktamun Shines Again",
+   "estado": "aberta",
+   "grupo": 438
+  },
+  {
+   "carta": "Seeker of Slaanesh",
+   "estado": "aberta",
+   "grupo": 439
+  },
+  {
+   "carta": "Turtle Tracks",
+   "estado": "aberta",
+   "grupo": 440
+  },
+  {
+   "carta": "Curse of Surveillance",
+   "estado": "aberta",
+   "grupo": 441
+  },
+  {
+   "carta": "Nightmare Moon",
+   "estado": "aberta",
+   "grupo": 442
+  },
+  {
+   "carta": "Vesuvan Shapeshifter",
+   "estado": "aberta",
+   "grupo": 443
+  },
+  {
+   "carta": "Callous Oppressor",
+   "estado": "aberta",
+   "grupo": 444
+  },
+  {
+   "carta": "Council of the Absolute",
+   "estado": "aberta",
+   "grupo": 445
+  },
+  {
+   "carta": "Deification",
+   "estado": "aberta",
+   "grupo": 446
+  },
+  {
+   "carta": "Grifter's Blade",
+   "estado": "aberta",
+   "grupo": 447
+  },
+  {
+   "carta": "B.O.B. (Bevy of Beebles)",
+   "estado": "aberta",
+   "grupo": 449
+  },
+  {
+   "carta": "Archangel of Strife",
+   "estado": "aberta",
+   "grupo": 450
+  },
+  {
+   "carta": "Sutured Ghoul",
+   "estado": "aberta",
+   "grupo": 451
+  },
+  {
+   "carta": "Phylactery Lich",
+   "estado": "aberta",
+   "grupo": 452
+  },
+  {
+   "carta": "Gift of Doom",
+   "estado": "aberta",
+   "grupo": 454
+  },
+  {
+   "carta": "Woolly Razorback",
+   "estado": "aberta",
+   "grupo": 455
+  },
+  {
+   "carta": "Spirit of Resistance",
+   "estado": "aberta",
+   "grupo": 456
+  },
+  {
+   "carta": "Averna, the Chaos Bloom",
+   "estado": "aberta",
+   "grupo": 457
+  },
+  {
+   "carta": "Legion's Initiative",
+   "estado": "aberta",
+   "grupo": 458
+  },
+  {
+   "carta": "Ravener",
+   "estado": "aberta",
+   "grupo": 459
+  },
+  {
+   "carta": "Vision Charm",
+   "estado": "aberta",
+   "grupo": 460
+  },
+  {
+   "carta": "Jared Carthalion, True Heir",
+   "estado": "aberta",
+   "grupo": 461
+  },
+  {
+   "carta": "Chiss-Goria, Forge Tyrant",
+   "estado": "aberta",
+   "grupo": 462
+  },
+  {
+   "carta": "Captured by the Consulate",
+   "estado": "aberta",
+   "grupo": 463
+  },
+  {
+   "carta": "Psychotic Episode",
+   "estado": "aberta",
+   "grupo": 464
+  },
+  {
+   "carta": "Capricious Hellraiser",
+   "estado": "aberta",
+   "grupo": 465
+  },
+  {
+   "carta": "Calamity, Galloping Inferno",
+   "estado": "aberta",
+   "grupo": 466
+  },
+  {
+   "carta": "Last One Standing",
+   "estado": "aberta",
+   "grupo": 467
+  },
+  {
+   "carta": "Kaya, Spirits' Justice",
+   "estado": "aberta",
+   "grupo": 468
+  },
+  {
+   "carta": "Neyam Shai Murad",
+   "estado": "aberta",
+   "grupo": 469
+  },
+  {
+   "carta": "Leori, Sparktouched Hunter",
+   "estado": "aberta",
+   "grupo": 470
+  },
+  {
+   "carta": "Close Encounter",
+   "estado": "aberta",
+   "grupo": 471
+  },
+  {
+   "carta": "Dreams of Steel and Oil",
+   "estado": "aberta",
+   "grupo": 472
+  },
+  {
+   "carta": "Queen Kayla bin-Kroog",
+   "estado": "aberta",
+   "grupo": 473
+  },
+  {
+   "carta": "Worldpurge",
+   "estado": "aberta",
+   "grupo": 474
+  },
+  {
+   "carta": "Gruesome Discovery",
+   "estado": "aberta",
+   "grupo": 475
+  },
+  {
+   "carta": "The Three Seasons",
+   "estado": "aberta",
+   "grupo": 476
+  },
+  {
+   "carta": "Breakthrough",
+   "estado": "aberta",
+   "grupo": 477
+  },
+  {
+   "carta": "Thieves' Auction",
+   "estado": "aberta",
+   "grupo": 478
+  },
+  {
+   "carta": "Goblin Festival",
+   "estado": "aberta",
+   "grupo": 479
+  },
+  {
+   "carta": "Suppression Ray",
+   "estado": "aberta",
+   "grupo": 480
+  },
+  {
+   "carta": "Cosmic Sovereign",
+   "estado": "aberta",
+   "grupo": 481
+  },
+  {
+   "carta": "Fateful Tempest",
+   "estado": "aberta",
+   "grupo": 482
+  },
+  {
+   "carta": "Invincible Hymn",
+   "estado": "aberta",
+   "grupo": 483
+  },
+  {
+   "carta": "Rumbling Ruin",
+   "estado": "aberta",
+   "grupo": 484
+  },
+  {
+   "carta": "Grip of Amnesia",
+   "estado": "aberta",
+   "grupo": 485
+  },
+  {
+   "carta": "Throne of the Grim Captain",
+   "estado": "aberta",
+   "grupo": 486
+  },
+  {
+   "carta": "The Enigma Jewel",
+   "estado": "aberta",
+   "grupo": 487
+  },
+  {
+   "carta": "Soul Separator",
+   "estado": "aberta",
+   "grupo": 488
+  },
+  {
+   "carta": "Spiny Starfish",
+   "estado": "aberta",
+   "grupo": 489
+  },
+  {
+   "carta": "Rith, the Awakener",
+   "estado": "aberta",
+   "grupo": 490
+  },
+  {
+   "carta": "Disa the Restless",
+   "estado": "aberta",
+   "grupo": 491
+  },
+  {
+   "carta": "Profane Transfusion",
+   "estado": "aberta",
+   "grupo": 492
+  },
+  {
+   "carta": "Vault 12: The Necropolis",
+   "estado": "aberta",
+   "grupo": 493
+  },
+  {
+   "carta": "Hazezon Tamar",
+   "estado": "aberta",
+   "grupo": 494
+  },
+  {
+   "carta": "Odric, Blood-Cursed",
+   "estado": "aberta",
+   "grupo": 495
+  },
+  {
+   "carta": "Judgment of Alexander",
+   "estado": "aberta",
+   "grupo": 496
+  },
+  {
+   "carta": "Volcano Hellion",
+   "estado": "aberta",
+   "grupo": 497
+  },
+  {
+   "carta": "Toralf, God of Fury",
+   "estado": "aberta",
+   "grupo": 498
+  },
+  {
+   "carta": "Cerebral Eruption",
+   "estado": "aberta",
+   "grupo": 499
+  },
+  {
+   "carta": "Structural Assault",
+   "estado": "aberta",
+   "grupo": 500
+  },
+  {
+   "carta": "Angel's Trumpet",
+   "estado": "aberta",
+   "grupo": 501
+  },
+  {
+   "carta": "Pygmy Hippo",
+   "estado": "aberta",
+   "grupo": 502
+  },
+  {
+   "carta": "Convert to Slime",
+   "estado": "aberta",
+   "grupo": 503
+  },
+  {
+   "carta": "Rakdos, the Showstopper",
+   "estado": "aberta",
+   "grupo": 504
+  },
+  {
+   "carta": "Chaos Defiler",
+   "estado": "aberta",
+   "grupo": 505
+  },
+  {
+   "carta": "Shackles of Treachery",
+   "estado": "aberta",
+   "grupo": 506
+  },
+  {
+   "carta": "Timeline Inquiry",
+   "estado": "aberta",
+   "grupo": 507
+  },
+  {
+   "carta": "Oblivious Bookworm",
+   "estado": "aberta",
+   "grupo": 508
+  },
+  {
+   "carta": "Wonderscape Sage",
+   "estado": "aberta",
+   "grupo": 509
+  },
+  {
+   "carta": "Khorvath's Fury",
+   "estado": "aberta",
+   "grupo": 510
+  },
+  {
+   "carta": "Minamo's Meddling",
+   "estado": "aberta",
+   "grupo": 511
+  },
+  {
+   "carta": "Soldevi Sage",
+   "estado": "aberta",
+   "grupo": 512
+  },
+  {
+   "carta": "Game of Chaos",
+   "estado": "aberta",
+   "grupo": 513
+  },
+  {
+   "carta": "Sudden Salvation",
+   "estado": "aberta",
+   "grupo": 514
+  },
+  {
+   "carta": "Vivien's Stampede",
+   "estado": "aberta",
+   "grupo": 515
+  },
+  {
+   "carta": "Skullmulcher",
+   "estado": "aberta",
+   "grupo": 516
+  },
+  {
+   "carta": "Mindstorm Crown",
+   "estado": "aberta",
+   "grupo": 517
+  },
+  {
+   "carta": "Laboratory Drudge",
+   "estado": "aberta",
+   "grupo": 518
+  },
+  {
+   "carta": "Goliath Hatchery",
+   "estado": "aberta",
+   "grupo": 519
+  },
+  {
+   "carta": "Skull Raid",
+   "estado": "aberta",
+   "grupo": 520
+  },
+  {
+   "carta": "Squee's Revenge",
+   "estado": "aberta",
+   "grupo": 521
+  },
+  {
+   "carta": "Coram, the Undertaker",
+   "estado": "aberta",
+   "grupo": 522
+  },
+  {
+   "carta": "Ian Malcolm, Chaotician",
+   "estado": "aberta",
+   "grupo": 523
+  },
+  {
+   "carta": "Share the Spoils",
+   "estado": "aberta",
+   "grupo": 524
+  },
+  {
+   "carta": "Elvish Refueler",
+   "estado": "aberta",
+   "grupo": 525
+  },
+  {
+   "carta": "Tide of War",
+   "estado": "aberta",
+   "grupo": 526
+  },
+  {
+   "carta": "Precursor Golem",
+   "estado": "aberta",
+   "grupo": 528
+  },
+  {
+   "carta": "Venser, Visionary Traveler",
+   "estado": "aberta",
+   "grupo": 529
+  },
+  {
+   "carta": "Keen-Eared Sentry",
+   "estado": "aberta",
+   "grupo": 530
+  },
+  {
+   "carta": "Prisoner's Dilemma",
+   "estado": "aberta",
+   "grupo": 531
+  },
+  {
+   "carta": "Goblin Game",
+   "estado": "aberta",
+   "grupo": 532
+  },
+  {
+   "carta": "Shared Fate",
+   "estado": "aberta",
+   "grupo": 533
+  },
+  {
+   "carta": "Battlefield Thaumaturge",
+   "estado": "aberta",
+   "grupo": 534
+  },
+  {
+   "carta": "Skoa, Embermage",
+   "estado": "aberta",
+   "grupo": 535
+  },
+  {
+   "carta": "Animate Library",
+   "estado": "aberta",
+   "grupo": 536
+  },
+  {
+   "carta": "Lost in Thought",
+   "estado": "aberta",
+   "grupo": 537
+  },
+  {
+   "carta": "Heartseeker",
+   "estado": "aberta",
+   "grupo": 539
+  },
+  {
+   "carta": "Blazing Torch",
+   "estado": "aberta",
+   "grupo": 540
+  },
+  {
+   "carta": "Confusion in the Ranks",
+   "estado": "aberta",
+   "grupo": 541
+  },
+  {
+   "carta": "Exchange of Words",
+   "estado": "aberta",
+   "grupo": 542
+  },
+  {
+   "carta": "Shadow Kin",
+   "estado": "aberta",
+   "grupo": 543
+  },
+  {
+   "carta": "Elder Brain",
+   "estado": "aberta",
+   "grupo": 544
+  },
+  {
+   "carta": "Stitcher Geralf",
+   "estado": "aberta",
+   "grupo": 545
+  },
+  {
+   "carta": "Mesmeric Sliver",
+   "estado": "aberta",
+   "grupo": 546
+  },
+  {
+   "carta": "Baru, Fist of Krosa",
+   "estado": "aberta",
+   "grupo": 547
+  },
+  {
+   "carta": "Starving Revenant",
+   "estado": "aberta",
+   "grupo": 548
+  },
+  {
+   "carta": "Niv-Mizzet Reborn",
+   "estado": "aberta",
+   "grupo": 549
+  },
+  {
+   "carta": "Rogues' Gallery",
+   "estado": "aberta",
+   "grupo": 550
+  },
+  {
+   "carta": "Eye of the Storm",
+   "estado": "aberta",
+   "grupo": 551
+  },
+  {
+   "carta": "Circuits Act",
+   "estado": "aberta",
+   "grupo": 552
+  },
+  {
+   "carta": "Attempted Murder",
+   "estado": "aberta",
+   "grupo": 553
+  },
+  {
+   "carta": "Mysterious Stranger",
+   "estado": "aberta",
+   "grupo": 554
+  },
+  {
+   "carta": "Heirloom Epic",
+   "estado": "aberta",
+   "grupo": 555
+  },
+  {
+   "carta": "Arna Kennerüd, Skycaptain",
+   "estado": "aberta",
+   "grupo": 556
+  },
+  {
+   "carta": "Feather, Radiant Arbiter",
+   "estado": "aberta",
+   "grupo": 557
+  },
+  {
+   "carta": "Hate Mirage",
+   "estado": "aberta",
+   "grupo": 558
+  },
+  {
+   "carta": "Smoke Spirits' Aid",
+   "estado": "aberta",
+   "grupo": 559
+  },
+  {
+   "carta": "Wurmquake",
+   "estado": "aberta",
+   "grupo": 560
+  },
+  {
+   "carta": "Unstable Glyphbridge",
+   "estado": "aberta",
+   "grupo": 562
+  },
+  {
+   "carta": "Guff Rewrites History",
+   "estado": "aberta",
+   "grupo": 563
+  },
+  {
+   "carta": "Vaevictis Asmadi, the Dire",
+   "estado": "aberta",
+   "grupo": 564
+  },
+  {
+   "carta": "Equipoise",
+   "estado": "aberta",
+   "grupo": 565
+  },
+  {
+   "carta": "Revival Experiment",
+   "estado": "aberta",
+   "grupo": 566
+  },
+  {
+   "carta": "Cosmos Charger",
+   "estado": "aberta",
+   "grupo": 567
+  },
+  {
+   "carta": "Darksteel Garrison",
+   "estado": "aberta",
+   "grupo": 568
+  },
+  {
+   "carta": "Soulgorger Orgg",
+   "estado": "aberta",
+   "grupo": 569
+  },
+  {
+   "carta": "Tablet of the Guilds",
+   "estado": "aberta",
+   "grupo": 570
+  },
+  {
+   "carta": "Marrow Chomper",
+   "estado": "aberta",
+   "grupo": 571
+  },
+  {
+   "carta": "Azula, Ruthless Firebender",
+   "estado": "aberta",
+   "grupo": 572
+  },
+  {
+   "carta": "Gorm the Great",
+   "estado": "aberta",
+   "grupo": 573
+  },
+  {
+   "carta": "Liege of the Tangle",
+   "estado": "aberta",
+   "grupo": 574
+  },
+  {
+   "carta": "Fiery Gambit",
+   "estado": "aberta",
+   "grupo": 575
+  },
+  {
+   "carta": "Blade of Shared Souls",
+   "estado": "aberta",
+   "grupo": 576
+  },
+  {
+   "carta": "Daredevil Dragster",
+   "estado": "aberta",
+   "grupo": 577
+  },
+  {
+   "carta": "Darigaaz Reincarnated",
+   "estado": "aberta",
+   "grupo": 578
+  },
+  {
+   "carta": "Faceless One",
+   "estado": "aberta",
+   "grupo": 579
+  },
+  {
+   "carta": "Monastery Raid",
+   "estado": "aberta",
+   "grupo": 580
+  },
+  {
+   "carta": "Loot, the Anomaly",
+   "estado": "aberta",
+   "grupo": 581
+  },
+  {
+   "carta": "Ashiok, Wicked Manipulator",
+   "estado": "aberta",
+   "grupo": 582
+  },
+  {
+   "carta": "Wheel of Sun and Moon",
+   "estado": "aberta",
+   "grupo": 583
+  },
+  {
+   "carta": "Syrix, Carrier of the Flame",
+   "estado": "aberta",
+   "grupo": 584
+  },
+  {
+   "carta": "Radiant Scrollwielder",
+   "estado": "aberta",
+   "grupo": 585
+  },
+  {
+   "carta": "Sandstalker Moloch",
+   "estado": "aberta",
+   "grupo": 586
+  },
+  {
+   "carta": "Exterminator Magmarch",
+   "estado": "aberta",
+   "grupo": 587
+  },
+  {
+   "carta": "Equal Treatment",
+   "estado": "aberta",
+   "grupo": 588
+  },
+  {
+   "carta": "Matoc, Lavamancer",
+   "estado": "aberta",
+   "grupo": 589
+  },
+  {
+   "carta": "Bloatfly Swarm",
+   "estado": "aberta",
+   "grupo": 590
+  },
+  {
+   "carta": "Immortal Coil",
+   "estado": "aberta",
+   "grupo": 591
+  },
+  {
+   "carta": "Artificer's Hex",
+   "estado": "aberta",
+   "grupo": 593
+  },
+  {
+   "carta": "The Eleventh Doctor",
+   "estado": "aberta",
+   "grupo": 594
+  },
+  {
+   "carta": "Ochre Jelly",
+   "estado": "aberta",
+   "grupo": 595
+  },
+  {
+   "carta": "Meticulous Excavation",
+   "estado": "aberta",
+   "grupo": 596
+  },
+  {
+   "carta": "Rhoda, Geist Avenger",
+   "estado": "aberta",
+   "grupo": 597
+  },
+  {
+   "carta": "Mighty Servant of Leuk-o",
+   "estado": "aberta",
+   "grupo": 598
+  },
+  {
+   "carta": "Jason Bright, Glowing Prophet",
+   "estado": "aberta",
+   "grupo": 599
+  },
+  {
+   "carta": "Flames of the Blood Hand",
+   "estado": "aberta",
+   "grupo": 600
+  },
+  {
+   "carta": "Evolving Adaptive",
+   "estado": "aberta",
+   "grupo": 601
+  },
+  {
+   "carta": "Urdnan, Dromoka Warrior",
+   "estado": "aberta",
+   "grupo": 602
+  },
+  {
+   "carta": "Might Makes Right",
+   "estado": "aberta",
+   "grupo": 603
+  },
+  {
+   "carta": "Beamsplitter Mage",
+   "estado": "aberta",
+   "grupo": 604
+  },
+  {
+   "carta": "Undercellar Sweep",
+   "estado": "aberta",
+   "grupo": 605
+  },
+  {
+   "carta": "Island Sanctuary",
+   "estado": "aberta",
+   "grupo": 606
+  },
+  {
+   "carta": "Ichor Elixir",
+   "estado": "aberta",
+   "grupo": 608
+  },
+  {
+   "carta": "Enduring Angel",
+   "estado": "aberta",
+   "grupo": 609
+  },
+  {
+   "carta": "Clara Oswald",
+   "estado": "aberta",
+   "grupo": 610
+  },
+  {
+   "carta": "Dancing Sword",
+   "estado": "aberta",
+   "grupo": 611
+  },
+  {
+   "carta": "Silver Surfer, Cosmic Voyager",
+   "estado": "aberta",
+   "grupo": 612
+  },
+  {
+   "carta": "The First Tyrannic War",
+   "estado": "aberta",
+   "grupo": 613
+  },
+  {
+   "carta": "Consumed by History",
+   "estado": "aberta",
+   "grupo": 614
+  },
+  {
+   "carta": "Unexplained Absence",
+   "estado": "aberta",
+   "grupo": 615
+  },
+  {
+   "carta": "Ethereal Valkyrie",
+   "estado": "aberta",
+   "grupo": 616
+  },
+  {
+   "carta": "Groom's Finery",
+   "estado": "aberta",
+   "grupo": 617
+  },
+  {
+   "carta": "Bride's Gown",
+   "estado": "aberta",
+   "grupo": 618
+  },
+  {
+   "carta": "Face of Divinity",
+   "estado": "aberta",
+   "grupo": 619
+  },
+  {
+   "carta": "Nightkin Ambusher",
+   "estado": "aberta",
+   "grupo": 620
+  },
+  {
+   "carta": "War Historian",
+   "estado": "aberta",
+   "grupo": 621
+  },
+  {
+   "carta": "Favorable Destiny",
+   "estado": "aberta",
+   "grupo": 622
+  },
+  {
+   "carta": "Vantress Gargoyle",
+   "estado": "aberta",
+   "grupo": 623
+  },
+  {
+   "carta": "Arboria",
+   "estado": "aberta",
+   "grupo": 624
+  },
+  {
+   "carta": "Goblin Goon",
+   "estado": "aberta",
+   "grupo": 625
+  },
+  {
+   "carta": "Leviathan",
+   "estado": "aberta",
+   "grupo": 627
+  },
+  {
+   "carta": "Chandra, Bold Pyromancer",
+   "estado": "aberta",
+   "grupo": 628
+  },
+  {
+   "carta": "Deliver Unto Evil",
+   "estado": "aberta",
+   "grupo": 629
+  },
+  {
+   "carta": "Dimir Machinations",
+   "estado": "aberta",
+   "grupo": 630
+  },
+  {
+   "carta": "Arvinox, the Mind Flail",
+   "estado": "aberta",
+   "grupo": 631
+  },
+  {
+   "carta": "Monument to Perfection",
+   "estado": "aberta",
+   "grupo": 632
+  },
+  {
+   "carta": "Mana Short",
+   "estado": "aberta",
+   "grupo": 634
+  },
+  {
+   "carta": "Blim, Comedic Genius",
+   "estado": "aberta",
+   "grupo": 635
+  },
+  {
+   "carta": "Polluted Cistern",
+   "estado": "aberta",
+   "grupo": 637
+  },
+  {
+   "carta": "Thran Portal",
+   "estado": "aberta",
+   "grupo": 638
+  },
+  {
+   "carta": "Omarthis, Ghostfire Initiate",
+   "estado": "aberta",
+   "grupo": 639
+  },
+  {
+   "carta": "Shanna, Purifying Blade",
+   "estado": "aberta",
+   "grupo": 640
+  },
+  {
+   "carta": "Mortarion, Daemon Primarch",
+   "estado": "aberta",
+   "grupo": 641
+  },
+  {
+   "carta": "Raul, Trouble Shooter",
+   "estado": "aberta",
+   "grupo": 642
+  },
+  {
+   "carta": "Elite Arcanist",
+   "estado": "aberta",
+   "grupo": 643
+  },
+  {
+   "carta": "Lantern Flare",
+   "estado": "aberta",
+   "grupo": 644
+  },
+  {
+   "carta": "Say Its Name",
+   "estado": "aberta",
+   "grupo": 645
+  },
+  {
+   "carta": "Outmaneuver",
+   "estado": "aberta",
+   "grupo": 646
+  },
+  {
+   "carta": "Revivify",
+   "estado": "aberta",
+   "grupo": 647
+  },
+  {
+   "carta": "Wild Shape",
+   "estado": "aberta",
+   "grupo": 648
+  },
+  {
+   "carta": "Nissa, Steward of Elements",
+   "estado": "aberta",
+   "grupo": 652
+  },
+  {
+   "carta": "Shaman's Trance",
+   "estado": "aberta",
+   "grupo": 653
+  },
+  {
+   "carta": "Serene Sunset",
+   "estado": "aberta",
+   "grupo": 654
+  },
+  {
+   "carta": "Terrifying Presence",
+   "estado": "aberta",
+   "grupo": 655
+  },
+  {
+   "carta": "Encircling Fissure",
+   "estado": "aberta",
+   "grupo": 656
+  },
+  {
+   "carta": "Soul Parry",
+   "estado": "aberta",
+   "grupo": 657
+  },
+  {
+   "carta": "Exotic Pets",
+   "estado": "aberta",
+   "grupo": 658
+  },
+  {
+   "carta": "Ecstatic Beauty",
+   "estado": "aberta",
+   "grupo": 659
+  },
+  {
+   "carta": "Timecrafting",
+   "estado": "aberta",
+   "grupo": 660
+  },
+  {
+   "carta": "Bruna, Light of Alabaster",
+   "estado": "aberta",
+   "grupo": 661
+  },
+  {
+   "carta": "Not Forgotten",
+   "estado": "aberta",
+   "grupo": 662
+  },
+  {
+   "carta": "Ion Storm",
+   "estado": "aberta",
+   "grupo": 663
+  },
+  {
+   "carta": "Lily Bowen, Raging Grandma",
+   "estado": "aberta",
+   "grupo": 664
+  },
+  {
+   "carta": "Sensational Spider-Man",
+   "estado": "aberta",
+   "grupo": 665
+  },
+  {
+   "carta": "Plague of Vermin",
+   "estado": "aberta",
+   "grupo": 666
+  },
+  {
+   "carta": "Hypergenesis",
+   "estado": "aberta",
+   "grupo": 667
+  },
+  {
+   "carta": "Avatar Destiny",
+   "estado": "aberta",
+   "grupo": 668
+  },
+  {
+   "carta": "Danse Macabre",
+   "estado": "aberta",
+   "grupo": 669
+  },
+  {
+   "carta": "Consuming Tide",
+   "estado": "aberta",
+   "grupo": 670
+  },
+  {
+   "carta": "Rarity",
+   "estado": "aberta",
+   "grupo": 672
+  },
+  {
+   "carta": "Hollow Specter",
+   "estado": "aberta",
+   "grupo": 673
+  },
+  {
+   "carta": "Warp World",
+   "estado": "aberta",
+   "grupo": 674
+  },
+  {
+   "carta": "The Everforger",
+   "estado": "aberta",
+   "grupo": 676
+  },
+  {
+   "carta": "Anurid Scavenger",
+   "estado": "aberta",
+   "grupo": 677
+  },
+  {
+   "carta": "Transmutation Font",
+   "estado": "aberta",
+   "grupo": 678
+  },
+  {
+   "carta": "Kotose, the Silent Spider",
+   "estado": "aberta",
+   "grupo": 679
+  },
+  {
+   "carta": "Invasion of Arcavios",
+   "estado": "aberta",
+   "grupo": 680
+  },
+  {
+   "carta": "Mob Verdict",
+   "estado": "aberta",
+   "grupo": 681
+  },
+  {
+   "carta": "Speedbrood Stalker",
+   "estado": "aberta",
+   "grupo": 682
+  },
+  {
+   "carta": "Ecological Appreciation",
+   "estado": "aberta",
+   "grupo": 683
+  },
+  {
+   "carta": "Vault 112: Sadistic Simulation",
+   "estado": "aberta",
+   "grupo": 684
+  },
+  {
+   "carta": "Qarsi Deceiver",
+   "estado": "aberta",
+   "grupo": 686
+  },
+  {
+   "carta": "Sorcerer Class",
+   "estado": "aberta",
+   "grupo": 687
+  },
+  {
+   "carta": "Ruthless Radrat",
+   "estado": "aberta",
+   "grupo": 688
+  },
+  {
+   "carta": "Earl of Squirrel",
+   "estado": "aberta",
+   "grupo": 689
+  },
+  {
+   "carta": "Mana-Charged Dragon",
+   "estado": "aberta",
+   "grupo": 690
+  },
+  {
+   "carta": "Bramblearmor Brawler",
+   "estado": "aberta",
+   "grupo": 691
+  },
+  {
+   "carta": "Huatli, Warrior Poet",
+   "estado": "aberta",
+   "grupo": 694
+  },
+  {
+   "carta": "Circle of the Moon Druid",
+   "estado": "aberta",
+   "grupo": 695
+  },
+  {
+   "carta": "Talent of the Telepath",
+   "estado": "aberta",
+   "grupo": 696
+  },
+  {
+   "carta": "Hinata, Dawn-Crowned",
+   "estado": "aberta",
+   "grupo": 697
+  },
+  {
+   "carta": "Commander Liara Portyr",
+   "estado": "aberta",
+   "grupo": 698
+  },
+  {
+   "carta": "Wicker Picker",
+   "estado": "aberta",
+   "grupo": 699
+  },
+  {
+   "carta": "Dune Chanter",
+   "estado": "aberta",
+   "grupo": 700
+  },
+  {
+   "carta": "Khorvath Brightflame",
+   "estado": "aberta",
+   "grupo": 702
+  },
+  {
+   "carta": "Aegar, the Freezing Flame",
+   "estado": "aberta",
+   "grupo": 703
+  },
+  {
+   "carta": "The Wedding of River Song",
+   "estado": "aberta",
+   "grupo": 704
+  },
+  {
+   "carta": "Blackmail",
+   "estado": "aberta",
+   "grupo": 705
+  },
+  {
+   "carta": "Enchanter's Bane",
+   "estado": "aberta",
+   "grupo": 706
+  },
+  {
+   "carta": "Invasion Plans",
+   "estado": "aberta",
+   "grupo": 707
+  },
+  {
+   "carta": "Ivy, Gleeful Spellthief",
+   "estado": "aberta",
+   "grupo": 708
+  },
+  {
+   "carta": "Housemeld",
+   "estado": "aberta",
+   "grupo": 709
+  },
+  {
+   "carta": "Tezzeret, Betrayer of Flesh",
+   "estado": "aberta",
+   "grupo": 710
+  },
+  {
+   "carta": "Ranar the Ever-Watchful",
+   "estado": "aberta",
+   "grupo": 711
+  },
+  {
+   "carta": "Chef's Kiss",
+   "estado": "aberta",
+   "grupo": 712
+  },
+  {
+   "carta": "Storyweave",
+   "estado": "aberta",
+   "grupo": 713
+  },
+  {
+   "carta": "Ria Ivor, Bane of Bladehold",
+   "estado": "aberta",
+   "grupo": 714
+  },
+  {
+   "carta": "Fatespinner",
+   "estado": "aberta",
+   "grupo": 716
+  },
+  {
+   "carta": "Cairn Wanderer",
+   "estado": "aberta",
+   "grupo": 717
+  },
+  {
+   "carta": "Aradesh, the Founder",
+   "estado": "aberta",
+   "grupo": 718
+  },
+  {
+   "carta": "Sudden Substitution",
+   "estado": "aberta",
+   "grupo": 719
+  },
+  {
+   "carta": "Ghired, Conclave Exile",
+   "estado": "aberta",
+   "grupo": 720
+  },
+  {
+   "carta": "Happily Ever After",
+   "estado": "aberta",
+   "grupo": 721
+  },
+  {
+   "carta": "Sahir, Visitor in Darkness",
+   "estado": "aberta",
+   "grupo": 722
+  },
+  {
+   "carta": "Quakebringer",
+   "estado": "aberta",
+   "grupo": 723
+  },
+  {
+   "carta": "Invasion of Tarkir",
+   "estado": "aberta",
+   "grupo": 724
+  },
+  {
+   "carta": "Cultural Exchange",
+   "estado": "aberta",
+   "grupo": 725
+  },
+  {
+   "carta": "Three-Headed Goblin",
+   "estado": "aberta",
+   "grupo": 726
+  },
+  {
+   "carta": "Showstopping Surprise",
+   "estado": "aberta",
+   "grupo": 727
+  },
+  {
+   "carta": "Endless Whispers",
+   "estado": "aberta",
+   "grupo": 728
+  },
+  {
+   "carta": "Brazen Cannonade",
+   "estado": "aberta",
+   "grupo": 729
+  },
+  {
+   "carta": "Blood of the Martyr",
+   "estado": "aberta",
+   "grupo": 730
+  },
+  {
+   "carta": "Casey & Raph, Hotheads",
+   "estado": "aberta",
+   "grupo": 731
+  },
+  {
+   "carta": "Nuka-Nuke Launcher",
+   "estado": "aberta",
+   "grupo": 732
+  },
+  {
+   "carta": "Chronomantic Escape",
+   "estado": "aberta",
+   "grupo": 733
+  },
+  {
+   "carta": "Gale, Waterdeep Prodigy",
+   "estado": "aberta",
+   "grupo": 734
+  },
+  {
+   "carta": "Split Decision",
+   "estado": "aberta",
+   "grupo": 735
+  },
+  {
+   "carta": "Lieutenants of the Guard",
+   "estado": "aberta",
+   "grupo": 736
+  },
+  {
+   "carta": "Titania, Rugged Rumbler",
+   "estado": "aberta",
+   "grupo": 737
+  },
+  {
+   "carta": "Timeline Culler",
+   "estado": "aberta",
+   "grupo": 738
+  },
+  {
+   "carta": "Floodgate",
+   "estado": "aberta",
+   "grupo": 739
+  },
+  {
+   "carta": "Realm Razer",
+   "estado": "aberta",
+   "grupo": 740
+  },
+  {
+   "carta": "Thought Lash",
+   "estado": "aberta",
+   "grupo": 741
+  },
+  {
+   "carta": "Vivien's Invocation",
+   "estado": "aberta",
+   "grupo": 742
+  },
+  {
+   "carta": "Matopi Golem",
+   "estado": "aberta",
+   "grupo": 743
+  },
+  {
+   "carta": "Augusta, Order Returned",
+   "estado": "aberta",
+   "grupo": 744
+  },
+  {
+   "carta": "Graceful Reprieve",
+   "estado": "aberta",
+   "grupo": 745
+  },
+  {
+   "carta": "Uvilda, Dean of Perfection",
+   "estado": "aberta",
+   "grupo": 746
+  },
+  {
+   "carta": "Yes Man, Personal Securitron",
+   "estado": "aberta",
+   "grupo": 747
+  },
+  {
+   "carta": "Gimli, Mournful Avenger",
+   "estado": "aberta",
+   "grupo": 748
+  },
+  {
+   "carta": "Gluttonous Hellkite",
+   "estado": "aberta",
+   "grupo": 749
+  },
+  {
+   "carta": "Argentum Masticore",
+   "estado": "aberta",
+   "grupo": 750
+  },
+  {
+   "carta": "Unknown Event",
+   "estado": "aberta",
+   "grupo": 751
+  },
+  {
+   "carta": "Repeated Reverberation",
+   "estado": "aberta",
+   "grupo": 752
+  },
+  {
+   "carta": "Bloodthirsty Adversary",
+   "estado": "aberta",
+   "grupo": 753
+  },
+  {
+   "carta": "Spectral Adversary",
+   "estado": "aberta",
+   "grupo": 754
+  },
+  {
+   "carta": "Primal Adversary",
+   "estado": "aberta",
+   "grupo": 755
+  },
+  {
+   "carta": "Intrepid Adversary",
+   "estado": "aberta",
+   "grupo": 756
+  },
+  {
+   "carta": "Hans Eriksson",
+   "estado": "aberta",
+   "grupo": 757
+  },
+  {
+   "carta": "Foul Emissary",
+   "estado": "aberta",
+   "grupo": 758
+  },
+  {
+   "carta": "Sunken Palace",
+   "estado": "aberta",
+   "grupo": 759
+  },
+  {
+   "carta": "Luxurious Locomotive",
+   "estado": "aberta",
+   "grupo": 760
+  },
+  {
+   "carta": "Donna Noble",
+   "estado": "aberta",
+   "grupo": 761
+  },
+  {
+   "carta": "Savior of Ollenbock",
+   "estado": "aberta",
+   "grupo": 762
+  },
+  {
+   "carta": "Psychic Battle",
+   "estado": "aberta",
+   "grupo": 763
+  },
+  {
+   "carta": "Overburden",
+   "estado": "aberta",
+   "grupo": 764
+  },
+  {
+   "carta": "Archfiend of Spite",
+   "estado": "aberta",
+   "grupo": 765
+  },
+  {
+   "carta": "Sacred Ground",
+   "estado": "aberta",
+   "grupo": 766
+  },
+  {
+   "carta": "Kaust, Eyes of the Glade",
+   "estado": "aberta",
+   "grupo": 768
+  },
+  {
+   "carta": "Kassandra, Eagle Bearer",
+   "estado": "aberta",
+   "grupo": 769
+  },
+  {
+   "carta": "Skophos Maze-Warden",
+   "estado": "aberta",
+   "grupo": 770
+  },
+  {
+   "carta": "Curse of Shaken Faith",
+   "estado": "aberta",
+   "grupo": 771
+  },
+  {
+   "carta": "C.A.M.P.",
+   "estado": "aberta",
+   "grupo": 773
+  },
+  {
+   "carta": "Neerdiv, Devious Diver",
+   "estado": "aberta",
+   "grupo": 775
+  },
+  {
+   "carta": "Bill Potts",
+   "estado": "aberta",
+   "grupo": 776
+  },
+  {
+   "carta": "Watcher of Hours",
+   "estado": "aberta",
+   "grupo": 777
+  },
+  {
+   "carta": "Sharae of Numbing Depths",
+   "estado": "aberta",
+   "grupo": 778
+  },
+  {
+   "carta": "Motion Sickness",
+   "estado": "aberta",
+   "grupo": 779
+  },
+  {
+   "carta": "Myth Unbound",
+   "estado": "aberta",
+   "grupo": 780
+  },
+  {
+   "carta": "Power Surge",
+   "estado": "aberta",
+   "grupo": 781
+  },
+  {
+   "carta": "Panglacial Wurm",
+   "estado": "aberta",
+   "grupo": 782
+  },
+  {
+   "carta": "Kynaios and Tiro of Meletis",
+   "estado": "aberta",
+   "grupo": 783
+  },
+  {
+   "carta": "Creeping Dread",
+   "estado": "aberta",
+   "grupo": 784
+  },
+  {
+   "carta": "Scythe Specter",
+   "estado": "aberta",
+   "grupo": 785
+  },
+  {
+   "carta": "Collision of Realms",
+   "estado": "aberta",
+   "grupo": 786
+  },
+  {
+   "carta": "Goblin Assassin",
+   "estado": "aberta",
+   "grupo": 787
+  },
+  {
+   "carta": "Mages' Contest",
+   "estado": "aberta",
+   "grupo": 788
+  },
+  {
+   "carta": "Enthralling Hold",
+   "estado": "aberta",
+   "grupo": 789
+  },
+  {
+   "carta": "Burning of Xinye",
+   "estado": "aberta",
+   "grupo": 791
+  },
+  {
+   "carta": "Missy",
+   "estado": "aberta",
+   "grupo": 792
+  },
+  {
+   "carta": "Simulacrum",
+   "estado": "aberta",
+   "grupo": 793
+  },
+  {
+   "carta": "Strong, the Brutish Thespian",
+   "estado": "aberta",
+   "grupo": 794
+  },
+  {
+   "carta": "Risen Executioner",
+   "estado": "aberta",
+   "grupo": 795
+  },
+  {
+   "carta": "Draugr Necromancer",
+   "estado": "aberta",
+   "grupo": 797
+  },
+  {
+   "carta": "Pirated Copy",
+   "estado": "aberta",
+   "grupo": 798
+  },
+  {
+   "carta": "Predatory Focus",
+   "estado": "aberta",
+   "grupo": 799
+  },
+  {
+   "carta": "Eye of Duskmantle",
+   "estado": "aberta",
+   "grupo": 800
+  },
+  {
+   "carta": "Grolnok, the Omnivore",
+   "estado": "aberta",
+   "grupo": 801
+  },
+  {
+   "carta": "Chancellor of the Tangle",
+   "estado": "aberta",
+   "grupo": 802
+  },
+  {
+   "carta": "Chancellor of the Annex",
+   "estado": "aberta",
+   "grupo": 803
+  },
+  {
+   "carta": "Extrapolate the Impossible",
+   "estado": "aberta",
+   "grupo": 804
+  },
+  {
+   "carta": "Apple of Eden, Isu Relic",
+   "estado": "aberta",
+   "grupo": 805
+  },
+  {
+   "carta": "Septic Rats",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Words of Waste",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Tunnel Tipster",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Squandered Resources",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Steadfast Armasaur",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Armored Transport",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Ancient Cellarspawn",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Benalish Commander",
+   "estado": "bloqueada",
+   "grupo": 28,
+   "motivo": "\"Suspend X—{X}{W}{W}. X can't be 0\": Keyword::Suspend guarda a contagem como número fixo; falta suspender com X anunciado na ação especial (contagem variável + custo com X).",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Detritivore",
+   "estado": "bloqueada",
+   "grupo": 28,
+   "motivo": "\"Suspend X—{X}{3}{R}\": mesma peça da Benalish Commander (suspender com X anunciado).",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Fungal Behemoth",
+   "estado": "bloqueada",
+   "grupo": 28,
+   "motivo": "\"Suspend X—{X}{G}{G}\": mesma peça da Benalish Commander (suspender com X anunciado).",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Savage Summoning",
+   "estado": "bloqueada",
+   "grupo": 173,
+   "motivo": "\"That creature enters with an additional +1/+1 counter on it\" depende da próxima mágica de criatura do turno: falta guardar um contador de entrada na permissão da próxima mágica (a mesma que dá flash e \"can't be countered\").",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Vigor Mortis",
+   "estado": "bloqueada",
+   "grupo": 173,
+   "motivo": "\"If {G} was spent to cast this spell, that creature enters with an additional +1/+1 counter on it\": o contador de entrada do ChangeZone (conditional_enter_with_counters) só aceita um filtro sobre o objeto movido, não uma condição da conjuração; falta um portão por AbilityCondition no próprio mover (subir os contadores depois de entrar mudaria o \"enters with\").",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Necromantic Summons",
+   "estado": "bloqueada",
+   "grupo": 321,
+   "motivo": "\"Spell mastery — If …, that creature enters with two additional +1/+1 counters on it\": mesma peça que falta da Vigor Mortis (contador de entrada condicionado a uma condição que não é do objeto movido).",
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Backslide",
+   "estado": "corrigida",
+   "grupo": 389,
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Master of the Veil",
+   "estado": "corrigida",
+   "grupo": 389,
+   "branch": "card/mf-cobertura-20261215-21"
+  },
+  {
+   "carta": "Reclaim the Wastes",
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-16"
+  },
+  {
+   "carta": "Relic Axe",
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-15"
+  },
+  {
+   "carta": "Sorcerer's Wand",
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-14"
+  },
+  {
+   "carta": "So Tiny",
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261215-16"
+  },
+  {
+   "carta": "Glissa Sunseeker",
+   "estado": "corrigida",
+   "grupo": 3,
+   "branch": "card/mf-cobertura-20261215-15"
+  },
+  {
    "carta": "Federation Resupply",
    "estado": "corrigida",
    "grupo": 25,
@@ -1015,22 +5082,6 @@
    "estado": "corrigida",
    "grupo": 25,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Gyome, Master Chef",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não cobre BattlefieldEntriesThisTurn de ficha/não-ficha (CR 611.3c); o jogo conta, a cobertura marca lacuna",
-   "grupo": 26
-  },
-  {
-   "carta": "Sigarda's Splendor",
-   "estado": "aberta",
-   "grupo": 27
-  },
-  {
-   "carta": "Kalitas, Bloodchief of Ghet",
-   "estado": "aberta",
-   "grupo": 28
   },
   {
    "carta": "Auspicious Starrix",
@@ -1057,190 +5108,10 @@
    "branch": "card/mf-cobertura-20261215-10"
   },
   {
-   "carta": "Benalish Commander",
-   "estado": "aberta",
-   "grupo": 31
-  },
-  {
-   "carta": "Detritivore",
-   "estado": "aberta",
-   "grupo": 31
-  },
-  {
-   "carta": "Fungal Behemoth",
-   "estado": "aberta",
-   "grupo": 31
-  },
-  {
-   "carta": "Change of Plans",
-   "estado": "aberta",
-   "grupo": 32
-  },
-  {
-   "carta": "Arbiter of the Ideal",
-   "estado": "aberta",
-   "grupo": 33
-  },
-  {
-   "carta": "Akroma, Vision of Ixidor",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Chief Montgomery Scott",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Signal the Clans",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Flood of Tears",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Spelltwine",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Etrata, the Silencer",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Farideh, Devil's Chosen",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Furygale Flocking",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Illusionist's Gambit",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Conundrum Sphinx",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Dementia Sliver",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
    "carta": "Devouring Hellion",
    "estado": "corrigida",
    "grupo": 34,
    "branch": "card/mf-cobertura-20261215-12"
-  },
-  {
-   "carta": "Isperia the Inscrutable",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Jhoira's Timebug",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Nalfeshnee",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Nine-Fingers Keene",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Oath of Druids",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Sphinx Ambassador",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "The Mimeoplasm",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Verdant Mastery",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Waking the Trolls",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Wheel of Potential",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Auditore Ambush",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Black Panther, Wakandan King",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Chorus of the Conclave",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Guinan, Ancient Advisor",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Haunting Imitation",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Khârn the Betrayer",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Long Rest",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Midnight Crusader Shuttle",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Peer Pressure",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Sex Appeal",
-   "estado": "aberta",
-   "grupo": 34
   },
   {
    "carta": "Skeletal Swarming",
@@ -1249,117 +5120,10 @@
    "branch": "card/mf-cobertura-20261215-12"
   },
   {
-   "carta": "The Golden Throne",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Titania's Song",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Vesuvan Drifter",
-   "estado": "aberta",
-   "grupo": 34
-  },
-  {
-   "carta": "Riders of Gavony",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Sanctuary Blade",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Crypsis",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"criaturas que seus oponentes controlam\" (filtro de controlador relativo); lacuna honesta",
-   "grupo": 35
-  },
-  {
-   "carta": "Emrakul, the Aeons Torn",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Geyadrone Dihada",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Spectra Ward",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Devoted Caretaker",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"mágicas instantâneas e feitiços\" (filtro da pilha); lacuna honesta",
-   "grupo": 35
-  },
-  {
-   "carta": "Haktos the Unscarred",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "T'Pring, Never Parted",
-   "estado": "aberta",
-   "grupo": 36
-  },
-  {
    "carta": "Linvala, Shield of Sea Gate",
    "estado": "corrigida",
    "grupo": 37,
    "branch": "card/mf-cobertura-20261215-15"
-  },
-  {
-   "carta": "Kaheera, the Orphanguard",
-   "estado": "aberta",
-   "grupo": 38
-  },
-  {
-   "carta": "Voracious Dragon",
-   "estado": "aberta",
-   "grupo": 39
-  },
-  {
-   "carta": "Falkenrath Gorger",
-   "estado": "aberta",
-   "grupo": 40
-  },
-  {
-   "carta": "Tom, Bert, and William",
-   "estado": "aberta",
-   "grupo": 41
-  },
-  {
-   "carta": "Eventide's Shadow",
-   "estado": "aberta",
-   "grupo": 43
-  },
-  {
-   "carta": "Jade Orb of Dragonkind",
-   "estado": "aberta",
-   "grupo": 44
-  },
-  {
-   "carta": "Scourge of Nel Toth",
-   "estado": "aberta",
-   "grupo": 45
-  },
-  {
-   "carta": "Sphinx of Foresight",
-   "estado": "aberta",
-   "grupo": 46
-  },
-  {
-   "carta": "Aluren",
-   "estado": "aberta",
-   "grupo": 47
   },
   {
    "carta": "Thassa's Intervention",
@@ -1368,275 +5132,10 @@
    "branch": "card/mf-cobertura-20261215-10"
   },
   {
-   "carta": "Spry and Mighty",
-   "estado": "aberta",
-   "grupo": 49
-  },
-  {
-   "carta": "Liesa, Shroud of Dusk",
-   "estado": "aberta",
-   "grupo": 50
-  },
-  {
-   "carta": "Cultivator Drone",
-   "estado": "aberta",
-   "grupo": 51
-  },
-  {
-   "carta": "Tivit, Seller of Secrets",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Grell Philosopher",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Hurkyl, Master Wizard",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Oura, the Imitator",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "The Valeyard",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Twinning Staff",
-   "estado": "aberta",
-   "grupo": 52
-  },
-  {
-   "carta": "Hateful Eidolon",
-   "estado": "aberta",
-   "grupo": 53
-  },
-  {
-   "carta": "Stone Haven Outfitter",
-   "estado": "aberta",
-   "grupo": 53
-  },
-  {
-   "carta": "Kiora, the Crashing Wave",
-   "estado": "aberta",
-   "grupo": 54
-  },
-  {
-   "carta": "Dovin Baan",
-   "estado": "aberta",
-   "grupo": 55
-  },
-  {
-   "carta": "Goldberry, River-Daughter",
-   "estado": "aberta",
-   "grupo": 56
-  },
-  {
-   "carta": "Aven Soulgazer",
-   "estado": "aberta",
-   "grupo": 57
-  },
-  {
-   "carta": "Altar of the Pantheon",
-   "estado": "aberta",
-   "grupo": 59
-  },
-  {
-   "carta": "Yidris, Maelstrom Wielder",
-   "estado": "aberta",
-   "grupo": 60
-  },
-  {
-   "carta": "Curse of Bounty",
-   "estado": "aberta",
-   "grupo": 61
-  },
-  {
-   "carta": "Green Sun's Twilight",
-   "estado": "aberta",
-   "grupo": 62
-  },
-  {
-   "carta": "Ian the Reckless",
-   "estado": "aberta",
-   "grupo": 63
-  },
-  {
-   "carta": "Combustion Man",
-   "estado": "aberta",
-   "grupo": 64
-  },
-  {
-   "carta": "See the Unwritten",
-   "estado": "aberta",
-   "grupo": 65
-  },
-  {
-   "carta": "Divergent Transformations",
-   "estado": "aberta",
-   "grupo": 66
-  },
-  {
-   "carta": "Bounding Felidar",
-   "estado": "aberta",
-   "grupo": 67
-  },
-  {
-   "carta": "O-Kagachi, Vengeful Kami",
-   "estado": "aberta",
-   "grupo": 68
-  },
-  {
-   "carta": "Éowyn, Lady of Rohan",
-   "estado": "aberta",
-   "grupo": 69
-  },
-  {
-   "carta": "Bane's Contingency",
-   "estado": "aberta",
-   "grupo": 70
-  },
-  {
-   "carta": "Izzet Generatorium",
-   "estado": "aberta",
-   "grupo": 71
-  },
-  {
-   "carta": "Underdark Rift",
-   "estado": "aberta",
-   "grupo": 72
-  },
-  {
-   "carta": "Invoke Despair",
-   "estado": "aberta",
-   "grupo": 73
-  },
-  {
    "carta": "Karfell Harbinger",
    "estado": "corrigida",
    "grupo": 74,
    "branch": "card/mf-cobertura-20261215-16"
-  },
-  {
-   "carta": "Motivated Pony",
-   "estado": "aberta",
-   "grupo": 75
-  },
-  {
-   "carta": "Axebane Ferox",
-   "estado": "aberta",
-   "grupo": 76
-  },
-  {
-   "carta": "Three Dog, Galaxy News DJ",
-   "estado": "aberta",
-   "grupo": 77
-  },
-  {
-   "carta": "Ravenous Rotbelly",
-   "estado": "aberta",
-   "grupo": 78
-  },
-  {
-   "carta": "Karmic Justice",
-   "estado": "aberta",
-   "grupo": 79
-  },
-  {
-   "carta": "Cait, Cage Brawler",
-   "estado": "aberta",
-   "grupo": 80
-  },
-  {
-   "carta": "Abstruse Appropriation",
-   "estado": "aberta",
-   "grupo": 81
-  },
-  {
-   "carta": "Dynaheir, Invoker Adept",
-   "estado": "aberta",
-   "grupo": 83
-  },
-  {
-   "carta": "Old Fat Spider Can't See Me",
-   "estado": "aberta",
-   "grupo": 84
-  },
-  {
-   "carta": "Custodi Squire",
-   "estado": "aberta",
-   "grupo": 85
-  },
-  {
-   "carta": "Sigarda's Vanguard",
-   "estado": "aberta",
-   "grupo": 86
-  },
-  {
-   "carta": "Sigardian Zealot",
-   "estado": "aberta",
-   "grupo": 86
-  },
-  {
-   "carta": "Jace Reawakened",
-   "estado": "aberta",
-   "grupo": 87
-  },
-  {
-   "carta": "Oscorp Industries",
-   "estado": "aberta",
-   "grupo": 87
-  },
-  {
-   "carta": "Ajani Goldmane",
-   "estado": "aberta",
-   "grupo": 88
-  },
-  {
-   "carta": "Ajani Steadfast",
-   "estado": "aberta",
-   "grupo": 89
-  },
-  {
-   "carta": "Serra the Benevolent",
-   "estado": "aberta",
-   "grupo": 90
-  },
-  {
-   "carta": "Karn, Living Legacy",
-   "estado": "aberta",
-   "grupo": 91
-  },
-  {
-   "carta": "Ashiok, Nightmare Muse",
-   "estado": "aberta",
-   "grupo": 92
-  },
-  {
-   "carta": "Luck Bobblehead",
-   "estado": "aberta",
-   "grupo": 93
-  },
-  {
-   "carta": "Gauntlets of Chaos",
-   "estado": "aberta",
-   "grupo": 94
-  },
-  {
-   "carta": "Fractured Powerstone",
-   "estado": "aberta",
-   "grupo": 95
-  },
-  {
-   "carta": "Burn at the Stake",
-   "estado": "aberta",
-   "grupo": 96
   },
   {
    "carta": "Homing Lightning",
@@ -1645,360 +5144,10 @@
    "branch": "card/mf-cobertura-20261215-12"
   },
   {
-   "carta": "Rex, Cyber-Hound",
-   "estado": "aberta",
-   "grupo": 98
-  },
-  {
-   "carta": "Fallaji Wayfarer",
-   "estado": "aberta",
-   "grupo": 99
-  },
-  {
-   "carta": "Aeve, Progenitor Ooze",
-   "estado": "aberta",
-   "grupo": 100
-  },
-  {
-   "carta": "Trickbind",
-   "estado": "aberta",
-   "grupo": 101
-  },
-  {
-   "carta": "Outmuscle",
-   "estado": "aberta",
-   "grupo": 102
-  },
-  {
-   "carta": "Ixidron",
-   "estado": "aberta",
-   "grupo": 103
-  },
-  {
-   "carta": "Ulamog's Despoiler",
-   "estado": "aberta",
-   "grupo": 104
-  },
-  {
-   "carta": "Dance with Calamity",
-   "estado": "aberta",
-   "grupo": 105
-  },
-  {
-   "carta": "Fumble",
-   "estado": "aberta",
-   "grupo": 106
-  },
-  {
-   "carta": "Irencrag Feat",
-   "estado": "aberta",
-   "grupo": 107
-  },
-  {
-   "carta": "Eye of Doom",
-   "estado": "aberta",
-   "grupo": 108
-  },
-  {
-   "carta": "Azra Oddsmaker",
-   "estado": "aberta",
-   "grupo": 109
-  },
-  {
-   "carta": "Chandra, Pyromaster",
-   "estado": "aberta",
-   "grupo": 110
-  },
-  {
-   "carta": "Riddles in the Dark",
-   "estado": "aberta",
-   "grupo": 111
-  },
-  {
-   "carta": "Mythos of Snapdax",
-   "estado": "aberta",
-   "grupo": 112
-  },
-  {
-   "carta": "Consuming Blob",
-   "estado": "aberta",
-   "grupo": 113
-  },
-  {
-   "carta": "Grothama, All-Devouring",
-   "estado": "aberta",
-   "grupo": 114
-  },
-  {
    "carta": "Final-Word Phantom",
    "estado": "corrigida",
    "grupo": 115,
    "branch": "card/mf-cobertura-20261215-15"
-  },
-  {
-   "carta": "Bend or Break",
-   "estado": "aberta",
-   "grupo": 116
-  },
-  {
-   "carta": "Ninja's Kunai",
-   "estado": "aberta",
-   "grupo": 117
-  },
-  {
-   "carta": "Conjured Currency",
-   "estado": "aberta",
-   "grupo": 118
-  },
-  {
-   "carta": "Watchers of the Dead",
-   "estado": "aberta",
-   "grupo": 119
-  },
-  {
-   "carta": "Sculpted Sunburst",
-   "estado": "aberta",
-   "grupo": 120
-  },
-  {
-   "carta": "Discerning Taste",
-   "estado": "aberta",
-   "grupo": 121
-  },
-  {
-   "carta": "Overclocked Electromancer",
-   "estado": "aberta",
-   "grupo": 122
-  },
-  {
-   "carta": "Octomancer",
-   "estado": "aberta",
-   "grupo": 123
-  },
-  {
-   "carta": "Worldfire",
-   "estado": "aberta",
-   "grupo": 124
-  },
-  {
-   "carta": "Primeval Spawn",
-   "estado": "aberta",
-   "grupo": 125
-  },
-  {
-   "carta": "From Under the Floorboards",
-   "estado": "aberta",
-   "grupo": 126
-  },
-  {
-   "carta": "Zabaz, the Glimmerwasp",
-   "estado": "aberta",
-   "grupo": 127
-  },
-  {
-   "carta": "Guile",
-   "estado": "aberta",
-   "grupo": 128
-  },
-  {
-   "carta": "Command the Stage",
-   "estado": "aberta",
-   "grupo": 129
-  },
-  {
-   "carta": "Adrestia",
-   "estado": "aberta",
-   "grupo": 130
-  },
-  {
-   "carta": "Norn's Decree",
-   "estado": "aberta",
-   "grupo": 131
-  },
-  {
-   "carta": "Firkraag, Cunning Instigator",
-   "estado": "aberta",
-   "grupo": 132
-  },
-  {
-   "carta": "Orator of Ojutai",
-   "estado": "aberta",
-   "grupo": 133
-  },
-  {
-   "carta": "Flowering Lumberknot",
-   "estado": "aberta",
-   "grupo": 134
-  },
-  {
-   "carta": "Demonfire",
-   "estado": "aberta",
-   "grupo": 135
-  },
-  {
-   "carta": "Abstract Performance",
-   "estado": "aberta",
-   "grupo": 136
-  },
-  {
-   "carta": "Page, Loose Leaf",
-   "estado": "aberta",
-   "grupo": 137
-  },
-  {
-   "carta": "Anowon, the Ruin Thief",
-   "estado": "aberta",
-   "grupo": 138
-  },
-  {
-   "carta": "The Holodeck",
-   "estado": "aberta",
-   "grupo": 139
-  },
-  {
-   "carta": "Berserker's Frenzy",
-   "estado": "aberta",
-   "grupo": 140
-  },
-  {
-   "carta": "Jared Carthalion",
-   "estado": "aberta",
-   "grupo": 142
-  },
-  {
-   "carta": "Capricopian",
-   "estado": "aberta",
-   "grupo": 143
-  },
-  {
-   "carta": "Pia's Revolution",
-   "estado": "aberta",
-   "grupo": 144
-  },
-  {
-   "carta": "Stalking Leonin",
-   "estado": "aberta",
-   "grupo": 145
-  },
-  {
-   "carta": "Split the Spoils",
-   "estado": "aberta",
-   "grupo": 147
-  },
-  {
-   "carta": "Myr Superion",
-   "estado": "aberta",
-   "grupo": 148
-  },
-  {
-   "carta": "The Akroan War",
-   "estado": "aberta",
-   "grupo": 149
-  },
-  {
-   "carta": "Cone of Cold",
-   "estado": "aberta",
-   "grupo": 150
-  },
-  {
-   "carta": "Sylvia Brightspear",
-   "estado": "aberta",
-   "grupo": 151
-  },
-  {
-   "carta": "Gate to the Aether",
-   "estado": "aberta",
-   "grupo": 152
-  },
-  {
-   "carta": "Master of Predicaments",
-   "estado": "aberta",
-   "grupo": 153
-  },
-  {
-   "carta": "Scion of Halaster",
-   "estado": "aberta",
-   "grupo": 154
-  },
-  {
-   "carta": "Salvation Colossus",
-   "estado": "aberta",
-   "grupo": 155
-  },
-  {
-   "carta": "Summon: Kujata",
-   "estado": "aberta",
-   "grupo": 156
-  },
-  {
-   "carta": "Critical Hit",
-   "estado": "aberta",
-   "grupo": 157
-  },
-  {
-   "carta": "Forger's Foundry",
-   "estado": "aberta",
-   "grupo": 158
-  },
-  {
-   "carta": "Firesong and Sunspeaker",
-   "estado": "aberta",
-   "grupo": 159
-  },
-  {
-   "carta": "Ertha Jo, Frontier Mentor",
-   "estado": "aberta",
-   "grupo": 160
-  },
-  {
-   "carta": "Razorfield Ripper",
-   "estado": "aberta",
-   "grupo": 161
-  },
-  {
-   "carta": "Anzrag's Rampage",
-   "estado": "aberta",
-   "grupo": 162
-  },
-  {
-   "carta": "Juxtapose",
-   "estado": "aberta",
-   "grupo": 163
-  },
-  {
-   "carta": "Nelly Borca, Impulsive Accuser",
-   "estado": "aberta",
-   "grupo": 164
-  },
-  {
-   "carta": "Enhanced Surveillance",
-   "estado": "aberta",
-   "grupo": 165
-  },
-  {
-   "carta": "Sheltering Ancient",
-   "estado": "aberta",
-   "grupo": 166
-  },
-  {
-   "carta": "Herald of Leshrac",
-   "estado": "aberta",
-   "grupo": 166
-  },
-  {
-   "carta": "Jötun Grunt",
-   "estado": "aberta",
-   "grupo": 166
-  },
-  {
-   "carta": "Karplusan Minotaur",
-   "estado": "aberta",
-   "grupo": 166
-  },
-  {
-   "carta": "Varchild's War-Riders",
-   "estado": "aberta",
-   "grupo": 166
   },
   {
    "carta": "Ghostfire Blade",
@@ -2007,110 +5156,10 @@
    "branch": "card/mf-cobertura-20261215-15"
   },
   {
-   "carta": "Drana, the Last Bloodchief",
-   "estado": "aberta",
-   "grupo": 169
-  },
-  {
    "carta": "Repulsive Mutation",
    "estado": "corrigida",
    "grupo": 170,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Hollow Marauder",
-   "estado": "aberta",
-   "grupo": 171
-  },
-  {
-   "carta": "Sen Triplets",
-   "estado": "aberta",
-   "grupo": 172
-  },
-  {
-   "carta": "Karai, Future of the Foot",
-   "estado": "aberta",
-   "grupo": 173
-  },
-  {
-   "carta": "Balthier and Fran",
-   "estado": "aberta",
-   "grupo": 173
-  },
-  {
-   "carta": "Chandra, Fire of Kaladesh",
-   "estado": "aberta",
-   "grupo": 173
-  },
-  {
-   "carta": "Cut Short",
-   "estado": "aberta",
-   "grupo": 173
-  },
-  {
-   "carta": "Stunning Reversal",
-   "estado": "aberta",
-   "grupo": 173
-  },
-  {
-   "carta": "Scrambleverse",
-   "estado": "aberta",
-   "grupo": 174
-  },
-  {
-   "carta": "Seize the Spotlight",
-   "estado": "aberta",
-   "grupo": 174
-  },
-  {
-   "carta": "Inniaz, the Gale Force",
-   "estado": "aberta",
-   "grupo": 174
-  },
-  {
-   "carta": "Runner's Bane",
-   "estado": "aberta",
-   "grupo": 175
-  },
-  {
-   "carta": "Hazezon, Shaper of Sand",
-   "estado": "aberta",
-   "grupo": 175
-  },
-  {
-   "carta": "Library of Lat-Nam",
-   "estado": "aberta",
-   "grupo": 175
-  },
-  {
-   "carta": "Nick Fury, Spymaster",
-   "estado": "aberta",
-   "grupo": 176
-  },
-  {
-   "carta": "Savage Punch",
-   "estado": "aberta",
-   "grupo": 176
-  },
-  {
-   "carta": "Radiant Performer",
-   "estado": "aberta",
-   "grupo": 177
-  },
-  {
-   "carta": "Radiate",
-   "estado": "aberta",
-   "grupo": 177
-  },
-  {
-   "carta": "Devious Cover-Up",
-   "estado": "aberta",
-   "grupo": 178
-  },
-  {
-   "carta": "Transcendent Dragon",
-   "estado": "aberta",
-   "grupo": 178
   },
   {
    "carta": "Goblin Glory Chaser",
@@ -2125,431 +5174,16 @@
    "branch": "card/mf-cobertura-20261215-14"
   },
   {
-   "carta": "Q, Stacking the Deck",
-   "estado": "aberta",
-   "grupo": 180
-  },
-  {
-   "carta": "Intet, the Dreamer",
-   "estado": "aberta",
-   "grupo": 181
-  },
-  {
-   "carta": "Jacob Hauken, Inspector",
-   "estado": "aberta",
-   "grupo": 181
-  },
-  {
-   "carta": "Scalpelexis",
-   "estado": "aberta",
-   "grupo": 182
-  },
-  {
-   "carta": "Demonlord Belzenlok",
-   "estado": "aberta",
-   "grupo": 182
-  },
-  {
-   "carta": "Savage Summoning",
-   "estado": "aberta",
-   "grupo": 183
-  },
-  {
-   "carta": "Vigor Mortis",
-   "estado": "aberta",
-   "grupo": 183
-  },
-  {
    "carta": "Gideon of the Trials",
    "estado": "corrigida",
    "grupo": 184,
    "branch": "card/mf-cobertura-20261215-14"
   },
   {
-   "carta": "Chandra Ablaze",
-   "estado": "aberta",
-   "grupo": 185
-  },
-  {
-   "carta": "Feroz, Ulgrotha's Warden",
-   "estado": "aberta",
-   "grupo": 186
-  },
-  {
-   "carta": "Dovin, Hand of Control",
-   "estado": "aberta",
-   "grupo": 187
-  },
-  {
-   "carta": "Zariel, Archduke of Avernus",
-   "estado": "aberta",
-   "grupo": 188
-  },
-  {
-   "carta": "Volo, Itinerant Scholar",
-   "estado": "aberta",
-   "grupo": 189
-  },
-  {
-   "carta": "Horn of Deafening",
-   "estado": "aberta",
-   "grupo": 190
-  },
-  {
-   "carta": "Helm of Obedience",
-   "estado": "aberta",
-   "grupo": 191
-  },
-  {
-   "carta": "Bamboozling Beeble",
-   "estado": "aberta",
-   "grupo": 192
-  },
-  {
-   "carta": "Pit Automaton",
-   "estado": "aberta",
-   "grupo": 193
-  },
-  {
-   "carta": "Mirror of Fate",
-   "estado": "aberta",
-   "grupo": 194
-  },
-  {
-   "carta": "Cryptic Spires",
-   "estado": "aberta",
-   "grupo": 195
-  },
-  {
-   "carta": "Magar of the Magic Strings",
-   "estado": "aberta",
-   "grupo": 196
-  },
-  {
-   "carta": "General Tazri",
-   "estado": "aberta",
-   "grupo": 197
-  },
-  {
-   "carta": "Brutal Hordechief",
-   "estado": "aberta",
-   "grupo": 198
-  },
-  {
-   "carta": "Ward of Piety",
-   "estado": "aberta",
-   "grupo": 199
-  },
-  {
-   "carta": "Soulfire Grand Master",
-   "estado": "aberta",
-   "grupo": 200
-  },
-  {
-   "carta": "Belt of Giant Strength",
-   "estado": "aberta",
-   "grupo": 201
-  },
-  {
-   "carta": "Kang, Suspicious Captain",
-   "estado": "aberta",
-   "grupo": 202
-  },
-  {
-   "carta": "Valiant Changeling",
-   "estado": "aberta",
-   "grupo": 203
-  },
-  {
-   "carta": "Impact Resonance",
-   "estado": "aberta",
-   "grupo": 204
-  },
-  {
-   "carta": "Master Chef",
-   "estado": "aberta",
-   "grupo": 205
-  },
-  {
-   "carta": "Phyrexian Ingester",
-   "estado": "aberta",
-   "grupo": 206
-  },
-  {
-   "carta": "Tahngarth, First Mate",
-   "estado": "aberta",
-   "grupo": 207
-  },
-  {
-   "carta": "Planar Nexus",
-   "estado": "aberta",
-   "grupo": 208
-  },
-  {
-   "carta": "Soul Partition",
-   "estado": "aberta",
-   "grupo": 209
-  },
-  {
-   "carta": "Touch of Moonglove",
-   "estado": "aberta",
-   "grupo": 210
-  },
-  {
-   "carta": "Sanwell, Avenger Ace",
-   "estado": "aberta",
-   "grupo": 211
-  },
-  {
-   "carta": "Kaito, Dancing Shadow",
-   "estado": "aberta",
-   "grupo": 212
-  },
-  {
-   "carta": "Churning Reservoir",
-   "estado": "aberta",
-   "grupo": 213
-  },
-  {
-   "carta": "Flickerform",
-   "estado": "aberta",
-   "grupo": 214
-  },
-  {
-   "carta": "Frenzied Saddlebrute",
-   "estado": "aberta",
-   "grupo": 215
-  },
-  {
-   "carta": "Aetherflux Conduit",
-   "estado": "aberta",
-   "grupo": 216
-  },
-  {
    "carta": "Urborg Lhurgoyf",
    "estado": "corrigida",
    "grupo": 217,
    "branch": "card/mf-cobertura-20261215-12"
-  },
-  {
-   "carta": "Vedalken Squirrel-Whacker",
-   "estado": "aberta",
-   "grupo": 218
-  },
-  {
-   "carta": "Dragon's Disciple",
-   "estado": "aberta",
-   "grupo": 219
-  },
-  {
-   "carta": "Mirrormind Crown",
-   "estado": "aberta",
-   "grupo": 220
-  },
-  {
-   "carta": "Dearly Departed",
-   "estado": "aberta",
-   "grupo": 221
-  },
-  {
-   "carta": "Plasm Capture",
-   "estado": "aberta",
-   "grupo": 223
-  },
-  {
-   "carta": "Sigurd, Jarl of Ravensthorpe",
-   "estado": "aberta",
-   "grupo": 224
-  },
-  {
-   "carta": "Intellect Devourer",
-   "estado": "aberta",
-   "grupo": 225
-  },
-  {
-   "carta": "Suncleanser",
-   "estado": "aberta",
-   "grupo": 226
-  },
-  {
-   "carta": "Fortunate Few",
-   "estado": "aberta",
-   "grupo": 228
-  },
-  {
-   "carta": "Mirkwood Trapper",
-   "estado": "aberta",
-   "grupo": 229
-  },
-  {
-   "carta": "Distended Mindbender",
-   "estado": "aberta",
-   "grupo": 230
-  },
-  {
-   "carta": "Noxious Vapors",
-   "estado": "aberta",
-   "grupo": 231
-  },
-  {
-   "carta": "Breakthrough",
-   "estado": "aberta",
-   "grupo": 232
-  },
-  {
-   "carta": "Geth's Summons",
-   "estado": "aberta",
-   "grupo": 233
-  },
-  {
-   "carta": "Travel Through Caradhras",
-   "estado": "aberta",
-   "grupo": 234
-  },
-  {
-   "carta": "Selvala's Stampede",
-   "estado": "aberta",
-   "grupo": 235
-  },
-  {
-   "carta": "Pick the Brain",
-   "estado": "aberta",
-   "grupo": 236
-  },
-  {
-   "carta": "Harsh Mercy",
-   "estado": "aberta",
-   "grupo": 237
-  },
-  {
-   "carta": "Rakdos, the Showstopper",
-   "estado": "aberta",
-   "grupo": 238
-  },
-  {
-   "carta": "Void",
-   "estado": "aberta",
-   "grupo": 239
-  },
-  {
-   "carta": "Loamcrafter Faun",
-   "estado": "aberta",
-   "grupo": 240
-  },
-  {
-   "carta": "Vastwood Hydra",
-   "estado": "aberta",
-   "grupo": 241
-  },
-  {
-   "carta": "Biomantic Mastery",
-   "estado": "aberta",
-   "grupo": 242
-  },
-  {
-   "carta": "Pendant of Prosperity",
-   "estado": "aberta",
-   "grupo": 243
-  },
-  {
-   "carta": "Tevesh Szat, Doom of Fools",
-   "estado": "aberta",
-   "grupo": 244
-  },
-  {
-   "carta": "Galvanic Relay",
-   "estado": "aberta",
-   "grupo": 245
-  },
-  {
-   "carta": "Undiscovered Paradise",
-   "estado": "aberta",
-   "grupo": 246
-  },
-  {
-   "carta": "Entirely Normal Armchair",
-   "estado": "aberta",
-   "grupo": 247
-  },
-  {
-   "carta": "Trove of Temptation",
-   "estado": "aberta",
-   "grupo": 248
-  },
-  {
-   "carta": "Kasmina, Enigma Sage",
-   "estado": "aberta",
-   "grupo": 249
-  },
-  {
-   "carta": "Stick Together",
-   "estado": "aberta",
-   "grupo": 250
-  },
-  {
-   "carta": "Herigast, Erupting Nullkite",
-   "estado": "aberta",
-   "grupo": 251
-  },
-  {
-   "carta": "Overwhelming Splendor",
-   "estado": "aberta",
-   "grupo": 252
-  },
-  {
-   "carta": "Blinding Powder",
-   "estado": "aberta",
-   "grupo": 253
-  },
-  {
-   "carta": "Selective Obliteration",
-   "estado": "aberta",
-   "grupo": 254
-  },
-  {
-   "carta": "Arcade Gannon",
-   "estado": "aberta",
-   "grupo": 255
-  },
-  {
-   "carta": "Aminatou's Augury",
-   "estado": "aberta",
-   "grupo": 256
-  },
-  {
-   "carta": "Clown Car",
-   "estado": "aberta",
-   "grupo": 257
-  },
-  {
-   "carta": "Soul of Emancipation",
-   "estado": "aberta",
-   "grupo": 258
-  },
-  {
-   "carta": "Celebr-8000",
-   "estado": "aberta",
-   "grupo": 259
-  },
-  {
-   "carta": "Escape Detection",
-   "estado": "aberta",
-   "grupo": 260
-  },
-  {
-   "carta": "Drain Life",
-   "estado": "aberta",
-   "grupo": 261
-  },
-  {
-   "carta": "Feast of the Victorious Dead",
-   "estado": "aberta",
-   "grupo": 262
-  },
-  {
-   "carta": "Acornelia, Fashionable Filcher",
-   "estado": "aberta",
-   "grupo": 263
   },
   {
    "carta": "The Motherlode, Excavator",
@@ -2564,301 +5198,16 @@
    "branch": "card/mf-cobertura-20261215-14"
   },
   {
-   "carta": "Ebony Fly",
-   "estado": "aberta",
-   "grupo": 266
-  },
-  {
-   "carta": "Diligent Farmhand",
-   "estado": "aberta",
-   "grupo": 267
-  },
-  {
-   "carta": "Death Spark",
-   "estado": "aberta",
-   "grupo": 268
-  },
-  {
-   "carta": "Auratouched Mage",
-   "estado": "aberta",
-   "grupo": 269
-  },
-  {
    "carta": "Can't Stay Away",
    "estado": "corrigida",
    "grupo": 270,
    "branch": "card/mf-cobertura-20261215-12"
   },
   {
-   "carta": "Wheel of Sun and Moon",
-   "estado": "aberta",
-   "grupo": 271
-  },
-  {
-   "carta": "War's Toll",
-   "estado": "aberta",
-   "grupo": 272
-  },
-  {
-   "carta": "Quicksilver Fountain",
-   "estado": "aberta",
-   "grupo": 273
-  },
-  {
-   "carta": "Selenia, the Cursed Heart",
-   "estado": "aberta",
-   "grupo": 274
-  },
-  {
-   "carta": "Verity Circle",
-   "estado": "aberta",
-   "grupo": 275
-  },
-  {
-   "carta": "Rampaging Geoderm",
-   "estado": "aberta",
-   "grupo": 276
-  },
-  {
-   "carta": "Alaundo the Seer",
-   "estado": "aberta",
-   "grupo": 277
-  },
-  {
-   "carta": "Multiple Choice",
-   "estado": "aberta",
-   "grupo": 278
-  },
-  {
-   "carta": "Ashnod the Uncaring",
-   "estado": "aberta",
-   "grupo": 280
-  },
-  {
-   "carta": "Kaito Shizuki",
-   "estado": "aberta",
-   "grupo": 281
-  },
-  {
-   "carta": "Ertai's Meddling",
-   "estado": "aberta",
-   "grupo": 282
-  },
-  {
-   "carta": "Ingenious Mastery",
-   "estado": "aberta",
-   "grupo": 283
-  },
-  {
    "carta": "Unnatural Aggression",
    "estado": "corrigida",
    "grupo": 284,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Ramses, Assassin Lord",
-   "estado": "aberta",
-   "grupo": 285
-  },
-  {
-   "carta": "Visions of Phyrexia",
-   "estado": "aberta",
-   "grupo": 286
-  },
-  {
-   "carta": "Ephara, God of the Polis",
-   "estado": "aberta",
-   "grupo": 287
-  },
-  {
-   "carta": "Melira, the Living Cure",
-   "estado": "aberta",
-   "grupo": 288
-  },
-  {
-   "carta": "Mavinda, Students' Advocate",
-   "estado": "aberta",
-   "grupo": 290
-  },
-  {
-   "carta": "Nantuko Slicer",
-   "estado": "aberta",
-   "grupo": 291
-  },
-  {
-   "carta": "Anrakyr the Traveller",
-   "estado": "aberta",
-   "grupo": 292
-  },
-  {
-   "carta": "Kaervek's Torch",
-   "estado": "aberta",
-   "grupo": 293
-  },
-  {
-   "carta": "Armament of Nyx",
-   "estado": "aberta",
-   "grupo": 294
-  },
-  {
-   "carta": "Protection Racket",
-   "estado": "aberta",
-   "grupo": 295
-  },
-  {
-   "carta": "Vortex Elemental",
-   "estado": "aberta",
-   "grupo": 296
-  },
-  {
-   "carta": "Rogue Class",
-   "estado": "aberta",
-   "grupo": 297
-  },
-  {
-   "carta": "Hostile Negotiations",
-   "estado": "aberta",
-   "grupo": 298
-  },
-  {
-   "carta": "Shadowgrange Archfiend",
-   "estado": "aberta",
-   "grupo": 299
-  },
-  {
-   "carta": "Caravan Vigil",
-   "estado": "aberta",
-   "grupo": 300
-  },
-  {
-   "carta": "Iron Mastiff",
-   "estado": "aberta",
-   "grupo": 301
-  },
-  {
-   "carta": "Monitor Monitor",
-   "estado": "aberta",
-   "grupo": 302
-  },
-  {
-   "carta": "Soul Diviner",
-   "estado": "aberta",
-   "grupo": 307
-  },
-  {
-   "carta": "Verrak, Warped Sengir",
-   "estado": "aberta",
-   "grupo": 309
-  },
-  {
-   "carta": "Karn's Sylex",
-   "estado": "aberta",
-   "grupo": 310
-  },
-  {
-   "carta": "Leonin Arbiter",
-   "estado": "aberta",
-   "grupo": 311
-  },
-  {
-   "carta": "Aurelia's Fury",
-   "estado": "aberta",
-   "grupo": 312
-  },
-  {
-   "carta": "Hog-Monkey Rampage",
-   "estado": "aberta",
-   "grupo": 313
-  },
-  {
-   "carta": "Galadriel, Elven-Queen",
-   "estado": "aberta",
-   "grupo": 314
-  },
-  {
-   "carta": "Denry Klin, Editor in Chief",
-   "estado": "aberta",
-   "grupo": 315
-  },
-  {
-   "carta": "Smelting Vat",
-   "estado": "aberta",
-   "grupo": 316
-  },
-  {
-   "carta": "Brightflame",
-   "estado": "aberta",
-   "grupo": 317
-  },
-  {
-   "carta": "Garza's Assassin",
-   "estado": "aberta",
-   "grupo": 318
-  },
-  {
-   "carta": "Jace, Mirror Mage",
-   "estado": "aberta",
-   "grupo": 319
-  },
-  {
-   "carta": "Galloping Lizrog",
-   "estado": "aberta",
-   "grupo": 321
-  },
-  {
-   "carta": "Firemind's Foresight",
-   "estado": "aberta",
-   "grupo": 322
-  },
-  {
-   "carta": "Cleansing Meditation",
-   "estado": "aberta",
-   "grupo": 323
-  },
-  {
-   "carta": "Legion Angel",
-   "estado": "aberta",
-   "grupo": 324
-  },
-  {
-   "carta": "Guided Passage",
-   "estado": "aberta",
-   "grupo": 325
-  },
-  {
-   "carta": "Keranos, God of Storms",
-   "estado": "aberta",
-   "grupo": 326
-  },
-  {
-   "carta": "Guardian Archon",
-   "estado": "aberta",
-   "grupo": 327
-  },
-  {
-   "carta": "Assemble the Team",
-   "estado": "aberta",
-   "grupo": 329
-  },
-  {
-   "carta": "Turtles Forever",
-   "estado": "aberta",
-   "grupo": 330
-  },
-  {
-   "carta": "Trap the Trespassers",
-   "estado": "aberta",
-   "grupo": 331
-  },
-  {
-   "carta": "Become Anonymous",
-   "estado": "aberta",
-   "grupo": 332
-  },
-  {
-   "carta": "Void Stalker",
-   "estado": "aberta",
-   "grupo": 333
   },
   {
    "carta": "Volshe Tideturner",
@@ -2873,525 +5222,10 @@
    "branch": "card/mf-cobertura-20261215-16"
   },
   {
-   "carta": "Whims of the Fates",
-   "estado": "aberta",
-   "grupo": 336
-  },
-  {
-   "carta": "Valgavoth, the Lifeline",
-   "estado": "aberta",
-   "grupo": 338
-  },
-  {
-   "carta": "Olórin's Searing Light",
-   "estado": "aberta",
-   "grupo": 339
-  },
-  {
-   "carta": "Necromantic Summons",
-   "estado": "aberta",
-   "grupo": 340
-  },
-  {
-   "carta": "Tomik, Distinguished Advokist",
-   "estado": "aberta",
-   "grupo": 341
-  },
-  {
-   "carta": "Arcanum Wings",
-   "estado": "aberta",
-   "grupo": 342
-  },
-  {
-   "carta": "Hall of Gemstone",
-   "estado": "aberta",
-   "grupo": 343
-  },
-  {
-   "carta": "Skybreen",
-   "estado": "aberta",
-   "grupo": 344
-  },
-  {
-   "carta": "Academy Loremaster",
-   "estado": "aberta",
-   "grupo": 345
-  },
-  {
-   "carta": "Rushblade Commander",
-   "estado": "aberta",
-   "grupo": 346
-  },
-  {
-   "carta": "Carth the Lion",
-   "estado": "aberta",
-   "grupo": 347
-  },
-  {
-   "carta": "Extract Brain",
-   "estado": "aberta",
-   "grupo": 348
-  },
-  {
-   "carta": "Frontline Heroism",
-   "estado": "aberta",
-   "grupo": 350
-  },
-  {
-   "carta": "The Aesir Escape Valhalla",
-   "estado": "aberta",
-   "grupo": 351
-  },
-  {
-   "carta": "Cruel Entertainment",
-   "estado": "aberta",
-   "grupo": 352
-  },
-  {
-   "carta": "Weftwalking",
-   "estado": "aberta",
-   "grupo": 353
-  },
-  {
-   "carta": "Rescue from the Underworld",
-   "estado": "aberta",
-   "grupo": 354
-  },
-  {
-   "carta": "Elrond of the White Council",
-   "estado": "aberta",
-   "grupo": 355
-  },
-  {
-   "carta": "Urabrask, Heretic Praetor",
-   "estado": "aberta",
-   "grupo": 356
-  },
-  {
-   "carta": "Flying Drone",
-   "estado": "aberta",
-   "grupo": 357
-  },
-  {
-   "carta": "Wayta, Trainer Prodigy",
-   "estado": "aberta",
-   "grupo": 358
-  },
-  {
-   "carta": "Candlekeep Inspiration",
-   "estado": "aberta",
-   "grupo": 359
-  },
-  {
-   "carta": "March of Reckless Joy",
-   "estado": "aberta",
-   "grupo": 360
-  },
-  {
-   "carta": "Círdan the Shipwright",
-   "estado": "aberta",
-   "grupo": 361
-  },
-  {
-   "carta": "Titania, Rugged Rumbler",
-   "estado": "aberta",
-   "grupo": 362
-  },
-  {
-   "carta": "Bronze Bombshell",
-   "estado": "aberta",
-   "grupo": 363
-  },
-  {
-   "carta": "Mistbind Clique",
-   "estado": "aberta",
-   "grupo": 364
-  },
-  {
-   "carta": "Saruman of Many Colors",
-   "estado": "aberta",
-   "grupo": 365
-  },
-  {
-   "carta": "Naya Soulbeast",
-   "estado": "aberta",
-   "grupo": 366
-  },
-  {
-   "carta": "Medomai's Prophecy",
-   "estado": "aberta",
-   "grupo": 367
-  },
-  {
-   "carta": "Havengul Lich",
-   "estado": "aberta",
-   "grupo": 368
-  },
-  {
-   "carta": "Narset of the Ancient Way",
-   "estado": "aberta",
-   "grupo": 369
-  },
-  {
-   "carta": "Divine Intervention",
-   "estado": "aberta",
-   "grupo": 370
-  },
-  {
-   "carta": "Agrus Kos, Eternal Soldier",
-   "estado": "aberta",
-   "grupo": 371
-  },
-  {
-   "carta": "The Red Terror",
-   "estado": "aberta",
-   "grupo": 372
-  },
-  {
-   "carta": "Scythe of the Wretched",
-   "estado": "aberta",
-   "grupo": 373
-  },
-  {
-   "carta": "Reyhan, Last of the Abzan",
-   "estado": "aberta",
-   "grupo": 374
-  },
-  {
-   "carta": "Sentinel Tower",
-   "estado": "aberta",
-   "grupo": 375
-  },
-  {
-   "carta": "Leyline of Combustion",
-   "estado": "aberta",
-   "grupo": 376
-  },
-  {
-   "carta": "Search the City",
-   "estado": "aberta",
-   "grupo": 377
-  },
-  {
-   "carta": "Fall of Cair Andros",
-   "estado": "aberta",
-   "grupo": 378
-  },
-  {
-   "carta": "Alexander, Ship's Fool",
-   "estado": "aberta",
-   "grupo": 379
-  },
-  {
-   "carta": "Mount Velus Manticore",
-   "estado": "aberta",
-   "grupo": 380
-  },
-  {
-   "carta": "Niv-Mizzet, Guildpact",
-   "estado": "aberta",
-   "grupo": 381
-  },
-  {
-   "carta": "Officious Interrogation",
-   "estado": "aberta",
-   "grupo": 383
-  },
-  {
-   "carta": "Infernal Offering",
-   "estado": "aberta",
-   "grupo": 384
-  },
-  {
-   "carta": "Desolation",
-   "estado": "aberta",
-   "grupo": 385
-  },
-  {
-   "carta": "Erestor of the Council",
-   "estado": "aberta",
-   "grupo": 386
-  },
-  {
-   "carta": "The Fourth Doctor",
-   "estado": "aberta",
-   "grupo": 387
-  },
-  {
-   "carta": "Eumidian Wastewaker",
-   "estado": "aberta",
-   "grupo": 388
-  },
-  {
-   "carta": "Model of Unity",
-   "estado": "aberta",
-   "grupo": 389
-  },
-  {
-   "carta": "Reins of Power",
-   "estado": "aberta",
-   "grupo": 390
-  },
-  {
-   "carta": "Melira, Sylvok Outcast",
-   "estado": "aberta",
-   "grupo": 391
-  },
-  {
-   "carta": "Mind Spike",
-   "estado": "aberta",
-   "grupo": 392
-  },
-  {
-   "carta": "Master Warcraft",
-   "estado": "aberta",
-   "grupo": 393
-  },
-  {
-   "carta": "Brokkos, Apex of Forever",
-   "estado": "aberta",
-   "grupo": 395
-  },
-  {
-   "carta": "Ninja Teen",
-   "estado": "aberta",
-   "grupo": 396
-  },
-  {
-   "carta": "Mariposa Military Base",
-   "estado": "aberta",
-   "grupo": 397
-  },
-  {
-   "carta": "God-Eternal Kefnet",
-   "estado": "aberta",
-   "grupo": 398
-  },
-  {
-   "carta": "Inquisitor Eisenhorn",
-   "estado": "aberta",
-   "grupo": 399
-  },
-  {
-   "carta": "Priority Boarding",
-   "estado": "aberta",
-   "grupo": 400
-  },
-  {
    "carta": "Elfhame Sanctuary",
    "estado": "corrigida",
    "grupo": 401,
    "branch": "card/mf-cobertura-20261215-15"
-  },
-  {
-   "carta": "Myra the Magnificent",
-   "estado": "aberta",
-   "grupo": 402
-  },
-  {
-   "carta": "Druid of the Emerald Grove",
-   "estado": "aberta",
-   "grupo": 404
-  },
-  {
-   "carta": "Out of Time",
-   "estado": "aberta",
-   "grupo": 404
-  },
-  {
-   "carta": "Kor Chant",
-   "estado": "aberta",
-   "grupo": 405
-  },
-  {
-   "carta": "Kor Dirge",
-   "estado": "aberta",
-   "grupo": 405
-  },
-  {
-   "carta": "Goldwardens' Gambit",
-   "estado": "aberta",
-   "grupo": 406
-  },
-  {
-   "carta": "Reckless Crew",
-   "estado": "aberta",
-   "grupo": 406
-  },
-  {
-   "carta": "Curse of Fool's Wisdom",
-   "estado": "aberta",
-   "grupo": 407
-  },
-  {
-   "carta": "Psychic Possession",
-   "estado": "aberta",
-   "grupo": 407
-  },
-  {
-   "carta": "Mikey & Don, Party Planners",
-   "estado": "aberta",
-   "grupo": 408
-  },
-  {
-   "carta": "Seluma, Light of Aysen",
-   "estado": "aberta",
-   "grupo": 409
-  },
-  {
-   "carta": "Valko Indorian",
-   "estado": "aberta",
-   "grupo": 409
-  },
-  {
-   "carta": "Forgotten Lore",
-   "estado": "aberta",
-   "grupo": 410
-  },
-  {
-   "carta": "Shrouded Lore",
-   "estado": "aberta",
-   "grupo": 410
-  },
-  {
-   "carta": "Backslide",
-   "estado": "aberta",
-   "grupo": 411
-  },
-  {
-   "carta": "Master of the Veil",
-   "estado": "aberta",
-   "grupo": 411
-  },
-  {
-   "carta": "Coalition Flag",
-   "estado": "aberta",
-   "grupo": 412
-  },
-  {
-   "carta": "Coalition Honor Guard",
-   "estado": "aberta",
-   "grupo": 412
-  },
-  {
-   "carta": "Rowan Kenrith",
-   "estado": "aberta",
-   "grupo": 413
-  },
-  {
-   "carta": "Space Beleren",
-   "estado": "aberta",
-   "grupo": 414
-  },
-  {
-   "carta": "Sivitri, Dragon Master",
-   "estado": "aberta",
-   "grupo": 415
-  },
-  {
-   "carta": "Nahiri, the Unforgiving",
-   "estado": "aberta",
-   "grupo": 416
-  },
-  {
-   "carta": "Arzakon",
-   "estado": "aberta",
-   "grupo": 417
-  },
-  {
-   "carta": "Worzel, the Protector",
-   "estado": "aberta",
-   "grupo": 418
-  },
-  {
-   "carta": "Mordenkainen",
-   "estado": "aberta",
-   "grupo": 419
-  },
-  {
-   "carta": "Narset Transcendent",
-   "estado": "aberta",
-   "grupo": 421
-  },
-  {
-   "carta": "Ob Nixilis of the Black Oath",
-   "estado": "aberta",
-   "grupo": 422
-  },
-  {
-   "carta": "Pyxis of Pandemonium",
-   "estado": "aberta",
-   "grupo": 423
-  },
-  {
-   "carta": "Tarmogoyf Nest",
-   "estado": "aberta",
-   "grupo": 424
-  },
-  {
-   "carta": "Cephalid Illusionist",
-   "estado": "aberta",
-   "grupo": 425
-  },
-  {
-   "carta": "Marshland Bloodcaster",
-   "estado": "aberta",
-   "grupo": 426
-  },
-  {
-   "carta": "Urza's Fun House",
-   "estado": "aberta",
-   "grupo": 427
-  },
-  {
-   "carta": "Surveyor's Scope",
-   "estado": "aberta",
-   "grupo": 428
-  },
-  {
-   "carta": "Dark Sphere",
-   "estado": "aberta",
-   "grupo": 429
-  },
-  {
-   "carta": "Sivriss, Nightmare Speaker",
-   "estado": "aberta",
-   "grupo": 430
-  },
-  {
-   "carta": "Baba Lysaga, Night Witch",
-   "estado": "aberta",
-   "grupo": 431
-  },
-  {
-   "carta": "Desert Cenote",
-   "estado": "aberta",
-   "grupo": 433
-  },
-  {
-   "carta": "Discerning Financier",
-   "estado": "aberta",
-   "grupo": 434
-  },
-  {
-   "carta": "Daxos the Returned",
-   "estado": "aberta",
-   "grupo": 435
-  },
-  {
-   "carta": "Helm of Kaldra",
-   "estado": "aberta",
-   "grupo": 436
-  },
-  {
-   "carta": "Soldevi Digger",
-   "estado": "aberta",
-   "grupo": 437
-  },
-  {
-   "carta": "The Beamtown Bullies",
-   "estado": "aberta",
-   "grupo": 438
   },
   {
    "carta": "Hammerheim",
@@ -3406,45 +5240,10 @@
    "branch": "card/mf-cobertura-20261215-12"
   },
   {
-   "carta": "Obeka, Brute Chronologist",
-   "estado": "aberta",
-   "grupo": 441
-  },
-  {
-   "carta": "Prairie Dog",
-   "estado": "aberta",
-   "grupo": 442
-  },
-  {
-   "carta": "Dragon Hunter",
-   "estado": "aberta",
-   "grupo": 443
-  },
-  {
-   "carta": "Wall of Shadows",
-   "estado": "aberta",
-   "grupo": 444
-  },
-  {
-   "carta": "Lumbering Megasloth",
-   "estado": "aberta",
-   "grupo": 445
-  },
-  {
-   "carta": "Hierophant Bio-Titan",
-   "estado": "aberta",
-   "grupo": 446
-  },
-  {
    "carta": "Thrasta, Tempest's Roar",
    "estado": "corrigida",
    "grupo": 447,
    "branch": "card/mf-cobertura-20261215-12"
-  },
-  {
-   "carta": "Obsidian Charmaw",
-   "estado": "aberta",
-   "grupo": 448
   },
   {
    "carta": "Lullmage's Domination",
@@ -3453,555 +5252,10 @@
    "branch": "card/mf-cobertura-20261215-15"
   },
   {
-   "carta": "Nahiri's Wrath",
-   "estado": "aberta",
-   "grupo": 450
-  },
-  {
-   "carta": "Angrath, Minotaur Pirate",
-   "estado": "aberta",
-   "grupo": 451
-  },
-  {
-   "carta": "Mana Clash",
-   "estado": "aberta",
-   "grupo": 452
-  },
-  {
-   "carta": "Apocalypse Hydra",
-   "estado": "aberta",
-   "grupo": 453
-  },
-  {
-   "carta": "Scheming Fence",
-   "estado": "aberta",
-   "grupo": 454
-  },
-  {
-   "carta": "Escape Velocity",
-   "estado": "aberta",
-   "grupo": 455
-  },
-  {
-   "carta": "Explosion of Riches",
-   "estado": "aberta",
-   "grupo": 456
-  },
-  {
-   "carta": "Perilous Predicament",
-   "estado": "aberta",
-   "grupo": 457
-  },
-  {
-   "carta": "Hydroponics Architect",
-   "estado": "aberta",
-   "grupo": 458
-  },
-  {
-   "carta": "Ambassador of Evendo",
-   "estado": "aberta",
-   "grupo": 459
-  },
-  {
-   "carta": "Nemesis Phoenix",
-   "estado": "aberta",
-   "grupo": 460
-  },
-  {
-   "carta": "Urza Assembles the Titans",
-   "estado": "aberta",
-   "grupo": 461
-  },
-  {
-   "carta": "Conduit of Storms",
-   "estado": "aberta",
-   "grupo": 463
-  },
-  {
-   "carta": "Night Shift of the Living Dead",
-   "estado": "aberta",
-   "grupo": 464
-  },
-  {
-   "carta": "Turn the Tables",
-   "estado": "aberta",
-   "grupo": 465
-  },
-  {
-   "carta": "Mark of Eviction",
-   "estado": "aberta",
-   "grupo": 466
-  },
-  {
-   "carta": "Naktamun Shines Again",
-   "estado": "aberta",
-   "grupo": 467
-  },
-  {
-   "carta": "Seeker of Slaanesh",
-   "estado": "aberta",
-   "grupo": 468
-  },
-  {
-   "carta": "Turtle Tracks",
-   "estado": "aberta",
-   "grupo": 469
-  },
-  {
-   "carta": "Curse of Surveillance",
-   "estado": "aberta",
-   "grupo": 470
-  },
-  {
-   "carta": "Nightmare Moon",
-   "estado": "aberta",
-   "grupo": 471
-  },
-  {
-   "carta": "Vesuvan Shapeshifter",
-   "estado": "aberta",
-   "grupo": 472
-  },
-  {
-   "carta": "Callous Oppressor",
-   "estado": "aberta",
-   "grupo": 473
-  },
-  {
-   "carta": "Council of the Absolute",
-   "estado": "aberta",
-   "grupo": 474
-  },
-  {
-   "carta": "Deification",
-   "estado": "aberta",
-   "grupo": 475
-  },
-  {
-   "carta": "Grifter's Blade",
-   "estado": "aberta",
-   "grupo": 476
-  },
-  {
-   "carta": "B.O.B. (Bevy of Beebles)",
-   "estado": "aberta",
-   "grupo": 478
-  },
-  {
-   "carta": "Archangel of Strife",
-   "estado": "aberta",
-   "grupo": 479
-  },
-  {
-   "carta": "Sutured Ghoul",
-   "estado": "aberta",
-   "grupo": 480
-  },
-  {
-   "carta": "Phylactery Lich",
-   "estado": "aberta",
-   "grupo": 481
-  },
-  {
-   "carta": "Gift of Doom",
-   "estado": "aberta",
-   "grupo": 483
-  },
-  {
-   "carta": "Woolly Razorback",
-   "estado": "aberta",
-   "grupo": 484
-  },
-  {
-   "carta": "Spirit of Resistance",
-   "estado": "aberta",
-   "grupo": 485
-  },
-  {
-   "carta": "Averna, the Chaos Bloom",
-   "estado": "aberta",
-   "grupo": 486
-  },
-  {
-   "carta": "Legion's Initiative",
-   "estado": "aberta",
-   "grupo": 487
-  },
-  {
-   "carta": "Ravener",
-   "estado": "aberta",
-   "grupo": 488
-  },
-  {
-   "carta": "Vision Charm",
-   "estado": "aberta",
-   "grupo": 489
-  },
-  {
-   "carta": "Jared Carthalion, True Heir",
-   "estado": "aberta",
-   "grupo": 490
-  },
-  {
-   "carta": "Chiss-Goria, Forge Tyrant",
-   "estado": "aberta",
-   "grupo": 491
-  },
-  {
-   "carta": "Captured by the Consulate",
-   "estado": "aberta",
-   "grupo": 492
-  },
-  {
-   "carta": "Psychotic Episode",
-   "estado": "aberta",
-   "grupo": 493
-  },
-  {
-   "carta": "Capricious Hellraiser",
-   "estado": "aberta",
-   "grupo": 494
-  },
-  {
-   "carta": "Calamity, Galloping Inferno",
-   "estado": "aberta",
-   "grupo": 495
-  },
-  {
-   "carta": "Last One Standing",
-   "estado": "aberta",
-   "grupo": 496
-  },
-  {
-   "carta": "Kaya, Spirits' Justice",
-   "estado": "aberta",
-   "grupo": 497
-  },
-  {
-   "carta": "Neyam Shai Murad",
-   "estado": "aberta",
-   "grupo": 498
-  },
-  {
-   "carta": "Leori, Sparktouched Hunter",
-   "estado": "aberta",
-   "grupo": 499
-  },
-  {
-   "carta": "Creeping Renaissance",
-   "estado": "aberta",
-   "grupo": 500
-  },
-  {
-   "carta": "Close Encounter",
-   "estado": "aberta",
-   "grupo": 501
-  },
-  {
-   "carta": "Dreams of Steel and Oil",
-   "estado": "aberta",
-   "grupo": 502
-  },
-  {
-   "carta": "Queen Kayla bin-Kroog",
-   "estado": "aberta",
-   "grupo": 503
-  },
-  {
-   "carta": "Worldpurge",
-   "estado": "aberta",
-   "grupo": 504
-  },
-  {
-   "carta": "Gruesome Discovery",
-   "estado": "aberta",
-   "grupo": 505
-  },
-  {
-   "carta": "The Three Seasons",
-   "estado": "aberta",
-   "grupo": 506
-  },
-  {
-   "carta": "Thieves' Auction",
-   "estado": "aberta",
-   "grupo": 507
-  },
-  {
-   "carta": "Goblin Festival",
-   "estado": "aberta",
-   "grupo": 508
-  },
-  {
-   "carta": "Suppression Ray",
-   "estado": "aberta",
-   "grupo": 509
-  },
-  {
-   "carta": "Cosmic Sovereign",
-   "estado": "aberta",
-   "grupo": 510
-  },
-  {
-   "carta": "Fateful Tempest",
-   "estado": "aberta",
-   "grupo": 511
-  },
-  {
-   "carta": "Invincible Hymn",
-   "estado": "aberta",
-   "grupo": 512
-  },
-  {
-   "carta": "Rumbling Ruin",
-   "estado": "aberta",
-   "grupo": 513
-  },
-  {
-   "carta": "Grip of Amnesia",
-   "estado": "aberta",
-   "grupo": 514
-  },
-  {
-   "carta": "Throne of the Grim Captain",
-   "estado": "aberta",
-   "grupo": 515
-  },
-  {
-   "carta": "The Enigma Jewel",
-   "estado": "aberta",
-   "grupo": 516
-  },
-  {
-   "carta": "Soul Separator",
-   "estado": "aberta",
-   "grupo": 517
-  },
-  {
-   "carta": "Spiny Starfish",
-   "estado": "aberta",
-   "grupo": 518
-  },
-  {
-   "carta": "Rith, the Awakener",
-   "estado": "aberta",
-   "grupo": 519
-  },
-  {
-   "carta": "Disa the Restless",
-   "estado": "aberta",
-   "grupo": 520
-  },
-  {
-   "carta": "Profane Transfusion",
-   "estado": "aberta",
-   "grupo": 521
-  },
-  {
-   "carta": "Vault 12: The Necropolis",
-   "estado": "aberta",
-   "grupo": 522
-  },
-  {
-   "carta": "Hazezon Tamar",
-   "estado": "aberta",
-   "grupo": 523
-  },
-  {
-   "carta": "Odric, Blood-Cursed",
-   "estado": "aberta",
-   "grupo": 524
-  },
-  {
-   "carta": "Judgment of Alexander",
-   "estado": "aberta",
-   "grupo": 525
-  },
-  {
-   "carta": "Volcano Hellion",
-   "estado": "aberta",
-   "grupo": 526
-  },
-  {
-   "carta": "Toralf, God of Fury",
-   "estado": "aberta",
-   "grupo": 527
-  },
-  {
-   "carta": "Cerebral Eruption",
-   "estado": "aberta",
-   "grupo": 528
-  },
-  {
-   "carta": "Structural Assault",
-   "estado": "aberta",
-   "grupo": 529
-  },
-  {
    "carta": "Deathforge Shaman",
    "estado": "corrigida",
    "grupo": 530,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Angel's Trumpet",
-   "estado": "aberta",
-   "grupo": 531
-  },
-  {
-   "carta": "Pygmy Hippo",
-   "estado": "aberta",
-   "grupo": 532
-  },
-  {
-   "carta": "Convert to Slime",
-   "estado": "aberta",
-   "grupo": 533
-  },
-  {
-   "carta": "Chaos Defiler",
-   "estado": "aberta",
-   "grupo": 534
-  },
-  {
-   "carta": "Shackles of Treachery",
-   "estado": "aberta",
-   "grupo": 535
-  },
-  {
-   "carta": "Timeline Inquiry",
-   "estado": "aberta",
-   "grupo": 536
-  },
-  {
-   "carta": "Oblivious Bookworm",
-   "estado": "aberta",
-   "grupo": 537
-  },
-  {
-   "carta": "Wonderscape Sage",
-   "estado": "aberta",
-   "grupo": 538
-  },
-  {
-   "carta": "Khorvath's Fury",
-   "estado": "aberta",
-   "grupo": 539
-  },
-  {
-   "carta": "Minamo's Meddling",
-   "estado": "aberta",
-   "grupo": 540
-  },
-  {
-   "carta": "Soldevi Sage",
-   "estado": "aberta",
-   "grupo": 541
-  },
-  {
-   "carta": "Game of Chaos",
-   "estado": "aberta",
-   "grupo": 542
-  },
-  {
-   "carta": "Sudden Salvation",
-   "estado": "aberta",
-   "grupo": 543
-  },
-  {
-   "carta": "Vivien's Stampede",
-   "estado": "aberta",
-   "grupo": 544
-  },
-  {
-   "carta": "Skullmulcher",
-   "estado": "aberta",
-   "grupo": 545
-  },
-  {
-   "carta": "Mindstorm Crown",
-   "estado": "aberta",
-   "grupo": 546
-  },
-  {
-   "carta": "Laboratory Drudge",
-   "estado": "aberta",
-   "grupo": 547
-  },
-  {
-   "carta": "Goliath Hatchery",
-   "estado": "aberta",
-   "grupo": 548
-  },
-  {
-   "carta": "Skull Raid",
-   "estado": "aberta",
-   "grupo": 549
-  },
-  {
-   "carta": "Squee's Revenge",
-   "estado": "aberta",
-   "grupo": 550
-  },
-  {
-   "carta": "Coram, the Undertaker",
-   "estado": "aberta",
-   "grupo": 551
-  },
-  {
-   "carta": "Ian Malcolm, Chaotician",
-   "estado": "aberta",
-   "grupo": 552
-  },
-  {
-   "carta": "Share the Spoils",
-   "estado": "aberta",
-   "grupo": 553
-  },
-  {
-   "carta": "Elvish Refueler",
-   "estado": "aberta",
-   "grupo": 554
-  },
-  {
-   "carta": "Tide of War",
-   "estado": "aberta",
-   "grupo": 555
-  },
-  {
-   "carta": "Precursor Golem",
-   "estado": "aberta",
-   "grupo": 557
-  },
-  {
-   "carta": "Venser, Visionary Traveler",
-   "estado": "aberta",
-   "grupo": 558
-  },
-  {
-   "carta": "Keen-Eared Sentry",
-   "estado": "aberta",
-   "grupo": 559
-  },
-  {
-   "carta": "Prisoner's Dilemma",
-   "estado": "aberta",
-   "grupo": 560
-  },
-  {
-   "carta": "Goblin Game",
-   "estado": "aberta",
-   "grupo": 561
-  },
-  {
-   "carta": "Shared Fate",
-   "estado": "aberta",
-   "grupo": 562
-  },
-  {
-   "carta": "Battlefield Thaumaturge",
-   "estado": "aberta",
-   "grupo": 563
   },
   {
    "carta": "Pollywog Symbiote",
@@ -4010,370 +5264,10 @@
    "branch": "card/mf-cobertura-20261215-12"
   },
   {
-   "carta": "Skoa, Embermage",
-   "estado": "aberta",
-   "grupo": 565
-  },
-  {
-   "carta": "Animate Library",
-   "estado": "aberta",
-   "grupo": 566
-  },
-  {
-   "carta": "Lost in Thought",
-   "estado": "aberta",
-   "grupo": 567
-  },
-  {
-   "carta": "Heartseeker",
-   "estado": "aberta",
-   "grupo": 569
-  },
-  {
-   "carta": "Blazing Torch",
-   "estado": "aberta",
-   "grupo": 570
-  },
-  {
-   "carta": "Confusion in the Ranks",
-   "estado": "aberta",
-   "grupo": 571
-  },
-  {
-   "carta": "Exchange of Words",
-   "estado": "aberta",
-   "grupo": 572
-  },
-  {
-   "carta": "Shadow Kin",
-   "estado": "aberta",
-   "grupo": 573
-  },
-  {
-   "carta": "Elder Brain",
-   "estado": "aberta",
-   "grupo": 574
-  },
-  {
-   "carta": "Stitcher Geralf",
-   "estado": "aberta",
-   "grupo": 575
-  },
-  {
-   "carta": "Mesmeric Sliver",
-   "estado": "aberta",
-   "grupo": 576
-  },
-  {
-   "carta": "Baru, Fist of Krosa",
-   "estado": "aberta",
-   "grupo": 577
-  },
-  {
-   "carta": "Starving Revenant",
-   "estado": "aberta",
-   "grupo": 578
-  },
-  {
-   "carta": "Niv-Mizzet Reborn",
-   "estado": "aberta",
-   "grupo": 579
-  },
-  {
-   "carta": "Rogues' Gallery",
-   "estado": "aberta",
-   "grupo": 580
-  },
-  {
-   "carta": "Eye of the Storm",
-   "estado": "aberta",
-   "grupo": 581
-  },
-  {
-   "carta": "Circuits Act",
-   "estado": "aberta",
-   "grupo": 582
-  },
-  {
-   "carta": "Attempted Murder",
-   "estado": "aberta",
-   "grupo": 583
-  },
-  {
-   "carta": "Mysterious Stranger",
-   "estado": "aberta",
-   "grupo": 584
-  },
-  {
-   "carta": "Heirloom Epic",
-   "estado": "aberta",
-   "grupo": 585
-  },
-  {
-   "carta": "Arna Kennerüd, Skycaptain",
-   "estado": "aberta",
-   "grupo": 586
-  },
-  {
-   "carta": "Feather, Radiant Arbiter",
-   "estado": "aberta",
-   "grupo": 587
-  },
-  {
-   "carta": "Hate Mirage",
-   "estado": "aberta",
-   "grupo": 588
-  },
-  {
-   "carta": "Smoke Spirits' Aid",
-   "estado": "aberta",
-   "grupo": 589
-  },
-  {
-   "carta": "Wurmquake",
-   "estado": "aberta",
-   "grupo": 590
-  },
-  {
-   "carta": "Unstable Glyphbridge",
-   "estado": "aberta",
-   "grupo": 592
-  },
-  {
-   "carta": "Guff Rewrites History",
-   "estado": "aberta",
-   "grupo": 593
-  },
-  {
-   "carta": "Vaevictis Asmadi, the Dire",
-   "estado": "aberta",
-   "grupo": 594
-  },
-  {
-   "carta": "Equipoise",
-   "estado": "aberta",
-   "grupo": 595
-  },
-  {
-   "carta": "Revival Experiment",
-   "estado": "aberta",
-   "grupo": 596
-  },
-  {
-   "carta": "Cosmos Charger",
-   "estado": "aberta",
-   "grupo": 597
-  },
-  {
-   "carta": "Darksteel Garrison",
-   "estado": "aberta",
-   "grupo": 598
-  },
-  {
-   "carta": "Soulgorger Orgg",
-   "estado": "aberta",
-   "grupo": 599
-  },
-  {
-   "carta": "Tablet of the Guilds",
-   "estado": "aberta",
-   "grupo": 600
-  },
-  {
-   "carta": "Marrow Chomper",
-   "estado": "aberta",
-   "grupo": 601
-  },
-  {
-   "carta": "Azula, Ruthless Firebender",
-   "estado": "aberta",
-   "grupo": 602
-  },
-  {
-   "carta": "Gorm the Great",
-   "estado": "aberta",
-   "grupo": 603
-  },
-  {
-   "carta": "Liege of the Tangle",
-   "estado": "aberta",
-   "grupo": 604
-  },
-  {
-   "carta": "Fiery Gambit",
-   "estado": "aberta",
-   "grupo": 605
-  },
-  {
-   "carta": "Blade of Shared Souls",
-   "estado": "aberta",
-   "grupo": 606
-  },
-  {
-   "carta": "Daredevil Dragster",
-   "estado": "aberta",
-   "grupo": 607
-  },
-  {
-   "carta": "Darigaaz Reincarnated",
-   "estado": "aberta",
-   "grupo": 608
-  },
-  {
-   "carta": "Faceless One",
-   "estado": "aberta",
-   "grupo": 609
-  },
-  {
-   "carta": "Monastery Raid",
-   "estado": "aberta",
-   "grupo": 610
-  },
-  {
-   "carta": "Loot, the Anomaly",
-   "estado": "aberta",
-   "grupo": 611
-  },
-  {
-   "carta": "Ashiok, Wicked Manipulator",
-   "estado": "aberta",
-   "grupo": 612
-  },
-  {
-   "carta": "Syrix, Carrier of the Flame",
-   "estado": "aberta",
-   "grupo": 613
-  },
-  {
-   "carta": "Radiant Scrollwielder",
-   "estado": "aberta",
-   "grupo": 614
-  },
-  {
-   "carta": "Sandstalker Moloch",
-   "estado": "aberta",
-   "grupo": 615
-  },
-  {
-   "carta": "Exterminator Magmarch",
-   "estado": "aberta",
-   "grupo": 616
-  },
-  {
-   "carta": "Equal Treatment",
-   "estado": "aberta",
-   "grupo": 617
-  },
-  {
-   "carta": "Matoc, Lavamancer",
-   "estado": "aberta",
-   "grupo": 618
-  },
-  {
-   "carta": "Bloatfly Swarm",
-   "estado": "aberta",
-   "grupo": 619
-  },
-  {
-   "carta": "Immortal Coil",
-   "estado": "aberta",
-   "grupo": 620
-  },
-  {
-   "carta": "Artificer's Hex",
-   "estado": "aberta",
-   "grupo": 622
-  },
-  {
-   "carta": "The Eleventh Doctor",
-   "estado": "aberta",
-   "grupo": 623
-  },
-  {
-   "carta": "Ochre Jelly",
-   "estado": "aberta",
-   "grupo": 624
-  },
-  {
-   "carta": "Meticulous Excavation",
-   "estado": "aberta",
-   "grupo": 625
-  },
-  {
-   "carta": "Rhoda, Geist Avenger",
-   "estado": "aberta",
-   "grupo": 626
-  },
-  {
-   "carta": "Mighty Servant of Leuk-o",
-   "estado": "aberta",
-   "grupo": 627
-  },
-  {
    "carta": "Grave Scrabbler",
    "estado": "corrigida",
    "grupo": 628,
    "branch": "card/mf-cobertura-20261215-14"
-  },
-  {
-   "carta": "Jason Bright, Glowing Prophet",
-   "estado": "aberta",
-   "grupo": 629
-  },
-  {
-   "carta": "Flames of the Blood Hand",
-   "estado": "aberta",
-   "grupo": 630
-  },
-  {
-   "carta": "Evolving Adaptive",
-   "estado": "aberta",
-   "grupo": 631
-  },
-  {
-   "carta": "Urdnan, Dromoka Warrior",
-   "estado": "aberta",
-   "grupo": 632
-  },
-  {
-   "carta": "Might Makes Right",
-   "estado": "aberta",
-   "grupo": 633
-  },
-  {
-   "carta": "Beamsplitter Mage",
-   "estado": "aberta",
-   "grupo": 634
-  },
-  {
-   "carta": "Undercellar Sweep",
-   "estado": "aberta",
-   "grupo": 635
-  },
-  {
-   "carta": "Knights of the Black Rose",
-   "estado": "aberta",
-   "grupo": 636
-  },
-  {
-   "carta": "Island Sanctuary",
-   "estado": "aberta",
-   "grupo": 637
-  },
-  {
-   "carta": "Ichor Elixir",
-   "estado": "aberta",
-   "grupo": 639
-  },
-  {
-   "carta": "Enduring Angel",
-   "estado": "aberta",
-   "grupo": 640
-  },
-  {
-   "carta": "Clara Oswald",
-   "estado": "aberta",
-   "grupo": 641
   },
   {
    "carta": "Welcome to the Fold",
@@ -4382,215 +5276,10 @@
    "motivo": "com a loucura reconhecida no \"instead\" a carta joga errado: a condição de base (\"if its toughness is 2 or less\") fica na raiz e barra o ramo da loucura (X=3 não toma a criatura de resistência 3); precisa a troca do \"instead\" antes da condição da raiz"
   },
   {
-   "carta": "Dancing Sword",
-   "estado": "aberta",
-   "grupo": 643
-  },
-  {
-   "carta": "Silver Surfer, Cosmic Voyager",
-   "estado": "aberta",
-   "grupo": 644
-  },
-  {
-   "carta": "The First Tyrannic War",
-   "estado": "aberta",
-   "grupo": 645
-  },
-  {
-   "carta": "Consumed by History",
-   "estado": "aberta",
-   "grupo": 646
-  },
-  {
-   "carta": "Unexplained Absence",
-   "estado": "aberta",
-   "grupo": 647
-  },
-  {
-   "carta": "Ethereal Valkyrie",
-   "estado": "aberta",
-   "grupo": 648
-  },
-  {
    "carta": "Kianne, Corrupted Memory",
    "estado": "corrigida",
    "grupo": 649,
    "branch": "card/mf-cobertura-20261215-14"
-  },
-  {
-   "carta": "Groom's Finery",
-   "estado": "aberta",
-   "grupo": 651
-  },
-  {
-   "carta": "Bride's Gown",
-   "estado": "aberta",
-   "grupo": 652
-  },
-  {
-   "carta": "Face of Divinity",
-   "estado": "aberta",
-   "grupo": 653
-  },
-  {
-   "carta": "Nightkin Ambusher",
-   "estado": "aberta",
-   "grupo": 654
-  },
-  {
-   "carta": "War Historian",
-   "estado": "aberta",
-   "grupo": 655
-  },
-  {
-   "carta": "Favorable Destiny",
-   "estado": "aberta",
-   "grupo": 656
-  },
-  {
-   "carta": "Vantress Gargoyle",
-   "estado": "aberta",
-   "grupo": 658
-  },
-  {
-   "carta": "Arboria",
-   "estado": "aberta",
-   "grupo": 659
-  },
-  {
-   "carta": "Goblin Goon",
-   "estado": "aberta",
-   "grupo": 660
-  },
-  {
-   "carta": "Leviathan",
-   "estado": "aberta",
-   "grupo": 662
-  },
-  {
-   "carta": "Chandra, Bold Pyromancer",
-   "estado": "aberta",
-   "grupo": 663
-  },
-  {
-   "carta": "Deliver Unto Evil",
-   "estado": "aberta",
-   "grupo": 664
-  },
-  {
-   "carta": "Dimir Machinations",
-   "estado": "aberta",
-   "grupo": 665
-  },
-  {
-   "carta": "Arvinox, the Mind Flail",
-   "estado": "aberta",
-   "grupo": 666
-  },
-  {
-   "carta": "Monument to Perfection",
-   "estado": "aberta",
-   "grupo": 667
-  },
-  {
-   "carta": "Mana Short",
-   "estado": "aberta",
-   "grupo": 669
-  },
-  {
-   "carta": "Blim, Comedic Genius",
-   "estado": "aberta",
-   "grupo": 670
-  },
-  {
-   "carta": "Polluted Cistern",
-   "estado": "aberta",
-   "grupo": 672
-  },
-  {
-   "carta": "Thran Portal",
-   "estado": "aberta",
-   "grupo": 673
-  },
-  {
-   "carta": "Omarthis, Ghostfire Initiate",
-   "estado": "aberta",
-   "grupo": 674
-  },
-  {
-   "carta": "Shanna, Purifying Blade",
-   "estado": "aberta",
-   "grupo": 675
-  },
-  {
-   "carta": "Mortarion, Daemon Primarch",
-   "estado": "aberta",
-   "grupo": 676
-  },
-  {
-   "carta": "Raul, Trouble Shooter",
-   "estado": "aberta",
-   "grupo": 677
-  },
-  {
-   "carta": "Elite Arcanist",
-   "estado": "aberta",
-   "grupo": 678
-  },
-  {
-   "carta": "Lantern Flare",
-   "estado": "aberta",
-   "grupo": 679
-  },
-  {
-   "carta": "Say Its Name",
-   "estado": "aberta",
-   "grupo": 680
-  },
-  {
-   "carta": "Outmaneuver",
-   "estado": "aberta",
-   "grupo": 681
-  },
-  {
-   "carta": "Revivify",
-   "estado": "aberta",
-   "grupo": 682
-  },
-  {
-   "carta": "Wild Shape",
-   "estado": "aberta",
-   "grupo": 683
-  },
-  {
-   "carta": "Nissa, Steward of Elements",
-   "estado": "aberta",
-   "grupo": 687
-  },
-  {
-   "carta": "Shaman's Trance",
-   "estado": "aberta",
-   "grupo": 688
-  },
-  {
-   "carta": "Serene Sunset",
-   "estado": "aberta",
-   "grupo": 689
-  },
-  {
-   "carta": "Terrifying Presence",
-   "estado": "aberta",
-   "grupo": 690
-  },
-  {
-   "carta": "Encircling Fissure",
-   "estado": "aberta",
-   "grupo": 691
-  },
-  {
-   "carta": "Soul Parry",
-   "estado": "aberta",
-   "grupo": 692
   },
   {
    "carta": "Inquisitor's Snare",
@@ -4599,180 +5288,10 @@
    "branch": "card/mf-cobertura-20261215-14"
   },
   {
-   "carta": "Exotic Pets",
-   "estado": "aberta",
-   "grupo": 694
-  },
-  {
-   "carta": "Ecstatic Beauty",
-   "estado": "aberta",
-   "grupo": 695
-  },
-  {
-   "carta": "Timecrafting",
-   "estado": "aberta",
-   "grupo": 696
-  },
-  {
-   "carta": "Bruna, Light of Alabaster",
-   "estado": "aberta",
-   "grupo": 697
-  },
-  {
-   "carta": "Not Forgotten",
-   "estado": "aberta",
-   "grupo": 698
-  },
-  {
-   "carta": "Ion Storm",
-   "estado": "aberta",
-   "grupo": 699
-  },
-  {
-   "carta": "Lily Bowen, Raging Grandma",
-   "estado": "aberta",
-   "grupo": 700
-  },
-  {
-   "carta": "Sensational Spider-Man",
-   "estado": "aberta",
-   "grupo": 701
-  },
-  {
-   "carta": "Plague of Vermin",
-   "estado": "aberta",
-   "grupo": 702
-  },
-  {
-   "carta": "Hypergenesis",
-   "estado": "aberta",
-   "grupo": 703
-  },
-  {
-   "carta": "Avatar Destiny",
-   "estado": "aberta",
-   "grupo": 704
-  },
-  {
-   "carta": "Danse Macabre",
-   "estado": "aberta",
-   "grupo": 705
-  },
-  {
-   "carta": "Consuming Tide",
-   "estado": "aberta",
-   "grupo": 706
-  },
-  {
-   "carta": "Rarity",
-   "estado": "aberta",
-   "grupo": 708
-  },
-  {
-   "carta": "Hollow Specter",
-   "estado": "aberta",
-   "grupo": 709
-  },
-  {
-   "carta": "Warp World",
-   "estado": "aberta",
-   "grupo": 710
-  },
-  {
-   "carta": "The Everforger",
-   "estado": "aberta",
-   "grupo": 712
-  },
-  {
-   "carta": "Anurid Scavenger",
-   "estado": "aberta",
-   "grupo": 713
-  },
-  {
    "carta": "Old Man Willow",
    "estado": "corrigida",
    "grupo": 714,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Transmutation Font",
-   "estado": "aberta",
-   "grupo": 715
-  },
-  {
-   "carta": "Kotose, the Silent Spider",
-   "estado": "aberta",
-   "grupo": 716
-  },
-  {
-   "carta": "Invasion of Arcavios",
-   "estado": "aberta",
-   "grupo": 717
-  },
-  {
-   "carta": "Mob Verdict",
-   "estado": "aberta",
-   "grupo": 718
-  },
-  {
-   "carta": "Speedbrood Stalker",
-   "estado": "aberta",
-   "grupo": 719
-  },
-  {
-   "carta": "Ecological Appreciation",
-   "estado": "aberta",
-   "grupo": 720
-  },
-  {
-   "carta": "Vault 112: Sadistic Simulation",
-   "estado": "aberta",
-   "grupo": 721
-  },
-  {
-   "carta": "Qarsi Deceiver",
-   "estado": "aberta",
-   "grupo": 723
-  },
-  {
-   "carta": "Sorcerer Class",
-   "estado": "aberta",
-   "grupo": 724
-  },
-  {
-   "carta": "Ruthless Radrat",
-   "estado": "aberta",
-   "grupo": 725
-  },
-  {
-   "carta": "Earl of Squirrel",
-   "estado": "aberta",
-   "grupo": 726
-  },
-  {
-   "carta": "Mana-Charged Dragon",
-   "estado": "aberta",
-   "grupo": 727
-  },
-  {
-   "carta": "Bramblearmor Brawler",
-   "estado": "aberta",
-   "grupo": 728
-  },
-  {
-   "carta": "Huatli, Warrior Poet",
-   "estado": "aberta",
-   "grupo": 731
-  },
-  {
-   "carta": "Circle of the Moon Druid",
-   "estado": "aberta",
-   "grupo": 732
-  },
-  {
-   "carta": "Talent of the Telepath",
-   "estado": "aberta",
-   "grupo": 733
   },
   {
    "carta": "Teferi's Moat",
@@ -4787,81 +5306,6 @@
    "branch": "card/mf-cobertura-20261215-10"
   },
   {
-   "carta": "Hinata, Dawn-Crowned",
-   "estado": "aberta",
-   "grupo": 736
-  },
-  {
-   "carta": "Commander Liara Portyr",
-   "estado": "aberta",
-   "grupo": 737
-  },
-  {
-   "carta": "Wicker Picker",
-   "estado": "aberta",
-   "grupo": 738
-  },
-  {
-   "carta": "Dune Chanter",
-   "estado": "aberta",
-   "grupo": 739
-  },
-  {
-   "carta": "Khorvath Brightflame",
-   "estado": "aberta",
-   "grupo": 741
-  },
-  {
-   "carta": "Aegar, the Freezing Flame",
-   "estado": "aberta",
-   "grupo": 742
-  },
-  {
-   "carta": "The Wedding of River Song",
-   "estado": "aberta",
-   "grupo": 743
-  },
-  {
-   "carta": "Blackmail",
-   "estado": "aberta",
-   "grupo": 744
-  },
-  {
-   "carta": "Enchanter's Bane",
-   "estado": "aberta",
-   "grupo": 745
-  },
-  {
-   "carta": "Invasion Plans",
-   "estado": "aberta",
-   "grupo": 746
-  },
-  {
-   "carta": "Ivy, Gleeful Spellthief",
-   "estado": "aberta",
-   "grupo": 747
-  },
-  {
-   "carta": "Housemeld",
-   "estado": "aberta",
-   "grupo": 748
-  },
-  {
-   "carta": "Tezzeret, Betrayer of Flesh",
-   "estado": "aberta",
-   "grupo": 749
-  },
-  {
-   "carta": "Ranar the Ever-Watchful",
-   "estado": "aberta",
-   "grupo": 750
-  },
-  {
-   "carta": "Chef's Kiss",
-   "estado": "aberta",
-   "grupo": 751
-  },
-  {
    "carta": "Scout's Warning",
    "estado": "corrigida",
    "grupo": 752,
@@ -4874,440 +5318,10 @@
    "motivo": "a redução sem \"neste turno\" precisa durar além do turno; o motor limpa toda redução de próxima mágica na limpeza do turno (falta um modo persistente em PendingSpellCostReduction)"
   },
   {
-   "carta": "Storyweave",
-   "estado": "aberta",
-   "grupo": 754
-  },
-  {
-   "carta": "Ria Ivor, Bane of Bladehold",
-   "estado": "aberta",
-   "grupo": 755
-  },
-  {
-   "carta": "Fatespinner",
-   "estado": "aberta",
-   "grupo": 757
-  },
-  {
-   "carta": "Cairn Wanderer",
-   "estado": "aberta",
-   "grupo": 758
-  },
-  {
-   "carta": "Aradesh, the Founder",
-   "estado": "aberta",
-   "grupo": 759
-  },
-  {
-   "carta": "Sudden Substitution",
-   "estado": "aberta",
-   "grupo": 760
-  },
-  {
-   "carta": "Ghired, Conclave Exile",
-   "estado": "aberta",
-   "grupo": 761
-  },
-  {
-   "carta": "Happily Ever After",
-   "estado": "aberta",
-   "grupo": 762
-  },
-  {
-   "carta": "Sahir, Visitor in Darkness",
-   "estado": "aberta",
-   "grupo": 763
-  },
-  {
-   "carta": "Quakebringer",
-   "estado": "aberta",
-   "grupo": 764
-  },
-  {
-   "carta": "Invasion of Tarkir",
-   "estado": "aberta",
-   "grupo": 765
-  },
-  {
-   "carta": "Cultural Exchange",
-   "estado": "aberta",
-   "grupo": 766
-  },
-  {
-   "carta": "Three-Headed Goblin",
-   "estado": "aberta",
-   "grupo": 767
-  },
-  {
-   "carta": "Showstopping Surprise",
-   "estado": "aberta",
-   "grupo": 768
-  },
-  {
-   "carta": "Endless Whispers",
-   "estado": "aberta",
-   "grupo": 769
-  },
-  {
-   "carta": "Brazen Cannonade",
-   "estado": "aberta",
-   "grupo": 770
-  },
-  {
-   "carta": "Blood of the Martyr",
-   "estado": "aberta",
-   "grupo": 771
-  },
-  {
-   "carta": "Casey & Raph, Hotheads",
-   "estado": "aberta",
-   "grupo": 772
-  },
-  {
-   "carta": "Nuka-Nuke Launcher",
-   "estado": "aberta",
-   "grupo": 773
-  },
-  {
-   "carta": "Chronomantic Escape",
-   "estado": "aberta",
-   "grupo": 774
-  },
-  {
-   "carta": "Gale, Waterdeep Prodigy",
-   "estado": "aberta",
-   "grupo": 775
-  },
-  {
-   "carta": "Split Decision",
-   "estado": "aberta",
-   "grupo": 776
-  },
-  {
-   "carta": "Lieutenants of the Guard",
-   "estado": "aberta",
-   "grupo": 777
-  },
-  {
-   "carta": "Timeline Culler",
-   "estado": "aberta",
-   "grupo": 778
-  },
-  {
-   "carta": "Floodgate",
-   "estado": "aberta",
-   "grupo": 779
-  },
-  {
-   "carta": "Realm Razer",
-   "estado": "aberta",
-   "grupo": 780
-  },
-  {
-   "carta": "Thought Lash",
-   "estado": "aberta",
-   "grupo": 781
-  },
-  {
-   "carta": "Vivien's Invocation",
-   "estado": "aberta",
-   "grupo": 782
-  },
-  {
-   "carta": "Matopi Golem",
-   "estado": "aberta",
-   "grupo": 783
-  },
-  {
-   "carta": "Augusta, Order Returned",
-   "estado": "aberta",
-   "grupo": 784
-  },
-  {
    "carta": "Garruk Relentless",
    "estado": "corrigida",
    "grupo": 785,
    "branch": "card/mf-cobertura-20261215-10"
-  },
-  {
-   "carta": "Graceful Reprieve",
-   "estado": "aberta",
-   "grupo": 786
-  },
-  {
-   "carta": "Uvilda, Dean of Perfection",
-   "estado": "aberta",
-   "grupo": 787
-  },
-  {
-   "carta": "Yes Man, Personal Securitron",
-   "estado": "aberta",
-   "grupo": 788
-  },
-  {
-   "carta": "Gimli, Mournful Avenger",
-   "estado": "aberta",
-   "grupo": 789
-  },
-  {
-   "carta": "Gluttonous Hellkite",
-   "estado": "aberta",
-   "grupo": 790
-  },
-  {
-   "carta": "Argentum Masticore",
-   "estado": "aberta",
-   "grupo": 791
-  },
-  {
-   "carta": "Unknown Event",
-   "estado": "aberta",
-   "grupo": 792
-  },
-  {
-   "carta": "Repeated Reverberation",
-   "estado": "aberta",
-   "grupo": 793
-  },
-  {
-   "carta": "Bloodthirsty Adversary",
-   "estado": "aberta",
-   "grupo": 794
-  },
-  {
-   "carta": "Spectral Adversary",
-   "estado": "aberta",
-   "grupo": 795
-  },
-  {
-   "carta": "Primal Adversary",
-   "estado": "aberta",
-   "grupo": 796
-  },
-  {
-   "carta": "Intrepid Adversary",
-   "estado": "aberta",
-   "grupo": 797
-  },
-  {
-   "carta": "Hans Eriksson",
-   "estado": "aberta",
-   "grupo": 798
-  },
-  {
-   "carta": "Foul Emissary",
-   "estado": "aberta",
-   "grupo": 799
-  },
-  {
-   "carta": "Sunken Palace",
-   "estado": "aberta",
-   "grupo": 800
-  },
-  {
-   "carta": "Luxurious Locomotive",
-   "estado": "aberta",
-   "grupo": 801
-  },
-  {
-   "carta": "Donna Noble",
-   "estado": "aberta",
-   "grupo": 802
-  },
-  {
-   "carta": "Savior of Ollenbock",
-   "estado": "aberta",
-   "grupo": 803
-  },
-  {
-   "carta": "Psychic Battle",
-   "estado": "aberta",
-   "grupo": 804
-  },
-  {
-   "carta": "Overburden",
-   "estado": "aberta",
-   "grupo": 805
-  },
-  {
-   "carta": "Archfiend of Spite",
-   "estado": "aberta",
-   "grupo": 806
-  },
-  {
-   "carta": "Sacred Ground",
-   "estado": "aberta",
-   "grupo": 807
-  },
-  {
-   "carta": "Kaust, Eyes of the Glade",
-   "estado": "aberta",
-   "grupo": 809
-  },
-  {
-   "carta": "Kassandra, Eagle Bearer",
-   "estado": "aberta",
-   "grupo": 810
-  },
-  {
-   "carta": "Skophos Maze-Warden",
-   "estado": "aberta",
-   "grupo": 811
-  },
-  {
-   "carta": "Curse of Shaken Faith",
-   "estado": "aberta",
-   "grupo": 812
-  },
-  {
-   "carta": "C.A.M.P.",
-   "estado": "aberta",
-   "grupo": 814
-  },
-  {
-   "carta": "Neerdiv, Devious Diver",
-   "estado": "aberta",
-   "grupo": 816
-  },
-  {
-   "carta": "Bill Potts",
-   "estado": "aberta",
-   "grupo": 817
-  },
-  {
-   "carta": "Watcher of Hours",
-   "estado": "aberta",
-   "grupo": 818
-  },
-  {
-   "carta": "Sharae of Numbing Depths",
-   "estado": "aberta",
-   "grupo": 819
-  },
-  {
-   "carta": "Motion Sickness",
-   "estado": "aberta",
-   "grupo": 820
-  },
-  {
-   "carta": "Myth Unbound",
-   "estado": "aberta",
-   "grupo": 821
-  },
-  {
-   "carta": "Power Surge",
-   "estado": "aberta",
-   "grupo": 822
-  },
-  {
-   "carta": "Panglacial Wurm",
-   "estado": "aberta",
-   "grupo": 823
-  },
-  {
-   "carta": "Kynaios and Tiro of Meletis",
-   "estado": "aberta",
-   "grupo": 824
-  },
-  {
-   "carta": "Creeping Dread",
-   "estado": "aberta",
-   "grupo": 825
-  },
-  {
-   "carta": "Scythe Specter",
-   "estado": "aberta",
-   "grupo": 826
-  },
-  {
-   "carta": "Collision of Realms",
-   "estado": "aberta",
-   "grupo": 827
-  },
-  {
-   "carta": "Goblin Assassin",
-   "estado": "aberta",
-   "grupo": 828
-  },
-  {
-   "carta": "Mages' Contest",
-   "estado": "aberta",
-   "grupo": 829
-  },
-  {
-   "carta": "Enthralling Hold",
-   "estado": "aberta",
-   "grupo": 830
-  },
-  {
-   "carta": "Burning of Xinye",
-   "estado": "aberta",
-   "grupo": 832
-  },
-  {
-   "carta": "Missy",
-   "estado": "aberta",
-   "grupo": 833
-  },
-  {
-   "carta": "Simulacrum",
-   "estado": "aberta",
-   "grupo": 834
-  },
-  {
-   "carta": "Strong, the Brutish Thespian",
-   "estado": "aberta",
-   "grupo": 835
-  },
-  {
-   "carta": "Risen Executioner",
-   "estado": "aberta",
-   "grupo": 836
-  },
-  {
-   "carta": "Draugr Necromancer",
-   "estado": "aberta",
-   "grupo": 838
-  },
-  {
-   "carta": "Pirated Copy",
-   "estado": "aberta",
-   "grupo": 839
-  },
-  {
-   "carta": "Predatory Focus",
-   "estado": "aberta",
-   "grupo": 840
-  },
-  {
-   "carta": "Eye of Duskmantle",
-   "estado": "aberta",
-   "grupo": 841
-  },
-  {
-   "carta": "Grolnok, the Omnivore",
-   "estado": "aberta",
-   "grupo": 842
-  },
-  {
-   "carta": "Chancellor of the Tangle",
-   "estado": "aberta",
-   "grupo": 843
-  },
-  {
-   "carta": "Chancellor of the Annex",
-   "estado": "aberta",
-   "grupo": 844
-  },
-  {
-   "carta": "Extrapolate the Impossible",
-   "estado": "aberta",
-   "grupo": 845
-  },
-  {
-   "carta": "Apple of Eden, Isu Relic",
-   "estado": "aberta",
-   "grupo": 846
   },
   {
    "carta": "The Best of Both Worlds",
