@@ -890,6 +890,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_global_player_counter_prohibition(&lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_own_player_counter_kind_prohibition(&lower, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_global_object_counter_prohibition(&lower, &text) {
         return Some(def);
     }
@@ -11898,10 +11901,34 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         .parse(rest)
         .ok()?;
     let (rest, victim) = parse_damage_target_phrase(rest).ok()?;
+    // CR 514.2: the window may also follow the victim ("dealt to you this turn"
+    // — Turn the Tables).
+    let (rest, _) = opt(tag::<_, _, OracleError<'_>>(" this turn"))
+        .parse(rest)
+        .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
         .parse(rest)
         .ok()?;
-    let (rest, redirect_to) = parse_continuous_redirect_recipient(rest).ok()?;
+    let (rest, recipient) = terminated(
+        take_until::<_, _, OracleError<'_>>(" instead"),
+        peek(tag(" instead")),
+    )
+    .parse(rest)
+    .ok()?;
+    // CR 115.1 + CR 614.9: a fresh chosen target ("target attacking creature"
+    // — Turn the Tables) surfaces its own redirect slot; the anaphor and the
+    // attachment host reuse an existing one.
+    let (redirect_to, redirect_object_filter) =
+        match all_consuming(parse_continuous_redirect_recipient).parse(recipient) {
+            Ok((_, redirect_to)) => (redirect_to, None),
+            Err(_) => {
+                let (_, (redirect_to, filter)) = all_consuming(parse_chosen_redirect_target)
+                    .parse(recipient)
+                    .ok()?;
+                filter.as_ref()?;
+                (redirect_to, filter)
+            }
+        };
     let (rest, _) = tag::<_, _, OracleError<'_>>(" instead").parse(rest).ok()?;
     // `strip_reminder_text` can leave " ." where the "(if it's still on the
     // battlefield)" parenthetical stood, so the final period may be detached.
@@ -11920,10 +11947,11 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
         redirect_to: Some(redirect_to),
         // `None` → `PreventionAmount::All`: the whole event moves, every time.
         redirect_amount: None,
-        // CR 115.1: no NEW target slot. A chosen-permanent recipient reuses the
-        // slot the parent "Choose …" instruction already declared; an attachment
-        // host is read from the shield host's live `attached_to`.
-        redirect_object_filter: None,
+        // CR 115.1: a chosen-permanent recipient reuses the slot the parent
+        // "Choose …" instruction already declared; an attachment host is read
+        // from the shield host's live `attached_to`; a fresh "target …"
+        // recipient declares its own slot here.
+        redirect_object_filter,
         recipient_object_filter: None,
         redirect_lifetime: RedirectionLifetime::Continuous,
     })
@@ -15685,6 +15713,35 @@ fn parse_global_player_counter_prohibition(
         .quantity_modification(QuantityModification::Prevent)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::AnyPlayer);
+    Some(def)
+}
+
+/// CR 122.1 + CR 614.17: Parse "You can't get <kind> counters." (Melira, Sylvok
+/// Outcast: poison) — the source's controller can't get counters of that kind.
+/// Same prevention as Solemnity, scoped to the controller as the RECIPIENT of a
+/// player counter (`PlayerRecipient`: counters put on permanents are untouched)
+/// and to the named kind (`counter_match`).
+fn parse_own_player_counter_kind_prohibition(
+    lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (_, counter_type) = all_consuming(terminated(
+        delimited(
+            tag::<_, _, OracleError<'_>>("you can't get "),
+            nom_primitives::parse_counter_type_typed,
+            tag(" counters"),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+
+    let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
+        .quantity_modification(QuantityModification::Prevent)
+        .counter_match(CounterMatch::OfType(counter_type))
+        .description(original_text.to_string());
+    def.valid_player = Some(ReplacementPlayerScope::You);
+    def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
     Some(def)
 }
 

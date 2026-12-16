@@ -3971,6 +3971,12 @@ fn parse_type_phrase_folding_unbound<'a>(
             FilterProp::EquippedBy,
             tag::<_, _, OracleError<'_>>("equipped "),
         ),
+        // CR 301.6 + CR 702.67a: "fortified land" — the land this Fortification
+        // is attached to, the same source-attached relation as "equipped".
+        value(
+            FilterProp::EquippedBy,
+            tag::<_, _, OracleError<'_>>("fortified "),
+        ),
     ))
     .parse(&lower[pos..])
     {

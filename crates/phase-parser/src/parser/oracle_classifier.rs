@@ -1393,6 +1393,13 @@ fn is_counter_prohibition_replacement_pattern(lower: &str) -> bool {
             )),
             tag::<_, _, OracleError>("can't have counters put on"),
             tag("players can't get counters"),
+            // CR 122.1 + CR 614.17: a player's own kind-scoped prohibition
+            // ("You can't get poison counters." — Melira, Sylvok Outcast).
+            recognize((
+                tag::<_, _, OracleError>("you can't get "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counters"),
+            )),
             tag("counters can't be put on"),
         ))
         .parse(input)

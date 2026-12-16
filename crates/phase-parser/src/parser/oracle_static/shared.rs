@@ -7229,6 +7229,16 @@ pub(crate) fn parse_rule_static_subject_filter(subject: &str) -> Option<TargetFi
         ));
     }
 
+    // CR 301.6 + CR 702.67a: "fortified land" is the land this Fortification is
+    // attached to — the same source-attached host relation as "equipped
+    // creature" (`EquippedBy` reads the source's `attached_to`), on a land
+    // (Darksteel Garrison).
+    if tp.lower == "fortified land" {
+        return Some(TargetFilter::Typed(
+            TypedFilter::land().properties(vec![FilterProp::EquippedBy]),
+        ));
+    }
+
     // Both `parse_type_phrase_folding` reads in this function (here and the
     // "all "/"each " quantifier arm above) are deliberately NOT routed through
     // the union fold (issue #10364): each is gated on an EMPTY remainder, so a

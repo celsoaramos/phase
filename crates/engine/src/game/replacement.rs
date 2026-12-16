@@ -11028,6 +11028,22 @@ fn object_replacement_candidate_applies_on_entry_board(
             return false;
         }
     }
+    // CR 122.1 + CR 614.17: a kind-scoped prohibition on a PLAYER's counters
+    // ("You can't get poison counters." — Melira, Sylvok Outcast) names the kind
+    // by its counter name; a player counter of another kind is not affected.
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Player { counter_kind, .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != counter_kind.to_string() {
+            return false;
+        }
+    }
     // CR 614.12 + CR 613.1f: the entrant's own "as [this] enters" roll applies
     // only if the permanent as it would exist on the battlefield has it,
     // checked against continuous effects that already exist (a resident

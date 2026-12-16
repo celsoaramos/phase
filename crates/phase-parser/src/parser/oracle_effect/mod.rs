@@ -51045,6 +51045,25 @@ fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
     ))
 }
 
+/// CR 119.5 + CR 608.2c: "Count the number of <objects>. Your life total
+/// becomes that number." (Invincible Hymn) — the first sentence only names the
+/// number the second one uses; it does nothing by itself. Fold it into the
+/// life-total sentence ("your life total becomes the number of <objects>"),
+/// which the life-total grammar already reads. Only this two-sentence shape is
+/// folded.
+fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let body = lower.trim_end().trim_end_matches('.');
+    let (rest, _) = tag::<_, _, OracleError<'_>>("count the number of ")
+        .parse(body)
+        .ok()?;
+    let (_, (counted, tail)) = nom_primitives::split_once_on(rest, ". ").ok()?;
+    if tail != "your life total becomes that number" || counted.contains('.') {
+        return None;
+    }
+    Some(format!("your life total becomes the number of {counted}."))
+}
+
 /// CR 701.24c + CR 400.3: "Put ~ and target creature on top of their owners'
 /// libraries, then those players shuffle [their libraries]" (Void Stalker) puts
 /// each object on top of its owner's library and has each of those owners
@@ -56751,6 +56770,8 @@ fn parse_effect_chain_ir_body(
     let text = merged_token_grant.as_deref().unwrap_or(text);
     let shuffled_self_and_target = rewrite_put_on_top_then_owners_shuffle(text);
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
+    let counted_life_total = rewrite_count_then_life_total_becomes(text);
+    let text = counted_life_total.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     if let Some((effect, rest)) = nom_on_lower(text, &lower, |input| {
         imperative::parse_arrange_library_top(input, ctx)
