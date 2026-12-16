@@ -10975,26 +10975,24 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         all_consuming(tag::<_, _, OracleError<'_>>("that creature is equipped"))
             .parse(lower.trim())
             .is_ok();
-    if !ctx.in_trigger || that_creature_equipped {
-        if that_creature_equipped
-            || all_consuming(tag::<_, _, OracleError<'_>>("it's equipped"))
-                .parse(lower.trim())
-                .is_ok()
-        {
-            return Some(referent_condition(
-                TargetFilter::Typed(TypedFilter {
-                    properties: vec![FilterProp::HasAttachment {
-                        kind: crate::types::ability::AttachmentKind::Equipment,
-                        controller: None,
-                        exclude_source: crate::types::ability::SourceExclusion::Include,
-                    }],
-                    ..Default::default()
-                }),
-                ReferentTense::Present,
-                ObjectScope::Target,
-                None,
-            ));
-        }
+    let its_equipped = !ctx.in_trigger
+        && all_consuming(tag::<_, _, OracleError<'_>>("it's equipped"))
+            .parse(lower.trim())
+            .is_ok();
+    if that_creature_equipped || its_equipped {
+        return Some(referent_condition(
+            TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::HasAttachment {
+                    kind: crate::types::ability::AttachmentKind::Equipment,
+                    controller: None,
+                    exclude_source: crate::types::ability::SourceExclusion::Include,
+                }],
+                ..Default::default()
+            }),
+            ReferentTense::Present,
+            ObjectScope::Target,
+            None,
+        ));
     }
 
     // CR 608.2c + CR 205.3a: Article choice must not affect anaphoric subtype gates.
