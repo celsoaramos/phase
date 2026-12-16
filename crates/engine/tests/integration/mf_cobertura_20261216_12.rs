@@ -437,3 +437,66 @@ fn kaito_shizuki_phases_out_the_turn_he_entered() {
 fn kaito_shizuki_stays_when_he_entered_on_an_earlier_turn() {
     assert!(!kaito_shizuki_phased_out_at_end_step(false));
 }
+
+// ---------------------------------------------------------------------------
+// Void Stalker — "Put this creature and target creature on top of their
+// owners' libraries, then those players shuffle their libraries." (CR 701.24c)
+// ---------------------------------------------------------------------------
+
+const VOID_STALKER: &str = "{2}{U}, {T}: Put this creature and target creature on top of their owners' libraries, then those players shuffle their libraries.";
+
+#[test]
+fn void_stalker_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Void Stalker", &[], &["Creature"], &["Elemental"], VOID_STALKER);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn void_stalker_sends_itself_and_the_target_to_their_owners_libraries() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let stalker = scenario
+        .add_creature_from_oracle(P0, "Void Stalker", 2, 3, VOID_STALKER)
+        .id();
+    let ogre = scenario.add_creature(P1, "Ogre", 3, 3).id();
+    let bystander = scenario.add_creature(P1, "Bystander", 1, 1).id();
+    for i in 0..3 {
+        scenario.add_card_to_library_top(P0, &format!("Mine {i}"));
+        scenario.add_card_to_library_top(P1, &format!("Theirs {i}"));
+    }
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&stalker).unwrap().summoning_sick = false;
+    give_mana(&mut runner, &[ManaType::Blue, ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: stalker,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("activate Void Stalker");
+    for _ in 0..12 {
+        if let WaitingFor::TargetSelection { .. } = runner.state().waiting_for {
+            runner
+                .act(GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(ogre)),
+                })
+                .expect("target the Ogre");
+            continue;
+        }
+        break;
+    }
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    assert_eq!(state.objects[&stalker].zone, Zone::Library, "Void Stalker");
+    assert!(state.players[0].library.contains(&stalker));
+    assert_eq!(state.objects[&ogre].zone, Zone::Library, "Ogre alvo");
+    assert!(state.players[1].library.contains(&ogre), "no grimório do dono");
+    assert_eq!(state.objects[&bystander].zone, Zone::Battlefield, "quem não foi alvo fica");
+}
+
+fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}

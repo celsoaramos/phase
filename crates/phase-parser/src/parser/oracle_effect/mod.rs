@@ -51045,6 +51045,42 @@ fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
     ))
 }
 
+/// CR 701.24c + CR 400.3: "Put ~ and target creature on top of their owners'
+/// libraries, then those players shuffle [their libraries]" (Void Stalker) puts
+/// each object on top of its owner's library and has each of those owners
+/// shuffle — the same result as shuffling each object into its owner's library.
+/// Rewrite it to that form, which the compound-shuffle producer already lowers
+/// as one move per subject; read as written, the targeted second subject was
+/// dropped and only the source left the battlefield. Only the self-and-target
+/// pair is rewritten: other subjects ("each creature blocking it") keep their
+/// own reading.
+fn rewrite_put_on_top_then_owners_shuffle(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let body = lower.trim_end().trim_end_matches('.');
+    let (rest, _) = tag::<_, _, OracleError<'_>>("put ").parse(body).ok()?;
+    let (rest, subject) = alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        tag("this creature"),
+        tag("this permanent"),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (second, _) = tag::<_, _, OracleError<'_>>(" and target ").parse(rest).ok()?;
+    let (_, (second, _)) = nom_primitives::split_once_on(
+        second,
+        " on top of their owners' libraries, then those players shuffle",
+    )
+    .ok()?;
+    let tail_at = body.find(" on top of their owners' libraries, then those players shuffle")?;
+    let tail = &body[tail_at + " on top of their owners' libraries, then those players shuffle".len()..];
+    if !tail.is_empty() && tail != " their libraries" {
+        return None;
+    }
+    Some(format!(
+        "shuffle {subject} and target {second} into their owners' libraries"
+    ))
+}
+
 /// CR 608.2c + CR 109.5: "If fewer than two cards were discarded this way, you
 /// draw cards equal to the difference" (Skull Raid). "You" is the controller,
 /// which is the imperative default, and the subject-less body is the shape
@@ -56713,6 +56749,8 @@ fn parse_effect_chain_ir_body(
     }
     let merged_token_grant = merge_token_quoted_grant_sentence(text);
     let text = merged_token_grant.as_deref().unwrap_or(text);
+    let shuffled_self_and_target = rewrite_put_on_top_then_owners_shuffle(text);
+    let text = shuffled_self_and_target.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     if let Some((effect, rest)) = nom_on_lower(text, &lower, |input| {
         imperative::parse_arrange_library_top(input, ctx)
