@@ -554,18 +554,21 @@
   },
   {
    "carta": "Elderscale Wurm",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261216-03"
   },
   {
    "carta": "Pulmonic Sliver",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261216-03"
   },
   {
    "carta": "Martyrdom",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "bloqueada",
+   "grupo": 2,
+   "motivo": "o redirecionamento concedido funciona, mas \"Only you may activate this ability\" não tem restrição de ativador relativa a quem concedeu (activator_filter só conhece controlador/qualquer/oponente)."
   },
   {
    "carta": "Hinder",
@@ -574,8 +577,9 @@
   },
   {
    "carta": "Anthem of Rakdos",
-   "estado": "aberta",
-   "grupo": 2
+   "estado": "corrigida",
+   "grupo": 2,
+   "branch": "card/mf-cobertura-20261216-03"
   },
   {
    "carta": "Glimpse the Cosmos",
@@ -734,8 +738,9 @@
   },
   {
    "carta": "Mutalith Vortex Beast",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "bloqueada",
+   "grupo": 3,
+   "motivo": "\"flip a coin for each opponent you have\" vira 1 moeda só e o compra-e-dano roda sempre; precisa de um laço por oponente com \"that player\" ligado a cada moeda (o teste do upstream other_for_each_flip_clauses_keep_warning trava o aviso)."
   },
   {
    "carta": "Overencumbered",
@@ -764,13 +769,15 @@
   },
   {
    "carta": "Lucy MacLean, Positively Armed",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "\"draw a card if an opponent created a token this way\" não tem condição (alvo é oponente + a cópia foi criada) e \"target player other than its controller\" sai como qualquer jogador."
   },
   {
    "carta": "Jeska, Thrice Reborn",
-   "estado": "aberta",
-   "grupo": 5
+   "estado": "corrigida",
+   "grupo": 5,
+   "branch": "card/mf-cobertura-20261216-03"
   },
   {
    "carta": "Mohiam, Imperial Truthsayer",
@@ -794,8 +801,9 @@
   },
   {
    "carta": "Blow Your House Down",
-   "estado": "aberta",
-   "grupo": 6
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "\"Destroy any of them that are Walls\" vira Destroy em TODOS os alvos; falta um filtro \"os alvos da habilidade que são X\" (o caminho genérico de filtro cai no campo inteiro quando nenhum alvo casa)."
   },
   {
    "carta": "Fear of Ridicule",
@@ -809,13 +817,15 @@
   },
   {
    "carta": "Fortune, Loyal Steed",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "mesmo defeito do retorno atrasado de conjunto rastreado (structural:tracked_set_return_after_battlefield_exit): \"return those cards\" varre o campo em vez do exílio."
   },
   {
    "carta": "Conqueror's Galleon",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "o retorno atrasado (\"then return it … transformed\") é um ChangeZone singular sobre o conjunto rastreado e varre o campo, não o exílio; o ChangeZoneAll que acertaria a zona não carrega enter_transformed."
   },
   {
    "carta": "Fluttershy",
@@ -1287,8 +1297,9 @@
   },
   {
    "carta": "Aven Soulgazer",
-   "estado": "aberta",
-   "grupo": 52
+   "estado": "bloqueada",
+   "grupo": 52,
+   "motivo": "\"Look at target face-down creature\" não tem efeito de olhar uma permanente virada (só o estático MayLookAtFaceDown)."
   },
   {
    "carta": "Altar of the Pantheon",
@@ -1332,8 +1343,9 @@
   },
   {
    "carta": "Bounding Felidar",
-   "estado": "aberta",
-   "grupo": 62
+   "estado": "bloqueada",
+   "grupo": 62,
+   "motivo": "\"You gain 1 life for each of those creatures\" depois de um efeito em massa (PutCounterAll) não tem anáfora de população; seria a única carta com essa forma."
   },
   {
    "carta": "O-Kagachi, Vengeful Kami",
