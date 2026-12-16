@@ -2260,9 +2260,14 @@ fn parse_if_revealed_card_type_conditional(text: &str) -> Option<(AbilityConditi
     let lower = text.to_lowercase();
     let mut ctx = ParseContext::default();
     let ((type_filters, additional_filter), remainder) = nom_on_lower(text, &lower, |input| {
-        let (rest, _) = alt((
-            tag::<_, _, OracleError<'_>>("if an "),
-            tag::<_, _, OracleError<'_>>("if a "),
+        // CR 701.20a: the active form "if you reveal a <type> card this way"
+        // (Vesuvan Drifter) names the same reveal as the passive "if a <type>
+        // card is revealed this way" (Delver of Secrets).
+        let (rest, active) = alt((
+            value(false, tag::<_, _, OracleError<'_>>("if an ")),
+            value(false, tag::<_, _, OracleError<'_>>("if a ")),
+            value(true, tag::<_, _, OracleError<'_>>("if you reveal an ")),
+            value(true, tag::<_, _, OracleError<'_>>("if you reveal a ")),
         ))
         .parse(input)?;
         let (rest, type_filters) = nom_quantity::parse_type_filter_list(rest)?;
@@ -2280,7 +2285,11 @@ fn parse_if_revealed_card_type_conditional(text: &str) -> Option<(AbilityConditi
         // Safe between these two tags because the helper CONSUMES NOTHING WHEN
         // IT DOES NOT MATCH (see the invariant recorded on the helper itself).
         let (rest, additional_filter) = parse_revealed_card_gate_suffix(rest, &mut ctx);
-        let (rest, _) = tag::<_, _, OracleError<'_>>(" is revealed this way").parse(rest)?;
+        let (rest, _) = if active {
+            tag::<_, _, OracleError<'_>>(" this way").parse(rest)?
+        } else {
+            tag::<_, _, OracleError<'_>>(" is revealed this way").parse(rest)?
+        };
         Ok((rest, (type_filters, additional_filter)))
     })?;
     let core_types: Vec<CoreType> = type_filters

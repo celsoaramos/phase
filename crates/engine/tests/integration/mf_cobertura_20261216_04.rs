@@ -356,3 +356,75 @@ fn peer_pressure_does_nothing_on_a_tie() {
 fn peer_pressure_does_nothing_when_an_opponent_leads() {
     assert_eq!(peer_pressure(1, 2), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Vesuvan Drifter — "If you reveal a creature card this way, this creature
+// becomes a copy of that card until end of turn, except it has flying."
+// (CR 701.20a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const VESUVAN_DRIFTER: &str = "Flying\nYou may look at the top card of your library any time.\nAt the beginning of each combat, you may reveal the top card of your library. If you reveal a creature card this way, this creature becomes a copy of that card until end of turn, except it has flying.";
+
+#[test]
+fn vesuvan_drifter_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Vesuvan Drifter",
+        &["Flying"],
+        &["Creature"],
+        &["Shapeshifter"],
+        VESUVAN_DRIFTER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controla o Vesuvan Drifter; o topo do grimório é uma criatura ou não.
+/// Entra no combate, aceita revelar e devolve o nome do Drifter depois.
+fn vesuvan_after_reveal(creature_on_top: bool) -> String {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let drifter = scenario
+        .add_creature_from_oracle(P0, "Vesuvan Drifter", 2, 3, VESUVAN_DRIFTER)
+        .id();
+    if creature_on_top {
+        scenario.add_creature_to_library_top(P0, "Revealed Ogre", 5, 5);
+    } else {
+        scenario.add_land_to_library_top(P0, "Revealed Land");
+    }
+    let mut runner = scenario.build();
+    let mut saw_trigger = false;
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("reveal");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                saw_trigger = true;
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::Priority { .. } if saw_trigger => break,
+            WaitingFor::Priority { .. } => {
+                runner
+                    .act(GameAction::PassPriority)
+                    .expect("pass to combat");
+            }
+            _ => break,
+        }
+    }
+    assert!(
+        saw_trigger,
+        "the beginning-of-combat trigger went on the stack"
+    );
+    runner.state().objects[&drifter].name.clone()
+}
+
+#[test]
+fn vesuvan_drifter_copies_a_revealed_creature() {
+    assert_eq!(vesuvan_after_reveal(true), "Revealed Ogre");
+}
+
+#[test]
+fn vesuvan_drifter_stays_itself_when_a_land_is_revealed() {
+    assert_eq!(vesuvan_after_reveal(false), "Vesuvan Drifter");
+}
