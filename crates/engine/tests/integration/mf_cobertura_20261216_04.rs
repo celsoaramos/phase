@@ -583,3 +583,83 @@ fn kalitas_copies_the_dead_creatures_power_and_toughness() {
 fn kalitas_makes_no_vampire_when_the_creature_survives() {
     assert_eq!(kalitas(true), Vec::<(i32, i32)>::new());
 }
+
+// ---------------------------------------------------------------------------
+// Check for Traps — "If an instant card or a card with flash is exiled this
+// way, they lose 1 life. Otherwise, you lose 1 life." (CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const CHECK_FOR_TRAPS: &str = "Target opponent reveals their hand. You choose a nonland card from it. Exile that card. If an instant card or a card with flash is exiled this way, they lose 1 life. Otherwise, you lose 1 life.";
+
+#[test]
+fn check_for_traps_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Check for Traps", &[], &["Sorcery"], &[], CHECK_FOR_TRAPS);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[derive(Clone, Copy)]
+enum TrapCard {
+    Instant,
+    FlashCreature,
+    Sorcery,
+}
+
+/// P1 tem só uma carta não-terreno na mão; P0 conjura Check for Traps.
+/// Devolve (vida de P0, vida de P1, a carta foi exilada).
+fn check_for_traps(card: TrapCard) -> (i32, i32, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let caught = match card {
+        TrapCard::Instant => scenario
+            .add_spell_to_hand_from_oracle(P1, "Caught Instant", true, "Draw a card.")
+            .id(),
+        TrapCard::Sorcery => scenario
+            .add_spell_to_hand_from_oracle(P1, "Caught Sorcery", false, "Draw a card.")
+            .id(),
+        TrapCard::FlashCreature => scenario
+            .add_creature_to_hand(P1, "Caught Flash", 2, 2)
+            .with_keyword(Keyword::Flash)
+            .id(),
+    };
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Check for Traps", false, CHECK_FOR_TRAPS)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).target_player(P1).try_resolve();
+    for _ in 0..10 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .find(|a| format!("{a:?}").contains(&format!("{}", caught.0)))
+                .expect("the caught card is a legal choice"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let state = runner.state();
+    (
+        state.players[P0.0 as usize].life,
+        state.players[P1.0 as usize].life,
+        state.objects[&caught].zone == Zone::Exile,
+    )
+}
+
+#[test]
+fn check_for_traps_punishes_the_opponent_for_an_instant() {
+    assert_eq!(check_for_traps(TrapCard::Instant), (20, 19, true));
+}
+
+#[test]
+fn check_for_traps_punishes_the_opponent_for_a_flash_card() {
+    assert_eq!(check_for_traps(TrapCard::FlashCreature), (20, 19, true));
+}
+
+#[test]
+fn check_for_traps_costs_you_life_for_a_sorcery() {
+    assert_eq!(check_for_traps(TrapCard::Sorcery), (19, 20, true));
+}

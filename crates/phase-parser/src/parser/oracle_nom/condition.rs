@@ -14060,7 +14060,13 @@ fn fold_this_way_subject_disjunction(first: TargetFilter, remainder: &str) -> (T
     let mut filters = vec![first];
     let mut cursor = remainder;
     loop {
-        let Ok((after_or, _)) = tag::<_, _, OracleError<'_>>(" or ").parse(cursor) else {
+        // The type phrase may have consumed the space before "or" ("an instant
+        // card or a card with flash" — Check for Traps).
+        let Ok((after_or, _)) = alt((
+            tag::<_, _, OracleError<'_>>(" or "),
+            tag::<_, _, OracleError<'_>>("or "),
+        ))
+        .parse(cursor) else {
             break;
         };
         // Require an article/"another"-led RHS so a standalone-condition disjunct
@@ -14075,7 +14081,14 @@ fn fold_this_way_subject_disjunction(first: TargetFilter, remainder: &str) -> (T
         {
             break;
         }
-        let (next_filter, next_remainder) = parse_type_phrase_folding(after_or);
+        let (mut next_filter, mut next_remainder) = parse_type_phrase_folding(after_or);
+        // "… or a card with flash" (Check for Traps): the article-led noun
+        // phrase reads like the first disjunct's, after its quantifier.
+        if matches!(next_filter, TargetFilter::Any) {
+            if let Ok((after_article, _)) = parse_article(after_or) {
+                (next_filter, next_remainder) = parse_type_phrase_folding(after_article);
+            }
+        }
         if matches!(next_filter, TargetFilter::Any) {
             break;
         }
