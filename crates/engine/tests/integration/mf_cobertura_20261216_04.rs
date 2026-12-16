@@ -428,3 +428,95 @@ fn vesuvan_drifter_copies_a_revealed_creature() {
 fn vesuvan_drifter_stays_itself_when_a_land_is_revealed() {
     assert_eq!(vesuvan_after_reveal(false), "Vesuvan Drifter");
 }
+
+// ---------------------------------------------------------------------------
+// Éowyn, Lady of Rohan — "If that creature is equipped, it gains first strike
+// and vigilance until end of turn instead." (CR 614.1a + CR 301.5)
+// ---------------------------------------------------------------------------
+
+const EOWYN: &str = "At the beginning of combat on your turn, target creature gains your choice of first strike or vigilance until end of turn. If that creature is equipped, it gains first strike and vigilance until end of turn instead.\nEquip abilities you activate cost {1} less to activate.";
+
+#[test]
+fn eowyn_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Éowyn, Lady of Rohan",
+        &[],
+        &["Creature"],
+        &["Human", "Noble"],
+        EOWYN,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Éowyn mira o Bear no início do combate; o Bear tem um Equipamento ou não.
+/// Devolve (primeira ataque, vigilância, quantas vezes a escolha foi pedida).
+fn eowyn(equipped: bool) -> (bool, bool, usize) {
+    use engine::game::game_object::AttachTarget;
+    use engine::game::layers::evaluate_layers;
+    use engine::types::ability::TargetRef;
+    use engine::types::card_type::CoreType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Éowyn, Lady of Rohan", 3, 4, EOWYN);
+    let bear = scenario.add_creature(P0, "Bear", 2, 2).id();
+    let gear = scenario.add_creature(P0, "Gear", 0, 1).id();
+    let mut runner = scenario.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&gear).unwrap();
+        obj.card_types.core_types = vec![CoreType::Artifact];
+        obj.card_types.subtypes = vec!["Equipment".to_string()];
+        obj.base_card_types = obj.card_types.clone();
+        if equipped {
+            obj.attached_to = Some(AttachTarget::Object(bear));
+        }
+    }
+    if equipped {
+        let host = runner.state_mut().objects.get_mut(&bear).unwrap();
+        host.attachments.push(gear);
+    }
+    evaluate_layers(runner.state_mut());
+    runner.advance_to_phase(Phase::BeginCombat);
+    let mut choices = 0;
+    for _ in 0..30 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(bear)),
+                }
+            }
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                choices += 1;
+                engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .unwrap()
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("unexpected wait: {other:?}"),
+        };
+        runner.act(action).expect("accepted");
+    }
+    let state = runner.state();
+    let bear = &state.objects[&bear];
+    (
+        bear.has_keyword(&Keyword::FirstStrike),
+        bear.has_keyword(&Keyword::Vigilance),
+        choices,
+    )
+}
+
+#[test]
+fn eowyn_gives_both_keywords_to_an_equipped_creature() {
+    assert_eq!(eowyn(true), (true, true, 0));
+}
+
+#[test]
+fn eowyn_offers_the_choice_to_an_unequipped_creature() {
+    let (first_strike, vigilance, choices) = eowyn(false);
+    assert_eq!(choices, 1);
+    assert!(
+        first_strike != vigilance,
+        "exactly one keyword: {first_strike} {vigilance}"
+    );
+}

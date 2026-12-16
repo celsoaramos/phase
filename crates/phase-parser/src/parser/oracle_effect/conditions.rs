@@ -10969,9 +10969,17 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     // Sleeper) — the instruction's target has an Equipment attached right now.
     // Spells and activated abilities only: in a trigger "it" may name the event
     // object, which the trigger grammar binds (the bare-`it` guard there).
-    if !ctx.in_trigger {
-        if let Ok((_, _)) =
-            all_consuming(tag::<_, _, OracleError<'_>>("it's equipped")).parse(lower.trim())
+    // "that creature is equipped" (Éowyn, Lady of Rohan) names the creature the
+    // preceding instruction targeted, so it reads the target in a trigger too.
+    let that_creature_equipped =
+        all_consuming(tag::<_, _, OracleError<'_>>("that creature is equipped"))
+            .parse(lower.trim())
+            .is_ok();
+    if !ctx.in_trigger || that_creature_equipped {
+        if that_creature_equipped
+            || all_consuming(tag::<_, _, OracleError<'_>>("it's equipped"))
+                .parse(lower.trim())
+                .is_ok()
         {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
