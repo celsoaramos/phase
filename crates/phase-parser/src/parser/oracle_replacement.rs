@@ -11925,7 +11925,11 @@ fn parse_continuous_all_damage_redirect(norm_lower: &str) -> Option<Effect> {
                 let (_, (redirect_to, filter)) = all_consuming(parse_chosen_redirect_target)
                     .parse(recipient)
                     .ok()?;
-                filter.as_ref()?;
+                // A typed object target only: the continuous "… is dealt to
+                // any target instead" form has no corpus card and stays out.
+                if !matches!(filter, Some(TargetFilter::Typed(_))) {
+                    return None;
+                }
                 (redirect_to, filter)
             }
         };
