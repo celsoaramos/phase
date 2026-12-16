@@ -604,3 +604,153 @@ fn trickbind_counters_and_locks_the_source_this_turn() {
 fn trickbind_control_without_it_the_ability_resolves_and_reactivates() {
     assert_eq!(trickbind(false), (21, true));
 }
+
+// ---------------------------------------------------------------------------
+// Mais cartas que a triagem achou jogando: Plaza of Harmony, Zilortha e
+// Thrilling Encore.
+// ---------------------------------------------------------------------------
+
+const PLAZA_OF_HARMONY: &str = "When this land enters, if you control two or more Gates, you gain 3 life.\n{T}: Add {C}.\n{T}: Add one mana of any type that a Gate you control could produce.";
+
+#[test]
+fn plaza_of_harmony_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Plaza of Harmony", &[], &["Land"], &[], PLAZA_OF_HARMONY);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 joga Plaza of Harmony controlando `gates` Portões. Devolve a vida de P0.
+fn plaza_of_harmony(gates: usize) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for n in 0..gates {
+        scenario
+            .add_land(P0, &format!("Gate {n}"))
+            .with_subtypes(vec!["Gate"]);
+    }
+    let plaza = scenario
+        .add_land_to_hand(P0, "Plaza of Harmony")
+        .from_oracle_text(PLAZA_OF_HARMONY)
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&plaza].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: plaza,
+            card_id,
+        })
+        .expect("play Plaza of Harmony");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.life(P0)
+}
+
+#[test]
+fn plaza_of_harmony_gains_three_with_two_gates() {
+    assert_eq!(plaza_of_harmony(2), 23);
+}
+
+#[test]
+fn plaza_of_harmony_gains_nothing_with_one_gate() {
+    assert_eq!(plaza_of_harmony(1), 20);
+}
+
+const ZILORTHA: &str = "Trample\nLethal damage dealt to creatures you control is determined by their power rather than their toughness.";
+
+#[test]
+fn zilortha_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Zilortha, Strength Incarnate",
+        &["Trample"],
+        &["Creature"],
+        &["Dinosaur"],
+        ZILORTHA,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 tem uma 2/5 com 2 de dano marcado; com `zilortha`, o dano letal é
+/// medido pelo poder. Depois de uma ação qualquer (as ações de estado rodam),
+/// devolve a zona da 2/5.
+fn zilortha(zilortha: bool) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if zilortha {
+        scenario.add_creature_from_oracle(P0, "Zilortha, Strength Incarnate", 7, 3, ZILORTHA);
+    }
+    let wall = scenario
+        .add_creature(P0, "Weak Wall", 2, 5)
+        .with_damage_marked(2)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Small Gain", false, "You gain 1 life.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).try_resolve().expect("resolve the spell");
+    runner.advance_until_stack_empty();
+    zone_of(&runner, wall)
+}
+
+#[test]
+fn zilortha_kills_a_creature_whose_damage_reaches_its_power() {
+    assert_eq!(zilortha(true), Zone::Graveyard);
+}
+
+#[test]
+fn zilortha_control_toughness_rules_without_it() {
+    assert_eq!(zilortha(false), Zone::Battlefield);
+}
+
+const THRILLING_ENCORE: &str = "Put onto the battlefield under your control all creature cards in all graveyards that were put there from the battlefield this turn.";
+
+#[test]
+fn thrilling_encore_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Thrilling Encore", &[], &["Instant"], &[], THRILLING_ENCORE);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn thrilling_encore_returns_only_what_died_this_turn() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let victim = scenario.add_creature(P1, "Died Today", 2, 2).id();
+    let old = scenario
+        .add_creature_to_graveyard(P1, "Died Long Ago", 2, 2)
+        .id();
+    let kill = scenario
+        .add_spell_to_hand_from_oracle(P0, "Kill", true, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let encore = scenario
+        .add_spell_to_hand_from_oracle(P0, "Thrilling Encore", true, THRILLING_ENCORE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(kill)
+        .target_object(victim)
+        .try_resolve()
+        .expect("resolve Kill");
+    runner.advance_until_stack_empty();
+    assert_eq!(zone_of(&runner, victim), Zone::Graveyard);
+    runner
+        .cast(encore)
+        .try_resolve()
+        .expect("resolve Thrilling Encore");
+    runner.advance_until_stack_empty();
+    // A carta volta como um objeto novo (CR 400.7): procura pelo nome.
+    let state = runner.state();
+    let back: Vec<_> = state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|o| o.name == "Died Today")
+        .collect();
+    assert_eq!(back.len(), 1, "the creature that died this turn returns");
+    assert_eq!(back[0].controller, P0);
+    assert_eq!(
+        zone_of(&runner, old),
+        Zone::Graveyard,
+        "control: the card that was already in the graveyard stays"
+    );
+}
