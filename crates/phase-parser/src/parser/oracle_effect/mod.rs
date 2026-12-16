@@ -1168,6 +1168,30 @@ fn rebind_source_counter_quantity_expr(expr: &mut QuantityExpr, to: ObjectScope)
     }
 }
 
+/// CR 608.2c: the condition counts the cards exiled with the source ("if there
+/// are three or more cards exiled with ~").
+fn condition_counts_cards_exiled_by_source(condition: &AbilityCondition) -> bool {
+    let names_exiled = |expr: &QuantityExpr| {
+        matches!(
+            expr,
+            QuantityExpr::Ref {
+                qty: QuantityRef::CardsExiledBySource { .. }
+            }
+        )
+    };
+    match condition {
+        AbilityCondition::QuantityCheck { lhs, rhs, .. } => names_exiled(lhs) || names_exiled(rhs),
+        AbilityCondition::Not { condition }
+        | AbilityCondition::ConditionInstead { inner: condition } => {
+            condition_counts_cards_exiled_by_source(condition)
+        }
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => conditions
+            .iter()
+            .any(condition_counts_cards_exiled_by_source),
+        _ => false,
+    }
+}
+
 fn condition_refs_cost_paid_object(condition: &AbilityCondition) -> bool {
     match condition {
         AbilityCondition::CostPaidObjectMatchesFilter { .. } => true,
@@ -51063,11 +51087,12 @@ fn rewrite_each_creature_sacrificed_by_its_controller(text: &str) -> Option<Stri
     let lower = text.to_ascii_lowercase();
     let body = lower.trim_end().trim_end_matches('.');
     let (rest, _) = tag::<_, _, OracleError<'_>>("each ").parse(body).ok()?;
-    let (rest, qualifier) = nom::bytes::complete::take_while1::<_, _, OracleError<'_>>(|c: char| {
-        c.is_ascii_alphabetic()
-    })
-    .parse(rest)
-    .ok()?;
+    let (rest, qualifier) =
+        nom::bytes::complete::take_while1::<_, _, OracleError<'_>>(|c: char| {
+            c.is_ascii_alphabetic()
+        })
+        .parse(rest)
+        .ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" creature is sacrificed by its controller")
         .parse(rest)
         .ok()?;
@@ -51118,14 +51143,17 @@ fn rewrite_put_on_top_then_owners_shuffle(text: &str) -> Option<String> {
     ))
     .parse(rest)
     .ok()?;
-    let (second, _) = tag::<_, _, OracleError<'_>>(" and target ").parse(rest).ok()?;
+    let (second, _) = tag::<_, _, OracleError<'_>>(" and target ")
+        .parse(rest)
+        .ok()?;
     let (_, (second, _)) = nom_primitives::split_once_on(
         second,
         " on top of their owners' libraries, then those players shuffle",
     )
     .ok()?;
     let tail_at = body.find(" on top of their owners' libraries, then those players shuffle")?;
-    let tail = &body[tail_at + " on top of their owners' libraries, then those players shuffle".len()..];
+    let tail =
+        &body[tail_at + " on top of their owners' libraries, then those players shuffle".len()..];
     if !tail.is_empty() && tail != " their libraries" {
         return None;
     }
@@ -51229,7 +51257,6 @@ fn rebind_gendered_source_pronoun(condition: Option<&AbilityCondition>, text: St
     }
     out
 }
-
 
 /// Construct the deferred "the difference" count placeholder (see
 /// [`DIFFERENCE_ANAPHOR_VARIABLE`]).
@@ -62572,6 +62599,21 @@ fn parse_effect_chain_ir_body(
                 .clauses()
                 .last()
                 .is_some_and(|prev| parsed_clause_targets_self_ref(&prev.parsed))
+        {
+            replace_target_with_self(&mut clause.effect);
+        }
+        // CR 608.2c + CR 701.27a: "Exile target creature. Then if there are three
+        // or more cards exiled with ~, transform it." (Profane Procession) — the
+        // nearest antecedent of "it" is the source the condition just named, not
+        // the exiled creature (a card in exile can't transform). Left as
+        // `ParentTarget`, the transform pointed at the exiled card and the
+        // permanent never flipped.
+        if transform_anaphor_after_self_ref_clause
+            && has_anaphoric_reference(&recipient_anaphor_lower)
+            && condition
+                .as_ref()
+                .or(clause.condition.as_ref())
+                .is_some_and(condition_counts_cards_exiled_by_source)
         {
             replace_target_with_self(&mut clause.effect);
         }

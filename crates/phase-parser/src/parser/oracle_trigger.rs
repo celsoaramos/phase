@@ -26592,6 +26592,13 @@ fn try_parse_counter_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         return None;
     }
 
+    // CR 603.6c: "a creature with a coin counter on it is put into exile"
+    // (Athreos, Shroud-Veiled) is a zone-change trigger whose subject merely
+    // carries a counter; "put into <zone>" is the move, not a placement.
+    if scan_contains(lower, "is put into") || scan_contains(lower, "are put into") {
+        return None;
+    }
+
     // Find "counter(s) ... on SUBJECT" — locate "counter" then " on " after it.
     // Uses scan_split_at_phrase for word-boundary-aware "counter" match,
     // then split_once_on for the positional " on " split.

@@ -408,6 +408,14 @@ pub(super) fn try_parse_subject_predicate_ast(
         ));
     }
 
+    // CR 611.2c: "it and Zombies you control gain deathtouch until end of
+    // turn" (Wand of Orcus). The anaphor conjunct cannot join a filter union
+    // (see `filter_is_unionable`), so the grant is split: the anaphor gets the
+    // primary grant and the population rides as a chained sub-ability.
+    if let Some(ast) = try_parse_anaphor_and_population_keyword_grant(text, ctx) {
+        return Some(ast);
+    }
+
     if let Some(clause) = try_parse_subject_continuous_clause(text, ctx) {
         return Some(subject_predicate_ast_from_clause(
             text,
@@ -2066,6 +2074,105 @@ fn try_parse_source_and_other_restriction_clause(
             effect: primary_clause.effect,
             duration: primary_clause.duration,
             sub_ability: Some(Box::new(secondary_def)),
+        }),
+    })
+}
+
+/// CR 611.2c + CR 702.2b: "<anaphor> and <population> gain <keyword(s)>
+/// [duration]" — Wand of Orcus: "Whenever equipped creature attacks or blocks,
+/// it and Zombies you control gain deathtouch until end of turn." One effect
+/// names two subjects, and each gets the grant. The anaphor ("it") binds
+/// through the event/target channel and cannot be an `Or` branch
+/// (`filter_is_unionable`), so the anaphor takes the primary grant and the
+/// population (a plain unionable subject) takes the same grant as a chained
+/// sub-ability. Class gate: keyword grants only — a keyword granted twice to
+/// an object in both sets still has deathtouch once (a second instance adds nothing),
+/// while a P/T change would apply twice (CR 611.2a) and is left alone.
+fn try_parse_anaphor_and_population_keyword_grant(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ClauseAst> {
+    let verb_start = find_predicate_start(text)?;
+    let subject = text[..verb_start].trim();
+    let predicate = text[verb_start..].trim();
+    let predicate_lower = predicate.to_lowercase();
+    tag::<_, _, OracleError<'_>>("gain ")
+        .parse(predicate_lower.as_str())
+        .ok()?;
+    let normalized = deconjugate_verb(predicate);
+    let (grant_text, _) = super::strip_trailing_duration(&normalized);
+    let modifications = parse_continuous_modifications(grant_text);
+    if modifications.is_empty()
+        || !modifications
+            .iter()
+            .all(|m| matches!(m, ContinuousModification::AddKeyword { .. }))
+    {
+        return None;
+    }
+
+    let subject_lower = subject.to_lowercase();
+    let (primary_tp, secondary_tp) =
+        TextPair::new(subject, &subject_lower).split_around(" and ")?;
+    let mut tentative = ctx.clone();
+    let primary = parse_subject_application_for(
+        primary_tp.original.trim(),
+        &mut tentative,
+        AnaphorConsumer::AffectedObject,
+    )?;
+    if primary.target.is_some()
+        || primary.multi_target.is_some()
+        || primary.is_optional
+        || filter_is_unionable(&primary.affected)
+        || matches!(primary.affected, TargetFilter::Any)
+    {
+        return None;
+    }
+    let secondary_filter = conjunct_subject_filter(secondary_tp, &mut tentative)?;
+    if matches!(
+        secondary_filter,
+        TargetFilter::Controller | TargetFilter::Opponent | TargetFilter::AllPlayers
+    ) {
+        return None;
+    }
+
+    let primary_clause = build_continuous_clause(primary.clone(), predicate, &tentative, false)?;
+    if primary_clause.sub_ability.is_some() {
+        return None;
+    }
+    let secondary_application = SubjectApplication {
+        affected: secondary_filter,
+        target: None,
+        multi_target: None,
+        inherits_parent: false,
+        is_optional: false,
+        player_anaphor: None,
+    };
+    let secondary_clause =
+        build_continuous_clause(secondary_application, predicate, &tentative, false)?;
+    if secondary_clause.sub_ability.is_some() {
+        return None;
+    }
+    let (secondary_def, history) =
+        super::ability_definition_from_clause(AbilityKind::Spell, secondary_clause);
+    if !history.is_empty() {
+        return None;
+    }
+    *ctx = tentative;
+
+    Some(ClauseAst::SubjectPredicate {
+        subject: Box::new(SubjectPhraseAst {
+            affected: Some(primary.affected),
+            target: primary.target,
+            multi_target: None,
+            inherits_parent: primary.inherits_parent,
+            is_optional: primary.is_optional,
+            player_anaphor: primary.player_anaphor,
+        }),
+        predicate: Box::new(PredicateAst::Continuous {
+            effect: primary_clause.effect,
+            duration: primary_clause.duration,
+            sub_ability: Some(Box::new(secondary_def)),
+            onset: primary_clause.entry_onset,
         }),
     })
 }

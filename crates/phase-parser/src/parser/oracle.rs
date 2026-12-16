@@ -11242,7 +11242,12 @@ fn bind_linked_exile_returns_on_line(
 ) {
     use crate::types::ability::NestedDefinitionEdge;
     let here = line.filter(|_| stays_on_resolution_line(def));
-    settle_linked_exile_return(def, here.unwrap_or(ChainPriorPublishers::Absent), host);
+    settle_linked_exile_return(
+        def,
+        here.unwrap_or(ChainPriorPublishers::Absent),
+        here.is_some(),
+        host,
+    );
     let own = if crate::parser::oracle_effect::chain_clause_is_exile_producer(&def.effect) {
         ChainPriorPublishers::IncludesExile
     } else {
@@ -11344,14 +11349,37 @@ pub(crate) fn refresh_die_row_exile_demand(
 fn settle_linked_exile_return(
     def: &mut AbilityDefinition,
     prior: crate::parser::oracle_ir::context::ChainPriorPublishers,
+    on_line: bool,
     host: LinkedExileReturnHost,
 ) {
     use crate::types::ability::LinkedExileReturn;
     let Some(mark) = def.linked_exile_return.take() else {
         return;
     };
-    let Some(bound) = crate::parser::oracle_target::linked_exile_return_binding(prior, host) else {
-        return;
+    let bound = match crate::parser::oracle_target::linked_exile_return_binding(prior, host) {
+        Some(bound) => bound,
+        // CR 607.2a + CR 400.3: "When ~ leaves the battlefield, return the exiled
+        // cards to their owners' hands" (Angel of Serenity, Aurelia's Vindicator,
+        // Hypnox) opens its own line: nothing earlier on it exiled anything, so
+        // the plural names the cards exiled with the source — the same binding the
+        // singular "the exiled card" already gets (`resolve_singular_exiled_card_target`).
+        // Battlefield returns keep their ETB/LTB pairing (`detect_etb_exile_ltb_return`).
+        None if on_line
+            && matches!(
+                (prior, host),
+                (
+                    crate::parser::oracle_ir::context::ChainPriorPublishers::Absent,
+                    LinkedExileReturnHost::PrintedOnSource
+                )
+            )
+            && matches!(
+                &*def.effect,
+                Effect::Bounce { target, .. } if is_sentinel_tracked_set(target)
+            ) =>
+        {
+            TargetFilter::ExiledBySource
+        }
+        None => return,
     };
     // CR 607.1: the host decides which return shapes are rewritten. Each host arm names
     // its own effect shapes, so a future host (the CR 607.5 pair) must be given an arm.

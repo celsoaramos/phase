@@ -8299,6 +8299,16 @@ pub(crate) fn apply_prototype_characteristics(
 /// `-1/-0`) onto the wrong axis.
 fn apply_pt_counter_modifications(state: &mut GameState, ids: impl IntoIterator<Item = ObjectId>) {
     for id in ids {
+        // CR 122.1: a hone counter on an Equipment grants +1/+0 to the creature
+        // it equips ("Each hone counter on an Equipment grants +1/+0 to equipped
+        // creature."). The counters live on the Equipment, so read the host's
+        // attachments before taking the mutable borrow.
+        let hone_power = hone_power_from_attachments(state, id);
+        if hone_power != 0 {
+            if let Some(p) = state.objects.get_mut(&id).and_then(|o| o.power.as_mut()) {
+                *p = saturating_pt_add(*p, hone_power);
+            }
+        }
         if let Some(obj) = state.objects.get_mut(&id) {
             if !has_positive_counters(&obj.counters) {
                 continue;
@@ -8329,6 +8339,27 @@ fn apply_pt_counter_modifications(state: &mut GameState, ids: impl IntoIterator<
             }
         }
     }
+}
+
+/// CR 122.1: total +N/+0 a creature gets from the hone counters on the
+/// Equipment attached to it. Only creatures get the bonus (an Equipment can be
+/// attached only to a creature, CR 301.5), and only Equipment grant it.
+fn hone_power_from_attachments(state: &GameState, id: ObjectId) -> i32 {
+    let Some(host) = state.objects.get(&id) else {
+        return 0;
+    };
+    if host.power.is_none() || host.attachments.is_empty() {
+        return 0;
+    }
+    let hone = CounterType::Generic("hone".to_string());
+    host.attachments
+        .iter()
+        .filter_map(|aid| state.objects.get(aid))
+        .filter(|eq| eq.card_types.subtypes.iter().any(|s| s == "Equipment"))
+        .filter_map(|eq| eq.counters.get(&hone))
+        .fold(0i32, |acc, n| {
+            acc.saturating_add(crate::game::arithmetic::u32_to_i32_saturating(*n))
+        })
 }
 
 /// Collect all active continuous effects from permanents on the battlefield.

@@ -10376,6 +10376,19 @@ pub(super) fn handle_resolution_choice(
                         return Ok(ResolutionChoiceOutcome::WaitingFor(waiting_for));
                     }
                 }
+                // CR 709.5f: the Room chosen at resolution for an untargeted
+                // "unlock a locked door of a Room you control" (Ghostly Dancers).
+                EffectKind::SetRoomDoorLock => {
+                    if let Some(&room_id) = chosen.first() {
+                        if effects::set_room_door_lock::apply_to_chosen_room(
+                            state, room_id, player, source_id, events,
+                        ) {
+                            return Ok(ResolutionChoiceOutcome::WaitingFor(
+                                state.waiting_for.clone(),
+                            ));
+                        }
+                    }
+                }
                 other => {
                     return Err(EngineError::InvalidAction(format!(
                         "EffectZoneChoice unsupported for {other:?}"
