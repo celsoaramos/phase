@@ -2375,6 +2375,24 @@ pub fn classify_quoted_inner(ability_text: &str) -> Vec<ContinuousModification> 
         }
     }
 
+    // CR 614.1a + CR 401.4: "If ~ would be put into a graveyard, [you may] put
+    // it on top of its owner's library instead." granted to other objects
+    // (Pulmonic Sliver). The graveyard-redirect grammar reads the line; only a
+    // self-replacement is granted, so the `~` binds to the gaining object.
+    if tag::<_, _, OracleError<'_>>("if ~ would be put into a graveyard")
+        .parse(lower.trim())
+        .is_ok()
+    {
+        if let Some(replacement) =
+            crate::parser::oracle_replacement::parse_replacement_line(&ability_text, "~")
+                .filter(|def| def.valid_card == Some(TargetFilter::SelfRef))
+        {
+            return vec![ContinuousModification::GrantReplacement {
+                replacement: Box::new(replacement),
+            }];
+        }
+    }
+
     // Fallback: no static/trigger/keyword/replacement shape matched above —
     // parse the remaining text as an ability body and wrap it in GrantAbility.
     vec![ContinuousModification::GrantAbility {

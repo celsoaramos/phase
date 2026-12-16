@@ -13383,6 +13383,10 @@ pub(super) struct EventModifiers {
     etb_tap_state: EtbTapState,
     etb_counters: Vec<(CounterType, u32)>,
     redirect_zone: Option<Zone>,
+    /// CR 401.4 + CR 614.6: where a library redirect puts the object ("put it on
+    /// top of its owner's library instead" — Pulmonic Sliver). `None` keeps the
+    /// redirect's default placement.
+    redirect_library_position: Option<crate::types::ability::LibraryPosition>,
     /// CR 110.2a: Controller override for a self-ETB replacement
     /// (`ReplacementDefinition::enters_under`). Carried as an unresolved
     /// `ControllerRef`; resolved to a concrete `PlayerId` and written onto the
@@ -13408,7 +13412,13 @@ impl EventModifiers {
                 scope: EffectScope::Single,
                 ..
             }
-            | Effect::ChangeZone { .. } => true,
+            | Effect::ChangeZone { .. }
+            // CR 401.4 + CR 614.6: a self "put on top/bottom of its owner's
+            // library" is the library redirect with a position.
+            | Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                ..
+            } => true,
             // CR 400.7d + CR 608.2k: a self counter placement whose count reads the
             // cost paid to cast the spell ("where X is the discarded card's mana
             // value") needs the `ResolvedAbility` that carries that referent. The
@@ -13488,6 +13498,7 @@ fn event_modifiers_for_ability(
 ) -> EventModifiers {
     let mut etb_tap_state = EtbTapState::Unspecified;
     let mut redirect = None;
+    let mut library_position = None;
     let mut current = ability;
     while let Some(def) = current {
         if etb_tap_state == EtbTapState::Unspecified {
@@ -13508,8 +13519,17 @@ fn event_modifiers_for_ability(
             };
         }
         if redirect.is_none() {
-            if let Effect::ChangeZone { destination, .. } = &*def.effect {
-                redirect = Some(*destination);
+            match &*def.effect {
+                Effect::ChangeZone { destination, .. } => redirect = Some(*destination),
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::SelfRef,
+                    position,
+                    ..
+                } => {
+                    redirect = Some(Zone::Library);
+                    library_position = Some(position.clone());
+                }
+                _ => {}
             }
         }
         if !EventModifiers::is_event_modifier_effect(&def.effect) {
@@ -13522,6 +13542,7 @@ fn event_modifiers_for_ability(
         etb_tap_state,
         etb_counters: counters,
         redirect_zone: redirect,
+        redirect_library_position: library_position,
         controller_override: None,
     }
 }
@@ -15094,8 +15115,11 @@ fn apply_single_replacement(
                             }
                             *to = zone;
                             // CR 614.6: the replacement destination supersedes the
-                            // original placement, even when both name Library.
-                            *library_placement = None;
+                            // original placement, even when both name Library; a
+                            // positioned redirect ("on top of its owner's library")
+                            // supplies its own.
+                            *library_placement =
+                                modifiers.redirect_library_position.clone().map(Box::new);
                             // CR 607.2b: the redirecting replacement's own source is
                             // the "exiled with [this object]" linked-ability
                             // authority for whatever this event ultimately

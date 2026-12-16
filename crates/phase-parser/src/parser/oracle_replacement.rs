@@ -9681,6 +9681,11 @@ fn parse_graveyard_redirect_replacement(
         ShuffleBack {
             reveal: bool,
         },
+        /// CR 401.4 + CR 614.1a: "[you may ]put it on top of its owner's library
+        /// instead" (Pulmonic Sliver). `optional` = "you may".
+        LibraryTop {
+            optional: bool,
+        },
     }
 
     // CR 108.2b + CR 111.1: the subject's token axis. CR 108.2b ("tokens aren't
@@ -9825,6 +9830,14 @@ fn parse_graveyard_redirect_replacement(
                         Outcome::ShuffleBack { reveal: false },
                         tag("shuffle it into its owner's library instead"),
                     ),
+                    value(
+                        Outcome::LibraryTop { optional: true },
+                        tag("you may put it on top of its owner's library instead"),
+                    ),
+                    value(
+                        Outcome::LibraryTop { optional: false },
+                        tag("put it on top of its owner's library instead"),
+                    ),
                 ))
                 .parse(i)?
             };
@@ -9847,7 +9860,7 @@ fn parse_graveyard_redirect_replacement(
     // Destination routing is determined by the outcome branch.
     let destination = match &outcome {
         Outcome::Exile { .. } => Zone::Exile,
-        Outcome::ShuffleBack { .. } => Zone::Library,
+        Outcome::ShuffleBack { .. } | Outcome::LibraryTop { .. } => Zone::Library,
     };
 
     // CR 400.3 + CR 108.3: "opponent's graveyard" means cards owned by an opponent
@@ -9916,7 +9929,7 @@ fn parse_graveyard_redirect_replacement(
         Outcome::Exile {
             enter_with_counters,
         } => enter_with_counters.clone(),
-        Outcome::ShuffleBack { .. } => vec![],
+        Outcome::ShuffleBack { .. } | Outcome::LibraryTop { .. } => vec![],
     };
 
     // Build the ChangeZone redirect. `event_modifiers_for_ability` extracts the
@@ -9963,6 +9976,7 @@ fn parse_graveyard_redirect_replacement(
         chain
     });
 
+    let optional_outcome = matches!(outcome, Outcome::LibraryTop { optional: true });
     let execute = match outcome {
         Outcome::Exile { .. } => match consequent {
             Some(chain) => redirect.sub_ability(chain),
@@ -9973,6 +9987,20 @@ fn parse_graveyard_redirect_replacement(
         // that chain's tail. No card in the class carries one, and silently
         // dropping it is what this change exists to stop — fail closed instead.
         Outcome::ShuffleBack { .. } if consequent.is_some() => return None,
+        // CR 401.4: a moved object put into a library goes on top unless the
+        // effect says otherwise — the bare redirect is the whole outcome.
+        Outcome::LibraryTop { .. } if consequent.is_some() => return None,
+        // CR 401.4: "on top of its owner's library" — the redirect carries the
+        // position, so the moved object is not left at the default placement.
+        Outcome::LibraryTop { .. } => AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::PutAtLibraryPosition {
+                target: TargetFilter::SelfRef,
+                count: QuantityExpr::Fixed { value: 1 },
+                position: crate::types::ability::LibraryPosition::Top,
+                arranger: None,
+            },
+        ),
         Outcome::ShuffleBack { reveal } => {
             // CR 701.24: shuffle into owner's library. CR 400.3 is the owner-routing
             // authority — TargetFilter::Owner resolves to state.objects[source_id].owner,
@@ -10003,6 +10031,11 @@ fn parse_graveyard_redirect_replacement(
         .execute(execute)
         .destination_zone(Zone::Graveyard)
         .description(original_text.to_string());
+    if optional_outcome {
+        // CR 614.1a + CR 109.5: "you may" — the affected object's controller
+        // chooses whether to apply the replacement.
+        def = def.mode(ReplacementMode::Optional { decline: None });
+    }
     if let Some(filter) = valid_card {
         def = def.valid_card(filter);
     }

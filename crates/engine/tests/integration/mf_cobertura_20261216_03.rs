@@ -175,3 +175,85 @@ fn anthem_of_rakdos_does_nothing_with_a_card_in_hand() {
 fn anthem_of_rakdos_does_not_double_an_opponents_source() {
     assert_eq!(anthem_bolt_damage(P1, 0), 3);
 }
+
+// ---------------------------------------------------------------------------
+// Pulmonic Sliver — "All Slivers have 'If this permanent would be put into a
+// graveyard, you may put it on top of its owner's library instead.'"
+// (CR 614.1a + CR 401.4)
+// ---------------------------------------------------------------------------
+
+const PULMONIC_SLIVER: &str = "All Sliver creatures have flying.\nAll Slivers have \"If this permanent would be put into a graveyard, you may put it on top of its owner's library instead.\"";
+
+#[test]
+fn pulmonic_sliver_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Pulmonic Sliver",
+        &[],
+        &["Creature"],
+        &["Sliver"],
+        PULMONIC_SLIVER,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controla Pulmonic Sliver e `victim` (Sliver ou não); destrói `victim`
+/// e responde `accept` à pergunta da substituição, se houver. Devolve
+/// (zona da vítima, se ela é a carta do topo do grimório, se houve pergunta).
+fn pulmonic_destroy(sliver: bool, accept: bool) -> (Zone, bool, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario
+        .add_creature_from_oracle(P0, "Pulmonic Sliver", 3, 3, PULMONIC_SLIVER)
+        .with_subtypes(vec!["Sliver"]);
+    let victim = {
+        let mut b = scenario.add_creature(P0, "Victim", 2, 2);
+        if sliver {
+            b.with_subtypes(vec!["Sliver"]);
+        }
+        b.id()
+    };
+    scenario.add_card_to_library_top(P0, "Library Filler");
+    let kill = scenario
+        .add_spell_to_hand_from_oracle(P0, "Test Kill", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(kill).target_object(victim).try_resolve();
+    let mut asked = false;
+    for _ in 0..4 {
+        if let WaitingFor::ReplacementChoice { .. } = runner.state().waiting_for {
+            asked = true;
+            runner
+                .act(GameAction::ChooseReplacement {
+                    index: usize::from(!accept),
+                })
+                .expect("answer the replacement");
+        } else {
+            break;
+        }
+    }
+    let zone = runner.state().objects[&victim].zone;
+    // O topo do grimório é a frente do vetor.
+    let on_top = runner.state().players[0].library.front() == Some(&victim);
+    (zone, on_top, asked)
+}
+
+#[test]
+fn pulmonic_sliver_puts_a_dying_sliver_on_top_of_the_library() {
+    assert_eq!(pulmonic_destroy(true, true), (Zone::Library, true, true));
+}
+
+#[test]
+fn pulmonic_sliver_decline_sends_the_sliver_to_the_graveyard() {
+    let (zone, _, asked) = pulmonic_destroy(true, false);
+    assert_eq!((zone, asked), (Zone::Graveyard, true));
+}
+
+#[test]
+fn pulmonic_sliver_does_not_save_a_non_sliver() {
+    let (zone, _, asked) = pulmonic_destroy(false, true);
+    assert_eq!((zone, asked), (Zone::Graveyard, false));
+}

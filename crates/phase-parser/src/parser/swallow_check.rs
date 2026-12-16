@@ -1596,6 +1596,12 @@ fn static_carries_optional_modification(s: &StaticDefinition) -> bool {
         ContinuousModification::GrantStaticAbility { definition } => {
             static_definition_has_optional(definition)
         }
+        // CR 614.1a + CR 109.5: a granted "you may … instead" replacement (Pulmonic
+        // Sliver) carries its optionality in the replacement's own mode.
+        ContinuousModification::GrantReplacement { replacement } => matches!(
+            replacement.mode,
+            ReplacementMode::Optional { .. } | ReplacementMode::MayCost { .. }
+        ),
         _ => false,
     })
 }
@@ -2399,6 +2405,15 @@ fn any_ability_has_replacement_carrier(parsed: &ParsedAbilities) -> bool {
                 .is_some_and(def_tree_has_replacement_carrier)
         })
         || parsed.statics.iter().any(static_is_replacement_carrier)
+        // CR 614.1a: a printed static that grants a quoted "If ~ would …, …
+        // instead" replacement (Pulmonic Sliver) carries the same payload
+        // `parsed.replacements` holds for a printed replacement — presence-based,
+        // like the resolution-granted arm in `def_tree_has_replacement_carrier`.
+        || parsed.statics.iter().any(|s| {
+            s.modifications
+                .iter()
+                .any(|m| matches!(m, ContinuousModification::GrantReplacement { .. }))
+        })
 }
 
 fn def_tree_has_conditional_mana_spell_grant(def: &AbilityDefinition) -> bool {
