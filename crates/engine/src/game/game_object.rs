@@ -6729,10 +6729,32 @@ mod tests {
             bf_obj.room_unlocks.is_some(),
             "a Room on the battlefield carries room_unlocks (CR 709.5c)"
         );
+        // CR 709.5: on the battlefield a Room is characterized by its unlocked
+        // halves only. Entering from outside the stack it is fully locked
+        // (MV 0); each unlocked door adds its own mana value.
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            0,
+            "a fully locked battlefield Room has no mana cost"
+        );
+        let mut bf_obj = bf_obj.clone();
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: false,
+        });
         assert_eq!(
             bf_obj.effective_mana_value(),
             1,
-            "a battlefield Room is gated out of the naive combine (front half MV 1)"
+            "only Bottomless Pool unlocked: its own MV 1, not the naive combine"
+        );
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: true,
+        });
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            6,
+            "both doors unlocked: {{U}} + {{4}}{{U}} = 6"
         );
 
         // In hand: off the battlefield → combines to MV 6 (CR 709.4), even though
