@@ -36613,8 +36613,9 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             baldric.replacements
         );
 
-        // Sibling: Elderscale Wurm's gate parses (the body declines), so the
-        // guard does not take the line — today's static stays.
+        // Sibling: Elderscale Wurm's gate AND body parse, so the line is a gated
+        // life-floor replacement — never the static chain's modification-less
+        // fallback, and never a line-owned gap.
         const ELDERSCALE_LINE: &str = "As long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.";
         let elderscale = parse_oracle_text(
             "Trample\nWhen this creature enters, if your life total is less than 7, your life total becomes 7.\nAs long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.",
@@ -36623,13 +36624,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Wurm".to_string()],
         );
+        assert!(elderscale.statics.is_empty(), "{:?}", elderscale.statics);
         assert!(
-            elderscale
-                .statics
-                .iter()
-                .any(|s| s.description.as_deref() == Some(ELDERSCALE_LINE)),
+            elderscale.replacements.iter().any(|r| r.condition.is_some()
+                && matches!(
+                    r.damage_modification,
+                    Some(DamageModification::LifeFloor { minimum: 7 })
+                )),
             "{:?}",
-            elderscale.statics
+            elderscale.replacements
         );
         assert!(
             elderscale
