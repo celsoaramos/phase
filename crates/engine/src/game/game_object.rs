@@ -3120,6 +3120,26 @@ impl GameObject {
                 return front.mana_cost.mana_value();
             }
         }
+        // CR 709.5: a Room on the battlefield is characterized by its UNLOCKED
+        // halves — its mana value is the total of the unlocked doors' mana
+        // values (both unlocked → the sum; neither → 0, a locked half has no
+        // mana cost). Reading the live face's cost alone kept a fully unlocked
+        // Walk-In Closet // Forgotten Cellar at 3, so Bello, Bard of the
+        // Brambles never animated it (relato da mesa de 16/12/2026).
+        if self.zone == Zone::Battlefield && !self.face_down {
+            if let Some(unlocks) = self.room_unlocks {
+                let halves = crate::game::room::effective_room_halves(self);
+                let left = unlocks
+                    .is_unlocked(RoomDoor::Left)
+                    .then(|| halves.left.mana_cost.mana_value())
+                    .unwrap_or(0);
+                let right = unlocks
+                    .is_unlocked(RoomDoor::Right)
+                    .then(|| halves.right.as_ref().map_or(0, |h| h.mana_cost.mana_value()))
+                    .unwrap_or(0);
+                return left + right;
+            }
+        }
         match self.split_half_to_combine(self.zone) {
             // CR 202.3e: X = 0 off the stack, so `mana_value()` (X treated as 0)
             // on each half is the correct combined off-stack mana value. A fused
@@ -6709,10 +6729,32 @@ mod tests {
             bf_obj.room_unlocks.is_some(),
             "a Room on the battlefield carries room_unlocks (CR 709.5c)"
         );
+        // CR 709.5: on the battlefield a Room is characterized by its unlocked
+        // halves only. Entering from outside the stack it is fully locked
+        // (MV 0); each unlocked door adds its own mana value.
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            0,
+            "a fully locked battlefield Room has no mana cost"
+        );
+        let mut bf_obj = bf_obj.clone();
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: false,
+        });
         assert_eq!(
             bf_obj.effective_mana_value(),
             1,
-            "a battlefield Room is gated out of the naive combine (front half MV 1)"
+            "only Bottomless Pool unlocked: its own MV 1, not the naive combine"
+        );
+        bf_obj.room_unlocks = Some(RoomUnlockState {
+            left_unlocked: true,
+            right_unlocked: true,
+        });
+        assert_eq!(
+            bf_obj.effective_mana_value(),
+            6,
+            "both doors unlocked: {{U}} + {{4}}{{U}} = 6"
         );
 
         // In hand: off the battlefield → combines to MV 6 (CR 709.4), even though
