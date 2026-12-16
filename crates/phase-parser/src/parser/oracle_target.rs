@@ -14526,9 +14526,30 @@ fn parse_zone_suffix_nom(
     //   10 continue the list — a disjoint partition. So a continuation that is
     //   not a zone phrase ends the list and leaves the "and" unconsumed for the
     //   caller.
+    //
+    // * "and <plural zone noun>" with no preposition of its own shares the head's
+    //   preposition and qualifier: Worldfire's "exile all cards from all hands
+    //   and graveyards". Only the bare PLURAL nouns ("hands", "graveyards",
+    //   "libraries") qualify — none of them is a verb, so "from a graveyard and
+    //   exile it" (where "exile" is the next instruction) cannot be misread.
+    let head_qual = head.0.clone();
     let (i, tail) = many0(alt((
         preceded(tag(" or "), cut(parse_zone_phrase_entry)),
         preceded(tag(" and "), parse_zone_phrase_entry),
+        preceded(
+            tag(" and "),
+            map(
+                terminated(
+                    alt((
+                        value(Zone::Hand, tag("hands")),
+                        value(Zone::Graveyard, tag("graveyards")),
+                        value(Zone::Library, tag("libraries")),
+                    )),
+                    peek_zone_boundary,
+                ),
+                |zone| (head_qual.clone(), zone),
+            ),
+        ),
     )))
     .parse(i)?;
 

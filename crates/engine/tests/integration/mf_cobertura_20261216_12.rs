@@ -90,6 +90,10 @@ fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
         .is_ok()
 }
 
+fn power_of(runner: &GameRunner, id: ObjectId) -> i32 {
+    runner.state().objects[&id].power.unwrap_or_default()
+}
+
 fn free() -> ManaCost {
     ManaCost::Cost {
         shards: vec![],
@@ -274,4 +278,116 @@ fn ordinary_replacement_is_not_reported_as_game_end_gap() {
         !gaps.iter().any(|g| g == "Replacement:game_end_stub"),
         "gaps: {gaps:?}"
     );
+}
+
+// ---------------------------------------------------------------------------
+// "Create a … creature token. It has "This token's power and toughness are
+// each equal to …"" (Ajani Goldmane, Daxos the Returned, Saproling Burst).
+// CR 111.4 + CR 604.3.
+// ---------------------------------------------------------------------------
+
+const AVATAR: &str = "Create a white Avatar creature token. It has \"This token's power and toughness are each equal to your life total.\"";
+
+#[test]
+fn token_with_quoted_cda_sentence_has_no_coverage_gaps() {
+    for (name, types, text) in [
+        ("Avatar Test", &["Sorcery"][..], AVATAR),
+        (
+            "Daxos Test",
+            &["Sorcery"][..],
+            "Create a white and black Spirit enchantment creature token. It has \"This creature's power and toughness are each equal to the number of experience counters you have.\"",
+        ),
+    ] {
+        let gaps = gaps_with_subtypes(name, &[], types, &[], text);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+}
+
+fn cast_sorcery(text: &str) -> GameRunner {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Test Sorcery", false, text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "cast");
+    answer_prompts(&mut runner);
+    runner
+}
+
+fn p0_tokens(runner: &GameRunner) -> Vec<ObjectId> {
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| state.objects[id].is_token && state.objects[id].controller == P0)
+        .collect()
+}
+
+#[test]
+fn avatar_token_tracks_its_controllers_life_total() {
+    let mut runner = cast_sorcery(AVATAR);
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1, "uma ficha Avatar");
+    let avatar = tokens[0];
+    let life = runner.state().players[0].life;
+    assert_eq!(power_of(&runner, avatar), life, "P = vida");
+    runner.state_mut().players[0].life = 7;
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert_eq!(power_of(&runner, avatar), 7, "acompanha a vida");
+    assert_eq!(
+        runner.state().objects[&avatar].toughness.unwrap_or_default(),
+        7
+    );
+}
+
+#[test]
+fn unquoted_it_has_keyword_sentence_is_not_folded() {
+    let runner = cast_sorcery("Create a 1/1 white Spirit creature token. It has flying.");
+    let tokens = p0_tokens(&runner);
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(power_of(&runner, tokens[0]), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Worldfire — "Exile all cards from all hands and graveyards." (CR 400.1)
+// ---------------------------------------------------------------------------
+
+const WORLDFIRE: &str = "Exile all permanents. Exile all cards from all hands and graveyards. Each player's life total becomes 1.";
+
+#[test]
+fn worldfire_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Worldfire", &[], &["Sorcery"], &[], WORLDFIRE);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn worldfire_empties_hands_and_graveyards_but_not_libraries() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P0, "Bear", 2, 2);
+    scenario.add_card_to_hand(P0, "Kept In Hand");
+    scenario.add_card_to_hand(P1, "Opp Hand");
+    scenario.add_land_to_graveyard(P1, "Opp Grave");
+    scenario.add_card_to_library_top(P1, "Opp Library");
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Worldfire", false, WORLDFIRE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "cast Worldfire");
+    answer_prompts(&mut runner);
+    let state = runner.state();
+    assert!(state.battlefield.is_empty(), "campo vazio");
+    for p in 0..2 {
+        assert!(state.players[p].hand.is_empty(), "mão {p} vazia");
+        assert_eq!(state.players[p].life, 1, "vida {p} = 1");
+    }
+    assert!(
+        state.players[1].graveyard.is_empty(),
+        "cemitério do oponente vazio"
+    );
+    assert_eq!(state.players[1].library.len(), 1, "grimório fica");
 }

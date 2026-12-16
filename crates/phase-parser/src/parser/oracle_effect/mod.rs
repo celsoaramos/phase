@@ -51015,6 +51015,36 @@ pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefi
 /// into explicit gaps.
 pub(crate) const DIFFERENCE_ANAPHOR_VARIABLE: &str = "difference";
 
+/// CR 111.4 + CR 604.3: "Create a white Avatar creature token. It has "This
+/// token's power and toughness are each equal to your life total."" (Ajani
+/// Goldmane, Daxos the Returned, Saproling Burst). The second sentence names
+/// the ability the created token has — the same token the one-sentence form
+/// "Create a white Avatar creature token with "…"" describes, which the token
+/// grammar already reads (quoted abilities, and a characteristic-defining P/T
+/// in place of a printed one). Read apart, the creation has no P/T and fails,
+/// and the "It has" sentence grants the ability to the source instead. Fold
+/// the sentence into the creation when it is a quoted grant that follows a
+/// single created token in the same chain; anything else ("It has flying.",
+/// "They have …") is left as written.
+fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
+    const MARKER: &str = " token. it has \"";
+    let lower = text.to_ascii_lowercase();
+    let at = lower.find(MARKER)?;
+    let sentence_start = lower[..at].rfind(". ").map_or(0, |i| i + 2);
+    let sentence = &lower[sentence_start..at];
+    let creates = sentence.split_whitespace().any(|word| word == "create");
+    if !creates {
+        return None;
+    }
+    let token_end = at + " token".len();
+    let quote_start = at + MARKER.len() - 1;
+    Some(format!(
+        "{} with {}",
+        &text[..token_end],
+        &text[quote_start..]
+    ))
+}
+
 /// CR 608.2c + CR 109.5: "If fewer than two cards were discarded this way, you
 /// draw cards equal to the difference" (Skull Raid). "You" is the controller,
 /// which is the imperative default, and the subject-less body is the shape
@@ -56681,6 +56711,8 @@ fn parse_effect_chain_ir_body(
     if let Some(ir) = parse_reciprocal_graveyard_choice_ir(text, kind) {
         return ir;
     }
+    let merged_token_grant = merge_token_quoted_grant_sentence(text);
+    let text = merged_token_grant.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     if let Some((effect, rest)) = nom_on_lower(text, &lower, |input| {
         imperative::parse_arrange_library_top(input, ctx)
