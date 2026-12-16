@@ -503,9 +503,14 @@ pub(crate) enum ContinuationAst {
     /// `source_rider = Some(CounterSourceRider::LosesAbilities { .. })` on the
     /// preceding `Effect::Counter` (Tishana's Tidebinder). `source_filter` is
     /// the parsed type list (`None` for the untyped "a permanent's ability").
+    ///
+    /// `duration` is `None` for the presence-bound Tidebinder reading; Trickbind's
+    /// "activated abilities of that permanent can't be activated this turn"
+    /// carries `UntilEndOfTurn`.
     CounterSourceStatic {
         source_static: Box<StaticDefinition>,
         source_filter: Option<Box<TargetFilter>>,
+        duration: Option<crate::types::ability::Duration>,
     },
     /// CR 608.2c: the Tidebinder-shaped rider clause whose type list cannot be
     /// read. Lowers the preceding `Effect::Counter` to a strict-failure marker

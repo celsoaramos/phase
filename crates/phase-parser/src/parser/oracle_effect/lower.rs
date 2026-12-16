@@ -11528,6 +11528,19 @@ pub(crate) fn strip_optional_target_prefix(text: &str) -> (&str, Option<MultiTar
 
 pub(crate) fn parse_multi_target_count_expr(input: &str) -> OracleResult<'_, QuantityExpr> {
     alt((
+        // CR 107.3 + CR 601.2c: "up to twice X target cards" (Erebos's
+        // Intervention) — the target count is X doubled, X announced at cast.
+        value(
+            QuantityExpr::Multiply {
+                factor: 2,
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::Variable {
+                        name: "X".to_string(),
+                    },
+                }),
+            },
+            tag("twice x"),
+        ),
         value(
             QuantityExpr::Ref {
                 qty: QuantityRef::Variable {

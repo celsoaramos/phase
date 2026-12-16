@@ -51038,6 +51038,14 @@ fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
     }
     let token_end = at + " token".len();
     let quote_start = at + MARKER.len() - 1;
+    // CR 201.5a: a quoted body that names the card itself ("… fade counters on
+    // Saproling Burst") reads the GRANTING object, which only the separate
+    // "It has" grant carries; folding it into the token would lose that
+    // referent, so that shape keeps its own reading.
+    let quoted = &text[quote_start..];
+    if quoted.contains(crate::parser::oracle_util::GRANTING_SELF_PLACEHOLDER) {
+        return None;
+    }
     Some(format!(
         "{} with {}",
         &text[..token_end],
