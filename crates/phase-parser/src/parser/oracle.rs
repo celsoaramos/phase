@@ -1383,6 +1383,13 @@ fn try_parse_graveyard_keyword_static_with_continuation(line: &str) -> Option<St
     Some(def)
 }
 
+/// CR 611.3a: a `Continuous` static that changes nothing — no modification,
+/// no grant — is the shell the "as long as" gate leaves when its body is not a
+/// static at all.
+fn is_empty_continuous_shell(def: &StaticDefinition) -> bool {
+    matches!(def.mode, StaticMode::Continuous) && def.modifications.is_empty()
+}
+
 /// Returns every `StaticDefinition` produced by `line`, with the
 /// graveyard-keyword-continuation front door checked first (CR 702.99 etc.)
 /// and then delegating to `parse_static_line_multi` so compound forms
@@ -1429,7 +1436,28 @@ fn parse_static_line_with_graveyard_keyword_continuation(
             defs, raw, card_name,
         );
     }
+    // CR 614.1a + CR 611.3a: "As long as …, if <event> would …, <change>
+    // instead" (Anthem of Rakdos) is a conditional REPLACEMENT. The static
+    // parser reads only the "as long as" gate and returns an empty `Continuous`
+    // shell that changes nothing; returning it would drop the replacement, so
+    // the line goes on to the replacement tier instead.
+    if !defs.is_empty()
+        && defs.iter().all(is_empty_continuous_shell)
+        && is_conditional_replacement_body(line)
+    {
+        defs.clear();
+    }
     defs
+}
+
+/// "… if … would …, … instead" after an "as long as" gate.
+fn is_conditional_replacement_body(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    let scan = crate::parser::oracle_nom::primitives::scan_contains;
+    scan(&lower, "as long as ")
+        && scan(&lower, "if ")
+        && scan(&lower, "would ")
+        && scan(&lower, "instead")
 }
 
 /// CR 614.6 + CR 701.26b: A single `<subject> can't <P1> and can't <P2>`
