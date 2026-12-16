@@ -684,7 +684,7 @@ fn parse_modal_count_remainder(remainder: &str) -> Option<ModalCountSpec> {
         })
 }
 
-fn is_modal_header_text(lower: &str) -> bool {
+pub(super) fn is_modal_header_text(lower: &str) -> bool {
     let lower = lower.trim();
     // Chooser-prefixed header (CR 700.2e): `you choose …` / `an opponent
     // chooses …`. Accept only when the post-prefix remainder is a genuine
