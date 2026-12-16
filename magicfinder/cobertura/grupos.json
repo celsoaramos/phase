@@ -39,72 +39,12 @@
    "tambem_em": []
   },
   {
-   "grupo": 4,
-   "frase": "[−N]: heist! - exile the top N cards of target opponent's library. until end of turn, you may play those cards, and mana of any type can be spent to cast them",
-   "exemplo": "[−2]: Heist! — Exile the top two cards of target opponent's library. Until end of turn, you may play those cards, and mana of any type can be spent to cast them.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 5,
-   "frase": "[−N]: pass go - create N T tokens",
-   "exemplo": "[−40]: Pass Go — Create 200 Treasure tokens.",
-   "cartas": [],
-   "tambem_em": [
-    "Mr. Monopoly, On the Go"
-   ]
-  },
-  {
-   "grupo": 6,
-   "frase": "[−N]: shut down! - destroy target T",
-   "exemplo": "[−4]: Shut Down! — Destroy target artifact.",
-   "cartas": [],
-   "tambem_em": [
-    "Mr. Monopoly, On the Go"
-   ]
-  },
-  {
    "grupo": 7,
    "frase": "{M}, {M}: put a N/N counter on each T with a tail target player controls. stare down up to N target T until end of turn",
    "exemplo": "{1}, {T}: Put a +1/+1 counter on each creature with a tail target player controls. Stare down up to one target creature until end of turn.",
    "cartas": [
     "Fluttershy"
    ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 8,
-   "frase": "{M}, sacrifice a T: distribute the sacrificed T's keyword abilities among any number of other target T until end of turn. if it's december, you gain N life for each of those keywords",
-   "exemplo": "{B}, Sacrifice a creature: Distribute the sacrificed creature's keyword abilities among any number of other target creatures until end of turn. If it's December, you gain 1 life for each of those keywords.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 9,
-   "frase": "{M}: refill your mug with a festive drink",
-   "exemplo": "{T}: Refill your mug with a festive drink.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 10,
-   "frase": "~ and other animals you control have the chosen ability",
-   "exemplo": "~ and other animals you control have the chosen ability.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 11,
-   "frase": "~ enters with a sealed magic booster pack under it",
-   "exemplo": "~ enters with a sealed Magic booster pack under it.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 12,
-   "frase": "~ is indestructible",
-   "exemplo": "~ is indestructible.",
-   "cartas": [],
    "tambem_em": []
   },
   {
@@ -117,44 +57,12 @@
    "tambem_em": []
   },
   {
-   "grupo": 14,
-   "frase": "ask target opponent if they remembered to get you a present. if they say yes, they put a card they own from outside the game into your hand. otherwise, you gain control of target T they control",
-   "exemplo": "Ask target opponent if they remembered to get you a present. If they say yes, they put a card they own from outside the game into your hand. Otherwise, you gain control of target permanent they control.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 15,
-   "frase": "at the end of your turn, ~ deals N damage to you",
-   "exemplo": "At the end of your turn, ~ deals 7 damage to you.",
-   "cartas": [],
-   "tambem_em": [
-    "Fruitcake Elemental"
-   ]
-  },
-  {
-   "grupo": 16,
-   "frase": "choose a keyword on an animal T on the battlefield",
-   "exemplo": "choose a keyword on an animal creature on the battlefield",
-   "cartas": [],
-   "tambem_em": [
-    "Heroes of Bloomburrow"
-   ]
-  },
-  {
    "grupo": 17,
    "frase": "choose a random nonland magic card name",
    "exemplo": "choose a random nonland Magic card name",
    "cartas": [
     "Discord, Lord of Disharmony"
    ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 18,
-   "frase": "decorated cards in your hand have miracle {M}",
-   "exemplo": "Decorated cards in your hand have miracle {S}.",
-   "cartas": [],
    "tambem_em": []
   },
   {
@@ -176,40 +84,12 @@
    "tambem_em": []
   },
   {
-   "grupo": 21,
-   "frase": "eat it",
-   "exemplo": "eat it",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 22,
-   "frase": "eat some T",
-   "exemplo": "Eat some food",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
    "grupo": 23,
    "frase": "everypony's invited - your party consists of each T you control, and your party is always full",
    "exemplo": "Everypony's Invited — Your party consists of each creature you control, and your party is always full.",
    "cartas": [
     "Pinkie Pie"
    ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 24,
-   "frase": "evoke-celebrate an opponent",
-   "exemplo": "Evoke—Celebrate an opponent.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 25,
-   "frase": "family gathering - each T target player controls deals damage equal to its power to another random T that player controls",
-   "exemplo": "Family gathering — Each creature target player controls deals damage equal to its power to another random creature that player controls.",
-   "cartas": [],
    "tambem_em": []
   },
   {
@@ -222,90 +102,12 @@
    "tambem_em": []
   },
   {
-   "grupo": 27,
-   "frase": "hum that many notes of a festive song",
-   "exemplo": "hum that many notes of a festive song",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 28,
-   "frase": "if you control N or more decorated T, you win the game",
-   "exemplo": "if you control twelve or more decorated permanents, you win the game",
-   "cartas": [],
-   "tambem_em": [
-    "Topdeck the Halls"
-   ]
-  },
-  {
-   "grupo": 29,
-   "frase": "if you have a drink 'stache, put N N/N counters on each T you control",
-   "exemplo": "if you have a drink 'stache, put two +1/+1 counters on each creature you control",
-   "cartas": [],
-   "tambem_em": [
-    "Eggnogger's 'Stache"
-   ]
-  },
-  {
-   "grupo": 30,
-   "frase": "if you're eating, create a N/N colorless T token with flying. use T to represent the token",
-   "exemplo": "if you're eating, create a 1/1 colorless Thopter artifact creature token with flying. Use food to represent the token",
-   "cartas": [],
-   "tambem_em": [
-    "Thopter Pie Network"
-   ]
-  },
-  {
    "grupo": 31,
    "frase": "lose N life for each T or ability that caused N or more players to guess or to group cards or T into a pile",
    "exemplo": "lose 2 life for each spell or ability that caused one or more players to guess or to group cards or permanents into a pile",
    "cartas": [
     "The Celestial Toymaker"
    ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 32,
-   "frase": "pitch the titles of up to N holiday-themed sequels to target T. copy that T for each title pitched, except the copy has that name. you may choose new targets for the copies",
-   "exemplo": "Pitch the titles of up to X holiday-themed sequels to target spell. Copy that spell for each title pitched, except the copy has that name. You may choose new targets for the copies.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 33,
-   "frase": "precious",
-   "exemplo": "Precious",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 34,
-   "frase": "put a T card from your hand into play under target opponent's control. that T attacks each turn if able . . . and always attacks its controller",
-   "exemplo": "Put a creature card from your hand into play under target opponent's control. That creature attacks each turn if able . . . and always attacks its controller.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 35,
-   "frase": "sonic rainboom - {M}: if you're at least N% cool, add {M}, draw a card, and reset your coolness",
-   "exemplo": "Sonic Rainboom — {T}: If you're at least 100% cool, add {W}{U}{B}{R}{G}, draw a card, and reset your coolness.",
-   "cartas": [],
-   "tambem_em": [
-    "Rainbow Dash"
-   ]
-  },
-  {
-   "grupo": 36,
-   "frase": "spend this mana only on T and abilities that put tokens onto the battlefield",
-   "exemplo": "Spend this mana only on spells and abilities that put tokens onto the battlefield",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 37,
-   "frase": "target T you control climbs into ~. you slide them on their merry way. if the T stayed on, it deals damage equal to its toughness to each other T touched during the slide",
-   "exemplo": "Target creature you control climbs into ~. You slide them on their merry way. If the creature stayed on, it deals damage equal to its toughness to each other creature touched during the slide.",
-   "cartas": [],
    "tambem_em": []
   },
   {
@@ -318,15 +120,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 39,
-   "frase": "unwrap the booster pack",
-   "exemplo": "unwrap the booster pack",
-   "cartas": [],
-   "tambem_em": [
-    "Stocking Tiger"
-   ]
-  },
-  {
    "grupo": 40,
    "frase": "up to N target card of the other type from your graveyard",
    "exemplo": "up to one target card of the other type from your graveyard",
@@ -334,22 +127,6 @@
     "Gale, Waterdeep Prodigy"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 41,
-   "frase": "whenever you sacrifice a T by eating it, exile the top card of your library. you may play that card this turn",
-   "exemplo": "Whenever you sacrifice a Food by eating it, exile the top card of your library. You may play that card this turn.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 42,
-   "frase": "you may spend mana as though it were mana of any color to cast T you don't own or to activate abilities of T you control but don't own",
-   "exemplo": "You may spend mana as though it were mana of any color to cast spells you don't own or to activate abilities of permanents you control but don't own.",
-   "cartas": [],
-   "tambem_em": [
-    "Nathan Drake, Treasure Hunter"
-   ]
   },
   {
    "grupo": 43,
@@ -424,10 +201,8 @@
     "Diligent Zookeeper",
     "Ellywick Tumblestrum",
     "Embodiment of Agonies",
-    "Exquisite Archangel",
     "Hama, the Bloodbender",
     "Hunted by The Family",
-    "Isildur's Fateful Strike",
     "Minthara, Merciless Soul",
     "Rofellos's Gift",
     "Soulfire Eruption",
@@ -465,15 +240,6 @@
     "Sigarda's Splendor"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 51,
-   "frase": "draw a card if your life total is greater than or equal to the last noted life total for ~",
-   "exemplo": "draw a card if your life total is greater than or equal to the last noted life total for ~",
-   "cartas": [],
-   "tambem_em": [
-    "Sigarda's Splendor"
-   ]
   },
   {
    "grupo": 52,
@@ -539,7 +305,6 @@
     "Midnight Crusader Shuttle",
     "Nalfeshnee",
     "Sex Appeal",
-    "The Golden Throne",
     "Titania's Song"
    ],
    "tambem_em": [
@@ -580,16 +345,6 @@
     "Falkenrath Gorger"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 60,
-   "frase": "lacuna: Replacement:as_enters_projection",
-   "sem_frase": true,
-   "exemplo": "Replacement:as_enters_projection",
-   "cartas": [],
-   "tambem_em": [
-    "Riders of Gavony"
-   ]
   },
   {
    "grupo": 61,
@@ -646,14 +401,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 67,
-   "frase": "lacuna: Effect:departure_attachment_relation",
-   "sem_frase": true,
-   "exemplo": "Effect:departure_attachment_relation",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
    "grupo": 68,
    "frase": "[+N]: until your next turn, prevent all damage that would be dealt to and dealt by target T an opponent controls",
    "exemplo": "[+1]: Until your next turn, prevent all damage that would be dealt to and dealt by target permanent an opponent controls.",
@@ -679,15 +426,6 @@
     "Goldberry, River-Daughter"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 71,
-   "frase": "{M}: move a counter of each kind not on ~ from another target T you control onto ~",
-   "exemplo": "{T}: Move a counter of each kind not on ~ from another target permanent you control onto ~.",
-   "cartas": [],
-   "tambem_em": [
-    "Goldberry, River-Daughter"
-   ]
   },
   {
    "grupo": 72,
@@ -861,15 +599,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 91,
-   "frase": "your devotion to each color and each combination of colors is increased by N",
-   "exemplo": "Your devotion to each color and each combination of colors is increased by one.",
-   "cartas": [],
-   "tambem_em": [
-    "Altar of the Pantheon"
-   ]
-  },
-  {
    "grupo": 92,
    "frase": "{M}: when you next activate an ability that isn't a mana ability this turn by spending N or more mana to activate it, copy that ability. you may choose new targets for the copy",
    "exemplo": "{T}: When you next activate an ability that isn't a mana ability this turn by spending four or more mana to activate it, copy that ability. You may choose new targets for the copy.",
@@ -912,15 +641,6 @@
    "cartas": [
     "Sigarda's Vanguard",
     "Sigardian Zealot"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 97,
-   "frase": "[−N]: create a white T token. it has \"~'s power and toughness are each equal to your life total.\"",
-   "exemplo": "[−6]: Create a white Avatar creature token. It has \"~'s power and toughness are each equal to your life total.\"",
-   "cartas": [
-    "Ajani Goldmane"
    ],
    "tambem_em": []
   },
@@ -994,27 +714,6 @@
    "cartas": [
     "Burn at the Stake"
    ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 106,
-   "frase": "~ is all colors. this ability doesn't affect its color identity",
-   "exemplo": "~ is all colors. This ability doesn't affect its color identity.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 107,
-   "frase": "~ isn't legendary if it's a token",
-   "exemplo": "~ isn't legendary if it's a token.",
-   "cartas": [],
-   "tambem_em": []
-  },
-  {
-   "grupo": 108,
-   "frase": "activated abilities of that T can't be activated",
-   "exemplo": "activated abilities of that permanent can't be activated",
-   "cartas": [],
    "tambem_em": []
   },
   {
@@ -1171,15 +870,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 126,
-   "frase": "gain life equal to the greatest power among T cards put into your graveyard this way",
-   "exemplo": "gain life equal to the greatest power among creature cards put into your graveyard this way",
-   "cartas": [
-    "Discerning Taste"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 127,
    "frase": "get N {M}, where N is that excess damage",
    "exemplo": "get X {E}, where X is that excess damage",
@@ -1194,15 +884,6 @@
    "exemplo": "Gift an Octopus",
    "cartas": [
     "Octomancer"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 129,
-   "frase": "graveyards",
-   "exemplo": "graveyards",
-   "cartas": [
-    "Worldfire"
    ],
    "tambem_em": []
   },
@@ -1344,15 +1025,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 145,
-   "frase": "N-N | you choose which T block this turn and how those T block",
-   "exemplo": "15—20 | You choose which creatures block this turn and how those creatures block.",
-   "cartas": [],
-   "tambem_em": [
-    "Berserker's Frenzy"
-   ]
-  },
-  {
    "grupo": 146,
    "frase": "put a number of N/N counters on it equal to the number of colors it is",
    "exemplo": "put a number of +1/+1 counters on it equal to the number of colors it is",
@@ -1398,15 +1070,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 151,
-   "frase": "roll N d20 and ignore the lower roll",
-   "exemplo": "Roll two d20 and ignore the lower roll.",
-   "cartas": [],
-   "tambem_em": [
-    "Berserker's Frenzy"
-   ]
-  },
-  {
    "grupo": 152,
    "frase": "spend only mana produced by T to cast ~",
    "exemplo": "Spend only mana produced by creatures to cast this spell.",
@@ -1430,24 +1093,6 @@
    "exemplo": "creatures your opponents control enter tapped",
    "cartas": [
     "Cone of Cold"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 155,
-   "frase": "T your team controls have double strike",
-   "exemplo": "Dragons your team controls have double strike.",
-   "cartas": [
-    "Sylvia Brightspear"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 156,
-   "frase": "T your team controls have haste",
-   "exemplo": "Warriors your team controls have haste.",
-   "cartas": [
-    "Rushblade Commander"
    ],
    "tambem_em": []
   },
@@ -1551,15 +1196,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 168,
-   "frase": "where N is the amount of {M} you have",
-   "exemplo": "where X is the amount of {E} you have",
-   "cartas": [
-    "Razorfield Ripper"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 169,
    "frase": "where N is the number of T that were put into graveyards from the battlefield this turn",
    "exemplo": "where X is the number of artifacts that were put into graveyards from the battlefield this turn",
@@ -1587,15 +1223,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 172,
-   "frase": "you choose which T block this turn and how those T block",
-   "exemplo": "You choose which creatures block this turn and how those creatures block.",
-   "cartas": [],
-   "tambem_em": [
-    "Master Warcraft"
-   ]
-  },
-  {
    "grupo": 173,
    "frase": "you may look at an additional N cards each time you surveil",
    "exemplo": "You may look at an additional two cards each time you surveil.",
@@ -1617,20 +1244,6 @@
     "Varchild's War-Riders"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 175,
-   "frase": "lacuna: Keyword:CumulativeUpkeepUnsupportedCost",
-   "sem_frase": true,
-   "exemplo": "Keyword:CumulativeUpkeep",
-   "cartas": [],
-   "tambem_em": [
-    "Sheltering Ancient",
-    "Herald of Leshrac",
-    "Jötun Grunt",
-    "Karplusan Minotaur",
-    "Varchild's War-Riders"
-   ]
   },
   {
    "grupo": 176,
@@ -1666,10 +1279,7 @@
    "exemplo": "ParseWarning:target-fallback",
    "cartas": [
     "Karai, Future of the Foot",
-    "Balthier and Fran",
-    "Chandra, Fire of Kaladesh",
-    "Cut Short",
-    "Stunning Reversal"
+    "Balthier and Fran"
    ],
    "tambem_em": [
     "Jaya's Phoenix"
@@ -2026,15 +1636,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 216,
-   "frase": "activate loyalty abilities of ~ N this turn rather than only N",
-   "exemplo": "activate loyalty abilities of ~ twice this turn rather than only once",
-   "cartas": [
-    "Kaito, Dancing Shadow"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 217,
    "frase": "activate only if an oil counter was removed from a T you controlled this turn or a T with an oil counter on it was put into a graveyard",
    "exemplo": "Activate only if an oil counter was removed from a permanent you controlled this turn or a permanent with an oil counter on it was put into a graveyard",
@@ -2107,15 +1708,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 225,
-   "frase": "as you create your deck, circle N of the colors below",
-   "exemplo": "As you create your deck, circle two of the colors below.",
-   "cartas": [],
-   "tambem_em": [
-    "Cryptic Spires"
-   ]
-  },
-  {
    "grupo": 226,
    "frase": "at the beginning of your next N main phase, add N mana in any combination of colors, where N is that T's mana value",
    "exemplo": "At the beginning of your next first main phase, add X mana in any combination of colors, where X is that spell's mana value",
@@ -2150,15 +1742,6 @@
     "Suncleanser"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 230,
-   "frase": "can't have counters put on it",
-   "exemplo": "can't have counters put on it",
-   "cartas": [],
-   "tambem_em": [
-    "Suncleanser"
-   ]
   },
   {
    "grupo": 231,
@@ -2575,29 +2158,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 277,
-   "frase": "if N is N, scry N, then draw a card. if N is N, you may choose a player. they return a T they control to its owner's hand. if N is N, create a N/N blue and red T token",
-   "exemplo": "If X is 1, scry 1, then draw a card.\nIf X is 2, you may choose a player. They return a creature they control to its owner's hand.\nIf X is 3, create a 4/4 blue and red Elemental creature token.",
-   "cartas": [],
-   "tambem_em": [
-    "Multiple Choice"
-   ]
-  },
-  {
    "grupo": 278,
    "frase": "if N or more T were sacrificed to activate it, you may copy that ability. you may choose new targets for the copy",
    "exemplo": "if one or more permanents were sacrificed to activate it, you may copy that ability. You may choose new targets for the copy",
    "cartas": [
     "Ashnod the Uncaring"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 279,
-   "frase": "if T entered this turn, he phases out",
-   "exemplo": "if Kaito entered this turn, he phases out",
-   "cartas": [
-    "Kaito Shizuki"
    ],
    "tambem_em": []
   },
@@ -2663,15 +2228,6 @@
     "Melira, the Living Cure"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 287,
-   "frase": "if you would roll N or more N-sided dice, instead roll them and you may exchange N result with ~'s base power or base toughness",
-   "exemplo": "If you would roll one or more six-sided dice, instead roll them and you may exchange one result with ~'s base power or base toughness.",
-   "cartas": [],
-   "tambem_em": [
-    "Vedalken Squirrel-Whacker"
-   ]
   },
   {
    "grupo": 288,
@@ -2796,42 +2352,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 301,
-   "frase": "N-N | ~ deals damage equal to its power to defending player",
-   "exemplo": "10—19 | ~ deals damage equal to its power to defending player.",
-   "cartas": [],
-   "tambem_em": [
-    "Iron Mastiff"
-   ]
-  },
-  {
-   "grupo": 302,
-   "frase": "N-N | ~ deals damage equal to its power to you",
-   "exemplo": "1—9 | ~ deals damage equal to its power to you.",
-   "cartas": [],
-   "tambem_em": [
-    "Iron Mastiff"
-   ]
-  },
-  {
-   "grupo": 303,
-   "frase": "note N of its T types that hasn't been noted for ~'s journal",
-   "exemplo": "note one of its creature types that hasn't been noted for ~'s Journal",
-   "cartas": [],
-   "tambem_em": [
-    "Volo, Itinerant Scholar"
-   ]
-  },
-  {
-   "grupo": 304,
-   "frase": "only your opponents may activate this ability and only if they see ~",
-   "exemplo": "Only your opponents may activate this ability and only if they see ~",
-   "cartas": [],
-   "tambem_em": [
-    "Entirely Normal Armchair"
-   ]
-  },
-  {
    "grupo": 305,
    "frase": "or T you control",
    "exemplo": "land",
@@ -2839,15 +2359,6 @@
     "Soul Diviner"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 306,
-   "frase": "pay N {M}",
-   "exemplo": "Pay X {A}",
-   "cartas": [],
-   "tambem_em": [
-    "Acornelia, Fashionable Filcher"
-   ]
   },
   {
    "grupo": 307,
@@ -2895,15 +2406,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 312,
-   "frase": "put a N/N counter on your ring-bearer",
-   "exemplo": "put a +1/+1 counter on your Ring-bearer",
-   "cartas": [
-    "Galadriel, Elven-Queen"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 313,
    "frase": "put the same number of each kind of counter on that T",
    "exemplo": "put the same number of each kind of counter on that creature",
@@ -2938,24 +2440,6 @@
     "Garza's Assassin"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 317,
-   "frase": "remove a number of loyalty counters equal to that card's mana value from ~",
-   "exemplo": "Remove a number of loyalty counters equal to that card's mana value from ~",
-   "cartas": [
-    "Jace, Mirror Mage"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 318,
-   "frase": "remove a time counter from each other card you own in exile",
-   "exemplo": "remove a time counter from each other card you own in exile",
-   "cartas": [],
-   "tambem_em": [
-    "Alaundo the Seer"
-   ]
   },
   {
    "grupo": 319,
@@ -3021,15 +2505,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 326,
-   "frase": "roll a d20 for each player being attacked and ignore all but the highest roll",
-   "exemplo": "roll a d20 for each player being attacked and ignore all but the highest roll",
-   "cartas": [],
-   "tambem_em": [
-    "Iron Mastiff"
-   ]
-  },
-  {
    "grupo": 327,
    "frase": "search the top N of your library, rounded up, for a card. put that card into your hand, then shuffle",
    "exemplo": "Search the top third of your library, rounded up, for a card. Put that card into your hand, then shuffle.",
@@ -3075,15 +2550,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 332,
-   "frase": "shuffle their libraries",
-   "exemplo": "shuffle their libraries",
-   "cartas": [
-    "Void Stalker"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 333,
    "frase": "shuffle your library, then exile that many cards from the top",
    "exemplo": "shuffle your library, then exile that many cards from the top",
@@ -3100,15 +2566,6 @@
     "Whims of the Fates"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 335,
-   "frase": "T",
-   "exemplo": "creature",
-   "cartas": [],
-   "tambem_em": [
-    "Soul Diviner"
-   ]
   },
   {
    "grupo": 336,
@@ -3190,15 +2647,6 @@
     "Extract Brain"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 345,
-   "frase": "that T is an T for as long as it has a flood counter on it",
-   "exemplo": "That land is an Island for as long as it has a flood counter on it",
-   "cartas": [],
-   "tambem_em": [
-    "Quicksilver Fountain"
-   ]
   },
   {
    "grupo": 346,
@@ -3480,15 +2928,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 377,
-   "frase": "where N is the power of the T it targets",
-   "exemplo": "where X is the power of the creature it targets",
-   "cartas": [],
-   "tambem_em": [
-    "Belt of Giant Strength"
-   ]
-  },
-  {
    "grupo": 378,
    "frase": "where N is the total number of T those players control",
    "exemplo": "where X is the total number of creatures those players control",
@@ -3642,15 +3081,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 395,
-   "frase": "your opponents can't play T cards from graveyards",
-   "exemplo": "Your opponents can't play land cards from graveyards.",
-   "cartas": [],
-   "tambem_em": [
-    "Tomik, Distinguished Advokist"
-   ]
-  },
-  {
    "grupo": 396,
    "frase": "lacuna: SilentDrop:1_of_2",
    "sem_frase": true,
@@ -3800,15 +3230,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 411,
-   "frase": "[−N]: put a N/N counter on each T in the sector of your choice",
-   "exemplo": "[−1]: Put a +1/+1 counter on each creature in the sector of your choice.",
-   "cartas": [],
-   "tambem_em": [
-    "Space Beleren"
-   ]
-  },
-  {
    "grupo": 412,
    "frase": "[−N]: when you next cast an T or T from your hand this turn, it gains rebound",
    "exemplo": "[−2]: When you next cast an instant or sorcery spell from your hand this turn, it gains rebound.",
@@ -3908,15 +3329,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 423,
-   "frase": "{M}: add {M}. activate only N and only if you control an T, an T, and an T",
-   "exemplo": "{T}: Add {∞}. Activate only once and only if you control an Urza's Mine, an Urza's Power-Plant, and an Urza's Tower.",
-   "cartas": [],
-   "tambem_em": [
-    "Urza's Fun House"
-   ]
-  },
-  {
    "grupo": 424,
    "frase": "{M}: add N mana of a chosen color",
    "exemplo": "{T}: Add one mana of a chosen color.",
@@ -3931,15 +3343,6 @@
    "exemplo": "{2}{W}: Choose another player. That player gains control of target Treasure you control. You draw a card.",
    "cartas": [
     "Discerning Financier"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 426,
-   "frase": "{M}: create a white and black T token. it has \"~'s power and toughness are each equal to the number of experience counters you have.\"",
-   "exemplo": "{1}{W}{B}: Create a white and black Spirit enchantment creature token. It has \"~'s power and toughness are each equal to the number of experience counters you have.\"",
-   "cartas": [
-    "Daxos the Returned"
    ],
    "tambem_em": []
   },
@@ -4151,15 +3554,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 450,
-   "frase": "activated abilities of the chosen T can't be activated",
-   "exemplo": "Activated abilities of the chosen permanent can't be activated.",
-   "cartas": [],
-   "tambem_em": [
-    "Scheming Fence"
-   ]
-  },
-  {
    "grupo": 451,
    "frase": "add {M} at the beginning of your next main phase",
    "exemplo": "add {R} at the beginning of your next main phase",
@@ -4286,15 +3680,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 465,
-   "frase": "as ~ enters, choose up to N colors from among cards in your hand",
-   "exemplo": "As ~ enters, choose up to two colors from among cards in your hand.",
-   "cartas": [],
-   "tambem_em": [
-    "Desert Cenote"
-   ]
-  },
-  {
    "grupo": 466,
    "frase": "as ~ enters, create N N/N blue T tokens",
    "exemplo": "As ~ enters, create four 1/1 blue Beeble creature tokens.",
@@ -4331,15 +3716,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 470,
-   "frase": "as ~ enters, you may choose a nonland T",
-   "exemplo": "As ~ enters, you may choose a nonland permanent.",
-   "cartas": [],
-   "tambem_em": [
-    "Scheming Fence"
-   ]
-  },
-  {
    "grupo": 471,
    "frase": "as ~ is turned face up, you may attach it to a T",
    "exemplo": "As ~ is turned face up, you may attach it to a creature.",
@@ -4365,15 +3741,6 @@
     "Spirit of Resistance"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 474,
-   "frase": "as long as you control a T, if damage dealt to a T you control of the chosen type would result in all loyalty counters on it being removed, instead all but N of those counters are removed",
-   "exemplo": "As long as you control a creature, if damage dealt to a planeswalker you control of the chosen type would result in all loyalty counters on it being removed, instead all but one of those counters are removed.",
-   "cartas": [],
-   "tambem_em": [
-    "Deification"
-   ]
   },
   {
    "grupo": 475,
@@ -4952,15 +4319,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 539,
-   "frase": "draw cards equal to the difference",
-   "exemplo": "draw cards equal to the difference",
-   "cartas": [
-    "Skull Raid"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 540,
    "frase": "draw N cards for each flip",
    "exemplo": "draw two cards for each flip",
@@ -5013,15 +4371,6 @@
     "Tide of War"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 546,
-   "frase": "each blocking T is sacrificed by its controller",
-   "exemplo": "each blocking creature is sacrificed by its controller",
-   "cartas": [],
-   "tambem_em": [
-    "Tide of War"
-   ]
   },
   {
    "grupo": 547,
@@ -5112,15 +4461,6 @@
     "Lost in Thought"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 557,
-   "frase": "equal to the number of cards in their hand",
-   "exemplo": "equal to the number of cards in their hand",
-   "cartas": [],
-   "tambem_em": [
-    "Khorvath's Fury"
-   ]
   },
   {
    "grupo": 558,
@@ -5319,15 +4659,6 @@
     "Wurmquake"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 580,
-   "frase": "for each other player, exile up to N target T that player controls",
-   "exemplo": "For each other player, exile up to one target creature that player controls",
-   "cartas": [],
-   "tambem_em": [
-    "Kaya, Spirits' Justice"
-   ]
   },
   {
    "grupo": 581,
@@ -5600,15 +4931,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 611,
-   "frase": "if enchanted library would leave the battlefield, exile ~ instead",
-   "exemplo": "If enchanted library would leave the battlefield, exile ~ instead.",
-   "cartas": [],
-   "tambem_em": [
-    "Animate Library"
-   ]
-  },
-  {
    "grupo": 612,
    "frase": "if enchanted T is attached to a T, destroy that T",
    "exemplo": "if enchanted Equipment is attached to a creature, destroy that creature",
@@ -5733,15 +5055,6 @@
     "Island Sanctuary"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 626,
-   "frase": "if you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead",
-   "exemplo": "If you would pay life while your library has at least that many cards in it, exile that many cards from the top of your library instead.",
-   "cartas": [],
-   "tambem_em": [
-    "Ashiok, Wicked Manipulator"
-   ]
   },
   {
    "grupo": 627,
@@ -5915,16 +5228,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 645,
-   "frase": "lacuna: Static:Unrecognized(unless you control more creatures than defending player)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(unless you control more creatures than attacking player)",
-   "cartas": [],
-   "tambem_em": [
-    "Goblin Goon"
-   ]
-  },
-  {
    "grupo": 646,
    "frase": "lacuna: Static:Unrecognized(unless you sacrifice two Islands)",
    "sem_frase": true,
@@ -5981,15 +5284,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 652,
-   "frase": "lose all but N life",
-   "exemplo": "lose all but 1 life",
-   "cartas": [],
-   "tambem_em": [
-    "Soulgorger Orgg"
-   ]
-  },
-  {
    "grupo": 653,
    "frase": "lose all unspent mana",
    "exemplo": "lose all unspent mana",
@@ -6006,15 +5300,6 @@
     "Blim, Comedic Genius"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 655,
-   "frase": "lose N life and that opponent gains N life",
-   "exemplo": "lose 1 life and that opponent gains 1 life",
-   "cartas": [],
-   "tambem_em": [
-    "Game of Chaos"
-   ]
   },
   {
    "grupo": 656,
@@ -6123,33 +5408,6 @@
     "Wild Shape"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 668,
-   "frase": "N/N T with reach",
-   "exemplo": "1/5 Spider with reach",
-   "cartas": [],
-   "tambem_em": [
-    "Wild Shape"
-   ]
-  },
-  {
-   "grupo": 669,
-   "frase": "N/N T with trample",
-   "exemplo": "3/3 Elephant with trample",
-   "cartas": [],
-   "tambem_em": [
-    "Wild Shape"
-   ]
-  },
-  {
-   "grupo": 670,
-   "frase": "N+ | return those cards from your graveyard to the battlefield",
-   "exemplo": "15+ | Return those cards from your graveyard to the battlefield.",
-   "cartas": [],
-   "tambem_em": [
-    "Revivify"
-   ]
   },
   {
    "grupo": 671,
@@ -6323,15 +5581,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 690,
-   "frase": "return T cards put into graveyards this way to the battlefield under your control",
-   "exemplo": "Return creature cards put into graveyards this way to the battlefield under your control",
-   "cartas": [],
-   "tambem_em": [
-    "Danse Macabre"
-   ]
-  },
-  {
    "grupo": 691,
    "frase": "reveal a my little pony® T you own",
    "exemplo": "Reveal a My Little Pony® toy you own",
@@ -6357,15 +5606,6 @@
     "Warp World"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 694,
-   "frase": "roll a d20 and add the number of T cards in your graveyard that were put there from the battlefield this turn",
-   "exemplo": "Roll a d20 and add the number of creature cards in your graveyard that were put there from the battlefield this turn.",
-   "cartas": [],
-   "tambem_em": [
-    "Revivify"
-   ]
   },
   {
    "grupo": 695,
@@ -6440,15 +5680,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 703,
-   "frase": "space sculptor",
-   "exemplo": "Space sculptor",
-   "cartas": [],
-   "tambem_em": [
-    "Space Beleren"
-   ]
-  },
-  {
    "grupo": 704,
    "frase": "spend this mana only to cast a face-down T, pay a mana cost to turn a manifested T face up, or pay a morph cost",
    "exemplo": "Spend this mana only to cast a face-down creature spell, pay a mana cost to turn a manifested creature face up, or pay a morph cost",
@@ -6501,24 +5732,6 @@
     "Bramblearmor Brawler"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 710,
-   "frase": "T controlled by players who chose peace get N/N",
-   "exemplo": "Creatures controlled by players who chose peace get +0/+3.",
-   "cartas": [],
-   "tambem_em": [
-    "Archangel of Strife"
-   ]
-  },
-  {
-   "grupo": 711,
-   "frase": "T controlled by players who chose war get N/N",
-   "exemplo": "Creatures controlled by players who chose war get +3/+0.",
-   "cartas": [],
-   "tambem_em": [
-    "Archangel of Strife"
-   ]
   },
   {
    "grupo": 712,
@@ -6582,15 +5795,6 @@
     "Dune Chanter"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 719,
-   "frase": "T your opponents cast cost {M} more to cast for each target",
-   "exemplo": "Spells your opponents cast cost {1} more to cast for each target.",
-   "cartas": [],
-   "tambem_em": [
-    "Hinata, Dawn-Crowned"
-   ]
   },
   {
    "grupo": 720,
@@ -6708,15 +5912,6 @@
     "Ria Ivor, Bane of Bladehold"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 733,
-   "frase": "the number of loyalty counters on ~ is equal to the number of T you control",
-   "exemplo": "The number of loyalty counters on ~ is equal to the number of Beebles you control.",
-   "cartas": [],
-   "tambem_em": [
-    "B.O.B. (Bevy of Beebles)"
-   ]
   },
   {
    "grupo": 734,
@@ -7178,15 +6373,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 785,
-   "frase": "whenever a T or ability you control causes you to lose exactly N life, put a N/N counter on ~. if this is the N time this ability has resolved this turn, draw a card",
-   "exemplo": "Whenever a spell or ability you control causes you to lose exactly 1 life, put a +1/+1 counter on ~. If this is the second time this ability has resolved this turn, draw a card.",
-   "cartas": [],
-   "tambem_em": [
-    "Sahir, Visitor in Darkness"
-   ]
-  },
-  {
    "grupo": 786,
    "frase": "whenever a T you control that was turned face up this turn deals combat damage to a player, draw a card",
    "exemplo": "Whenever a creature you control that was turned face up this turn deals combat damage to a player, draw a card.",
@@ -7221,24 +6407,6 @@
     "Curse of Shaken Faith"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 790,
-   "frase": "whenever fortified T becomes tapped, target T gets N/N until end of turn",
-   "exemplo": "Whenever fortified land becomes tapped, target creature gets +1/+1 until end of turn.",
-   "cartas": [],
-   "tambem_em": [
-    "Darksteel Garrison"
-   ]
-  },
-  {
-   "grupo": 791,
-   "frase": "whenever N or more cards are put into exile from your hand or a T or ability you control exiles N or more T from the battlefield, create a N/N white T token with flying",
-   "exemplo": "Whenever one or more cards are put into exile from your hand or a spell or ability you control exiles one or more permanents from the battlefield, create a 1/1 white Spirit creature token with flying.",
-   "cartas": [],
-   "tambem_em": [
-    "Ranar the Ever-Watchful"
-   ]
   },
   {
    "grupo": 792,
@@ -7376,15 +6544,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 807,
-   "frase": "you decide whether to flip again",
-   "exemplo": "you decide whether to flip again",
-   "cartas": [],
-   "tambem_em": [
-    "Game of Chaos"
-   ]
-  },
-  {
    "grupo": 808,
    "frase": "you destroy N T you control, then target opponent destroys N T they control. then ~ deals N damage to each T",
    "exemplo": "You destroy four lands you control, then target opponent destroys four lands they control. Then ~ deals 4 damage to each creature.",
@@ -7428,15 +6587,6 @@
     "Risen Executioner"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 813,
-   "frase": "you may cast ~ from your graveyard using its warp ability",
-   "exemplo": "You may cast this card from your graveyard using its warp ability.",
-   "cartas": [],
-   "tambem_em": [
-    "Timeline Culler"
-   ]
   },
   {
    "grupo": 814,
@@ -7518,15 +6668,6 @@
     "Apple of Eden, Isu Relic"
    ],
    "tambem_em": []
-  },
-  {
-   "grupo": 823,
-   "frase": "your commander costs {M} less to cast for each time it's been cast from the command zone this game",
-   "exemplo": "Your commander costs {1} less to cast for each time it's been cast from the command zone this game.",
-   "cartas": [],
-   "tambem_em": [
-    "Myth Unbound"
-   ]
   },
   {
    "grupo": 824,
