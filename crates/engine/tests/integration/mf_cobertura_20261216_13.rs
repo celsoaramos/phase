@@ -356,3 +356,60 @@ fn invincible_hymn_can_also_lower_life() {
     // O grimório do oponente (3) não conta.
     assert_eq!(life_after_hymn(7), 7);
 }
+
+// ---------------------------------------------------------------------------
+// Tide of War — "If you win the flip, each blocking creature is sacrificed by
+// its controller. If you lose the flip, each blocked creature is sacrificed by
+// its controller." (CR 701.21a)
+// ---------------------------------------------------------------------------
+
+const TIDE_OF_WAR: &str = "Whenever one or more creatures block, flip a coin. If you win the flip, each blocking creature is sacrificed by its controller. If you lose the flip, each blocked creature is sacrificed by its controller.";
+
+#[test]
+fn tide_of_war_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Tide of War", &[], &["Enchantment"], &[], TIDE_OF_WAR);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+#[test]
+fn tide_of_war_sacrifices_either_the_blockers_or_the_blocked() {
+    use engine::game::combat::AttackTarget;
+    let mut outcomes = std::collections::HashSet::new();
+    for seed in 0..12u64 {
+        let mut scenario = GameScenario::new();
+        scenario.at_phase(Phase::PreCombatMain);
+        scenario.add_enchantment_from_oracle(P0, "Tide of War", TIDE_OF_WAR);
+        let blocked = scenario.add_creature(P1, "Blocked Ogre", 3, 3).id();
+        let unblocked = scenario.add_creature(P1, "Free Runner", 2, 2).id();
+        let blocker = scenario.add_creature(P0, "Wall", 0, 4).id();
+        let idle = scenario.add_creature(P0, "Idle Bear", 2, 2).id();
+        let mut runner = scenario.build();
+        runner.state_mut().rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+        runner.state_mut().active_player = P1;
+        runner.advance_to_combat();
+        runner
+            .declare_attackers(&[
+                (blocked, AttackTarget::Player(P0)),
+                (unblocked, AttackTarget::Player(P0)),
+            ])
+            .expect("declare attackers");
+        for _ in 0..8 {
+            if runner.waiting_for_kind() == "DeclareBlockers" {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass to blockers");
+        }
+        runner.declare_blockers(&[(blocker, blocked)]).expect("block");
+        answer_prompts(&mut runner);
+        let state = runner.state();
+        let gone = |id: ObjectId| state.objects[&id].zone == Zone::Graveyard;
+        assert!(
+            gone(blocker) != gone(blocked),
+            "seed {seed}: só a bloqueadora OU só a bloqueada é sacrificada"
+        );
+        assert!(!gone(unblocked), "seed {seed}: atacante não bloqueado fica");
+        assert!(!gone(idle), "seed {seed}: quem não bloqueou fica");
+        outcomes.insert(gone(blocker));
+    }
+    assert_eq!(outcomes.len(), 2, "as duas faces da moeda aparecem nas sementes");
+}

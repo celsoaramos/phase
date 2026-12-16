@@ -51053,6 +51053,32 @@ fn merge_token_quoted_grant_sentence(text: &str) -> Option<String> {
     ))
 }
 
+/// CR 701.21a: "each <qualifier> creature is sacrificed by its controller"
+/// (Tide of War: "each blocking creature", "each blocked creature") is each
+/// controller sacrificing those creatures — the active form "each player
+/// sacrifices all <qualifier> creatures they control", which the sacrifice
+/// grammar already reads. Only a single qualifier word before "creature" is
+/// accepted.
+fn rewrite_each_creature_sacrificed_by_its_controller(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let body = lower.trim_end().trim_end_matches('.');
+    let (rest, _) = tag::<_, _, OracleError<'_>>("each ").parse(body).ok()?;
+    let (rest, qualifier) = nom::bytes::complete::take_while1::<_, _, OracleError<'_>>(|c: char| {
+        c.is_ascii_alphabetic()
+    })
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" creature is sacrificed by its controller")
+        .parse(rest)
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "each player sacrifices all {qualifier} creatures they control."
+    ))
+}
+
 /// CR 119.5 + CR 608.2c: "Count the number of <objects>. Your life total
 /// becomes that number." (Invincible Hymn) — the first sentence only names the
 /// number the second one uses; it does nothing by itself. Fold it into the
@@ -56780,6 +56806,8 @@ fn parse_effect_chain_ir_body(
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
     let counted_life_total = rewrite_count_then_life_total_becomes(text);
     let text = counted_life_total.as_deref().unwrap_or(text);
+    let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);
+    let text = passive_sacrifice.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     if let Some((effect, rest)) = nom_on_lower(text, &lower, |input| {
         imperative::parse_arrange_library_top(input, ctx)
