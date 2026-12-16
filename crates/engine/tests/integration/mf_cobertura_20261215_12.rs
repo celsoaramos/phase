@@ -363,7 +363,10 @@ fn unrepresented_if_after_a_return_stays_a_gap() {
     // comparação entre jogadores, que o parser não representa.)
     let text = "Return all nonland permanents to their owners' hands. If an opponent returned more permanents than you this way, you may put a permanent card from your hand onto the battlefield.";
     let gaps = gaps_with_subtypes("Synthetic Flood", &[], &["Sorcery"], &[], text);
-    assert!(!gaps.is_empty(), "the unrepresented comparison should still have a gap");
+    assert!(
+        !gaps.is_empty(),
+        "the unrepresented comparison should still have a gap"
+    );
 }
 
 // ---------------------------------------------------------------------------

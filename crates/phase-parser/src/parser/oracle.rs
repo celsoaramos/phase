@@ -127,9 +127,10 @@ use super::oracle_keyword::{
 };
 use super::oracle_level::parse_level_blocks;
 use super::oracle_modal::{
-    extract_ability_word_reminder_body, lower_oracle_block_ir, parse_oracle_block,
-    is_modal_header_text, label_names_rules_term, split_short_label_prefix, strip_ability_word,
-    strip_ability_word_with_name, strip_flavor_word_with_name, AnchorModeIr, OracleBlockIr, FLAVOR_WORD_COST_LABEL_MAX_WORDS,
+    extract_ability_word_reminder_body, is_modal_header_text, label_names_rules_term,
+    lower_oracle_block_ir, parse_oracle_block, split_short_label_prefix, strip_ability_word,
+    strip_ability_word_with_name, strip_flavor_word_with_name, AnchorModeIr, OracleBlockIr,
+    FLAVOR_WORD_COST_LABEL_MAX_WORDS,
 };
 #[cfg(test)]
 use super::oracle_replacement::parse_as_enters_one_shot_replacement;

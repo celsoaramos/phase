@@ -137,7 +137,10 @@ fn dredge_the_mire(creature: bool) -> (Zone, engine::types::player::PlayerId) {
         .with_mana_cost(free())
         .id();
     let mut runner = scenario.build();
-    runner.cast(spell).try_resolve().expect("resolve Dredge the Mire");
+    runner
+        .cast(spell)
+        .try_resolve()
+        .expect("resolve Dredge the Mire");
     answer_prompts(&mut runner);
     let obj = &runner.state().objects[&card];
     (obj.zone, obj.controller)
@@ -157,7 +160,13 @@ const EXTERMINATE: &str = "Replicate—Tap an untapped Dalek you control. (When 
 
 #[test]
 fn exterminate_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Exterminate!", &["Replicate"], &["Sorcery"], &[], EXTERMINATE);
+    let gaps = gaps_with_subtypes(
+        "Exterminate!",
+        &["Replicate"],
+        &["Sorcery"],
+        &[],
+        EXTERMINATE,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 

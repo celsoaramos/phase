@@ -2475,10 +2475,9 @@ fn parse_if_you_return_n_or_more_nontoken_you_control_conditional(
     let (threshold, remainder) = nom_on_lower(text, &lower, |input| {
         let (rest, _) = tag::<_, _, OracleError<'_>>("if you return ").parse(input)?;
         let (rest, threshold) = nom_primitives::parse_number.parse(rest)?;
-        let (rest, _) = tag::<_, _, OracleError<'_>>(
-            " or more nontoken permanents you control this way",
-        )
-        .parse(rest)?;
+        let (rest, _) =
+            tag::<_, _, OracleError<'_>>(" or more nontoken permanents you control this way")
+                .parse(rest)?;
         Ok((rest, threshold))
     })?;
     Some((
