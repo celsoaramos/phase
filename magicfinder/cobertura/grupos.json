@@ -204,8 +204,6 @@
     "Scriv, the Obligator",
     "Gandalf, Westward Voyager",
     "Bounty of the Luxa",
-    "Blood Lust",
-    "Check for Traps",
     "Plasma Caster",
     "Rose Room Treasurer",
     "Tunnel Vision"
@@ -279,34 +277,25 @@
     "Signal the Clans",
     "Spelltwine",
     "Etrata, the Silencer",
-    "Farideh, Devil's Chosen",
-    "Furygale Flocking",
     "Illusionist's Gambit",
     "Conundrum Sphinx",
     "Dementia Sliver",
-    "Isperia the Inscrutable",
     "Jhoira's Timebug",
-    "Nine-Fingers Keene",
     "Oath of Druids",
     "Sphinx Ambassador",
     "The Mimeoplasm",
     "Verdant Mastery",
-    "Waking the Trolls",
     "Wheel of Potential",
     "Auditore Ambush",
     "Black Panther, Wakandan King",
     "Chorus of the Conclave",
     "Guinan, Ancient Advisor",
-    "Haunting Imitation",
     "Khârn the Betrayer",
-    "Long Rest",
     "Midnight Crusader Shuttle",
     "Nalfeshnee",
-    "Peer Pressure",
     "Sex Appeal",
     "The Golden Throne",
-    "Titania's Song",
-    "Vesuvan Drifter"
+    "Titania's Song"
    ],
    "tambem_em": [
     "Isildur's Fateful Strike"
@@ -344,15 +333,6 @@
    "exemplo": "Companion — Each creature card in your starting deck is a Cat, Elemental, Nightmare, Dinosaur, or Beast card.",
    "cartas": [
     "Kaheera, the Orphanguard"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 34,
-   "frase": "create a black T token",
-   "exemplo": "create a black Vampire creature token",
-   "cartas": [
-    "Kalitas, Bloodchief of Ghet"
    ],
    "tambem_em": []
   },
@@ -461,12 +441,10 @@
    "sem_frase": true,
    "exemplo": "Swallow:Optional_YouMay",
    "cartas": [
-    "Tivit, Seller of Secrets",
     "Twinning Staff",
     "Grell Philosopher",
     "Hurkyl, Master Wizard",
-    "Oura, the Imitator",
-    "The Valeyard"
+    "Oura, the Imitator"
    ],
    "tambem_em": [
     "Martyrdom",
@@ -549,29 +527,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 58,
-   "frase": "deal damage equal to its power to you and any target",
-   "exemplo": "deal damage equal to its power to you and any target",
-   "cartas": [
-    "Ian the Reckless"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 59,
    "frase": "destroy target T unless its controller has ~ deal damage to them equal to his power",
    "exemplo": "destroy target permanent unless its controller has ~ deal damage to them equal to his power (unless: its controller has ~ deal damage to them equal to his power)",
    "cartas": [
     "Combustion Man"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 60,
-   "frase": "ferocious - if you control a T with power N or greater, you may put N T cards onto the battlefield instead of N",
-   "exemplo": "Ferocious — If you control a creature with power 4 or greater, you may put two creature cards onto the battlefield instead of one.",
-   "cartas": [
-    "See the Unwritten"
    ],
    "tambem_em": []
   },
@@ -590,15 +550,6 @@
    "exemplo": "if that player attacked you during their last turn, exile target nonland permanent that player controls",
    "cartas": [
     "O-Kagachi, Vengeful Kami"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 64,
-   "frase": "if that T is equipped, it gains N strike and vigilance until end of turn instead",
-   "exemplo": "If that creature is equipped, it gains first strike and vigilance until end of turn instead",
-   "cartas": [
-    "Éowyn, Lady of Rohan"
    ],
    "tambem_em": []
   },
@@ -626,15 +577,6 @@
    "exemplo": "repeat this process for an enchantment and a planeswalker",
    "cartas": [
     "Invoke Despair"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 68,
-   "frase": "they get an additional N/N",
-   "exemplo": "they get an additional +2/+2",
-   "cartas": [
-    "Motivated Pony"
    ],
    "tambem_em": []
   },
@@ -4316,15 +4258,6 @@
    "exemplo": "damage from a creature is prevented this way",
    "cartas": [
     "Judgment of Alexander"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 497,
-   "frase": "deal an amount of damage of your choice to you and target T",
-   "exemplo": "deal an amount of damage of your choice to you and target creature",
-   "cartas": [
-    "Volcano Hellion"
    ],
    "tambem_em": []
   },

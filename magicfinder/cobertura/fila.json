@@ -904,13 +904,15 @@
   },
   {
    "carta": "Blood Lust",
-   "estado": "aberta",
-   "grupo": 22
+   "estado": "bloqueada",
+   "grupo": 22,
+   "motivo": "\"If target creature has toughness 5 or greater\": o alvo nasce dentro da condição (não há instrução antes que o escolha), e o Otherwise usa X = resistência − 1."
   },
   {
    "carta": "Check for Traps",
-   "estado": "aberta",
-   "grupo": 22
+   "estado": "corrigida",
+   "grupo": 22,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Plasma Caster",
@@ -990,13 +992,15 @@
   },
   {
    "carta": "Farideh, Devil's Chosen",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "\"If any of those results was 10 or higher, draw a card\" sai sem condição (compra sempre); falta condição sobre os resultados dos dados do lote do gatilho (só existe o filtro do gatilho)."
   },
   {
    "carta": "Furygale Flocking",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "voar voltou às fichas; falta a obrigação \"attack that opponent this turn if able\" ligada ao oponente de cada volta (o \"for each opponent\" é só contagem; a iteração por jogador troca o controlador da cadeia)."
   },
   {
    "carta": "Illusionist's Gambit",
@@ -1015,8 +1019,9 @@
   },
   {
    "carta": "Isperia the Inscrutable",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "\"if a card with the chosen name is revealed this way\" daria para ler sobre o conjunto revelado, mas a condição repetida no \"then shuffle\" é relida depois da busca, que troca o conjunto rastreado: a carta vem e o grimório não embaralha. Falta travar o resultado da condição na cadeia."
   },
   {
    "carta": "Jhoira's Timebug",
@@ -1025,8 +1030,9 @@
   },
   {
    "carta": "Nine-Fingers Keene",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "o resto vai sempre para a mão; \"Then if you control nine or more Gates, put the rest into your hand. Otherwise, … bottom … random\" precisa do resto do Dig dividido por condição (Dig não tem destino de resto condicional)."
   },
   {
    "carta": "Oath of Druids",
@@ -1050,8 +1056,9 @@
   },
   {
    "carta": "Waking the Trolls",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "capítulo III: \"Choose target opponent\" sai como alvo de permanente, \"equal to the difference\" fica como variável sem valor e o \"if they control fewer lands than you\" se perde."
   },
   {
    "carta": "Wheel of Potential",
@@ -1080,8 +1087,9 @@
   },
   {
    "carta": "Haunting Imitation",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "corrigida",
+   "grupo": 30,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Khârn the Betrayer",
@@ -1090,8 +1098,9 @@
   },
   {
    "carta": "Long Rest",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "corrigida",
+   "grupo": 30,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Midnight Crusader Shuttle",
@@ -1105,8 +1114,9 @@
   },
   {
    "carta": "Peer Pressure",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "corrigida",
+   "grupo": 30,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Sex Appeal",
@@ -1125,8 +1135,9 @@
   },
   {
    "carta": "Vesuvan Drifter",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "corrigida",
+   "grupo": 30,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Riders of Gavony",
@@ -1182,8 +1193,9 @@
   },
   {
    "carta": "Kalitas, Bloodchief of Ghet",
-   "estado": "aberta",
-   "grupo": 34
+   "estado": "corrigida",
+   "grupo": 34,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Voracious Dragon",
@@ -1242,8 +1254,9 @@
   },
   {
    "carta": "Tivit, Seller of Secrets",
-   "estado": "aberta",
-   "grupo": 47
+   "estado": "bloqueada",
+   "grupo": 47,
+   "motivo": "o voto adicional (\"you may vote an additional time\") é obrigatório no motor; recusar exige ação nova e botão na mesa."
   },
   {
    "carta": "Twinning Staff",
@@ -1267,8 +1280,9 @@
   },
   {
    "carta": "The Valeyard",
-   "estado": "aberta",
-   "grupo": 47
+   "estado": "bloqueada",
+   "grupo": 47,
+   "motivo": "mesmo voto adicional obrigatório do Tivit (\"While voting, you may vote an additional time\")."
   },
   {
    "carta": "Hateful Eidolon",
@@ -1323,8 +1337,9 @@
   },
   {
    "carta": "Ian the Reckless",
-   "estado": "aberta",
-   "grupo": 58
+   "estado": "bloqueada",
+   "grupo": 58,
+   "motivo": "\"deal damage equal to its power to you and any target\" não tem a forma de um valor só com dois destinatários (você + alvo), e o \"if it's modified\" do gatilho se perde."
   },
   {
    "carta": "Combustion Man",
@@ -1333,8 +1348,9 @@
   },
   {
    "carta": "See the Unwritten",
-   "estado": "aberta",
-   "grupo": 60
+   "estado": "bloqueada",
+   "grupo": 60,
+   "motivo": "a linha Ferocious é parágrafo à parte; o \"two creature cards … instead of one\" não alcança o Dig do parágrafo anterior (a substituição de quantidade só funciona dentro da mesma cadeia)."
   },
   {
    "carta": "Divergent Transformations",
@@ -1354,8 +1370,9 @@
   },
   {
    "carta": "Éowyn, Lady of Rohan",
-   "estado": "aberta",
-   "grupo": 64
+   "estado": "corrigida",
+   "grupo": 64,
+   "branch": "card/mf-cobertura-20261216-04"
   },
   {
    "carta": "Bane's Contingency",
@@ -1374,8 +1391,9 @@
   },
   {
    "carta": "Motivated Pony",
-   "estado": "aberta",
-   "grupo": 68
+   "estado": "bloqueada",
+   "grupo": 68,
+   "motivo": "\"untap those creatures and they get an additional +2/+2\": o \"they\" depois do desvirar do conjunto não é ligado (vira alvo qualquer ou fica sem ler); separar em outra frase perderia a condição do Food."
   },
   {
    "carta": "Axebane Ferox",
@@ -3524,8 +3542,9 @@
   },
   {
    "carta": "Volcano Hellion",
-   "estado": "aberta",
-   "grupo": 497
+   "estado": "bloqueada",
+   "grupo": 497,
+   "motivo": "\"an amount of damage of your choice to you and target creature\": falta a escolha do valor e a forma de dois destinatários com o mesmo valor."
   },
   {
    "carta": "Toralf, God of Fury",
