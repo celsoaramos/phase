@@ -16264,7 +16264,7 @@ fn parse_additional_segment(input: &str) -> OracleResult<'_, TurnSegment> {
 /// CR 500.8 + CR 500.9 + CR 500.10 + CR 500.10a: recipient, quantity,
 /// segment and anchor belong to one contiguous grant. A step after a phase
 /// creates its containing phase; whole phases require a phase anchor.
-fn parse_additional_phase_grant(input: &str) -> OracleResult<'_, Effect> {
+pub(super) fn parse_additional_phase_grant(input: &str) -> OracleResult<'_, Effect> {
     let (input, leading_anchor) = opt(terminated(
         recognize(parse_combat_anchor),
         (tag(","), space1),

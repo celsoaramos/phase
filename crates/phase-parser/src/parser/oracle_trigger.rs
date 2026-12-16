@@ -24927,6 +24927,12 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         let mut def = make_base();
         def.mode = TriggerMode::Drawn;
         def.valid_target = Some(TargetFilter::Controller);
+        // CR 603.4 + CR 102.1: a trailing turn window ("you draw a card during
+        // an opponent's turn" — The Watcher in the Water) gates the trigger on
+        // the active player. Dropping it made the trigger fire on every draw.
+        if let Some(idx) = lower.find("you draw a card") {
+            attach_event_timing_tail(&mut def, &lower[idx + "you draw a card".len()..]);
+        }
         return Some((TriggerMode::Drawn, def));
     }
 
@@ -25843,6 +25849,8 @@ fn parse_timing_tail(i: &str) -> OracleResult<'_, NthEventTimingKind> {
             alt((
                 tag("during each opponent's turn"),
                 tag("during each opponent\u{2019}s turn"),
+                tag("during an opponent's turn"),
+                tag("during an opponent\u{2019}s turn"),
             )),
         ),
         value(

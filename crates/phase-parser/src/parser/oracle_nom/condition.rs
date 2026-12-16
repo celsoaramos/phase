@@ -14238,6 +14238,9 @@ fn parse_affirmative_reflexive_connector_form(
         value(OtherSubjectIf, tag("if that player does, ")),
         value(OtherSubjectIf, tag("if the player does, ")),
         value(BareControllerIf, tag("if you do, ")),
+        // CR 608.2c: "you may pay <cost>. If you pay, …" (Lightning Runner) —
+        // the follow-up keys on the optional payment having been made.
+        value(BareControllerIf, tag("if you pay, ")),
         parse_discard_this_way_affirmative_connector,
     ))
     .parse(input)

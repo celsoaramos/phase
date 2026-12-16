@@ -69268,7 +69268,8 @@ mod additional_phase_recipient_subject_tests {
     use crate::parser::oracle::parse_oracle_text;
     use crate::types::ability::{
         AbilityCondition, AbilityCost, AbilityDefinition, ContinuousModification, ControllerRef,
-        Effect, ExtraPhaseAnchor, ExtraPhaseRecipient, QuantityExpr, TargetFilter, TypedFilter,
+        Effect, EffectOutcomeSignal, ExtraPhaseAnchor, ExtraPhaseRecipient, QuantityExpr,
+        TargetFilter, TypedFilter,
     };
     use crate::types::phase::{Phase, PhaseGroup, TurnSegment};
     use crate::types::statics::StaticMode;
@@ -69303,7 +69304,10 @@ mod additional_phase_recipient_subject_tests {
     }
 
     #[test]
-    fn lightning_runner_full_oracle_keeps_payment_compound_unsupported() {
+    fn lightning_runner_full_oracle_gates_untap_and_extra_combat_on_payment() {
+        // Fork (MagicFinder, 16/12/2026): "If you pay, untap …, and after this
+        // phase, …" — both instructions run only when the optional payment was
+        // made (CR 608.2c), so nothing leaks to the declined branch.
         let text = "Double strike, haste\nWhenever this creature attacks, you get {E}{E} (two energy counters), then you may pay eight {E}. If you pay, untap all creatures you control, and after this phase, there is an additional combat phase.";
         let parsed = parse_oracle_text(
             text,
@@ -69317,35 +69321,26 @@ mod additional_phase_recipient_subject_tests {
             .execute
             .as_ref()
             .expect("attack trigger body");
-        let mut pending = vec![execute.as_ref()];
-        let mut saw_gap = false;
-        while let Some(def) = pending.pop() {
-            assert!(
-                !matches!(
-                    *def.effect,
-                    Effect::AdditionalPhase { .. } | Effect::SetTapState { .. }
-                ),
-                "payment-gated semantics must not leak: {def:?}"
-            );
-            if matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "additional_phase")
-            {
-                saw_gap = true;
-            }
-            pending.extend(
-                [def.sub_ability.as_deref(), def.else_ability.as_deref()]
-                    .into_iter()
-                    .flatten(),
-            );
-        }
+        let pay = execute.sub_ability.as_deref().expect("payment");
+        assert!(matches!(*pay.effect, Effect::PayCost { .. }), "{pay:?}");
+        assert!(pay.optional);
+        let untap = pay.sub_ability.as_deref().expect("paid branch");
         assert!(
-            saw_gap,
-            "the production trigger body reaches canonical additional_phase refusal"
+            matches!(*untap.effect, Effect::SetTapState { .. }),
+            "{untap:?}"
+        );
+        assert_eq!(
+            untap.condition,
+            Some(AbilityCondition::EffectOutcome {
+                signal: EffectOutcomeSignal::OptionalEffectPerformed,
+            })
+        );
+        let extra = untap.sub_ability.as_deref().expect("extra combat");
+        assert!(
+            matches!(*extra.effect, Effect::AdditionalPhase { .. }),
+            "{extra:?}"
         );
         assert!(parsed.abilities.is_empty());
-        assert_eq!(
-            recipients("Lightning Runner", "Creature", None, text),
-            vec![None]
-        );
     }
 
     #[test]
