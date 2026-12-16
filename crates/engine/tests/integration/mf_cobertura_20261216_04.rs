@@ -520,3 +520,66 @@ fn eowyn_offers_the_choice_to_an_unequipped_creature() {
         "exactly one keyword: {first_strike} {vigilance}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Kalitas, Bloodchief of Ghet — "If that creature dies this way, create a black
+// Vampire creature token. Its power is equal to that creature's power and its
+// toughness is equal to that creature's toughness." (CR 608.2c + CR 111.3)
+// ---------------------------------------------------------------------------
+
+const KALITAS: &str = "{B}{B}{B}, {T}: Destroy target creature. If that creature dies this way, create a black Vampire creature token. Its power is equal to that creature's power and its toughness is equal to that creature's toughness.";
+
+const KALITAS_FREE: &str = "{T}: Destroy target creature. If that creature dies this way, create a black Vampire creature token. Its power is equal to that creature's power and its toughness is equal to that creature's toughness.";
+
+#[test]
+fn kalitas_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Kalitas, Bloodchief of Ghet",
+        &[],
+        &["Creature"],
+        &["Vampire", "Warlock"],
+        KALITAS,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Kalitas (custo só {T}) destrói um 4/5 de P1, que pode ser indestrutível.
+/// Devolve o P/T das fichas Vampire de P0.
+fn kalitas(indestructible: bool) -> Vec<(i32, i32)> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kalitas = scenario
+        .add_creature_from_oracle(P0, "Kalitas, Bloodchief of Ghet", 3, 3, KALITAS_FREE)
+        .id();
+    let victim = if indestructible {
+        scenario
+            .add_creature(P1, "Victim", 4, 5)
+            .with_keyword(Keyword::Indestructible)
+            .id()
+    } else {
+        scenario.add_creature(P1, "Victim", 4, 5).id()
+    };
+    let mut runner = scenario.build();
+    runner
+        .activate(kalitas, 0)
+        .target_objects(&[victim])
+        .resolve();
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|o| o.controller == P0 && o.name == "Vampire")
+        .map(|o| (o.power.unwrap_or(0), o.toughness.unwrap_or(0)))
+        .collect()
+}
+
+#[test]
+fn kalitas_copies_the_dead_creatures_power_and_toughness() {
+    assert_eq!(kalitas(false), vec![(4, 5)]);
+}
+
+#[test]
+fn kalitas_makes_no_vampire_when_the_creature_survives() {
+    assert_eq!(kalitas(true), Vec::<(i32, i32)>::new());
+}

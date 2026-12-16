@@ -10204,6 +10204,11 @@ fn try_parse_create_token_sequence(
 }
 
 fn token_source_pt_followup_can_apply_to_chunk(text: &str) -> bool {
+    // CR 608.2c: a gated creation ("If that creature dies this way, create a
+    // black Vampire creature token." — Kalitas, Bloodchief of Ghet) still takes
+    // the next sentence's power/toughness; the guard is not part of the token.
+    let gated_body = conditions::split_leading_conditional(text).map(|(_, body)| body);
+    let text = gated_body.as_deref().unwrap_or(text);
     let lower = text.to_ascii_lowercase();
     let tp = TextPair::new(text, &lower);
     let Some(((), after_create_original)) = nom_on_lower(tp.original, tp.lower, |i| {
