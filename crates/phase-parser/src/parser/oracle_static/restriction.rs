@@ -1598,9 +1598,23 @@ pub(crate) fn parse_cant_cast_type_spells(
     }
 
     // --- "spells with the same name as ..." ---
-    // CR 101.2: "can't cast spells with the same name as [reference]" — approximate as
-    // blanket prohibition; the name-matching filter is too dynamic for static representation.
-    if nom_tag_lower(trimmed, trimmed, "spells with the same name as ").is_some() {
+    // CR 101.2 + CR 201.2 + CR 607.2a: "can't cast spells with the same name as
+    // a card exiled with ~" / "the exiled card" (Godsend, Circu, Ixalan's
+    // Binding, Ashiok's Erasure, Exclusion Ritual) — the prohibition is scoped
+    // to the names of the cards the source exiled. Without the filter the
+    // static locked out EVERY spell (relato da mesa de 16/12/2026: a Godsend
+    // do robô, sem nada exilado, travou a mão inteira do jogador).
+    if let Some(reference) = nom_tag_lower(trimmed, trimmed, "spells with the same name as ") {
+        if is_exiled_by_source_name_reference(reference) {
+            let def = StaticDefinition::new(StaticMode::CantBeCast { who })
+                .affected(TargetFilter::Typed(
+                    TypedFilter::default().properties(vec![FilterProp::SameNameAsExiledBySource]),
+                ))
+                .description(text.to_string());
+            return attach_parsed_static_gate(def, gate_condition_text);
+        }
+        // Other references (Cornered Market's "a nontoken permanent") keep the
+        // conservative blanket prohibition.
         let def =
             StaticDefinition::new(StaticMode::CantBeCast { who }).description(text.to_string());
         return attach_parsed_static_gate(def, gate_condition_text);
@@ -5892,4 +5906,21 @@ mod cast_permission_enter_tapped_tests {
         );
         assert!(own_unlimited_cast_permission_zones(&own(EtbTapState::Tapped)).is_none());
     }
+}
+
+/// CR 607.2a + CR 201.2: the "same name as" referent names the cards this
+/// source exiled — "the exiled card", "a card exiled with ~", "cards exiled
+/// with ~".
+fn is_exiled_by_source_name_reference(reference: &str) -> bool {
+    let reference = reference.trim().to_ascii_lowercase();
+    matches!(
+        reference.as_str(),
+        "the exiled card"
+            | "the exiled cards"
+            | "a card exiled with ~"
+            | "cards exiled with ~"
+            | "a card exiled with this artifact"
+            | "a card exiled with this enchantment"
+            | "a card exiled with this creature"
+    )
 }
