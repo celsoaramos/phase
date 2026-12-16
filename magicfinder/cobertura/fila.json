@@ -931,8 +931,9 @@
   },
   {
    "carta": "Exquisite Archangel",
-   "estado": "aberta",
-   "grupo": 47
+   "estado": "bloqueada",
+   "grupo": 47,
+   "motivo": "\"If you would lose the game, instead …\": a substituição GameLoss é um stub no motor (nenhuma checagem de derrota a consulta e o corpo \"instead\" nunca roda); a cobertura agora acusa `Replacement:game_end_stub`. Falta a peça de motor que troca a derrota pelo efeito."
   },
   {
    "carta": "Hama, the Bloodbender",
@@ -946,8 +947,9 @@
   },
   {
    "carta": "Isildur's Fateful Strike",
-   "estado": "aberta",
-   "grupo": 47
+   "estado": "bloqueada",
+   "grupo": 47,
+   "motivo": "\"exile cards from their hand equal to the difference\": a contagem do exílio da mão é `multi_target` fixo e o placeholder da diferença só é religado dentro de efeitos; e \"its controller has more than four cards in hand\" não vira QuantityCheck."
   },
   {
    "carta": "Minthara, Merciless Soul",
@@ -1128,8 +1130,9 @@
   },
   {
    "carta": "The Golden Throne",
-   "estado": "aberta",
-   "grupo": 56
+   "estado": "bloqueada",
+   "grupo": 56,
+   "motivo": "\"If you would lose the game, instead exile ~ and your life total becomes 1\": mesma peça que falta da Exquisite Archangel (substituição GameLoss é stub no motor)."
   },
   {
    "carta": "Titania's Song",
@@ -1372,8 +1375,9 @@
   },
   {
    "carta": "Ajani Goldmane",
-   "estado": "aberta",
-   "grupo": 97
+   "estado": "corrigida",
+   "grupo": 97,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Ajani Steadfast",
@@ -1520,8 +1524,9 @@
   },
   {
    "carta": "Discerning Taste",
-   "estado": "aberta",
-   "grupo": 126
+   "estado": "bloqueada",
+   "grupo": 126,
+   "motivo": "\"creature cards put into your graveyard this way\": o Dig não publica o conjunto das cartas mandadas ao cemitério (as causas carimbadas são exilar/descartar/sacrificar/moer)."
   },
   {
    "carta": "Overclocked Electromancer",
@@ -1535,8 +1540,9 @@
   },
   {
    "carta": "Worldfire",
-   "estado": "aberta",
-   "grupo": 129
+   "estado": "corrigida",
+   "grupo": 129,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Primeval Spawn",
@@ -1655,13 +1661,15 @@
   },
   {
    "carta": "Sylvia Brightspear",
-   "estado": "aberta",
-   "grupo": 155
+   "estado": "bloqueada",
+   "grupo": 155,
+   "motivo": "\"Dragons your team controls\": o upstream recusa \"your team\" de propósito (CR 810, time ≠ controlador) para não errar em 2HG."
   },
   {
    "carta": "Rushblade Commander",
-   "estado": "aberta",
-   "grupo": 156
+   "estado": "bloqueada",
+   "grupo": 156,
+   "motivo": "\"Warriors your team controls\": mesma recusa deliberada do upstream de \"your team\" (CR 810)."
   },
   {
    "carta": "Gate to the Aether",
@@ -1720,8 +1728,9 @@
   },
   {
    "carta": "Razorfield Ripper",
-   "estado": "aberta",
-   "grupo": 168
+   "estado": "bloqueada",
+   "grupo": 168,
+   "motivo": "\"where X is the amount of {E} you have\": não existe QuantityRef de energia atual do jogador (PlayerCounterKind não tem Energy)."
   },
   {
    "carta": "Anzrag's Rampage",
@@ -1795,18 +1804,21 @@
   },
   {
    "carta": "Chandra, Fire of Kaladesh",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "corrigida",
+   "grupo": 179,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Cut Short",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "bloqueada",
+   "grupo": 179,
+   "motivo": "\"planeswalker that was activated this turn\" precisa de FilterProp nova (lida de `loyalty_activations_this_turn`), que passa por ~30 pontos exaustivos do motor."
   },
   {
    "carta": "Stunning Reversal",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "bloqueada",
+   "grupo": 179,
+   "motivo": "\"The next time you would lose the game this turn, instead …\": substituição GameLoss é stub no motor (ver Exquisite Archangel)."
   },
   {
    "carta": "Twinning Staff",
@@ -2055,8 +2067,9 @@
   },
   {
    "carta": "Kaito, Dancing Shadow",
-   "estado": "aberta",
-   "grupo": 216
+   "estado": "bloqueada",
+   "grupo": 216,
+   "motivo": "A concessão \"twice this turn rather than only once\" lê fácil (mesma de Comet), mas \"return one of them\" do gatilho em lote vira ParentTarget sem alvo: medido jogando, a criatura não volta e o \"If you do\" nunca liga. Falta escolher entre as criaturas do evento em lote."
   },
   {
    "carta": "Churning Reservoir",
@@ -2355,8 +2368,9 @@
   },
   {
    "carta": "Kaito Shizuki",
-   "estado": "aberta",
-   "grupo": 279
+   "estado": "corrigida",
+   "grupo": 279,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Ertai's Meddling",
@@ -2490,8 +2504,9 @@
   },
   {
    "carta": "Galadriel, Elven-Queen",
-   "estado": "aberta",
-   "grupo": 312
+   "estado": "bloqueada",
+   "grupo": 312,
+   "motivo": "\"put a +1/+1 counter on your Ring-bearer\": não existe filtro de alvo para o Ring-bearer (só ObjectScope em quantidades e StaticCondition::IsRingBearer); precisa de FilterProp nova, que passa pelos pontos exaustivos do motor."
   },
   {
    "carta": "Denry Klin, Editor in Chief",
@@ -2515,8 +2530,9 @@
   },
   {
    "carta": "Jace, Mirror Mage",
-   "estado": "aberta",
-   "grupo": 317
+   "estado": "bloqueada",
+   "grupo": 317,
+   "motivo": "\"Draw a card and reveal it. Remove a number of loyalty counters equal to that card's mana value\": o Draw não publica a carta comprada, então \"that card\" fica sem referência (medido: o valor de mana lê 0 e \"reveal it\" revela a carta seguinte do grimório). Falta o Draw publicar as cartas compradas para a cadeia; a forma \"remove a number of … equal to\" em si é fácil."
   },
   {
    "carta": "Galloping Lizrog",
@@ -2580,8 +2596,9 @@
   },
   {
    "carta": "Void Stalker",
-   "estado": "aberta",
-   "grupo": 332
+   "estado": "corrigida",
+   "grupo": 332,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Vault 112: Sadistic Simulation",
@@ -3055,8 +3072,9 @@
   },
   {
    "carta": "Daxos the Returned",
-   "estado": "aberta",
-   "grupo": 426
+   "estado": "corrigida",
+   "grupo": 426,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Helm of Kaldra",
@@ -3600,8 +3618,9 @@
   },
   {
    "carta": "Skull Raid",
-   "estado": "aberta",
-   "grupo": 539
+   "estado": "corrigida",
+   "grupo": 539,
+   "branch": "card/mf-cobertura-20261216-12"
   },
   {
    "carta": "Squee's Revenge",
