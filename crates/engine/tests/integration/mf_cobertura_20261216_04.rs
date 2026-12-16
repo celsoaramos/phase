@@ -1,0 +1,162 @@
+//! Cartas da fila de cobertura do motor (rodada G, 04h UTC de 16/12/2026,
+//! sessão manual). Cada carta tem um teste que a JOGA e o caso de controle.
+
+#![allow(dead_code)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::zones::Zone;
+
+fn gaps_with_subtypes(
+    name: &str,
+    keywords: &[&str],
+    types: &[&str],
+    subtypes: &[&str],
+    oracle: &str,
+) -> Vec<String> {
+    let keywords: Vec<String> = keywords.iter().map(|k| k.to_string()).collect();
+    let types: Vec<String> = types.iter().map(|t| t.to_string()).collect();
+    let subtypes: Vec<String> = subtypes.iter().map(|t| t.to_string()).collect();
+    let parsed = engine::parser::parse_oracle_text(oracle, name, &keywords, &types, &subtypes);
+    let mut face_keywords: Vec<engine::types::keywords::Keyword> = keywords
+        .iter()
+        .filter_map(|k| k.parse::<engine::types::keywords::Keyword>().ok())
+        .filter(|k| !matches!(k, engine::types::keywords::Keyword::Unknown(_)))
+        .collect();
+    face_keywords.extend(parsed.extracted_keywords.iter().cloned());
+    let face = engine::types::card::CardFace {
+        name: name.to_string(),
+        oracle_text: Some(oracle.to_string()),
+        keywords: face_keywords,
+        abilities: parsed.abilities,
+        triggers: parsed.triggers,
+        static_abilities: parsed.statics,
+        replacements: parsed.replacements,
+        modal: parsed.modal,
+        parse_warnings: parsed.parse_warnings,
+        additional_cost: parsed.additional_cost,
+        casting_restrictions: parsed.casting_restrictions,
+        casting_options: parsed.casting_options,
+        ..Default::default()
+    };
+    engine::game::coverage::card_face_gaps(&face)
+}
+
+fn answer_prompts(runner: &mut GameRunner) {
+    for _ in 0..24 {
+        let waiting = &runner.state().waiting_for;
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass priority");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        // "Up to N" card choices: take as many as allowed.
+        let widest = actions
+            .iter()
+            .filter_map(|a| match a {
+                GameAction::SelectCards { cards } => Some((cards.len(), a.clone())),
+                _ => None,
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, a)| a);
+        let Some(action) = widest.or_else(|| actions.into_iter().next()) else {
+            break;
+        };
+        runner.act(action).expect("answer the prompt");
+    }
+}
+
+fn zone_of(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+fn fund(runner: &mut GameRunner, mana: ManaType, n: usize) {
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for _ in 0..n {
+        pool.add(ManaUnit::new(mana, ObjectId(0), false, vec![]));
+    }
+}
+
+fn power_of(runner: &GameRunner, id: ObjectId) -> i32 {
+    runner.state().objects[&id].power.unwrap_or_default()
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+// ---------------------------------------------------------------------------
+// Tokens "with <keyword> that attack(s) that opponent … if able" keep the
+// keyword (Furygale Flocking, City of the Daleks). CR 111.3 + CR 702.9a.
+// ---------------------------------------------------------------------------
+
+/// Resolve `text` como mágica de P0 e devolve, para cada ficha que P0 controla
+/// depois, se ela tem `keyword`.
+fn tokens_with(text: &str, keyword: Keyword) -> Vec<bool> {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Test Flock", false, text)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).try_resolve().expect("resolve the spell");
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .filter(|obj| obj.is_token && obj.controller == P0)
+        .map(|obj| obj.has_keyword(&keyword))
+        .collect()
+}
+
+#[test]
+fn furygale_tokens_keep_flying_before_the_attack_clause() {
+    let tokens = tokens_with(
+        "For each opponent, create two 3/3 blue and red Elemental creature tokens with flying that attack that opponent this turn if able. They gain haste until end of turn.",
+        Keyword::Flying,
+    );
+    assert_eq!(
+        tokens,
+        vec![true, true],
+        "two flying tokens for the one opponent"
+    );
+}
+
+#[test]
+fn dalek_token_keeps_menace_before_the_attack_clause() {
+    let tokens = tokens_with(
+        "For each opponent, you create a 3/3 black Dalek artifact creature token with menace that attacks that opponent this turn if able.",
+        Keyword::Menace,
+    );
+    assert_eq!(tokens, vec![true]);
+}
+
+#[test]
+fn token_keyword_control_without_the_attack_clause() {
+    let tokens = tokens_with(
+        "Create a 3/3 black Dalek artifact creature token with menace.",
+        Keyword::Menace,
+    );
+    assert_eq!(tokens, vec![true]);
+}

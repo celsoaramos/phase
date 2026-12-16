@@ -2110,7 +2110,17 @@ fn known_role_token_identity(descriptor: &str) -> Option<(String, Vec<String>)> 
 fn strip_token_keyword_clause_suffixes(text: &str) -> String {
     let outside = nom_primitives::strip_double_quoted_spans(text);
     let mut clause: &str = &outside;
-    for marker in [" where ", " equal to ", " attached ", " named "] {
+    // CR 508.1d: a trailing "that attack(s) that opponent … if able" is the
+    // tokens' attack requirement, never part of the keyword list (Furygale
+    // Flocking's "with flying that attack that opponent this turn if able").
+    for marker in [
+        " where ",
+        " equal to ",
+        " attached ",
+        " named ",
+        " that attacks ",
+        " that attack ",
+    ] {
         clause = truncate_token_keyword_clause_before(clause, marker);
     }
     clause.to_string()
