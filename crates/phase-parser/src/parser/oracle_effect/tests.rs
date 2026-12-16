@@ -56469,12 +56469,14 @@ fn non_rider_event_guard_gaps_over_the_whole_clause() {
 /// is re-recorded under the guard's own reading over the FULL clause text, so the
 /// antecedent is recoverable instead of being a bare body fragment.
 ///
-/// Fixture is Jeska, Thrice Reborn's `[0]` clause verbatim, written without its
-/// `"Until your next turn, "` duration prefix and without terminating punctuation,
-/// because the chunk loop peels both before the seam.
+/// Fixture is Jeska, Thrice Reborn's `[0]` clause with the anaphor changed to
+/// "that artifact" (the "that creature" form now lowers, bound to the chosen
+/// creature), written without its `"Until your next turn, "` duration prefix and
+/// without terminating punctuation, because the chunk loop peels both before the
+/// seam.
 #[test]
 fn unlowerable_event_guard_re_records_over_the_full_clause() {
-    const CLAUSE: &str = "if that creature would deal combat damage to one of your opponents, it \
+    const CLAUSE: &str = "if that artifact would deal combat damage to one of your opponents, it \
                           deals triple that damage to that player instead";
     let def = parse_effect_chain(CLAUSE, AbilityKind::Activated);
 
@@ -56496,7 +56498,7 @@ fn unlowerable_event_guard_re_records_over_the_full_clause() {
     assert_eq!(
         diagnose_clause_gap(description),
         ClauseGap::Replacement {
-            antecedent: "that creature would deal combat damage to one of your opponents"
+            antecedent: "that artifact would deal combat damage to one of your opponents"
                 .to_string()
         },
         "V18: the antecedent must be recoverable from the recorded text"

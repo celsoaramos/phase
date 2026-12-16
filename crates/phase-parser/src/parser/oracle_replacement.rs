@@ -12942,7 +12942,11 @@ fn parse_damage_target_phrase(
             DamageTargetFilter::CreatureOnly,
             alt((tag("to a creature"), tag("to that creature"))),
         ),
-        value(damage_target_opponent(), tag("to an opponent")),
+        // CR 102.3: "one of your opponents" is an opponent (Jeska, Thrice Reborn).
+        value(
+            damage_target_opponent(),
+            alt((tag("to an opponent"), tag("to one of your opponents"))),
+        ),
         // CR 614.1a + CR 614.9: the CONJUNCT victim scope — "to you and [other]
         // <plural-type> you control" (Palisade Giant, Ancient Adamantoise, Heroic
         // Sacrifice, Gideon's Sacrifice). Ordered BEFORE the bare `tag("to you")`

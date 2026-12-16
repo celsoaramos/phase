@@ -110,6 +110,33 @@ fn replacement_with_ability_expiry(
     Ok(replacement)
 }
 
+/// CR 608.2c + CR 614.1a: a damage replacement whose source is "that creature"
+/// — the object an earlier clause of the same ability chose (Jeska, Thrice
+/// Reborn: "Choose target creature. Until your next turn, if that creature
+/// would deal combat damage …") — is bound to that object when the shield is
+/// installed. CR 608.2b: with the chosen object gone (or no object chosen)
+/// there is no source to modify: returns `false` and nothing is installed.
+fn freeze_parent_damage_source(
+    replacement: &mut ReplacementDefinition,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    if !matches!(
+        replacement.damage_source_filter,
+        Some(TargetFilter::ParentTarget)
+    ) {
+        return true;
+    }
+    let source = crate::game::targeting::object_targets(&ability.live_object_targets(state)).next();
+    match source {
+        Some(id) => {
+            replacement.damage_source_filter = Some(TargetFilter::SpecificObject { id });
+            true
+        }
+        None => false,
+    }
+}
+
 /// CR 611.2a: the refusal, as a hard resolution error rather than a successful
 /// no-op.
 ///
@@ -710,6 +737,9 @@ pub fn resolve(
         let Some(mut replacement) = bind_replacement_to_trigger_source(replacement, state) else {
             return Ok(());
         };
+        if !freeze_parent_damage_source(&mut replacement, state, ability) {
+            return Ok(());
+        }
         freeze_entry_counter_quantities(&mut replacement, state, ability);
         // CR 113.7a + CR 608.2h: a floating rider may still refer to its source
         // ("this enchantment"); a battlefield source anchors host-relative gates

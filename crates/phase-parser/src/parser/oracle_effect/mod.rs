@@ -6016,10 +6016,33 @@ fn try_parse_global_damage_modification_replacement(text: &str) -> Option<Effect
     // absence a genuinely unscoped "a source" carries — so lifting here
     // would emit a replacement tripling/doubling EVERY source's damage.
     // Declining restores the honest `unparsed_replacement` gap (V18 guard).
-    if super::oracle_replacement::damage_source_subject_unrecognized(&lower) {
+    //
+    // CR 608.2c + CR 614.1a: the one anaphor that IS readable is "that
+    // creature" naming the object an earlier clause chose ("Choose target
+    // creature. Until your next turn, if that creature would deal combat
+    // damage …" — Jeska, Thrice Reborn). It is parsed as an unscoped source
+    // and then scoped to the parent target, which the install binds to the
+    // chosen object.
+    let anaphoric_source = tag::<_, _, OracleError<'_>>("if that creature would deal ")
+        .parse(lower.as_str())
+        .is_ok();
+    if !anaphoric_source && super::oracle_replacement::damage_source_subject_unrecognized(&lower) {
         return None;
     }
-    let mut replacement = parse_replacement_line(text, "")?;
+    let mut replacement = if anaphoric_source {
+        let rebased = format!(
+            "if a source would deal {}",
+            &text["if that creature would deal ".len()..]
+        );
+        let mut replacement = parse_replacement_line(&rebased, "")?;
+        if replacement.damage_source_filter.is_some() {
+            return None;
+        }
+        replacement.damage_source_filter = Some(TargetFilter::ParentTarget);
+        replacement
+    } else {
+        parse_replacement_line(text, "")?
+    };
     // Only lift damage-modification replacements — other shapes (zone
     // redirection, life-gain replacements, etc.) have different runtime
     // semantics and aren't covered by this lift.

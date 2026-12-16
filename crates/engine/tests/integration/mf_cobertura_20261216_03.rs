@@ -3,6 +3,7 @@
 
 #![allow(dead_code)]
 
+use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
@@ -322,4 +323,71 @@ fn elderscale_wurm_does_nothing_below_seven_life() {
 #[test]
 fn elderscale_control_without_the_wurm() {
     assert_eq!(elderscale_life_after(false, 10, 5), 5);
+}
+
+// ---------------------------------------------------------------------------
+// Jeska, Thrice Reborn [0] — "Choose target creature. Until your next turn, if
+// that creature would deal combat damage to one of your opponents, it deals
+// triple that damage to that player instead." (CR 608.2c + CR 614.1a)
+// ---------------------------------------------------------------------------
+
+const JESKA: &str = "Jeska enters with a loyalty counter on her for each time you've cast a commander from the command zone this game.\n[0]: Choose target creature. Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead.\n[−X]: Jeska deals X damage to each of up to three targets.\nJeska, Thrice Reborn can be your commander.\nPartner";
+
+const JESKA_ZERO: &str = "Choose target creature. Until your next turn, if that creature would deal combat damage to one of your opponents, it deals triple that damage to that player instead.";
+
+#[test]
+fn jeska_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Jeska, Thrice Reborn",
+        &["Partner"],
+        &["Planeswalker"],
+        &["Jeska"],
+        JESKA,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 tem dois 2/2; com `cast`, escolhe o primeiro no [0] de Jeska. Os dois
+/// atacam P1 (sem criaturas, sem bloqueio); devolve o dano que P1 tomou.
+fn jeska_combat_damage(cast: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let chosen = scenario.add_creature(P0, "Chosen Bear", 2, 2).id();
+    let other = scenario.add_creature(P0, "Other Bear", 2, 2).id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Jeska Zero", false, JESKA_ZERO)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    if cast {
+        runner
+            .cast(spell)
+            .target_object(chosen)
+            .try_resolve()
+            .expect("resolve the [0] text");
+    }
+    let before = runner.life(P1);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (chosen, AttackTarget::Player(P1)),
+            (other, AttackTarget::Player(P1)),
+        ])
+        .expect("declare attackers");
+    let _ = runner.combat_damage();
+    before - runner.life(P1)
+}
+
+#[test]
+fn jeska_zero_triples_only_the_chosen_creatures_combat_damage() {
+    // 2 × 3 do escolhido + 2 do outro.
+    assert_eq!(jeska_combat_damage(true), 8);
+}
+
+#[test]
+fn jeska_zero_control_without_the_ability() {
+    assert_eq!(jeska_combat_damage(false), 4);
 }
