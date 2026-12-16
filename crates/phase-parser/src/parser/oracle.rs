@@ -1450,12 +1450,13 @@ fn parse_static_line_with_graveyard_keyword_continuation(
     defs
 }
 
-/// "… if … would …, … instead" after an "as long as" gate.
+/// "… if … would …, … instead" or "… damage that would … instead" after an
+/// "as long as" gate.
 fn is_conditional_replacement_body(line: &str) -> bool {
     let lower = line.to_lowercase();
     let scan = crate::parser::oracle_nom::primitives::scan_contains;
     scan(&lower, "as long as ")
-        && scan(&lower, "if ")
+        && (scan(&lower, "if ") || scan(&lower, "damage that would "))
         && scan(&lower, "would ")
         && scan(&lower, "instead")
 }

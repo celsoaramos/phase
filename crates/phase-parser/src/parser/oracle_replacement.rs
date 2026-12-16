@@ -965,7 +965,30 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- Gated life-floor: "as long as <condition>, damage that would reduce your
+    // life total to less than N reduces it to N instead" (Elderscale Wurm). CR 614.1a
+    // + CR 604.2: the replacement applies only while the condition holds. ---
+    if let Some(def) = parse_gated_life_floor_damage_replacement(&norm_lower) {
+        return Some(def);
+    }
+
     None
+}
+
+/// CR 614.1a + CR 604.2: "as long as <condition>, <unconditional life floor>"
+/// (Elderscale Wurm: "As long as you have 7 or more life, damage that would
+/// reduce your life total to less than 7 reduces it to 7 instead."). The gate
+/// becomes the replacement's `OnlyIf` condition, read while it would apply.
+fn parse_gated_life_floor_damage_replacement(norm_lower: &str) -> Option<ReplacementDefinition> {
+    let (i, _) = tag::<_, _, OracleError<'_>>("as long as ")
+        .parse(norm_lower)
+        .ok()?;
+    let (i, condition) = parse_inner_condition(i).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(", ").parse(i).ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+    let mut def = parse_unconditional_life_floor_damage_replacement(rest)?;
+    def.condition = Some(condition);
+    Some(def)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

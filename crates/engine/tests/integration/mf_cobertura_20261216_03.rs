@@ -257,3 +257,69 @@ fn pulmonic_sliver_does_not_save_a_non_sliver() {
     let (zone, _, asked) = pulmonic_destroy(false, true);
     assert_eq!((zone, asked), (Zone::Graveyard, false));
 }
+
+// ---------------------------------------------------------------------------
+// Elderscale Wurm — "As long as you have 7 or more life, damage that would
+// reduce your life total to less than 7 reduces it to 7 instead."
+// (CR 614.1a + CR 604.2)
+// ---------------------------------------------------------------------------
+
+const ELDERSCALE_WURM: &str = "Trample\nWhen this creature enters, if your life total is less than 7, your life total becomes 7.\nAs long as you have 7 or more life, damage that would reduce your life total to less than 7 reduces it to 7 instead.";
+
+#[test]
+fn elderscale_wurm_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Elderscale Wurm",
+        &["Trample"],
+        &["Creature"],
+        &["Wurm"],
+        ELDERSCALE_WURM,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 controla (ou não) o Elderscale Wurm, começa com `life` e toma
+/// `damage` de uma mágica; devolve a vida final.
+fn elderscale_life_after(with_wurm: bool, life: i32, damage: u32) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_life(P0, life);
+    if with_wurm {
+        scenario.add_creature_from_oracle(P0, "Elderscale Wurm", 7, 7, ELDERSCALE_WURM);
+    }
+    let burn = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Test Burn",
+            true,
+            &format!("Test Burn deals {damage} damage to target player."),
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(burn).target_player(P0).try_resolve();
+    runner.life(P0)
+}
+
+#[test]
+fn elderscale_wurm_stops_damage_at_seven() {
+    assert_eq!(elderscale_life_after(true, 10, 5), 7);
+}
+
+#[test]
+fn elderscale_wurm_lets_damage_above_seven_through() {
+    assert_eq!(elderscale_life_after(true, 12, 3), 9);
+}
+
+#[test]
+fn elderscale_wurm_does_nothing_below_seven_life() {
+    assert_eq!(elderscale_life_after(true, 6, 5), 1);
+}
+
+#[test]
+fn elderscale_control_without_the_wurm() {
+    assert_eq!(elderscale_life_after(false, 10, 5), 5);
+}
