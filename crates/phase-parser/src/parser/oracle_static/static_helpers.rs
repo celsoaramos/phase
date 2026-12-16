@@ -1673,6 +1673,14 @@ pub(crate) fn parse_self_subject_is_color_cda_line(
         rest,
     ))
     .parse(after_subject)?;
+    // CR 903.4: the printed note "This ability doesn't affect its color
+    // identity." (Fallaji Wayfarer) only concerns deck construction; color
+    // identity is read from the card data (`CardFace::color_identity`), never
+    // from this static, so the note is consumed without a rules effect.
+    let (after_predicate, _) = opt(tag::<_, _, OracleError<'_>>(
+        " this ability doesn't affect its color identity.",
+    ))
+    .parse(after_predicate)?;
     eof::<_, OracleError<'_>>(after_predicate)?;
     let Some(colors) = parse_color_predicate(predicate_lower) else {
         return Err(nom::Err::Error(nom::error::Error::new(

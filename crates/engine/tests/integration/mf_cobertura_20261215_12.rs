@@ -358,10 +358,15 @@ fn devouring_hellion_has_no_coverage_gaps() {
 fn unrepresented_if_after_a_return_stays_a_gap() {
     // Controle: o reconhecimento é da forma "sacrifique até N + marcadores pela
     // contagem"; um "if" que o parser não representa continua lacuna.
-    // (Era Long Rest, que passou a ler na rodada de 16/12; Flood of Tears segue sem ler.)
-    let text = "Return all nonland permanents to their owners' hands. If you return four or more nontoken permanents you control this way, you may put a permanent card from your hand onto the battlefield.";
-    let gaps = gaps_with_subtypes("Flood of Tears", &[], &["Sorcery"], &[], text);
-    assert!(!gaps.is_empty(), "Flood of Tears should still have a gap");
+    // (Era Long Rest, que passou a ler na rodada de 16/12, e depois Flood of
+    // Tears, que passou a ler na rodada das 11h de 16/12; o exemplo agora é uma
+    // comparação entre jogadores, que o parser não representa.)
+    let text = "Return all nonland permanents to their owners' hands. If an opponent returned more permanents than you this way, you may put a permanent card from your hand onto the battlefield.";
+    let gaps = gaps_with_subtypes("Synthetic Flood", &[], &["Sorcery"], &[], text);
+    assert!(
+        !gaps.is_empty(),
+        "the unrepresented comparison should still have a gap"
+    );
 }
 
 // ---------------------------------------------------------------------------

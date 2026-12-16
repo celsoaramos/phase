@@ -6256,6 +6256,23 @@ enum CounterLosesAbilitiesRider {
     UnreadableTypeList,
 }
 
+/// CR 608.2c + CR 602.5: nom recognizer for Trickbind's rider "if a
+/// permanent's ability is countered this way, activated abilities of that
+/// permanent can't be activated this turn". Operates on lowercased text.
+fn recognize_counter_cant_activate_rider(lower: &str) -> bool {
+    let clause = lower.trim().trim_end_matches('.').trim_end();
+    (
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((tag("a permanent's ability"), tag("an ability"))),
+        tag(" is countered this way, activated abilities of that permanent can"),
+        alt((tag("'t"), tag("\u{2019}t"))),
+        tag(" be activated this turn"),
+        eof,
+    )
+        .parse(clause)
+        .is_ok()
+}
+
 /// CR 608.2c + CR 109.2: nom recognizer for the "if an ability of a <type list>
 /// is countered this way, that permanent loses all abilities for as long as ~
 /// remains on the battlefield" continuation clause (Tishana's Tidebinder).
@@ -6793,6 +6810,7 @@ pub(super) fn apply_clause_continuation(
         ContinuationAst::CounterSourceStatic {
             source_static,
             source_filter,
+            duration,
         } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -6810,7 +6828,7 @@ pub(super) fn apply_clause_continuation(
                 *existing = Some(CounterSourceRider::LosesAbilities {
                     static_def: source_static,
                     source_filter,
-                    duration: Box::new(Duration::WhileHostOnBattlefield),
+                    duration: Box::new(duration.unwrap_or(Duration::WhileHostOnBattlefield)),
                 });
             }
         }
@@ -11483,6 +11501,26 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         {
             Some(ContinuationAst::SelfCostKeywordCostClarification)
         }
+        // CR 608.2c + CR 602.5: "If a permanent's ability is countered this way,
+        // activated abilities of that permanent can't be activated this turn."
+        // (Trickbind). The countered ability's source permanent gets a
+        // `CantBeActivated` static on itself until end of turn; mana abilities
+        // are not exempt (the printed text carves none out).
+        Effect::Counter { .. } if recognize_counter_cant_activate_rider(&lower) => {
+            let mode = crate::types::statics::StaticMode::CantBeActivated {
+                who: crate::types::statics::ProhibitionScope::AllPlayers,
+                source_filter: TargetFilter::SelfRef,
+                exemption: Default::default(),
+                kind: None,
+            };
+            Some(ContinuationAst::CounterSourceStatic {
+                source_static: Box::new(StaticDefinition::continuous().modifications(vec![
+                    crate::types::ability::ContinuousModification::AddStaticMode { mode },
+                ])),
+                source_filter: None,
+                duration: Some(Duration::UntilEndOfTurn),
+            })
+        }
         // CR 608.2c + CR 109.2: "If an ability of an artifact, creature, or
         // planeswalker is countered this way, that permanent loses all
         // abilities for as long as ~ remains on the battlefield." (Tishana's
@@ -11498,6 +11536,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                             vec![crate::types::ability::ContinuousModification::RemoveAllAbilities],
                         )),
                         source_filter,
+                        duration: None,
                     })
                 }
                 CounterLosesAbilitiesRider::UnreadableTypeList => {

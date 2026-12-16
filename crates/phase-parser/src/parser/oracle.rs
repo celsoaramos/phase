@@ -127,9 +127,10 @@ use super::oracle_keyword::{
 };
 use super::oracle_level::parse_level_blocks;
 use super::oracle_modal::{
-    extract_ability_word_reminder_body, lower_oracle_block_ir, parse_oracle_block,
-    split_short_label_prefix, strip_ability_word, strip_ability_word_with_name,
-    strip_flavor_word_with_name, AnchorModeIr, OracleBlockIr, FLAVOR_WORD_COST_LABEL_MAX_WORDS,
+    extract_ability_word_reminder_body, is_modal_header_text, label_names_rules_term,
+    lower_oracle_block_ir, parse_oracle_block, split_short_label_prefix, strip_ability_word,
+    strip_ability_word_with_name, strip_flavor_word_with_name, AnchorModeIr, OracleBlockIr,
+    FLAVOR_WORD_COST_LABEL_MAX_WORDS,
 };
 #[cfg(test)]
 use super::oracle_replacement::parse_as_enters_one_shot_replacement;
@@ -14390,6 +14391,7 @@ fn parse_loyalty_ability_ir(
     cost: AbilityCost,
     ctx: &mut ParseContext,
 ) -> AbilityIr {
+    let effect_text = strip_loyalty_flavor_label(effect_text);
     // CR 602.1b + CR 602.5: lower printed activation restrictions through the
     // shared stripper so the loyalty activation gate can enforce them.
     //
@@ -14422,6 +14424,28 @@ fn parse_loyalty_ability_ir(
     }
     apply_loyalty_restrictions(&mut ir.shell);
     ir
+}
+
+/// CR 207.2c + CR 207.2d: a loyalty ability may print an italic ability or
+/// flavor word before its effect ("−2: Heist! — Exile the top two cards …",
+/// Mr. Monopoly, On the Go). The label has no rules meaning, so the body is
+/// parsed without it. The label stays when it carries rules meaning: a modal
+/// header ("Choose one —"), a keyword term, or an ability word the parser maps
+/// to a condition (threshold, metalcraft…), whose gate must not be dropped.
+fn strip_loyalty_flavor_label(effect_text: &str) -> &str {
+    let Some((label, rest)) =
+        split_short_label_prefix(effect_text, super::oracle_modal::FLAVOR_WORD_MAX_WORDS)
+    else {
+        return effect_text;
+    };
+    let lower = label.to_lowercase();
+    if is_modal_header_text(&lower)
+        || label_names_rules_term(&lower)
+        || ability_word_to_condition(&lower).is_some()
+    {
+        return effect_text;
+    }
+    rest
 }
 
 /// CR 606.3: A player may activate a loyalty ability only during a main phase

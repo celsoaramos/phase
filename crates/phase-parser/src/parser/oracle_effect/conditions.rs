@@ -2458,6 +2458,54 @@ fn parse_if_n_or_more_returned_to_hand_conditional(
     ))
 }
 
+/// CR 608.2c + CR 400.7: `"If you return N or more nontoken permanents you
+/// control this way, …"` (Flood of Tears) — gates the rider on how many members
+/// of the preceding bounce set reached a hand as nontoken cards that the
+/// controller of the ability owns.
+///
+/// Limit (approximation): the set is matched live, in the hand, where a card's
+/// controller is its owner, so "you control" is read as "you own". A permanent
+/// the caster controlled but did not own (stolen) is not counted, and one the
+/// caster owned but an opponent controlled is. Tokens are excluded by
+/// `NonToken` (they are in the hand only until CR 704.5d removes them).
+fn parse_if_you_return_n_or_more_nontoken_you_control_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let (threshold, remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if you return ").parse(input)?;
+        let (rest, threshold) = nom_primitives::parse_number.parse(rest)?;
+        let (rest, _) =
+            tag::<_, _, OracleError<'_>>(" or more nontoken permanents you control this way")
+                .parse(rest)?;
+        Ok((rest, threshold))
+    })?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(TypedFilter {
+                        properties: vec![
+                            FilterProp::NonToken,
+                            FilterProp::Owned {
+                                controller: ControllerRef::You,
+                            },
+                        ],
+                        ..Default::default()
+                    })),
+                    caused_by: None,
+                    destination: Some(Zone::Hand),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: threshold as i32,
+            },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 701.20a + CR 608.2c: `"If no <types> cards were revealed this way, …"` —
 /// gates a sub_ability on the preceding reveal producing NO card of the type
 /// (Haunting Imitation: "If no creature cards were revealed this way, return
@@ -3076,6 +3124,11 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) =
+        parse_if_you_return_n_or_more_nontoken_you_control_conditional(text)
+    {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
