@@ -699,7 +699,10 @@ fn brass_infiniscope_full_ability_nests_gain_in_watcher() {
 const DIAGNOSTIC_JULIUS: &str = "Dr. Julius Jumblemorph is every creature type (even if this card isn't on the battlefield).\nWhenever a host you control enters, you may search your library and/or graveyard for a card with augment and combine it with that host. If you search your library this way, shuffle.";
 const DIAGNOSTIC_JERMANE: &str = "{G}, {T}: Put two +1/+1 counters on target creature with four or more legs.\n{1}{G}{G}, {T}: Until end of turn, all creatures able to block target creature with four or more legs do so.";
 const DIAGNOSTIC_RANKLE: &str = "Flying, haste\nWhenever Rankle, Master of Pranksters deals combat damage to a player, choose one at random —\n• Each player creates a token that's a copy of Glen Elendra Pranksters.\n• Each player creates a token that's a copy of Pyretic Prankster.\n• Each player creates a token that's a copy of Spiteful Prankster.";
-const DIAGNOSTIC_EREBOS: &str = "Choose one —\n• Target creature gets -X/-X until end of turn. You gain X life.\n• Exile up to twice X target cards from graveyards.";
+// Fork (MagicFinder): Erebos's Intervention's "up to twice X target cards"
+// now reads (rodada de cobertura de 16/12/2026). The modal-attribution contract
+// keeps its shape with a synthetic bullet whose count the parser cannot read.
+const DIAGNOSTIC_EREBOS: &str = "Choose one —\n• Target creature gets -X/-X until end of turn. You gain X life.\n• Exile up to thrice X target cards from graveyards.";
 
 fn diagnostic_fallback(context: &str, text: &str, line_index: usize) -> OracleDiagnostic {
     OracleDiagnostic::TargetFallback {
@@ -801,7 +804,7 @@ fn diagnostic_provenance_printed_cards() {
             vec![],
             vec![diagnostic_fallback(
                 "parse_target could not classify",
-                "up to twice X target cards from graveyards",
+                "up to thrice X target cards from graveyards",
                 0,
             )],
         ),
@@ -848,7 +851,7 @@ fn diagnostic_provenance_printed_cards() {
                 .iter()
                 .find(|warning| {
                     matches!(warning, OracleDiagnostic::TargetFallback { text, .. }
-                        if text == "up to twice X target cards from graveyards")
+                        if text == "up to thrice X target cards from graveyards")
                 })
                 .expect("bullet-2 target fallback retained");
             assert_eq!(
