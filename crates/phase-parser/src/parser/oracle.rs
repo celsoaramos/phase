@@ -7015,6 +7015,16 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             source_filter: Some(TargetFilter::ChosenDamageSource { .. }),
             ..
         } => true,
+        // CR 611.2a + CR 614.9 + CR 115.1: a continuous redirection to a FRESH
+        // target ("… is dealt to target attacking creature instead" — Turn the
+        // Tables) declares its own slot; the generic "instead" route would strip
+        // the marker and lose the whole sentence.
+        Effect::CreateDamageReplacement {
+            redirect_to: Some(DamageRedirectTarget::ChosenTarget),
+            redirect_object_filter: Some(_),
+            redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
+            ..
+        } => true,
         Effect::PreventDamage {
             damage_source_filter: Some(filter),
             ..

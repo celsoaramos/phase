@@ -211,13 +211,7 @@ fn turn_the_tables_combat(cast: bool) -> (i32, Zone, u32) {
         }
         answer_prompts(&mut runner);
     }
-    for _ in 0..8 {
-        if runner.waiting_for_kind() == "DeclareBlockers" {
-            break;
-        }
-        runner.act(GameAction::PassPriority).expect("pass to blockers");
-    }
-    runner.declare_blockers(&[]).expect("no blocks");
+    // P0 não tem criaturas: não há passo de bloqueio a declarar.
     let _ = runner.combat_damage();
     let state = runner.state();
     (
