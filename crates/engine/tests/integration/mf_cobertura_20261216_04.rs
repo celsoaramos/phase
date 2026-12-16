@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use engine::game::scenario::{GameRunner, GameScenario, P0};
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
@@ -159,4 +159,65 @@ fn token_keyword_control_without_the_attack_clause() {
         Keyword::Menace,
     );
     assert_eq!(tokens, vec![true]);
+}
+
+// ---------------------------------------------------------------------------
+// Haunting Imitation — "If no creature cards were revealed this way, return
+// Haunting Imitation to its owner's hand." (CR 701.20a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const HAUNTING_IMITATION: &str = "Each player reveals the top card of their library. For each creature card revealed this way, create a token that's a copy of that card, except it's 1/1, it's a Spirit in addition to its other types, and it has flying. If no creature cards were revealed this way, return Haunting Imitation to its owner's hand.";
+
+#[test]
+fn haunting_imitation_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Haunting Imitation",
+        &[],
+        &["Sorcery"],
+        &[],
+        HAUNTING_IMITATION,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 conjura Haunting Imitation; o topo de P1 é uma criatura (`creature_on_top`)
+/// ou uma carta qualquer. Devolve (zona da Haunting, fichas que P0 controla).
+fn haunting_imitation(creature_on_top: bool) -> (Zone, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_card_to_library_top(P0, "Plain Card");
+    if creature_on_top {
+        scenario.add_creature_to_library_top(P1, "Revealed Bear", 2, 2);
+    } else {
+        scenario.add_card_to_library_top(P1, "Other Card");
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Haunting Imitation", false, HAUNTING_IMITATION)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    runner
+        .cast(spell)
+        .try_resolve()
+        .expect("resolve Haunting Imitation");
+    let state = runner.state();
+    let tokens = state
+        .battlefield
+        .iter()
+        .filter(|id| state.objects[id].is_token && state.objects[id].controller == P0)
+        .count();
+    (state.objects[&spell].zone, tokens)
+}
+
+#[test]
+fn haunting_imitation_returns_to_hand_when_no_creature_is_revealed() {
+    assert_eq!(haunting_imitation(false), (Zone::Hand, 0));
+}
+
+#[test]
+fn haunting_imitation_stays_in_the_graveyard_when_a_creature_is_revealed() {
+    assert_eq!(haunting_imitation(true), (Zone::Graveyard, 1));
 }

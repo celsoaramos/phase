@@ -2408,6 +2408,46 @@ pub(super) fn parse_you_reveal_this_way_condition(guard: &str) -> Option<Ability
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If no <types> cards were revealed this way, …"` —
+/// gates a sub_ability on the preceding reveal producing NO card of the type
+/// (Haunting Imitation: "If no creature cards were revealed this way, return
+/// ~ to its owner's hand"). The revealed set is the chain's tracked set, so the
+/// gate is "the members matching the type number zero" — the same set
+/// `parse_if_all_revealed_cards_type_conditional` counts.
+fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let (type_filters, remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if no ").parse(input)?;
+        let (rest, type_filters) = nom_quantity::parse_type_filter_list(rest)?;
+        let (rest, _) = alt((tag::<_, _, OracleError<'_>>(" cards"), tag(" card"))).parse(rest)?;
+        let (rest, _) = alt((
+            tag::<_, _, OracleError<'_>>(" were revealed this way"),
+            tag(" was revealed this way"),
+        ))
+        .parse(rest)?;
+        Ok((rest, type_filters))
+    })?;
+    let type_filter = match type_filters.as_slice() {
+        [] => return None,
+        [single] => single.clone(),
+        many => TypeFilter::AnyOf(many.to_vec()),
+    };
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Typed(TypedFilter::new(type_filter))),
+                    caused_by: None,
+                    destination: None,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 701.20a + CR 608.2c: `"If all cards revealed this way are <types> cards,
 /// …"` — gates a sub_ability on EVERY card the preceding reveal produced having
 /// the type (Game Preserve). The revealed set is the chain's tracked set, so
@@ -2980,6 +3020,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_all_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
