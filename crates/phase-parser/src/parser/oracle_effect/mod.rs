@@ -51015,6 +51015,103 @@ pub(crate) fn rewrite_event_anchored_zone_counts_to_scoped(def: &mut AbilityDefi
 /// into explicit gaps.
 pub(crate) const DIFFERENCE_ANAPHOR_VARIABLE: &str = "difference";
 
+/// CR 608.2c + CR 109.5: "If fewer than two cards were discarded this way, you
+/// draw cards equal to the difference" (Skull Raid). "You" is the controller,
+/// which is the imperative default, and the subject-less body is the shape
+/// whose deferred "the difference" count the clause seam binds to the
+/// condition's two operands. The "you" subject path parses the verb's count
+/// through the target-declaring slot, which refuses the placeholder, so the
+/// clause fell to `Unimplemented`. Drop the redundant subject only when the
+/// leading condition is a two-operand comparison (the bind exists) and the
+/// body's count is that anaphor.
+fn drop_you_before_difference_count(condition: Option<&AbilityCondition>, text: String) -> String {
+    if condition.and_then(conditions::difference_expr).is_none() {
+        return text;
+    }
+    let lower = text.to_ascii_lowercase();
+    let body = lower.trim_end().trim_end_matches('.');
+    let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("you ").parse(body) else {
+        return text;
+    };
+    if !rest.ends_with(" equal to the difference") {
+        return text;
+    }
+    text["you ".len()..].to_string()
+}
+
+/// CR 201.5 + CR 608.2c: a gendered object pronoun ("her", "him") in Oracle
+/// text names the card itself — players are "that player"/"they", and every
+/// printed "exile her"/"return him" refers to the legendary that prints it.
+/// When the clause's leading condition is about this object ("If Chandra has
+/// dealt 3 or more damage this turn, exile her, then return her …" — Chandra,
+/// Fire of Kaladesh), the pronoun's antecedent is that subject, not the
+/// player or planeswalker the ability targeted. Rebind the clause-initial
+/// "<verb> her|him" to "<verb> ~" so the object pronoun parser does not
+/// resolve it to the parent target. Only a condition that reads this object as
+/// the damage source rebinds; every other gendered pronoun keeps its parse.
+fn rebind_gendered_source_pronoun(condition: Option<&AbilityCondition>, text: String) -> String {
+    let Some(AbilityCondition::QuantityCheck {
+        lhs:
+            QuantityExpr::Ref {
+                qty: QuantityRef::DamageDealtThisTurn { source, .. },
+            },
+        ..
+    }) = condition
+    else {
+        return text;
+    };
+    if **source != TargetFilter::SelfRef {
+        return text;
+    }
+    // Every object-position "<verb> her|him" in the clause ("exile her, then
+    // return her to the battlefield …") names the same object. Possessive "her
+    // owner's" is not an object position and is left alone.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < lower.len() {
+        let at_word_start = i == 0 || !lower.as_bytes()[i - 1].is_ascii_alphanumeric();
+        let parsed: Option<(&str, &str)> = at_word_start
+            .then(|| {
+                (
+                    alt((
+                        tag::<_, _, OracleError<'_>>("exile "),
+                        tag("return "),
+                        tag("sacrifice "),
+                        tag("destroy "),
+                        tag("tap "),
+                        tag("untap "),
+                    )),
+                    terminated(
+                        alt((tag("her"), tag("him"))),
+                        peek(alt((
+                            value((), eof),
+                            value((), satisfy(|c: char| !c.is_alphanumeric() && c != '\'')),
+                        ))),
+                    ),
+                )
+                    .parse(&lower[i..])
+                    .ok()
+                    .map(|(rest, (verb, _))| (rest, verb))
+            })
+            .flatten();
+        match parsed {
+            Some((rest, verb)) => {
+                out.push_str(&text[i..i + verb.len()]);
+                out.push('~');
+                i = lower.len() - rest.len();
+            }
+            None => {
+                let ch = text[i..].chars().next().expect("in bounds");
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+
 /// Construct the deferred "the difference" count placeholder (see
 /// [`DIFFERENCE_ANAPHOR_VARIABLE`]).
 pub(crate) fn difference_anaphor_placeholder() -> QuantityExpr {
@@ -58782,6 +58879,8 @@ fn parse_effect_chain_ir_body(
             );
             continue;
         }
+        let text = rebind_gendered_source_pronoun(condition.as_ref(), text);
+        let text = drop_you_before_difference_count(condition.as_ref(), text);
         // CR 608.2c: "[effect] a number of times equal to the difference" — when
         // a leading comparison condition was just stripped, a trailing
         // difference-repeat suffix repeats the effect by the unsigned magnitude

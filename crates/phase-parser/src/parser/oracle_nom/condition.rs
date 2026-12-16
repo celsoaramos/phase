@@ -843,10 +843,42 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
         parse_n_or_more_damage_was_dealt_to_source_this_turn,
         parse_player_was_dealt_damage_threshold_this_turn,
         parse_player_dealt_combat_damage_by_source_this_turn,
+        parse_source_dealt_n_or_more_damage_this_turn,
         parse_source_dealt_damage_this_turn,
         parse_source_was_dealt_damage_this_turn,
     ))
     .parse(input)
+}
+
+/// CR 120.1 + CR 603.4: "~ has dealt N or more [combat|noncombat] damage this
+/// turn" — the dealing direction with a threshold and no recipient (Chandra,
+/// Fire of Kaladesh: "If Chandra has dealt 3 or more damage this turn, exile
+/// her …"). The recipient is open: damage to players, planeswalkers and
+/// creatures all count, so the record sum over source = this object is the
+/// whole check. Sibling of `parse_source_dealt_damage_this_turn`, which names a
+/// recipient and has no threshold.
+fn parse_source_dealt_n_or_more_damage_this_turn(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((tag("~"), tag("this creature"), tag("this permanent"))).parse(input)?;
+    let (rest, _) = alt((tag(" has dealt "), tag(" dealt "))).parse(rest)?;
+    let (rest, amount) = parse_ge_threshold(rest)?;
+    let (rest, damage_kind) = parse_damage_kind_qualifier(rest)?;
+    let (rest, _) = tag("damage this turn").parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_ge(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::SelfRef),
+                target: Box::new(TargetFilter::Any),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind,
+                channel: DamageChannel::Total,
+            },
+            amount,
+        ),
+    ))
 }
 
 /// Wrapper around `parse_type_phrase_folding` that fails (nom error) when the result is
