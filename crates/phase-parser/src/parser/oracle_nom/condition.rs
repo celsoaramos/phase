@@ -593,7 +593,13 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
         parse_opponent_poison_conditions,
         parse_attack_player_more_life_than_another_opponent,
         parse_defending_player_comparison_conditions,
-        parse_that_player_unique_lead_condition,
+        |i| {
+            alt((
+                parse_that_player_unique_lead_condition,
+                parse_you_control_unique_lead,
+            ))
+            .parse(i)
+        },
         parse_that_player_controls_more_comparison,
         parse_no_opponent_comparison_conditions,
         parse_triggering_player_has_unattacked_opponent,
@@ -12477,8 +12483,20 @@ fn parse_scoped_player_property_lead(input: &str) -> OracleResult<'_, StaticCond
     ))
 }
 
-fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = tag("controls more ").parse(input)?;
+/// CR 102.1 + CR 603.4: "you control more `<type>` than each other player"
+/// (Peer Pressure) — the controller-anchored sibling of
+/// [`parse_scoped_player_controls_lead`]: strictness is carried by uniqueness,
+/// so the players who control at least as many `<type>` as you are exactly you.
+fn parse_you_control_unique_lead(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("you control more ").parse(input)?;
+    controls_unique_lead_tail(input, rest, ControllerRef::You)
+}
+
+fn controls_unique_lead_tail<'a>(
+    input: &'a str,
+    rest: &'a str,
+    anchor: ControllerRef,
+) -> OracleResult<'a, StaticCondition> {
     let (rest, type_text) = take_until(" than each other player").parse(rest)?;
     let (rest, _) = tag(" than each other player").parse(rest)?;
     let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
@@ -12490,7 +12508,7 @@ fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCond
     }
     let anchor_count = QuantityExpr::Ref {
         qty: QuantityRef::ObjectCount {
-            filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::ScopedPlayer)),
+            filter: TargetFilter::Typed(typed.clone().controller(anchor)),
         },
     };
     Ok((
@@ -12508,6 +12526,11 @@ fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCond
             1,
         ),
     ))
+}
+
+fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("controls more ").parse(input)?;
+    controls_unique_lead_tail(input, rest, ControllerRef::ScopedPlayer)
 }
 
 /// Parse "that player controls more [type] than you" → QuantityComparison.

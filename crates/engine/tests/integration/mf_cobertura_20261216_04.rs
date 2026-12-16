@@ -284,3 +284,75 @@ fn long_rest_with_eight_returned_resets_life() {
 fn long_rest_with_fewer_than_eight_keeps_life() {
     assert_eq!(long_rest(7), (5, 7));
 }
+
+// ---------------------------------------------------------------------------
+// Peer Pressure — "If you control more creatures of that type than each other
+// player, you gain control of all creatures of that type." (CR 603.4 + CR 102.1)
+// ---------------------------------------------------------------------------
+
+const PEER_PRESSURE: &str = "Choose a creature type. If you control more creatures of that type than each other player, you gain control of all creatures of that type. (This effect lasts indefinitely.)";
+
+#[test]
+fn peer_pressure_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Peer Pressure", &[], &["Sorcery"], &[], PEER_PRESSURE);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 tem `mine` Goblins e P1 tem `theirs`; P0 conjura Peer Pressure e escolhe
+/// Goblin. Devolve quantos Goblins de P1 passaram para P0.
+fn peer_pressure(mine: usize, theirs: usize) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for i in 0..mine {
+        scenario
+            .add_creature(P0, &format!("My Goblin {i}"), 1, 1)
+            .with_subtypes(vec!["Goblin"]);
+    }
+    let mut their_goblins = Vec::new();
+    for i in 0..theirs {
+        let id = scenario
+            .add_creature(P1, &format!("Their Goblin {i}"), 1, 1)
+            .with_subtypes(vec!["Goblin"])
+            .id();
+        their_goblins.push(id);
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Peer Pressure", false, PEER_PRESSURE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    let _ = runner.cast(spell).try_resolve();
+    for _ in 0..3 {
+        if runner.waiting_for_kind() == "Priority" {
+            break;
+        }
+        runner
+            .act(GameAction::ChooseOption {
+                choice: "Goblin".to_string(),
+            })
+            .expect("choose Goblin");
+    }
+    let state = runner.state();
+    their_goblins
+        .iter()
+        .filter(|id| state.objects[id].controller == P0)
+        .count()
+}
+
+#[test]
+fn peer_pressure_takes_the_type_when_you_lead() {
+    assert_eq!(peer_pressure(2, 1), 1);
+}
+
+#[test]
+fn peer_pressure_does_nothing_on_a_tie() {
+    assert_eq!(peer_pressure(1, 1), 0);
+}
+
+#[test]
+fn peer_pressure_does_nothing_when_an_opponent_leads() {
+    assert_eq!(peer_pressure(1, 2), 0);
+}
