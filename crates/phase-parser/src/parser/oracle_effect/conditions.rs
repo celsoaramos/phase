@@ -10581,6 +10581,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_counters_removed_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     // CR 120.3 + CR 608.2c: "a Dragon is dealt damage this way" — the plain-damage
     // channel of the "this way" back-reference, tried immediately after its more
     // specific `excess` sibling above (the `excess` token stops this arm's verb
@@ -11963,6 +11967,51 @@ fn parse_excess_damage_subject(input: &str) -> OracleResult<'_, &str> {
         tag("a permanent"),
     ))
     .parse(input)
+}
+
+/// CR 608.2c + CR 122.1: "no [kind] counters were removed this way" / "one or
+/// more [kind] counters were removed this way" gate the next instruction on the
+/// count the preceding `RemoveCounter` reported — the same
+/// `PreviousEffectAmount` channel "the number of counters removed this way"
+/// binds (`nom_quantity::parse_counters_removed_this_way_ref`, Sarulf). Bounty
+/// of the Luxa: "remove all flood counters from ~. If no counters were removed
+/// this way, put a flood counter on ~ and draw a card. Otherwise, add
+/// {C}{G}{U}." `all_consuming`, so it cannot partially consume another "this
+/// way" anaphor.
+fn parse_counters_removed_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    fn removed_terminal(input: &str) -> OracleResult<'_, ()> {
+        value(
+            (),
+            alt((
+                tag("counters were removed this way"),
+                tag("counter was removed this way"),
+            )),
+        )
+        .parse(input)
+    }
+    let (comparator, rhs) = all_consuming(terminated(
+        alt((
+            value((Comparator::EQ, 0), tag::<_, _, OracleError<'_>>("no ")),
+            value((Comparator::GE, 1), tag("one or more ")),
+        )),
+        // Kind-qualified first ("no flood counters"); `alt` backtracks to the
+        // bare head when the kind token is really the word "counters".
+        alt((
+            preceded(
+                terminated(nom_primitives::parse_counter_type_typed, tag(" ")),
+                removed_terminal,
+            ),
+            removed_terminal,
+        )),
+    ))
+    .parse(lower)
+    .ok()?
+    .1;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator,
+        rhs: QuantityExpr::Fixed { value: rhs },
+        channel: DamageChannel::Total,
+    })
 }
 
 /// CR 120.10: "[subject] is dealt excess damage this way" (active, Fight class —

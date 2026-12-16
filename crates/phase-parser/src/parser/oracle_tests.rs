@@ -20537,11 +20537,11 @@ fn self_exile_from_hand_mana_ability_activates_from_hand() {
 
 // ── Escape keyword parsing ──────────────────────────────────────────────
 
-/// CR 702.138a: escape printed as its definition (Squee, Dubious Monarch) is
-/// read as `Keyword::Escape`; a rider other than exiling from the graveyard
-/// (Scourge of Nel Toth's sacrifice) is not.
+/// CR 702.138a: escape printed as its definition is read as `Keyword::Escape`
+/// for the two measured riders — exiling from the graveyard (Squee, Dubious
+/// Monarch) and sacrificing (Scourge of Nel Toth) — and for nothing else.
 #[test]
-fn printed_escape_definition_is_escape_only_for_the_exile_rider() {
+fn printed_escape_definition_is_escape_only_for_measured_riders() {
     use crate::parser::oracle_special::parse_printed_escape_line;
     let squee = "You may cast this card from your graveyard by paying {3}{R} and exiling \
                  four other cards from your graveyard rather than paying its mana cost.";
@@ -20561,7 +20561,16 @@ fn printed_escape_definition_is_escape_only_for_the_exile_rider() {
     }
     let scourge = "You may cast ~ from your graveyard by paying {B}{B} and sacrificing two \
                    creatures rather than paying its mana cost.";
-    assert_eq!(parse_printed_escape_line(scourge), None);
+    match parse_printed_escape_line(scourge) {
+        Some(Keyword::Escape(EscapeCost::NonMana(AbilityCost::Composite { costs }))) => {
+            assert!(matches!(costs[0], AbilityCost::Mana { .. }));
+            assert!(matches!(costs[1], AbilityCost::Sacrifice(_)), "{costs:?}");
+        }
+        other => panic!("expected escape, got {other:?}"),
+    }
+    let discard = "You may cast this card from your graveyard by paying {2} and discarding a \
+                   card rather than paying its mana cost.";
+    assert_eq!(parse_printed_escape_line(discard), None);
 }
 
 #[test]

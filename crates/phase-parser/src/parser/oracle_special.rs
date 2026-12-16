@@ -397,26 +397,38 @@ pub(super) fn parse_escape_keyword(line: &str) -> Option<Keyword> {
 /// escape [cost] (Squee, Dubious Monarch prints it without the keyword). The
 /// printed cost is "{mana} and exiling N other cards from your graveyard"; it
 /// is rewritten to the keyword's own list ("{mana}, Exile N other cards from
-/// your graveyard") and parsed by the same `parse_oracle_cost`. Only the
-/// "exiling" rider is accepted: other riders (Scourge of Nel Toth's
-/// "sacrificing two creatures") keep declining until they are measured.
+/// your graveyard") and parsed by the same `parse_oracle_cost`. Two riders are
+/// accepted, each measured by a runtime test: "exiling" (Squee) and
+/// "sacrificing" (Scourge of Nel Toth: "{B}{B} and sacrificing two creatures"
+/// becomes "{B}{B}, Sacrifice two creatures"). Any other rider keeps declining.
 pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
     let res: nom::IResult<&str, (&str, &str), OracleError<'_>> = nom::sequence::preceded(
         (
             tag_no_case("you may cast "),
-            alt((tag_no_case("this card"), tag("~"))),
+            alt((
+                tag_no_case("this card"),
+                tag("~"),
+                tag_no_case("this creature"),
+            )),
             tag_no_case(" from your graveyard by paying "),
         ),
         (
-            take_until(" and exiling "),
+            take_until(" and "),
             nom::sequence::preceded(
-                tag(" and exiling "),
+                tag(" and "),
                 take_until(" rather than paying its mana cost"),
             ),
         ),
     )
     .parse(line);
-    let (rest, (mana_text, exile_text)) = res.ok()?;
+    let (rest, (mana_text, rider_text)) = res.ok()?;
+    let rider: nom::IResult<&str, (&str, &str), OracleError<'_>> = alt((
+        value("Exile", tag("exiling ")),
+        value("Sacrifice", tag("sacrificing ")),
+    ))
+    .and(nom::combinator::rest)
+    .parse(rider_text);
+    let (_, (rider_verb, rider_object)) = rider.ok()?;
     let res: nom::IResult<&str, (), OracleError<'_>> = value(
         (),
         (
@@ -427,7 +439,12 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
     )
     .parse(rest);
     res.ok()?;
-    let cost_text = format!("{}, Exile {}", mana_text.trim(), exile_text.trim());
+    let cost_text = format!(
+        "{}, {} {}",
+        mana_text.trim(),
+        rider_verb,
+        rider_object.trim()
+    );
     match super::oracle_cost::parse_oracle_cost(&cost_text) {
         AbilityCost::Composite { costs }
             if costs.len() == 2
@@ -437,7 +454,7 @@ pub(super) fn parse_printed_escape_line(line: &str) -> Option<Keyword> {
                     AbilityCost::Exile {
                         zone: Some(crate::types::zones::Zone::Graveyard),
                         ..
-                    }
+                    } | AbilityCost::Sacrifice(_)
                 ) =>
         {
             Some(Keyword::Escape(EscapeCost::NonMana(

@@ -857,9 +857,7 @@ fn parse_damage_dealt_this_turn_conditions(input: &str) -> OracleResult<'_, Stat
 /// creatures all count, so the record sum over source = this object is the
 /// whole check. Sibling of `parse_source_dealt_damage_this_turn`, which names a
 /// recipient and has no threshold.
-fn parse_source_dealt_n_or_more_damage_this_turn(
-    input: &str,
-) -> OracleResult<'_, StaticCondition> {
+fn parse_source_dealt_n_or_more_damage_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = alt((tag("~"), tag("this creature"), tag("this permanent"))).parse(input)?;
     let (rest, _) = alt((tag(" has dealt "), tag(" dealt "))).parse(rest)?;
     let (rest, amount) = parse_ge_threshold(rest)?;
