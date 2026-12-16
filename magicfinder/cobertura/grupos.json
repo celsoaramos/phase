@@ -482,15 +482,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 78,
-   "frase": "deal damage to any target equal to N the number of T it devoured",
-   "exemplo": "deal damage to any target equal to twice the number of Goblins it devoured",
-   "cartas": [
-    "Voracious Dragon"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 79,
    "frase": "destroy target T unless its controller has ~ deal damage to them equal to his power",
    "exemplo": "destroy target permanent unless its controller has ~ deal damage to them equal to his power (unless: its controller has ~ deal damage to them equal to his power)",
@@ -3000,15 +2991,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 386,
-   "frase": "you can't get poison counters",
-   "exemplo": "You can't get poison counters.",
-   "cartas": [
-    "Melira, Sylvok Outcast"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 387,
    "frase": "you choose a card revealed this way",
    "exemplo": "You choose a card revealed this way",
@@ -3392,15 +3374,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 432,
-   "frase": "~ can block T as though it had reach",
-   "exemplo": "~ can block Dragons as though it had reach.",
-   "cartas": [
-    "Dragon Hunter"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 433,
    "frase": "~ can't be the target of T that can target only T or of abilities that can target only T",
    "exemplo": "~ can't be the target of spells that can target only Walls or of abilities that can target only Walls.",
@@ -3568,15 +3541,6 @@
    "exemplo": "After you roll a die, you may pay 1 life. If you do, increase or decrease the result by 1. Do this only once each turn.",
    "cartas": [
     "Night Shift of the Living Dead"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 453,
-   "frase": "all combat damage that would be dealt to you this turn is dealt to target attacking T instead",
-   "exemplo": "All combat damage that would be dealt to you this turn is dealt to target attacking creature instead.",
-   "cartas": [
-    "Turn the Tables"
    ],
    "tambem_em": []
   },
@@ -3779,29 +3743,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 479,
-   "frase": "attack target opponent this turn if able",
-   "exemplo": "attack target opponent this turn if able",
-   "cartas": [
-    "Ravener"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 480,
    "frase": "become the N chosen type",
    "exemplo": "become the second chosen type",
    "cartas": [
     "Vision Charm"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 481,
-   "frase": "can't become the monarch",
-   "exemplo": "can't become the monarch",
-   "cartas": [
-    "Jared Carthalion, True Heir"
    ],
    "tambem_em": []
   },
@@ -3991,15 +3937,6 @@
    "exemplo": "Council's dilemma — Starting with you, each player votes for past or present. You mill a card for each past vote, then ~ deals damage to each opponent equal to the total mana value of cards milled this way. Exile the top card of your library for each present vote. Until the end of your next turn, you may play the exiled cards.",
    "cartas": [
     "Fateful Tempest"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 503,
-   "frase": "count the number of cards in your library. your life total becomes that number",
-   "exemplo": "Count the number of cards in your library. Your life total becomes that number.",
-   "cartas": [
-    "Invincible Hymn"
    ],
    "tambem_em": []
   },
@@ -4283,15 +4220,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 535,
-   "frase": "draw a card for each T it devoured",
-   "exemplo": "draw a card for each creature it devoured",
-   "cartas": [
-    "Skullmulcher"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 536,
    "frase": "draw a card if you had no cards in hand at the beginning of",
    "exemplo": "draw a card if you had no cards in hand at the beginning of",
@@ -4360,15 +4288,6 @@
    "exemplo": "During your turn, as long as you haven't activated an exhaust ability this turn, you may activate exhaust abilities as though they haven't been activated.",
    "cartas": [
     "Elvish Refueler"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 545,
-   "frase": "each blocked T is sacrificed by its controller",
-   "exemplo": "each blocked creature is sacrificed by its controller",
-   "cartas": [
-    "Tide of War"
    ],
    "tambem_em": []
   },
@@ -4522,15 +4441,6 @@
    "exemplo": "Exile creature cards put into graveyards this way",
    "cartas": [
     "Stitcher Geralf"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 565,
-   "frase": "fateseal N",
-   "exemplo": "fateseal 1",
-   "cartas": [
-    "Mesmeric Sliver"
    ],
    "tambem_em": []
   },
@@ -4715,15 +4625,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 587,
-   "frase": "fortified T has indestructible",
-   "exemplo": "Fortified land has indestructible.",
-   "cartas": [
-    "Darksteel Garrison"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 588,
    "frase": "gain life equal to the life you lost when it entered",
    "exemplo": "gain life equal to the life you lost when it entered",
@@ -4738,15 +4639,6 @@
    "exemplo": "gain 1 life for each of the chosen colors it is",
    "cartas": [
     "Tablet of the Guilds"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 590,
-   "frase": "gain N life for each T it devoured",
-   "exemplo": "gain 2 life for each creature it devoured",
-   "cartas": [
-    "Marrow Chomper"
    ],
    "tambem_em": []
   },

@@ -1280,8 +1280,9 @@
   },
   {
    "carta": "Voracious Dragon",
-   "estado": "aberta",
-   "grupo": 78
+   "estado": "bloqueada",
+   "grupo": 78,
+   "motivo": "\"twice the number of Goblins it devoured\": o motor não registra quais criaturas cada permanente devorou."
   },
   {
    "carta": "Combustion Man",
@@ -2852,8 +2853,9 @@
   },
   {
    "carta": "Melira, Sylvok Outcast",
-   "estado": "aberta",
-   "grupo": 386
+   "estado": "corrigida",
+   "grupo": 386,
+   "branch": "card/mf-cobertura-20261216-13"
   },
   {
    "carta": "Mind Spike",
@@ -3103,8 +3105,9 @@
   },
   {
    "carta": "Dragon Hunter",
-   "estado": "aberta",
-   "grupo": 432
+   "estado": "bloqueada",
+   "grupo": 432,
+   "motivo": "\"can block Dragons as though it had reach\": não há modo estático de \"bloquear como se tivesse alcance\" com filtro do atacante (só o de sombra); precisa de StaticMode novo, que passa pelos pontos exaustivos."
   },
   {
    "carta": "Wall of Shadows",
@@ -3203,8 +3206,9 @@
   },
   {
    "carta": "Turn the Tables",
-   "estado": "aberta",
-   "grupo": 453
+   "estado": "corrigida",
+   "grupo": 453,
+   "branch": "card/mf-cobertura-20261216-13"
   },
   {
    "carta": "Mark of Eviction",
@@ -3318,8 +3322,9 @@
   },
   {
    "carta": "Ravener",
-   "estado": "aberta",
-   "grupo": 479
+   "estado": "bloqueada",
+   "grupo": 479,
+   "motivo": "\"target creature attacks target opponent this turn if able\": o ForceAttack só aceita defensor anafórico (\"you\", \"that player\", \"its owner\", \"~\"); um segundo alvo de jogador para o defensor não existe."
   },
   {
    "carta": "Vision Charm",
@@ -3328,8 +3333,9 @@
   },
   {
    "carta": "Jared Carthalion, True Heir",
-   "estado": "aberta",
-   "grupo": 481
+   "estado": "bloqueada",
+   "grupo": 481,
+   "motivo": "\"You can't become the monarch this turn\": não existe proibição de virar monarca (ProhibitedActivity não tem a variante e a troca de monarca não consulta restrição)."
   },
   {
    "carta": "Chiss-Goria, Forge Tyrant",
@@ -3438,8 +3444,9 @@
   },
   {
    "carta": "Invincible Hymn",
-   "estado": "aberta",
-   "grupo": 503
+   "estado": "corrigida",
+   "grupo": 503,
+   "branch": "card/mf-cobertura-20261216-13"
   },
   {
    "carta": "Rumbling Ruin",
@@ -3598,8 +3605,9 @@
   },
   {
    "carta": "Skullmulcher",
-   "estado": "aberta",
-   "grupo": 535
+   "estado": "bloqueada",
+   "grupo": 535,
+   "motivo": "\"draw a card for each creature it devoured\": o motor não registra quantas criaturas cada permanente devorou."
   },
   {
    "carta": "Mindstorm Crown",
@@ -3649,8 +3657,9 @@
   },
   {
    "carta": "Tide of War",
-   "estado": "aberta",
-   "grupo": 545
+   "estado": "corrigida",
+   "grupo": 545,
+   "branch": "card/mf-cobertura-20261216-13"
   },
   {
    "carta": "Precursor Golem",
@@ -3739,8 +3748,9 @@
   },
   {
    "carta": "Mesmeric Sliver",
-   "estado": "aberta",
-   "grupo": 565
+   "estado": "bloqueada",
+   "grupo": 565,
+   "motivo": "\"fateseal 1\": o motor não tem fateseal (CR 701.29); o Scry só deixa cada jogador mexer no próprio grimório, e no fateseal quem escolhe é o dono da habilidade, sobre o grimório do oponente. Falta um efeito com escolhedor separado do dono do grimório."
   },
   {
    "carta": "Baru, Fist of Krosa",
@@ -3844,8 +3854,9 @@
   },
   {
    "carta": "Darksteel Garrison",
-   "estado": "aberta",
-   "grupo": 587
+   "estado": "corrigida",
+   "grupo": 587,
+   "branch": "card/mf-cobertura-20261216-13"
   },
   {
    "carta": "Soulgorger Orgg",
@@ -3859,8 +3870,9 @@
   },
   {
    "carta": "Marrow Chomper",
-   "estado": "aberta",
-   "grupo": 590
+   "estado": "bloqueada",
+   "grupo": 590,
+   "motivo": "\"for each creature it devoured\": o motor não registra quantas criaturas cada permanente devorou (mesmo motivo da Hellkite Hatchling)."
   },
   {
    "carta": "Azula, Ruthless Firebender",
