@@ -391,3 +391,49 @@ fn worldfire_empties_hands_and_graveyards_but_not_libraries() {
     );
     assert_eq!(state.players[1].library.len(), 1, "grimório fica");
 }
+
+// ---------------------------------------------------------------------------
+// Kaito Shizuki — "At the beginning of your end step, if Kaito entered this
+// turn, he phases out." The planeswalker is named by its type word alone
+// (CR 201.5c); the quoted "This token" of the −2 is not its name.
+// ---------------------------------------------------------------------------
+
+const KAITO_SHIZUKI: &str = "At the beginning of your end step, if Kaito entered this turn, he phases out.\n[+1]: Draw a card. Then discard a card unless you attacked this turn.\n[\u{2212}2]: Create a 1/1 blue Ninja creature token with \"This token can't be blocked.\"\n[\u{2212}7]: You get an emblem with \"Whenever a creature you control deals combat damage to a player, search your library for a blue or black creature card, put it onto the battlefield, then shuffle.\"";
+
+#[test]
+fn kaito_shizuki_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Kaito Shizuki", &[], &["Planeswalker"], &["Kaito"], KAITO_SHIZUKI);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+fn kaito_shizuki_phased_out_at_end_step(entered_this_turn: bool) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let id = {
+        let mut builder =
+            scenario.add_planeswalker_from_oracle(P0, "Kaito Shizuki", "Kaito", 3, KAITO_SHIZUKI);
+        if entered_this_turn {
+            builder.with_summoning_sickness();
+        }
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    if !entered_this_turn {
+        let turn = runner.state().turn_number;
+        runner.state_mut().objects.get_mut(&id).unwrap().entered_battlefield_turn =
+            Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_end_step();
+    answer_prompts(&mut runner);
+    runner.state().objects[&id].is_phased_out()
+}
+
+#[test]
+fn kaito_shizuki_phases_out_the_turn_he_entered() {
+    assert!(kaito_shizuki_phased_out_at_end_step(true));
+}
+
+#[test]
+fn kaito_shizuki_stays_when_he_entered_on_an_earlier_turn() {
+    assert!(!kaito_shizuki_phased_out_at_end_step(false));
+}

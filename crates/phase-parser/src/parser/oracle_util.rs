@@ -3454,6 +3454,18 @@ pub fn normalize_card_name_refs_reporting(
             {
                 result.replace_range(range, "~");
             }
+            // CR 201.5c: a planeswalker named "<Name> <Epithet>" (no comma) is
+            // referred to by the planeswalker-type word alone ("if Kaito entered
+            // this turn, he phases out" — Kaito Shizuki; "Sorin deals 13 damage" —
+            // Sorin the Mirthless). The first-word fallback below rejects every
+            // subtype word, so the name position is normalized here. The
+            // preserving replacer keeps type references literal ("each Garruk you
+            // control", "a Lukka planeswalker").
+            if !effective_name.contains(" of ") {
+                result = replace_all_words_case_sensitive_preserving_subtype_status_refs(
+                    &result, short_name, "~",
+                );
+            }
         }
     }
 
