@@ -8,7 +8,7 @@ use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -220,4 +220,67 @@ fn haunting_imitation_returns_to_hand_when_no_creature_is_revealed() {
 #[test]
 fn haunting_imitation_stays_in_the_graveyard_when_a_creature_is_revealed() {
     assert_eq!(haunting_imitation(true), (Zone::Graveyard, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Long Rest — "If eight or more cards were returned to your hand this way, your
+// life total becomes equal to your starting life total." (CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const LONG_REST: &str = "Return X target cards with different mana values from your graveyard to your hand. If eight or more cards were returned to your hand this way, your life total becomes equal to your starting life total. Exile Long Rest.";
+
+#[test]
+fn long_rest_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Long Rest", &[], &["Sorcery"], &[], LONG_REST);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 está com 5 de vida e tem 8 criaturas no cemitério com valores de mana 0..7;
+/// Long Rest devolve `returned` delas. Devolve (vida final, cartas na mão).
+fn long_rest(returned: usize) -> (i32, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_life(P0, 5);
+    let mut cards = Vec::new();
+    for mv in 0..8u32 {
+        let id = scenario
+            .add_creature_to_graveyard(P0, &format!("Rest Card {mv}"), 1, 1)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: mv,
+            })
+            .id();
+        cards.push(id);
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Long Rest", false, LONG_REST)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = scenario.build();
+    fund(&mut runner, ManaType::Colorless, returned);
+    runner
+        .cast(spell)
+        .x(returned as u32)
+        .target_objects(&cards[..returned])
+        .try_resolve()
+        .expect("resolve Long Rest");
+    let state = runner.state();
+    let in_hand = cards
+        .iter()
+        .filter(|id| state.objects[id].zone == Zone::Hand)
+        .count();
+    (runner.life(P0), in_hand)
+}
+
+#[test]
+fn long_rest_with_eight_returned_resets_life() {
+    assert_eq!(long_rest(8), (20, 8));
+}
+
+#[test]
+fn long_rest_with_fewer_than_eight_keeps_life() {
+    assert_eq!(long_rest(7), (5, 7));
 }

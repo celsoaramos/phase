@@ -2408,6 +2408,47 @@ pub(super) fn parse_you_reveal_this_way_condition(guard: &str) -> Option<Ability
     ))
 }
 
+/// CR 608.2c + CR 400.7: `"If N or more cards were returned to your hand this
+/// way, …"` (Long Rest) — gates the rider on how many members of the
+/// preceding move's set actually arrived in the hand (CR 614.6: a card a
+/// replacement sent elsewhere was not returned to the hand).
+fn parse_if_n_or_more_returned_to_hand_conditional(
+    text: &str,
+) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let (threshold, remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = tag::<_, _, OracleError<'_>>("if ").parse(input)?;
+        let (rest, threshold) = nom_primitives::parse_number.parse(rest)?;
+        let (rest, _) = (
+            tag::<_, _, OracleError<'_>>(" or more cards were returned to "),
+            alt((
+                tag("your hand"),
+                tag("their owners' hands"),
+                tag("its owner's hand"),
+            )),
+            tag(" this way"),
+        )
+            .parse(rest)?;
+        Ok((rest, threshold))
+    })?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::FilteredTrackedSetSize {
+                    filter: Box::new(TargetFilter::Any),
+                    caused_by: None,
+                    destination: Some(Zone::Hand),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed {
+                value: threshold as i32,
+            },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 701.20a + CR 608.2c: `"If no <types> cards were revealed this way, …"` —
 /// gates a sub_ability on the preceding reveal producing NO card of the type
 /// (Haunting Imitation: "If no creature cards were revealed this way, return
@@ -3023,6 +3064,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_revealed_distinct_mana_values_conditional(text) {
