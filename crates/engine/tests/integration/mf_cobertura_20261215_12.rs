@@ -358,9 +358,10 @@ fn devouring_hellion_has_no_coverage_gaps() {
 fn unrepresented_if_after_a_return_stays_a_gap() {
     // Controle: o reconhecimento é da forma "sacrifique até N + marcadores pela
     // contagem"; um "if" que o parser não representa continua lacuna.
-    let text = "Return X target cards with different mana values from your graveyard to your hand. If eight or more cards were returned to your hand this way, your life total becomes equal to your starting life total. Exile Long Rest.";
-    let gaps = gaps_with_subtypes("Long Rest", &[], &["Sorcery"], &[], text);
-    assert!(!gaps.is_empty(), "Long Rest should still have a gap");
+    // (Era Long Rest, que passou a ler na rodada de 16/12; Flood of Tears segue sem ler.)
+    let text = "Return all nonland permanents to their owners' hands. If you return four or more nontoken permanents you control this way, you may put a permanent card from your hand onto the battlefield.";
+    let gaps = gaps_with_subtypes("Flood of Tears", &[], &["Sorcery"], &[], text);
+    assert!(!gaps.is_empty(), "Flood of Tears should still have a gap");
 }
 
 // ---------------------------------------------------------------------------
