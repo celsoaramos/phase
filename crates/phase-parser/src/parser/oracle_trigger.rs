@@ -4311,6 +4311,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     {
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_dealer_anaphor_to_triggering_source(execute);
+            lift_dealer_turn_face_up_to_triggering_source(execute);
         }
     }
 
@@ -5086,6 +5087,45 @@ fn rebind_dealer_anaphor_to_triggering_source(ability: &mut AbilityDefinition) {
             if matches!(grantee, PermissionGrantee::ParentTargetController) {
                 *grantee = PermissionGrantee::TriggeringSourceController;
             }
+        }
+        if introduces_chosen_object_target(link.effect.as_ref()) {
+            break;
+        }
+        node = link.sub_ability.as_deref_mut();
+    }
+}
+
+/// CR 603.2 + CR 608.2c + CR 708.7: on a damage trigger whose recipient is a
+/// player ("Whenever a creature you control deals combat damage to a player,
+/// turn that creature face up or put a +1/+1 counter on it" — Staff Room), the
+/// "that creature" of the turn-face-up instruction is the DEALER, the object
+/// that caused the trigger. The trigger binds no object target, so the lowered
+/// `ParentTarget` resolved to nothing and the branch did nothing while its
+/// sibling's "it" already read `TriggeringSource`. Re-point it, descending into
+/// `ChooseOneOf` branches (each branch is a root instruction of the trigger),
+/// with the usual fresh-choice boundary.
+fn lift_dealer_turn_face_up_to_triggering_source(ability: &mut AbilityDefinition) {
+    for mode in &mut ability.mode_abilities {
+        lift_dealer_turn_face_up_to_triggering_source(mode);
+    }
+    let mut node = Some(ability);
+    while let Some(link) = node {
+        if matches!(link.effect.as_ref(), Effect::CreateDelayedTrigger { .. }) {
+            break;
+        }
+        if let Some(else_ability) = link.else_ability.as_deref_mut() {
+            lift_dealer_turn_face_up_to_triggering_source(else_ability);
+        }
+        match link.effect.as_mut() {
+            Effect::TurnFaceUp { target } if matches!(target, TargetFilter::ParentTarget) => {
+                *target = TargetFilter::TriggeringSource;
+            }
+            Effect::ChooseOneOf { branches, .. } => {
+                for branch in branches.iter_mut() {
+                    lift_dealer_turn_face_up_to_triggering_source(branch);
+                }
+            }
+            _ => {}
         }
         if introduces_chosen_object_target(link.effect.as_ref()) {
             break;
