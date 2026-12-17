@@ -794,7 +794,7 @@ pub(crate) fn shared_quality_characteristic_reads(quality: &SharedQuality) -> Ch
         // CR 201.2: name comparison.
         SharedQuality::Name => CharacteristicKinds::NAME_TEXT,
         // CR 202.3: mana value is derived from the mana cost.
-        SharedQuality::ManaValue => CharacteristicKinds::MANA_COST,
+        SharedQuality::ManaValue | SharedQuality::ManaCost => CharacteristicKinds::MANA_COST,
         // CR 208.1 / CR 209.1.
         SharedQuality::Power | SharedQuality::Toughness | SharedQuality::TotalPowerToughness => {
             CharacteristicKinds::POWER_TOUGHNESS
@@ -15070,6 +15070,10 @@ struct SharedQualitySource<'a> {
     power: Option<i32>,
     toughness: Option<i32>,
     mana_value: u32,
+    /// CR 202.1: the printed mana cost, when the source still carries one (a
+    /// live object). Snapshots (LKI, zone-change records) do not, so the
+    /// mana-cost axis fails closed there.
+    mana_cost: Option<&'a crate::types::mana::ManaCost>,
     core_types: &'a [CoreType],
     subtypes: &'a [String],
     colors: &'a [ManaColor],
@@ -15122,6 +15126,17 @@ fn shared_quality_values(
     match quality {
         SharedQuality::Name => shared_name_values(source.name),
         SharedQuality::ManaValue => HashSet::from([source.mana_value.to_string()]),
+        // CR 202.1 + CR 202.1b: one value per printed cost, keyed on its symbols
+        // (order-free); no mana cost means no value.
+        SharedQuality::ManaCost => match source.mana_cost {
+            Some(crate::types::mana::ManaCost::Cost { shards, generic }) => {
+                let mut symbols: Vec<String> =
+                    shards.iter().map(|shard| format!("{shard:?}")).collect();
+                symbols.sort();
+                HashSet::from([format!("{generic}|{}", symbols.join(","))])
+            }
+            _ => HashSet::new(),
+        },
         SharedQuality::Power => source
             .power
             .map_or_else(HashSet::new, |value| HashSet::from([value.to_string()])),
@@ -15219,6 +15234,7 @@ fn object_shared_quality_values(
             // CR 202.3d + CR 202.3e: combined MV off the stack, chosen half (with
             // announced X) on the stack.
             mana_value: obj.effective_mana_value(),
+            mana_cost: Some(&obj.mana_cost),
             core_types: &obj.card_types.core_types,
             subtypes: &obj.card_types.subtypes,
             colors: &effective_colors,
@@ -15242,6 +15258,7 @@ pub(crate) fn lki_shared_quality_values(
             power: lki.power,
             toughness: lki.toughness,
             mana_value: lki.mana_value,
+            mana_cost: None,
             core_types: &lki.card_types,
             subtypes: &lki.subtypes,
             colors: &lki.colors,
@@ -15290,6 +15307,7 @@ fn record_shared_quality_values(
             power: record.power,
             toughness: record.toughness,
             mana_value: record.mana_value,
+            mana_cost: None,
             core_types: &record.core_types,
             subtypes: &record.subtypes,
             colors: &record.colors,

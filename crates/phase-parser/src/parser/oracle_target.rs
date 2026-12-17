@@ -6994,6 +6994,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
             | SharedQuality::TotalPowerToughness => true,
             SharedQuality::Name
             | SharedQuality::ManaValue
+            | SharedQuality::ManaCost
             | SharedQuality::CreatureType
             | SharedQuality::Color
             | SharedQuality::CardType
@@ -11137,6 +11138,7 @@ pub(crate) fn parse_shared_quality(
         value(SharedQuality::Name, tag("name")),
         value(SharedQuality::ManaValue, tag("mana values")),
         value(SharedQuality::ManaValue, tag("mana value")),
+        value(SharedQuality::ManaCost, alt((tag("mana costs"), tag("mana cost")))),
         value(SharedQuality::Power, tag("powers")),
         value(SharedQuality::Power, tag("power")),
         value(SharedQuality::Toughness, tag("toughnesses")),

@@ -6080,6 +6080,19 @@ fn resolve_ref(
                 let Some(obj) = state.objects.get(&id) else {
                     continue;
                 };
+                // CR 202.1b: an object with no mana cost has no "different mana
+                // cost" to contribute (Embodiment of Agonies), unlike the other
+                // axes where a valueless object still counts once on its own.
+                if qualities.contains(&crate::types::ability::SharedQuality::ManaCost)
+                    && crate::game::filter::object_shared_quality_values_public(
+                        obj,
+                        &crate::types::ability::SharedQuality::ManaCost,
+                        &state.all_creature_types,
+                    )
+                    .is_empty()
+                {
+                    continue;
+                }
                 let signature: Vec<Vec<String>> = qualities
                     .iter()
                     .map(|quality| {

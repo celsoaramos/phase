@@ -5947,7 +5947,10 @@ fn quality_reads_as_the_same(quality: &SharedQuality) -> bool {
         | SharedQuality::Power
         | SharedQuality::Toughness
         | SharedQuality::TotalPowerToughness => true,
-        SharedQuality::CreatureType
+        // CR 202.1: no printed "has the same mana cost as" rider reaches this
+        // grammar today; the quality only counts distinct costs.
+        SharedQuality::ManaCost
+        | SharedQuality::CreatureType
         | SharedQuality::Color
         | SharedQuality::CardType
         | SharedQuality::PermanentType

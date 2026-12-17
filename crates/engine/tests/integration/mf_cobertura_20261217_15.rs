@@ -401,3 +401,91 @@ fn rofellos_gift_returns_one_enchantment_per_revealed_card() {
 fn rofellos_gift_returns_nothing_when_nothing_is_revealed() {
     assert_eq!(rofellos_returns(0), 0);
 }
+
+
+// ---------------------------------------------------------------------------
+// Embodiment of Agonies — "enters with a +1/+1 counter on it for each different
+// mana cost among nonland cards in your graveyard." (CR 202.1 + CR 202.1b)
+// ---------------------------------------------------------------------------
+
+const EMBODIMENT_OF_AGONIES: &str = "Flying, deathtouch\nThis creature enters with a +1/+1 counter on it for each different mana cost among nonland cards in your graveyard. (For example, {2}{B} and {1}{B}{B} are different mana costs.)";
+
+#[test]
+fn embodiment_of_agonies_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Embodiment of Agonies",
+            &["Flying", "Deathtouch"],
+            &["Creature"],
+            &["Demon"],
+            EMBODIMENT_OF_AGONIES
+        ),
+        Vec::<String>::new()
+    );
+}
+
+fn black_cost(generic: u32, black: usize) -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Black; black],
+        generic,
+    }
+}
+
+/// P0 casts Embodiment of Agonies with the given mana costs on nonland cards
+/// in the graveyard, plus a land card. Returns its +1/+1 counters (it is a 0/0,
+/// so every case keeps at least one).
+fn embodiment_counters(graveyard_costs: Vec<ManaCost>) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let costed: Vec<(ObjectId, ManaCost)> = graveyard_costs
+        .into_iter()
+        .enumerate()
+        .map(|(n, cost)| {
+            (
+                scenario.add_spell_to_graveyard(P0, &format!("Old Spell {n}"), false).id(),
+                cost,
+            )
+        })
+        .collect();
+    scenario.add_land_to_graveyard(P0, "Old Swamp");
+    let embodiment = scenario
+        .add_creature_to_hand_from_oracle(P0, "Embodiment of Agonies", 0, 0, EMBODIMENT_OF_AGONIES)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    for (id, cost) in costed {
+        runner.state_mut().objects.get_mut(&id).unwrap().mana_cost = cost;
+    }
+    assert!(try_cast(&mut runner, embodiment), "Embodiment of Agonies is cast");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let obj = &runner.state().objects[&embodiment];
+    assert_eq!(obj.zone, Zone::Battlefield, "reach guard: it resolved onto the battlefield");
+    obj.counters.get(&CounterType::Plus1Plus1).copied().unwrap_or(0)
+}
+
+/// CR 202.1: {2}{B} and {1}{B}{B} are different mana costs although both have
+/// mana value 3; the second {2}{B} and the card with no mana cost add nothing.
+#[test]
+fn embodiment_counts_each_different_mana_cost_once() {
+    assert_eq!(
+        embodiment_counters(vec![
+            black_cost(2, 1),
+            black_cost(1, 2),
+            black_cost(2, 1),
+            ManaCost::NoCost,
+        ]),
+        2
+    );
+}
+
+/// Two copies of one mana cost and a card without a mana cost — one counter,
+/// not one per card.
+#[test]
+fn embodiment_counts_a_repeated_mana_cost_once() {
+    assert_eq!(
+        embodiment_counters(vec![black_cost(2, 1), black_cost(2, 1), ManaCost::NoCost]),
+        1
+    );
+}

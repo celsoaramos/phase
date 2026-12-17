@@ -7932,6 +7932,10 @@ pub enum SharedQuality {
     Name,
     /// CR 202.3: mana value.
     ManaValue,
+    /// CR 202.1: mana cost — the mana symbols themselves, not their total, so
+    /// "{2}{B}" and "{1}{B}{B}" are different mana costs (Embodiment of
+    /// Agonies). An object with no mana cost (CR 202.1b) has no value here.
+    ManaCost,
     /// CR 208.1: power.
     Power,
     /// CR 208.1: toughness.

@@ -1298,6 +1298,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 let name = match quality {
                     SharedQuality::Name => "name",
                     SharedQuality::ManaValue => "mana value",
+                    SharedQuality::ManaCost => "mana cost",
                     SharedQuality::Power => "power",
                     SharedQuality::Toughness => "toughness",
                     SharedQuality::TotalPowerToughness => "total power and toughness",
