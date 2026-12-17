@@ -598,9 +598,9 @@
   },
   {
    "carta": "Gyome, Master Chef",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não cobre BattlefieldEntriesThisTurn de ficha/não-ficha (CR 611.3c); o jogo conta, a cobertura marca lacuna",
-   "grupo": 9
+   "estado": "bloqueada",
+   "grupo": 9,
+   "motivo": "a contagem de criaturas que entraram no turno não confia em \"ficha / não ficha\" (o registro de entrada pode guardar os tipos antes das camadas), então \"nontoken creatures you had enter\" fica recusada de propósito"
   },
   {
    "carta": "Sigarda's Splendor",
@@ -2403,8 +2403,9 @@
   },
   {
    "carta": "Out of Time",
-   "estado": "aberta",
-   "grupo": 338
+   "estado": "bloqueada",
+   "grupo": 338,
+   "motivo": "a linha \"Vanishing\" só é lida quando a lista de palavras-chave da carta traz Vanishing, e a do Out of Time vem vazia nos dados"
   },
   {
    "carta": "Kor Chant",
@@ -2785,8 +2786,9 @@
   },
   {
    "carta": "Spirit of Resistance",
-   "estado": "aberta",
-   "grupo": 413
+   "estado": "corrigida",
+   "grupo": 413,
+   "branch": "card/mf-cobertura-20261217-17"
   },
   {
    "carta": "Glimpse the Cosmos",
@@ -3440,8 +3442,9 @@
   },
   {
    "carta": "Urdnan, Dromoka Warrior",
-   "estado": "aberta",
-   "grupo": 547
+   "estado": "corrigida",
+   "grupo": 547,
+   "branch": "card/mf-cobertura-20261217-17"
   },
   {
    "carta": "Might Makes Right",
@@ -3520,8 +3523,9 @@
   },
   {
    "carta": "Face of Divinity",
-   "estado": "aberta",
-   "grupo": 564
+   "estado": "bloqueada",
+   "grupo": 564,
+   "motivo": "\"another Aura is attached to enchanted creature\" foi lida como contagem de Auras presas ao hospedeiro (AttachedTo), mas na avaliação da condição estática a contagem dá 0 mesmo com a outra Aura presa"
   },
   {
    "carta": "Nightkin Ambusher",
@@ -3595,8 +3599,9 @@
   },
   {
    "carta": "Mana Short",
-   "estado": "aberta",
-   "grupo": 581
+   "estado": "bloqueada",
+   "grupo": 581,
+   "motivo": "\"that player loses all unspent mana\" precisa de um efeito de esvaziar a reserva de mana de um jogador, que o motor não tem"
   },
   {
    "carta": "Blim, Comedic Genius",
