@@ -10818,7 +10818,7 @@ fn parse_activated_ability_ir(
     // (Priority-6b path) or absent.
     let cost_text = strip_activated_cost_label(cost_text).unwrap_or(cost_text);
     let normalized_cost_text = normalize_self_refs_for_static(cost_text, card_name);
-    let cost = parse_activation_cost(&normalized_cost_text);
+    let cost = parse_activation_cost_naming_self(&normalized_cost_text, card_name);
 
     // CR 608.2k: expose this ability's exile-cost source zone so the effect
     // parser can disambiguate "the exiled card" as a cost-paid-object
@@ -17406,4 +17406,53 @@ fn bushido_x_where(lower: &str, card_name: &str) -> Option<String> {
         .ok()?;
     let where_x = where_x.trim().trim_end_matches('.').trim();
     (!where_x.is_empty()).then(|| where_x.to_string())
+}
+
+/// Fork (MagicFinder) — CR 201.2 + CR 207.2c: an activation cost that names
+/// the card itself ("Grandeur — Discard another card named Page, Loose Leaf")
+/// is split at the comma INSIDE the name by the cost-list parser, leaving the
+/// name's tail as an unparsed cost leg. The card name is known here, so the
+/// comma is removed from that literal before parsing and the full name is put
+/// back on the resulting `Named` filters.
+fn parse_activation_cost_naming_self(cost_text: &str, card_name: &str) -> AbilityCost {
+    if !card_name.contains(',') {
+        return parse_activation_cost(cost_text);
+    }
+    let named = format!("named {card_name}");
+    let lower = cost_text.to_lowercase();
+    let Some(at) = lower.find(&named.to_lowercase()) else {
+        return parse_activation_cost(cost_text);
+    };
+    let flat_name = card_name.replace(',', "");
+    let rewritten = format!(
+        "{}named {flat_name}{}",
+        &cost_text[..at],
+        &cost_text[at + named.len()..]
+    );
+    let mut cost = parse_activation_cost(&rewritten);
+    restore_named_self(&mut cost, &flat_name, card_name);
+    cost
+}
+
+fn restore_named_self(cost: &mut AbilityCost, flat_name: &str, card_name: &str) {
+    match cost {
+        AbilityCost::Composite { costs } => {
+            for leg in costs {
+                restore_named_self(leg, flat_name, card_name);
+            }
+        }
+        AbilityCost::Discard {
+            filter: Some(TargetFilter::Typed(tf)),
+            ..
+        } => {
+            for prop in &mut tf.properties {
+                if let FilterProp::Named { name } = prop {
+                    if name.eq_ignore_ascii_case(flat_name) {
+                        *name = card_name.to_string();
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }

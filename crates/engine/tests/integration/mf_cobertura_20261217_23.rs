@@ -499,3 +499,165 @@ fn in_search_of_greatness_has_no_gap() {
     let gaps = gaps_with_subtypes("In Search of Greatness", &[], &["Enchantment"], &[], IN_SEARCH);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Grandeur com vírgula no nome — "Discard another card named Page, Loose
+// Leaf: …". O custo era cortado na vírgula do próprio nome e o pedaço
+// "Loose Leaf" ficava sem leitura. Vale para Baru, Skoa, Korlash, Linessa,
+// Oriss.
+// ---------------------------------------------------------------------------
+
+const PAGE: &str = "{T}: Add {C}.\nGrandeur — Discard another card named Page, Loose Leaf: Reveal cards from the top of your library until you reveal an instant or sorcery card. Put that card into your hand and the rest on the bottom of your library in a random order.";
+const BARU: &str = "Whenever a Forest enters, green creatures you control get +1/+1 and gain trample until end of turn.\nGrandeur — Discard another card named Baru, Fist of Krosa: Create an X/X green Wurm creature token, where X is the number of lands you control.";
+
+/// Ativa o Grandeur de `name` tendo na mão uma carta chamada `in_hand`.
+/// Devolve se a ativação foi aceita, e o runner depois de resolver.
+fn grandeur(name: &str, oracle: &str, in_hand: &str, setup: impl FnOnce(&mut GameScenario)) -> (bool, GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    setup(&mut s);
+    let source = s.add_creature_from_oracle(P0, name, 2, 2, oracle).id();
+    let copy = s.add_creature_to_hand(P0, in_hand, 2, 2).id();
+    let mut runner = s.build();
+    let index = runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("Discard"))
+        .expect("a habilidade de Grandeur");
+    let accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if accepted {
+        for _ in 0..40 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    (accepted, runner, copy)
+}
+
+#[test]
+fn page_loose_leaf_grandeur_finds_the_instant() {
+    let mut instant = ObjectId(0);
+    let (accepted, runner, copy) = grandeur("Page, Loose Leaf", PAGE, "Page, Loose Leaf", |s| {
+        instant = s.add_spell_to_library_top(P0, "Mágica", true).id();
+        s.add_land_to_library_top(P0, "Terreno A");
+        s.add_land_to_library_top(P0, "Terreno B");
+    });
+    assert!(accepted, "descarta a outra Page");
+    assert_eq!(runner.state().objects[&copy].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&instant].zone, Zone::Hand);
+}
+
+#[test]
+fn page_loose_leaf_grandeur_needs_a_card_with_its_name() {
+    let (accepted, runner, copy) = grandeur("Page, Loose Leaf", PAGE, "Loose Leaf", |_| {});
+    assert!(!accepted, "carta de outro nome não paga o custo");
+    assert_eq!(runner.state().objects[&copy].zone, Zone::Hand);
+}
+
+#[test]
+fn baru_grandeur_makes_a_wurm_the_size_of_your_lands() {
+    let (accepted, runner, _) = grandeur("Baru, Fist of Krosa", BARU, "Baru, Fist of Krosa", |s| {
+        for i in 0..3 {
+            s.add_land(P0, &format!("Terra {i}"));
+        }
+    });
+    assert!(accepted);
+    let wurm = runner
+        .state()
+        .objects
+        .values()
+        .find(|o| o.zone == Zone::Battlefield && o.name.contains("Wurm"))
+        .map(|o| o.id)
+        .expect("criou o Wurm");
+    assert_eq!(power_of(&runner, wurm), 3);
+}
+
+#[test]
+fn grandeur_comma_names_have_no_gap() {
+    for (name, oracle) in [("Page, Loose Leaf", PAGE), ("Baru, Fist of Krosa", BARU)] {
+        let gaps = gaps_with_subtypes(name, &[], &["Legendary", "Creature"], &[], oracle);
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
+    }
+}
+
+const SKOA: &str = "When Skoa enters, it deals 4 damage to any target.\nGrandeur — Discard another card named Skoa, Embermage, Sacrifice two Mountains: Skoa deals 4 damage to any target.";
+
+/// Skoa com `mountains` Montanhas: descarta a outra Skoa, sacrifica duas e
+/// causa 4 ao oponente. Devolve (aceita, vida do oponente, Montanhas no campo).
+fn skoa(mountains: usize) -> (bool, i32, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for _ in 0..mountains {
+        s.add_basic_land(P0, ManaColor::Red);
+    }
+    let source = s.add_creature_from_oracle(P0, "Skoa, Embermage", 4, 4, SKOA).id();
+    s.add_creature_to_hand(P0, "Skoa, Embermage", 4, 4);
+    let mut runner = s.build();
+    let index = runner.state().objects[&source]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("Discard"))
+        .expect("a habilidade de Grandeur");
+    let accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if accepted {
+        for _ in 0..40 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                },
+                _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let lands = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Mountain")
+        .count();
+    (accepted, runner.state().players[1].life, lands)
+}
+
+#[test]
+fn skoa_grandeur_discards_sacrifices_two_mountains_and_deals_four() {
+    assert_eq!(skoa(3), (true, 16, 1));
+}
+
+#[test]
+fn skoa_grandeur_needs_two_mountains() {
+    let (accepted, life, lands) = skoa(1);
+    assert!(!accepted || (life == 20 && lands == 1), "{accepted} {life} {lands}");
+}
+
+#[test]
+fn skoa_has_no_gap() {
+    let gaps = gaps_with_subtypes("Skoa, Embermage", &[], &["Legendary", "Creature"], &[], SKOA);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
