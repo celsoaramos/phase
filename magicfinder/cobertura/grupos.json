@@ -112,16 +112,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 9,
-   "frase": "lacuna: ResolverFeature:quantity_ref:BattlefieldEntriesThisTurn",
-   "sem_frase": true,
-   "exemplo": "ResolverFeature:quantity_ref:BattlefieldEntriesThisTurn",
-   "cartas": [
-    "Gyome, Master Chef"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 10,
    "frase": "as ~ enters, note your life total",
    "exemplo": "As ~ enters, note your life total.",
@@ -2683,8 +2673,7 @@
    "sem_frase": true,
    "exemplo": "SilentDrop:1_of_2",
    "cartas": [
-    "Druid of the Emerald Grove",
-    "Out of Time"
+    "Druid of the Emerald Grove"
    ],
    "tambem_em": [
     "Chorus of the Conclave"
@@ -3300,15 +3289,6 @@
    "exemplo": "As long as ~ has an ice counter on it, prevent all combat damage it would deal and it has defender.",
    "cartas": [
     "Woolly Razorback"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 413,
-   "frase": "as long as you control a T of each color, prevent all damage that would be dealt to you",
-   "exemplo": "As long as you control a permanent of each color, prevent all damage that would be dealt to you.",
-   "cartas": [
-    "Spirit of Resistance"
    ],
    "tambem_em": []
   },
@@ -4483,15 +4463,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 547,
-   "frase": "if that T has N or more N/N counters on it, it gains double strike until end of turn instead",
-   "exemplo": "If that creature has two or more +1/+1 counters on it, it gains double strike until end of turn instead",
-   "cartas": [
-    "Urdnan, Dromoka Warrior"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 548,
    "frase": "if you control each T on the battlefield with the greatest power, gain control of target T an opponent controls until end of turn. untap that T. it gains haste until end of turn",
    "exemplo": "if you control each creature on the battlefield with the greatest power, gain control of target creature an opponent controls until end of turn. Untap that creature. It gains haste until end of turn",
@@ -4629,16 +4600,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 564,
-   "frase": "lacuna: Static:Unrecognized(another Aura is attached to enchanted creature)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(another Aura is attached to enchanted creature)",
-   "cartas": [
-    "Face of Divinity"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 565,
    "frase": "lacuna: Static:Unrecognized(as long as defending player has a rad counter)",
    "sem_frase": true,
@@ -4770,15 +4731,6 @@
    "exemplo": "lose all abilities",
    "cartas": [
     "Monument to Perfection"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 581,
-   "frase": "lose all unspent mana",
-   "exemplo": "lose all unspent mana",
-   "cartas": [
-    "Mana Short"
    ],
    "tambem_em": []
   },
