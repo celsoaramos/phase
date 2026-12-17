@@ -13846,7 +13846,7 @@ fn parse_targets_constraint(
 /// Parse the type-or-player constraint inside "that targets only a [single] ...".
 /// Handles "player" as `TargetFilter::Player` and "[type] or player" as
 /// `Or(Typed(type), Player)`, since `parse_type_phrase_folding` doesn't recognize "player".
-fn parse_targets_only_type_or_player(text: &str) -> (TargetFilter, usize) {
+pub(crate) fn parse_targets_only_type_or_player(text: &str) -> (TargetFilter, usize) {
     // Check for bare "player" at start with word boundary
     if parse_word_bounded(text, "player").is_ok() {
         return (TargetFilter::Player, 6);

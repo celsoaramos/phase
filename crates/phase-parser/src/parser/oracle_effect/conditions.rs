@@ -4258,6 +4258,33 @@ fn parse_referent_predicate(
             ))
         }
         ReferentSurface::SpellCopula => {
+            // CR 115.9b + CR 608.2c: "that spell targets a/an <object or player>"
+            // (Bane's Contingency) — the spell's own targets, read while it is
+            // still on the stack, with the shared "that targets" object grammar.
+            if let Ok((rest, _)) = (
+                tag::<_, _, OracleError<'_>>("that spell targets "),
+                alt((tag("a "), tag("an "))),
+            )
+                .parse(input)
+            {
+                let (inner, consumed) =
+                    super::super::oracle_target::parse_targets_only_type_or_player(rest);
+                if consumed == rest.len() {
+                    return Ok((
+                        "",
+                        ReferentClause {
+                            polarity: ReferentPolarity::Affirmative,
+                            tense: ReferentTense::Present,
+                            predicate: ReferentPredicate::Filter(TargetFilter::Typed(
+                                TypedFilter::default().properties(vec![FilterProp::Targets {
+                                    filter: Box::new(inner),
+                                }]),
+                            )),
+                            noun: Some(ReferentNoun::Spell),
+                        },
+                    ));
+                }
+            }
             let (predicate, (polarity, tense)) =
                 preceded(tag("that spell"), parse_copula_tense_polarity).parse(input)?;
             let filter = parse_spell_copula_filter(predicate).ok_or_else(|| oracle_err(input))?;

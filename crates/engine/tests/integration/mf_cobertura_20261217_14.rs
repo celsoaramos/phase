@@ -179,3 +179,94 @@ fn mount_velus_manticore_deals_damage_equal_to_the_discarded_cards_types() {
 fn without_discarding_the_manticore_deals_no_damage() {
     assert_eq!(manticore_damage(None), 0);
 }
+
+
+// ---------------------------------------------------------------------------
+// Bane's Contingency — "Counter target spell. If that spell targets a
+// commander you control, instead counter that spell, scry 2, then draw a
+// card." (CR 115.9b + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const BANES_CONTINGENCY: &str = "Counter target spell. If that spell targets a commander you control, instead counter that spell, scry 2, then draw a card.";
+
+#[test]
+fn banes_contingency_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Bane's Contingency", &[], &["Instant"], &[], BANES_CONTINGENCY),
+        Vec::<String>::new()
+    );
+}
+
+/// The opponent casts Shock at one of my creatures and I answer with Bane's
+/// Contingency. Returns (shock countered, cards I drew, scry asked).
+fn banes_contingency_vs_shock(at_commander: bool) -> (bool, usize, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for n in 0..4 {
+        scenario.add_card_to_library_top(P0, &format!("Library card {n}"));
+    }
+    let commander = scenario.add_creature(P0, "My Commander", 3, 3).commander().id();
+    let other = scenario.add_creature(P0, "Plain Bear", 2, 2).id();
+    let shock = scenario
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
+        .with_mana_cost(free())
+        .id();
+    let banes = scenario
+        .add_spell_to_hand_from_oracle(P0, "Bane's Contingency", true, BANES_CONTINGENCY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let hand_before = hand_size(&runner, P0) - 1;
+    let target = if at_commander { commander } else { other };
+    let mut shock_commit = runner.cast(shock).target_object(target).commit();
+    let shock_stack_id = shock_commit.state().stack.back().unwrap().id;
+    {
+        let state = shock_commit.state_mut();
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    let mut banes_commit = shock_commit.cast(banes).target_object(shock_stack_id).commit();
+    let mut scry_asked = false;
+    for _ in 0..24 {
+        let waiting = banes_commit.state().waiting_for.clone();
+        if let WaitingFor::Priority { .. } = waiting {
+            if banes_commit.state().stack.is_empty() {
+                break;
+            }
+            banes_commit.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        if format!("{waiting:?}").starts_with("ScryChoice") {
+            scry_asked = true;
+        }
+        let action = engine::ai_support::legal_actions(banes_commit.state())
+            .into_iter()
+            .next()
+            .expect("a legal answer");
+        banes_commit.act(action).expect("answer the prompt");
+    }
+    let state = banes_commit.state();
+    let countered = state.objects[&shock].zone == Zone::Graveyard
+        && state.objects[&target].zone == Zone::Battlefield
+        && state.objects[&target].damage_marked == 0;
+    let drew = state.players[0].hand.len() - hand_before;
+    (countered, drew, scry_asked)
+}
+
+/// CR 115.9b: the spell targets my commander, so the bonus replaces the plain
+/// counter.
+#[test]
+fn banes_contingency_scries_and_draws_when_the_spell_targets_my_commander() {
+    assert_eq!(banes_contingency_vs_shock(true), (true, 1, true));
+}
+
+#[test]
+fn banes_contingency_only_counters_when_the_spell_targets_another_creature() {
+    assert_eq!(banes_contingency_vs_shock(false), (true, 0, false));
+}
