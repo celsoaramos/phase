@@ -533,3 +533,20 @@ fn intrepid_adversary_paid_once_gets_one_valor_counter() {
 fn intrepid_adversary_declined_gets_nothing() {
     assert_eq!(intrepid_adversary(None), (0, 2, 4));
 }
+
+// ---------------------------------------------------------------------------
+// Bloodthirsty Adversary — same repeated payment, then "exile up to that many
+// target instant and/or sorcery cards … and copy them. You may cast any number
+// of the copies without paying their mana costs." The cast of the COPIES does
+// not bind yet: in a game test it cast the exiled card itself, which then left
+// exile for the graveyard (CR 707.12 says the card stays exiled). The clause is
+// an explicit gap, shared with Arcane Bombardment and The Tale of Tamiyo.
+// ---------------------------------------------------------------------------
+
+const BLOODTHIRSTY_ADVERSARY: &str = "Haste\nWhen this creature enters, you may pay {2}{R} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on this creature, then exile up to that many target instant and/or sorcery cards with mana value 3 or less from your graveyard and copy them. You may cast any number of the copies without paying their mana costs.";
+
+#[test]
+fn bloodthirsty_adversary_reports_only_the_copy_cast_gap() {
+    let gaps = gaps_with_subtypes("Bloodthirsty Adversary", &["Haste"], &["Creature"], &["Vampire"], BLOODTHIRSTY_ADVERSARY);
+    assert_eq!(gaps, vec!["Effect:cast_copies_unbound".to_string()]);
+}

@@ -44573,6 +44573,15 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         || scan_contains_phrase(rest, "without paying their mana cost");
     let constraint = parse_cast_permission_constraint(rest);
 
+    // Fork (MagicFinder) — CR 707.12: "you may cast any number of the copies"
+    // (Arcane Bombardment, The Tale of Tamiyo, Bloodthirsty Adversary) names
+    // card COPIES. No anaphor below binds them, so the cast fell to an untyped
+    // target and, in a game test, cast the exiled card itself (it left exile for
+    // the graveyard) instead of a copy. Fail closed until the copies bind.
+    if tag::<_, _, E>("any number of the copies").parse(rest).is_ok() {
+        return Some(Effect::unimplemented("cast_copies_unbound", rest));
+    }
+
     // Branch 1: anaphoric forms. Order longer-first ("one of those cards"
     // before "those cards") so the prefix-match doesn't shadow the longer
     // anaphor. The `OneOfBatch` arms live in the shared
