@@ -956,8 +956,9 @@
   },
   {
    "carta": "Old Fat Spider Can't See Me",
-   "estado": "aberta",
-   "grupo": 52
+   "estado": "bloqueada",
+   "grupo": 52,
+   "motivo": "capítulo II: \"prevent all damage that would be dealt by up to one target creature for as long as\" — mesmo bloqueio da Horn of Deafening (o filtro \"target creature\" puro é lido como prevenção de uma vez só)"
   },
   {
    "carta": "Custodi Squire",
@@ -1036,8 +1037,9 @@
   },
   {
    "carta": "Burn at the Stake",
-   "estado": "aberta",
-   "grupo": 64
+   "estado": "bloqueada",
+   "grupo": 64,
+   "motivo": "o custo adicional \"tap any number of untapped creatures\" de mágica não é pago pelo motor (o EffectCost de virar só existe em habilidade ativada) e a mágica não guarda quais criaturas foram viradas para a resolução contar; a cobertura agora acusa a lacuna (Cost:spell_tap_effect_cost_unpaid), também na Explosive Singularity"
   },
   {
    "carta": "Soul Partition",
@@ -1066,8 +1068,9 @@
   },
   {
    "carta": "Irencrag Feat",
-   "estado": "aberta",
-   "grupo": 70
+   "estado": "corrigida",
+   "grupo": 70,
+   "branch": "card/mf-cobertura-20261217-13"
   },
   {
    "carta": "Eye of Doom",
@@ -1076,8 +1079,9 @@
   },
   {
    "carta": "Azra Oddsmaker",
-   "estado": "aberta",
-   "grupo": 72
+   "estado": "bloqueada",
+   "grupo": 72,
+   "motivo": "\"choose a creature\" sem dono só vira escolha sem alvo (ChooseObjectsIntoTrackedSet) quando abre a cadeia e é lido como \"the chosen creature\"; aqui vem depois do descarte e o gatilho atrasado lê \"that creature\""
   },
   {
    "carta": "Riddles in the Dark",
@@ -1091,8 +1095,9 @@
   },
   {
    "carta": "Consuming Blob",
-   "estado": "aberta",
-   "grupo": 75
+   "estado": "corrigida",
+   "grupo": 75,
+   "branch": "card/mf-cobertura-20261217-13"
   },
   {
    "carta": "Combustion Man",
@@ -1246,13 +1251,15 @@
   },
   {
    "carta": "The Akroan War",
-   "estado": "aberta",
-   "grupo": 108
+   "estado": "corrigida",
+   "grupo": 108,
+   "branch": "card/mf-cobertura-20261217-13"
   },
   {
    "carta": "Cone of Cold",
-   "estado": "aberta",
-   "grupo": 109
+   "estado": "corrigida",
+   "grupo": 109,
+   "branch": "card/mf-cobertura-20261217-13"
   },
   {
    "carta": "Extract Brain",
@@ -1476,8 +1483,9 @@
   },
   {
    "carta": "Horn of Deafening",
-   "estado": "aberta",
-   "grupo": 144
+   "estado": "bloqueada",
+   "grupo": 144,
+   "motivo": "a forma contínua \"prevent all combat damage that would be dealt by target creature this turn\" usa o mesmo filtro que o motor trata como prevenção de uma vez só (Awe Strike); precisa de uma marca explícita de \"só a próxima vez\" no PreventDamage"
   },
   {
    "carta": "Helm of Obedience",
@@ -1511,8 +1519,9 @@
   },
   {
    "carta": "General Tazri",
-   "estado": "aberta",
-   "grupo": 151
+   "estado": "bloqueada",
+   "grupo": 151,
+   "motivo": "\"the number of colors among those creatures\": o leitor de população estrito não aceita \"Ally creatures you control\" (só \"Allies you control\") e o anafórico \"those creatures\" é recusado de propósito"
   },
   {
    "carta": "Brutal Hordechief",
