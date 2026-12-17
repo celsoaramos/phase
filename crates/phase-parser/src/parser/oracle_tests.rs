@@ -21725,13 +21725,12 @@ fn strip_counter_conditional_demonstrative_target_non_trigger() {
 /// `strip_counter_conditional` (offered only in the trailing form), so
 /// `strip_counter_conditional` returns no condition here and this
 /// replacement-class clause stays off the counter-conditional (the "if that
-/// creature has" owner fails it closed instead, CR 608.2c). Discriminating: under the pre-fix over-acceptance the
+/// creature has" owner reads it as a target-counter override, CR 608.2c). Discriminating: under the pre-fix over-acceptance the
 /// leading demonstrative matched and the condition became
 /// `QuantityCheck(Target, GE 1)`, with the "instead" replacement wrongly lowered
 /// as an additive 5-damage sibling (target with a counter → 3+5=8 instead of the
 /// correct 5). This test fails under that regression (condition would be
-/// `Some(QuantityCheck)`) and passes only on the deferred path (condition `None`,
-/// exactly as upstream produces for this isolated clause).
+/// `Some(QuantityCheck)`) and passes only when the clause is the override.
 #[test]
 fn strip_counter_conditional_leading_demonstrative_instead_deferred() {
     use crate::parser::oracle_effect::parse_effect_chain;
@@ -21749,13 +21748,16 @@ fn strip_counter_conditional_leading_demonstrative_instead_deferred() {
          QuantityCheck-gated additive DealDamage; got {:?}",
         def.condition,
     );
-    // Upstream parity: the counter-conditional does not recognize this leading
-    // demonstrative at all, so no counter condition is attached — the clause is
-    // left as an honest deferred gap, identical to upstream `main`.
+    // The "if that creature has" owner reads the counter threshold as an
+    // override gated on the target's counters (`ConditionInstead`), so the
+    // target with a counter takes 5, never 3+5.
     assert!(
-        def.condition.is_none(),
-        "Leading demonstrative 'instead' clause must stay a deferred gap (no counter \
-         condition), matching upstream main; got {:?}",
+        matches!(
+            &def.condition,
+            Some(AbilityCondition::ConditionInstead { inner })
+                if matches!(**inner, AbilityCondition::TargetMatchesFilter { .. })
+        ),
+        "Leading demonstrative 'instead' clause must be the target-counter override; got {:?}",
         def.condition,
     );
 }
