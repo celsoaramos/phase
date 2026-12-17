@@ -14444,6 +14444,10 @@ fn parse_affirmative_reflexive_connector_form(
     use AffirmativeReflexiveConnector::{BareControllerIf, ControllerWhen, OtherSubjectIf};
     alt((
         value(ControllerWhen, tag("when you do, ")),
+        // Fork (MagicFinder) — CR 603.12: "When you pay this cost one or more
+        // times, …" (the Adversary cycle) is the reflexive trigger of the
+        // repeated payment just made; "that many" reads the number of payments.
+        value(ControllerWhen, tag("when you pay this cost one or more times, ")),
         // CR 603.12 + CR 701.50a: "When it connives this way, …" (Obscura
         // Interceptor) — the reflexive trigger of the connive just performed.
         value(ControllerWhen, tag("when it connives this way, ")),

@@ -444,3 +444,92 @@ fn sphinx_of_foresight_not_revealed_scries_nothing() {
     assert_eq!(sphinx_first_upkeep_scry(false), 0);
 }
 
+
+// ---------------------------------------------------------------------------
+// Intrepid Adversary — "When this creature enters, you may pay {1}{W} any
+// number of times. When you pay this cost one or more times, put that many
+// valor counters on this creature." (CR 107.1c + CR 603.12)
+// ---------------------------------------------------------------------------
+
+const INTREPID_ADVERSARY: &str = "Lifelink\nWhen this creature enters, you may pay {1}{W} any number of times. When you pay this cost one or more times, put that many valor counters on this creature.\nCreatures you control get +1/+1 for each valor counter on this creature.";
+
+#[test]
+fn intrepid_adversary_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Intrepid Adversary", &["Lifelink"], &["Creature"], &["Human", "Soldier"], INTREPID_ADVERSARY);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+fn valor() -> engine::types::counter::CounterType {
+    engine::types::counter::CounterType::Generic("valor".to_string())
+}
+
+/// Cast Intrepid Adversary with {1}{W}{1}{W} floating and pay `times` times.
+/// Returns (valor counters, a Bear's power, mana left in the pool).
+fn intrepid_adversary(times: Option<u32>) -> (u32, i32, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let adversary = scenario
+        .add_creature_to_hand_from_oracle(P0, "Intrepid Adversary", 3, 1, INTREPID_ADVERSARY)
+        .with_mana_cost(free())
+        .id();
+    let bear = scenario.add_creature(P0, "My Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, &[ManaType::White, ManaType::White, ManaType::Colorless, ManaType::Colorless]);
+    assert!(try_cast(&mut runner, adversary), "cast");
+    for _ in 0..40 {
+        let waiting = runner.state().waiting_for.clone();
+        if let WaitingFor::Priority { .. } = waiting {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = match (&waiting, times) {
+            (WaitingFor::OptionalEffectChoice { .. }, None) => {
+                GameAction::DecideOptionalEffect { accept: false }
+            }
+            (WaitingFor::OptionalEffectChoice { .. }, Some(_)) => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            _ => actions
+                .iter()
+                .find(|a| {
+                    times.is_some_and(|t| {
+                        matches!(a, GameAction::SubmitPayAmount { amount } if *amount == t)
+                    })
+                })
+                .or_else(|| actions.first())
+                .cloned()
+                .expect("a legal action"),
+        };
+        runner.act(action).expect("act");
+    }
+    let counters = runner.state().objects[&adversary]
+        .counters
+        .get(&valor())
+        .copied()
+        .unwrap_or(0);
+    let pool = runner.state().players[0].mana_pool.total();
+    (counters, power_of(&runner, bear), pool)
+}
+
+
+/// CR 107.1c: paid twice — two valor counters, the Bear is 4/4, all mana spent.
+#[test]
+fn intrepid_adversary_paid_twice_gets_two_valor_counters() {
+    assert_eq!(intrepid_adversary(Some(2)), (2, 4, 0));
+}
+
+/// Paid once — one counter, two mana left.
+#[test]
+fn intrepid_adversary_paid_once_gets_one_valor_counter() {
+    assert_eq!(intrepid_adversary(Some(1)), (1, 3, 2));
+}
+
+/// Control: declined — no counter, no mana spent.
+#[test]
+fn intrepid_adversary_declined_gets_nothing() {
+    assert_eq!(intrepid_adversary(None), (0, 2, 4));
+}

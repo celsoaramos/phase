@@ -15956,6 +15956,23 @@ pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayR
             }
         }
     }
+    // Fork (MagicFinder) — CR 107.1c + CR 118.1: "pay {1}{W} any number of
+    // times" (the Adversary cycle) is the per-unit cost scaled by the
+    // player-chosen number of payments — the same shape as "any amount of {R}".
+    if let Some(head) = rest_orig
+        .trim()
+        .trim_end_matches('.')
+        .strip_suffix(" any number of times")
+    {
+        if let Some((cost, leftover)) = parse_mana_symbols(head.trim()) {
+            if leftover.trim().is_empty() && !cost.has_x() {
+                return Some(PayResidueCost {
+                    cost: AbilityCost::Mana { cost },
+                    scale: Some(any_amount_variable_x()),
+                });
+            }
+        }
+    }
     // "pay {2}{B}" → AbilityCost::Mana (CR 118.3a)
     if let Some((mana_cost, _)) = parse_mana_symbols(rest_orig.trim()) {
         return Some(PayResidueCost {
