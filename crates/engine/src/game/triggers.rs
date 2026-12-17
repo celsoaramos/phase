@@ -24603,6 +24603,17 @@ fn evaluate_trigger_condition_with_source(
                     .contains(&source.identity.reference)
             })
         }),
+        // Fork (MagicFinder) — CR 509.1g + CR 400.7: the block history records
+        // each declared blocker's exact incarnation, so a source that blocked
+        // and is still the same object reads true even after combat removal.
+        TriggerCondition::SourceBlockedThisCombat => source_context.is_some_and(|source| {
+            state.combat.as_ref().is_some_and(|combat| {
+                combat
+                    .creature_blocked_attackers_this_combat
+                    .iter()
+                    .any(|pair| pair.blocker == source.identity.reference)
+            })
+        }),
         // CR 508.1 + CR 603.4: the source is in this combat's attack ledger and
         // at least `others` OTHER entries are too. Every entry was declared by
         // the one attacking player (CR 508.1a), so the ledger size is the count

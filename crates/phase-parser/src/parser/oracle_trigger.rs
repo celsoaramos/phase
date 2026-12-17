@@ -9761,12 +9761,29 @@ fn parse_attacked_this_combat_condition(input: &str) -> OracleResult<'_, Trigger
             },
         },
     );
+    // Fork (MagicFinder) — CR 508.1 + CR 509.1: "if ~ attacked or blocked this
+    // combat" (Daredevil Dragster) is either combat role of the source.
+    let attacked_or_blocked = value(
+        TriggerCondition::Or {
+            conditions: vec![
+                TriggerCondition::SourceAttackedThisCombat,
+                TriggerCondition::SourceBlockedThisCombat,
+            ],
+        },
+        pair(
+            tag("~ attacked or blocked this combat"),
+            peek(alt((tag(","), eof))),
+        ),
+    );
     preceded(
         tag("if "),
-        terminated(
-            source,
-            pair(tag(" attacked this combat"), peek(alt((tag(","), eof)))),
-        ),
+        alt((
+            attacked_or_blocked,
+            terminated(
+                source,
+                pair(tag(" attacked this combat"), peek(alt((tag(","), eof)))),
+            ),
+        )),
     )
     .parse(input)
 }

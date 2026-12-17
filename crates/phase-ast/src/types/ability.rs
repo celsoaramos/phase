@@ -44452,6 +44452,10 @@ pub enum TriggerCondition {
     /// CR 400.7 + CR 508.1 + CR 603.4: True only when this exact source
     /// incarnation attacked during the current combat.
     SourceAttackedThisCombat,
+    /// Fork (MagicFinder) — CR 400.7 + CR 509.1 + CR 603.4: True only when this
+    /// exact source incarnation was declared as a blocker during the current
+    /// combat ("if this Vehicle attacked or blocked this combat").
+    SourceBlockedThisCombat,
     /// CR 400.7 + CR 508.1 + CR 603.4: "if ~ and at least N other creatures
     /// attacked this combat" (Kytheon, Hero of Akros). True when this exact
     /// source incarnation AND at least `others` other creatures were declared as
@@ -45155,6 +45159,7 @@ impl TriggerCondition {
             | TriggerCondition::DuringPlayersTurn { .. }
             | TriggerCondition::SourceEnteredThisTurn
             | TriggerCondition::SourceAttackedThisCombat
+            | TriggerCondition::SourceBlockedThisCombat
             | TriggerCondition::ChoseOtherRingBearer
             | TriggerCondition::ChoseRingBearer
             | TriggerCondition::EchoDue
@@ -45303,6 +45308,7 @@ impl TriggerCondition {
             | TriggerCondition::DuringPlayersTurn { .. }
             | TriggerCondition::SourceEnteredThisTurn
             | TriggerCondition::SourceAttackedThisCombat
+            | TriggerCondition::SourceBlockedThisCombat
             | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
             | TriggerCondition::EchoDue
             | TriggerCondition::MinCoAttackers {

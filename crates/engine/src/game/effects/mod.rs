@@ -14279,6 +14279,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::TwoOrMoreSpellsCastLastTurn
         | TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
+        | TriggerCondition::SourceBlockedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::ChoseOtherRingBearer
         | TriggerCondition::ChoseRingBearer

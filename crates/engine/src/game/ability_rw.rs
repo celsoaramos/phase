@@ -2074,6 +2074,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::SpellCastWithVariantThisTurn { .. }
         | TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
+        | TriggerCondition::SourceBlockedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::SourceIsHarnessed
         | TriggerCondition::SourceIsMonstrous
@@ -8052,6 +8053,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         }
         TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
+        | TriggerCondition::SourceBlockedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::SourceIsHarnessed
         | TriggerCondition::SourceIsMonstrous

@@ -5637,6 +5637,7 @@ fn fmt_trigger_condition(
         TC::ControlsNone { filter } => format!("you control no {}", fmt_target(filter)),
         TC::AttackedThisTurn => "attacked this turn".into(),
         TC::SourceAttackedThisCombat => "source attacked this combat".into(),
+        TC::SourceBlockedThisCombat => "source blocked this combat".into(),
         TC::SourceAndOthersAttackedThisCombat { others } => {
             format!("source and at least {others} other creatures attacked this combat")
         }
@@ -12570,6 +12571,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::DuringPlayersTurn { .. }
         | TriggerCondition::SourceEnteredThisTurn
         | TriggerCondition::SourceAttackedThisCombat
+        | TriggerCondition::SourceBlockedThisCombat
         | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
         | TriggerCondition::ChoseOtherRingBearer
         | TriggerCondition::ChoseRingBearer
