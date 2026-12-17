@@ -290,3 +290,72 @@ fn omarthis_real_text_has_no_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Vivien's Stampede — "At the beginning of the next main phase this turn, draw
+// a card for each player who was dealt combat damage this turn." O "player who
+// was dealt …" (sem a palavra oponente) não era lido.
+// ---------------------------------------------------------------------------
+
+const STAMPEDE: &str = "Each creature you control gains vigilance, trample, and melee until end of turn. (Whenever a creature with melee attacks, it gets +1/+1 until end of turn for each opponent you attacked this combat.)\nAt the beginning of the next main phase this turn, draw a card for each player who was dealt combat damage this turn.";
+
+fn stampede_draws(attack: bool) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["L1", "L2", "L3"]);
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vivien's Stampede", false, STAMPEDE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    runner.advance_until_stack_empty();
+    let before = hand_size(&runner, P0);
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            return hand_size(&runner, P0) - before;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: if attack {
+                    vec![(attacker, AttackTarget::Player(P1))]
+                } else {
+                    vec![]
+                },
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("an action"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("não chegou à fase principal pós-combate");
+}
+
+#[test]
+fn viviens_stampede_draws_for_the_player_dealt_combat_damage() {
+    assert_eq!(stampede_draws(true), 1);
+}
+
+#[test]
+fn viviens_stampede_without_combat_damage_draws_nothing() {
+    assert_eq!(stampede_draws(false), 0);
+}
+
+#[test]
+fn viviens_stampede_has_no_gap() {
+    let gaps = gaps_with_subtypes("Vivien's Stampede", &[], &["Sorcery"], &[], STAMPEDE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

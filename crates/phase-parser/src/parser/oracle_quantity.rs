@@ -1674,6 +1674,23 @@ fn parse_opponent_dealt_damage_clause(
 ) -> OracleResult<'_, (DamageKindFilter, Option<TargetFilter>)> {
     let (input, _) = opt(tag("your ")).parse(input)?;
     let (input, _) = alt((tag("opponents"), tag("opponent"))).parse(input)?;
+    parse_dealt_damage_clause_tail(input)
+}
+
+/// Fork (MagicFinder) — CR 120.1 + CR 510.1: "player(s) who/that was/were
+/// dealt [combat|noncombat] damage [this turn]" (Vivien's Stampede: "draw a
+/// card for each player who was dealt combat damage this turn") — the same
+/// census as the opponent form over every player (`PlayerRelation::All`).
+fn parse_player_dealt_damage_clause(
+    input: &str,
+) -> OracleResult<'_, (DamageKindFilter, Option<TargetFilter>)> {
+    let (input, _) = alt((tag("players"), tag("player"))).parse(input)?;
+    parse_dealt_damage_clause_tail(input)
+}
+
+fn parse_dealt_damage_clause_tail(
+    input: &str,
+) -> OracleResult<'_, (DamageKindFilter, Option<TargetFilter>)> {
     let (input, _) = tag(" ").parse(input)?;
     let (input, _) = alt((tag("that"), tag("who"))).parse(input)?;
     let (input, _) = tag(" ").parse(input)?;
@@ -4321,6 +4338,17 @@ fn parse_for_each_clause_with_they_controller(
                 min_sources: 1,
                 // This grammar names an opponent explicitly — keep `Opponent`.
                 relation: PlayerRelation::Opponent,
+            },
+        });
+    }
+    if let Ok((_, (kind, source))) = parse_player_dealt_damage_clause(clause) {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::OpponentDealtDamage {
+                kind,
+                source: source.map(Box::new),
+                min_sources: 1,
+                // No opponent word: every player counts (CR 102.2).
+                relation: PlayerRelation::All,
             },
         });
     }

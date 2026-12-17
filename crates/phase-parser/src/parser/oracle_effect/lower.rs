@@ -10596,6 +10596,28 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                 },
                 tag("at this turn's next end of combat, "),
             ),
+            // Fork (MagicFinder) — CR 505.1 + CR 603.7b: "at the beginning of
+            // the next main phase this turn" (Vivien's Stampede) fires ONCE, at
+            // whichever main phase begins first, and lapses at cleanup. It was
+            // read as a recurring "at the beginning of every phase" trigger.
+            value(
+                DelayedTriggerCondition::WhenNextEvent {
+                    trigger: Box::new(
+                        crate::types::ability::TriggerDefinition::new(
+                            crate::types::triggers::TriggerMode::Phase,
+                        )
+                        .phase(Phase::PostCombatMain),
+                    ),
+                    or_trigger: Some(Box::new(
+                        crate::types::ability::TriggerDefinition::new(
+                            crate::types::triggers::TriggerMode::Phase,
+                        )
+                        .phase(Phase::PreCombatMain),
+                    )),
+                    lifetime: crate::types::ability::DelayedTriggerLifetime::ThisTurn,
+                },
+                tag("at the beginning of the next main phase this turn, "),
+            ),
             // CR 511.2 + CR 603.7a: bare "at end of combat, …" prefix — the
             // companion of the existing suffix arm in `strip_temporal_suffix`.
             // An attack/combat trigger whose effect body is deferred to the

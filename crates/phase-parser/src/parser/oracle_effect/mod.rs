@@ -4076,6 +4076,15 @@ fn try_parse_whenever_this_turn_from<'a>(
         _ => tp,
     };
 
+    // Fork (MagicFinder) — CR 603.7b: "at the beginning of the next main
+    // phase this turn" is a ONE-SHOT delayed trigger (the next-event arm in
+    // `lower.rs`), not a multi-fire window over every phase.
+    if tag::<_, _, OracleError<'_>>("at the beginning of the next main phase this turn")
+        .parse(tp.lower)
+        .is_ok()
+    {
+        return None;
+    }
     let is_phase_form = tag::<_, _, OracleError<'_>>("at the beginning of ")
         .parse(tp.lower)
         .is_ok();
