@@ -1455,7 +1455,14 @@ fn parse_token_color_prefix(mut text: &str) -> (Vec<ManaColor>, &str) {
         let trimmed = text.trim_start();
         let trimmed_lower = trimmed.to_lowercase();
         if let Some((_, rest)) = nom_on_lower(trimmed, &trimmed_lower, |i| {
-            alt((value((), tag("and ")), value((), tag(", ")))).parse(i)
+            // ", and " before ", ": "red, green, and white" (Hazezon, Shaper
+            // of Sand) would otherwise stop at "and white".
+            alt((
+                value((), tag(", and ")),
+                value((), tag("and ")),
+                value((), tag(", ")),
+            ))
+            .parse(i)
         }) {
             text = rest;
             continue;
@@ -1487,8 +1494,9 @@ fn strip_color_word(text: &str) -> Option<(Option<ManaColor>, &str)> {
     // nom's parse_color expects lowercase, and we match only lowercase here
     // (Oracle text preserves original casing in token descriptions).
     if let Ok((rest, color)) = nom_primitives::parse_color.parse(text) {
-        // Word boundary: color word must be followed by whitespace or end
-        if rest.is_empty() || rest.starts_with(char::is_whitespace) {
+        // Word boundary: color word must be followed by whitespace, a list
+        // comma ("red, green, and white") or end.
+        if rest.is_empty() || rest.starts_with(char::is_whitespace) || rest.starts_with(", ") {
             return Some((Some(color), rest.trim_start()));
         }
     }
@@ -2226,6 +2234,19 @@ mod tests {
         ObjectScope, PlayerFilter, QuantityExpr, QuantityRef, RoundingMode, TypeFilter,
     };
     use crate::types::card_type::CoreType;
+
+    /// Hazezon, Shaper of Sand: "1/1 red, green, and white Sand Warrior" —
+    /// the Oxford-comma color list must become three colors, not part of the
+    /// token name (relato da mesa de 16/12/2026).
+    #[test]
+    fn token_color_prefix_reads_oxford_comma_list() {
+        let (colors, rest) = parse_token_color_prefix("red, green, and white Sand Warrior creature");
+        assert_eq!(colors, vec![ManaColor::Red, ManaColor::Green, ManaColor::White]);
+        assert_eq!(rest, "Sand Warrior creature");
+        let (colors, rest) = parse_token_color_prefix("white and blue Spirit creature");
+        assert_eq!(colors, vec![ManaColor::White, ManaColor::Blue]);
+        assert_eq!(rest, "Spirit creature");
+    }
 
     #[test]
     fn extract_token_pt_expression_covers_base_and_are_is_copula_classes() {
