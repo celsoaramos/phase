@@ -1481,3 +1481,36 @@ fn crypsis_has_no_gap() {
     let gaps = gaps_with_subtypes("Crypsis", &[], &["Instant"], &[], CRYPSIS);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Jace Reawakened — "You can't cast Jace Reawakened during your first, second,
+// or third turns of the game." A restrição já era lida; a contagem de linhas
+// não trocava o nome da carta por "~" e acusava a linha como perdida.
+// ---------------------------------------------------------------------------
+
+const JACE_REAWAKENED: &str = "You can't cast Jace Reawakened during your first, second, or third turns of the game.\n[+1]: Draw a card, then discard a card.\n[+1]: You may exile a nonland card with mana value 3 or less from your hand. If you do, it becomes plotted.\n[−6]: Until end of turn, whenever you cast a spell, copy it. You may choose new targets for the copy.";
+
+/// Tenta conjurar o Jace no turno `turns_taken` do jogador.
+fn jace_castable(turns_taken: u32) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jace = s
+        .add_spell_to_hand_from_oracle(P0, "Jace Reawakened", false, JACE_REAWAKENED)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[0].turns_taken = turns_taken;
+    try_cast(&mut runner, jace)
+}
+
+#[test]
+fn jace_reawakened_waits_until_your_fourth_turn() {
+    assert!(!jace_castable(3), "no terceiro turno não pode");
+    assert!(jace_castable(4), "no quarto turno pode");
+}
+
+#[test]
+fn jace_reawakened_has_no_gap() {
+    let gaps = gaps_with_subtypes("Jace Reawakened", &[], &["Legendary", "Planeswalker"], &["Jace"], JACE_REAWAKENED);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

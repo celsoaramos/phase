@@ -10889,7 +10889,15 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
-        if is_typed_card_metadata_line(stripped) {
+        // Fork (MagicFinder): the parser reads the restriction after the card
+        // name becomes "~" ("You can't cast Jace Reawakened during your first,
+        // second, or third turns of the game."), so the line is recognized in
+        // that form too.
+        if is_typed_card_metadata_line(stripped)
+            || (!card_name.is_empty()
+                && stripped.contains(card_name)
+                && is_typed_card_metadata_line(&stripped.replace(card_name, "~")))
+        {
             continue;
         }
 
