@@ -709,8 +709,9 @@
   },
   {
    "carta": "Black Panther, Wakandan King",
-   "estado": "aberta",
-   "grupo": 16
+   "estado": "corrigida",
+   "grupo": 16,
+   "branch": "card/mf-cobertura-20261217-18"
   },
   {
    "carta": "Chorus of the Conclave",
@@ -1110,8 +1111,9 @@
   },
   {
    "carta": "Combustion Man",
-   "estado": "aberta",
-   "grupo": 76
+   "estado": "corrigida",
+   "grupo": 76,
+   "branch": "card/mf-cobertura-20261217-18"
   },
   {
    "carta": "Bend or Break",
@@ -1186,8 +1188,9 @@
   },
   {
    "carta": "Norn's Decree",
-   "estado": "aberta",
-   "grupo": 91
+   "estado": "bloqueada",
+   "grupo": 91,
+   "motivo": "\"if one or more players being attacked are poisoned\" num gatilho de qualquer jogador que ataca: só existe a contagem de jogadores atacados por VOCÊ"
   },
   {
    "carta": "Orator of Ojutai",
@@ -1790,8 +1793,9 @@
   },
   {
    "carta": "Elder Brain",
-   "estado": "aberta",
-   "grupo": 204
+   "estado": "corrigida",
+   "grupo": 204,
+   "branch": "card/mf-cobertura-20261217-18"
   },
   {
    "carta": "Selective Obliteration",
@@ -2047,8 +2051,9 @@
   },
   {
    "carta": "Cleansing Meditation",
-   "estado": "aberta",
-   "grupo": 264
+   "estado": "corrigida",
+   "grupo": 264,
+   "branch": "card/mf-cobertura-20261217-18"
   },
   {
    "carta": "Legion Angel",
@@ -3297,8 +3302,9 @@
   },
   {
    "carta": "Azula, Ruthless Firebender",
-   "estado": "aberta",
-   "grupo": 517
+   "estado": "bloqueada",
+   "grupo": 517,
+   "motivo": "\"for each player who discarded a card this turn\" precisa de um filtro de jogador por descarte no turno, que o motor não tem"
   },
   {
    "carta": "Gorm the Great",
@@ -3357,8 +3363,9 @@
   },
   {
    "carta": "Syrix, Carrier of the Flame",
-   "estado": "aberta",
-   "grupo": 529
+   "estado": "corrigida",
+   "grupo": 529,
+   "branch": "card/mf-cobertura-20261217-18"
   },
   {
    "carta": "Radiant Scrollwielder",
@@ -3569,8 +3576,9 @@
   },
   {
    "carta": "Chandra, Bold Pyromancer",
-   "estado": "aberta",
-   "grupo": 574
+   "estado": "bloqueada",
+   "grupo": 574,
+   "motivo": "o −7 (\"10 de dano no jogador alvo e em cada criatura e planeswalker dele\") sai em dois efeitos; a regra pede um evento de dano só (CR 120.4b), e o DamageAll ainda não aceita um jogador alvo como segundo público"
   },
   {
    "carta": "Deliver Unto Evil",
@@ -3960,8 +3968,9 @@
   },
   {
    "carta": "Ghired, Conclave Exile",
-   "estado": "aberta",
-   "grupo": 665
+   "estado": "bloqueada",
+   "grupo": 665,
+   "motivo": "\"The token enters tapped and attacking\" depois de populate: o efeito Populate não tem como dizer que a ficha entra virada e atacando"
   },
   {
    "carta": "Happily Ever After",

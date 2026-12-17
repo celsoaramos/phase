@@ -169,7 +169,6 @@
     "Verdant Mastery",
     "Wheel of Potential",
     "Auditore Ambush",
-    "Black Panther, Wakandan King",
     "Chorus of the Conclave",
     "Guinan, Ancient Advisor",
     "Khârn the Betrayer",
@@ -623,15 +622,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 76,
-   "frase": "destroy target T unless its controller has ~ deal damage to them equal to his power",
-   "exemplo": "destroy target permanent unless its controller has ~ deal damage to them equal to his power (unless: its controller has ~ deal damage to them equal to his power)",
-   "cartas": [
-    "Combustion Man"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 77,
    "frase": "each player separates all nontoken T they control into N piles. for each player, N of their piles is chosen by N of their opponents of their choice. destroy all T in the chosen piles. tap all T in the other piles",
    "exemplo": "Each player separates all nontoken lands they control into two piles. For each player, one of their piles is chosen by one of their opponents of their choice. Destroy all lands in the chosen piles. Tap all lands in the other piles.",
@@ -745,15 +735,6 @@
    "exemplo": "if an Assassin crewed it this turn, draw a card. ~ becomes an Assassin in addition to its other types until end of turn",
    "cartas": [
     "Adrestia"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 91,
-   "frase": "if N or more players being attacked are poisoned, the attacking player draws a card",
-   "exemplo": "if one or more players being attacked are poisoned, the attacking player draws a card",
-   "cartas": [
-    "Norn's Decree"
    ],
    "tambem_em": []
   },
@@ -1655,15 +1636,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 204,
-   "frase": "exile all cards from that player's hand",
-   "exemplo": "exile all cards from that player's hand",
-   "cartas": [
-    "Elder Brain"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 205,
    "frase": "exile each T unless it's colorless or it's only the color its controller chose",
    "exemplo": "exile each permanent unless it's colorless or it's only the color its controller chose (unless: it's colorless or it's only the color its controller chose)",
@@ -2097,15 +2069,6 @@
    "exemplo": "repeat this process for instant cards with mana values 2 and 1",
    "cartas": [
     "Firemind's Foresight"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 264,
-   "frase": "return all cards in your graveyard destroyed this way to the battlefield",
-   "exemplo": "return all cards in your graveyard destroyed this way to the battlefield",
-   "cartas": [
-    "Cleansing Meditation"
    ],
    "tambem_em": []
   },
@@ -4202,15 +4165,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 517,
-   "frase": "get an experience counter for each player who discarded a card",
-   "exemplo": "get an experience counter for each player who discarded a card",
-   "cartas": [
-    "Azula, Ruthless Firebender"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 518,
    "frase": "gorm must be blocked if able, and gorm must be blocked by N or more T if able",
    "exemplo": "Gorm must be blocked if able, and Gorm must be blocked by two or more creatures if able.",
@@ -4306,15 +4260,6 @@
    "exemplo": "If a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the bottom of that player's library.",
    "cartas": [
     "Wheel of Sun and Moon"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 529,
-   "frase": "if a T card left your graveyard this turn, target T you control deals damage equal to its power to any target",
-   "exemplo": "if a creature card left your graveyard this turn, target Phoenix you control deals damage equal to its power to any target",
-   "cartas": [
-    "Syrix, Carrier of the Flame"
    ],
    "tambem_em": []
   },
@@ -4676,16 +4621,6 @@
    "exemplo": "Static:Unrecognized(unless you sacrifice two Islands)",
    "cartas": [
     "Leviathan"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 574,
-   "frase": "lacuna: Swallow:DamageSubjectConjunction",
-   "sem_frase": true,
-   "exemplo": "Swallow:DamageSubjectConjunction",
-   "cartas": [
-    "Chandra, Bold Pyromancer"
    ],
    "tambem_em": []
   },
@@ -5370,15 +5305,6 @@
    "exemplo": "the spell's controller may choose new targets for it",
    "cartas": [
     "Sudden Substitution"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 665,
-   "frase": "the token enters tapped and attacking",
-   "exemplo": "The token enters tapped and attacking",
-   "cartas": [
-    "Ghired, Conclave Exile"
    ],
    "tambem_em": []
   },
