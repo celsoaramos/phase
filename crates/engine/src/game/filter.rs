@@ -12610,6 +12610,16 @@ pub(crate) fn referenced_targets_for_filter(
                 .into_iter()
                 .collect()
         }
+        // CR 303.4f + CR 608.2k: "an Aura card that could enchant that creature"
+        // in an untargeted trigger (Sovereigns of Lost Alara) names the object the
+        // trigger event carries — the attacking creature.
+        TargetFilter::TriggeringSource => crate::game::targeting::resolve_event_context_target(
+            state,
+            target,
+            ability.source_id,
+        )
+        .into_iter()
+        .collect(),
         _ => vec![],
     }
 }
