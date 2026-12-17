@@ -602,15 +602,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 79,
-   "frase": "exchange control of ~ and target T you neither own nor control",
-   "exemplo": "exchange control of ~ and target permanent you neither own nor control",
-   "cartas": [
-    "Conjured Currency"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 81,
    "frase": "exile each T not chosen by any player this way",
    "exemplo": "exile each creature not chosen by any player this way",
@@ -1076,15 +1067,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 142,
-   "frase": "[−N]: until your next turn, prevent all damage that would be dealt to and dealt by target T an opponent controls",
-   "exemplo": "[−1]: Until your next turn, prevent all damage that would be dealt to and dealt by target permanent an opponent controls.",
-   "cartas": [
-    "Dovin, Hand of Control"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 143,
    "frase": "{M}, {M}: draw a card for each T type noted for target T you control named ~'s journal",
    "exemplo": "{2}, {T}: Draw a card for each creature type noted for target permanent you control named Volo, Itinerant Scholar's Journal.",
@@ -1274,15 +1256,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 167,
-   "frase": "as ~ enters, an opponent chooses a T type",
-   "exemplo": "As ~ enters, an opponent chooses a creature type.",
-   "cartas": [
-    "Callous Oppressor"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 168,
    "frase": "as ~ enters, roll a N-sided die N. its base power becomes the N result and its base toughness becomes the N result",
    "exemplo": "As ~ enters, roll a six-sided die twice. Its base power becomes the first result and its base toughness becomes the second result.",
@@ -1315,15 +1288,6 @@
    "exemplo": "As long as ~ is attached to a creature, the first time you would create one or more tokens each turn, you may instead create that many tokens that are copies of equipped creature.",
    "cartas": [
     "Mirrormind Crown"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 174,
-   "frase": "can't get counters",
-   "exemplo": "can't get counters",
-   "cartas": [
-    "Suncleanser"
    ],
    "tambem_em": []
   },
@@ -2107,15 +2071,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 279,
-   "frase": "T on the battlefield and T cards in graveyards can't be the targets of T or abilities your opponents control",
-   "exemplo": "Lands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.",
-   "cartas": [
-    "Tomik, Distinguished Advokist"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 280,
    "frase": "T swap {M}",
    "exemplo": "Aura swap {2}{U}",
@@ -2602,15 +2557,6 @@
    "cartas": [
     "Coalition Flag",
     "Coalition Honor Guard"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 346,
-   "frase": "[+N]: during target player's next turn, each T that player controls attacks if able",
-   "exemplo": "[+2]: During target player's next turn, each creature that player controls attacks if able.",
-   "cartas": [
-    "Rowan Kenrith"
    ],
    "tambem_em": []
   },
@@ -3578,15 +3524,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 470,
-   "frase": "draw a card for each player who was dealt combat damage",
-   "exemplo": "draw a card for each player who was dealt combat damage",
-   "cartas": [
-    "Vivien's Stampede"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 471,
    "frase": "draw a card if you had no cards in hand at the beginning of",
    "exemplo": "draw a card if you had no cards in hand at the beginning of",
@@ -4091,15 +4028,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 531,
-   "frase": "if an opponent cast a blue and/or black T this turn, look at the top N cards of your library. you may reveal a T card from among them and put it into your hand. put the rest on the bottom of your library in a random order",
-   "exemplo": "if an opponent cast a blue and/or black spell this turn, look at the top four cards of your library. You may reveal a permanent card from among them and put it into your hand. Put the rest on the bottom of your library in a random order",
-   "cartas": [
-    "Sandstalker Moloch"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 532,
    "frase": "if another opponent controls N or more nonland T that T could target, choose N of those T. copy that T. the copy targets the chosen T",
    "exemplo": "if another opponent controls one or more nonland permanents that spell could target, choose one of those permanents. Copy that spell. The copy targets the chosen permanent",
@@ -4515,15 +4443,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 587,
-   "frase": "manifest a number of cards from the top of your library equal to the number of counters on it",
-   "exemplo": "manifest a number of cards from the top of your library equal to the number of counters on it",
-   "cartas": [
-    "Omarthis, Ghostfire Initiate"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 588,
    "frase": "N can't be greater than the amount of life you gained this turn",
    "exemplo": "X can't be greater than the amount of life you gained this turn",
@@ -4893,15 +4812,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 636,
-   "frase": "spend this mana only to cast an T or T or to gain a T level",
-   "exemplo": "Spend this mana only to cast an instant or sorcery spell or to gain a Class level",
-   "cartas": [
-    "Sorcerer Class"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 637,
    "frase": "squad-exile N cards from your graveyard",
    "exemplo": "Squad—Exile four cards from your graveyard.",
@@ -4934,15 +4844,6 @@
    "exemplo": "creature cards in your library perpetually get +1/+1",
    "cartas": [
     "Bramblearmor Brawler"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 644,
-   "frase": "T dealt damage this way can't block",
-   "exemplo": "Creatures dealt damage this way can't block",
-   "cartas": [
-    "Huatli, Warrior Poet"
    ],
    "tambem_em": []
   },
@@ -5240,15 +5141,6 @@
    "exemplo": "vote for strength or numbers",
    "cartas": [
     "Lieutenants of the Guard"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 682,
-   "frase": "ward-discard a card or pay {M}",
-   "exemplo": "Ward—Discard a card or pay {2}.",
-   "cartas": [
-    "Titania, Rugged Rumbler"
    ],
    "tambem_em": []
   },
