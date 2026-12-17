@@ -70,7 +70,6 @@
     "Earthshape",
     "Fumiko the Lowblood",
     "Make an Example",
-    "Sanctum Prelate",
     "Suspend Aggression",
     "Hulking Metamorph",
     "In Search of Greatness",
@@ -1464,15 +1463,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 191,
-   "frase": "distribute a number of N/N counters equal to the number of N/N counters on ~ among any number of T you control",
-   "exemplo": "distribute a number of +1/+1 counters equal to the number of +1/+1 counters on ~ among any number of creatures you control",
-   "cartas": [
-    "Vastwood Hydra"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 192,
    "frase": "draw a card for each T another target player controls",
    "exemplo": "draw a card for each creature another target player controls",
@@ -1892,15 +1882,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 244,
-   "frase": "morbid - you may put that card onto the battlefield instead of putting it into your hand if a T died this turn",
-   "exemplo": "Morbid — You may put that card onto the battlefield instead of putting it into your hand if a creature died this turn.",
-   "cartas": [
-    "Caravan Vigil"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 245,
    "frase": "N | ~ deals damage equal to its power to each opponent",
    "exemplo": "20 | ~ deals damage equal to its power to each opponent.",
@@ -2315,15 +2296,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 303,
-   "frase": "when a T is championed with ~, tap all T target player controls",
-   "exemplo": "When a Faerie is championed with ~, tap all lands target player controls.",
-   "cartas": [
-    "Mistbind Clique"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 304,
    "frase": "when N or more cards are milled this way, exile target T, T, or T card with equal or lesser mana value than that T from an opponent's graveyard",
    "exemplo": "When one or more cards are milled this way, exile target enchantment, instant, or sorcery card with equal or lesser mana value than that spell from an opponent's graveyard",
@@ -2360,29 +2332,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 308,
-   "frase": "when you discard a card this way, ~ deals damage equal to that card's mana value to each opponent",
-   "exemplo": "When you discard a card this way, ~ deals damage equal to that card's mana value to each opponent",
-   "cartas": [
-    "Summon: Kujata"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 309,
    "frase": "when you discard a nonland card this way, ~ deals damage equal to that card's mana value to target T or T",
    "exemplo": "When you discard a nonland card this way, ~ deals damage equal to that card's mana value to target creature or planeswalker",
    "cartas": [
     "Narset of the Ancient Way"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 310,
-   "frase": "when you put a T card onto the battlefield this way, it fights ~",
-   "exemplo": "When you put a creature card onto the battlefield this way, it fights ~",
-   "cartas": [
-    "Hans Eriksson"
    ],
    "tambem_em": []
   },
@@ -2958,15 +2912,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 384,
-   "frase": "~ is every nonbasic T type",
-   "exemplo": "~ is every nonbasic land type.",
-   "cartas": [
-    "Planar Nexus"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 385,
    "frase": "~-{M}, exile N other cards from your graveyard",
    "exemplo": "~—{1}{R}, Exile two other cards from your graveyard.",
@@ -3008,15 +2953,6 @@
    "exemplo": "a random land card in your library perpetually gains \"Whenever ~ becomes tapped, draw a card.\"",
    "cartas": [
     "Ambassador of Evendo"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 390,
-   "frase": "activate only during the declare attackers step and only if you're attacking N or more opponents",
-   "exemplo": "Activate only during the declare attackers step and only if you're attacking two or more opponents",
-   "cartas": [
-    "Nemesis Phoenix"
    ],
    "tambem_em": []
   },
@@ -3336,15 +3272,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 432,
-   "frase": "choose N cards from it",
-   "exemplo": "choose two cards from it",
-   "cartas": [
-    "Gruesome Discovery"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 433,
    "frase": "choose N cards in each graveyard",
    "exemplo": "Choose three cards in each graveyard",
@@ -3480,15 +3407,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 448,
-   "frase": "create an N/N colorless T token, where N is the difference between those players' life totals",
-   "exemplo": "create an X/X colorless Horror artifact creature token, where X is the difference between those players' life totals",
-   "cartas": [
-    "Profane Transfusion"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 449,
    "frase": "create N N/N black T tokens, where N is the total number of rad counters among players",
    "exemplo": "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of rad counters among players",
@@ -3521,15 +3439,6 @@
    "exemplo": "damage from a creature is prevented this way",
    "cartas": [
     "Judgment of Alexander"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 453,
-   "frase": "deal damage equal to the excess to any target other than that T",
-   "exemplo": "deal damage equal to the excess to any target other than that permanent",
-   "cartas": [
-    "Toralf, God of Fury"
    ],
    "tambem_em": []
   },
@@ -4200,15 +4109,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 533,
-   "frase": "if any source would deal N or more damage to a T or player this turn, it deals N damage to that T or player instead. draw a card",
-   "exemplo": "If any source would deal 1 or more damage to a permanent or player this turn, it deals 2 damage to that permanent or player instead.\nDraw a card.",
-   "cartas": [
-    "Equal Treatment"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 534,
    "frase": "if at least N T or player was dealt exactly N of that damage, exile the top card of your library. you may play it until the end of your next turn",
    "exemplo": "if at least one permanent or player was dealt exactly 2 of that damage, exile the top card of your library. You may play it until the end of your next turn",
@@ -4701,15 +4601,6 @@
    "exemplo": "1/3 Turtle with hexproof",
    "cartas": [
     "Wild Shape"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 600,
-   "frase": "or a T card with mana value less than or equal to the number of loyalty counters on ~",
-   "exemplo": "or a creature card with mana value less than or equal to the number of loyalty counters on ~",
-   "cartas": [
-    "Nissa, Steward of Elements"
    ],
    "tambem_em": []
   },
@@ -5245,15 +5136,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 669,
-   "frase": "this T deals N plus N damage to any other target, where N is the number of cards revealed this way",
-   "exemplo": "this Siege deals X plus 2 damage to any other target, where X is the number of cards revealed this way",
-   "cartas": [
-    "Invasion of Tarkir"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 670,
    "frase": "those players exchange control of those T",
    "exemplo": "Those players exchange control of those creatures",
@@ -5403,15 +5285,6 @@
    "exemplo": "When it regenerates this way, put a -1/-1 counter on it",
    "cartas": [
     "Matopi Golem"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 688,
-   "frase": "when N or more nonland cards are exiled this way, put that many N/N counters on target attacking T",
-   "exemplo": "When one or more nonland cards are exiled this way, put that many +1/+1 counters on target attacking creature",
-   "cartas": [
-    "Augusta, Order Returned"
    ],
    "tambem_em": []
   },
