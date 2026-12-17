@@ -14163,9 +14163,9 @@ pub(crate) fn scan_zone_phrase_span(
 /// possessive, so without this the count covered every graveyard. Only binds
 /// when the parse context names that player (`relative_player_scope`) as the
 /// iterating or the targeted player; with no antecedent the zone stays
-/// unowned, as before. Other antecedents (the defending player of an attack
-/// trigger — Elder Brain's "exile all cards from that player's hand") keep the
-/// old reading until a game test covers them.
+/// unowned, as before. Fork (MagicFinder): the attacked player of an attack
+/// trigger binds too (CR 508.5a — Elder Brain's "exile all cards from that
+/// player's hand", covered by a game test).
 fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp> {
     let scope = ctx.relative_player_scope.clone().filter(|scope| {
         matches!(
@@ -14173,6 +14173,7 @@ fn that_players_zone_owner(text: &str, ctx: &ParseContext) -> Option<FilterProp>
             ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
                 | ControllerRef::TargetOpponent
+                | ControllerRef::DefendingPlayer { .. }
         )
     })?;
     (

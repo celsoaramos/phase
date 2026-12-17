@@ -6,7 +6,8 @@ use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::game::static_abilities::prohibition_scope_matches_player;
 use crate::types::ability::{
-    AbilityDefinition, Effect, EffectError, EffectKind, QuantityExpr, ResolvedAbility, TargetFilter,
+    AbilityDefinition, Effect, EffectError, EffectKind, QuantityExpr, QuantityRef, ResolvedAbility,
+    TargetFilter,
 };
 use crate::types::events::{GameEvent, PlayerActionKind};
 use crate::types::format::ZoneScope;
@@ -351,19 +352,39 @@ pub fn resolve(
         // already-answered `Fixed` branch the prompt above installed, or an
         // `UpTo` whose maximum resolved to 0. Both are mandatory counts, so
         // reading them through the transparent generic resolver is correct.
-        Effect::Draw { count, target } => (
-            // CR 107.1b: a calculation yielding a negative number uses zero
-            // instead. Clamp before the `as u32` cast — an unclamped negative
-            // (e.g. Mr. Foxglove when the defender's hand is smaller than the
-            // controller's) would wrap to ~4 billion and draw the whole library.
-            resolve_quantity_with_targets(state, count, ability).max(0) as u32,
+        Effect::Draw { count, target } => {
             // CR 121.1 + CR 615.5 + CR 609.7: context-ref target filters
             // (PostReplacementSourceController, ParentTargetController, etc.)
             // resolve via state slots — falling straight to `ability.controller`
             // would draw cards for the wrong player on prevention follow-ups
             // like Swans of Bryn Argoll.
-            super::resolve_player_for_context_ref(state, ability, target),
-        ),
+            let drawing = super::resolve_player_for_context_ref(state, ability, target);
+            // Fork (MagicFinder) — CR 608.2c: "then they draw that many" after a
+            // per-owner mass move reads the DRAWING player's own entry (Elder
+            // Brain: the attacked player draws as many as were exiled from
+            // their hand), not the entry of the ability's scoped player.
+            let per_drawer = matches!(
+                count,
+                QuantityExpr::Ref {
+                    qty: QuantityRef::EventContextAmount
+                }
+            ) && drawing.is_some_and(|player| {
+                Some(player) != ability.scoped_player
+                    && state.last_effect_counts_by_player.contains_key(&player)
+            });
+            // CR 107.1b: a calculation yielding a negative number uses zero
+            // instead. Clamp before the `as u32` cast — an unclamped negative
+            // (e.g. Mr. Foxglove when the defender's hand is smaller than the
+            // controller's) would wrap to ~4 billion and draw the whole library.
+            let amount = if per_drawer {
+                let mut scoped = ability.clone();
+                scoped.scoped_player = drawing;
+                resolve_quantity_with_targets(state, count, &scoped)
+            } else {
+                resolve_quantity_with_targets(state, count, ability)
+            };
+            (amount.max(0) as u32, drawing)
+        }
         _ => (1, Some(ability.controller)),
     };
     // CR 608.2b: a declared player whose target was illegal draws nothing.

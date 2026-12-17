@@ -263,3 +263,89 @@ fn black_panther_gains_and_draws_when_counters_move() {
 fn black_panther_does_nothing_when_no_counter_moves() {
     assert_eq!(black_panther_mine(0), (20, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Elder Brain — "Whenever this creature attacks a player, exile all cards from
+// that player's hand, then they draw that many cards. You may play lands and
+// cast spells from among the exiled cards …" (CR 508.5a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const ELDER_BRAIN: &str = "Menace\nWhenever this creature attacks a player, exile all cards from that player's hand, then they draw that many cards. You may play lands and cast spells from among the exiled cards for as long as they remain exiled. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it.";
+
+#[test]
+fn elder_brain_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Elder Brain",
+        &["Menace"],
+        &["Creature"],
+        &["Horror"],
+        ELDER_BRAIN,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Elder Brain attacks P1, who holds `hand` cards. Returns (P1 hand size,
+/// how many of the old hand cards are in exile with a permission for P0,
+/// P1 library size).
+fn elder_brain_attack(hand: usize) -> (usize, usize, usize) {
+    elder_brain_attack_with(hand, ELDER_BRAIN)
+}
+
+fn elder_brain_attack_with(hand: usize, text: &str) -> (usize, usize, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let brain = scenario
+        .add_creature_from_oracle(P0, "Elder Brain", 6, 6, text)
+        .id();
+    let held: Vec<ObjectId> = (0..hand)
+        .map(|i| scenario.add_card_to_hand(P1, &format!("Held Card {i}")))
+        .collect();
+    scenario.with_library_top(P1, &["Draw A", "Draw B", "Draw C", "Draw D", "Draw E"]);
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(brain, AttackTarget::Player(P1))])
+        .expect("Elder Brain attacks");
+    let mut saw_trigger = false;
+    for _ in 0..30 {
+        saw_trigger |= !runner.state().stack.is_empty();
+        if let WaitingFor::Priority { .. } = runner.state().waiting_for {
+            if runner.state().stack.is_empty() && saw_trigger {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = actions.first().cloned().expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    assert!(saw_trigger, "reach guard: the attack trigger went on the stack");
+    let exiled = held
+        .iter()
+        .filter(|id| {
+            let obj = &runner.state().objects[id];
+            obj.zone == Zone::Exile && !obj.casting_permissions.is_empty()
+        })
+        .count();
+    (
+        hand_size(&runner, P1),
+        exiled,
+        runner.state().players[1].library.len(),
+    )
+}
+
+/// CR 508.5a: the attacked player's three cards go to exile (playable by the
+/// attacker) and they draw three.
+#[test]
+fn elder_brain_exiles_the_attacked_players_hand_and_they_redraw() {
+    assert_eq!(elder_brain_attack(3), (3, 3, 2));
+}
+
+/// Control: an empty hand — nothing exiled, nothing drawn.
+#[test]
+fn elder_brain_with_an_empty_hand_draws_nothing() {
+    assert_eq!(elder_brain_attack(0), (0, 0, 5));
+}
+
