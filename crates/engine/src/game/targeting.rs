@@ -3238,6 +3238,21 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
             }
         });
     }
+    // CR 510.2 + CR 603.2c + CR 109.4: a batched combat-damage event ("one or
+    // more creatures … deal combat damage to a player") has no single source.
+    // "The controller of those creatures" is the player who controls every
+    // source in the batch (Nelly Borca, Impulsive Accuser), live or last
+    // known. Sources under different controllers name nobody rather than one
+    // of them by order.
+    if let GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } = event {
+        let mut controllers = source_amounts.iter().map(|(id, _)| {
+            crate::game::ability_utils::last_known_permanent_controller(state, *id)
+        });
+        let first = controllers.next()??;
+        return controllers
+            .all(|c| c == Some(first))
+            .then_some(first);
+    }
     let id = extract_source_from_event(event)?;
     // CR 400.7 + CR 509.3a: a narrowed block firing carries the blocker
     // incarnation alongside its object id. Resolve only that exact object, so

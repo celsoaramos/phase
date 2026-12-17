@@ -31440,6 +31440,16 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
         ),
         value(TargetFilter::Player, tag("target player each ")),
         value(TargetFilter::ParentTarget, tag("that creature each ")),
+        // CR 603.2 + CR 109.4: "the controller of those creatures" names the
+        // player who controls the triggering creatures (Nelly Borca,
+        // Impulsive Accuser: "Whenever one or more creatures an opponent
+        // controls deal combat damage …, you and the controller of those
+        // creatures each draw a card"). The trigger subject is one player's
+        // creatures, so that controller is the triggering source's.
+        value(
+            TargetFilter::TriggeringSourceController,
+            tag("the controller of those creatures each "),
+        ),
         // CR 508.5: the defending player of the source's attack (Cait, Cage
         // Brawler; The River Warlock). Resolved from combat state.
         value(
