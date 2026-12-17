@@ -460,14 +460,13 @@ fn loamcrafter_faun(lands: usize) -> (usize, usize, bool) {
                 }
                 GameAction::ChooseTarget { target: Some(_) } => Some(60),
                 _ => {
-                    let dbg = format!("{a:?}");
-                    if lands == 0 && dbg.contains("false") {
-                        Some(50)
-                    } else if lands > 0 && dbg.contains("true") {
-                        Some(50)
+                    // Accept the "you may" exactly when P0 discards lands.
+                    let wanted = if lands == 0 { "false" } else { "true" };
+                    Some(if format!("{a:?}").contains(wanted) {
+                        50
                     } else {
-                        Some(0)
-                    }
+                        0
+                    })
                 }
             }
         };
