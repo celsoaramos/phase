@@ -1325,3 +1325,65 @@ fn kharn_the_betrayer_has_no_gap() {
     let gaps = gaps_with_subtypes("Khârn the Betrayer", &[], &["Legendary", "Creature"], &["Astartes", "Berserker"], KHARN);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Diligent Farmhand — "If this card is in a graveyard, effects from spells
+// named Muscle Burst count it as a card named Muscle Burst." O motor já
+// contava o apelido; a cobertura marcava a estática como desconhecida.
+// ---------------------------------------------------------------------------
+
+const FARMHAND: &str = "{1}{G}, Sacrifice this creature: Search your library for a basic land card, put that card onto the battlefield tapped, then shuffle.\nIf this card is in a graveyard, effects from spells named Muscle Burst count it as a card named Muscle Burst.";
+const MUSCLE_BURST: &str = "Target creature gets +X/+X until end of turn, where X is 3 plus the number of cards named Muscle Burst in all graveyards.";
+
+/// Muscle Burst num 1/1 com (ou sem) a Diligent Farmhand no cemitério.
+/// Devolve o poder final.
+fn muscle_burst_power(farmhand_in_graveyard: bool) -> i32 {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 1, 1).id();
+    if farmhand_in_graveyard {
+        s.add_creature_to_graveyard(P0, "Diligent Farmhand", 1, 1)
+            .from_oracle_text(FARMHAND);
+    } else {
+        s.add_creature_to_graveyard(P0, "Outra", 1, 1);
+    }
+    let burst = s
+        .add_spell_to_hand_from_oracle(P0, "Muscle Burst", true, MUSCLE_BURST)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&burst].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: burst,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura");
+    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(bear)],
+            })
+            .expect("alvo");
+    }
+    runner.advance_until_stack_empty();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    runner.state().objects[&bear].power.unwrap_or_default()
+}
+
+#[test]
+fn farmhand_counts_as_muscle_burst_in_the_graveyard() {
+    // 1 + (3 + 1 Farmhand) = 5.
+    assert_eq!(muscle_burst_power(true), 5);
+    // Controle: sem a Farmhand, 1 + 3 = 4.
+    assert_eq!(muscle_burst_power(false), 4);
+}
+
+#[test]
+fn diligent_farmhand_has_no_gap() {
+    let gaps = gaps_with_subtypes("Diligent Farmhand", &[], &["Creature"], &["Human", "Druid"], FARMHAND);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
