@@ -8749,6 +8749,51 @@ fn parse_cant_cast_predicate(
     expiry: RestrictionExpiry,
     duration: Option<Duration>,
 ) -> Option<ParsedEffectClause> {
+    // CR 101.2: "can cast only N more spell[s] [this turn]" (Irencrag Feat).
+    if let Ok((_, allowed)) = (
+        tag::<_, _, OracleError<'_>>("can cast only "),
+        nom_primitives::parse_number,
+        tag(" more spell"),
+        opt(tag("s")),
+        opt(tag(" this turn")),
+        opt(tag(".")),
+        eof,
+    )
+        .map(|(_, n, _, _, _, _, _)| n)
+        .parse(predicate.lower.trim_end())
+    {
+        let clause = ParsedEffectClause {
+            history: Vec::new(),
+            damage_source_subject: None,
+            head_text: Some(clause_text.to_string()),
+            optional_targeting: false,
+            unlowered_guard: None,
+            linked_exile_return: None,
+            effect: Effect::AddRestriction {
+                restriction: GameRestriction::ProhibitActivity {
+                    source: ObjectId(0),
+                    affected_players,
+                    expiry,
+                    activity: ProhibitedActivity::CastOnlyMoreSpells {
+                        allowed,
+                        cast_before: 0,
+                    },
+                },
+            },
+            duration: None,
+            sub_ability: None,
+            distribute: None,
+            multi_target: None,
+            condition: None,
+            optional: false,
+            unless_pay: None,
+            entry_onset: ContinuousEffectOnset::WhenFollowed,
+        };
+        return Some(match duration {
+            Some(d) => with_clause_chain_duration(clause, d),
+            None => clause,
+        });
+    }
     let (spell_filter, remaining) = nom_on_lower(predicate.original, predicate.lower, |input| {
         let (input, _) = (alt((tag("can't"), tag("cannot"))), tag(" cast ")).parse(input)?;
         alt((

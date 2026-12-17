@@ -751,6 +751,7 @@ fn scan_game_restriction(r: &GameRestriction, mode: ScanMode) -> Axes<'_> {
                 ProhibitedActivity::CastSpells { spell_filter, .. } => spell_filter.as_ref(),
                 ProhibitedActivity::PlayLands { land_filter, .. } => land_filter.as_ref(),
                 ProhibitedActivity::CastOnlyFromZones { .. }
+                | ProhibitedActivity::CastOnlyMoreSpells { .. }
                 | ProhibitedActivity::ActivateAbilities { .. }
                 | ProhibitedActivity::Attack { .. }
                 | ProhibitedActivity::BlockWithMoreThan { .. }

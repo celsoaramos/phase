@@ -5164,6 +5164,16 @@ pub enum ProhibitedActivity {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spell_filter: Option<TargetFilter>,
     },
+    /// CR 101.2 + CR 601.2a: "you can cast only N more spells this turn"
+    /// (Irencrag Feat). `cast_before` is the number of spells the affected
+    /// player had cast this turn when the effect was created (snapshot by
+    /// `add_restriction`); casting is prohibited once that player has cast
+    /// `allowed` more.
+    CastOnlyMoreSpells {
+        allowed: u32,
+        #[serde(default)]
+        cast_before: u32,
+    },
     /// CR 101.2 + CR 602.5 + CR 605.1a: Prevent activating abilities, optionally
     /// exempting mana abilities. `only_tag = None` prohibits all activations;
     /// `Some(tag)` scopes the prohibition to abilities carrying that keyword tag

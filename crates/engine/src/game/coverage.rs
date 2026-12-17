@@ -4998,6 +4998,9 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                         d.push(("affected players".into(), format!("{affected_players:?}")));
                         d.push(("expiry".into(), format!("{expiry:?}")));
                     }
+                    ProhibitedActivity::CastOnlyMoreSpells { allowed, .. } => {
+                        d.push(("more spells allowed".into(), allowed.to_string()));
+                    }
                     ProhibitedActivity::CastOnlyFromZones { .. }
                     | ProhibitedActivity::CastSpells { .. }
                     | ProhibitedActivity::ActivateAbilities { .. }

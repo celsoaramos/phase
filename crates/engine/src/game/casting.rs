@@ -1433,6 +1433,35 @@ fn is_blocked_by_cant_cast_spells_for(
         return true;
     }
 
+    // CR 101.2 + CR 601.2a: "you can cast only N more spells this turn"
+    // (Irencrag Feat) — counted from the spells the player had cast when the
+    // effect was created.
+    let cast_this_turn = state
+        .spells_cast_this_turn_by_player
+        .get(&caster)
+        .map_or(0, |casts| u32::try_from(casts.len()).unwrap_or(u32::MAX));
+    let only_more_exhausted = state.restrictions.iter().any(|restriction| {
+        let GameRestriction::ProhibitActivity {
+            source,
+            affected_players,
+            expiry,
+            activity: ProhibitedActivity::CastOnlyMoreSpells { allowed, cast_before },
+        } = restriction
+        else {
+            return false;
+        };
+        super::turns::restriction_is_in_force(state, expiry)
+            && restriction_scope_matches_player(
+                state.objects.get(source).map(|obj| obj.controller),
+                affected_players,
+                caster,
+            )
+            && cast_this_turn >= cast_before.saturating_add(*allowed)
+    });
+    if only_more_exhausted {
+        return true;
+    }
+
     state.restrictions.iter().any(|restriction| {
         let GameRestriction::ProhibitActivity {
             source,

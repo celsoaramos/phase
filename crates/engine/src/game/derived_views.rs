@@ -3754,6 +3754,9 @@ fn player_status_views(state: &GameState) -> Vec<PlayerStatusView> {
             // CR 116.2a: "can't play cards from <zone>" is enforced at the cast
             // and play-land gates; no dedicated HUD badge yet, so no status row.
             ProhibitedActivity::ProhibitPlayFromZone { .. } => continue,
+            // CR 101.2: "only N more spells" is enforced at the cast gate; no
+            // dedicated HUD badge yet, so no status row.
+            ProhibitedActivity::CastOnlyMoreSpells { .. } => continue,
             // CR 305.1: "can't play [matching] lands" is enforced at the
             // play-land gate; no dedicated HUD badge yet, so no status row —
             // mirrors `ProhibitPlayFromZone` above.

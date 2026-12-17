@@ -206,3 +206,57 @@ fn tapping_as_an_effect_is_still_supported() {
         Vec::<String>::new()
     );
 }
+
+// ---------------------------------------------------------------------------
+// Irencrag Feat
+// ---------------------------------------------------------------------------
+
+const IRENCRAG_FEAT: &str = "Add seven {R}. You can cast only one more spell this turn.";
+
+#[test]
+fn irencrag_feat_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Irencrag Feat", &[], &["Sorcery"], &[], IRENCRAG_FEAT),
+        Vec::<String>::new()
+    );
+}
+
+/// Whether the first and the second spell cast after Irencrag Feat (or with
+/// no Feat at all) are accepted.
+fn casts_after_feat(feat: bool) -> (bool, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let feat_id = scenario
+        .add_spell_to_hand_from_oracle(P0, "Irencrag Feat", false, IRENCRAG_FEAT)
+        .with_mana_cost(free())
+        .id();
+    let first = scenario
+        .add_spell_to_hand_from_oracle(P0, "Sift A", true, "You gain 1 life.")
+        .with_mana_cost(free())
+        .id();
+    let second = scenario
+        .add_spell_to_hand_from_oracle(P0, "Sift B", true, "You gain 1 life.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    if feat {
+        assert!(try_cast(&mut runner, feat_id), "Irencrag Feat is cast");
+        runner.advance_until_stack_empty();
+    }
+    let first_ok = try_cast(&mut runner, first);
+    runner.advance_until_stack_empty();
+    let second_ok = try_cast(&mut runner, second);
+    (first_ok, second_ok)
+}
+
+/// CR 101.2: after Irencrag Feat resolves, one more spell can be cast this
+/// turn and the next one can't.
+#[test]
+fn irencrag_feat_allows_exactly_one_more_spell() {
+    assert_eq!(casts_after_feat(true), (true, false));
+}
+
+#[test]
+fn without_irencrag_feat_both_spells_are_cast() {
+    assert_eq!(casts_after_feat(false), (true, true));
+}

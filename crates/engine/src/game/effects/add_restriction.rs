@@ -105,6 +105,19 @@ fn fill_runtime_fields(
         }
     }
 
+    // CR 101.2: "only N more spells this turn" counts from the spells the
+    // controller had cast when this effect was created.
+    if let GameRestriction::ProhibitActivity {
+        activity: ProhibitedActivity::CastOnlyMoreSpells { cast_before, .. },
+        ..
+    } = restriction
+    {
+        *cast_before = state
+            .spells_cast_this_turn_by_player
+            .get(&ability.controller)
+            .map_or(0, |casts| u32::try_from(casts.len()).unwrap_or(u32::MAX));
+    }
+
     // CR 608.2c + CR 615.12: "The damage can't be prevented." names the damage the
     // resolving source deals; the parser emits the source scope with a placeholder
     // id, bound here to that source.
