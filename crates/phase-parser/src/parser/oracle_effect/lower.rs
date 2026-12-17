@@ -10425,6 +10425,15 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                 },
                 tag("at the beginning of the next upkeep, "),
             ),
+            // Fork (MagicFinder) — CR 507.1 + CR 603.7a: "at the beginning of the
+            // next combat, " (Legion's Initiative) — the next beginning-of-combat
+            // step, whoever's turn it is.
+            value(
+                DelayedTriggerCondition::AtNextPhase {
+                    phase: Phase::BeginCombat,
+                },
+                tag("at the beginning of the next combat, "),
+            ),
             // CR 505.1 + CR 603.7a: "your next" binds the phase to the ability's
             // controller. `PlayerId(0)` is a placeholder rewritten at resolution
             // time in `effects::delayed_trigger::resolve`.

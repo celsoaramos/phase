@@ -278,3 +278,68 @@ fn floodgate_sacrifices_itself_when_it_gains_flying() {
 fn floodgate_stays_with_another_keyword() {
     assert_eq!(floodgate_after(GIVE_TRAMPLE), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Legion's Initiative — "{R}{W}, Exile this enchantment: Exile all creatures
+// you control. At the beginning of the next combat, return those cards to the
+// battlefield under their owner's control and those creatures gain haste until
+// end of turn." (CR 603.7a delayed trigger + CR 507.1)
+// ---------------------------------------------------------------------------
+
+const LEGIONS_INITIATIVE: &str = "Red creatures you control get +1/+0.\nWhite creatures you control get +0/+1.\n{R}{W}, Exile this enchantment: Exile all creatures you control. At the beginning of the next combat, return those cards to the battlefield under their owner's control and those creatures gain haste until end of turn.";
+
+#[test]
+fn legions_initiative_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Legion's Initiative", &[], &["Enchantment"], &[], LEGIONS_INITIATIVE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Activate the exile; returns (bear zone right after, bear zone and haste at
+/// the beginning of combat).
+fn legions_initiative() -> (Zone, Zone, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let initiative = scenario
+        .add_enchantment_from_oracle(P0, "Legion's Initiative", LEGIONS_INITIATIVE)
+        .id();
+    let bear = scenario.add_creature(P0, "My Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, &[ManaType::Red, ManaType::White]);
+    let ability = runner.state().objects[&initiative]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("ChangeZoneAll"))
+        .expect("the exile ability");
+    runner.activate(initiative, ability).resolve();
+    answer_prompts(&mut runner);
+    let after_exile = runner.state().objects[&bear].zone;
+    let mut saw_return = false;
+    for _ in 0..30 {
+        if runner.state().phase == Phase::BeginCombat
+            && runner.state().stack.is_empty()
+            && runner.state().objects[&bear].zone == Zone::Battlefield
+        {
+            saw_return = true;
+            break;
+        }
+        if runner.state().phase > Phase::BeginCombat {
+            break;
+        }
+        if let WaitingFor::Priority { .. } = runner.state().waiting_for {
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let Some(action) = actions.first().cloned() else { break };
+        runner.act(action).expect("act");
+    }
+    assert!(saw_return, "reach guard: reached the beginning of combat with the bear back");
+    let obj = &runner.state().objects[&bear];
+    (after_exile, obj.zone, obj.has_keyword(&Keyword::Haste))
+}
+
+/// CR 603.7a: exiled now, back with haste at the beginning of the next combat.
+#[test]
+fn legions_initiative_returns_the_creatures_with_haste_at_the_next_combat() {
+    assert_eq!(legions_initiative(), (Zone::Exile, Zone::Battlefield, true));
+}
