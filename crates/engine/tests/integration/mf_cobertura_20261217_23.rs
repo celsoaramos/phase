@@ -946,3 +946,70 @@ fn woolly_razorback_has_no_gap() {
     let gaps = gaps_with_subtypes("Woolly Razorback", &[], &["Creature"], &["Boar", "Beast"], RAZORBACK);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Karai, Future of the Foot — "If her sneak cost was paid this turn, instead
+// return that card to the battlefield." A carta jogava (a condição compara o
+// turno); o aviso de "neste turno" engolido era falso.
+// ---------------------------------------------------------------------------
+
+const KARAI: &str = "Sneak {2}{W}{B} (You may cast this spell for {2}{W}{B} if you also return an unblocked attacker you control to hand during the declare blockers step. She enters tapped and attacking.)\nWhenever Karai deals combat damage to a player, return target creature card from your graveyard to your hand. If her sneak cost was paid this turn, instead return that card to the battlefield.";
+
+/// Karai ataca com o sneak marcado no turno `sneak_turn_offset` atrás (None =
+/// sem sneak). Devolve a zona da criatura do cemitério depois do combate.
+fn karai_returns_to(sneak_turn_offset: Option<u32>) -> Zone {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::{CastVariantPaid, TargetRef};
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let karai = s.add_creature_from_oracle(P0, "Karai, Future of the Foot", 3, 3, KARAI).id();
+    let dead = s.add_creature_to_graveyard(P0, "Morta", 2, 2).id();
+    let mut runner = s.build();
+    if let Some(back) = sneak_turn_offset {
+        let turn = runner.state().turn_number - back;
+        runner.state_mut().objects.get_mut(&karai).unwrap().cast_variant_paid =
+            Some((CastVariantPaid::Sneak, turn));
+    }
+    runner.act(GameAction::PassPriority).expect("passa");
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(karai, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(dead)),
+                }
+            }
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.state().objects[&dead].zone
+}
+
+#[test]
+fn karai_sneak_this_turn_returns_to_the_battlefield() {
+    assert_eq!(karai_returns_to(Some(0)), Zone::Battlefield);
+}
+
+#[test]
+fn karai_sneak_on_an_earlier_turn_returns_to_hand() {
+    assert_eq!(karai_returns_to(Some(1)), Zone::Hand);
+    assert_eq!(karai_returns_to(None), Zone::Hand);
+}
+
+#[test]
+fn karai_has_no_gap() {
+    let gaps = gaps_with_subtypes("Karai, Future of the Foot", &[], &["Legendary", "Creature"], &["Human", "Ninja"], KARAI);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

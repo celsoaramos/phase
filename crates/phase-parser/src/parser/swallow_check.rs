@@ -7044,6 +7044,12 @@ fn detect_duration_this_turn(
         // next spell the `GrantNextSpellAbility` waits for, the same class as
         // "the next … spell you cast this turn" above.
         "card you play this turn",
+        // Fork (MagicFinder) — CR 702.190a + CR 608.2c: "if her sneak cost was
+        // paid this turn" (Karai, Future of the Foot) lowers to
+        // `CastVariantPaidInstead`, whose resolver compares the recorded turn
+        // (`cast_variant_paid == (variant, turn_number)`); the "this turn" is
+        // that cast-history window, not an effect duration.
+        "cost was paid this turn",
     ];
     // Only exempt when EVERY occurrence of "this turn" is part of a quantity
     // context. Counting occurrences ensures we still fire on cards that have
