@@ -322,3 +322,81 @@ fn fumiko_has_no_gap() {
     let gaps = gaps_with_subtypes("Fumiko the Lowblood", &[], &["Legendary", "Creature"], &["Human", "Samurai"], FUMIKO);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Underdark Rift — "{5}, {T}, Exile Underdark Rift: Roll a d10. Put target
+// artifact, creature, or planeswalker into its owner's library just beneath
+// the top X cards of that library, where X is the result." O "where X is the
+// result" não ligava o X ao dado.
+// ---------------------------------------------------------------------------
+
+const UNDERDARK_RIFT: &str = "{T}: Add {C}.\n{5}, {T}, Exile Underdark Rift: Roll a d10. Put target artifact, creature, or planeswalker into its owner's library just beneath the top X cards of that library, where X is the result. Activate only as a sorcery.";
+
+/// Ativa a Underdark Rift na criatura do oponente (grimório de 12). Devolve
+/// (resultado do dado, cartas acima da criatura no grimório do dono).
+fn underdark_rift() -> (usize, usize) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..12).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P1, &refs);
+    let rift = s.add_land_from_oracle(P0, "Underdark Rift", UNDERDARK_RIFT).id();
+    let victim = s.add_creature(P1, "Vítima", 3, 3).id();
+    let mut runner = s.build();
+    let index = runner.state().objects[&rift]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("RollDie"))
+        .expect("a habilidade do dado");
+    give_mana(&mut runner, &[ManaType::Colorless; 5]);
+    let mut events = Vec::new();
+    let r = runner
+        .act(GameAction::ActivateAbility {
+            source_id: rift,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    events.extend(r.events);
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(victim)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        events.extend(runner.act(action).expect("ação aceita").events);
+    }
+    let rolled = events
+        .iter()
+        .find_map(|e| match e {
+            GameEvent::DieRolled { result, sides: 10, .. } => result.map(usize::from),
+            _ => None,
+        })
+        .expect("rolou o d10");
+    let library = &runner.state().players[1].library;
+    let above = library
+        .iter()
+        .position(|id| *id == victim)
+        .expect("a criatura foi para o grimório do dono");
+    (rolled, above)
+}
+
+#[test]
+fn underdark_rift_puts_it_beneath_the_rolled_number_of_cards() {
+    let (rolled, above) = underdark_rift();
+    assert!((1..=10).contains(&rolled));
+    assert_eq!(above, rolled, "X = o resultado do dado");
+}
+
+#[test]
+fn underdark_rift_has_no_gap() {
+    let gaps = gaps_with_subtypes("Underdark Rift", &[], &["Land"], &[], UNDERDARK_RIFT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

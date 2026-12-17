@@ -12004,6 +12004,29 @@ pub(super) fn parse_put_ast(
         if let Some(depth) = parse_beneath_top_depth(lower) {
             return Some(PutImperativeAst::BeneathTop { depth });
         }
+    } else if let Ok((where_x, base)) = terminated(
+        take_until::<_, _, OracleError<'_>>(", where x is "),
+        tag(", where x is "),
+    )
+    .parse(lower)
+    {
+        // Fork (MagicFinder) — CR 401.7 + CR 706.2: "just beneath the top X
+        // cards of that library, where X is the result" (Underdark Rift): the
+        // bare X of the depth is rebound to the where-X quantity. Only the
+        // die-result phrase is accepted; other rebinding forms stay out.
+        if let (
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::Variable { .. },
+            }),
+            Ok(("", qty)),
+        ) = (
+            parse_beneath_top_depth(base),
+            nom_quantity::parse_die_result_ref(where_x.trim().trim_end_matches('.')),
+        ) {
+            return Some(PutImperativeAst::BeneathTop {
+                depth: QuantityExpr::Ref { qty },
+            });
+        }
     }
 
     // "put X into Y's library Nth from the top" —
