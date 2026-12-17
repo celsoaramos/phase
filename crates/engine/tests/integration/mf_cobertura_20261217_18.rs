@@ -407,3 +407,72 @@ fn cleansing_meditation_with_threshold_returns_my_enchantment() {
 fn cleansing_meditation_without_threshold_returns_nothing() {
     assert_eq!(cleansing_meditation(3), (Zone::Graveyard, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Combustion Man — "Whenever Combustion Man attacks, destroy target permanent
+// unless its controller has Combustion Man deal damage to them equal to his
+// power." (CR 118.12a + CR 208.3)
+// ---------------------------------------------------------------------------
+
+const COMBUSTION_MAN: &str = "Whenever Combustion Man attacks, destroy target permanent unless its controller has Combustion Man deal damage to them equal to his power.";
+
+#[test]
+fn combustion_man_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Combustion Man", &[], &["Creature"], &["Human", "Assassin"], COMBUSTION_MAN);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Combustion Man (4/6) attacks and targets P1's creature; P1 takes the damage
+/// when `take` is set. Returns (creature zone, P1 life, whether P1 was asked).
+fn combustion_man(take: bool) -> (Zone, i32, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let man = scenario
+        .add_creature_from_oracle(P0, "Combustion Man", 4, 6, COMBUSTION_MAN)
+        .id();
+    let victim = scenario.add_creature(P1, "Their Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(man, AttackTarget::Player(P1))])
+        .expect("Combustion Man attacks");
+    let mut asked = false;
+    for _ in 0..30 {
+        let waiting = runner.state().waiting_for.clone();
+        if let WaitingFor::Priority { .. } = waiting {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = if matches!(waiting, WaitingFor::UnlessPayment { .. }) {
+            asked = true;
+            GameAction::PayUnlessCost { pay: take }
+        } else {
+            actions
+                .iter()
+                .find(|a| format!("{a:?}").contains(&format!("{victim:?}")))
+                .or_else(|| actions.first())
+                .cloned()
+                .expect("a legal action")
+        };
+        runner.act(action).expect("act");
+    }
+    (runner.state().objects[&victim].zone, runner.state().players[1].life, asked)
+}
+
+
+/// CR 118.12a: P1 takes 4 (Combustion Man's power) and keeps the creature.
+#[test]
+fn combustion_man_controller_takes_the_damage_to_save_it() {
+    assert_eq!(combustion_man(true), (Zone::Battlefield, 16, true));
+}
+
+/// Control: P1 refuses — the creature is destroyed and P1 takes nothing.
+#[test]
+fn combustion_man_destroys_when_the_controller_refuses() {
+    assert_eq!(combustion_man(false), (Zone::Graveyard, 20, true));
+}

@@ -65990,8 +65990,31 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
         .ok()?;
     // `take_until` leaves the matched delimiter on the input (" deal N ...").
     let (rest, _) = tag::<_, _, OracleError<'_>>(" deal ").parse(rest).ok()?;
-    let (amount, tail) = super::oracle_util::parse_count_expr(rest).ok()??;
-    parse_deal_damage_to_them_tail(tail)?;
+    // Fork (MagicFinder) — CR 208.3 + CR 118.12a: "deal damage to them equal to
+    // his power" (Combustion Man) reads the SOURCE's power on resolution.
+    let source_power = all_consuming(terminated(
+        (
+            tag::<_, _, OracleError<'_>>("damage to them equal to "),
+            alt((tag("his power"), tag("her power"), tag("~'s power"))),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(rest)
+    .ok()
+    .map(|_| QuantityExpr::Ref {
+        qty: QuantityRef::Power {
+            scope: ObjectScope::Source,
+            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+        },
+    });
+    let amount = match source_power {
+        Some(amount) => amount,
+        None => {
+            let (amount, tail) = super::oracle_util::parse_count_expr(rest).ok()??;
+            parse_deal_damage_to_them_tail(tail)?;
+            amount
+        }
+    };
     Some((
         AbilityCost::EffectCost {
             effect: Box::new(Effect::DealDamage {
