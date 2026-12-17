@@ -1188,6 +1188,19 @@ fn parse_token_description_with_context(
 
     let is_creature = types.iter().any(|token_type| token_type == "Creature");
     if is_creature && (power.is_none() || toughness.is_none()) {
+        // CR 604.3 + CR 208.2: a P/T-less token whose quoted text defines its
+        // power and toughness separately ("This token's power is equal to …
+        // and its toughness is equal to that number plus 1", Consuming Blob)
+        // reads both from the characteristic-defining static.
+        if let Some((cda_power, cda_toughness)) = extract_token_static_abilities(suffix, &name)
+            .as_deref()
+            .and_then(token_cda_power_toughness)
+        {
+            power.get_or_insert(PtValue::Quantity(cda_power));
+            toughness.get_or_insert(PtValue::Quantity(cda_toughness));
+        }
+    }
+    if is_creature && (power.is_none() || toughness.is_none()) {
         if let Some(TokenPtFollowup::PowerToughness {
             power: followup_power,
             toughness: followup_toughness,
@@ -1938,6 +1951,22 @@ pub(super) fn scope_token_for_each_to_iterating_player(expr: QuantityExpr) -> Qu
         },
         other => other,
     }
+}
+
+/// CR 604.3: the power and toughness a quoted characteristic-defining static
+/// sets, when it sets both.
+fn token_cda_power_toughness(statics: &[StaticDefinition]) -> Option<(QuantityExpr, QuantityExpr)> {
+    let cda = statics.iter().find(|s| s.characteristic_defining)?;
+    let mut power = None;
+    let mut toughness = None;
+    for modification in &cda.modifications {
+        match modification {
+            ContinuousModification::SetDynamicPower { value } => power = Some(value.clone()),
+            ContinuousModification::SetDynamicToughness { value } => toughness = Some(value.clone()),
+            _ => {}
+        }
+    }
+    Some((power?, toughness?))
 }
 
 fn extract_token_pt_expression(text: &str) -> Option<String> {
