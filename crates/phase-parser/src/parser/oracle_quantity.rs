@@ -497,6 +497,37 @@ pub(crate) fn parse_quantity_ref_with_context(
                 ));
             }
         }
+        // Fork (MagicFinder) — CR 301.5 + CR 303.4: "the greatest mana value
+        // among Equipment attached to it/~" (Tetsuo, Imperial Champion) — the
+        // population is only the objects attached to the referent, never every
+        // Equipment on the battlefield.
+        if let Ok((after_head, head_text)) =
+            take_until::<_, _, OracleError<'_>>(" attached to ").parse(rest)
+        {
+            if let Ok((after_ref, attach_prop)) =
+                nom_quantity::parse_attachment_referent_prop(after_head)
+            {
+                let (head_filter, head_rem) =
+                    parse_type_phrase_folding_with_ctx(head_text, &mut ctx.clone_throwaway());
+                if after_ref.trim().is_empty() && head_rem.trim().is_empty() {
+                    if let TargetFilter::Typed(mut typed) = head_filter {
+                        if !typed.type_filters.is_empty() {
+                            typed.properties.push(attach_prop);
+                            return Some(QuantityRef::PropertyAggregate(
+                                PropertyAggregate::new(
+                                    func,
+                                    prop,
+                                    CardTypeSetSource::Objects {
+                                        filter: TargetFilter::Typed(typed),
+                                    },
+                                )
+                                .expect("object populations support every aggregate property"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
         let (filter, remainder) = parse_type_phrase_folding_with_ctx(rest, ctx);
         // CR 608.2h: present-tense aggregate. Accept a bare empty remainder
         // (existing no-snapshot behavior) or a trailing cast/activation-time

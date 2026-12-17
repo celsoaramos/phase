@@ -16118,6 +16118,10 @@ mod scheme_tests;
 #[path = "mf_cobertura_20261210_tests.rs"]
 mod mf_cobertura_20261210_tests;
 
+#[cfg(test)]
+#[path = "mf_relatos_20261217_tests.rs"]
+mod mf_relatos_20261217_tests;
+
 /// Row 1.J — the continuation gate's failure-recursion helper must see a parse
 /// failure nested inside a WRAPPER EFFECT, not only inside a `sub_ability` chain.
 ///

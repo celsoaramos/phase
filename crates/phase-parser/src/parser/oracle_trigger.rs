@@ -10819,7 +10819,14 @@ fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtr
     )
     .parse(lower)
     .ok()?;
-    let rest = rest.strip_prefix(", ")?;
+    // Fork (MagicFinder): a modal trigger ("Whenever Tetsuo attacks, if it's
+    // equipped, choose one —") reaches here with the "choose one" header already
+    // split off, so the guard is the whole clause (CR 603.4 + CR 700.2).
+    let rest = if rest.trim().is_empty() {
+        ""
+    } else {
+        rest.strip_prefix(", ")?
+    };
     let condition = static_condition_to_trigger_condition(&condition)?;
     Some(IfExtraction::hoisted(
         text[text.len() - rest.len()..].to_string(),

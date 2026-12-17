@@ -1433,6 +1433,59 @@ fn parse_kicker_count_number_ref(input: &str) -> OracleResult<'_, QuantityRef> {
 }
 
 pub fn parse_quantity_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, qty) = parse_quantity_ref_inner(input)?;
+    Ok(absorb_attachment_scope(rest, qty))
+}
+
+/// Fork (MagicFinder) — CR 301.5 + CR 303.4: an object aggregate followed by
+/// "attached to it/~/him/her" ("the greatest mana value among Equipment
+/// attached to Tetsuo") is scoped to the objects attached to that referent.
+/// Without this the trailing clause was left behind and callers that accept a
+/// partial parse counted every Equipment on the battlefield.
+fn absorb_attachment_scope(rest: &str, qty: QuantityRef) -> (&str, QuantityRef) {
+    let QuantityRef::PropertyAggregate(aggregate) = &qty else {
+        return (rest, qty);
+    };
+    let CardTypeSetSource::Objects {
+        filter: TargetFilter::Typed(typed),
+    } = aggregate.source()
+    else {
+        return (rest, qty);
+    };
+    if typed.type_filters.is_empty()
+        || typed
+            .properties
+            .iter()
+            .any(|p| matches!(p, FilterProp::AttachedTo { .. }))
+    {
+        return (rest, qty);
+    }
+    let Ok((after, prop)) = parse_attachment_referent_prop(rest) else {
+        return (rest, qty);
+    };
+    if !matches!(
+        prop,
+        FilterProp::AttachedTo {
+            to: AttachmentReferent::Source | AttachmentReferent::Recipient
+        }
+    ) {
+        return (rest, qty);
+    }
+    let mut typed = typed.clone();
+    typed.properties.push(prop);
+    let Ok(scoped) = PropertyAggregate::new(
+        aggregate.function(),
+        aggregate.property(),
+        CardTypeSetSource::Objects {
+            filter: TargetFilter::Typed(typed),
+        },
+    ) else {
+        return (rest, qty);
+    };
+    (after, QuantityRef::PropertyAggregate(scoped))
+}
+
+fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
     alt((
         alt((
             parse_kicker_count_number_ref,

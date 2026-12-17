@@ -13260,14 +13260,31 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
         let amount_lower = amount_text.to_lowercase();
         // CR 608.2c + CR 614.15: A replacement can restate only the
         // amount. The existing empty-recipient branch reuses the parent target.
-        let (recipient, before_to) =
-            match terminated(take_until::<_, _, OracleError<'_>>(" to "), tag(" to "))
+        // Fork (MagicFinder) — CR 301.5: "equal to the greatest mana value among
+        // Equipment attached to it to any target" (Tetsuo, Imperial Champion):
+        // the amount's own "attached to <referent>" must not be read as the
+        // recipient preposition.
+        let attached_split = recognize((
+            take_until::<_, _, OracleError<'_>>(" attached to "),
+            tag(" attached to "),
+            alt((tag("it"), tag("~"), tag("him"), tag("her"), tag("that creature"))),
+        ))
+        .parse(amount_lower.as_str())
+        .ok()
+        .and_then(|(rest, amount)| {
+            let (recipient, _) = tag::<_, _, OracleError<'_>>(" to ").parse(rest).ok()?;
+            Some((recipient, amount))
+        });
+        let (recipient, before_to) = match attached_split {
+            Some(parts) => parts,
+            None => match terminated(take_until::<_, _, OracleError<'_>>(" to "), tag(" to "))
                 .parse(amount_lower.as_str())
             {
                 Ok(parts) => parts,
                 Err(_) if ctx.parent_target_available => ("", amount_lower.as_str()),
                 Err(_) => return None,
-            };
+            },
+        };
         let qty_text = amount_text[..before_to.len()].trim();
         // CR 120.1 + CR 601.2c + CR 208.1 + CR 608.2: Multi-source per-power
         // damage — "(each) deal damage equal to their power to <recipient>". The
