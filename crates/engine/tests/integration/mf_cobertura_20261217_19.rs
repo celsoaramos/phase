@@ -343,3 +343,104 @@ fn legions_initiative() -> (Zone, Zone, bool) {
 fn legions_initiative_returns_the_creatures_with_haste_at_the_next_combat() {
     assert_eq!(legions_initiative(), (Zone::Exile, Zone::Battlefield, true));
 }
+
+// ---------------------------------------------------------------------------
+// Sphinx of Foresight — "You may reveal this card from your opening hand. If
+// you do, scry 3 at the beginning of your first upkeep." (CR 103.6 + CR 603.7)
+// ---------------------------------------------------------------------------
+
+const SPHINX_OF_FORESIGHT: &str = "You may reveal this card from your opening hand. If you do, scry 3 at the beginning of your first upkeep.\nFlying\nAt the beginning of your upkeep, scry 1.";
+
+#[test]
+fn sphinx_of_foresight_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Sphinx of Foresight", &["Flying"], &["Creature"], &["Sphinx"], SPHINX_OF_FORESIGHT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// P0's library is the Sphinx plus eleven fillers (the scry needs cards left
+/// after the opening draw); with the fixed seed the Sphinx is in the opening
+/// hand, and the reach guard checks that the reveal was offered. Reveals when
+/// `reveal`. Returns how many cards the first scry
+/// at P0's first upkeep looks at (0 = no scry prompt).
+fn sphinx_first_upkeep_scry(reveal: bool) -> usize {
+    sphinx_scry_with(reveal, SPHINX_OF_FORESIGHT)
+}
+
+fn sphinx_scry_with(reveal: bool, text: &str) -> usize {
+    use engine::game::zones::create_object;
+    use engine::game::{apply, start_game_with_starting_player};
+    use engine::types::actions::MulliganChoice;
+    use engine::types::identifiers::CardId;
+    use engine::types::player::PlayerId;
+    let mut state = engine::types::game_state::GameState::new(
+        engine::types::format::FormatConfig::standard(),
+        2,
+        42,
+    );
+    let parsed = engine::parser::parse_oracle_text(
+        text,
+        "Sphinx of Foresight",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Sphinx".to_string()],
+    );
+    for player in [PlayerId(0), PlayerId(1)] {
+        for i in 0..12 {
+            let card_id = CardId(state.next_object_id);
+            let sphinx = player == PlayerId(0) && i == 0;
+            let name = if sphinx { "Sphinx of Foresight".to_string() } else { format!("Filler {i}") };
+            let id = create_object(&mut state, card_id, player, name, Zone::Library);
+            if sphinx {
+                let obj = state.objects.get_mut(&id).unwrap();
+                obj.abilities = std::sync::Arc::new(parsed.abilities.clone());
+                obj.base_abilities = obj.abilities.clone();
+            }
+        }
+    }
+    let result = start_game_with_starting_player(&mut state, PlayerId(0));
+    state.waiting_for = result.waiting_for;
+    let mut saw_offer = false;
+    for _ in 0..40 {
+        match state.waiting_for.clone() {
+            WaitingFor::MulliganDecision { pending, .. } => {
+                let player = pending.first().expect("a pending player").player;
+                let result = apply(&mut state, player, GameAction::MulliganDecision { choice: MulliganChoice::Keep })
+                    .expect("keep");
+                state.waiting_for = result.waiting_for;
+            }
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                saw_offer = true;
+                let result = apply(&mut state, player, GameAction::DecideOptionalEffect { accept: reveal })
+                    .expect("answer the reveal");
+                state.waiting_for = result.waiting_for;
+            }
+            WaitingFor::ScryChoice { cards, .. } => {
+                assert!(saw_offer, "reach guard: the reveal was offered");
+                return cards.len();
+            }
+            WaitingFor::Priority { player } => {
+                if state.phase > Phase::Upkeep || state.turn_number > 1 {
+                    break;
+                }
+                let result = apply(&mut state, player, GameAction::PassPriority).expect("pass");
+                state.waiting_for = result.waiting_for;
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    assert!(saw_offer, "reach guard: the reveal was offered");
+    0
+}
+
+/// CR 103.6: revealed — scry 3 at the first upkeep.
+#[test]
+fn sphinx_of_foresight_revealed_scries_three_at_the_first_upkeep() {
+    assert_eq!(sphinx_first_upkeep_scry(true), 3);
+}
+
+/// Control: not revealed — no scry.
+#[test]
+fn sphinx_of_foresight_not_revealed_scries_nothing() {
+    assert_eq!(sphinx_first_upkeep_scry(false), 0);
+}
+

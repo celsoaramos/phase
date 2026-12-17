@@ -883,7 +883,8 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         ))
         .parse(input)?;
         Ok((input, condition))
-    })?;
+    })
+    .or_else(|| opening_hand_reveal_trailing_upkeep(line, lower))?;
 
     // CR 603.7 + CR 608.2k: delayed body, no announced parent target. Keep the
     // Standalone lowering mode this builder already used.
@@ -921,6 +922,42 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
         value: def,
         history: lowered.history,
     })
+}
+
+/// Fork (MagicFinder) — CR 603.7: the trailing form of the opening-hand reveal
+/// ("If you do, scry 3 at the beginning of your first upkeep." — Sphinx of
+/// Foresight): the delayed body comes BEFORE the timing phrase.
+fn opening_hand_reveal_trailing_upkeep<'a>(
+    line: &'a str,
+    lower: &str,
+) -> Option<(DelayedTriggerCondition, &'a str)> {
+    const PREFIX: &str = "you may reveal this card from your opening hand. if you do, ";
+    let body = lower.strip_prefix(PREFIX)?;
+    let body = body.strip_suffix('.').unwrap_or(body);
+    let (cut, condition) = if let Some(head) = body.strip_suffix(" at the beginning of your first upkeep")
+    {
+        (
+            head.len(),
+            DelayedTriggerCondition::AtNextPhaseForPlayer {
+                phase: Phase::Upkeep,
+                player: PlayerId(0),
+                gate: crate::types::ability::TurnGate::None,
+                binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+            },
+        )
+    } else {
+        let head = body.strip_suffix(" at the beginning of the first upkeep")?;
+        (
+            head.len(),
+            DelayedTriggerCondition::AtNextPhase {
+                phase: Phase::Upkeep,
+            },
+        )
+    };
+    if cut == 0 || !line.is_ascii() {
+        return None;
+    }
+    Some((condition, &line[PREFIX.len()..PREFIX.len() + cut]))
 }
 
 /// CR 103.6 / CR 103.6a: Parse an "opening hand, begin the game with ~ on the
