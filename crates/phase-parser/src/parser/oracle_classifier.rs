@@ -1182,6 +1182,19 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     if is_as_enters_choose_pattern(lower) {
         return true;
     }
+    // CR 614.1c + CR 614.12: "You may have ~ enter tapped. If you do, …"
+    // (Mariposa Military Base) routes to `parse_replacement_line`
+    // (`parse_optional_enter_tapped_if_you_do`).
+    if (
+        tag::<_, _, OracleError<'_>>("you may have "),
+        alt((tag("~"), tag("this land"), tag("this permanent"), tag("this creature"))),
+        tag(" enter tapped. if you do, "),
+    )
+        .parse(lower)
+        .is_ok()
+    {
+        return true;
+    }
     // CR 614.1c + CR 614.12: "As ~ enters, mill N cards …" (Urborg Lhurgoyf)
     // routes to `parse_replacement_line` (`parse_as_enters_mill`).
     if (

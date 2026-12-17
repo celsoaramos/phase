@@ -522,3 +522,67 @@ fn curse_of_bounty_relics_still_tapped() -> (bool, bool, bool) {
 fn curse_of_bounty_untaps_only_the_curse_controller_and_the_attackers() {
     assert_eq!(curse_of_bounty_relics_still_tapped(), (false, false, true));
 }
+
+
+// ---------------------------------------------------------------------------
+// Mariposa Military Base — "You may have this land enter tapped. If you do,
+// you get two rad counters." (CR 614.1c + CR 614.12 + CR 603.12)
+// ---------------------------------------------------------------------------
+
+const MARIPOSA_MILITARY_BASE: &str = "You may have this land enter tapped. If you do, you get two rad counters.\n{T}: Add {C}.\n{5}, {T}: Draw a card. This ability costs {1} less to activate for each rad counter you have.";
+
+#[test]
+fn mariposa_military_base_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Mariposa Military Base", &[], &["Land"], &[], MARIPOSA_MILITARY_BASE),
+        Vec::<String>::new()
+    );
+}
+
+/// Plays the land and answers its entry choice. Returns (tapped, rad counters).
+fn mariposa_enters(accept: bool) -> (bool, u32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let land = {
+        let mut builder = scenario.add_land_to_hand(P0, "Mariposa Military Base");
+        builder.from_oracle_text(MARIPOSA_MILITARY_BASE);
+        builder.id()
+    };
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .expect("play the land");
+    let mut asked = false;
+    for _ in 0..8 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        asked = true;
+        // Index 0 applies the optional replacement, index 1 is "Decline".
+        runner
+            .act(GameAction::ChooseReplacement {
+                index: if accept { 0 } else { 1 },
+            })
+            .expect("answer the entry choice");
+    }
+    assert!(asked, "reach guard: the entry choice is offered");
+    let tapped = runner.state().objects[&land].tapped;
+    let rad = runner.state().players[0]
+        .player_counter(&engine::types::player::PlayerCounterKind::Rad);
+    (tapped, rad)
+}
+
+/// CR 614.12: accepting taps the land and gives two rad counters.
+#[test]
+fn mariposa_entering_tapped_gives_two_rad_counters() {
+    assert_eq!(mariposa_enters(true), (true, 2));
+}
+
+#[test]
+fn mariposa_entering_untapped_gives_none() {
+    assert_eq!(mariposa_enters(false), (false, 0));
+}

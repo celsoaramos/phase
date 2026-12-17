@@ -305,6 +305,13 @@ fn parse_replacement_line_inner(
         return Some(def);
     }
 
+    // --- "You may have ~ enter tapped. If you do, <effect>." (Mariposa Military Base) ---
+    // CR 614.1c + CR 614.12: an optional self-entry replacement whose accepting
+    // branch also carries the "if you do" consequence.
+    if let Some(def) = parse_optional_enter_tapped_if_you_do(&norm_lower, &text) {
+        return Some(def);
+    }
+
     // --- "You may have ~ enter as a copy of [filter]" (clone replacement) ---
     // CR 707.9: "Enter as a copy" is a replacement effect modifying the ETB event.
     match parse_clone_replacement(&norm_lower, &text, card_name) {
@@ -4299,6 +4306,48 @@ fn parse_mana_value_limit_clause(suffix: &str) -> Option<(&str, Option<CopyManaV
 /// Shared dispatcher for all conditional "enters tapped unless X" patterns (CR 614.1d).
 /// Tries typed condition extractors in priority order, falling back to generic Unrecognized.
 /// Shock lands are excluded — they use ReplacementMode::Optional with a decline path.
+/// CR 614.1c + CR 614.12 + CR 603.12: "You may have ~ enter tapped. If you do,
+/// <effect>." (Mariposa Military Base: "If you do, you get two rad counters.").
+/// The choice is made as the permanent enters (an optional `Moved` replacement);
+/// accepting taps it and runs the consequence, declining does neither. The
+/// consequence must parse cleanly or the line is declined.
+fn parse_optional_enter_tapped_if_you_do(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("you may have "),
+        alt((tag("~"), tag("this land"), tag("this permanent"), tag("this creature"))),
+        tag(" enter tapped. if you do, "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let consequence_text = &original_text[original_text.len() - rest.len()..];
+    let consequence = parse_effect_chain(consequence_text.trim_end_matches('.'), AbilityKind::Spell);
+    if matches!(&*consequence.effect, Effect::Unimplemented { .. })
+        || consequence.condition.is_some()
+    {
+        return None;
+    }
+    let execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::SetTapState {
+            target: TargetFilter::SelfRef,
+            scope: EffectScope::Single,
+            state: TapStateChange::Tap,
+        },
+    )
+    .sub_ability(consequence);
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .mode(ReplacementMode::Optional { decline: None })
+            .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
 fn parse_enters_tapped_unless(
     norm_lower: &str,
     original_text: &str,
