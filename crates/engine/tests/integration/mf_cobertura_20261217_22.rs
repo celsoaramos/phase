@@ -359,3 +359,94 @@ fn viviens_stampede_has_no_gap() {
     let gaps = gaps_with_subtypes("Vivien's Stampede", &[], &["Sorcery"], &[], STAMPEDE);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Conjured Currency — "At the beginning of your upkeep, you may exchange
+// control of this enchantment and target permanent you neither own nor
+// control." O alvo "you neither own nor control" e o lado "este
+// encantamento" não eram lidos.
+// ---------------------------------------------------------------------------
+
+const CURRENCY: &str = "At the beginning of your upkeep, you may exchange control of Conjured Currency and target permanent you neither own nor control.";
+
+/// Passa até a manutenção seguinte de P0, aceitando a troca e mirando
+/// `prefer` quando ele for alvo legal. Devolve quem controla (moeda, alvo).
+fn currency_upkeep(stolen: bool) -> (engine::types::player::PlayerId, engine::types::player::PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["L1", "L2", "L3"]);
+    s.with_library_top(P1, &["M1", "M2", "M3"]);
+    let currency = s
+        .add_enchantment_from_oracle(P0, "Conjured Currency", CURRENCY)
+        .id();
+    // `stolen`: a permanente é de P0 (dono) mas P1 a controla — não pode ser
+    // alvo. Senão, é uma permanente comum de P1.
+    let other = s.add_creature(P1, "Outra", 2, 2).id();
+    let mut runner = s.build();
+    if stolen {
+        runner.state_mut().objects.get_mut(&other).unwrap().owner = P0;
+    }
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > 1
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true, .. }))
+                    .or_else(|| {
+                        actions.iter().find(|a| matches!(a,
+                            GameAction::SelectTargets { targets } if targets.contains(&engine::types::ability::TargetRef::Object(other))))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("an action")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (st.objects[&currency].controller, st.objects[&other].controller)
+}
+
+#[test]
+fn conjured_currency_exchanges_with_an_opponents_permanent() {
+    assert_eq!(currency_upkeep(false), (P1, P0), "a moeda vai para P1 e a criatura para P0");
+}
+
+#[test]
+fn conjured_currency_cannot_take_back_a_permanent_you_own() {
+    assert_eq!(
+        currency_upkeep(true),
+        (P0, P1),
+        "permanente que P0 possui não é alvo: nada troca"
+    );
+}
+
+#[test]
+fn conjured_currency_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Conjured Currency",
+        &[],
+        &["Enchantment"],
+        &[],
+        "At the beginning of your upkeep, you may exchange control of this enchantment and target permanent you neither own nor control.",
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

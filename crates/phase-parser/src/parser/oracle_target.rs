@@ -10822,6 +10822,18 @@ fn parse_ownership_or_controller_suffix(
         });
         return own_ctrl_offset + "you own".len();
     }
+    // Fork (MagicFinder) — CR 108.3 + CR 110.2: "you neither own nor control"
+    // (Conjured Currency): not owned by you AND controlled by someone else.
+    if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("you neither own nor control"),
+        tag::<_, _, OracleError<'_>>("you don't own or control"),
+    ))
+    .parse(own_ctrl)
+    {
+        *controller = Some(ControllerRef::Opponent);
+        properties.push(super::oracle_util::not_owned_by(ControllerRef::You));
+        return own_ctrl_offset + (own_ctrl.len() - rest.len());
+    }
     // CR 108.3 + CR 102.3: "you don't own" includes teammate-owned cards.
     // Ownership leaves the independent controller axis untouched.
     if let Ok((rest, _)) = alt((

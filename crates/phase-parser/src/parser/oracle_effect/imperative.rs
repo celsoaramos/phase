@@ -19398,6 +19398,11 @@ fn parse_exchange_slot(phrase: &str) -> Option<(TargetFilter, Option<MultiTarget
             return Some((TargetFilter::SelfRef, None));
         }
     }
+    // Fork (MagicFinder): the normalized self-reference "~" (Conjured
+    // Currency: "exchange control of this enchantment and target …").
+    if all_consuming(tag::<_, _, OracleError<'_>>("~")).parse(phrase.trim()).is_ok() {
+        return Some((TargetFilter::SelfRef, None));
+    }
 
     // Standard target slot: "target …" / "another target …" / "other target …".
     // parse_target absorbs all "target"/"another target"/"other target" prefixes.
