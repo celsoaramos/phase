@@ -26,8 +26,16 @@ fn burn_together_sacrifices_only_the_source_creature() {
         .target_object(sniper)
         .resolve();
     let state = runner.state();
-    assert_eq!(state.objects[&scamp].zone, Zone::Graveyard, "a fonte é sacrificada");
-    assert_eq!(state.objects[&sniper].zone, Zone::Battlefield, "a 2/2 com 1 de dano fica");
+    assert_eq!(
+        state.objects[&scamp].zone,
+        Zone::Graveyard,
+        "a fonte é sacrificada"
+    );
+    assert_eq!(
+        state.objects[&sniper].zone,
+        Zone::Battlefield,
+        "a 2/2 com 1 de dano fica"
+    );
     assert_eq!(state.objects[&sniper].damage_marked, 1);
 }
 
@@ -124,7 +132,10 @@ fn great_synthesis_chapter_three_opens_free_cast_window() {
             }
         }
     }
-    assert!(offered, "o capítulo III oferece a mão para conjurar de graça");
+    assert!(
+        offered,
+        "o capítulo III oferece a mão para conjurar de graça"
+    );
     assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
     assert_ne!(
         runner.state().objects[&saga].zone,
@@ -179,7 +190,10 @@ fn drive(
     answered
 }
 
-fn give_priority_to(runner: &mut engine::game::scenario::GameRunner, player: engine::types::player::PlayerId) {
+fn give_priority_to(
+    runner: &mut engine::game::scenario::GameRunner,
+    player: engine::types::player::PlayerId,
+) {
     use engine::types::game_state::WaitingFor;
     let state = runner.state_mut();
     state.active_player = player;
@@ -206,13 +220,11 @@ fn amulet_of_safekeeping_counters_unpaid_ability() {
     let before = runner.state().players[0].library.len();
     let r = runner.activate(miller, 0).target_player(P0).try_resolve();
     assert!(r.is_ok());
-    drive(&mut runner, |r| {
-        match &r.state().waiting_for {
-            engine::types::game_state::WaitingFor::UnlessPayment { .. } => {
-                Some(engine::types::actions::GameAction::PayUnlessCost { pay: false })
-            }
-            _ => None,
+    drive(&mut runner, |r| match &r.state().waiting_for {
+        engine::types::game_state::WaitingFor::UnlessPayment { .. } => {
+            Some(engine::types::actions::GameAction::PayUnlessCost { pay: false })
         }
+        _ => None,
     });
 
     assert_eq!(
@@ -244,7 +256,11 @@ fn amulet_of_safekeeping_paid_ability_resolves() {
         }
         _ => None,
     });
-    assert_eq!(runner.state().players[0].library.len(), before - 1, "pagou: moeu 1");
+    assert_eq!(
+        runner.state().players[0].library.len(),
+        before - 1,
+        "pagou: moeu 1"
+    );
 }
 
 const CHAIN_LIGHTNING: &str = "Chain Lightning deals 3 damage to any target. Then that player or that permanent's controller may pay {R}{R}. If the player does, they may copy this spell and may choose a new target for that copy.";
@@ -253,8 +269,8 @@ const CHAIN_LIGHTNING: &str = "Chain Lightning deals 3 damage to any target. The
 /// alvo. Relato: o jogador pagou e não veio a cópia nem o alvo.
 #[test]
 fn chain_lightning_paid_copy_deals_damage_to_new_target() {
-    use engine::types::actions::GameAction;
     use engine::types::ability::TargetRef;
+    use engine::types::actions::GameAction;
     use engine::types::game_state::WaitingFor;
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
@@ -275,12 +291,18 @@ fn chain_lightning_paid_copy_deals_damage_to_new_target() {
                 Some(GameAction::DecideOptionalEffect { accept: true })
             }
             WaitingFor::TargetSelection { .. } | WaitingFor::CopyRetarget { .. } => {
-                Some(GameAction::ChooseTarget { target: Some(TargetRef::Player(P1)) })
+                Some(GameAction::ChooseTarget {
+                    target: Some(TargetRef::Player(P1)),
+                })
             }
             _ => None,
         }
     });
-    assert_eq!(runner.state().players[0].life, 17, "o jogador levou 3; esperas: {seen:?}");
+    assert_eq!(
+        runner.state().players[0].life,
+        17,
+        "o jogador levou 3; esperas: {seen:?}"
+    );
     assert_eq!(
         runner.state().players[1].life,
         17,
@@ -305,7 +327,9 @@ fn sovereigns_of_lost_alara_fetches_aura_onto_lone_attacker() {
         .add_spell_to_library_top(P0, "Spirit Mantle", false)
         .as_enchantment()
         .with_subtypes(vec!["Aura"])
-        .from_oracle_text("Enchant creature\nEnchanted creature gets +1/+1 and has protection from creatures.")
+        .from_oracle_text(
+            "Enchant creature\nEnchanted creature gets +1/+1 and has protection from creatures.",
+        )
         .id();
     let mut runner = scenario.build();
     {
@@ -356,4 +380,3 @@ fn ancestral_anger_first_copy_gives_plus_one() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     assert_eq!(runner.state().objects[&bear].power, Some(3));
 }
-

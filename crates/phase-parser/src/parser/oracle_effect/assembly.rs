@@ -76,10 +76,10 @@ use super::lower::{
     resolve_populated_unsuspect_anaphors, resolve_those_tokens_anaphors,
     rewire_result_anchored_subchain, rewrite_counter_instead_target_from_antecedent,
     rewrite_else_event_context_to_stable, rewrite_else_parent_target_to_self_ref,
-    rewrite_player_anaphor_targets_in_definition, rewrite_those_tokens_from_antecedent,
-    rewrite_target_subject_damage_sacrifice_anaphor, rewrite_two_target_counter_chain,
-    target_choice_timing_for_clause,
-    thread_chosen_damage_source_into_oneshot_effects, timed_clause_sub_chain,
+    rewrite_player_anaphor_targets_in_definition, rewrite_target_subject_damage_sacrifice_anaphor,
+    rewrite_those_tokens_from_antecedent, rewrite_two_target_counter_chain,
+    target_choice_timing_for_clause, thread_chosen_damage_source_into_oneshot_effects,
+    timed_clause_sub_chain,
 };
 use super::sequence::{
     apply_clause_continuation, clause_is_dig_lookback_transparent, def_bears_retargetable_copy,
