@@ -4603,6 +4603,39 @@ const COUNTER_MULTIPLIER_PHRASES: &[&str] = &[
     "double the number of each kind of counter",
 ];
 
+/// Fork (MagicFinder) — CR 701.10e: "double the number of <kind> counters"
+/// for any single-word counter kind ("time counters" — The Millennium
+/// Calendar; "charge counters"), the same `MultiplyCounter` the "+1/+1"
+/// phrase lowers to. Returns whether one was found and the text with each
+/// occurrence removed, so only that marker occurrence is accounted for.
+fn strip_typed_counter_multipliers(cleaned: &str) -> (bool, String) {
+    const HEAD: &str = "double the number of ";
+    let mut found = false;
+    let mut out = String::with_capacity(cleaned.len());
+    let mut rest = cleaned;
+    // allow-noncombinator: swallow detector phrase scan on classified text
+    while let Some(at) = rest.find(HEAD) {
+        let after = &rest[at + HEAD.len()..];
+        let kind_end = after
+            .find(" counters")
+            .filter(|end| *end > 0 && !after[..*end].contains(' '));
+        match kind_end {
+            Some(end) => {
+                found = true;
+                out.push_str(&rest[..at]);
+                out.push(' ');
+                rest = &after[end + " counters".len()..];
+            }
+            None => {
+                out.push_str(&rest[..at + HEAD.len()]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    (found, out)
+}
+
 /// CR 701.10e: True when the ONLY dynamic-quantity marker in `cleaned` is the
 /// one a counter-multiplier phrase carries intrinsically.
 ///
@@ -4626,16 +4659,15 @@ fn cleaned_has_only_counter_multiplier_dynamic(cleaned: &str) -> bool {
         .iter()
         // allow-noncombinator: swallow detector phrase scan on classified text
         .any(|phrase| cleaned.contains(phrase));
-    if !has_counter_multiplier {
+    let (typed_found, typed_residual) = strip_typed_counter_multipliers(cleaned);
+    if !has_counter_multiplier && !typed_found {
         return false;
     }
     // Strip every accepted phrase (all occurrences — two multipliers account for
     // two markers), then require NO dynamic marker to remain.
     let residual = COUNTER_MULTIPLIER_PHRASES
         .iter()
-        .fold(cleaned.to_string(), |text, phrase| {
-            text.replace(phrase, " ")
-        });
+        .fold(typed_residual, |text, phrase| text.replace(phrase, " "));
     // allow-noncombinator: swallow detector marker scan on classified text
     !(residual.contains(" twice ") || OTHER_DYNAMIC_MARKERS.iter().any(|m| residual.contains(m)))
 }

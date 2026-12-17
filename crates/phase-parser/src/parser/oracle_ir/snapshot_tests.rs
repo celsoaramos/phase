@@ -3680,9 +3680,10 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             "Time Out",
             "Roll a six-sided die. Put target nonland permanent into its owner's library just beneath the top X cards of that library, where X is the result.",
             &["Instant"],
-            // Rebase taxonomy note: same `unparsed_verb_arguments`
-            // vocabulary as the rows above.
-            "unparsed_verb_arguments",
+            // Fork (MagicFinder): the die-result depth is read now
+            // (`PutAtLibraryPosition { BeneathTop }`), so the trailing
+            // instruction survives as its real effect.
+            "beneath_top",
             &[],
         ),
     ];
@@ -3745,6 +3746,17 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             "assemble" => assert!(
                 matches!(sub.effect.as_ref(), Effect::AssembleContraptions { .. }),
                 "{card}: must keep its assembly, got {:?}",
+                sub.effect
+            ),
+            "beneath_top" => assert!(
+                matches!(
+                    sub.effect.as_ref(),
+                    Effect::PutAtLibraryPosition {
+                        position: crate::types::ability::LibraryPosition::BeneathTop { .. },
+                        ..
+                    }
+                ),
+                "{card}: must keep its library placement, got {:?}",
                 sub.effect
             ),
             expected_name => match sub.effect.as_ref() {

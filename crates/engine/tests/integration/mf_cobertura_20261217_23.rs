@@ -808,3 +808,67 @@ fn etrata_has_no_gap() {
     let gaps = gaps_with_subtypes("Etrata, the Silencer", &[], &["Legendary", "Creature"], &["Vampire", "Assassin"], ETRATA);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// The Millennium Calendar — "Whenever you untap one or more permanents during
+// your untap step, put that many time counters on ~." A carta jogava; o aviso
+// de quantidade engolida vinha do "Double the number of time counters" (o
+// verificador só isentava "+1/+1 counters").
+// ---------------------------------------------------------------------------
+
+const CALENDAR: &str = "Whenever you untap one or more permanents during your untap step, put that many time counters on The Millennium Calendar.\n{2}, {T}: Double the number of time counters on The Millennium Calendar.\nWhen there are 1,000 or more time counters on The Millennium Calendar, sacrifice it and each opponent loses 1,000 life.";
+
+/// Passa até a manutenção seguinte com `tapped` permanentes viradas.
+/// Devolve os marcadores de tempo da Calendar.
+fn calendar_time_counters(tapped_count: usize) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..6).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P0, &refs);
+    s.with_library_top(P1, &refs);
+    let cal = s.add_artifact_from_oracle(P0, "The Millennium Calendar", CALENDAR).id();
+    let tapped: Vec<ObjectId> = (0..tapped_count)
+        .map(|i| s.add_creature(P0, &format!("Virada {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    for id in &tapped {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > start + 1 && st.active_player == P0 && st.phase == Phase::Upkeep && st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers { attacks: vec![], bands: vec![] },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers { assignments: vec![] },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação");
+    }
+    runner.state().objects[&cal]
+        .counters
+        .get(&CounterType::Time)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn millennium_calendar_counts_the_permanents_untapped() {
+    assert_eq!(calendar_time_counters(3), 3);
+}
+
+#[test]
+fn millennium_calendar_nothing_tapped_adds_nothing() {
+    assert_eq!(calendar_time_counters(0), 0);
+}
+
+#[test]
+fn millennium_calendar_has_no_gap() {
+    let gaps = gaps_with_subtypes("The Millennium Calendar", &[], &["Legendary", "Artifact"], &[], CALENDAR);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
