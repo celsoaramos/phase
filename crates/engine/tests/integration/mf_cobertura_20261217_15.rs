@@ -237,3 +237,67 @@ fn anzrags_rampage_exiles_one_card_per_artifact_that_died() {
 fn anzrags_rampage_exiles_nothing_without_artifacts() {
     assert_eq!(anzrags_rampage_exiles(0), 0);
 }
+
+
+// ---------------------------------------------------------------------------
+// Infernal Offering — "Each player who sacrificed a creature this way draws two
+// cards." (CR 701.21a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const INFERNAL_OFFERING: &str = "Choose an opponent. You and that player each sacrifice a creature. Each player who sacrificed a creature this way draws two cards.\nChoose an opponent. Return a creature card from your graveyard to the battlefield, then that player returns a creature card from their graveyard to the battlefield.";
+
+#[test]
+fn infernal_offering_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Infernal Offering", &[], &["Sorcery"], &[], INFERNAL_OFFERING),
+        Vec::<String>::new()
+    );
+}
+
+/// P0 casts Infernal Offering with one creature; the opponent has one creature
+/// or none. Returns the cards each player drew (P0, P1).
+fn infernal_offering_draws(opponent_has_creature: bool) -> (usize, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P0, "My Bear", 2, 2);
+    if opponent_has_creature {
+        scenario.add_creature(P1, "Opponent Bear", 2, 2);
+    }
+    for pid in [P0, P1] {
+        for n in 0..4 {
+            scenario.add_card_to_library_top(pid, &format!("Library card {n}"));
+        }
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Infernal Offering", false, INFERNAL_OFFERING)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    let before = (hand_size(&runner, P0) - 1, hand_size(&runner, P1));
+    assert!(try_cast(&mut runner, spell), "Infernal Offering is cast");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    assert!(
+        runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. }),
+        "reach guard: the spell resolved, got {:?}",
+        runner.state().waiting_for
+    );
+    (
+        hand_size(&runner, P0) - before.0,
+        hand_size(&runner, P1) - before.1,
+    )
+}
+
+/// CR 608.2c: both players sacrificed a creature, so both draw two.
+#[test]
+fn infernal_offering_draws_for_each_player_who_sacrificed() {
+    assert_eq!(infernal_offering_draws(true), (2, 2));
+}
+
+/// The opponent had no creature to sacrifice, so only P0 draws.
+#[test]
+fn infernal_offering_skips_a_player_who_sacrificed_nothing() {
+    assert_eq!(infernal_offering_draws(false), (2, 0));
+}
+

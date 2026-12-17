@@ -9226,6 +9226,13 @@ fn strip_performed_action_this_way_clause(
         | PlayerFilter::DeclaredPlayers { .. }
         | PlayerFilter::TrackedSetPossessor { .. } => return None,
     };
+    // CR 701.21a + CR 608.2c + CR 109.4: "<population> who sacrificed a <type>
+    // this way" (Infernal Offering) — the players who controlled a member of the
+    // preceding sacrifice's tracked set, the same possessor scope the "who
+    // controlled a <type> sacrificed this way" quantity reads.
+    if let Some((possessor, verb_phrase)) = strip_who_sacrificed_this_way(relation, rest) {
+        return Some((possessor, verb_phrase));
+    }
     let (remainder, action) =
         crate::parser::oracle_quantity::parse_who_action_this_way(rest).ok()?;
     if action == crate::types::event_kinds::PlayerActionKind::Discard
@@ -9240,6 +9247,43 @@ fn strip_performed_action_this_way_clause(
     Some((
         PlayerFilter::PerformedActionThisWay { relation, action },
         verb_phrase.to_string(),
+    ))
+}
+
+/// "who sacrificed a/an <type phrase> this way <verb …>" → the possessor scope
+/// over the sacrifice's tracked set, plus the remaining verb phrase.
+fn strip_who_sacrificed_this_way(
+    relation: crate::types::ability::PlayerRelation,
+    rest: &str,
+) -> Option<(PlayerFilter, String)> {
+    let lower = rest.to_lowercase();
+    let (after_article, _) = (
+        tag::<_, _, OracleError<'_>>("who sacrificed "),
+        alt((tag("a "), tag("an "))),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (filter, remainder) =
+        crate::parser::oracle_target::parse_type_phrase_folding(after_article);
+    match &filter {
+        TargetFilter::Typed(typed) if typed.controller.is_none() => {}
+        _ => return None,
+    }
+    let (verb, _) = tag::<_, _, OracleError<'_>>("this way ")
+        .parse(remainder.trim_start())
+        .ok()?;
+    if verb.trim().is_empty() {
+        return None;
+    }
+    let consumed = lower.len() - verb.len();
+    Some((
+        PlayerFilter::TrackedSetPossessor {
+            relation,
+            possession: crate::types::ability::PossessionAxis::Controller,
+            filter,
+            caused_by: Some(crate::types::ability::ThisWayCause::Sacrificed),
+        },
+        subject::deconjugate_verb(&rest[consumed..]),
     ))
 }
 
