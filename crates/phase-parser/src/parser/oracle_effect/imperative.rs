@@ -3089,7 +3089,15 @@ pub(super) fn parse_targeted_action_ast(
         // count = HandSize with up_to = true so the controller chooses how
         // many to actually discard. Mind Maggots ("discard any number of
         // creature cards"), Fervent Mastery, Sirocco-class chains.
-        if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("any number of ").parse(after_discard) {
+        // Fork (MagicFinder) — "you may discard one or more [filter] cards"
+        // (Loamcrafter Faun): under the "you may" wrapper, choosing zero is
+        // the same as declining, so it shares the any-number shape.
+        if let Ok((rest, _)) = alt((
+            tag::<_, _, OracleError<'_>>("any number of "),
+            tag("one or more "),
+        ))
+        .parse(after_discard)
+        {
             let filter = parse_discard_card_filter(rest);
             return Some(TargetedImperativeAst::Discard {
                 count: QuantityExpr::Ref {
