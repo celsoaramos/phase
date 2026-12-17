@@ -733,3 +733,78 @@ fn nelly_borca_has_no_gap() {
     let gaps = gaps_with_subtypes("Nelly Borca, Impulsive Accuser", &["Vigilance"], &["Legendary", "Creature"], &["Human", "Detective"], NELLY);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Etrata, the Silencer — "That player loses the game if they own three or more
+// exiled cards with hit counters on them." O "if they own …" caía e o primeiro
+// golpe já fazia o jogador perder.
+// ---------------------------------------------------------------------------
+
+const ETRATA: &str = "Etrata can't be blocked.\nWhenever Etrata deals combat damage to a player, exile target creature that player controls and put a hit counter on that card. That player loses the game if they own three or more exiled cards with hit counters on them. Etrata's owner shuffles Etrata into their library.";
+
+/// Etrata bate no oponente que já tem `already` cartas exiladas com marcador
+/// de golpe. Devolve se o oponente perdeu.
+fn etrata_hit(already: usize) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..4).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P0, &refs);
+    s.with_library_top(P1, &refs);
+    let etrata = s.add_creature_from_oracle(P0, "Etrata, the Silencer", 3, 5, ETRATA).id();
+    let victim = s.add_creature(P1, "Vítima", 2, 2).id();
+    for i in 0..already {
+        let id = s.add_creature_to_exile(P1, &format!("Golpeado {i}"), 1, 1).id();
+        s.with_counter(id, CounterType::Generic("hit".into()), 1);
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("passa");
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain || st.players[1].is_eliminated {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(etrata, AttackTarget::Player(P1))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(victim)),
+                }
+            }
+            WaitingFor::GameOver { .. } => break,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+    assert_eq!(runner.state().objects[&victim].zone, Zone::Exile, "a vítima foi exilada");
+    runner.state().players[1].is_eliminated
+        || matches!(runner.state().waiting_for, WaitingFor::GameOver { .. })
+}
+
+#[test]
+fn etrata_third_hit_makes_the_player_lose() {
+    assert!(etrata_hit(2));
+}
+
+#[test]
+fn etrata_first_hit_does_not_end_the_game() {
+    assert!(!etrata_hit(0));
+}
+
+#[test]
+fn etrata_has_no_gap() {
+    let gaps = gaps_with_subtypes("Etrata, the Silencer", &[], &["Legendary", "Creature"], &["Vampire", "Assassin"], ETRATA);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

@@ -5086,8 +5086,43 @@ fn parse_they_scoped_player_conditions(input: &str) -> OracleResult<'_, StaticCo
     alt((
         parse_they_hand_size_exact_disjunction,
         parse_they_control_count_ge,
+        parse_they_own_count_ge,
     ))
     .parse(input)
+}
+
+/// Fork (MagicFinder) — CR 108.3 + CR 122.1: "they own N or more exiled cards
+/// with hit counters on them" (Etrata, the Silencer): the scoped player's
+/// owned cards matching the type phrase, counted wherever the phrase puts
+/// them. Without it the whole "loses the game if …" gate was dropped and the
+/// first hit made the player lose.
+fn parse_they_own_count_ge(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("they own ").parse(input)?;
+    let (rest, n) = parse_ge_threshold(rest)?;
+    let type_text = rest.trim_end_matches('.');
+    let (filter, remainder) = parse_type_phrase_folding(type_text);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    };
+    typed.properties.push(FilterProp::Owned {
+        controller: ControllerRef::ScopedPlayer,
+    });
+    let consumed = remainder.as_ptr() as usize - input.as_ptr() as usize;
+    Ok((
+        &input[consumed..],
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed),
+                },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: n as i32 },
+        },
+    ))
 }
 
 fn parse_they_hand_size_exact_disjunction(input: &str) -> OracleResult<'_, StaticCondition> {
