@@ -1688,3 +1688,81 @@ fn master_of_predicaments_has_no_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Dovin Baan — [−7]: emblema com "Your opponents can't untap more than two
+// permanents during their untap steps." O "Your opponents" não era lido (só
+// "Players") e o teto de desvirar não lia emblemas na zona de comando.
+// ---------------------------------------------------------------------------
+
+const DOVIN_EMBLEM: &str = "You get an emblem with \"Your opponents can't untap more than two permanents during their untap steps.\"";
+
+/// P0 (com ou sem o emblema) passa o turno; P1 tem quatro terrenos virados. No
+/// turno seguinte de P0, quatro terrenos dele também estavam virados.
+/// Devolve (terrenos de P1 desvirados, terrenos de P0 desvirados).
+fn dovin_untaps(emblem: bool) -> (usize, usize) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let theirs: Vec<_> = (0..4).map(|_| s.add_basic_land(P1, ManaColor::Red)).collect();
+    let mine: Vec<_> = (0..4).map(|_| s.add_basic_land(P0, ManaColor::Blue)).collect();
+    s.with_library_top(P0, &["Carta A", "Carta B", "Carta C"]);
+    s.with_library_top(P1, &["Carta D", "Carta E", "Carta F"]);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Dovin Baan Emblem", false, DOVIN_EMBLEM)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if emblem {
+        assert!(try_cast(&mut runner, spell), "conjura");
+        runner.advance_until_stack_empty();
+    }
+    for id in theirs.iter().chain(mine.iter()) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    let untapped = |runner: &GameRunner, ids: &[ObjectId]| {
+        ids.iter().filter(|id| !runner.state().objects[id].tapped).count()
+    };
+    let mut theirs_count = None;
+    for _ in 0..400 {
+        let st = runner.state();
+        if theirs_count.is_none() && st.active_player == P1 && st.phase == Phase::Upkeep {
+            theirs_count = Some(untapped(&runner, &theirs));
+            for id in &theirs {
+                runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+            }
+        }
+        let st = runner.state();
+        if theirs_count.is_some() && st.active_player == P0 && st.phase == Phase::Upkeep {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::ChooseUntapSubset { group, max, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: group.into_iter().take(max).collect(),
+                    })
+                    .expect("escolhe o que desvira");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let Some(a) = actions.into_iter().next() else { break };
+                runner.act(a).expect("responde");
+            }
+        }
+    }
+    (theirs_count.unwrap_or(99), untapped(&runner, &mine))
+}
+
+#[test]
+fn dovin_baan_emblem_caps_the_opponents_untap_at_two() {
+    assert_eq!(dovin_untaps(true), (2, 4));
+}
+
+#[test]
+fn without_the_emblem_everything_untaps() {
+    assert_eq!(dovin_untaps(false), (4, 4));
+}

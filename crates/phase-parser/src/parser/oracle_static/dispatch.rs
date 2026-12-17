@@ -368,7 +368,14 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
         return Some(def);
     }
 
-    let rest = nom_tag_tp(tp, "players can't untap more than ")?;
+    // Fork (MagicFinder) — CR 502.3 + CR 102.3: "Your opponents can't untap
+    // more than N <type> during their untap steps" (Dovin Baan's emblem). The
+    // untap step belongs to the active player, so the opponent-only scope is
+    // the cap gated to an opponent's turn.
+    let (rest, opponents_only) = match nom_tag_tp(tp, "your opponents can't untap more than ") {
+        Some(rest) => (rest, true),
+        None => (nom_tag_tp(tp, "players can't untap more than ")?, false),
+    };
     let (after_count, count) = nom_primitives::parse_number(rest.lower).ok()?;
     let (filter, remainder) = parse_type_phrase_folding(after_count.trim_start());
     parse_during_their_untap_step_suffix(remainder).ok()?;
@@ -378,10 +385,12 @@ fn parse_max_untap_per_type_static(tp: &TextPair<'_>, text: &str) -> Option<Stat
     if !matches!(&filter, TargetFilter::Typed(_)) {
         return None;
     }
-    Some(
-        StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
-            .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::MaxUntapPerType { filter, max: count })
+        .description(text.to_string());
+    if opponents_only {
+        def.condition = Some(StaticCondition::DuringOpponentsTurn);
+    }
+    Some(def)
 }
 
 /// CR 102.2 + CR 102.3: the step owner of a Seedborn-class grant — "each other

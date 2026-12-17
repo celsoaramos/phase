@@ -3196,7 +3196,9 @@ pub(crate) fn restriction_is_in_force(state: &GameState, expiry: &RestrictionExp
 /// any live source contributes its `(filter, max)` cap. Returns `(filter, max)`
 /// pairs cloned out of the statics so the caller can mutate `state` afterward.
 fn max_untap_restrictions(state: &GameState) -> Vec<(crate::types::ability::TargetFilter, u32)> {
-    super::functioning_abilities::battlefield_active_statics(state)
+    // Fork (MagicFinder) — CR 114.4: an emblem's cap (Dovin Baan) functions
+    // from the command zone, so read game-scope statics, not just permanents.
+    super::functioning_abilities::game_active_statics(state)
         .filter_map(|(_, def)| match &def.mode {
             StaticMode::MaxUntapPerType { filter, max } => Some((filter.clone(), *max)),
             _ => None,
