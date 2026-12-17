@@ -6087,6 +6087,20 @@ fn detect_condition_if(
     if unconditional_valmod_leading_if_is_only_if_marker(&stripped, parsed) {
         return;
     }
+    // Fork (MagicFinder) — CR 615.1a + CR 614.1a: "If damage would be dealt to
+    // ~, prevent that damage and <rider>" (Khârn the Betrayer) is a prevention
+    // shield whose `execute` carries the rider; the leading "if" is the shield's
+    // own applicability. Only when it is the line's sole "if".
+    if stripped.matches("if damage would be dealt to ").count() == 1 // allow-noncombinator: swallow detector marker scan on classified text
+        && stripped.matches("if ").count() == 1 // allow-noncombinator: swallow detector marker scan on classified text
+        && parsed.replacements.iter().any(|r| {
+            matches!(r.event, ReplacementEvent::DamageDone)
+                && matches!(r.shield_kind, crate::types::ability::ShieldKind::Prevention { .. })
+                && r.execute.is_some()
+        })
+    {
+        return;
+    }
     // Bare " if " — covers prefix conditional ("if X, do Y") and suffix
     // conditional ("do Y if X"). Excluded: "as if", "even if" — modifiers,
     // not conditions. Also "if able" (CR 508.1d / CR 509.1c) —

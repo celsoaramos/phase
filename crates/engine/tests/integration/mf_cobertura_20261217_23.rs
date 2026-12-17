@@ -1256,3 +1256,72 @@ fn draco_has_no_gap() {
     let gaps = gaps_with_subtypes("Draco", &["Flying"], &["Artifact", "Creature"], &["Dragon"], DRACO);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Khârn the Betrayer — "If damage would be dealt to Khârn the Betrayer,
+// prevent that damage and an opponent of your choice gains control of it." /
+// "When you lose control of Khârn the Betrayer, draw two cards."
+// ---------------------------------------------------------------------------
+
+const KHARN: &str = "Berzerker — Khârn the Betrayer attacks or blocks each combat if able.\nSigil of Corruption — When you lose control of Khârn the Betrayer, draw two cards.\nThe Betrayer — If damage would be dealt to Khârn the Betrayer, prevent that damage and an opponent of your choice gains control of it.";
+
+/// P0 conjura "~ deals 3 damage to any target." em `target` (o Khârn ou o
+/// oponente). Devolve (controlador do Khârn, dano marcado nele, cartas
+/// compradas por P0).
+fn kharn_takes_damage(hit_kharn: bool) -> (engine::types::player::PlayerId, u32, usize) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3"]);
+    let kharn = s
+        .add_creature_from_oracle(P0, "Khârn the Betrayer", 5, 1, KHARN)
+        .id();
+    let bolt = s
+        .add_spell_to_hand_from_oracle(P0, "Raio", true, "Raio deals 3 damage to any target.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let hand = hand_size(&runner, P0);
+    let card_id = runner.state().objects[&bolt].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: bolt,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura");
+    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        let target = if hit_kharn {
+            TargetRef::Object(kharn)
+        } else {
+            TargetRef::Player(P1)
+        };
+        runner
+            .act(GameAction::SelectTargets { targets: vec![target] })
+            .expect("alvo");
+    }
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    // A mão perdeu o Raio (−1).
+    let drawn = hand_size(&runner, P0) + 1 - hand;
+    (st.objects[&kharn].controller, st.objects[&kharn].damage_marked, drawn)
+}
+
+#[test]
+fn kharn_prevents_the_damage_and_changes_hands() {
+    assert_eq!(kharn_takes_damage(true), (P1, 0, 2));
+}
+
+#[test]
+fn kharn_stays_when_the_damage_goes_elsewhere() {
+    assert_eq!(kharn_takes_damage(false), (P0, 0, 0));
+}
+
+#[test]
+fn kharn_the_betrayer_has_no_gap() {
+    let gaps = gaps_with_subtypes("Khârn the Betrayer", &[], &["Legendary", "Creature"], &["Astartes", "Berserker"], KHARN);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
