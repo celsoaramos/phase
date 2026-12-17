@@ -31440,6 +31440,13 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
         ),
         value(TargetFilter::Player, tag("target player each ")),
         value(TargetFilter::ParentTarget, tag("that creature each ")),
+        // Fork (MagicFinder) — CR 603.2 + CR 109.4: "the controller of those
+        // creatures" — the controller of the creatures whose event fired the
+        // trigger (Nelly Borca, Impulsive Accuser).
+        value(
+            TargetFilter::TriggeringSourceController,
+            tag("the controller of those creatures each "),
+        ),
         // CR 508.5: the defending player of the source's attack (Cait, Cage
         // Brawler; The River Warlock). Resolved from combat state.
         value(

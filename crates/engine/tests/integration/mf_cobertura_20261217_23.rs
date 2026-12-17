@@ -661,3 +661,75 @@ fn skoa_has_no_gap() {
     let gaps = gaps_with_subtypes("Skoa, Embermage", &[], &["Legendary", "Creature"], &[], SKOA);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Nelly Borca, Impulsive Accuser — "Whenever one or more creatures an opponent
+// controls deal combat damage to one or more of your opponents, you and the
+// controller of those creatures each draw a card." O "controller of those
+// creatures" não tinha leitura.
+// ---------------------------------------------------------------------------
+
+const NELLY: &str = "Vigilance\nWhenever Nelly Borca attacks, suspect target creature. Then goad all suspected creatures. (A suspected creature has menace and can't block.)\nWhenever one or more creatures an opponent controls deal combat damage to one or more of your opponents, you and the controller of those creatures each draw a card.";
+
+/// Mesa de três: no turno do jogador 1, a criatura dele ataca `defender`.
+/// Devolve quantas cartas cada jogador comprou.
+fn nelly_draws(defender: engine::types::player::PlayerId) -> [usize; 3] {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerId;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..6).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    for p in 0..3u8 {
+        s.with_library_top(PlayerId(p), &refs);
+    }
+    s.add_creature_from_oracle(P0, "Nelly Borca", 3, 3, NELLY);
+    let attacker = s.add_creature(P1, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let hands = |r: &GameRunner| [0, 1, 2].map(|p| r.state().players[p].hand.len());
+    let before = hands(&runner);
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(attacker, AttackTarget::Player(defender))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let after = hands(&runner);
+    [0, 1, 2].map(|p| after[p] - before[p])
+}
+
+#[test]
+fn nelly_borca_you_and_the_attacking_controller_draw() {
+    use engine::types::player::PlayerId;
+    // O jogador 1 bate no jogador 2 (oponente da Nelly): Nelly e o 1 compram.
+    assert_eq!(nelly_draws(PlayerId(2)), [1, 1, 0]);
+}
+
+#[test]
+fn nelly_borca_damage_to_you_draws_nothing() {
+    assert_eq!(nelly_draws(P0), [0, 0, 0]);
+}
+
+#[test]
+fn nelly_borca_has_no_gap() {
+    let gaps = gaps_with_subtypes("Nelly Borca, Impulsive Accuser", &["Vigilance"], &["Legendary", "Creature"], &["Human", "Detective"], NELLY);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

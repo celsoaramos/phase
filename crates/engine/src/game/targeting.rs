@@ -3238,6 +3238,15 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
             }
         });
     }
+    // Fork (MagicFinder) — CR 510.2 + CR 109.4: a batched combat-damage event
+    // (the "one or more creatures … deal combat damage" class, Nelly Borca)
+    // names its dealers in `source_amounts`; all of them are attacking
+    // creatures of the one active player, so "the controller of those
+    // creatures" is the controller of the first dealer, read through LKI.
+    if let GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } = event {
+        let (id, _) = source_amounts.first()?;
+        return crate::game::ability_utils::last_known_permanent_controller(state, *id);
+    }
     let id = extract_source_from_event(event)?;
     // CR 400.7 + CR 509.3a: a narrowed block firing carries the blocker
     // incarnation alongside its object id. Resolve only that exact object, so
