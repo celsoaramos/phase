@@ -6489,7 +6489,57 @@ fn parse_unless_mana_payment(cost_str: &str) -> Option<AbilityCost> {
     {
         return None;
     }
+    if let Some(cost) = parse_unless_generic_cost_reduced_for_each(&mana_cost, after_cost) {
+        return Some(cost);
+    }
     super::oracle_effect::parse_unless_mana_cost_tail(after_cost, &mana_cost)
+}
+
+/// Fork (MagicFinder) — CR 118.12 + CR 601.2f: "sacrifice ~ unless you pay
+/// {10}. This cost is reduced by {2} for each basic land type among lands you
+/// control." (Draco): a generic unless cost lowered by a per-count amount,
+/// never below zero.
+fn parse_unless_generic_cost_reduced_for_each(
+    mana_cost: &crate::types::mana::ManaCost,
+    after_cost: &str,
+) -> Option<AbilityCost> {
+    let crate::types::mana::ManaCost::Cost { shards, generic } = mana_cost else {
+        return None;
+    };
+    if !shards.is_empty() {
+        return None;
+    }
+    let lower = after_cost.to_lowercase();
+    let (_, (step, count)) = all_consuming((
+        preceded(
+            (opt(tag::<_, _, OracleError<'_>>(".")), multispace0),
+            preceded(tag("this cost is reduced by {"), nom_primitives::parse_number),
+        ),
+        preceded(
+            tag("} for each "),
+            terminated(
+                super::oracle_nom::quantity::parse_for_each_clause_ref_complete,
+                opt(tag(".")),
+            ),
+        ),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let generic = i32::try_from(*generic).ok()?;
+    let step = i32::try_from(step).ok()?;
+    Some(AbilityCost::ManaDynamic {
+        quantity: QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Difference {
+                left: Box::new(QuantityExpr::Fixed { value: generic }),
+                right: Box::new(QuantityExpr::Multiply {
+                    factor: step,
+                    inner: Box::new(QuantityExpr::Ref { qty: count }),
+                }),
+            }),
+            minimum: 0,
+        },
+        printed: None,
+    })
 }
 
 /// CR 608.2f + CR 118.12a: true for a payer whose identity the `player_scope`

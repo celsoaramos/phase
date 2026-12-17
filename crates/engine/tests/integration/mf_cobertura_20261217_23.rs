@@ -1196,3 +1196,63 @@ fn nephalia_academy_has_no_gap() {
     let gaps = gaps_with_subtypes("Nephalia Academy", &[], &["Land"], &[], NEPHALIA);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Draco — "At the beginning of your upkeep, sacrifice this creature unless you
+// pay {10}. This cost is reduced by {2} for each basic land type among lands
+// you control." A redução sumia: o custo ficava fixo em {10}.
+// ---------------------------------------------------------------------------
+
+const DRACO: &str = "Domain — This spell costs {2} less to cast for each basic land type among lands you control.\nFlying\nDomain — At the beginning of your upkeep, sacrifice this creature unless you pay {10}. This cost is reduced by {2} for each basic land type among lands you control.";
+
+/// Manutenção de P0 com o Draco e os terrenos básicos `lands`. P0 tenta pagar.
+/// Devolve (o Draco ficou, terrenos virados).
+fn draco_upkeep(lands: &[engine::types::mana::ManaColor]) -> (bool, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["Filler", "Filler"]);
+    s.with_library_top(P1, &["Filler", "Filler"]);
+    let ids: Vec<_> = lands.iter().map(|c| s.add_basic_land(P0, *c)).collect();
+    let draco = s.add_creature_from_oracle(P0, "Draco", 9, 9, DRACO).id();
+    let mut runner = s.build();
+    runner.pass_both_players();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                if runner.act(GameAction::PayUnlessCost { pay: true }).is_err() {
+                    runner.act(GameAction::PayUnlessCost { pay: false }).expect("recusa");
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => answer_prompts(&mut runner),
+        }
+    }
+    let st = runner.state();
+    let tapped = ids.iter().filter(|id| st.objects[id].tapped).count();
+    (st.objects[&draco].zone == Zone::Battlefield, tapped)
+}
+
+#[test]
+fn draco_upkeep_costs_two_with_four_basic_types() {
+    use engine::types::mana::ManaColor;
+    let lands = [ManaColor::White, ManaColor::Blue, ManaColor::Black, ManaColor::Red];
+    // {10} − 4×{2} = {2}: paga com dois terrenos e o Draco fica.
+    assert_eq!(draco_upkeep(&lands), (true, 2));
+}
+
+#[test]
+fn draco_upkeep_with_one_basic_type_is_too_expensive() {
+    use engine::types::mana::ManaColor;
+    let lands = [ManaColor::White; 4];
+    // {10} − {2} = {8} com quatro Planícies: não paga e sacrifica.
+    assert_eq!(draco_upkeep(&lands).0, false);
+}
+
+#[test]
+fn draco_has_no_gap() {
+    let gaps = gaps_with_subtypes("Draco", &["Flying"], &["Artifact", "Creature"], &["Dragon"], DRACO);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
