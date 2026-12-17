@@ -149,10 +149,10 @@ fn magus_of_the_mind_lowers_a_play_grant_until_end_of_turn() {
 
 /// CR 701.18b + CR 400.1: Elder Brain's permission lowers to `PlayFromExile` in
 /// `Play` mode with its any-color rider, and no optional prompt. Its exile
-/// clause ("exile all cards from that player's hand") binds no player, so it
-/// stays an honest gap rather than exiling every hand; the draw half is kept.
+/// clause ("exile all cards from that player's hand") binds the ATTACKED
+/// player (CR 508.5a), never every hand; the draw half is kept.
 #[test]
-fn elder_brain_play_permission_lowers_and_unbound_exile_stays_a_gap() {
+fn elder_brain_play_permission_lowers_and_exile_binds_the_attacked_player() {
     let parsed = parse(ELDER_BRAIN, "Elder Brain", &["Creature"]);
     let execute = parsed
         .triggers
@@ -185,15 +185,20 @@ fn elder_brain_play_permission_lowers_and_unbound_exile_stays_a_gap() {
             .any(|node| matches!(&*node.effect, Effect::Draw { .. })),
         "reach-guard: the draw half is intact"
     );
+    let exile = nodes
+        .iter()
+        .find_map(|node| match &*node.effect {
+            Effect::ChangeZoneAll { target, .. } => Some(format!("{target:?}")),
+            _ => None,
+        })
+        .expect("the exile lowers to a ChangeZoneAll");
     assert!(
-        !nodes
-            .iter()
-            .any(|node| matches!(&*node.effect, Effect::ChangeZoneAll { .. })),
-        "the unbound exile must not lower to an every-hand sweep: {nodes:#?}"
+        exile.contains("Owned") && exile.contains("DefendingPlayer"),
+        "the exile is bound to the attacked player's hand, never every hand: {exile}"
     );
     assert!(
-        nodes.iter().any(|node| is_unimplemented(&node.effect)),
-        "the exile clause stays an honest gap"
+        !nodes.iter().any(|node| is_unimplemented(&node.effect)),
+        "no gap remains: {nodes:#?}"
     );
 }
 

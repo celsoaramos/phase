@@ -40912,10 +40912,18 @@ fn elder_brain_they_draw_binds_to_attacked_player() {
     assert_eq!(def.mode, TriggerMode::Attacks);
     let execute = def.execute.as_ref().expect("should have execute");
     assert!(
-        matches!(&*execute.effect, Effect::Unimplemented { .. }),
-        "CR 400.1: the exile names ONE player's hand, but the possessive binds no \
-         player, so it stays an honest gap rather than an every-hand ChangeZoneAll; \
-         got {:?}",
+        matches!(
+            &*execute.effect,
+            Effect::ChangeZoneAll { target: TargetFilter::Typed(typed), .. }
+                if typed.properties.iter().any(|prop| matches!(
+                    prop,
+                    FilterProp::Owned {
+                        controller: ControllerRef::DefendingPlayer { .. }
+                    }
+                ))
+        ),
+        "CR 400.1 + CR 508.5a: the exile names ONE player's hand — the attacked \
+         player's — never every hand; got {:?}",
         execute.effect
     );
     let draw = execute
