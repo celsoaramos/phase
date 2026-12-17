@@ -45721,6 +45721,21 @@ fn parse_with_mana_value_constraint(lower: &str) -> Option<CastPermissionConstra
     .ok()?;
     // Quantity: dynamic aggregate/ref first (remainder-returning), then fixed N / X.
     let (_, value) = alt((
+        // Fork (MagicFinder) — CR 202.3: "equal to 1 plus the greatest mana
+        // value among other permanents you control" (In Search of Greatness):
+        // a fixed offset on a dynamic aggregate. Tried before the bare number,
+        // which would stop at "1" and drop the aggregate.
+        map(
+            (
+                nom_primitives::parse_number,
+                tag::<_, _, E>(" plus "),
+                nom_quantity::parse_quantity_ref,
+            ),
+            |(offset, _, qty)| QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref { qty }),
+                offset: offset as i32,
+            },
+        ),
         map(nom_quantity::parse_quantity_ref, |qty| QuantityExpr::Ref {
             qty,
         }),

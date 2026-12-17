@@ -400,3 +400,102 @@ fn underdark_rift_has_no_gap() {
     let gaps = gaps_with_subtypes("Underdark Rift", &[], &["Land"], &[], UNDERDARK_RIFT);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// In Search of Greatness — "you may cast a permanent spell from your hand with
+// mana value equal to 1 plus the greatest mana value among other permanents
+// you control without paying its mana cost." O "plus <maior valor>" caía e
+// sobrava "valor de mana igual a 1".
+// ---------------------------------------------------------------------------
+
+const IN_SEARCH: &str = "At the beginning of your upkeep, you may cast a permanent spell from your hand with mana value equal to 1 plus the greatest mana value among other permanents you control without paying its mana cost. If you don't, scry 1.";
+
+/// Com o encantamento (valor 3) e outra permanente de valor 2 no campo, e na
+/// mão as criaturas de `hand_mvs`, passa à manutenção seguinte e tenta
+/// conjurar cada uma. Devolve os valores de mana que entraram no campo.
+fn in_search_cast(hand_mvs: &[u32]) -> Vec<u32> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..10).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P0, &refs);
+    s.with_library_top(P1, &refs);
+    s.add_enchantment_from_oracle(P0, "In Search of Greatness", IN_SEARCH)
+        .with_mana_cost(ManaCost::generic(3));
+    s.add_creature(P0, "Outra", 1, 1).with_mana_cost(ManaCost::generic(2));
+    let hand: Vec<(ObjectId, u32)> = hand_mvs
+        .iter()
+        .map(|&mv| {
+            let mut b = s.add_creature_to_hand(P0, &format!("Valor {mv}"), 2, 2);
+            b.with_mana_cost(ManaCost::generic(mv));
+            (b.id(), mv)
+        })
+        .collect();
+    let mut runner = s.build();
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > start
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept: true },
+            _ => {
+                let legal = engine::ai_support::legal_actions(st);
+                // Prefere a ação que escolhe uma carta da mão (a de maior valor).
+                let pick = hand
+                    .iter()
+                    .rev()
+                    .find_map(|(id, _)| {
+                        legal
+                            .iter()
+                            .find(|a| format!("{a:?}").contains(&format!("{id:?}")))
+                            .cloned()
+                    });
+                pick.unwrap_or_else(|| legal.into_iter().next().expect("ação"))
+            }
+        };
+        if runner.act(action.clone()).is_err() {
+            let fallback = engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("ação");
+            runner.act(fallback).expect("ação aceita");
+        }
+    }
+    hand.iter()
+        .filter(|(id, _)| runner.state().objects[id].zone == Zone::Battlefield)
+        .map(|(_, mv)| *mv)
+        .collect()
+}
+
+#[test]
+fn in_search_of_greatness_casts_the_one_above_the_greatest() {
+    // Maior entre as OUTRAS permanentes = 2 → valor 3 (não 4: o próprio
+    // encantamento, de valor 3, não conta).
+    assert_eq!(in_search_cast(&[3, 4]), vec![3]);
+}
+
+#[test]
+fn in_search_of_greatness_ignores_other_values() {
+    assert_eq!(in_search_cast(&[1, 4]), Vec::<u32>::new());
+}
+
+#[test]
+fn in_search_of_greatness_has_no_gap() {
+    let gaps = gaps_with_subtypes("In Search of Greatness", &[], &["Enchantment"], &[], IN_SEARCH);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
