@@ -66303,10 +66303,6 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
             "Chandra Ablaze",
             "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
         ),
-        (
-            "The Great Synthesis",
-            "you may cast any number of spells from your hand without paying their mana costs",
-        ),
     ] {
         let effect = parse_effect(text);
         let Effect::Unimplemented { name: gap, .. } = &effect else {
@@ -66314,6 +66310,18 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
         };
         assert_eq!(gap, CAST_TARGET_UNTYPED_GAP, "{name}");
     }
+
+    // CR 608.2g + CR 118.9: The Great Synthesis III — the free, uncapped
+    // hand-cast window (`FreeCastFromZones { count: None }`), not the untyped
+    // permission fallback.
+    let effect = parse_effect(
+        "you may cast any number of spells from your hand without paying their mana costs",
+    );
+    let Effect::FreeCastFromZones { count, zones, .. } = &effect else {
+        panic!("The Great Synthesis: expected a free-cast window, got {effect:?}");
+    };
+    assert_eq!(*count, None, "any number = no cap");
+    assert_eq!(*zones, vec![Zone::Hand]);
 
     // The guard is one combinator over the cardinality axis, so the "another"
     // head and each quantifier spelling are pinned on it directly; the anaphor

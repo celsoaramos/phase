@@ -3466,6 +3466,56 @@ pub(super) fn rewrite_two_target_counter_chain(def: &mut AbilityDefinition) {
     }
 }
 
+/// CR 608.2c + CR 120.1: "Target creature you control deals damage equal to its
+/// power to any other target. Then sacrifice it." (Burn Together). The subject
+/// wrapper declares the source creature as slot 0 (`TargetOnly`) and the damage
+/// recipient as a second target. A later "sacrifice it" names the SUBJECT, but a
+/// bare `ParentTarget` reads every live target of the chain and sacrificed the
+/// recipient too (relato de 17/12/2026: a criatura do jogador atingida com 1 de
+/// dano era sacrificada junto). Rebind that anaphor to slot 0.
+pub(super) fn rewrite_target_subject_damage_sacrifice_anaphor(def: &mut AbilityDefinition) {
+    if !matches!(
+        &*def.effect,
+        Effect::TargetOnly {
+            target: TargetFilter::Typed(_)
+        }
+    ) {
+        return;
+    }
+    let Some(damage) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    let fresh_recipient = matches!(
+        &*damage.effect,
+        Effect::DealDamage {
+            damage_source: Some(DamageSource::Target),
+            target,
+            ..
+        } if !target.is_context_ref()
+            && !matches!(
+                target,
+                TargetFilter::ParentTarget
+                    | TargetFilter::ParentTargetSlot { .. }
+                    | TargetFilter::SelfRef
+            )
+    );
+    if !fresh_recipient {
+        return;
+    }
+    let mut node = damage.sub_ability.as_deref_mut();
+    while let Some(sub) = node {
+        if sub.condition.is_some() {
+            return;
+        }
+        if let Effect::Sacrifice { target, .. } = sub.effect.as_mut() {
+            if matches!(target, TargetFilter::ParentTarget) {
+                *target = TargetFilter::ParentTargetSlot { index: 0 };
+            }
+        }
+        node = sub.sub_ability.as_deref_mut();
+    }
+}
+
 /// True if this definition or any node reachable through its `sub_ability` /
 /// `else_ability` chain is an `Effect::Fight` (CR 701.14a). The two-target fight
 /// class always emits the fight as a later node in the same chain, so a linear
