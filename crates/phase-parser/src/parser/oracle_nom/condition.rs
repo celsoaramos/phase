@@ -5892,6 +5892,10 @@ pub(crate) fn parse_control_conditions(input: &str) -> OracleResult<'_, StaticCo
         parse_control_count_le,
         // "you control exactly N [type]" → QuantityComparison(ObjectCount == N)
         parse_control_count_eq,
+        // CR 105.1: "you control a permanent of each color" → five distinct
+        // colors among your permanents. Before `parse_you_control_a`, which
+        // would otherwise read "a permanent" and leave the color clause behind.
+        parse_you_control_permanent_of_each_color,
         // "you control a/an/another [type]" → IsPresent with filter
         parse_you_control_a,
         // CR 508.1: "a[n] [filter] creature is attacking[ you]" → IsPresent(filter + Attacking).
@@ -6299,6 +6303,31 @@ fn parse_control_count_ge_toughness_gt_power(input: &str) -> OracleResult<'_, St
     Ok((
         &input[consumed..],
         make_quantity_comparison(QuantityRef::ObjectCount { filter }, Comparator::GE, n),
+    ))
+}
+
+/// CR 105.1 + CR 105.2: "you control a permanent of each color" (Spirit of
+/// Resistance) — every one of the five colors appears among the permanents you
+/// control, i.e. the distinct colors among them number five (a multicolored
+/// permanent covers each of its colors).
+fn parse_you_control_permanent_of_each_color(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("you control a permanent of each color").parse(input)?;
+    let filter = TargetFilter::Typed(
+        TypedFilter::new(TypeFilter::Permanent)
+            .controller(ControllerRef::You)
+            .properties(vec![FilterProp::InZone {
+                zone: Zone::Battlefield,
+            }]),
+    );
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::DistinctColorsAmong {
+                source: crate::types::ability::CardTypeSetSource::Objects { filter },
+            },
+            Comparator::GE,
+            5,
+        ),
     ))
 }
 
