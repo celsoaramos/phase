@@ -872,3 +872,77 @@ fn millennium_calendar_has_no_gap() {
     let gaps = gaps_with_subtypes("The Millennium Calendar", &[], &["Legendary", "Artifact"], &[], CALENDAR);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Woolly Razorback — "As long as ~ has an ice counter on it, prevent all combat
+// damage it would deal and it has defender." A conjunção fazia a frase toda
+// cair (a prevenção recusa o "and it has").
+// ---------------------------------------------------------------------------
+
+const RAZORBACK: &str = "This creature enters with three ice counters on it.\nAs long as this creature has an ice counter on it, prevent all combat damage it would deal and it has defender.\nWhenever this creature blocks, remove an ice counter from it.";
+
+/// O atacante 2/2 do jogador 1 é bloqueado pela Razorback com `ice` marcadores
+/// de gelo. Devolve se o atacante morreu.
+fn razorback_block_kills(ice: u32) -> bool {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let razorback = s.add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK).id();
+    s.with_counter(razorback, CounterType::Generic("ice".into()), ice);
+    let attacker = s.add_creature(P1, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.active_player = P1;
+        st.priority_player = P1;
+        st.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![(attacker, AttackTarget::Player(P0))],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![(razorback, attacker)],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.state().objects[&attacker].zone != Zone::Battlefield
+}
+
+#[test]
+fn woolly_razorback_with_ice_deals_no_combat_damage() {
+    assert!(!razorback_block_kills(2), "com gelo restante, o dano é prevenido");
+}
+
+#[test]
+fn woolly_razorback_last_ice_counter_removed_deals_damage() {
+    assert!(razorback_block_kills(1), "o bloqueio tira o último marcador e o dano passa");
+}
+
+#[test]
+fn woolly_razorback_with_ice_has_defender() {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let id = s.add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK).id();
+    s.with_counter(id, CounterType::Generic("ice".into()), 1);
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("passa");
+    assert!(runner.state().objects[&id].keywords.contains(&Keyword::Defender));
+}
+
+#[test]
+fn woolly_razorback_has_no_gap() {
+    let gaps = gaps_with_subtypes("Woolly Razorback", &[], &["Creature"], &["Boar", "Beast"], RAZORBACK);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

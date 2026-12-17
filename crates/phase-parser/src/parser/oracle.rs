@@ -1551,6 +1551,43 @@ fn parse_static_replacement_compound(
     Some((statics, replacements))
 }
 
+/// Fork (MagicFinder) — CR 615.1a + CR 611.3a: "As long as <condition>, prevent
+/// all combat damage it would deal and it has <keyword>." (Woolly Razorback).
+/// The prevention parser fails closed on the coordinated "and it has" clause;
+/// the two halves, each with the shared "as long as" gate re-attached, are a
+/// prevention shield and a keyword static the layer parsers already read. The
+/// split is adopted only when the left half is a replacement and the right
+/// half is a static.
+fn parse_gated_prevention_and_keyword(
+    line: &str,
+    lower: &str,
+    card_name: &str,
+) -> Option<(Vec<StaticDefinition>, Vec<ReplacementIr>)> {
+    let lower = lower.strip_suffix('.').unwrap_or(lower);
+    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ").parse(lower).ok()?;
+    let (body, gate) = terminated(take_until::<_, _, OracleError<'_>>(", "), tag(", "))
+        .parse(rest)
+        .ok()?;
+    let (keyword, prevention) =
+        terminated(take_until::<_, _, OracleError<'_>>(" and it has "), tag(" and it has "))
+            .parse(body)
+            .ok()?;
+    tag::<_, _, OracleError<'_>>("prevent ").parse(prevention).ok()?;
+    // Original-case slices: the gate and both halves sit at the same offsets.
+    let at = |part: &str| part.as_ptr() as usize - lower.as_ptr() as usize;
+    let gate = &line[at(gate)..at(gate) + gate.len()];
+    let prevention = &line[at(prevention)..at(prevention) + prevention.len()];
+    let keyword = &line[at(keyword)..at(keyword) + keyword.len()];
+    let left = format!("As long as {gate}, {prevention}.");
+    let right = format!("As long as {gate}, ~ has {keyword}.");
+    let replacement = parse_replacement_line_ir(&left, card_name)?;
+    let statics = parse_static_line_with_graveyard_keyword_continuation(&right, None, None);
+    if statics.is_empty() {
+        return None;
+    }
+    Some((statics, vec![replacement]))
+}
+
 /// CR 614.6: Split `<subject> can't <P1> and can't <P2>` into the shared subject
 /// and the two bare predicates (the leading `can't ` already stripped). Operates
 /// on the lowercase view for matching but returns ORIGINAL-case slices of `line`.
@@ -8899,6 +8936,9 @@ fn parse_normalized_oracle_ir(
         // every conjunct is claimed.
         if let Some((statics, replacements)) =
             parse_static_replacement_compound(&static_line, &static_line_lower, card_name)
+                .or_else(|| {
+                    parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name)
+                })
         {
             for __item in statics {
                 emitter.static_ir_at(item_line, StaticIr::from_definition(&static_line, __item));
