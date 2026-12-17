@@ -192,3 +192,63 @@ fn loamcrafter_faun_has_no_gap() {
     let gaps = gaps_with_subtypes("Loamcrafter Faun", &[], &["Creature"], &["Satyr", "Druid"], FAUN);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Odric, Blood-Cursed — "When Odric enters, create X Blood tokens, where X is
+// the number of abilities from among flying, first strike, double strike,
+// deathtouch, haste, hexproof, indestructible, lifelink, menace, reach,
+// trample, and vigilance found among creatures you control. (Count each
+// ability only once.)"
+// ---------------------------------------------------------------------------
+
+const ODRIC: &str = "When Odric enters, create X Blood tokens, where X is the number of abilities from among flying, first strike, double strike, deathtouch, haste, hexproof, indestructible, lifelink, menace, reach, trample, and vigilance found among creatures you control. (Count each ability only once.)";
+
+fn odric_blood(creatures: &[&[Keyword]]) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for (i, kws) in creatures.iter().enumerate() {
+        let mut b = s.add_creature(P0, &format!("Criatura {i}"), 2, 2);
+        for kw in kws.iter() {
+            b.with_keyword(kw.clone());
+        }
+    }
+    // Uma criatura do oponente com toque mortífero não conta ("you control").
+    s.add_creature(P1, "Do oponente", 2, 2).with_keyword(Keyword::Deathtouch);
+    let odric = s
+        .add_creature_to_hand_from_oracle(P0, "Odric", 3, 3, ODRIC)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, odric), "conjura");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Blood" && o.controller == P0)
+        .count()
+}
+
+#[test]
+fn odric_counts_each_listed_ability_once() {
+    // voar (duas vezes), atropelar e ímpeto = 3 habilidades distintas.
+    assert_eq!(
+        odric_blood(&[
+            &[Keyword::Flying, Keyword::Trample],
+            &[Keyword::Flying, Keyword::Haste],
+        ]),
+        3
+    );
+}
+
+#[test]
+fn odric_ignores_unlisted_abilities_and_opponents() {
+    assert_eq!(odric_blood(&[&[Keyword::Defender], &[]]), 0);
+}
+
+#[test]
+fn odric_has_no_gap() {
+    let gaps = gaps_with_subtypes("Odric, Blood-Cursed", &[], &["Legendary", "Creature"], &["Vampire", "Soldier"], ODRIC);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

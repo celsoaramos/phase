@@ -14929,6 +14929,76 @@ pub(crate) fn parse_where_x_quantity_expression_with_owner(
     )
 }
 
+/// Fork (MagicFinder): see the call site in `parse_where_x_quantity_with_owner`.
+/// Encoded with existing quantity primitives: for each keyword K,
+/// `min(1, count(population with K))` = `n − max(n − 1, 0)`, summed.
+fn parse_distinct_listed_keywords_among(lower: &str) -> Option<QuantityExpr> {
+    use crate::types::keywords::Keyword;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("the number of abilities from among ")
+        .parse(lower)
+        .ok()?;
+    let (population, list) = terminated(
+        take_until::<_, _, OracleError<'_>>(" found among "),
+        tag(" found among "),
+    )
+    .parse(rest)
+    .ok()?;
+    let item = |i| {
+        nom::combinator::recognize(nom::multi::separated_list1(
+            tag::<_, _, OracleError<'_>>(" "),
+            nom::character::complete::alpha1,
+        ))
+        .parse(i)
+    };
+    let (_, words) = all_consuming(nom::multi::separated_list1(
+        alt((tag(", and "), tag(", "))),
+        item,
+    ))
+    .parse(list)
+    .ok()?;
+    let mut keywords = Vec::with_capacity(words.len());
+    for word in words {
+        let keyword: Keyword = word.parse().ok()?;
+        if matches!(keyword, Keyword::Unknown(_)) {
+            return None;
+        }
+        keywords.push(keyword);
+    }
+    if keywords.len() < 2 {
+        return None;
+    }
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(population.trim());
+    let TargetFilter::Typed(base) = filter else {
+        return None;
+    };
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let exprs = keywords
+        .into_iter()
+        .map(|keyword| {
+            let mut typed = base.clone();
+            typed.properties.push(FilterProp::WithKeyword { value: keyword });
+            let count = QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed),
+                },
+            };
+            QuantityExpr::Difference {
+                left: Box::new(count.clone()),
+                right: Box::new(QuantityExpr::ClampMin {
+                    inner: Box::new(QuantityExpr::Offset {
+                        inner: Box::new(count),
+                        offset: -1,
+                    }),
+                    minimum: 0,
+                }),
+            }
+        })
+        .collect();
+    Some(QuantityExpr::Sum { exprs })
+}
+
 fn parse_where_x_quantity_with_owner(
     where_x: &str,
     possessive: PrintedNamePossessive,
@@ -14954,6 +15024,13 @@ fn parse_where_x_quantity_with_owner(
         nom_quantity::bind_where_x_player_population(expression_lower, player_antecedents)
     {
         return bound.ok().map(|qty| QuantityExpr::Ref { qty });
+    }
+    // Fork (MagicFinder) — CR 702 + CR 107.1: "the number of abilities from
+    // among <keyword list> found among <population>" (Odric, Blood-Cursed:
+    // "Count each ability only once.") — one per listed keyword that at least
+    // one member of the population has.
+    if let Some(expr) = parse_distinct_listed_keywords_among(expression_lower) {
+        return Some(expr);
     }
     // CR 702.140 + CR 730.2: "the number of times this creature has mutated"
     // (Auspicious Starrix, Huntmaster Liger) counts the source's mutations.
