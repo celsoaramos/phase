@@ -87207,12 +87207,12 @@ fn lost_isle_calling_second_sentence_does_not_bind_chain_root_target() {
 /// "Bring Low deals 3 damage to target creature. If that creature has a
 /// +1/+1 counter on it, Bring Low deals 5 damage to it instead." — present
 /// tense `has` is the target-gated replacement class, untouched by the new
-/// PAST-tense `had` branch. Its counter gate is not a keyword, so the "if that
-/// creature has" owner fails the rider closed (CR 608.2c) instead of emitting
-/// an inert `TargetHasKeywordInstead{Unknown}` that read as supported; it must
-/// still never be captured as an additive `ChainRootTarget`-gated clause.
+/// PAST-tense `had` branch. Its counter gate is read as an override gated on
+/// the target's live counters (CR 122.1 + CR 608.2c), never an inert
+/// `TargetHasKeywordInstead{Unknown}`, and it must still never be captured as
+/// an additive `ChainRootTarget`-gated clause.
 #[test]
-fn bring_low_replacement_rider_fails_closed() {
+fn bring_low_replacement_rider_gates_on_the_targets_counters() {
     let parsed = parse_oracle_text(
         "Bring Low deals 3 damage to target creature. If that creature has a +1/+1 \
          counter on it, Bring Low deals 5 damage to it instead.",
@@ -87244,10 +87244,17 @@ fn bring_low_replacement_rider_fails_closed() {
         .expect("Bring Low's replacement rider must still be represented");
     assert!(
         matches!(
+            &sub.condition,
+            Some(AbilityCondition::ConditionInstead { inner })
+                if matches!(**inner, AbilityCondition::TargetMatchesFilter { .. })
+        ) && matches!(
             &*sub.effect,
-            Effect::Unimplemented { name, .. } if name == "target_has_unknown_keyword_condition"
+            Effect::DealDamage {
+                amount: QuantityExpr::Fixed { value: 5 },
+                ..
+            }
         ),
-        "the non-keyword gate must fail closed, got {sub:#?}"
+        "the counter gate overrides with 5 damage, got {sub:#?}"
     );
     fn unimplemented_names(def: &AbilityDefinition, out: &mut Vec<String>) {
         if let Effect::Unimplemented { name, .. } = &*def.effect {
@@ -87262,10 +87269,9 @@ fn bring_low_replacement_rider_fails_closed() {
     }
     let mut names = Vec::new();
     unimplemented_names(ability, &mut names);
-    assert_eq!(
-        names,
-        vec!["target_has_unknown_keyword_condition".to_string()],
-        "the rider must be the only Unimplemented node: {ability:#?}"
+    assert!(
+        names.is_empty(),
+        "no Unimplemented node remains: {ability:#?}"
     );
     fn tree_mentions_chain_root_target(def: &AbilityDefinition) -> bool {
         let self_hit = matches!(

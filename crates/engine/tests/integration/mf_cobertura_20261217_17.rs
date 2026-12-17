@@ -169,3 +169,120 @@ fn spirit_of_resistance_lets_damage_through_with_four_colors() {
     use engine::types::mana::ManaColor::*;
     assert_eq!(spirit_life_after_burn(&[White, Blue, Black, Red]), 17);
 }
+
+
+// ---------------------------------------------------------------------------
+// Urdnan, Dromoka Warrior — "Whenever you attack, target attacking creature
+// with a +1/+1 counter on it gains first strike until end of turn. If that
+// creature has two or more +1/+1 counters on it, it gains double strike until
+// end of turn instead." (CR 122.1 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const URDNAN: &str = "When Urdnan enters, put a +1/+1 counter on target creature.\nWhenever you attack, target attacking creature with a +1/+1 counter on it gains first strike until end of turn. If that creature has two or more +1/+1 counters on it, it gains double strike until end of turn instead.";
+
+#[test]
+fn urdnan_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Urdnan, Dromoka Warrior",
+            &[],
+            &["Legendary", "Creature"],
+            &["Dragon", "Warrior"],
+            URDNAN
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// Urdnan stays home; a Bear with `counters` +1/+1 counters attacks and is the
+/// only legal target. Returns (first strike, double strike) on the Bear once
+/// the attack trigger resolved.
+fn urdnan_grant(counters: u32) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Urdnan, Dromoka Warrior", 5, 5, URDNAN);
+    let bear = scenario
+        .add_creature(P0, "Grizzly Bears", 2, 2)
+        .with_plus_counters(counters)
+        .id();
+    let mut runner = scenario.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("the Bear attacks");
+    let mut saw_trigger = false;
+    for _ in 0..30 {
+        saw_trigger |= !runner.state().stack.is_empty();
+        if let WaitingFor::Priority { .. } = runner.state().waiting_for {
+            if runner.state().stack.is_empty() {
+                if saw_trigger {
+                    break;
+                }
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains(&format!("{bear:?}")))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    assert!(saw_trigger, "reach guard: Urdnan's attack trigger went on the stack");
+    let obj = &runner.state().objects[&bear];
+    (
+        obj.has_keyword(&Keyword::FirstStrike),
+        obj.has_keyword(&Keyword::DoubleStrike),
+    )
+}
+
+/// CR 608.2c: two +1/+1 counters — double strike instead of first strike.
+#[test]
+fn urdnan_grants_double_strike_to_a_creature_with_two_counters() {
+    assert_eq!(urdnan_grant(2), (false, true));
+}
+
+/// One counter — first strike only.
+#[test]
+fn urdnan_grants_first_strike_to_a_creature_with_one_counter() {
+    assert_eq!(urdnan_grant(1), (true, false));
+}
+
+// ---------------------------------------------------------------------------
+// Bring Low — "Bring Low deals 3 damage to target creature. If that creature
+// has a +1/+1 counter on it, Bring Low deals 5 damage to it instead." (same
+// counter gate as Urdnan)
+// ---------------------------------------------------------------------------
+
+const BRING_LOW: &str = "Bring Low deals 3 damage to target creature. If that creature has a +1/+1 counter on it, Bring Low deals 5 damage to it instead.";
+
+/// Bring Low on a 6/6 with `counters` +1/+1 counters. Returns the damage marked.
+fn bring_low_damage(counters: u32) -> u32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let target = scenario
+        .add_creature(P1, "Big Target", 6, 6)
+        .with_plus_counters(counters)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Bring Low", true, BRING_LOW)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_object(target).resolve();
+    runner.state().objects[&target].damage_marked
+}
+
+#[test]
+fn bring_low_deals_five_to_a_creature_with_a_counter() {
+    assert_eq!(bring_low_damage(1), 5);
+}
+
+#[test]
+fn bring_low_deals_three_to_a_creature_without_counters() {
+    assert_eq!(bring_low_damage(0), 3);
+}

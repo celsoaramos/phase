@@ -32036,6 +32036,8 @@ fn rider_declaring_its_own_target_fails_closed() {
 /// Real keyword gates (Toxic, Flying) are unchanged.
 #[test]
 fn unknown_keyword_gate_fails_closed() {
+    // CR 122.1 + CR 608.2c: a counter threshold in the keyword slot is a gate
+    // on the target's counters, never an inert keyword gate.
     for (name, text, types) in [
         (
             "Bring Low",
@@ -32051,8 +32053,10 @@ fn unknown_keyword_gate_fails_closed() {
         let r = parse(text, name, &[], types, &[]);
         let rendered = format!("{r:?}");
         assert!(
-            has_unimplemented_mentioning(&r, "target_has_unknown_keyword_condition"),
-            "{name}: a non-keyword gate must fail closed: {r:#?}"
+            !has_unimplemented_mentioning(&r, "target_has_unknown_keyword_condition")
+                && rendered.contains("ConditionInstead")
+                && rendered.contains("Counters"),
+            "{name}: the counter gate must read the target's counters: {r:#?}"
         );
         assert!(
             !rendered.contains("TargetHasKeywordInstead"),

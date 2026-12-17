@@ -5193,6 +5193,34 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
         // `parse_target_pt_threshold_condition`.
         let keyword = super::super::oracle_keyword::parse_oracle_keyword_from_str(keyword_str)
             .filter(|keyword| !matches!(keyword, Keyword::Unknown(_)));
+        // CR 122.1 + CR 608.2c: a counter threshold in the keyword slot ("If that
+        // creature has two or more +1/+1 counters on it, it gains double strike
+        // … instead" — Urdnan, Dromoka Warrior) gates the same override on the
+        // target's counters, read when the instruction resolves.
+        let counter_gate = if keyword.is_none() {
+            parse_counter_threshold(keyword_str)
+                .filter(|&(_, _, _, consumed)| consumed == keyword_str.len())
+                .map(|(comparator, count, counter_type, _)| {
+                    AbilityCondition::ConditionInstead {
+                        inner: Box::new(AbilityCondition::TargetMatchesFilter {
+                            filter: TargetFilter::Typed(TypedFilter {
+                                properties: vec![FilterProp::Counters {
+                                    counters: counter_type
+                                        .map_or(crate::types::counter::CounterMatch::Any, crate::types::counter::CounterMatch::OfType),
+                                    comparator,
+                                    count: QuantityExpr::Fixed { value: count },
+                                }],
+                                ..Default::default()
+                            }),
+                            use_lki: false,
+                            subject_slot: None,
+                            subject: ObjectScope::Target,
+                        }),
+                    }
+                })
+        } else {
+            None
+        };
         // Optional " and ~ doesn't" lack conjunct (Super-Adaptoid class). `~` is
         // the normalized card name; the bare anaphora forms cover un-normalized
         // text.
@@ -5210,6 +5238,12 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
         .map(|(rest, matched)| (rest, matched.is_some()))?;
         // Connective ", " (optionally "; ") separates condition from the effect.
         let (i, _) = alt((tag(", "), tag("; "))).parse(i)?;
+        if counter_gate.is_some() && source_lacks {
+            return Ok((i, None));
+        }
+        if let Some(gate) = counter_gate {
+            return Ok((i, Some(gate)));
+        }
         let condition = keyword.map(|keyword| {
             if source_lacks {
                 AbilityCondition::And {
@@ -5238,7 +5272,13 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
     // parsing dispatch — the condition has already been parsed above.
     let body = body.strip_suffix(" instead.").unwrap_or(body); // allow-noncombinator: effect-body suffix cleanup
     let body = body.strip_suffix(" instead").unwrap_or(body); // allow-noncombinator: effect-body suffix cleanup
-    let body = body.strip_prefix("it ").unwrap_or(body); // allow-noncombinator: effect-body pronoun cleanup
+    // The counter gate keeps "it": its body ("it gains double strike …") names
+    // the gated target, and the pronoun is what binds it there.
+    let body = if matches!(condition, AbilityCondition::ConditionInstead { .. }) {
+        body
+    } else {
+        body.strip_prefix("it ").unwrap_or(body) // allow-noncombinator: effect-body pronoun cleanup
+    };
     KeywordConditionStrip::Parsed {
         condition: Box::new(condition),
         body: body.to_string(),
@@ -5521,7 +5561,7 @@ fn build_zone_change_past_counter_condition(
             destination,
             filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
                 FilterProp::Counters {
-                    counters: counter_type.map_or(CounterMatch::Any, CounterMatch::OfType),
+                    counters: counter_type.map_or(crate::types::counter::CounterMatch::Any, crate::types::counter::CounterMatch::OfType),
                     comparator,
                     count: QuantityExpr::Fixed { value: threshold },
                 },
@@ -14102,23 +14142,53 @@ mod tests {
         assert_eq!(body, "draw a card.");
     }
 
-    /// CR 608.2c: a non-keyword "has" predicate (a counter or P/T threshold)
-    /// must not ship as an inert `TargetHasKeywordInstead{Unknown}` gate; the
-    /// stripper reports it so the chunk loop can fail the clause closed.
-    /// (In the chunk loop the dispatcher now claims P/T thresholds upstream via
-    /// `parse_target_pt_threshold_condition`; this stripper's direct contract is unchanged.)
+    /// CR 608.2c: a non-keyword "has" predicate must not ship as an inert
+    /// `TargetHasKeywordInstead{Unknown}` gate. A counter threshold is read as
+    /// a gate on the target's counters (Bring Low, Urdnan) and keeps its "it";
+    /// any other predicate is reported so the chunk loop fails the clause
+    /// closed. (In the chunk loop the dispatcher claims P/T thresholds upstream
+    /// via `parse_target_pt_threshold_condition`.)
     #[test]
     fn strip_target_keyword_instead_refuses_unknown_keyword_gates() {
-        for text in [
-            "If that creature has a +1/+1 counter on it, ~ deals 5 damage to it instead.",
-            "If that creature has power 4 or greater, it gains first strike until end of turn.",
-        ] {
-            let strip = strip_target_keyword_instead(text);
-            assert!(
-                matches!(strip, KeywordConditionStrip::UnknownKeyword),
-                "{text}: got {strip:?}"
-            );
-        }
+        let text = "If that creature has a +1/+1 counter on it, ~ deals 5 damage to it instead.";
+        let KeywordConditionStrip::Parsed { condition, body } = strip_target_keyword_instead(text)
+        else {
+            panic!("{text}: the counter gate must parse");
+        };
+        let AbilityCondition::ConditionInstead { inner } = *condition else {
+            panic!("{text}: the counter gate is an override, got {condition:?}");
+        };
+        let AbilityCondition::TargetMatchesFilter {
+            filter: TargetFilter::Typed(typed),
+            use_lki: false,
+            ..
+        } = *inner
+        else {
+            panic!("{text}: the counter gate reads the live target, got {inner:?}");
+        };
+        assert_eq!(
+            typed.properties,
+            vec![FilterProp::Counters {
+                counters: crate::types::counter::CounterMatch::OfType(CounterType::Plus1Plus1),
+                comparator: Comparator::GE,
+                count: QuantityExpr::Fixed { value: 1 },
+            }]
+        );
+        assert_eq!(body, "~ deals 5 damage to it");
+        let kept = strip_target_keyword_instead(
+            "If that creature has two or more +1/+1 counters on it, it gains double strike until end of turn instead.",
+        );
+        assert!(
+            matches!(&kept, KeywordConditionStrip::Parsed { body, .. } if body.starts_with("it gains")),
+            "the counter gate keeps the pronoun that names the target: {kept:?}"
+        );
+
+        let text = "If that creature has power 4 or greater, it gains first strike until end of turn.";
+        let strip = strip_target_keyword_instead(text);
+        assert!(
+            matches!(strip, KeywordConditionStrip::UnknownKeyword),
+            "{text}: got {strip:?}"
+        );
 
         // A real keyword with the lack conjunct still parses into both gates.
         let text = "If that creature has haste and ~ doesn't, put a haste counter on ~.";
