@@ -233,3 +233,48 @@ fn daredevil_dragster_gets_a_counter_after_blocking() {
 fn daredevil_dragster_out_of_combat_gets_nothing() {
     assert_eq!(dragster(Role::StaysHome, 0), (Zone::Battlefield, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Floodgate — "When this creature has flying, sacrifice it." (CR 603.8 state
+// trigger on the source's own keyword)
+// ---------------------------------------------------------------------------
+
+const FLOODGATE: &str = "Defender\nWhen this creature has flying, sacrifice it.\nWhen this creature leaves the battlefield, it deals damage to each nonblue creature without flying equal to half the number of Islands you control, rounded down.";
+
+const GIVE_FLYING: &str = "Target creature gains flying until end of turn.";
+const GIVE_TRAMPLE: &str = "Target creature gains trample until end of turn.";
+
+#[test]
+fn floodgate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Floodgate", &["Defender"], &["Creature"], &["Wall"], FLOODGATE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Floodgate gets the keyword `spell_text` grants. Returns its zone.
+fn floodgate_after(spell_text: &str) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let gate = scenario
+        .add_creature_from_oracle(P0, "Floodgate", 0, 5, FLOODGATE)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Grant", true, spell_text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).target_object(gate).resolve();
+    answer_prompts(&mut runner);
+    runner.state().objects[&gate].zone
+}
+
+/// CR 603.8: gaining flying makes it sacrifice itself.
+#[test]
+fn floodgate_sacrifices_itself_when_it_gains_flying() {
+    assert_eq!(floodgate_after(GIVE_FLYING), Zone::Graveyard);
+}
+
+/// Control: another keyword leaves it alone.
+#[test]
+fn floodgate_stays_with_another_keyword() {
+    assert_eq!(floodgate_after(GIVE_TRAMPLE), Zone::Battlefield);
+}

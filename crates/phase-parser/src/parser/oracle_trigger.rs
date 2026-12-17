@@ -22313,8 +22313,43 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_counter_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_source_keyword_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// Fork (MagicFinder) — CR 603.8: "when ~ has <keyword>" (Floodgate: "When this
+/// creature has flying, sacrifice it.") — a state trigger on the source's own
+/// keyword. Only a single printed keyword with no parameter is accepted; the
+/// effect is expected to be self-limiting (it removes the source), like the
+/// other source state triggers.
+fn try_parse_source_keyword_state_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        alt((tag("~"), tag("this creature"))),
+        tag(" has "),
+    )
+        .parse(lower)
+        .ok()?;
+    let keyword_text = rest.trim();
+    if keyword_text.is_empty() || keyword_text.contains(' ') {
+        return None;
+    }
+    let keyword: Keyword = keyword_text.parse().ok()?;
+    if matches!(keyword, Keyword::Unknown(_)) {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::SourceMatchesFilter {
+        filter: TargetFilter::Typed(
+            TypedFilter::default().properties(vec![FilterProp::WithKeyword { value: keyword }]),
+        ),
+    });
+    def.valid_card = Some(TargetFilter::SelfRef);
+    Some((TriggerMode::StateCondition, def))
 }
 
 /// CR 603.8: Parse "when ~ has [no / N or more] [type] counters on it" as a
