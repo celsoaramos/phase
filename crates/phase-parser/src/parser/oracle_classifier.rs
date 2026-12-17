@@ -1261,6 +1261,12 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     {
         return true;
     }
+    // Fork (MagicFinder): Nephalia Academy.
+    if scan_contains(lower, "an opponent controls causes you to discard a card")
+        && scan_contains(lower, "instead of putting it anywhere else")
+    {
+        return true;
+    }
     false
 }
 

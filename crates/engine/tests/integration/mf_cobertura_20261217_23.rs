@@ -1134,3 +1134,65 @@ fn grell_philosopher_has_no_gap() {
     let gaps = gaps_with_subtypes("Grell Philosopher", &[], &["Creature"], &["Horror"], GRELL);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Nephalia Academy — "If a spell or ability an opponent controls causes you
+// to discard a card, you may reveal that card and put it on top of your library
+// instead of putting it anywhere else." Era lida como uma mágica solta, sem
+// substituição: o descarte ia para o cemitério.
+// ---------------------------------------------------------------------------
+
+const NEPHALIA: &str = "If a spell or ability an opponent controls causes you to discard a card, you may reveal that card and put it on top of your library instead of putting it anywhere else.\n{T}: Add {C}.";
+
+/// P0 conjura "Target player discards a card." mirando `victim`, que controla
+/// a Nephalia Academy e tem uma carta na mão. Devolve a zona da carta e se ela
+/// ficou no topo do grimório.
+fn nephalia_discard(victim: engine::types::player::PlayerId) -> (Zone, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land_from_oracle(victim, "Nephalia Academy", NEPHALIA);
+    let card = s.add_creature_to_hand(victim, "Carta", 1, 1).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Descarte", false, "Target player discards a card.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.cast(spell).target_player(victim).commit();
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ReplacementChoice { candidates, .. } => {
+                let index = candidates
+                    .iter()
+                    .position(|c| c.description != "Decline")
+                    .expect("aceitar a Nephalia");
+                runner.act(GameAction::ChooseReplacement { index }).expect("aceita");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => answer_prompts(&mut runner),
+        }
+    }
+    let st = runner.state();
+    let zone = st.objects[&card].zone;
+    // `library[0]` é o topo (convenção de `zones.rs`).
+    let on_top = st.players[victim.0 as usize].library.front() == Some(&card);
+    (zone, on_top)
+}
+
+#[test]
+fn nephalia_puts_the_opponent_discard_on_top() {
+    assert_eq!(nephalia_discard(P1), (Zone::Library, true));
+}
+
+#[test]
+fn nephalia_ignores_your_own_discard() {
+    assert_eq!(nephalia_discard(P0).0, Zone::Graveyard);
+}
+
+#[test]
+fn nephalia_academy_has_no_gap() {
+    let gaps = gaps_with_subtypes("Nephalia Academy", &[], &["Land"], &[], NEPHALIA);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

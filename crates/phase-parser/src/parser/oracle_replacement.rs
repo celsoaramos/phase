@@ -1271,6 +1271,11 @@ fn parse_discard_to_library_top_replacement(
     normalized: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
+    if let Some(def) =
+        parse_opponent_discard_reveal_to_library_top(norm_lower, normalized, original_text)
+    {
+        return Some(def);
+    }
     let ((), after_prefix) = nom_on_lower(normalized, norm_lower, |i| {
         value(
             (),
@@ -1311,6 +1316,62 @@ fn parse_discard_to_library_top_replacement(
                 TypedFilter::default().controller(ControllerRef::You),
             ))
             .condition(ReplacementCondition::EffectCausedDiscard)
+            .description(original_text.to_string()),
+    )
+}
+
+/// Fork (MagicFinder) — CR 614.1a + CR 614.6 + CR 701.20a: Nephalia Academy —
+/// "If a spell or ability an opponent controls causes you to discard a card,
+/// you may reveal that card and put it on top of your library instead of
+/// putting it anywhere else." The Library of Leng replacement with the
+/// opponent-source condition and the reveal.
+fn parse_opponent_discard_reveal_to_library_top(
+    norm_lower: &str,
+    normalized: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let ((), after_prefix) = nom_on_lower(normalized, norm_lower, |i| {
+        value(
+            (),
+            tag("if a spell or ability an opponent controls causes you to discard a card, you may "),
+        )
+        .parse(i)
+    })?;
+    let after_lower = after_prefix.to_lowercase();
+    all_consuming((
+        tag::<_, _, OracleError<'_>>("reveal that card and "),
+        tag("put it on top of your library"),
+        tag(" instead of putting it anywhere else"),
+        opt(tag(".")),
+    ))
+    .parse(after_lower.as_str())
+    .ok()?;
+    let put = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutAtLibraryPosition {
+            target: TargetFilter::ParentTarget,
+            count: QuantityExpr::Fixed { value: 1 },
+            position: LibraryPosition::Top,
+            arranger: None,
+        },
+    );
+    let mut execute = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::Reveal {
+            target: TargetFilter::ParentTarget,
+        },
+    );
+    execute.sub_ability = Some(Box::new(put));
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Discard)
+            .mode(ReplacementMode::Optional { decline: None })
+            .execute(execute)
+            .valid_card(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::You),
+            ))
+            .condition(ReplacementCondition::EventSourceControlledBy {
+                controller: ControllerRef::Opponent,
+            })
             .description(original_text.to_string()),
     )
 }
