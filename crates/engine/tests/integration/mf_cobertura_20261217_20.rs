@@ -170,3 +170,77 @@ fn planar_nexus_is_not_a_basic_land_type() {
     assert_eq!(draws_for_each(Some(PLANAR_NEXUS), "Forest"), 0);
     assert_eq!(draws_for_each(None, "Gate"), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Sanctum Prelate — "As this creature enters, choose a number. Noncreature
+// spells with mana value equal to the chosen number can't be cast."
+// (CR 101.2 + CR 614.12a)
+// ---------------------------------------------------------------------------
+
+const SANCTUM_PRELATE: &str = "As this creature enters, choose a number.\nNoncreature spells with mana value equal to the chosen number can't be cast.";
+
+#[test]
+fn sanctum_prelate_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Sanctum Prelate", &[], &["Creature"], &["Human", "Cleric"], SANCTUM_PRELATE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Sanctum Prelate enters naming 2; then P0 tries to cast a spell with
+/// generic cost `mv` (creature or not). Returns whether the cast went through.
+fn prelate_allows(mv: u32, creature: bool) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let prelate = scenario
+        .add_creature_to_hand_from_oracle(P0, "Sanctum Prelate", 2, 2, SANCTUM_PRELATE)
+        .with_mana_cost(free())
+        .id();
+    let cost = ManaCost::Cost { shards: vec![], generic: mv };
+    let spell = if creature {
+        scenario
+            .add_creature_to_hand_from_oracle(P0, "Bear", 2, 2, "")
+            .with_mana_cost(cost)
+            .id()
+    } else {
+        scenario
+            .add_spell_to_hand(P0, "Ping", true)
+            .from_oracle_text("You gain 1 life.")
+            .with_mana_cost(cost)
+            .id()
+    };
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, prelate), "cast the Prelate");
+    for _ in 0..20 {
+        let waiting = runner.state().waiting_for.clone();
+        if let WaitingFor::Priority { .. } = waiting {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::ChooseOption { choice } if choice == "2"))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    assert_eq!(runner.state().objects[&prelate].zone, Zone::Battlefield, "reach guard");
+    give_mana(&mut runner, &vec![ManaType::Colorless; mv as usize]);
+    try_cast(&mut runner, spell)
+}
+
+/// CR 101.2: a noncreature spell with mana value 2 can't be cast.
+#[test]
+fn sanctum_prelate_stops_noncreature_spells_of_the_chosen_value() {
+    assert!(!prelate_allows(2, false));
+}
+
+/// Controls: another mana value, and a creature spell of the chosen value.
+#[test]
+fn sanctum_prelate_allows_other_values_and_creatures() {
+    assert!(prelate_allows(1, false));
+    assert!(prelate_allows(2, true));
+}

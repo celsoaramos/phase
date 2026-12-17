@@ -1733,6 +1733,24 @@ pub(crate) fn parse_passive_cant_be_cast_spell_filter(before_cant: &str) -> Opti
             TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => tf,
             _ => return None,
         };
+        // Fork (MagicFinder) — CR 202.3 + CR 614.12a: "with mana value equal to
+        // the chosen number" (Sanctum Prelate) reads the source's as-enters
+        // number, like the Talion spell-quality suffix.
+        if all_consuming(alt((
+            tag::<_, _, OracleError<'_>>("equal to the chosen number"),
+            tag("equal to that number"),
+        )))
+        .parse(mv_rest.trim())
+        .is_ok()
+        {
+            tf = tf.properties(vec![FilterProp::Cmc {
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::ChosenNumber,
+                },
+            }]);
+            return Some(TargetFilter::Typed(tf));
+        }
         // Parse mana value condition
         if let Some((n, after_n)) = parse_number(mv_rest) {
             let after_n = after_n.trim_start();
