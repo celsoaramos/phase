@@ -7626,6 +7626,20 @@ fn parse_normalized_oracle_ir(
 
         let lower = line.to_lowercase();
 
+        // Fork (MagicFinder) — CR 702.45a: "~ has bushido X, where X is <q>."
+        // (Fumiko the Lowblood) is the bushido trigger with a computed bonus:
+        // "Whenever this creature blocks or becomes blocked, it gets +X/+X until
+        // end of turn", X read as the trigger resolves.
+        if let Some(where_x) = bushido_x_where(&lower, card_name) {
+            let text = format!(
+                "Whenever this creature blocks or becomes blocked, it gets +X/+X until end of turn, where X is {where_x}"
+            );
+            let trigger = super::oracle_trigger::parse_trigger_line(&text, card_name);
+            emitter.trigger_ir_at(item_line, TriggerNodeIr::from_definition(&line, trigger));
+            i += 1;
+            continue;
+        }
+
         // Un-card Gotcha (no CR entry): `Gotcha — If an opponent <behavior>, you may
         // say "Gotcha!" When you do, <effect>.` is one printed trigger — recognized
         // before the generic classifiers so the quoted "Gotcha!" is never read as
@@ -17368,4 +17382,28 @@ mod linked_exile_return_line_tests {
             "the one-card return keeps its shape"
         );
     }
+}
+
+/// Fork (MagicFinder): the quantity text of "<self> has bushido X, where X is
+/// <quantity>." — `None` for any other line.
+fn bushido_x_where(lower: &str, card_name: &str) -> Option<String> {
+    let normalized = normalize_card_name_refs(lower, card_name).to_lowercase();
+    // Legendary short name ("Fumiko" for "Fumiko the Lowblood").
+    let first_word = card_name
+        .split([' ', ','])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("~"),
+        tag("this creature"),
+        tag(first_word.as_str()),
+    ))
+    .parse(normalized.as_str())
+    .ok()?;
+    let (where_x, _) = tag::<_, _, OracleError<'_>>(" has bushido x, where x is ")
+        .parse(rest)
+        .ok()?;
+    let where_x = where_x.trim().trim_end_matches('.').trim();
+    (!where_x.is_empty()).then(|| where_x.to_string())
 }

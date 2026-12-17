@@ -252,3 +252,73 @@ fn odric_has_no_gap() {
     let gaps = gaps_with_subtypes("Odric, Blood-Cursed", &[], &["Legendary", "Creature"], &["Vampire", "Soldier"], ODRIC);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Fumiko the Lowblood — "Fumiko the Lowblood has bushido X, where X is the
+// number of attacking creatures." O bushido com X calculado virava bushido 1.
+// ---------------------------------------------------------------------------
+
+const FUMIKO: &str = "Fumiko the Lowblood has bushido X, where X is the number of attacking creatures. (Whenever this creature blocks or becomes blocked, it gets +X/+X until end of turn.)\nCreatures your opponents control attack each combat if able.";
+
+/// Fumiko ataca (com `extra` atacantes a mais); o oponente a bloqueia se
+/// `blocked`. Devolve a maior força que ela teve no combate.
+fn fumiko_power(extra: usize, blocked: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fumiko = s
+        .add_creature_from_oracle(P0, "Fumiko the Lowblood", 3, 2, FUMIKO)
+        .id();
+    let others: Vec<ObjectId> = (0..extra)
+        .map(|i| s.add_creature(P0, &format!("Atacante {i}"), 1, 1).id())
+        .collect();
+    let blocker = s.add_creature(P1, "Bloqueador", 0, 10).id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("passa");
+    let mut best = power_of(&runner, fumiko);
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain {
+            return best;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: std::iter::once(fumiko)
+                    .chain(others.iter().copied())
+                    .map(|id| (id, AttackTarget::Player(P1)))
+                    .collect(),
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: if blocked { vec![(blocker, fumiko)] } else { vec![] },
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("an action"),
+        };
+        runner.act(action).expect("ação aceita");
+        best = best.max(power_of(&runner, fumiko));
+    }
+    panic!("não chegou à fase principal pós-combate");
+}
+
+#[test]
+fn fumiko_bushido_is_the_number_of_attacking_creatures() {
+    // Fumiko + 2 atacantes = 3 atacando → 3 + 3 = 6.
+    assert_eq!(fumiko_power(2, true), 6);
+    // Sozinha → bushido 1.
+    assert_eq!(fumiko_power(0, true), 4);
+}
+
+#[test]
+fn fumiko_unblocked_gets_nothing() {
+    assert_eq!(fumiko_power(2, false), 3);
+}
+
+#[test]
+fn fumiko_has_no_gap() {
+    let gaps = gaps_with_subtypes("Fumiko the Lowblood", &[], &["Legendary", "Creature"], &["Human", "Samurai"], FUMIKO);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
