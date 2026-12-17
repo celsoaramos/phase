@@ -1131,6 +1131,11 @@ pub(crate) fn parse_static_line_inner(
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
 
+    if let Some(def) =
+        super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower)
+    {
+        return Some(def);
+    }
     if let Some(def) = parse_same_is_true_type_static(&text, &lower) {
         return Some(def);
     }

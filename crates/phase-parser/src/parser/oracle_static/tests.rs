@@ -30611,42 +30611,53 @@ fn static_creature_cards_not_on_battlefield_have_flash() {
     }
 }
 
-// CR 611.3 + CR 205.1b + CR 109.4/CR 109.5: Dune Chanter — the compound-subject
-// off-battlefield-owned land-type static. "Lands you control" (battlefield,
-// controller-scoped) and "land cards you own that aren't on the battlefield"
-// (off-battlefield, owner-scoped) are independently resolvable subject
-// conjuncts, but the PREDICATE here (CR 613.1d Layer 4 `AddSubtype`) applies
-// through the Layer system, which only iterates battlefield objects.
-// `game/off_zone_characteristics.rs` is the sole off-battlefield continuous-
-// effect path and its allowlist is keyword-only (`AddKeyword` and siblings) —
-// it has no notion of `AddSubtype`. Folding the off-battlefield conjunct into
-// `affected` here would make the static CLAIM a scope the engine cannot
-// realize, silently under-delivering while looking fully parsed — worse than
-// not claiming it at all. So this line must decline entirely rather than
-// produce a partial or over-scoped static (mirrors the established precedent
-// on Arcane Adaptation/Maskwood Nexus/Rukarumel, whose off-battlefield "same
-// is true for..." tail is left as an `Unimplemented` residual for the same
-// engine-capability reason).
+// CR 611.3 + CR 205.1b + CR 109.5 + CR 613.1d: Dune Chanter — the compound
+// subject "Lands you control and land cards you own that aren't on the
+// battlefield" is ONE static whose affected set unites the battlefield arm
+// (controller-scoped) with the owned off-battlefield card arm, the same
+// three-zone shape Maskwood Nexus's "same is true" continuation produces.
+// Layer 4 reaches those card zones (the Biotransference/Maskwood engine tests
+// prove it), so the line is claimed in full rather than declined.
 #[test]
-fn dune_chanter_compound_off_battlefield_type_change_declines_rather_than_misrepresent() {
-    let result = parse_static_line(
+fn dune_chanter_compound_off_battlefield_type_change_unites_both_arms() {
+    let def = parse_static_line(
         "Lands you control and land cards you own that aren't on the battlefield are Deserts in addition to their other types.",
-    );
-    assert!(
-        result.is_none(),
-        "must decline rather than silently under-scope or over-claim the off-battlefield conjunct: {result:?}"
-    );
+    )
+    .expect("the compound Desert grant parses");
+    let Some(TargetFilter::Or { filters }) = &def.affected else {
+        panic!("expected an Or of the two arms: {:?}", def.affected);
+    };
+    assert_eq!(filters.len(), 2, "{filters:?}");
+    let TargetFilter::Typed(battlefield) = &filters[0] else {
+        panic!("battlefield arm: {:?}", filters[0]);
+    };
+    assert!(battlefield.type_filters.contains(&TypeFilter::Land));
+    assert_eq!(battlefield.controller, Some(ControllerRef::You));
+    assert!(battlefield.properties.contains(&FilterProp::InZone {
+        zone: Zone::Battlefield
+    }));
+    let TargetFilter::Typed(cards) = &filters[1] else {
+        panic!("card arm: {:?}", filters[1]);
+    };
+    assert!(cards.type_filters.contains(&TypeFilter::Land));
+    assert_eq!(cards.controller, None);
+    assert!(cards.properties.contains(&FilterProp::Owned {
+        controller: ControllerRef::You
+    }));
+    assert!(!cards.properties.iter().any(|p| matches!(
+        p,
+        FilterProp::InAnyZone { zones } if zones.contains(&Zone::Battlefield)
+    )));
+    assert!(def.modifications.iter().any(
+        |m| matches!(m, ContinuousModification::AddSubtype { subtype } if subtype == "Desert")
+    ));
 }
 
-// Dune Chanter's full printed oracle text: the off-battlefield type-change line
-// must NOT produce any static claiming to cover it (see the test above), but
-// its sibling single-subject static ("Lands you control have '{T}: Add one
-// mana of any color.'") must still parse unchanged, and the activated mill
-// ability must still parse — proving the guard fixes in this PR are additive
-// (removing a silently-wrong parse) rather than a regression on the rest of
-// the card.
+// Dune Chanter's full printed oracle text: the Desert grant, the sibling
+// "Lands you control have '{T}: Add one mana of any color.'" static and the
+// activated mill ability all parse.
 #[test]
-fn parse_dune_chanter_full_oracle_gaps_off_battlefield_line_preserves_siblings() {
+fn parse_dune_chanter_full_oracle_parses_every_line() {
     let oracle = "Reach\nLands you control and land cards you own that aren't on the battlefield are Deserts in addition to their other types.\nLands you control have \"{T}: Add one mana of any color.\"\n{T}: Mill two cards. You gain 1 life for each land card milled this way.";
     let result = crate::parser::oracle::parse_oracle_text(
         oracle,
@@ -30655,16 +30666,13 @@ fn parse_dune_chanter_full_oracle_gaps_off_battlefield_line_preserves_siblings()
         &["Creature".to_string()],
         &[],
     );
-    let has_wrong_desert_static = result.statics.iter().any(|def| {
-        def.modifications.iter().any(
-            |m| matches!(m, ContinuousModification::AddSubtype { subtype } if subtype == "Desert"),
-        )
+    let has_desert_static = result.statics.iter().any(|def| {
+        matches!(def.affected, Some(TargetFilter::Or { .. }))
+            && def.modifications.iter().any(
+                |m| matches!(m, ContinuousModification::AddSubtype { subtype } if subtype == "Desert"),
+            )
     });
-    assert!(
-        !has_wrong_desert_static,
-        "must not claim the Desert grant at all until off-battlefield type-changing effects are realizable: {:?}",
-        result.statics
-    );
+    assert!(has_desert_static, "{:?}", result.statics);
 
     let has_mana_grant = result.statics.iter().any(|def| {
         matches!(def.affected, Some(TargetFilter::Typed(ref tf))

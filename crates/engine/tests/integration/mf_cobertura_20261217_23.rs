@@ -1766,3 +1766,54 @@ fn dovin_baan_emblem_caps_the_opponents_untap_at_two() {
 fn without_the_emblem_everything_untaps() {
     assert_eq!(dovin_untaps(false), (4, 4));
 }
+
+// ---------------------------------------------------------------------------
+// Dune Chanter — "Lands you control and land cards you own that aren't on the
+// battlefield are Deserts in addition to their other types." O sujeito duplo
+// (campo + cards fora do campo) não era lido e a linha inteira ficava de fora.
+// ---------------------------------------------------------------------------
+
+const DUNE_CHANTER: &str = "Reach\nLands you control and land cards you own that aren't on the battlefield are Deserts in addition to their other types.\nLands you control have \"{T}: Add one mana of any color.\"\n{T}: Mill two cards. You gain 1 life for each land card milled this way.";
+
+/// Planície no campo, Floresta na mão e no cemitério (de P0) e Montanha de P1
+/// no campo. Devolve quais delas são Desertos, nessa ordem.
+fn dune_deserts(chanter: bool) -> [bool; 4] {
+    use engine::game::zones::move_to_zone;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if chanter {
+        s.add_creature_from_oracle(P0, "Dune Chanter", 2, 3, DUNE_CHANTER);
+    }
+    let plains = s.add_basic_land(P0, ManaColor::White);
+    let in_hand = s.add_basic_land(P0, ManaColor::Green);
+    let in_yard = s.add_basic_land(P0, ManaColor::Green);
+    let theirs = s.add_basic_land(P1, ManaColor::Red);
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        let mut events = Vec::new();
+        move_to_zone(state, in_hand, Zone::Hand, &mut events);
+        move_to_zone(state, in_yard, Zone::Graveyard, &mut events);
+        state.layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(state);
+    }
+    let desert = |id: ObjectId| {
+        runner.state().objects[&id]
+            .card_types
+            .subtypes
+            .iter()
+            .any(|t| t == "Desert")
+    };
+    [desert(plains), desert(in_hand), desert(in_yard), desert(theirs)]
+}
+
+#[test]
+fn dune_chanter_makes_owned_lands_deserts_everywhere() {
+    assert_eq!(dune_deserts(true), [true, true, true, false]);
+}
+
+#[test]
+fn without_dune_chanter_no_land_is_a_desert() {
+    assert_eq!(dune_deserts(false), [false, false, false, false]);
+}
