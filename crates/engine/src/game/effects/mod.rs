@@ -22903,6 +22903,21 @@ fn forwarded_attach_host_is_iteration_member(ability: &ResolvedAbility) -> bool 
 fn ability_iterates_over_parent_target(ability: &ResolvedAbility) -> bool {
     effect_iterates_over_parent_target(&ability.effect)
         || forwarded_attach_host_is_iteration_member(ability)
+        || created_token_fights_iteration_member(ability)
+}
+
+/// CR 701.14a + CR 608.2c: "For each creature your opponents control, create a
+/// 4/4 … token. Each of those tokens fights a different one of those creatures"
+/// (Ezuri's Predation): the counted creatures are the loop's members, and each
+/// repetition's token fights that repetition's member — a different creature
+/// per token. The member is the `Fight` sub's opponent; the token created in
+/// the same repetition is the other fighter (`fight::resolve_fight_fighters`).
+pub(crate) fn created_token_fights_iteration_member(ability: &ResolvedAbility) -> bool {
+    matches!(ability.effect, Effect::Token { .. })
+        && ability
+            .sub_ability
+            .as_deref()
+            .is_some_and(crate::game::effects::fight::fights_created_token_with_member)
 }
 
 /// CR 608.2c: bind this iteration's member where the instruction names it: the
@@ -22914,6 +22929,13 @@ fn ability_iterates_over_parent_target(ability: &ResolvedAbility) -> bool {
 /// target. The single binding authority of both `repeat_for` driver sites (the
 /// first pass and the resumed iterations), so they cannot diverge.
 fn bind_iteration_member(ability: &mut ResolvedAbility, member: ObjectId) {
+    if created_token_fights_iteration_member(ability) {
+        if let Some(sub) = ability.sub_ability.as_deref_mut() {
+            sub.targets.clear();
+            sub.push_target(TargetRef::Object(member));
+        }
+        return;
+    }
     if effect_iterates_over_parent_target(&ability.effect)
         || !forwarded_attach_host_is_iteration_member(ability)
     {

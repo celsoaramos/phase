@@ -1807,6 +1807,46 @@ fn parse_linked_exile_mana_value_ref(input: &str) -> OracleResult<'_, QuantityRe
     ))
 }
 
+/// CR 607.2a + CR 613.4c: "the exiled card's power" read by a STATIC ability
+/// (Drach'Nyen: "Equipped creature ... gets +X/+0, where X is the exiled card's
+/// power"). A static has no cost-paid object (CR 608.2k governs abilities on the
+/// stack), so "the exiled card" there is the card the source's linked ability
+/// exiled — the source's linked-exile pile, whoever owns the card. Only the
+/// static P/T resolver calls this; abilities keep the cost-paid reading.
+pub(crate) fn parse_static_linked_exile_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let property = |i| {
+        alt((
+            value(ObjectProperty::Power, tag("power")),
+            value(ObjectProperty::Toughness, tag("toughness")),
+        ))
+        .parse(i)
+    };
+    let referent = |i| {
+        alt((
+            tag("the exiled creature card"),
+            tag("the exiled card"),
+            tag("the exiled creature"),
+        ))
+        .parse(i)
+    };
+    let (rest, prop) = alt((
+        preceded((referent, tag("'s ")), property),
+        terminated(preceded(tag("the "), property), (tag(" of "), referent)),
+    ))
+    .parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                AggregateFunction::Sum,
+                prop,
+                crate::types::ability::CardTypeSetSource::ExiledBySource,
+            )
+            .expect("statically valid property aggregate"),
+        ),
+    ))
+}
+
 /// CR 702.167c: The `And { [ExiledBySource, Owned { You }] }` filter shared by
 /// every craft-material / linked-exile reference. `ExiledBySource` resolves the
 /// source's linked-exile pool (which includes `ExileLinkKind::CraftMaterial`);
