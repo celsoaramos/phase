@@ -260,3 +260,59 @@ fn irencrag_feat_allows_exactly_one_more_spell() {
 fn without_irencrag_feat_both_spells_are_cast() {
     assert_eq!(casts_after_feat(false), (true, true));
 }
+
+// ---------------------------------------------------------------------------
+// The Akroan War — chapter II
+// ---------------------------------------------------------------------------
+
+const THE_AKROAN_WAR: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Gain control of target creature for as long as this Saga remains on the battlefield.\nII — Until your next turn, creatures your opponents control attack each combat if able.\nIII — Each tapped creature deals damage to itself equal to its power.";
+const AKROAN_WAR_II: &str = "Until your next turn, creatures your opponents control attack each combat if able.";
+
+#[test]
+fn the_akroan_war_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("The Akroan War", &[], &["Enchantment"], &["Saga"], THE_AKROAN_WAR),
+        Vec::<String>::new()
+    );
+}
+
+/// Whether the opponent may skip attacking on their turn after P0's chapter
+/// II effect (or with no effect at all).
+fn opponent_may_skip_attack(effect: bool) -> bool {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P1, "Opponent Bear", 2, 2);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Akroan War II", true, AKROAN_WAR_II)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    if effect {
+        assert!(try_cast(&mut runner, spell), "the chapter text is cast");
+        runner.advance_until_stack_empty();
+    }
+    runner.advance_to_combat();
+    assert!(
+        format!("{:?}", runner.state().waiting_for).starts_with("DeclareAttackers"),
+        "reach guard: P1 declares attackers, got {:?}",
+        runner.state().waiting_for
+    );
+    runner.declare_attackers(&[]).is_ok()
+}
+
+/// CR 508.1d: under chapter II the opponent's creature must attack.
+#[test]
+fn akroan_war_chapter_two_forces_the_opponents_creatures_to_attack() {
+    assert!(!opponent_may_skip_attack(true));
+}
+
+#[test]
+fn without_the_chapter_the_opponent_may_skip_attacking() {
+    assert!(opponent_may_skip_attack(false));
+}

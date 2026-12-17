@@ -2631,6 +2631,48 @@ fn try_parse_subject_restriction_clause(
                 entry_onset: ContinuousEffectOnset::WhenFollowed,
             });
         }
+        // CR 508.1d + CR 611.2c: "[subject] attack each combat if able" with no
+        // window of its own (The Akroan War chapter II: "Until your next turn,
+        // creatures your opponents control attack each combat if able"). Like the
+        // goad requirement pair above, the stated duration arrives on
+        // `ability.duration`; the subject stays a live filter (CR 611.2c — this
+        // is a rule effect, not a characteristic change).
+        if (
+            tag::<_, _, OracleError<'_>>("attack each combat if able"),
+            opt(tag(".")),
+            nom::combinator::eof,
+        )
+            .parse(predicate.trim())
+            .is_ok()
+        {
+            let application =
+                parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
+            let affected = static_affected_for_application(&application);
+            return Some(ParsedEffectClause {
+                history: Vec::new(),
+                damage_source_subject: None,
+                head_text: None,
+                optional_targeting: false,
+                unlowered_guard: None,
+                linked_exile_return: None,
+                effect: Effect::GenericEffect {
+                    static_abilities: vec![
+                        imperative::must_attack_static_definition().affected(affected)
+                    ],
+                    duration: None,
+                    target: application.target,
+                    end_cost: None,
+                },
+                distribute: None,
+                multi_target: application.multi_target,
+                duration: None,
+                sub_ability: None,
+                condition: None,
+                optional: application.is_optional,
+                unless_pay: None,
+                entry_onset: ContinuousEffectOnset::WhenFollowed,
+            });
+        }
         // CR 508.1d + CR 506.3 + CR 611.2c: the defender-bound `ForceAttack` form
         // with a BROADCAST subject — "creatures that player controls attack ~ if
         // able" (Gideon Jura).
