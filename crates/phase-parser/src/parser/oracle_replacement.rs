@@ -144,6 +144,30 @@ fn parse_replacement_line_inner(
     let normalized = replace_self_refs(&text, card_name);
     let norm_lower = normalized.to_lowercase();
 
+    // CR 113.6b: "As long as ~ is in your graveyard, <replacement>" (Dearly
+    // Departed) states the zone the replacement functions from. The body is a
+    // replacement on OTHER objects; the gate becomes `active_zones`, never a
+    // condition. A body that only names this object stays declined (it could
+    // never apply while the card sits in the graveyard).
+    if let Ok((rest, _)) = (
+        tag::<_, _, OracleError<'_>>("as long as "),
+        alt((tag("~"), tag("this creature"), tag("this card"))),
+        tag(" is in your graveyard, "),
+    )
+        .parse(norm_lower.as_str())
+    {
+        let body = &normalized[normalized.len() - rest.len()..];
+        let def = parse_replacement_line_inner(body, card_name, history)?;
+        if matches!(def.valid_card, None | Some(TargetFilter::SelfRef)) || !def.active_zones.is_empty()
+        {
+            return None;
+        }
+        return Some(
+            def.active_zones(vec![Zone::Graveyard])
+                .description(text.to_string()),
+        );
+    }
+
     // The printed Devour shape ("As ~ enters, you may sacrifice any number of
     // … . If you do, it enters with twice that many +1/+1 counters on it.")
     // reads both sentences into one replacement, so it dispatches above the
@@ -37112,13 +37136,15 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             })
         );
 
-        // CR 113.6b: Dearly Departed's graveyard gate is a functional-zone
-        // statement the replacement gate cannot carry — honest decline.
-        assert!(parse_replacement_line(
+        // CR 113.6b: Dearly Departed's graveyard gate is the zone the
+        // replacement functions from — `active_zones`, not a condition.
+        let gated = parse_replacement_line(
             "As long as ~ is in your graveyard, each Human creature you control enters with an additional +1/+1 counter on it.",
             "Dearly Departed",
         )
-        .is_none());
+        .expect("the graveyard-gated distributive line parses");
+        assert_eq!(gated.active_zones, vec![Zone::Graveyard]);
+        assert!(gated.condition.is_none(), "{gated:?}");
         let card = parse_oracle_text(
             "Flying\nAs long as this creature is in your graveyard, each Human creature you control enters with an additional +1/+1 counter on it.",
             "Dearly Departed",
@@ -37126,14 +37152,21 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Spirit".to_string()],
         );
-        assert!(card.replacements.is_empty(), "{:?}", card.replacements);
+        assert_eq!(card.replacements.len(), 1, "{:?}", card.replacements);
+        assert_eq!(card.replacements[0].active_zones, vec![Zone::Graveyard]);
         assert!(
             card.abilities
                 .iter()
-                .any(|a| a.effect.unimplemented_description().is_some()),
+                .all(|a| a.effect.unimplemented_description().is_none()),
             "{:?}",
             card.abilities
         );
+        // A self-only body never functions from the graveyard: still declined.
+        assert!(parse_replacement_line(
+            "As long as ~ is in your graveyard, ~ enters with an additional +1/+1 counter on it.",
+            "Dearly Departed",
+        )
+        .is_none());
         // Reach-guard: the gate-free distributive line parses.
         let free = parse_replacement_line(
             "Each Human creature you control enters with an additional +1/+1 counter on it.",

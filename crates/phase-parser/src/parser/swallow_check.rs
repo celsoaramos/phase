@@ -6737,6 +6737,12 @@ fn detect_condition_as_long_as(
     if any_static_has_attached_subject_qualifier_grant(parsed) {
         return;
     }
+    // CR 113.6b: "As long as ~ is in your graveyard, <replacement>" (Dearly
+    // Departed) is represented by the replacement's `active_zones`, the zone the
+    // ability functions from — not by a condition slot.
+    if any_replacement_functions_from_graveyard_gate(parsed) {
+        return;
+    }
     diagnostics.push(OracleDiagnostic::swallowed_clause(
         OracleSemanticFeature::ConditionAsLongAs.detector_label(),
         truncate(original, 140),
@@ -6764,6 +6770,19 @@ fn any_static_has_attached_subject_qualifier_grant(parsed: &ParsedAbilities) -> 
             .affected
             .as_ref()
             .is_some_and(target_filter_is_attached_subject)
+    })
+}
+
+/// CR 113.6b: a replacement whose description opens with "as long as … is in
+/// your graveyard" and whose `active_zones` is exactly the graveyard carries the
+/// gate as its functioning zone.
+fn any_replacement_functions_from_graveyard_gate(parsed: &ParsedAbilities) -> bool {
+    parsed.replacements.iter().any(|def| {
+        def.active_zones == [crate::types::zones::Zone::Graveyard]
+            && def.description.as_ref().is_some_and(|description| {
+                let lower = description.to_ascii_lowercase(); // allow-noncombinator: swallow detector marker scan on parsed replacement description
+                lower.starts_with("as long as ") && lower.contains(" is in your graveyard, ")
+            })
     })
 }
 
