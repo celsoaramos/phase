@@ -12959,6 +12959,7 @@ fn parse_effect_clause_with_damage_context_inner(
         if let Some(effect) = try_parse_enter_tapped_set_this_turn(
             TextPair::new(text, &original_lower),
             ctx.card_name.as_deref().unwrap_or(""),
+            ctx.stated_clause_duration.as_ref(),
         ) {
             let mut clause = parsed_clause(effect);
             peel_ctx.apply_optional(&mut clause.optional);
@@ -15978,6 +15979,31 @@ fn parse_effect_clause_inner_with_damage_context(
         .and_then(|duration| try_parse_standing_top_library_permission(tp.lower, duration))
     {
         return clause;
+    }
+
+    // CR 614.1d + CR 611.2a: "Until your next turn, creatures your opponents
+    // control enter tapped." (Cone of Cold) — the same floating enters-tapped
+    // replacement as "… enter tapped this turn", bounded by the peeled window.
+    if let Some(effect) = ctx
+        .stated_clause_duration
+        .as_ref()
+        .filter(|duration| {
+            matches!(
+                duration,
+                Duration::UntilNextTurnOf {
+                    player: PlayerScope::Controller
+                }
+            )
+        })
+        .and_then(|duration| {
+            try_parse_enter_tapped_set_this_turn(
+                tp,
+                ctx.card_name.as_deref().unwrap_or(""),
+                Some(duration),
+            )
+        })
+    {
+        return parsed_clause(effect);
     }
 
     // CR 606.3 + CR 304.5 + CR 602.5e + CR 611.2a + CR 611.2c: Duration-scoped
@@ -22191,11 +22217,25 @@ fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClaus
 /// continuous effect) so the resolver installs it globally and anchors
 /// `source_controller` to `ability.controller` — required for Nahiri's
 /// controller-relative "Lands you control" `valid_card` filter.
-fn try_parse_enter_tapped_set_this_turn(tp: TextPair<'_>, card_name: &str) -> Option<Effect> {
+fn try_parse_enter_tapped_set_this_turn(
+    tp: TextPair<'_>,
+    card_name: &str,
+    stated_duration: Option<&Duration>,
+) -> Option<Effect> {
     // CR 514.2: the trailing "this turn" is the effect duration, not part of the
-    // replacement body. Fail closed on any other (or absent) trailing duration.
+    // replacement body. Fail closed on any other (or absent) trailing duration —
+    // except the leading "Until your next turn," window (Cone of Cold), which the
+    // chain already peeled onto the ability; the resolver stamps that expiry
+    // from the ability's duration (`add_target_replacement`).
     let (body, dur) = strip_trailing_duration(tp.original);
-    if dur != Some(Duration::UntilEndOfTurn) {
+    let leading_next_turn = dur.is_none()
+        && matches!(
+            stated_duration,
+            Some(Duration::UntilNextTurnOf {
+                player: PlayerScope::Controller
+            })
+        );
+    if dur != Some(Duration::UntilEndOfTurn) && !leading_next_turn {
         return None;
     }
     // The replacement parser is the detector: it recognizes "[type] enter
@@ -22218,7 +22258,10 @@ fn try_parse_enter_tapped_set_this_turn(tp: TextPair<'_>, card_name: &str) -> Op
     }
     // CR 514.2: expire at this turn's cleanup. `source_controller` is left `None`
     // here — the resolver anchors it to `ability.controller` at install time.
-    def.expiry = Some(RestrictionExpiry::EndOfTurn);
+    // The leading next-turn window leaves `expiry` unset for the resolver.
+    if !leading_next_turn {
+        def.expiry = Some(RestrictionExpiry::EndOfTurn);
+    }
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
         target: TargetFilter::None,

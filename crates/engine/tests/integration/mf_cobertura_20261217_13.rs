@@ -316,3 +316,71 @@ fn akroan_war_chapter_two_forces_the_opponents_creatures_to_attack() {
 fn without_the_chapter_the_opponent_may_skip_attacking() {
     assert!(opponent_may_skip_attack(false));
 }
+
+// ---------------------------------------------------------------------------
+// Cone of Cold — "Until your next turn, creatures your opponents control
+// enter tapped."
+// ---------------------------------------------------------------------------
+
+const CONE_OF_COLD: &str = "Roll a d20.\n1—9 | Tap all creatures your opponents control.\n10—19 | Tap all creatures your opponents control. Those creatures don't untap during their controllers' next untap steps.\n20 | Tap all creatures your opponents control. Those creatures don't untap during their controllers' next untap steps. Until your next turn, creatures your opponents control enter tapped.";
+const ENTER_TAPPED_UNTIL_NEXT_TURN: &str = "Until your next turn, creatures your opponents control enter tapped.";
+
+#[test]
+fn cone_of_cold_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Cone of Cold", &[], &["Sorcery"], &[], CONE_OF_COLD),
+        Vec::<String>::new()
+    );
+}
+
+/// (P0's Saproling tapped, P1's Saproling tapped) after each player creates
+/// one, with or without the 20 result's enter-tapped effect.
+fn saprolings_tapped(effect: bool) -> (bool, bool) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let freeze = scenario
+        .add_spell_to_hand_from_oracle(P0, "Cone Twenty", true, ENTER_TAPPED_UNTIL_NEXT_TURN)
+        .with_mana_cost(free())
+        .id();
+    let tokens = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Spore Burst",
+            true,
+            "Each player creates a 1/1 green Saproling creature token.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    if effect {
+        assert!(try_cast(&mut runner, freeze), "the 20 result is cast");
+        runner.advance_until_stack_empty();
+        assert!(
+            format!("{:?}", runner.state()).contains("UntilPlayerNextTurn"),
+            "the replacement lasts until P0's next turn, not end of turn"
+        );
+    }
+    assert!(try_cast(&mut runner, tokens));
+    runner.advance_until_stack_empty();
+    let tapped = |owner| {
+        runner
+            .state()
+            .objects
+            .values()
+            .find(|o| o.zone == Zone::Battlefield && o.name == "Saproling" && o.controller == owner)
+            .expect("each player has a Saproling")
+            .tapped
+    };
+    (tapped(P0), tapped(P1))
+}
+
+/// CR 614.1d: the opponent's creature enters tapped; the caster's does not.
+#[test]
+fn cone_of_cold_twenty_taps_entering_opponent_creatures_only() {
+    assert_eq!(saprolings_tapped(true), (false, true));
+}
+
+#[test]
+fn without_the_effect_both_creatures_enter_untapped() {
+    assert_eq!(saprolings_tapped(false), (false, false));
+}
