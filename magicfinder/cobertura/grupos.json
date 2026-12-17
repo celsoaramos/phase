@@ -30,15 +30,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 3,
-   "frase": "each player shuffles their hand, graveyard, and all T they own into their library, then draws N cards. each player's life total becomes N",
-   "exemplo": "Each player shuffles their hand, graveyard, and all permanents they own into their library, then draws seven cards. Each player's life total becomes 7.",
-   "cartas": [
-    "Sway of the Stars"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 4,
    "frase": "up to N target card of the other type from your graveyard",
    "exemplo": "up to one target card of the other type from your graveyard",
@@ -99,15 +90,6 @@
     "Soulfire Eruption",
     "Tectonic Split",
     "Tempt with Mayhem"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 8,
-   "frase": "if damage would be dealt to ~, prevent that damage. when damage is prevented this way, ~ deals that much damage to any other target",
-   "exemplo": "If damage would be dealt to ~, prevent that damage. When damage is prevented this way, ~ deals that much damage to any other target.",
-   "cartas": [
-    "Phyrexian Vindicator"
    ],
    "tambem_em": []
   },
@@ -462,16 +444,6 @@
     "Seize the Spotlight",
     "Scrambleverse",
     "Inniaz, the Gale Force"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 55,
-   "frase": "choose T with different powers",
-   "exemplo": "choose creatures with different powers",
-   "cartas": [
-    "Sigarda's Vanguard",
-    "Sigardian Zealot"
    ],
    "tambem_em": []
   },
@@ -3621,15 +3593,6 @@
    "exemplo": "deal damage to each creature equal to the number of artifacts that were put into graveyards from the battlefield",
    "cartas": [
     "Structural Assault"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 456,
-   "frase": "deal damage to the player equal to the number of T tapped this way",
-   "exemplo": "deal damage to the player equal to the number of creatures tapped this way",
-   "cartas": [
-    "Angel's Trumpet"
    ],
    "tambem_em": []
   },

@@ -15,8 +15,8 @@
   },
   {
    "carta": "Corrupted Grafstone",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Battle at the Helvault",
@@ -25,13 +25,13 @@
   },
   {
    "carta": "Way of the Mind Sculptor",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Ruric Thar, Magecrusher",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Quicksilver Elemental",
@@ -62,13 +62,13 @@
   },
   {
    "carta": "Outlaws' Merriment",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Nils, Discipline Enforcer",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Champions of Minas Tirith",
@@ -136,8 +136,8 @@
   },
   {
    "carta": "Elminster",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Key to the Archive",
@@ -183,8 +183,8 @@
   },
   {
    "carta": "Afterlife from the Loam",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Nazahn, Revered Bladesmith",
@@ -286,8 +286,9 @@
   },
   {
    "carta": "Boxing Ring",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "aberta",
+   "motivo": "o motor publicado não acusa lacuna, mas joga ERRADO: \"fights up to one target creature you don't control with the same mana value\" perde o \"with the same mana value\" (o resto do alvo da luta é descartado calado em parse_fight_target) e luta com qualquer criatura do oponente; falta o comparativo elíptico de valor de mana contra a criatura que entrou",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "The Legend of Yangchen",
@@ -307,8 +308,8 @@
   },
   {
    "carta": "Vexing Radgull",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "The Caretaker",
@@ -322,8 +323,8 @@
   },
   {
    "carta": "Titans' Nest",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Thieving Varmint",
@@ -342,8 +343,8 @@
   },
   {
    "carta": "Seifer, Balamb Rival",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Siona, Captain of the Pyleas",
@@ -353,13 +354,13 @@
   },
   {
    "carta": "Chandra, Fire Artisan",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Regenerations Restored",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Jaya Ballard",
@@ -408,8 +409,9 @@
   },
   {
    "carta": "Sway of the Stars",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Gale, Waterdeep Prodigy",
@@ -593,8 +595,10 @@
   },
   {
    "carta": "Phyrexian Vindicator",
-   "estado": "aberta",
-   "grupo": 8
+   "estado": "bloqueada",
+   "grupo": 8,
+   "branch": "card/mf-cobertura-20261217-16",
+   "motivo": "\"When damage is prevented this way, ~ deals that much damage to any other target\": a continuação de uma prevenção ESTÁTICA vira execute da substituição, que não escolhe alvo; falta o gatilho reflexivo (CR 603.12) com alvo depois da prevenção"
   },
   {
    "carta": "Gyome, Master Chef",
@@ -992,13 +996,17 @@
   },
   {
    "carta": "Sigarda's Vanguard",
-   "estado": "aberta",
-   "grupo": 55
+   "estado": "bloqueada",
+   "grupo": 55,
+   "branch": "card/mf-cobertura-20261217-16",
+   "motivo": "\"choose any number of creatures with different powers\": a escolha sem alvo (ChooseObjectsIntoTrackedSet / WaitingFor::ChooseObjectsSelection) não tem restrição de poderes distintos; falta a restrição no prompt, na lista de ações legais e na conferência da resposta"
   },
   {
    "carta": "Sigardian Zealot",
-   "estado": "aberta",
-   "grupo": 55
+   "estado": "bloqueada",
+   "grupo": 55,
+   "branch": "card/mf-cobertura-20261217-16",
+   "motivo": "\"choose any number of creatures with different powers\": a escolha sem alvo (ChooseObjectsIntoTrackedSet / WaitingFor::ChooseObjectsSelection) não tem restrição de poderes distintos; falta a restrição no prompt, na lista de ações legais e na conferência da resposta"
   },
   {
    "carta": "Oscorp Industries",
@@ -3002,8 +3010,9 @@
   },
   {
    "carta": "Angel's Trumpet",
-   "estado": "aberta",
-   "grupo": 456
+   "estado": "corrigida",
+   "grupo": 456,
+   "branch": "card/mf-cobertura-20261217-16"
   },
   {
    "carta": "Pygmy Hippo",
