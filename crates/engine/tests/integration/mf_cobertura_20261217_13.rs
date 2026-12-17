@@ -101,10 +101,6 @@ fn free() -> ManaCost {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Melira, Sylvok Outcast — "You can't get poison counters." (CR 122.1 +
-// CR 614.17). The other two lines already played.
-// ---------------------------------------------------------------------------
 
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
@@ -113,10 +109,6 @@ fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Turn the Tables — "All combat damage that would be dealt to you this turn is
-// dealt to target attacking creature instead." (CR 614.9 + CR 611.2a)
-// ---------------------------------------------------------------------------
 
 
 // ---------------------------------------------------------------------------
