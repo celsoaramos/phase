@@ -76,9 +76,10 @@ use super::lower::{
     resolve_populated_unsuspect_anaphors, resolve_those_tokens_anaphors,
     rewire_result_anchored_subchain, rewrite_counter_instead_target_from_antecedent,
     rewrite_else_event_context_to_stable, rewrite_else_parent_target_to_self_ref,
-    rewrite_player_anaphor_targets_in_definition, rewrite_those_tokens_from_antecedent,
-    rewrite_two_target_counter_chain, target_choice_timing_for_clause,
-    thread_chosen_damage_source_into_oneshot_effects, timed_clause_sub_chain,
+    rewrite_player_anaphor_targets_in_definition, rewrite_target_subject_damage_sacrifice_anaphor,
+    rewrite_those_tokens_from_antecedent, rewrite_two_target_counter_chain,
+    target_choice_timing_for_clause, thread_chosen_damage_source_into_oneshot_effects,
+    timed_clause_sub_chain,
 };
 use super::sequence::{
     apply_clause_continuation, clause_is_dig_lookback_transparent, def_bears_retargetable_copy,
@@ -5850,6 +5851,9 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // ParentTarget anaphor to chain slot 0 and bind its condition subject to the
     // same slot under most-recent-only propagation.
     rewrite_two_target_counter_chain(&mut result);
+    // CR 608.2c + CR 120.1: "<target creature> deals damage … Then sacrifice it"
+    // sacrifices the subject (slot 0), not the damage recipient (Burn Together).
+    rewrite_target_subject_damage_sacrifice_anaphor(&mut result);
     // CR 608.2c + CR 608.2b: resolve a chained tap/untap anaphor against a
     // SelfRef-subject head (The Incredible Hulk's "untap him") — rewrite its
     // ParentTarget to SelfRef so it binds the source, while a real/optional

@@ -9,7 +9,7 @@ use nom::combinator::{
     verify,
 };
 use nom::error::ParseError;
-use nom::multi::{many0, many1, many_till, separated_list0};
+use nom::multi::{many0, many1, many_till, separated_list0, separated_list1};
 use nom::sequence::{pair, preceded, terminated};
 use nom::Parser;
 
@@ -2346,7 +2346,10 @@ fn parse_return_for_each_count(target_text: &str, dest_remainder: &str) -> Optio
     alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
         .parse(target_lower.as_str())
         .ok()?;
-    let remainder = dest_remainder.trim().trim_end_matches('.').to_ascii_lowercase();
+    let remainder = dest_remainder
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     let (tail, _) = tag::<_, _, OracleError<'_>>("for each ")
         .parse(remainder.as_str())
         .ok()?;
@@ -12535,6 +12538,123 @@ fn parse_shuffle_origin_zones(input: &str) -> nom::IResult<&str, Vec<Zone>, Orac
     .parse(input)
 }
 
+/// CR 701.24c + CR 400.3: one operand of a serial shuffle subject list — a
+/// whole private zone of the acting player or every permanent they own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SerialShuffleOperand {
+    Zone(Zone),
+    OwnedPermanents,
+}
+
+fn parse_serial_shuffle_operand(
+    input: &str,
+) -> nom::IResult<&str, SerialShuffleOperand, OracleError<'_>> {
+    alt((
+        value(
+            SerialShuffleOperand::OwnedPermanents,
+            (
+                tag("all permanents "),
+                alt((tag("they own"), tag("you own"))),
+            ),
+        ),
+        value(SerialShuffleOperand::Zone(Zone::Hand), tag("hand")),
+        value(
+            SerialShuffleOperand::Zone(Zone::Graveyard),
+            tag("graveyard"),
+        ),
+    ))
+    .parse(input)
+}
+
+/// "<a>, <b>, and <c>" — the Oxford-comma operand list of a serial shuffle
+/// subject (Sway of the Stars: "their hand, graveyard, and all permanents they
+/// own").
+fn parse_serial_shuffle_operands(
+    input: &str,
+) -> nom::IResult<&str, Vec<SerialShuffleOperand>, OracleError<'_>> {
+    separated_list1(
+        alt((tag(", and "), tag(", "))),
+        parse_serial_shuffle_operand,
+    )
+    .parse(input)
+}
+
+/// CR 701.24c + CR 400.3: the head of a serial shuffle subject cut at a comma
+/// ("shuffles their hand" / "shuffles their hand, graveyard") — the clause
+/// splitter must keep the rest of the list ("graveyard, and all permanents they
+/// own into their library") in the same clause. True when the head is such a
+/// list and the remainder continues it up to "into", and the whole list names
+/// the battlefield (a zone-only list keeps its old split).
+pub(super) fn continues_serial_shuffle_subjects(current: &str, remainder: &str) -> bool {
+    let head = nom_primitives::scan_last_at_word_boundaries(current, |input| {
+        let (input, _) = (
+            tag("shuffle"),
+            opt(tag("s")),
+            tag(" "),
+            parse_possessive_determiner,
+            tag(" "),
+        )
+            .parse(input)?;
+        let (input, operands) =
+            separated_list1(tag(", "), parse_serial_shuffle_operand).parse(input)?;
+        let (input, _) = opt(tag(",")).parse(input)?;
+        let (input, _) = eof(input)?;
+        Ok((input, operands))
+    });
+    let Some((head_operands, _)) = head else {
+        return false;
+    };
+    let tail = (
+        opt(tag::<_, _, OracleError<'_>>("and ")),
+        parse_serial_shuffle_operands,
+        tag(" into "),
+    )
+        .parse(remainder);
+    let Ok((_, (_, tail_operands, _))) = tail else {
+        return false;
+    };
+    head_operands
+        .iter()
+        .chain(tail_operands.iter())
+        .any(|operand| *operand == SerialShuffleOperand::OwnedPermanents)
+}
+
+/// CR 701.24c + CR 400.3: "shuffle <possessive> hand, graveyard, and all
+/// permanents they own into <possessive> library" (Sway of the Stars) — every
+/// operand lowers into one `TargetFilter::Or`, the same union The Great Aurora
+/// uses, so `ChangeZoneAll` freezes one complete population.
+fn parse_serial_subjects_to_library(lower: &str) -> Option<TargetFilter> {
+    let (input, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower).ok()?;
+    let (input, _) = parse_possessive_determiner(input).ok()?;
+    let (input, _) = tag::<_, _, OracleError<'_>>(" ").parse(input).ok()?;
+    let (input, operands) = parse_serial_shuffle_operands(input).ok()?;
+    let (input, _) = tag::<_, _, OracleError<'_>>(" into ").parse(input).ok()?;
+    let (input, _) = parse_possessive_determiner(input).ok()?;
+    let (input, _) = tag::<_, _, OracleError<'_>>(" library").parse(input).ok()?;
+    let (_, _) = eof::<_, OracleError<'_>>(input.trim_end_matches('.')).ok()?;
+    if operands.len() < 3 || !operands.contains(&SerialShuffleOperand::OwnedPermanents) {
+        return None;
+    }
+    let filters = operands
+        .iter()
+        .map(|operand| match operand {
+            SerialShuffleOperand::Zone(zone) => TargetFilter::Typed(TypedFilter {
+                type_filters: vec![],
+                controller: Some(ControllerRef::You),
+                properties: vec![FilterProp::InZone { zone: *zone }],
+            }),
+            SerialShuffleOperand::OwnedPermanents => TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Permanent],
+                controller: None,
+                properties: vec![FilterProp::Owned {
+                    controller: ControllerRef::ScopedPlayer,
+                }],
+            }),
+        })
+        .collect();
+    Some(TargetFilter::Or { filters })
+}
+
 /// CR 701.24c + CR 400.3: parse a compound all-subject shuffle whose operands
 /// span a private zone and the battlefield (The Great Aurora class). The two
 /// independently typed operands lower through one `TargetFilter::Or`, allowing
@@ -12911,7 +13031,9 @@ pub(super) fn parse_shuffle_ast(
     if let Some((origins, owner)) = parse_self_and_zones_to_library(lower) {
         return Some(ShuffleImperativeAst::SelfAndZonesToLibrary { origins, owner });
     }
-    if let Some(target) = parse_compound_all_subjects_to_library(lower) {
+    if let Some(target) = parse_compound_all_subjects_to_library(lower)
+        .or_else(|| parse_serial_subjects_to_library(lower))
+    {
         return Some(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
             target,
             origin: None,

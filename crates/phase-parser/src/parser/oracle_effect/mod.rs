@@ -43934,22 +43934,27 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     // CR 601.2: "[you may] cast up to N " — fixed prefix + count. The chain
     // parser strips a leading optional "you may" before imperative dispatch, so
     // the per-clause parser accepts both the printed and stripped forms here.
-    let (rest, _) = alt((tag::<_, _, E>("you may cast up to "), tag("cast up to ")))
+    let (rest, _) = alt((tag::<_, _, E>("you may cast "), tag("cast ")))
         .parse(lower)
         .ok()?;
-    // CR 608.2c (strict lowering): the shared cap authority refuses `0` and any
-    // literal too large for `count`. This used to be a bare `parse_number`
-    // followed by `count as u8`, which wrapped a printed "up to 300" to 44 — a
-    // silent rules error. An out-of-range literal now fails the parse and the
-    // clause falls through unlowered rather than casting a fabricated bound.
-    let (rest, count) = parse_representable_cast_count(rest).ok()?;
-    // This arm matched a printed "up to N", so the bound is stated — `Some`.
-    // `None` (unbounded "any number of spells") is produced only by the
-    // `ResolutionCastWindow` route, which does not pass through here.
-    let count = Some(count);
-    // `parse_number` leaves the trailing word boundary; consume the space
-    // before the candidate type phrase.
-    let (rest, _) = tag::<_, _, E>(" ").parse(rest).ok()?;
+    // CR 608.2g + CR 118.9: "cast any number of spells from your hand without
+    // paying their mana costs" (The Great Synthesis III, Aetherflux Conduit,
+    // Byode) is the same window with no printed cap — `count: None`.
+    let (rest, count) = if let Ok((after, _)) = tag::<_, _, E>("any number of ").parse(rest) {
+        (after, None)
+    } else {
+        let (rest, _) = tag::<_, _, E>("up to ").parse(rest).ok()?;
+        // CR 608.2c (strict lowering): the shared cap authority refuses `0` and any
+        // literal too large for `count`. This used to be a bare `parse_number`
+        // followed by `count as u8`, which wrapped a printed "up to 300" to 44 — a
+        // silent rules error. An out-of-range literal now fails the parse and the
+        // clause falls through unlowered rather than casting a fabricated bound.
+        let (rest, count) = parse_representable_cast_count(rest).ok()?;
+        // `parse_number` leaves the trailing word boundary; consume the space
+        // before the candidate type phrase.
+        let (rest, _) = tag::<_, _, E>(" ").parse(rest).ok()?;
+        (rest, Some(count))
+    };
 
     // CR 601.2a: candidate type phrase. Compose the union over the published
     // surface forms ("instant and/or sorcery", "instant or sorcery") plus the
@@ -50600,10 +50605,12 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
         && shuffle.sub_ability.as_deref().is_some_and(|draw| {
             matches!(
                 &*draw.effect,
+                // "then draws that many" (The Great Aurora) or a fixed count
+                // ("then draws seven cards" — Sway of the Stars).
                 Effect::Draw {
                     count: QuantityExpr::Ref {
                         qty: QuantityRef::EventContextAmount,
-                    },
+                    } | QuantityExpr::Fixed { .. },
                     target,
                 } if matches!(target, TargetFilter::Controller | TargetFilter::Any | TargetFilter::ScopedPlayer)
                     || target == move_target

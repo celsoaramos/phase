@@ -33506,18 +33506,20 @@ impl TargetFilter {
     }
 
     /// CR 608.2c + CR 701.24c: True only for the mixed-zone owner population
-    /// used by compound all-player shuffles. One operand is the iterated
-    /// player's hand; the other is every permanent that player owns. Ordinary
-    /// private-zone wheels retain explicit origins and do not use this shape.
+    /// used by compound all-player shuffles. The operands are the iterated
+    /// player's private zones (hand, graveyard) and every permanent that player
+    /// owns — at least one of each (The Great Aurora: hand + permanents; Sway
+    /// of the Stars: hand + graveyard + permanents). Ordinary private-zone
+    /// wheels retain explicit origins and do not use this shape.
     pub fn is_all_player_owner_shuffle_population(&self) -> bool {
         let TargetFilter::Or { filters } = self else {
             return false;
         };
-        if filters.len() != 2 {
+        if filters.len() < 2 {
             return false;
         }
 
-        let is_scoped_hand = |filter: &TargetFilter| {
+        let is_scoped_private_zone = |filter: &TargetFilter| {
             matches!(
                 filter,
                 TargetFilter::Typed(TypedFilter {
@@ -33525,7 +33527,12 @@ impl TargetFilter {
                     controller: Some(ControllerRef::ScopedPlayer),
                     properties,
                 }) if type_filters.is_empty()
-                    && properties.as_slice() == [FilterProp::InZone { zone: Zone::Hand }]
+                    && matches!(
+                        properties.as_slice(),
+                        [FilterProp::InZone {
+                            zone: Zone::Hand | Zone::Graveyard
+                        }]
+                    )
             )
         };
         let is_owned_permanent = |filter: &TargetFilter| {
@@ -33542,8 +33549,11 @@ impl TargetFilter {
             )
         };
 
-        (is_scoped_hand(&filters[0]) && is_owned_permanent(&filters[1]))
-            || (is_scoped_hand(&filters[1]) && is_owned_permanent(&filters[0]))
+        filters
+            .iter()
+            .all(|filter| is_scoped_private_zone(filter) || is_owned_permanent(filter))
+            && filters.iter().any(is_scoped_private_zone)
+            && filters.iter().any(is_owned_permanent)
     }
 
     /// CR 508.3d + CR 508.5a: True when this filter denotes a PLAYER population

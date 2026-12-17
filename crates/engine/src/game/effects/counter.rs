@@ -182,14 +182,24 @@ fn counter_trigger_event<'a>(
     state: &'a GameState,
     ability: &ResolvedAbility,
 ) -> Option<(&'a GameEvent, ObjectId)> {
-    let Effect::Counter {
-        target: TargetFilter::TriggeringSource | TargetFilter::ParentTarget,
-        ..
-    } = &ability.effect
-    else {
+    let Effect::Counter { target, .. } = &ability.effect else {
         return None;
     };
     let event = state.current_trigger_event.as_ref()?;
+    // CR 701.6a + CR 702.21a: a counter can only ever reach a stack object, so in a
+    // "whenever … becomes the target of a spell or ability" trigger the parser's
+    // `EventTarget` ("counter that spell or ability" — Amulet of Safekeeping,
+    // Frost Titan, Reality Smasher) names the TARGETER, never the targeted
+    // permanent or player. Reading it as the targeted object countered nothing:
+    // the opponent's ability resolved even though its controller declined to pay.
+    let reads_trigger_referent = match target {
+        TargetFilter::TriggeringSource | TargetFilter::ParentTarget => true,
+        TargetFilter::EventTarget => matches!(event, GameEvent::BecomesTarget { .. }),
+        _ => false,
+    };
+    if !reads_trigger_referent {
+        return None;
+    }
     // CR 608.2k: an ability-triggering observer ("that ability" — Strict
     // Proctor) counters the observed stack entry by its entry id.
     if let GameEvent::AbilityTriggered { stack_entry, .. } = event {

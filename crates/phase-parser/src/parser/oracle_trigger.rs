@@ -4225,6 +4225,14 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             rebind_immediate_parent_target_to_event_target(execute);
             demote_becomes_target_delayed_payloads(execute);
         }
+        // CR 303.4f + CR 608.2k: "Whenever a creature you control attacks alone,
+        // you may search your library for an Aura card that could enchant that
+        // creature, put it onto the battlefield attached to that creature"
+        // (Sovereigns of Lost Alara). With no target in the trigger, "that
+        // creature" is the attacker the event names.
+        if def.mode == TriggerMode::Attacks && def.valid_target.is_none() {
+            rebind_attack_aura_fetch_to_attacker(execute);
+        }
         if mode_carries_event_source_object(&def.mode)
             && !valid_target_blocks_event_source_lift(
                 &def.mode,
@@ -4859,6 +4867,54 @@ fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> 
         // different question (whether the quantity resolves at all).
         TriggerCondition::EventTime { .. } => None,
         _ => None,
+    }
+}
+
+/// CR 303.4f + CR 608.2k: in an untargeted attack trigger, the Aura-fetch chain's
+/// "that creature" (`CanEnchant { ParentTarget }` on the search, and the attach
+/// host) is the attacking creature (`TriggeringSource`). Stops at the first
+/// link that introduces a chosen object target.
+fn rebind_attack_aura_fetch_to_attacker(ability: &mut AbilityDefinition) {
+    let Effect::SearchLibrary { filter, .. } = ability.effect.as_mut() else {
+        return;
+    };
+    let mut rebound = false;
+    rebind_can_enchant_parent_target(filter, &mut rebound);
+    if !rebound {
+        return;
+    }
+    let mut node = ability.sub_ability.as_deref_mut();
+    while let Some(link) = node {
+        if introduces_chosen_object_target(link.effect.as_ref()) {
+            break;
+        }
+        if let Effect::Attach { target, .. } = link.effect.as_mut() {
+            if matches!(target, TargetFilter::ParentTarget) {
+                *target = TargetFilter::TriggeringSource;
+            }
+        }
+        node = link.sub_ability.as_deref_mut();
+    }
+}
+
+fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut bool) {
+    match filter {
+        TargetFilter::Typed(tf) => {
+            for prop in tf.properties.iter_mut() {
+                if let FilterProp::CanEnchant { target } = prop {
+                    if matches!(target.as_ref(), TargetFilter::ParentTarget) {
+                        **target = TargetFilter::TriggeringSource;
+                        *rebound = true;
+                    }
+                }
+            }
+        }
+        TargetFilter::Or { filters } | TargetFilter::And { filters } => {
+            for f in filters.iter_mut() {
+                rebind_can_enchant_parent_target(f, rebound);
+            }
+        }
+        _ => {}
     }
 }
 
