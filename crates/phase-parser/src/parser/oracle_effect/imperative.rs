@@ -648,6 +648,23 @@ fn parse_manifest_count_card_words(input: &str) -> OracleResult<'_, QuantityExpr
     .parse(input)
 }
 
+/// Fork (MagicFinder) — CR 701.40a: "manifest a number of cards from the top
+/// of your library equal to <quantity>" → the count, or `None` when the
+/// quantity tail is not a recognized quantity.
+fn parse_manifest_a_number_equal_to(lower: &str) -> Option<QuantityExpr> {
+    let (tail, _) = tag::<_, _, OracleError<'_>>(
+        "manifest a number of cards from the top of your library ",
+    )
+    .parse(lower.trim())
+    .ok()?;
+    let tail = tail.trim_end_matches('.').trim();
+    if tag::<_, _, OracleError<'_>>("equal to ").parse(tail).is_err() {
+        return None;
+    }
+    let qty = crate::parser::oracle_quantity::parse_quantity_ref(tail)?;
+    Some(QuantityExpr::Ref { qty })
+}
+
 fn parse_direct_manifest_clause<'a>(
     input: &'a str,
     ctx: &ParseContext,
@@ -18349,6 +18366,18 @@ pub(super) fn parse_imperative_family_ast(
                 .is_ok()
             {
                 Some(ImperativeFamilyAst::ManifestDread)
+            } else if let Some(count) = parse_manifest_a_number_equal_to(lower) {
+                // Fork (MagicFinder) — CR 701.40a + CR 701.40e: "manifest a
+                // number of cards from the top of your library equal to <X>"
+                // (Omarthis, Ghostfire Initiate) is the library-top manifest
+                // with a computed count.
+                Some(ImperativeFamilyAst::Manifest {
+                    target: TargetFilter::Controller,
+                    count,
+                    from_zone: None,
+                    object_source: None,
+                    enters_under: Some(ControllerRef::You),
+                })
             } else if tag::<_, _, OracleError<'_>>("manifest the top ")
                 .parse(lower)
                 .is_ok()

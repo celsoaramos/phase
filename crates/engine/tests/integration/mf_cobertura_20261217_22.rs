@@ -215,3 +215,78 @@ fn huatli_real_card_has_no_gap() {
     );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Omarthis, Ghostfire Initiate — "When Omarthis dies, manifest a number of
+// cards from the top of your library equal to the number of counters on it."
+// A contagem é a dos marcadores que ele tinha ao morrer (CR 701.40a/e).
+// ---------------------------------------------------------------------------
+
+const OMARTHIS_DIES: &str = "When Omarthis dies, manifest a number of cards from the top of your library equal to the number of counters on it.";
+
+fn omarthis_manifests(counters: u32) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Carta {i}"));
+    }
+    let omarthis = s
+        .add_creature_from_oracle(P0, "Omarthis", 0, 0, OMARTHIS_DIES)
+        .id();
+    s.with_counter(
+        omarthis,
+        engine::types::counter::CounterType::Plus1Plus1,
+        counters,
+    );
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Matar", false, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&kill].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kill,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![engine::types::ability::TargetRef::Object(omarthis)],
+            })
+            .expect("target");
+    }
+    answer_prompts(&mut runner);
+    answer_prompts(&mut runner);
+    let st = runner.state();
+    assert_eq!(st.objects[&omarthis].zone, Zone::Graveyard, "Omarthis morreu");
+    st.objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.face_down && o.controller == P0)
+        .count()
+}
+
+#[test]
+fn omarthis_manifests_one_card_per_counter() {
+    assert_eq!(omarthis_manifests(3), 3);
+}
+
+#[test]
+fn omarthis_without_counters_manifests_nothing() {
+    assert_eq!(omarthis_manifests(0), 0);
+}
+
+#[test]
+fn omarthis_real_text_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Omarthis, Ghostfire Initiate",
+        &[],
+        &["Legendary", "Creature"],
+        &["Spirit", "Monk"],
+        "Omarthis enters with X +1/+1 counters on it.\nWhenever you put one or more +1/+1 counters on another colorless creature, you may put a +1/+1 counter on Omarthis.\nWhen Omarthis dies, manifest a number of cards from the top of your library equal to the number of counters on it.",
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
