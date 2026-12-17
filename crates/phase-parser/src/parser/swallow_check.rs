@@ -6137,6 +6137,7 @@ fn detect_condition_if(
         matches!(
             m,
             StaticMode::MustAttack
+                | StaticMode::MustAttackDefender { .. }
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }

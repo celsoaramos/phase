@@ -2637,17 +2637,36 @@ fn try_parse_subject_restriction_clause(
         // goad requirement pair above, the stated duration arrives on
         // `ability.duration`; the subject stays a live filter (CR 611.2c — this
         // is a rule effect, not a characteristic change).
-        if (
-            tag::<_, _, OracleError<'_>>("attack each combat if able"),
+        // CR 508.1d + CR 508.1b: "attacks a player each combat if able" (Nahiri,
+        // the Unforgiving +1) requires an attack on SOME player, never a
+        // planeswalker or battle — `MustAttackDefender` over every player; the
+        // combat resolver keeps only the currently attackable ones, so the
+        // creature's own controller drops out and no attackable player means no
+        // requirement.
+        if let Ok((_, player_only)) = (
+            alt((tag::<_, _, OracleError<'_>>("attacks "), tag("attack "))),
+            map(opt(tag("a player ")), |o| o.is_some()),
+            tag("each combat if able"),
             opt(tag(".")),
             nom::combinator::eof,
         )
+            .map(|(_, player_only, _, _, _)| player_only)
             .parse(predicate.trim())
-            .is_ok()
         {
             let application =
                 parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
             let affected = static_affected_for_application(&application);
+            let requirement = if player_only {
+                let mode = StaticMode::MustAttackDefender {
+                    defender: crate::types::statics::RequiredDefender::Matching {
+                        filter: crate::types::ability::PlayerFilter::All,
+                    },
+                };
+                StaticDefinition::new(mode.clone())
+                    .modifications(vec![ContinuousModification::AddStaticMode { mode }])
+            } else {
+                imperative::must_attack_static_definition()
+            };
             return Some(ParsedEffectClause {
                 history: Vec::new(),
                 damage_source_subject: None,
@@ -2656,9 +2675,7 @@ fn try_parse_subject_restriction_clause(
                 unlowered_guard: None,
                 linked_exile_return: None,
                 effect: Effect::GenericEffect {
-                    static_abilities: vec![
-                        imperative::must_attack_static_definition().affected(affected)
-                    ],
+                    static_abilities: vec![requirement.affected(affected)],
                     duration: None,
                     target: application.target,
                     end_cost: None,

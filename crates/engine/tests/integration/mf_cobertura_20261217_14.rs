@@ -270,3 +270,88 @@ fn banes_contingency_scries_and_draws_when_the_spell_targets_my_commander() {
 fn banes_contingency_only_counters_when_the_spell_targets_another_creature() {
     assert_eq!(banes_contingency_vs_shock(false), (true, 0, false));
 }
+
+
+// ---------------------------------------------------------------------------
+// Nahiri, the Unforgiving — "[+1]: Until your next turn, up to one target
+// creature attacks a player each combat if able." (CR 508.1d + CR 508.1b)
+// ---------------------------------------------------------------------------
+
+const NAHIRI_THE_UNFORGIVING: &str = "Compleated ({R/W/P} can be paid with {R}, {W}, or 2 life. If life was paid, this planeswalker enters with two fewer loyalty counters.)\n[+1]: Until your next turn, up to one target creature attacks a player each combat if able.\n[+1]: Discard a card, then draw a card.\n[0]: Exile target creature or Equipment card with mana value less than Nahiri's loyalty from your graveyard. Create a token that's a copy of it. That token gains haste. Exile it at the beginning of the next end step.";
+const NAHIRI_PLUS_ONE: &str = "Until your next turn, up to one target creature attacks a player each combat if able.";
+
+#[test]
+fn nahiri_the_unforgiving_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Nahiri, the Unforgiving",
+            &["Compleated"],
+            &["Legendary", "Planeswalker"],
+            &["Nahiri"],
+            NAHIRI_THE_UNFORGIVING
+        ),
+        Vec::<String>::new()
+    );
+}
+
+#[derive(Clone, Copy)]
+enum BearAttack {
+    Nothing,
+    Planeswalker,
+    Player,
+}
+
+/// On the opponent's turn after P0's +1 (or without it), whether the engine
+/// accepts the given attack declaration by the opponent's Bear while P0
+/// controls a planeswalker.
+fn nahiri_accepts(effect: bool, attack: BearAttack) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let bear = scenario.add_creature(P1, "Opponent Bear", 2, 2).id();
+    let walker = scenario
+        .add_planeswalker_from_oracle(P0, "Practice Walker", "Practice", 5, "[+1]: You gain 1 life.")
+        .id();
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Nahiri Plus One", true, NAHIRI_PLUS_ONE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = P1;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    if effect {
+        runner.cast(spell).target_object(bear).resolve();
+    }
+    runner.advance_to_combat();
+    assert!(
+        format!("{:?}", runner.state().waiting_for).starts_with("DeclareAttackers"),
+        "reach guard: P1 declares attackers, got {:?}",
+        runner.state().waiting_for
+    );
+    let attacks = match attack {
+        BearAttack::Nothing => vec![],
+        BearAttack::Planeswalker => vec![(bear, AttackTarget::Planeswalker(walker))],
+        BearAttack::Player => vec![(bear, AttackTarget::Player(P0))],
+    };
+    runner.declare_attackers(&attacks).is_ok()
+}
+
+/// CR 508.1d: the creature must attack, and attacking the planeswalker does
+/// not satisfy "attacks a player".
+#[test]
+fn nahiri_plus_one_makes_the_creature_attack_a_player() {
+    assert!(!nahiri_accepts(true, BearAttack::Nothing));
+    assert!(!nahiri_accepts(true, BearAttack::Planeswalker));
+    assert!(nahiri_accepts(true, BearAttack::Player));
+}
+
+#[test]
+fn without_nahiri_the_creature_may_attack_anything_or_nothing() {
+    assert!(nahiri_accepts(false, BearAttack::Nothing));
+    assert!(nahiri_accepts(false, BearAttack::Planeswalker));
+    assert!(nahiri_accepts(false, BearAttack::Player));
+}
