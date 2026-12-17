@@ -3245,13 +3245,11 @@ pub(crate) fn event_referent_controller(state: &GameState, event: &GameEvent) ->
     // known. Sources under different controllers name nobody rather than one
     // of them by order.
     if let GameEvent::CombatDamageDealtToPlayer { source_amounts, .. } = event {
-        let mut controllers = source_amounts.iter().map(|(id, _)| {
-            crate::game::ability_utils::last_known_permanent_controller(state, *id)
-        });
+        let mut controllers = source_amounts
+            .iter()
+            .map(|(id, _)| crate::game::ability_utils::last_known_permanent_controller(state, *id));
         let first = controllers.next()??;
-        return controllers
-            .all(|c| c == Some(first))
-            .then_some(first);
+        return controllers.all(|c| c == Some(first)).then_some(first);
     }
     let id = extract_source_from_event(event)?;
     // CR 400.7 + CR 509.3a: a narrowed block firing carries the blocker

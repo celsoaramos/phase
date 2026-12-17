@@ -303,6 +303,13 @@ fn comma_inside_if_creature_subtype_list(lower: &str, comma_idx: usize) -> bool 
         // inside a control-presence condition.
         || controls_type_span(lower, after_prefix)
             .is_some_and(|(start, end)| (start..end).contains(&comma_idx))
+        // CR 608.2c: the article-led serial form "if you control a God, a
+        // Demigod, or a legendary enchantment, you gain 1 life" (Altar of the
+        // Pantheon). The disjunctive control reader is the authority on where
+        // that list ends; it never consumes the comma after a one-type
+        // condition, so that comma still splits.
+        || nom_condition::parse_you_control_a(after_prefix)
+            .is_ok_and(|(rest, _)| comma_idx < lower.len() - rest.len())
 }
 
 /// CR 205.3m: the byte span of a CLOSED subtype list ("a Fish, Octopus, …, or
@@ -5200,13 +5207,15 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
         let counter_gate = if keyword.is_none() {
             parse_counter_threshold(keyword_str)
                 .filter(|&(_, _, _, consumed)| consumed == keyword_str.len())
-                .map(|(comparator, count, counter_type, _)| {
-                    AbilityCondition::ConditionInstead {
+                .map(
+                    |(comparator, count, counter_type, _)| AbilityCondition::ConditionInstead {
                         inner: Box::new(AbilityCondition::TargetMatchesFilter {
                             filter: TargetFilter::Typed(TypedFilter {
                                 properties: vec![FilterProp::Counters {
-                                    counters: counter_type
-                                        .map_or(crate::types::counter::CounterMatch::Any, crate::types::counter::CounterMatch::OfType),
+                                    counters: counter_type.map_or(
+                                        crate::types::counter::CounterMatch::Any,
+                                        crate::types::counter::CounterMatch::OfType,
+                                    ),
                                     comparator,
                                     count: QuantityExpr::Fixed { value: count },
                                 }],
@@ -5216,8 +5225,8 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
                             subject_slot: None,
                             subject: ObjectScope::Target,
                         }),
-                    }
-                })
+                    },
+                )
         } else {
             None
         };
@@ -5272,8 +5281,8 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
     // parsing dispatch — the condition has already been parsed above.
     let body = body.strip_suffix(" instead.").unwrap_or(body); // allow-noncombinator: effect-body suffix cleanup
     let body = body.strip_suffix(" instead").unwrap_or(body); // allow-noncombinator: effect-body suffix cleanup
-    // The counter gate keeps "it": its body ("it gains double strike …") names
-    // the gated target, and the pronoun is what binds it there.
+                                                              // The counter gate keeps "it": its body ("it gains double strike …") names
+                                                              // the gated target, and the pronoun is what binds it there.
     let body = if matches!(condition, AbilityCondition::ConditionInstead { .. }) {
         body
     } else {
@@ -5561,7 +5570,10 @@ fn build_zone_change_past_counter_condition(
             destination,
             filter: TargetFilter::Typed(TypedFilter::default().properties(vec![
                 FilterProp::Counters {
-                    counters: counter_type.map_or(crate::types::counter::CounterMatch::Any, crate::types::counter::CounterMatch::OfType),
+                    counters: counter_type.map_or(
+                        crate::types::counter::CounterMatch::Any,
+                        crate::types::counter::CounterMatch::OfType,
+                    ),
                     comparator,
                     count: QuantityExpr::Fixed { value: threshold },
                 },
@@ -14190,7 +14202,8 @@ mod tests {
             "the counter gate keeps the pronoun that names the target: {kept:?}"
         );
 
-        let text = "If that creature has power 4 or greater, it gains first strike until end of turn.";
+        let text =
+            "If that creature has power 4 or greater, it gains first strike until end of turn.";
         let strip = strip_target_keyword_instead(text);
         assert!(
             matches!(strip, KeywordConditionStrip::UnknownKeyword),

@@ -285,8 +285,12 @@ fn kitesail_larcenist(remove: bool) -> (bool, bool, bool) {
     engine::game::layers::evaluate_layers(runner.state_mut());
     let obj = &runner.state().objects[&victim];
     (
-        obj.card_types.core_types.contains(&engine::types::card_type::CoreType::Creature),
-        obj.card_types.core_types.contains(&engine::types::card_type::CoreType::Artifact),
+        obj.card_types
+            .core_types
+            .contains(&engine::types::card_type::CoreType::Creature),
+        obj.card_types
+            .core_types
+            .contains(&engine::types::card_type::CoreType::Artifact),
         obj.card_types.subtypes.iter().any(|s| s == "Treasure"),
     )
 }
@@ -380,10 +384,7 @@ fn nelly_borca(defender: engine::types::player::PlayerId) -> (usize, usize, usiz
 /// controller of the creature, each draw a card; P2 draws nothing.
 #[test]
 fn nelly_borca_you_and_the_attacking_controller_each_draw() {
-    assert_eq!(
-        nelly_borca(engine::types::player::PlayerId(2)),
-        (1, 1, 0)
-    );
+    assert_eq!(nelly_borca(engine::types::player::PlayerId(2)), (1, 1, 0));
 }
 
 /// Control: P1's creature damages P0, who isn't P0's opponent: no trigger.
@@ -422,8 +423,12 @@ fn loamcrafter_faun(lands: usize) -> (usize, usize, bool) {
     let shock = scenario
         .add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.")
         .id();
-    let g1 = scenario.add_creature_to_graveyard(P0, "Grave Bear", 2, 2).id();
-    let g2 = scenario.add_creature_to_graveyard(P0, "Grave Ogre", 3, 3).id();
+    let g1 = scenario
+        .add_creature_to_graveyard(P0, "Grave Bear", 2, 2)
+        .id();
+    let g2 = scenario
+        .add_creature_to_graveyard(P0, "Grave Ogre", 3, 3)
+        .id();
     let sorcery = scenario
         .add_spell_to_graveyard(P0, "Grave Sorcery", false)
         .id();
@@ -504,17 +509,76 @@ fn loamcrafter_faun_declining_returns_nothing() {
     assert_eq!(loamcrafter_faun(0), (0, 0, true));
 }
 
+// ---------------------------------------------------------------------------
+// Altar of the Pantheon
+// ---------------------------------------------------------------------------
+
+const ALTAR_OF_THE_PANTHEON: &str = "Your devotion to each color and each combination of colors is increased by one.\n{T}: Add one mana of any color. If you control a God, a Demigod, or a legendary enchantment, you gain 1 life.";
+
+/// The mana ability alone (the devotion line is the open gap): its serial
+/// "a God, a Demigod, or a legendary enchantment" condition parses.
 #[test]
-fn zz_probe_gaps() {
-    let cards: &[(&str, &[&str], &[&str], &[&str], &str)] = &[
-        ("Nelly Borca, Impulsive Accuser", &["Vigilance"], &["Legendary", "Creature"], &["Human", "Detective"], "Vigilance\nWhenever Nelly Borca attacks, suspect target creature. Then goad all suspected creatures. (A suspected creature has menace and can't block.)\nWhenever one or more creatures an opponent controls deal combat damage to one or more of your opponents, you and the controller of those creatures each draw a card."),
-        ("Cait, Cage Brawler", &[], &["Legendary", "Creature"], &["Human", "Warrior"], "During your turn, Cait has indestructible.\nWhenever Cait attacks, you and defending player each draw a card, then discard a card. Put two +1/+1 counters on Cait if you discarded the card with the greatest mana value among those cards or tied for greatest."),
-        ("Loamcrafter Faun", &[], &["Creature"], &["Satyr", "Druid"], "When this creature enters, you may discard one or more land cards. When you do, return up to that many target nonland permanent cards from your graveyard to your hand."),
-        ("Scriv, the Obligator", &["Flying", "Deathtouch"], &["Legendary", "Creature"], &["Inkling", "Bird"], "Flying, deathtouch\nWhenever Scriv enters or attacks, create a white Aura enchantment token named Contract attached to target creature an opponent controls. The token has enchant creature and \"Whenever enchanted creature attacks, it gets +2/+0 until end of turn if it's attacking one of your opponents. Otherwise, its controller loses 2 life.\""),
-    ];
-    let p = engine::parser::parse_oracle_text(cards[0].4, cards[0].0, &[], &["Creature".to_string()], &[]);
-    eprintln!("NELLY {:?}", p.triggers.last());
-    for (n, k, t, s, o) in cards {
-        eprintln!("PROBE {n}: {:?}", gaps_with_subtypes(n, k, t, s, o));
+fn altar_of_the_pantheon_mana_ability_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Altar of the Pantheon",
+        &[],
+        &["Artifact"],
+        &[],
+        "{T}: Add one mana of any color. If you control a God, a Demigod, or a legendary enchantment, you gain 1 life.",
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// The full card keeps the devotion line as its only gap.
+#[test]
+fn altar_of_the_pantheon_only_the_devotion_line_is_open() {
+    let gaps = gaps_with_subtypes(
+        "Altar of the Pantheon",
+        &[],
+        &["Artifact"],
+        &[],
+        ALTAR_OF_THE_PANTHEON,
+    );
+    assert_eq!(gaps, vec!["Effect:unknown".to_string()]);
+}
+
+/// P0 controls Altar of the Pantheon and `other` (an enchantment, legendary
+/// when `legendary`). Taps the Altar for mana. Returns P0's life gained.
+fn altar_of_the_pantheon(legendary: bool) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let altar = scenario
+        .add_artifact_from_oracle(
+            P0,
+            "Altar of the Pantheon",
+            "{T}: Add one mana of any color. If you control a God, a Demigod, or a legendary enchantment, you gain 1 life.",
+        )
+        .id();
+    let mut other = scenario.add_enchantment_from_oracle(P0, "Shrine", "");
+    if legendary {
+        other.as_legendary();
     }
+    let mut runner = scenario.build();
+    let life = runner.state().players[0].life;
+    let selection =
+        engine::game::mana_sources::activatable_mana_source_selections(runner.state(), P0)
+            .into_iter()
+            .find(|row| row.source.object_id == altar)
+            .expect("the Altar's mana ability is offered");
+    let tap = GameAction::ActivateManaSource { selection };
+    runner.act(tap).expect("tap the Altar for mana");
+    settle(&mut runner);
+    runner.state().players[0].life - life
+}
+
+/// With a legendary enchantment, tapping the Altar gains 1 life.
+#[test]
+fn altar_of_the_pantheon_gains_life_with_a_legendary_enchantment() {
+    assert_eq!(altar_of_the_pantheon(true), 1);
+}
+
+/// Control: a nonlegendary enchantment is none of the three: no life.
+#[test]
+fn altar_of_the_pantheon_without_one_gains_nothing() {
+    assert_eq!(altar_of_the_pantheon(false), 0);
 }

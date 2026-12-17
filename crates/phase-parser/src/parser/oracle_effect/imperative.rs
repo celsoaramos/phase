@@ -652,13 +652,15 @@ fn parse_manifest_count_card_words(input: &str) -> OracleResult<'_, QuantityExpr
 /// of your library equal to <quantity>" → the count, or `None` when the
 /// quantity tail is not a recognized quantity.
 fn parse_manifest_a_number_equal_to(lower: &str) -> Option<QuantityExpr> {
-    let (tail, _) = tag::<_, _, OracleError<'_>>(
-        "manifest a number of cards from the top of your library ",
-    )
-    .parse(lower.trim())
-    .ok()?;
+    let (tail, _) =
+        tag::<_, _, OracleError<'_>>("manifest a number of cards from the top of your library ")
+            .parse(lower.trim())
+            .ok()?;
     let tail = tail.trim_end_matches('.').trim();
-    if tag::<_, _, OracleError<'_>>("equal to ").parse(tail).is_err() {
+    if tag::<_, _, OracleError<'_>>("equal to ")
+        .parse(tail)
+        .is_err()
+    {
         return None;
     }
     let qty = crate::parser::oracle_quantity::parse_quantity_ref(tail)?;
@@ -19408,7 +19410,10 @@ fn parse_exchange_slot(phrase: &str) -> Option<(TargetFilter, Option<MultiTarget
     }
     // Fork (MagicFinder): the normalized self-reference "~" (Conjured
     // Currency: "exchange control of this enchantment and target …").
-    if all_consuming(tag::<_, _, OracleError<'_>>("~")).parse(phrase.trim()).is_ok() {
+    if all_consuming(tag::<_, _, OracleError<'_>>("~"))
+        .parse(phrase.trim())
+        .is_ok()
+    {
         return Some((TargetFilter::SelfRef, None));
     }
 
