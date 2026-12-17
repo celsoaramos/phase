@@ -27152,6 +27152,47 @@ fn try_parse_return_one_put_into_graveyard_this_way(
 /// the graveyard (a card that went elsewhere, or a token, is not returned).
 fn try_parse_return_each_put_into_graveyard_this_way(text: &str) -> Option<Effect> {
     let lower = text.to_lowercase();
+    // Fork (MagicFinder) — CR 608.2c + CR 400.7: "return all cards in your
+    // graveyard destroyed this way to the battlefield" (Cleansing Meditation's
+    // threshold mode): the destroyed cards that are now in YOUR graveyard come
+    // back under their owner's (your) control; an opponent's destroyed card is
+    // in their graveyard and stays there.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("return all cards in your graveyard destroyed this way"),
+        tag(" to the battlefield"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return Some(Effect::ChangeZoneAll {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            origin: Some(Zone::Graveyard),
+            destination: Zone::Battlefield,
+            target: TargetFilter::And {
+                filters: vec![
+                    TargetFilter::TrackedSet {
+                        id: crate::types::identifiers::TrackedSetId(0),
+                    },
+                    TargetFilter::Typed(TypedFilter::default().properties(vec![
+                        FilterProp::Owned {
+                            controller: ControllerRef::You,
+                        },
+                    ])),
+                ],
+            },
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            host_restriction: None,
+            face_down_profile: None,
+            library_position: None,
+            library_shuffle: Default::default(),
+            random_order: false,
+        });
+    }
     all_consuming((
         tag::<_, _, OracleError<'_>>("return "),
         alt((

@@ -349,3 +349,61 @@ fn elder_brain_with_an_empty_hand_draws_nothing() {
     assert_eq!(elder_brain_attack(0), (0, 0, 5));
 }
 
+
+// ---------------------------------------------------------------------------
+// Cleansing Meditation — "Destroy all enchantments. Threshold — If there are
+// seven or more cards in your graveyard, instead destroy all enchantments, then
+// return all cards in your graveyard destroyed this way to the battlefield."
+// (CR 207.2c threshold ability word + CR 608.2c + CR 400.7)
+// ---------------------------------------------------------------------------
+
+const CLEANSING_MEDITATION: &str = "Destroy all enchantments.\nThreshold — If there are seven or more cards in your graveyard, instead destroy all enchantments, then return all cards in your graveyard destroyed this way to the battlefield.";
+
+#[test]
+fn cleansing_meditation_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Cleansing Meditation",
+        &[],
+        &["Sorcery"],
+        &[],
+        CLEANSING_MEDITATION,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Returns (zone of my enchantment, zone of the opponent's enchantment).
+fn cleansing_meditation(graveyard: usize) -> (Zone, Zone) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let mine = scenario
+        .add_enchantment_from_oracle(P0, "My Enchantment", "")
+        .id();
+    let theirs = scenario
+        .add_enchantment_from_oracle(P1, "Their Enchantment", "")
+        .id();
+    let names: Vec<String> = (0..graveyard).map(|i| format!("Old Card {i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    scenario.with_graveyard(P0, &refs);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Cleansing Meditation", false, CLEANSING_MEDITATION)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    answer_prompts(&mut runner);
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (zone(mine), zone(theirs))
+}
+
+/// Threshold: everything is destroyed, then my enchantment comes back; the
+/// opponent's stays in their graveyard.
+#[test]
+fn cleansing_meditation_with_threshold_returns_my_enchantment() {
+    assert_eq!(cleansing_meditation(7), (Zone::Battlefield, Zone::Graveyard));
+}
+
+/// Control: no threshold — both stay destroyed.
+#[test]
+fn cleansing_meditation_without_threshold_returns_nothing() {
+    assert_eq!(cleansing_meditation(3), (Zone::Graveyard, Zone::Graveyard));
+}
