@@ -193,3 +193,73 @@ fn syrix_deals_damage_after_a_creature_card_left_the_graveyard() {
 fn syrix_stays_quiet_when_no_creature_card_left_the_graveyard() {
     assert_eq!(syrix_end_step(false), (20, false));
 }
+
+// ---------------------------------------------------------------------------
+// Black Panther, Wakandan King — "Mine Vibranium — {3}: Move all +1/+1 counters
+// from target land you control onto target creature. If one or more +1/+1
+// counters are moved this way, you gain that much life and draw a card."
+// (CR 122.5 + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const BLACK_PANTHER: &str = "First strike\nSurvey the Realm — Whenever Black Panther or another creature you control enters, put a +1/+1 counter on target land you control.\nMine Vibranium — {3}: Move all +1/+1 counters from target land you control onto target creature. If one or more +1/+1 counters are moved this way, you gain that much life and draw a card.";
+
+#[test]
+fn black_panther_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Black Panther, Wakandan King",
+        &["First strike"],
+        &["Creature"],
+        &["Human", "Noble", "Hero"],
+        BLACK_PANTHER,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Mine Vibranium with `counters` +1/+1 counters on the land. Returns
+/// (life, cards drawn, counters on the creature).
+fn black_panther_mine(counters: u32) -> (i32, usize, u32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let panther = scenario
+        .add_creature_from_oracle(P0, "Black Panther, Wakandan King", 4, 4, BLACK_PANTHER)
+        .id();
+    let land = scenario
+        .add_land(P0, "Vibranium Mine")
+        .with_plus_counters(counters)
+        .id();
+    scenario.with_library_top(P0, &["Card A", "Card B", "Card C"]);
+    let mut runner = scenario.build();
+    give_mana(&mut runner, &[ManaType::Colorless; 3]);
+    let hand_before = hand_size(&runner, P0);
+    let ability = runner.state().objects[&panther]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("MoveCounters"))
+        .expect("Mine Vibranium ability");
+    runner
+        .activate(panther, ability)
+        .target_objects(&[land, panther])
+        .resolve();
+    let p1p1 = runner.state().objects[&panther]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (
+        runner.state().players[0].life,
+        hand_size(&runner, P0) - hand_before,
+        p1p1,
+    )
+}
+
+/// Two counters move: gain 2 life and draw a card.
+#[test]
+fn black_panther_gains_and_draws_when_counters_move() {
+    assert_eq!(black_panther_mine(2), (22, 1, 2));
+}
+
+/// Control: nothing to move — no life, no card.
+#[test]
+fn black_panther_does_nothing_when_no_counter_moves() {
+    assert_eq!(black_panther_mine(0), (20, 0, 0));
+}

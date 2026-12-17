@@ -3158,6 +3158,11 @@ pub fn resolve_move(
         resolve_counter_transfer_destinations(state, ability, source_filter, target_filter);
 
     if source_ids.is_empty() || dest_ids.is_empty() {
+        // CR 608.2c: nothing moved — "if one or more counters are moved this
+        // way" reads zero, never a stale amount from an earlier instruction.
+        if mode == CounterTransferMode::Move {
+            publish_counter_removal_total(state, 0);
+        }
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::from(&ability.effect),
             source_id: ability.source_id,
@@ -3224,6 +3229,10 @@ pub fn resolve_move(
         return Ok(());
     }
 
+    // CR 122.5 + CR 608.2c: the number of counters that actually left the
+    // sources, for "If one or more counters are moved this way" and "that
+    // much" (Black Panther, Wakandan King).
+    let mut moved: u32 = 0;
     for source_id in source_ids {
         let source_counters =
             counter_transfer_source_counters(state, source_id, mode, counter_type_filter, ability);
@@ -3248,6 +3257,15 @@ pub fn resolve_move(
                 if count == 0 {
                     continue;
                 }
+                let held = |state: &GameState| {
+                    state
+                        .objects
+                        .get(&source_id)
+                        .and_then(|obj| obj.counters.get(ct))
+                        .copied()
+                        .unwrap_or(0)
+                };
+                let before = held(state);
                 if !move_counter_with_replacement(
                     state,
                     ability.controller,
@@ -3262,12 +3280,14 @@ pub fn resolve_move(
                 ) {
                     return Ok(());
                 }
+                moved = moved.saturating_add(before.saturating_sub(held(state)));
                 if let Some(limit) = remaining.as_mut() {
                     *limit = limit.saturating_sub(count);
                 }
             }
         }
     }
+    publish_counter_removal_total(state, moved);
 
     events.push(GameEvent::EffectResolved {
         kind: EffectKind::from(&ability.effect),

@@ -12055,6 +12055,13 @@ fn parse_counters_removed_this_way_condition(lower: &str) -> Option<AbilityCondi
             alt((
                 tag("counters were removed this way"),
                 tag("counter was removed this way"),
+                // Fork (MagicFinder) — CR 122.5: a counter MOVE reports its total
+                // the same way (Black Panther, Wakandan King: "If one or more
+                // +1/+1 counters are moved this way, …").
+                tag("counters are moved this way"),
+                tag("counter is moved this way"),
+                tag("counters were moved this way"),
+                tag("counter was moved this way"),
             )),
         )
         .parse(input)
