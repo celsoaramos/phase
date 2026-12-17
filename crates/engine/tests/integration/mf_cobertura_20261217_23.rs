@@ -1013,3 +1013,64 @@ fn karai_has_no_gap() {
     let gaps = gaps_with_subtypes("Karai, Future of the Foot", &[], &["Legendary", "Creature"], &["Human", "Ninja"], KARAI);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Jaya Ballard — "−8: You get an emblem with "You may cast instant and
+// sorcery spells from your graveyard. If a spell cast this way would be put
+// into your graveyard, exile it instead."" O emblema já guardava o exílio; o
+// verificador não olhava as estáticas do emblema e marcava a lacuna.
+// ---------------------------------------------------------------------------
+
+const JAYA: &str = "+1: Add {R}{R}{R}. Spend this mana only to cast instant or sorcery spells.\n+1: Discard up to three cards, then draw that many cards.\n−8: You get an emblem with \"You may cast instant and sorcery spells from your graveyard. If a spell cast this way would be put into your graveyard, exile it instead.\"";
+
+/// Com (`emblem`) ou sem o −8 da Jaya, tenta conjurar uma instantânea do
+/// cemitério. Devolve (conjurou, zona final da instantânea).
+fn jaya_emblem_cast(emblem: bool) -> (bool, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (0..4).map(|i| format!("G{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P0, &refs);
+    let jaya = s.add_planeswalker_from_oracle(P0, "Jaya Ballard", "Jaya", 8, JAYA).id();
+    let instant = s
+        .add_spell_to_graveyard(P0, "Instantânea", true)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if emblem {
+        let index = runner.state().objects[&jaya]
+            .abilities
+            .iter()
+            .position(|a| format!("{a:?}").contains("CreateEmblem"))
+            .expect("o −8");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: jaya,
+                ability_index: index,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa o −8");
+        runner.advance_until_stack_empty();
+    }
+    let cast = try_cast(&mut runner, instant);
+    if cast {
+        runner.advance_until_stack_empty();
+    }
+    (cast, runner.state().objects[&instant].zone)
+}
+
+#[test]
+fn jaya_emblem_casts_from_graveyard_and_exiles() {
+    assert_eq!(jaya_emblem_cast(true), (true, Zone::Exile));
+}
+
+#[test]
+fn jaya_without_emblem_cannot_cast_from_graveyard() {
+    assert_eq!(jaya_emblem_cast(false), (false, Zone::Graveyard));
+}
+
+#[test]
+fn jaya_ballard_has_no_gap() {
+    let gaps = gaps_with_subtypes("Jaya Ballard", &[], &["Legendary", "Planeswalker"], &["Jaya"], JAYA);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

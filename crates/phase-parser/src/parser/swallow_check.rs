@@ -2347,6 +2347,14 @@ fn def_tree_has_replacement_carrier(def: &AbilityDefinition) -> bool {
             }
         }
     }
+    // Fork (MagicFinder) — CR 114.4 + CR 614.1a: an emblem's static is the
+    // carrier the same way a printed static is (Jaya Ballard's emblem: "If a
+    // spell cast this way would be put into your graveyard, exile it instead").
+    if let Effect::CreateEmblem { statics, .. } = &*def.effect {
+        if statics.iter().any(static_is_replacement_carrier) {
+            return true;
+        }
+    }
     if let Some(ref sub) = def.sub_ability {
         if def_tree_has_replacement_carrier(sub) {
             return true;
