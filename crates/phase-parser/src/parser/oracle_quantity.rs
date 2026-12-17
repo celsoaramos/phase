@@ -745,6 +745,9 @@ pub(crate) fn parse_quantity_ref_with_context(
         if let Some(qty) = parse_filtered_tapped_this_way(&rest.to_ascii_lowercase()) {
             return Some(qty);
         }
+        if let Some(qty) = parse_filtered_put_into_graveyards_this_turn(&rest.to_ascii_lowercase()) {
+            return Some(qty);
+        }
         // CR 205.2a + CR 608.2c: "the number of card types the discarded card
         // has" (Mount Velus Manticore) — the discard tracked set's card types.
         if let Ok(("", qty)) =
@@ -2971,6 +2974,40 @@ fn parse_filtered_tapped_this_way(lower: &str) -> Option<QuantityRef> {
         filter: Box::new(filter),
         caused_by: None,
         destination: None,
+    })
+}
+
+/// CR 400.7 + CR 700.4: "<type> that were put into graveyards from the
+/// battlefield this turn" (Anzrag's Rampage: "the number of artifacts that were
+/// put into graveyards from the battlefield this turn") — this turn's
+/// battlefield→graveyard records whose last-known characteristics match the
+/// type, the same ledger "creatures that died this turn" reads.
+fn parse_filtered_put_into_graveyards_this_turn(lower: &str) -> Option<QuantityRef> {
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
+    match &filter {
+        TargetFilter::Typed(typed)
+            if typed.controller.is_none()
+                && !typed.type_filters.is_empty()
+                && !typed
+                    .type_filters
+                    .iter()
+                    .all(|t| matches!(t, TypeFilter::Card)) => {}
+        _ => return None,
+    }
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("that were put into "),
+        alt((tag("graveyards"), tag("a graveyard"))),
+        tag(" from the battlefield this turn"),
+    )
+        .parse(remainder.trim_start())
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(QuantityRef::ZoneChangeCountThisTurn {
+        from: Some(Zone::Battlefield),
+        to: Some(Zone::Graveyard),
+        filter,
     })
 }
 

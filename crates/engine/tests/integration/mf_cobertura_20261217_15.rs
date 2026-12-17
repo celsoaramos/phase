@@ -183,3 +183,57 @@ fn dearly_departed_on_the_battlefield_does_nothing() {
 fn dearly_departed_skips_creatures_that_are_not_humans() {
     assert_eq!(dearly_departed_counters(true, false), 0);
 }
+
+
+// ---------------------------------------------------------------------------
+// Anzrag's Rampage — "where X is the number of artifacts that were put into
+// graveyards from the battlefield this turn" (CR 400.7 + CR 700.4)
+// ---------------------------------------------------------------------------
+
+const ANZRAGS_RAMPAGE: &str = "Destroy all artifacts you don't control, then exile the top X cards of your library, where X is the number of artifacts that were put into graveyards from the battlefield this turn. You may put a creature card exiled this way onto the battlefield. It gains haste. Return it to your hand at the beginning of the next end step.";
+
+#[test]
+fn anzrags_rampage_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Anzrag's Rampage", &[], &["Sorcery"], &[], ANZRAGS_RAMPAGE),
+        Vec::<String>::new()
+    );
+}
+
+/// P0 casts the Rampage while the opponent controls `artifacts` artifacts.
+/// Returns how many cards of P0's library went to exile.
+fn anzrags_rampage_exiles(artifacts: usize) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    for n in 0..artifacts {
+        scenario.add_artifact_from_oracle(P1, &format!("Opponent Trinket {n}"), "{T}: You gain 1 life.");
+    }
+    for n in 0..5 {
+        scenario.add_card_to_library_top(P0, &format!("Plains {n}"));
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Anzrag's Rampage", false, ANZRAGS_RAMPAGE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "the Rampage is cast");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.owner == P0 && o.zone == Zone::Exile && o.name.starts_with("Plains"))
+        .count()
+}
+
+/// CR 700.4: the two destroyed artifacts make X = 2.
+#[test]
+fn anzrags_rampage_exiles_one_card_per_artifact_that_died() {
+    assert_eq!(anzrags_rampage_exiles(2), 2);
+}
+
+#[test]
+fn anzrags_rampage_exiles_nothing_without_artifacts() {
+    assert_eq!(anzrags_rampage_exiles(0), 0);
+}
