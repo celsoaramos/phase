@@ -14336,6 +14336,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::HasCounters { .. }
         | TriggerCondition::ZoneChangeObjectIsTapped
         | TriggerCondition::DamagedPlayerIsEventSourceOwner
+        | TriggerCondition::DamagedPlayerAttackedYouLastTurn
         | TriggerCondition::ChosenLabelIs { .. }
         | TriggerCondition::ExceptFirstDrawInDrawStep
         | TriggerCondition::PlacedByAbilitySource

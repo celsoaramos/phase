@@ -44923,6 +44923,16 @@ pub enum TriggerCondition {
     /// event on the aggregate combat-damage path. The Beast, Deathless Prince.
     DamagedPlayerIsEventSourceOwner,
 
+    /// CR 508.6 + CR 603.4: Intervening-if that holds when the player dealt the
+    /// triggering damage attacked the ability's controller during that
+    /// player's most recent turn ("if that player attacked you during their
+    /// last turn" — O-Kagachi, Vengeful Kami). Reads the cleanup-time attack
+    /// snapshot (`GameState::player_attacked_player_last_turn`) for the damaged
+    /// player named by the triggering `GameEvent::DamageDealt` /
+    /// `CombatDamageDealtToPlayer`; an object recipient or an absent event
+    /// never satisfies it.
+    DamagedPlayerAttackedYouLastTurn,
+
     /// CR 614.12c + CR 607.2d + CR 603.4: True when the trigger source's
     /// persisted `ChosenAttribute::Label` matches the given anchor word.
     /// Used by anchor-word modal permanents (Khans of Tarkir Sieges, Tarkir:
@@ -45211,6 +45221,7 @@ impl TriggerCondition {
             | TriggerCondition::EventDamageSourceMatchesFilter { .. }
             | TriggerCondition::EventObjectMatchesFilter { .. }
             | TriggerCondition::DamagedPlayerIsEventSourceOwner
+            | TriggerCondition::DamagedPlayerAttackedYouLastTurn
             | TriggerCondition::ChosenLabelIs { .. }
             | TriggerCondition::AttackersDeclaredCount { .. }
             | TriggerCondition::ExceptFirstDrawInDrawStep
@@ -45358,6 +45369,7 @@ impl TriggerCondition {
             | TriggerCondition::EventDamageSourceMatchesFilter { .. }
             | TriggerCondition::EventObjectMatchesFilter { .. }
             | TriggerCondition::DamagedPlayerIsEventSourceOwner
+            | TriggerCondition::DamagedPlayerAttackedYouLastTurn
             | TriggerCondition::ChosenLabelIs { .. }
             | TriggerCondition::AttackersDeclaredCount { .. }
             | TriggerCondition::ExceptFirstDrawInDrawStep

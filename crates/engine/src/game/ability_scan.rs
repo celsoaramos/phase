@@ -6166,6 +6166,17 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             history: HistoryReads::NONE,
             that_player: false,
         },
+        // CR 508.6: the damaged player comes from the event; the attack answer
+        // is the cleanup-time last-turn snapshot (projected, as the static
+        // `AnyPlayerAttackedYouLastTurn`).
+        TriggerCondition::DamagedPlayerAttackedYouLastTurn => Axes {
+            event: true,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         TriggerCondition::ChosenLabelIs { label: _ } => Axes::NONE,
         TriggerCondition::AttackersDeclaredCount {
             subject:

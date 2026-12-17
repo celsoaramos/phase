@@ -2088,6 +2088,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         | TriggerCondition::EventDamageSourceMatchesFilter { .. }
         | TriggerCondition::EventObjectMatchesFilter { .. }
         | TriggerCondition::DamagedPlayerIsEventSourceOwner
+        | TriggerCondition::DamagedPlayerAttackedYouLastTurn
         | TriggerCondition::TriggeringSpellTargetsFilter { .. }
         // CR 601.2a + CR 603.4: the "match-event-subject" sibling of
         // `TriggeringSpellTargetsFilter` — an event predicate, not a frozen-12 tag.
@@ -8065,6 +8066,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         | TriggerCondition::EventDamageSourceMatchesFilter { .. }
         | TriggerCondition::EventObjectMatchesFilter { .. }
         | TriggerCondition::DamagedPlayerIsEventSourceOwner
+        | TriggerCondition::DamagedPlayerAttackedYouLastTurn
         | TriggerCondition::TriggeringSpellTargetsFilter { .. }
         // CR 601.2a + CR 603.4: reads the triggering `SpellCast` event's spell
         // object (event-live) — the "what it IS" sibling of the "what it targets"

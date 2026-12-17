@@ -2341,6 +2341,36 @@ pub(crate) fn parse_trigger_line_with_index_ir(
     // `trigger_head_enters_battlefield`.
     let attack_scope = attack_head_scope(&cond_lower);
 
+    // CR 508.6 + CR 603.4: "Whenever ~ deals [combat] damage to a player, if that
+    // player attacked you during their last turn, …" (O-Kagachi, Vengeful Kami).
+    // "That player" is the damaged player, so the gate is the event-anchored
+    // `DamagedPlayerAttackedYouLastTurn`; only a damage-to-a-player head proves
+    // that anchor, any other head leaves the clause to the generic extractor.
+    let (effect_text, damaged_player_attack_gate) = {
+        let damage_to_player_head = nom_primitives::scan_preceded(&cond_lower, |i| {
+            (
+                tag::<_, _, OracleError<'_>>("damage to a player"),
+                nom::combinator::eof,
+            )
+                .parse(i)
+        })
+        .is_some();
+        let effect_lower_gate = effect_text.to_lowercase();
+        let gate_len = (
+            tag::<_, _, OracleError<'_>>("if that player attacked you during their last turn"),
+            tag(", "),
+        )
+            .parse(effect_lower_gate.as_str())
+            .ok()
+            .map(|(rest, _)| effect_lower_gate.len() - rest.len());
+        match gate_len {
+            Some(len) if damage_to_player_head => (
+                effect_text[len..].to_string(),
+                Some(TriggerCondition::DamagedPlayerAttackedYouLastTurn),
+            ),
+            _ => (effect_text, None),
+        }
+    };
     let effect_lower = effect_text.to_lowercase();
     let after_structural_if = effect_lower
         .strip_prefix("if ") // allow-noncombinator: structural if-clause skip when condition is unrecognized
@@ -2376,6 +2406,10 @@ pub(crate) fn parse_trigger_line_with_index_ir(
                 )
             }
         };
+    let if_condition = match damaged_player_attack_gate {
+        Some(gate) => Some(append_trigger_condition(if_condition, gate)),
+        None => if_condition,
+    };
     let optional_player = optional_player_from_effect_body(&effect_without_if)
         .or_else(|| after_structural_if.and_then(optional_player_from_effect_body))
         .or_else(|| scoped_phase_that_player_may(&cond_lower, &effect_without_if))

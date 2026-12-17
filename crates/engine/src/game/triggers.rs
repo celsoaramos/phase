@@ -25233,6 +25233,18 @@ fn evaluate_trigger_condition_with_source(
         // would be dropped at the early gate and never expanded. Damage to an
         // object recipient never satisfies this (owner is a player), so the
         // Player-only match arm is exhaustive for the relation.
+        // CR 508.6 + CR 603.4: the damaged player attacked the controller
+        // during the damaged player's most recent turn.
+        TriggerCondition::DamagedPlayerAttackedYouLastTurn => match trigger_event {
+            Some(GameEvent::DamageDealt {
+                target: TargetRef::Player(pid),
+                ..
+            })
+            | Some(GameEvent::CombatDamageDealtToPlayer {
+                player_id: pid, ..
+            }) => state.player_attacked_player_last_turn(*pid, controller),
+            _ => false,
+        },
         TriggerCondition::DamagedPlayerIsEventSourceOwner => match trigger_event {
             Some(GameEvent::DamageDealt {
                 source_id: dmg_src,

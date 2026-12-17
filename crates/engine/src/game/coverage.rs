@@ -5739,6 +5739,7 @@ fn fmt_trigger_condition(
             format!("event object is {}", fmt_target(filter))
         }
         TC::DamagedPlayerIsEventSourceOwner => "damaged player is the source's owner".into(),
+        TC::DamagedPlayerAttackedYouLastTurn => "damaged player attacked you last turn".into(),
         TC::ChosenLabelIs { label } => format!("chosen label is {label}"),
         TC::AttackersDeclaredCount {
             subject,
@@ -12636,6 +12637,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::EventDamageSourceMatchesFilter { .. }
         | TriggerCondition::EventObjectMatchesFilter { .. }
         | TriggerCondition::DamagedPlayerIsEventSourceOwner
+        | TriggerCondition::DamagedPlayerAttackedYouLastTurn
         | TriggerCondition::ChosenLabelIs { .. }
         | TriggerCondition::AttackersDeclaredCount { .. }
         | TriggerCondition::ExceptFirstDrawInDrawStep

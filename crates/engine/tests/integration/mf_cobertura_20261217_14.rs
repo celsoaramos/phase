@@ -355,3 +355,83 @@ fn without_nahiri_the_creature_may_attack_anything_or_nothing() {
     assert!(nahiri_accepts(false, BearAttack::Planeswalker));
     assert!(nahiri_accepts(false, BearAttack::Player));
 }
+
+
+// ---------------------------------------------------------------------------
+// O-Kagachi, Vengeful Kami — "Whenever O-Kagachi deals combat damage to a
+// player, if that player attacked you during their last turn, exile target
+// nonland permanent that player controls." (CR 508.6 + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const O_KAGACHI: &str = "Flying, trample\nWhenever O-Kagachi deals combat damage to a player, if that player attacked you during their last turn, exile target nonland permanent that player controls.";
+
+#[test]
+fn o_kagachi_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "O-Kagachi, Vengeful Kami",
+            &["Flying", "Trample"],
+            &["Legendary", "Creature"],
+            &["Dragon", "Spirit"],
+            O_KAGACHI
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// Whether the opponent's Relic is exiled after O-Kagachi connects, with the
+/// opponent having attacked P0 (or not) during their last turn.
+fn o_kagachi_exiles_the_relic(opponent_attacked_last_turn: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let kami = scenario
+        .add_creature_from_oracle(P0, "O-Kagachi, Vengeful Kami", 6, 6, O_KAGACHI)
+        .id();
+    let relic = scenario
+        .add_artifact_from_oracle(P1, "Opponent Relic", "{T}: You gain 1 life.")
+        .id();
+    let mut runner = scenario.build();
+    if opponent_attacked_last_turn {
+        runner
+            .state_mut()
+            .attacked_defenders_last_turn
+            .entry(P1)
+            .or_default()
+            .insert(P0);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(kami, AttackTarget::Player(P1))])
+        .expect("O-Kagachi attacks P1");
+    for _ in 0..40 {
+        if runner.state().players[1].life < 20 && runner.state().stack.is_empty()
+            && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && !format!("{:?}", runner.state().phase).contains("Damage")
+        {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let action = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains("Object(ObjectId"))
+            .or_else(|| actions.iter().find(|a| matches!(a, GameAction::PassPriority)))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    assert_eq!(runner.state().players[1].life, 14, "reach guard: the kami connected");
+    runner.state().objects[&relic].zone == Zone::Exile
+}
+
+/// CR 508.6: the damaged player attacked P0 during their last turn.
+#[test]
+fn o_kagachi_exiles_a_permanent_of_a_player_who_attacked_you() {
+    assert!(o_kagachi_exiles_the_relic(true));
+}
+
+#[test]
+fn o_kagachi_spares_a_player_who_did_not_attack_you() {
+    assert!(!o_kagachi_exiles_the_relic(false));
+}

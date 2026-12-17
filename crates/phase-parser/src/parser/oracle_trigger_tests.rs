@@ -47766,8 +47766,10 @@ fn damage_event_heads_reject_untyped_windows_in_both_routes() {
     }
 }
 
+/// CR 508.6 + CR 603.4: "that player" is the damaged player, so the gate is the
+/// event-anchored `DamagedPlayerAttackedYouLastTurn` and the body is the exile.
 #[test]
-fn o_kagachi_retains_unsupported_intervening_if_on_damage_trigger() {
+fn o_kagachi_gates_on_the_damaged_player_attacking_you_last_turn() {
     let def = parse_trigger_line(
         "Whenever O-Kagachi deals combat damage to a player, if that player attacked you during their last turn, exile target nonland permanent that player controls.",
         "O-Kagachi, Vengeful Kami",
@@ -47776,11 +47778,28 @@ fn o_kagachi_retains_unsupported_intervening_if_on_damage_trigger() {
     assert_eq!(def.damage_kind, DamageKindFilter::CombatOnly);
     assert_eq!(def.valid_source, Some(TargetFilter::SelfRef));
     assert_eq!(def.valid_target, Some(TargetFilter::Player));
-    assert_eq!(def.condition, None);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::DamagedPlayerAttackedYouLastTurn)
+    );
     let body = def.execute.expect("O-Kagachi trigger body");
     assert!(
-        matches!(body.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "unparsed_condition"),
+        matches!(body.effect.as_ref(), Effect::ChangeZone { .. }),
         "{body:?}"
+    );
+}
+
+/// The gate needs a damage-to-a-player head: on any other head "that player"
+/// is not the damaged player, so the clause is left to the generic extractor.
+#[test]
+fn attacked_you_last_turn_gate_needs_a_damage_to_player_head() {
+    let def = parse_trigger_line(
+        "Whenever a creature you control dies, if that player attacked you during their last turn, draw a card.",
+        "Gate Probe",
+    );
+    assert_ne!(
+        def.condition,
+        Some(TriggerCondition::DamagedPlayerAttackedYouLastTurn)
     );
 }
 
