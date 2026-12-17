@@ -2339,6 +2339,21 @@ pub(crate) fn parse_chosen_return_spec(text: &str, lower: &str) -> Option<Chosen
     })
 }
 
+/// "a/an <card> … for each <set>" on a single-card return → exactly that many
+/// cards (CR 107.1: the multiplier is the count, as many as there are).
+fn parse_return_for_each_count(target_text: &str, dest_remainder: &str) -> Option<MultiTargetSpec> {
+    let target_lower = target_text.trim_start().to_ascii_lowercase();
+    alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
+        .parse(target_lower.as_str())
+        .ok()?;
+    let remainder = dest_remainder.trim().trim_end_matches('.').to_ascii_lowercase();
+    let (tail, _) = tag::<_, _, OracleError<'_>>("for each ")
+        .parse(remainder.as_str())
+        .ok()?;
+    let count = crate::parser::oracle_quantity::parse_for_each_clause_expr(tail)?;
+    Some(MultiTargetSpec::bounded_expr(count.clone(), count))
+}
+
 /// Parse the typed prior-object count carried by a later delayed clause.
 /// `None` means no such reader; `Some(None)` is a detected but unsupported one.
 pub(crate) fn parse_returned_this_way_quantity(
@@ -3133,6 +3148,12 @@ pub(super) fn parse_targeted_action_ast(
         } else {
             (trailing_target_text, trailing_dest, trailing_dest_remainder)
         };
+        // CR 608.2c + CR 107.1: "return a <card> from <zone> to <hand> for each
+        // <set>" (Rofellos's Gift) — the trailing multiplier is the number of
+        // cards returned. It sat in `dest_remainder`, which this single-card
+        // path never read, so the spell returned one card whatever the count.
+        let return_multi_target = return_multi_target
+            .or_else(|| parse_return_for_each_count(target_text, dest_remainder));
         let (is_mass, target_text) = if let Some((_, rest)) =
             nom_on_lower(target_text, &target_text.to_ascii_lowercase(), |input| {
                 value((), alt((tag("all "), tag("each ")))).parse(input)

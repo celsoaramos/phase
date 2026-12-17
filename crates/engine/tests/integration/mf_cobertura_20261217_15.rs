@@ -301,3 +301,103 @@ fn infernal_offering_skips_a_player_who_sacrificed_nothing() {
     assert_eq!(infernal_offering_draws(false), (2, 0));
 }
 
+
+
+// ---------------------------------------------------------------------------
+// Rofellos's Gift — "Return an enchantment card from your graveyard to your
+// hand for each card revealed this way." (CR 608.2c + CR 107.1)
+// ---------------------------------------------------------------------------
+
+const ROFELLOS_GIFT: &str = "Reveal any number of green cards in your hand. Return an enchantment card from your graveyard to your hand for each card revealed this way.";
+
+#[test]
+fn rofellos_gift_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes("Rofellos's Gift", &[], &["Sorcery"], &[], ROFELLOS_GIFT),
+        Vec::<String>::new()
+    );
+}
+
+/// P0 has two green cards in hand and three enchantment cards in the
+/// graveyard, reveals `reveal` of the green cards and answers every other
+/// question with the largest legal choice. Returns how many enchantments came
+/// back to hand.
+fn rofellos_returns(reveal: usize) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let green: Vec<ObjectId> = (0..2)
+        .map(|n| {
+            scenario
+                .add_creature_to_hand(P0, &format!("Green Card {n}"), 2, 2)
+                .with_color(vec![engine::types::mana::ManaColor::Green])
+                .id()
+        })
+        .collect();
+    let mut enchantments = Vec::new();
+    for n in 0..3 {
+        enchantments.push(scenario.add_artifact_to_graveyard(P0, &format!("Old Aura {n}")).id());
+    }
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Rofellos's Gift", false, ROFELLOS_GIFT)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    for id in &enchantments {
+        let obj = runner.state_mut().objects.get_mut(id).unwrap();
+        obj.card_types.core_types = vec![engine::types::card_type::CoreType::Enchantment];
+        obj.base_card_types = obj.card_types.clone();
+    }
+    assert!(try_cast(&mut runner, spell), "Rofellos's Gift is cast");
+    let mut answered_reveal = false;
+    for _ in 0..24 {
+        if let WaitingFor::Priority { .. } = runner.state().waiting_for {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let reveal_choice = actions.iter().find(|a| match a {
+            GameAction::SelectCards { cards } => {
+                !answered_reveal
+                    && cards.len() == reveal
+                    && cards.iter().all(|c| green.contains(c))
+            }
+            _ => false,
+        });
+        let action = if let Some(choice) = reveal_choice {
+            answered_reveal = true;
+            choice.clone()
+        } else {
+            actions
+                .iter()
+                .filter(|a| matches!(a, GameAction::SelectCards { .. }))
+                .max_by_key(|a| match a {
+                    GameAction::SelectCards { cards } => cards.len(),
+                    _ => 0,
+                })
+                .or_else(|| actions.first())
+                .cloned()
+                .expect("an answer")
+        };
+        runner.act(action).expect("answer");
+    }
+    assert!(answered_reveal, "reach guard: the reveal of {reveal} green cards was offered");
+    enchantments
+        .iter()
+        .filter(|id| runner.state().objects[id].zone == Zone::Hand)
+        .count()
+}
+
+/// CR 608.2c: two green cards revealed — two enchantments come back.
+#[test]
+fn rofellos_gift_returns_one_enchantment_per_revealed_card() {
+    assert_eq!(rofellos_returns(2), 2);
+}
+
+/// Nothing revealed — nothing comes back.
+#[test]
+fn rofellos_gift_returns_nothing_when_nothing_is_revealed() {
+    assert_eq!(rofellos_returns(0), 0);
+}
