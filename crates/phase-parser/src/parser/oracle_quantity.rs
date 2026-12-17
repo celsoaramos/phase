@@ -745,6 +745,13 @@ pub(crate) fn parse_quantity_ref_with_context(
         if let Some(qty) = parse_filtered_tapped_this_way(&rest.to_ascii_lowercase()) {
             return Some(qty);
         }
+        // CR 205.2a + CR 608.2c: "the number of card types the discarded card
+        // has" (Mount Velus Manticore) — the discard tracked set's card types.
+        if let Ok(("", qty)) =
+            nom_quantity::parse_distinct_card_types_among_tracked_set(&rest.to_ascii_lowercase())
+        {
+            return Some(qty);
+        }
         // CR 301.5a + CR 303.4: "the number of <type> attached to <source>" counts
         // objects whose `attached_to` is the source ("him"/"her"/"~" all denote the
         // source — Whiplash's "where X is the number of Equipment attached to him";

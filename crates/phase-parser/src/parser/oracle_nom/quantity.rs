@@ -4886,6 +4886,15 @@ fn parse_distinct_permanent_types_in_zone(input: &str) -> OracleResult<'_, Quant
 pub(crate) fn parse_distinct_card_types_among_tracked_set(
     input: &str,
 ) -> OracleResult<'_, QuantityRef> {
+    // CR 205.2a + CR 608.2c: "card types the discarded card has" (Mount Velus
+    // Manticore) is the singular form of "card types among cards discarded
+    // this way" — the same discard tracked set, holding the one card.
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("card types the discarded card has")
+        .parse(input)
+    {
+        let (_, source) = parse_tracked_set_this_way_source("discarded this way")?;
+        return Ok((rest, QuantityRef::DistinctCardTypes { source }));
+    }
     let (rest, _) = tag("card type").parse(input)?;
     let (rest, _) = opt(tag("s")).parse(rest)?;
     let (rest, _) = tag(" among cards ").parse(rest)?;
