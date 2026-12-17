@@ -851,8 +851,9 @@
   },
   {
    "carta": "Kiora, the Crashing Wave",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "A prevenção \"dealt to and dealt by target permanent\" até o próximo turno precisa das duas metades presas ao mesmo alvo escolhido; não há representação (o parser marca bidirectional_prevent_declared_target)."
   },
   {
    "carta": "Dovin Baan",
@@ -881,8 +882,9 @@
   },
   {
    "carta": "Curse of Bounty",
-   "estado": "aberta",
-   "grupo": 37
+   "estado": "corrigida",
+   "grupo": 37,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Green Sun's Twilight",
@@ -901,8 +903,9 @@
   },
   {
    "carta": "O-Kagachi, Vengeful Kami",
-   "estado": "aberta",
-   "grupo": 41
+   "estado": "corrigida",
+   "grupo": 41,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Firkraag, Cunning Instigator",
@@ -911,8 +914,9 @@
   },
   {
    "carta": "Bane's Contingency",
-   "estado": "aberta",
-   "grupo": 43
+   "estado": "corrigida",
+   "grupo": 43,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Eventide's Shadow",
@@ -1995,8 +1999,9 @@
   },
   {
    "carta": "Hog-Monkey Rampage",
-   "estado": "aberta",
-   "grupo": 256
+   "estado": "bloqueada",
+   "grupo": 256,
+   "motivo": "O \"if it has power 4 or greater\" no fim da instrução (o \"it\" é a criatura escolhida no 1º alvo) não é lido nem em \"Destroy target creature if it has power 4 or greater\"; falta a condição de propriedade do alvo em posição final."
   },
   {
    "carta": "Denry Klin, Editor in Chief",
@@ -2120,8 +2125,9 @@
   },
   {
    "carta": "Academy Loremaster",
-   "estado": "aberta",
-   "grupo": 283
+   "estado": "bloqueada",
+   "grupo": 283,
+   "motivo": "\"Spells they cast this turn cost {2} more\": o motor não tem aumento de custo temporário de mágica para um jogador; o aumento de custo só existe como estática."
   },
   {
    "carta": "Dune Chanter",
@@ -2345,8 +2351,9 @@
   },
   {
    "carta": "Mariposa Military Base",
-   "estado": "aberta",
-   "grupo": 331
+   "estado": "corrigida",
+   "grupo": 331,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Enhanced Surveillance",
@@ -2460,13 +2467,15 @@
   },
   {
    "carta": "Sivitri, Dragon Master",
-   "estado": "aberta",
-   "grupo": 348
+   "estado": "bloqueada",
+   "grupo": 348,
+   "motivo": "O imposto de ataque \"unless their controller pays 2 life for each\" só existe com custo de mana (StaticCondition::UnlessPay carrega ManaCost)."
   },
   {
    "carta": "Nahiri, the Unforgiving",
-   "estado": "aberta",
-   "grupo": 349
+   "estado": "corrigida",
+   "grupo": 349,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Arzakon",
@@ -4220,8 +4229,9 @@
   },
   {
    "carta": "Mount Velus Manticore",
-   "estado": "aberta",
-   "grupo": 725
+   "estado": "corrigida",
+   "grupo": 725,
+   "branch": "card/mf-cobertura-20261217-14"
   },
   {
    "carta": "Power Surge",
