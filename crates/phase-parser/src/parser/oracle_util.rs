@@ -1492,6 +1492,9 @@ pub const SELF_REF_TYPE_PHRASES: &[&str] = &[
     // CR 114.1 + CR 114.3: An emblem is an object, usually nameless; this phrase refers to that source.
     "this emblem",
     "this battle",
+    // Fork (MagicFinder) — CR 310.11: a Siege is a battle; "this Siege deals X
+    // plus 2 damage …" (Invasion of Tarkir) names the source itself.
+    "this siege",
     "this token",
     "this spacecraft",
     // Enchantment subtypes used as self-references (193+ Saga cards, 28 Class, 16 Case, 4 Room)

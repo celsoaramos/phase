@@ -244,3 +244,77 @@ fn sanctum_prelate_allows_other_values_and_creatures() {
     assert!(prelate_allows(1, false));
     assert!(prelate_allows(2, true));
 }
+
+// ---------------------------------------------------------------------------
+// Invasion of Tarkir — "When this Siege enters, reveal any number of Dragon
+// cards from your hand. When you do, this Siege deals X plus 2 damage to any
+// other target, where X is the number of cards revealed this way."
+// ---------------------------------------------------------------------------
+
+const TARKIR_TRIGGER: &str = "When this Siege enters, reveal any number of Dragon cards from your hand. When you do, this Siege deals X plus 2 damage to any other target, where X is the number of cards revealed this way.";
+
+#[test]
+fn invasion_of_tarkir_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Invasion of Tarkir", &[], &["Battle"], &["Siege"], TARKIR_TRIGGER);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// The Siege's enter trigger on a stand-in permanent, with two Dragons in hand;
+/// reveal `reveal` of them (aiming at P1). Returns (P0 life, P1 life).
+fn tarkir(reveal: usize) -> (i32, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let siege = scenario
+        .add_creature_to_hand_from_oracle(P0, "Invasion of Tarkir", 0, 5, TARKIR_TRIGGER)
+        .with_mana_cost(free())
+        .id();
+    let dragons: Vec<ObjectId> = (0..2)
+        .map(|i| {
+            scenario
+                .add_creature_to_hand_from_oracle(P0, &format!("Dragon {i}"), 4, 4, "Flying")
+                .with_subtypes(vec!["Dragon"])
+                .id()
+        })
+        .collect();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, siege), "cast");
+    for _ in 0..40 {
+        let waiting = runner.state().waiting_for.clone();
+        if let WaitingFor::Priority { .. } = waiting {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let dbg = format!("{waiting:?}");
+        let chosen: Vec<ObjectId> = dragons.iter().take(reveal).copied().collect();
+        let action = actions
+            .iter()
+            .find(|a| {
+                let s = format!("{a:?}");
+                dbg.contains("Reveal") && chosen.iter().all(|id| s.contains(&format!("{id:?}")))
+                    && dragons.iter().skip(reveal).all(|id| !s.contains(&format!("{id:?}")))
+            })
+            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("Player(PlayerId(1))")))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    (runner.state().players[0].life, runner.state().players[1].life)
+}
+
+/// X plus 2: two Dragons revealed → 4 damage; one → 3.
+#[test]
+fn invasion_of_tarkir_deals_x_plus_two() {
+    assert_eq!(tarkir(2), (20, 16));
+    assert_eq!(tarkir(1), (20, 17));
+}
+
+/// Control: nothing revealed — no damage to anyone.
+#[test]
+fn invasion_of_tarkir_without_a_reveal_deals_nothing() {
+    assert_eq!(tarkir(0), (20, 20));
+}

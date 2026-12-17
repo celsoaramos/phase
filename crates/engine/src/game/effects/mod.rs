@@ -38843,7 +38843,19 @@ pub fn evaluate_condition(
                 Effect::PayCost { .. } | Effect::Discard { .. } | Effect::DiscardCard { .. }
             ) || refused_named_referent_sacrifice)
                 && state.cost_payment_failed_flag;
-            !optional_action_not_taken && !payment_failed
+            // Fork (MagicFinder) — CR 603.12 + CR 701.20a: "reveal any number of
+            // … When you do" (Invasion of Tarkir): revealing zero cards is not
+            // doing it. The player-scoped reveal ledger is resolution-local,
+            // populated only by RevealHand's any-number choice and cleared by any
+            // later tracked-set publication, so an empty entry of the current
+            // generation is exactly "the reveal just made revealed nothing".
+            let revealed_nothing = state
+                .scoped_reveal_sets
+                .get(&ability.controller)
+                .is_some_and(|(generation, ids)| {
+                    ids.is_empty() && *generation == state.tracked_set_publication_generation
+                });
+            !optional_action_not_taken && !payment_failed && !revealed_nothing
         }
         // CR 601.2a + CR 707.10: "was cast (from [zone])" — check cast origin.
         // `zone: None` = cast from any origin; a copy or put-into-play object has
