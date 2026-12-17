@@ -8595,19 +8595,38 @@ fn parse_card_left_your_graveyard_this_turn(input: &str) -> OracleResult<'_, Sta
         value(1u32, tag("a ")),
     ))
     .parse(input)?;
+    // Fork (MagicFinder) — CR 205.2a: an optional card-type word narrows the
+    // departure count ("a creature card left your graveyard this turn", Syrix,
+    // Carrier of the Flame).
+    let (rest, card_type) = opt(terminated(
+        alt((
+            value(TypeFilter::Creature, tag("creature")),
+            value(TypeFilter::Artifact, tag("artifact")),
+            value(TypeFilter::Enchantment, tag("enchantment")),
+            value(TypeFilter::Land, tag("land")),
+            value(TypeFilter::Instant, tag("instant")),
+            value(TypeFilter::Sorcery, tag("sorcery")),
+            value(TypeFilter::Planeswalker, tag("planeswalker")),
+        )),
+        tag(" "),
+    ))
+    .parse(rest)?;
     let (rest, _) = alt((tag("cards"), tag("card"))).parse(rest)?;
     let (rest, _) = tag(" left your graveyard this turn").parse(rest)?;
+    let base = match card_type {
+        Some(card_type) => TargetFilter::Typed(TypedFilter {
+            type_filters: vec![card_type],
+            ..TypedFilter::default()
+        }),
+        None => TargetFilter::Any,
+    };
     Ok((
         rest,
         make_quantity_ge(
             QuantityRef::ZoneChangeCountThisTurn {
                 from: Some(Zone::Graveyard),
                 to: None,
-                filter: add_owned_with_props(
-                    TargetFilter::Any,
-                    ControllerRef::You,
-                    &[FilterProp::NonToken],
-                ),
+                filter: add_owned_with_props(base, ControllerRef::You, &[FilterProp::NonToken]),
             },
             n,
         ),
