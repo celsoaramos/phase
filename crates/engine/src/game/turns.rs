@@ -2474,6 +2474,20 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     // "first time counters have been put on it this turn" intervening-ifs start
     // fresh each turn (mirrors the tap sibling).
     state.object_counter_placement_count_this_turn.clear();
+    // Fork (MagicFinder) — CR 120.2 + CR 603.4: latch "was dealt noncombat
+    // damage last turn" per player before the turn's damage ledger is cleared.
+    let noncombat_damaged: Vec<PlayerId> = state
+        .damage_dealt_this_turn
+        .iter()
+        .filter(|record| !record.is_combat && record.amount > 0)
+        .filter_map(|record| match record.target {
+            crate::types::ability::TargetRef::Player(pid) => Some(pid),
+            _ => None,
+        })
+        .collect();
+    for player in &mut state.players {
+        player.noncombat_damage_taken_last_turn = noncombat_damaged.contains(&player.id);
+    }
     state.damage_dealt_this_turn.clear();
     // CR 702.110b + CR 514: Clear the exploit ledger at cleanup.
     state.creatures_exploited_this_turn.clear();

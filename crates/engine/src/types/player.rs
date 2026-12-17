@@ -177,6 +177,12 @@ pub struct Player {
     /// last turn" intervening-if conditions (Mine Is the Only Truth).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub cards_drawn_last_turn: u32,
+    /// Fork (MagicFinder) — CR 120.2 + CR 603.4: whether this player was dealt
+    /// noncombat damage during the previous turn, latched at turn start from
+    /// that turn's damage ledger before it is cleared. Read by "if an opponent
+    /// was dealt noncombat damage last turn" (Command the Stage).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub noncombat_damage_taken_last_turn: bool,
     /// CR 601.2i + CR 603.4: Number of spells this player's opponents have
     /// cast since this player's last turn ended. Bumped in
     /// `ledger::apply_resolved_ledger_edit` on every finalized cast, reset
@@ -321,6 +327,7 @@ impl Default for Player {
             descended_this_turn: false,
             cards_drawn_this_turn: 0,
             cards_drawn_last_turn: 0,
+            noncombat_damage_taken_last_turn: false,
             opponent_spells_cast_since_own_last_turn: 0,
             cards_drawn_this_step: 0,
             speed: None,

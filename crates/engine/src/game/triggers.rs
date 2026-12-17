@@ -25506,6 +25506,12 @@ fn evaluate_trigger_condition_with_source(
             .players
             .iter()
             .any(|p| p.id != controller && p.life_lost_last_turn > 0),
+        // Fork (MagicFinder) — CR 120.2 + CR 603.4: an opponent of the
+        // controller was dealt noncombat damage during the previous turn.
+        TriggerCondition::OpponentDealtNoncombatDamageLastTurn => state
+            .players
+            .iter()
+            .any(|p| p.id != controller && p.noncombat_damage_taken_last_turn),
         // CR 509.1a + CR 603.4: "if defending player controls no [type]" — check if the
         // defending player in combat controls no permanents matching the filter.
         // Census shares `filter::player_controls_matching` with the static-condition

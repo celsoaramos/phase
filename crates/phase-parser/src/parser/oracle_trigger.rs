@@ -10307,6 +10307,12 @@ fn extract_if_condition_with_card_name(
                 "if an opponent lost life during their last turn",
                 TriggerCondition::LostLifeLastTurn,
             ),
+            // Fork (MagicFinder) — CR 120.2 + CR 603.4: "if an opponent was dealt
+            // noncombat damage last turn" (Command the Stage).
+            (
+                "if an opponent was dealt noncombat damage last turn",
+                TriggerCondition::OpponentDealtNoncombatDamageLastTurn,
+            ),
             // CR 701.54a: Dúnedain Rangers.
             (
                 "if you don't control a ring-bearer",

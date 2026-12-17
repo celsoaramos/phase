@@ -663,3 +663,71 @@ fn bloodthirsty_adversary_copy_cast_casts_the_original() {
     assert_eq!(counters, 1);
     assert_eq!(runner.state().objects[&zap].zone, Zone::Graveyard);
 }
+
+// ---------------------------------------------------------------------------
+// Command the Stage — "At the beginning of each upkeep, if an opponent was
+// dealt noncombat damage last turn, return this card from your graveyard to
+// your hand." (CR 120.2 + CR 603.4)
+// ---------------------------------------------------------------------------
+
+const COMMAND_THE_STAGE: &str = "Create a 2/2 colorless Wizard Soldier creature token named Cadet, then put a +1/+1 counter on each other Wizard token you control.\nAt the beginning of each upkeep, if an opponent was dealt noncombat damage last turn, return this card from your graveyard to your hand.";
+
+#[test]
+fn command_the_stage_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes("Command the Stage", &[], &["Sorcery"], &[], COMMAND_THE_STAGE);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Command the Stage in P0's graveyard; P0 casts `spell_text` this turn, then
+/// the game moves to the next turn's upkeep. Returns the card's zone there.
+fn command_the_stage_after(spell_text: &str) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let stage = scenario
+        .add_spell_to_graveyard(P0, "Command the Stage", false)
+        .from_oracle_text(COMMAND_THE_STAGE)
+        .id();
+    let spell = scenario
+        .add_spell_to_hand(P0, "Spell", true)
+        .from_oracle_text(spell_text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "cast");
+    answer_prompts(&mut runner);
+    let turn = runner.state().turn_number;
+    for _ in 0..80 {
+        if runner.state().turn_number > turn
+            && runner.state().phase > Phase::Upkeep
+        {
+            break;
+        }
+        if let WaitingFor::Priority { .. } = runner.state().waiting_for {
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let Some(action) = actions.first().cloned() else { break };
+        runner.act(action).expect("act");
+    }
+    assert!(runner.state().turn_number > turn, "reach guard: the next turn began");
+    runner.state().objects[&stage].zone
+}
+
+/// Noncombat damage to the opponent this turn: back to hand at the next upkeep.
+#[test]
+fn command_the_stage_returns_after_noncombat_damage() {
+    assert_eq!(command_the_stage_after("Zap deals 2 damage to each opponent."), Zone::Hand);
+}
+
+/// Control: life LOSS is not damage — the card stays in the graveyard.
+#[test]
+fn command_the_stage_stays_after_life_loss_only() {
+    assert_eq!(command_the_stage_after("Each opponent loses 2 life."), Zone::Graveyard);
+}
+
+/// Control: damage to the caster's own face is not an opponent's.
+#[test]
+fn command_the_stage_stays_when_only_you_are_dealt_damage() {
+    assert_eq!(command_the_stage_after("Zap deals 2 damage to you."), Zone::Graveyard);
+}

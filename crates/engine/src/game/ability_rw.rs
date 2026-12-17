@@ -2055,6 +2055,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         TriggerCondition::GainedLife { .. }
         | TriggerCondition::LostLife
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn
         | TriggerCondition::DealtDamageBySourceThisTurn
         | TriggerCondition::DealtDamageThisTurnBySource { .. }
@@ -7985,6 +7986,7 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         TriggerCondition::GainedLife { minimum: _ }
         | TriggerCondition::LostLife
         | TriggerCondition::LostLifeLastTurn
+        | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
         | TriggerCondition::ControllerLostLifeLastTurn => reads_player_of(StateKind::JournalLife),
         // CR 120.3e + CR 603.3b: "dealt damage this turn" is combat/marked-damage
         // history (CR 120), NOT a life-total change (CR 119) — a frozen per-turn

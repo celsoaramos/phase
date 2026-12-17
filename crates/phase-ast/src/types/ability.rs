@@ -44811,6 +44811,11 @@ pub enum TriggerCondition {
     /// CR 603.4 + CR 500.1: "if you lost life last turn" (First Response,
     /// Paladin of Atonement) — the controller lost life during the previous turn.
     ControllerLostLifeLastTurn,
+    /// Fork (MagicFinder) — CR 120.2 + CR 603.4: "if an opponent was dealt
+    /// noncombat damage last turn" (Command the Stage) — an opponent of the
+    /// controller was dealt noncombat damage during the previous turn. Reads
+    /// `Player.noncombat_damage_taken_last_turn`, latched at the turn boundary.
+    OpponentDealtNoncombatDamageLastTurn,
     /// CR 701.54a + CR 603.4: "if you don't control a Ring-bearer" (Dúnedain
     /// Rangers) — the controller has no creature currently chosen as their
     /// Ring-bearer on the battlefield.
@@ -45208,6 +45213,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
             | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::SourceAndOthersAttackedThisCombat { .. }
             | TriggerCondition::SourceIsMonstrous
             | TriggerCondition::FirstTimeObjectCountersOfTypeAddedThisTurn { .. }
@@ -45360,6 +45366,7 @@ impl TriggerCondition {
             | TriggerCondition::SourceInZone { .. }
             | TriggerCondition::CounterAddedThisTurn
             | TriggerCondition::LostLifeLastTurn
+            | TriggerCondition::OpponentDealtNoncombatDamageLastTurn
             | TriggerCondition::ControllerLostLifeLastTurn
             | TriggerCondition::DefendingPlayerControlsNone { .. }
             | TriggerCondition::TributeNotPaid

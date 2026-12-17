@@ -6028,6 +6028,16 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
             history: HistoryReads::of(HistoryMember::PlayerLifeLostLastTurn),
             that_player: false,
         },
+        // Fork (MagicFinder): a per-player latch zeroed by the consumables
+        // projection, like `CardsDrawnLastTurn`.
+        TriggerCondition::OpponentDealtNoncombatDamageLastTurn => Axes {
+            event: false,
+            sibling: SiblingReads::None,
+            projected: true,
+            source_counters: false,
+            history: HistoryReads::NONE,
+            that_player: false,
+        },
         TriggerCondition::DefendingPlayerControlsNone { filter } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(
