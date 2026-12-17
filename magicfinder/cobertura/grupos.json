@@ -309,15 +309,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 30,
-   "frase": "[+N]: until your next turn, prevent all damage that would be dealt to and dealt by target T an opponent controls",
-   "exemplo": "[+1]: Until your next turn, prevent all damage that would be dealt to and dealt by target permanent an opponent controls.",
-   "cartas": [
-    "Kiora, the Crashing Wave"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 31,
    "frase": "[−N]: you get an emblem with \"your opponents can't untap more than N T during their untap steps.\"",
    "exemplo": "[−7]: You get an emblem with \"Your opponents can't untap more than two permanents during their untap steps.\"",
@@ -363,15 +354,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 37,
-   "frase": "attacking that player untaps all nonland T they control",
-   "exemplo": "attacking that player untaps all nonland permanents they control",
-   "cartas": [
-    "Curse of Bounty"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 38,
    "frase": "choose a T card and/or a T card from among them",
    "exemplo": "Choose a creature card and/or a land card from among them",
@@ -399,29 +381,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 41,
-   "frase": "if that player attacked you during their last turn, exile target nonland T that player controls",
-   "exemplo": "if that player attacked you during their last turn, exile target nonland permanent that player controls",
-   "cartas": [
-    "O-Kagachi, Vengeful Kami"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 42,
    "frase": "if that T had to attack this combat, you put a N/N counter on ~ and you draw a card",
    "exemplo": "if that creature had to attack this combat, you put a +1/+1 counter on ~ and you draw a card",
    "cartas": [
     "Firkraag, Cunning Instigator"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 43,
-   "frase": "if that T targets a commander you control, instead counter that T, scry N, then draw a card",
-   "exemplo": "If that spell targets a commander you control, instead counter that spell, scry 2, then draw a card",
-   "cartas": [
-    "Bane's Contingency"
    ],
    "tambem_em": []
   },
@@ -2163,15 +2127,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 256,
-   "frase": "put a N/N counter on the T you control if it has power N or greater",
-   "exemplo": "Put a +1/+1 counter on the creature you control if it has power 4 or greater",
-   "cartas": [
-    "Hog-Monkey Rampage"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 257,
    "frase": "put the same number of each kind of counter on that T",
    "exemplo": "put the same number of each kind of counter on that creature",
@@ -2384,15 +2339,6 @@
    "exemplo": "Spells that share a card type with the top card of a library can't be cast.",
    "cartas": [
     "Skybreen"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 283,
-   "frase": "T they cast this turn cost {M} more to cast",
-   "exemplo": "spells they cast this turn cost {2} more to cast",
-   "cartas": [
-    "Academy Loremaster"
    ],
    "tambem_em": []
   },
@@ -2793,15 +2739,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 331,
-   "frase": "you may have ~ enter tapped. if you do, you get N rad counters",
-   "exemplo": "You may have ~ enter tapped. If you do, you get two rad counters.",
-   "cartas": [
-    "Mariposa Military Base"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 332,
    "frase": "you may look at an additional N cards each time you surveil",
    "exemplo": "You may look at an additional two cards each time you surveil.",
@@ -2947,24 +2884,6 @@
    "exemplo": "[+1]: Creatures in each sector can be blocked this turn only by creatures in the same sector.",
    "cartas": [
     "Space Beleren"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 348,
-   "frase": "[+N]: until your next turn, T can't attack you or T you control unless their controller pays N life for each of those T",
-   "exemplo": "[+1]: Until your next turn, creatures can't attack you or planeswalkers you control unless their controller pays 2 life for each of those creatures.",
-   "cartas": [
-    "Sivitri, Dragon Master"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 349,
-   "frase": "[+N]: until your next turn, up to N target T attacks a player each combat if able",
-   "exemplo": "[+1]: Until your next turn, up to one target creature attacks a player each combat if able.",
-   "cartas": [
-    "Nahiri, the Unforgiving"
    ],
    "tambem_em": []
   },
@@ -6127,15 +6046,6 @@
    "exemplo": "Whenever your commander is put into the command zone from anywhere, draw a card.",
    "cartas": [
     "Myth Unbound"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 725,
-   "frase": "where N is the number of card types the discarded card has",
-   "exemplo": "where X is the number of card types the discarded card has",
-   "cartas": [
-    "Mount Velus Manticore"
    ],
    "tambem_em": []
   },
