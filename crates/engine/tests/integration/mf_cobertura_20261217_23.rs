@@ -1585,3 +1585,106 @@ fn belt_of_giant_strength_has_no_gap() {
     let gaps = gaps_with_subtypes("Belt of Giant Strength", &[], &["Artifact"], &["Equipment"], BELT);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Master of Predicaments — "choose a card in your hand. That player guesses
+// whether the card's mana value is greater than 4. If the player guessed
+// wrong, you may cast the card without paying its mana cost." "That player",
+// "the card's" e "If the player guessed" não eram lidos (o chute nem
+// acontecia) e "cast the card" virava "lance qualquer carta".
+// ---------------------------------------------------------------------------
+
+const MASTER_OF_PREDICAMENTS: &str = "Whenever this creature deals combat damage to a player, choose a card in your hand. That player guesses whether the card's mana value is greater than 4. If the player guessed wrong, you may cast the card without paying its mana cost.";
+
+/// O Master ataca P1 com um Colosso (valor de mana 6) na mão de P0; P1 chuta
+/// `guess`. Devolve (quem chutou, o Colosso entrou no campo).
+fn master_guess(guess: &str) -> (Option<engine::types::player::PlayerId>, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let master = s
+        .add_creature_from_oracle(P0, "Master of Predicaments", 2, 2, MASTER_OF_PREDICAMENTS)
+        .id();
+    let colossus = s
+        .add_spell_to_hand_from_oracle(P0, "Colosso", false, "")
+        .id();
+    let mut runner = s.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&colossus).unwrap();
+        obj.card_types.core_types = vec![engine::types::card_type::CoreType::Creature];
+        obj.power = Some(6);
+        obj.toughness = Some(6);
+        obj.base_power = Some(6);
+        obj.base_toughness = Some(6);
+        obj.mana_cost = engine::types::mana::ManaCost::generic(6);
+    }
+    runner.act(GameAction::PassPriority).expect("passa");
+    let mut guesser = None;
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .act(GameAction::DeclareAttackers {
+                        attacks: vec![(master, AttackTarget::Player(P1))],
+                        bands: vec![],
+                    })
+                    .expect("ataca");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                runner
+                    .act(GameAction::DeclareBlockers { assignments: vec![] })
+                    .expect("sem bloqueio");
+            }
+            WaitingFor::OpponentGuess { player, .. } => {
+                guesser = Some(player);
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: guess.to_string(),
+                    })
+                    .expect("chuta");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let accept = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept: true }))
+                    .cloned();
+                let Some(a) = accept.or_else(|| actions.into_iter().next()) else {
+                    break;
+                };
+                runner.act(a).expect("responde");
+            }
+        }
+    }
+    let on_battlefield = runner.state().objects[&colossus].zone == Zone::Battlefield;
+    (guesser, on_battlefield)
+}
+
+#[test]
+fn master_of_predicaments_casts_on_a_wrong_guess() {
+    assert_eq!(master_guess("not greater"), (Some(P1), true));
+}
+
+#[test]
+fn master_of_predicaments_keeps_the_card_on_a_right_guess() {
+    assert_eq!(master_guess("greater"), (Some(P1), false));
+}
+
+#[test]
+fn master_of_predicaments_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Master of Predicaments",
+        &["Flying"],
+        &["Creature"],
+        &["Sphinx"],
+        MASTER_OF_PREDICAMENTS,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

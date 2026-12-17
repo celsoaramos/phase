@@ -44610,6 +44610,17 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("those cards")),
                 value(CastAnaphor::PluralCardsExiled, tag("cards exiled")),
                 value(CastAnaphor::Other, tag("that card")),
+                // Fork (MagicFinder) — CR 608.2c: "cast the card" (Master of
+                // Predicaments) names the card chosen earlier in the chain.
+                value(
+                    CastAnaphor::Other,
+                    terminated(
+                        tag("the card"),
+                        not(peek(nom::character::complete::satisfy(|c: char| {
+                            c.is_alphanumeric()
+                        }))),
+                    ),
+                ),
                 value(CastAnaphor::Other, tag("that spell")),
                 value(CastAnaphor::Other, tag("the copy")),
                 value(CastAnaphor::Other, tag("them")),
@@ -47370,6 +47381,9 @@ fn try_parse_guess_clause(text: &str, ctx: &ParseContext) -> Option<ParsedEffect
             },
             tag("defending player guesses "),
         ),
+        // Fork (MagicFinder) — CR 603.2: "That player guesses" after a
+        // combat-damage-to-a-player trigger (Master of Predicaments).
+        value(ControllerRef::TriggeringPlayer, tag("that player guesses ")),
     ))
     .parse(lower.as_str())
     .ok()?;
@@ -47477,10 +47491,17 @@ fn parse_guess_proposition(body: &str) -> Option<GuessSubject> {
         });
     }
 
-    // Fallback: "that card's <property> [is] <comparator> <quantity>".
-    let (rest, ()) = value((), tag::<_, _, OracleError<'_>>("that card's "))
-        .parse(body)
-        .ok()?;
+    // Fallback: "that card's <property> [is] <comparator> <quantity>" (also
+    // "the card's", Master of Predicaments: the card chosen just before).
+    let (rest, ()) = value(
+        (),
+        alt((
+            tag::<_, _, OracleError<'_>>("that card's "),
+            tag("the card's "),
+        )),
+    )
+    .parse(body)
+    .ok()?;
     let (rest, lhs_ref) = alt((
         value(
             QuantityRef::ObjectManaValue {

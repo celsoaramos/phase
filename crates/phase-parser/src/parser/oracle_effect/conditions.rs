@@ -1285,6 +1285,14 @@ pub(super) fn strip_guess_outcome_conditional(text: &str) -> (Option<AbilityCond
             tag::<_, _, ()>("if they guess wrong, "),
         ),
         value(
+            GuessOutcome::Incorrect,
+            tag::<_, _, ()>("if the player guessed wrong, "),
+        ),
+        value(
+            GuessOutcome::Correct,
+            tag::<_, _, ()>("if the player guessed right, "),
+        ),
+        value(
             GuessOutcome::Correct,
             tag::<_, _, ()>("if they guessed right, "),
         ),
