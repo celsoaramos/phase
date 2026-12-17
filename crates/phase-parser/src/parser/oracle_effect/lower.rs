@@ -8156,6 +8156,26 @@ fn strip_each_player_subject_with_discard_antecedent(
         return (Some(controls_scope), deconjugated);
     }
 
+    // CR 508.6 + CR 102.2: "each opponent attacking that player <verb>" — the
+    // Commander 2017 curse rider (Curse of Bounty). A player is attacking another
+    // when it controls a creature attacking them, so the scope narrows to the
+    // opponents attacking the enchanted player, the same scope the "does the
+    // same" rider lowers to. Dropping the qualifier would reach every opponent.
+    if scope == PlayerFilter::Opponent {
+        let rest_lower = rest.to_lowercase();
+        let after_len = tag::<_, _, OracleError<'_>>("attacking that player ")
+            .parse(rest_lower.as_str())
+            .ok()
+            .map(|(after, _)| after.len());
+        if let Some(after_len) = after_len {
+            let consumed = rest.len() - after_len;
+            return (
+                Some(PlayerFilter::OpponentAttackingEnchantedPlayer),
+                subject::deconjugate_verb(&rest[consumed..]),
+            );
+        }
+    }
+
     // CR 122.1 + CR 122.2: "who has/have N or more <kind> counters" restricts
     // the player set to those whose per-candidate counter total meets the
     // threshold (Ixhel, Scion of Atraxa: "each opponent who has three or more

@@ -435,3 +435,90 @@ fn o_kagachi_exiles_a_permanent_of_a_player_who_attacked_you() {
 fn o_kagachi_spares_a_player_who_did_not_attack_you() {
     assert!(!o_kagachi_exiles_the_relic(false));
 }
+
+
+// ---------------------------------------------------------------------------
+// Curse of Bounty — "Whenever enchanted player is attacked, untap all nonland
+// permanents you control. Each opponent attacking that player untaps all
+// nonland permanents they control." (CR 508.6 + CR 102.2)
+// ---------------------------------------------------------------------------
+
+const CURSE_OF_BOUNTY: &str = "Enchant player\nWhenever enchanted player is attacked, untap all nonland permanents you control. Each opponent attacking that player untaps all nonland permanents they control.";
+
+#[test]
+fn curse_of_bounty_has_no_coverage_gaps() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Curse of Bounty",
+            &["Enchant"],
+            &["Enchantment"],
+            &["Aura", "Curse"],
+            CURSE_OF_BOUNTY
+        ),
+        Vec::<String>::new()
+    );
+}
+
+/// Four players; P0's curse enchants P1 and P2 attacks P1. Returns whether the
+/// tapped relic of (P0, P2, P3) is still tapped after the trigger resolves.
+fn curse_of_bounty_relics_still_tapped() -> (bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::player::PlayerId;
+    const P2: PlayerId = PlayerId(2);
+    const P3: PlayerId = PlayerId(3);
+    let mut scenario = GameScenario::new_n_player(4, 42);
+    scenario.at_phase(Phase::PreCombatMain);
+    let curse = {
+        let mut builder = scenario.add_creature(P0, "Curse of Bounty", 0, 0);
+        builder.as_enchantment();
+        builder.with_subtypes(vec!["Aura", "Curse"]);
+        builder.from_oracle_text(CURSE_OF_BOUNTY);
+        builder.id()
+    };
+    let attacker = scenario.add_creature(P2, "Attacking Bear", 2, 2).id();
+    let relics: Vec<ObjectId> = [P0, P2, P3]
+        .into_iter()
+        .map(|p| {
+            scenario
+                .add_artifact_from_oracle(p, "Tapped Relic", "{T}: You gain 1 life.")
+                .id()
+        })
+        .collect();
+    for pid in 0..4 {
+        for _ in 0..5 {
+            scenario.add_card_to_library_top(PlayerId(pid), "Plains");
+        }
+    }
+    let mut runner = scenario.build();
+    for relic in &relics {
+        runner.state_mut().objects.get_mut(relic).unwrap().tapped = true;
+    }
+    engine::game::effects::attach::attach_to_player(runner.state_mut(), curse, P1);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    engine::game::trigger_index::reindex_object_triggers(runner.state_mut(), curse);
+    {
+        let state = runner.state_mut();
+        state.active_player = P2;
+        state.priority_player = P2;
+        state.waiting_for = WaitingFor::Priority { player: P2 };
+    }
+    for _ in 0..40 {
+        if runner.waiting_for_kind() == "DeclareAttackers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("pass to combat");
+    }
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("P2 attacks the enchanted player");
+    runner.advance_until_stack_empty();
+    let tapped = |id: ObjectId| runner.state().objects[&id].tapped;
+    (tapped(relics[0]), tapped(relics[1]), tapped(relics[2]))
+}
+
+/// CR 508.6: P2 is attacking the enchanted player and untaps; P3 is not
+/// attacking and keeps its relic tapped.
+#[test]
+fn curse_of_bounty_untaps_only_the_curse_controller_and_the_attackers() {
+    assert_eq!(curse_of_bounty_relics_still_tapped(), (false, false, true));
+}
