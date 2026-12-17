@@ -1387,3 +1387,97 @@ fn diligent_farmhand_has_no_gap() {
     let gaps = gaps_with_subtypes("Diligent Farmhand", &[], &["Creature"], &["Human", "Druid"], FARMHAND);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Crypsis — "Target creature you control gains protection from creatures your
+// opponents control until end of turn. Untap it." A qualidade "criaturas que
+// os oponentes controlam" era recusada e a proteção não fazia nada.
+// ---------------------------------------------------------------------------
+
+const CRYPSIS: &str = "Target creature you control gains protection from creatures your opponents control until end of turn. Untap it.";
+
+/// O Urso de P0 (com ou sem a Crypsis) ataca; P1 tenta bloquear com o Ogro.
+/// Devolve (o bloqueio foi aceito, vida de P1 depois do combate).
+fn crypsis_block(cast: bool) -> (bool, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let ogre = s.add_creature(P1, "Ogro", 3, 3).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Crypsis", true, CRYPSIS)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if cast {
+        let card_id = runner.state().objects[&spell].card_id;
+        runner
+            .act(GameAction::CastSpell {
+                object_id: spell,
+                card_id,
+                targets: Vec::new(),
+                payment_mode: Default::default(),
+            })
+            .expect("conjura");
+        if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+            runner
+                .act(GameAction::SelectTargets {
+                    targets: vec![TargetRef::Object(bear)],
+                })
+                .expect("alvo");
+        }
+        runner.advance_until_stack_empty();
+    }
+    let life = runner.state().players[1].life;
+    runner.act(GameAction::PassPriority).expect("passa");
+    let mut blocked = false;
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                runner
+                    .act(GameAction::DeclareAttackers {
+                        attacks: vec![(bear, AttackTarget::Player(P1))],
+                        bands: vec![],
+                    })
+                    .expect("ataca");
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                let tried = runner.act(GameAction::DeclareBlockers {
+                    assignments: vec![(ogre, bear)],
+                });
+                blocked = tried.is_ok();
+                if !blocked {
+                    runner
+                        .act(GameAction::DeclareBlockers { assignments: vec![] })
+                        .expect("sem bloqueio");
+                }
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => answer_prompts(&mut runner),
+        }
+    }
+    (blocked, life - runner.state().players[1].life)
+}
+
+#[test]
+fn crypsis_keeps_opponent_creatures_from_blocking() {
+    assert_eq!(crypsis_block(true), (false, 2));
+}
+
+#[test]
+fn without_crypsis_the_ogre_blocks() {
+    assert_eq!(crypsis_block(false), (true, 0));
+}
+
+#[test]
+fn crypsis_has_no_gap() {
+    let gaps = gaps_with_subtypes("Crypsis", &[], &["Instant"], &[], CRYPSIS);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

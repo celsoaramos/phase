@@ -31911,6 +31911,20 @@ mod protection_quality_tests {
         }
     }
 
+    /// Fork (MagicFinder) — CR 702.16a + CR 102.3: "protection from creatures
+    /// your opponents control" (Crypsis) lowers to a creature filter whose
+    /// controller axis the protection check reads against the bearer.
+    #[test]
+    fn opponent_controlled_quality_is_a_bearer_relative_filter() {
+        let Some(ProtectionTarget::Filter(TargetFilter::Typed(typed))) =
+            lower_protection_card_type("creatures your opponents control")
+        else {
+            panic!("expected a typed protection filter");
+        };
+        assert_eq!(typed.controller, Some(ControllerRef::Opponent));
+        assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+    }
+
     /// A quality the matcher cannot evaluate, or cannot evaluate from a
     /// hidden-zone source, stays the raw text so
     /// `keyword_is_inert_protection_grant` keeps the card unsupported.
@@ -31928,8 +31942,9 @@ mod protection_quality_tests {
             "non-squirrels",
             // reads the granting source's choice
             "creatures of the chosen type",
-            // "your opponents" is team-aware (CR 810); the protection check holds no teams
-            "creatures your opponents control",
+            // Fork: "creatures your opponents control" (Crypsis) is read against
+            // the bearer, the same relation `ProtectionTarget::FromPlayer` uses
+            // — see `opponent_controlled_quality_is_a_bearer_relative_filter`.
             // read state a protection check does not hold
             "modified creatures",
             "permanents with corruption counters on them",

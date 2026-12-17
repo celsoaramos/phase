@@ -1730,10 +1730,24 @@ fn protection_filter_matches(
     {
         return false;
     }
-    // Only `You` is source-intrinsic; the grader rejects every other
-    // controller axis. CR 108.4a: an uncontrolled card uses its owner.
-    if filter.controller.is_some() && source.controller() != Some(bearer.controller()) {
-        return false;
+    // Only `You` and `Opponent` pass the grader; both are read relative to
+    // the bearer (CR 102.3: `is_opponent` is team-aware). CR 108.4a: an
+    // uncontrolled card uses its owner.
+    match filter.controller {
+        None => {}
+        Some(crate::types::ability::ControllerRef::Opponent) => {
+            if !source
+                .controller()
+                .is_some_and(|controller| bearer.is_opponent(controller))
+            {
+                return false;
+            }
+        }
+        Some(_) => {
+            if source.controller() != Some(bearer.controller()) {
+                return false;
+            }
+        }
     }
     filter
         .type_filters

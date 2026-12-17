@@ -32185,13 +32185,14 @@ impl TypedFilter {
     pub fn protection_source_read(&self) -> ProtectionSourceRead {
         let controller = match &self.controller {
             None | Some(ControllerRef::You) => ProtectionSourceRead::SourceIntrinsic,
-            // CR 810 + CR 102.3: "your opponents" is team-aware (a Two-Headed
-            // Giant teammate is no opponent) and the stateless protection check
-            // holds no team topology, so this axis is graded unreadable rather
-            // than answered with a naive controller inequality.
+            // Fork (MagicFinder) — CR 702.16a + CR 102.3: "creatures your
+            // opponents control" (Crypsis) is read against the BEARER: the
+            // protection check holds the bearer, whose `is_opponent` is
+            // team-aware (the same relation `ProtectionTarget::FromPlayer`
+            // uses), so a Two-Headed Giant teammate is no opponent.
+            Some(ControllerRef::Opponent) => ProtectionSourceRead::SourceIntrinsic,
             Some(
-                ControllerRef::Opponent
-                | ControllerRef::ScopedPlayer
+                ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
                 | ControllerRef::TargetOpponent
                 | ControllerRef::ParentTargetController
