@@ -2430,6 +2430,9 @@ pub(crate) fn parse_static_line_inner(
     // `parse_continuous_gets_has` path via `parse_continuous_modifications`;
     // this is the residual dispatcher that catches the shapes those code
     // paths don't strip — primarily self-references.
+    if let Some(def) = super::type_change::parse_every_nonbasic_land_type_grant(&tp, &text) {
+        return Some(def);
+    }
     if let Some(def) = parse_all_creature_types_grant(&tp, &text) {
         return Some(def);
     }

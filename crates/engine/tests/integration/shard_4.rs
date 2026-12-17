@@ -522,6 +522,7 @@ mod mf_cobertura_20261217_16;
 mod mf_cobertura_20261217_17;
 mod mf_cobertura_20261217_18;
 mod mf_cobertura_20261217_19;
+mod mf_cobertura_20261217_20;
 mod mf_temporada_case_uneaten_feast;
 mod mf_temporada_jace_multiverse_architect;
 mod mf_temporada_nethergoyf;

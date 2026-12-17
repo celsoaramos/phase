@@ -3274,6 +3274,38 @@ pub(crate) fn parse_all_creature_types_grant(
     )
 }
 
+/// Fork (MagicFinder) — CR 205.3i + CR 604.3: "~ is every nonbasic land type"
+/// (Planar Nexus). A characteristic-defining self grant of each nonbasic land
+/// subtype; only the self subject, and the predicate must end the line.
+pub(crate) fn parse_every_nonbasic_land_type_grant(
+    tp: &TextPair<'_>,
+    text: &str,
+) -> Option<StaticDefinition> {
+    let (subject_tp, rest_tp) = tp.split_around(" is every nonbasic land type")?;
+    let tail = rest_tp.lower.trim().trim_end_matches('.').trim();
+    if !tail.is_empty() || subject_tp.lower.trim() != "~" {
+        return None;
+    }
+    Some(
+        StaticDefinition::continuous()
+            .affected(TargetFilter::SelfRef)
+            .modifications(
+                crate::types::card_type::LAND_SUBTYPES
+                    .iter()
+                    // CR 305.6: the basic land types are not nonbasic land types.
+                    .filter(|subtype| {
+                        !matches!(**subtype, "Plains" | "Island" | "Swamp" | "Mountain" | "Forest")
+                    })
+                    .map(|subtype| ContinuousModification::AddSubtype {
+                        subtype: (*subtype).to_string(),
+                    })
+                    .collect(),
+            )
+            .cda()
+            .description(text.to_string()),
+    )
+}
+
 /// CR 205.3 + CR 613.1d: Map the subject of an "{is|are} every creature
 /// type" static into a TargetFilter restricting which battlefield objects
 /// receive the grant. Sibling of `parse_land_type_change_subject` for the
