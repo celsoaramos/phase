@@ -7159,6 +7159,22 @@ fn build_cost_item(cost: &AbilityCost, items: &mut Vec<ParsedItem>) {
 /// - Otherwise, emit a single supported `ParsedItem` describing the additional
 ///   cost kind, restoring parity for the supported case.
 fn build_additional_cost_items(additional_cost: &AdditionalCost, items: &mut Vec<ParsedItem>) {
+    if additional_cost_has_unpaid_tap_effect(additional_cost) {
+        items.push(ParsedItem {
+            pawprint_block: None,
+            pawprint_row: None,
+            face_pawprint_block: None,
+            category: ParseCategory::Cost,
+            label: UNPAID_SPELL_TAP_COST.to_string(),
+            source_text: None,
+            supported: false,
+            details: vec![],
+            children: vec![],
+            diagnoses: Vec::new(),
+            gap: None,
+        });
+        return;
+    }
     if additional_cost_has_unimplemented(additional_cost) {
         match additional_cost {
             AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => {
@@ -7219,6 +7235,9 @@ fn build_additional_cost_items(additional_cost: &AdditionalCost, items: &mut Vec
 /// of the two former coverage-private `Composite`-only copies: it also
 /// recurses `OneOf` and `PerCounter`.
 fn additional_cost_has_unimplemented(additional_cost: &AdditionalCost) -> bool {
+    if additional_cost_has_unpaid_tap_effect(additional_cost) {
+        return true;
+    }
     match additional_cost {
         AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => {
             cost.contains_unimplemented()
@@ -7227,6 +7246,38 @@ fn additional_cost_has_unimplemented(additional_cost: &AdditionalCost) -> bool {
             costs.iter().any(AbilityCost::contains_unimplemented)
         }
         AdditionalCost::Choice(costs) => costs.iter().any(AbilityCost::contains_unimplemented),
+    }
+}
+
+/// CR 601.2h: a spell's additional cost that taps a chosen set of permanents
+/// ("tap any number of untapped creatures you control", Burn at the Stake,
+/// Explosive Singularity) parses as an `EffectCost` tapping a typed filter.
+/// The cast payment never pays that shape (`costs.rs` only pays the
+/// granting-object / attachment-host tap), so the spell would be cast with the
+/// cost skipped. It is a gap, not a supported cost.
+const UNPAID_SPELL_TAP_COST: &str = "spell_tap_effect_cost_unpaid";
+
+fn additional_cost_has_unpaid_tap_effect(additional_cost: &AdditionalCost) -> bool {
+    let unpaid = |cost: &AbilityCost| {
+        let mut found = false;
+        cost.for_each_cost_node(&mut |node| {
+            if let AbilityCost::EffectCost { effect } = node {
+                if let Effect::SetTapState { target, .. } = effect.as_ref() {
+                    if !matches!(target, TargetFilter::GrantingObject { .. })
+                        && !target.contains_source_attachment_host()
+                    {
+                        found = true;
+                    }
+                }
+            }
+        });
+        found
+    };
+    match additional_cost {
+        AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => unpaid(cost),
+        AdditionalCost::Kicker { costs, .. } | AdditionalCost::Choice(costs) => {
+            costs.iter().any(unpaid)
+        }
     }
 }
 
@@ -10679,6 +10730,12 @@ fn collect_additional_cost_missing_parts(
     additional_cost: &AdditionalCost,
     missing: &mut Vec<String>,
 ) {
+    if additional_cost_has_unpaid_tap_effect(additional_cost) {
+        let label = format!("Cost:{UNPAID_SPELL_TAP_COST}");
+        if !missing.contains(&label) {
+            missing.push(label);
+        }
+    }
     match additional_cost {
         AdditionalCost::Optional { cost, .. } | AdditionalCost::Required(cost) => {
             collect_ability_cost_missing_parts(cost, missing);

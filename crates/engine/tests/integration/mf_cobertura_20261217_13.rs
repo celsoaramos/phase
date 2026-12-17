@@ -171,3 +171,38 @@ fn consuming_blob_token_counts_card_types_in_the_graveyard() {
 fn consuming_blob_token_with_an_empty_graveyard_is_a_zero_one() {
     assert_eq!(blob_token_pt(false), (0, 1));
 }
+
+const BURN_AT_THE_STAKE: &str = "As an additional cost to cast this spell, tap any number of untapped creatures you control.\nBurn at the Stake deals damage to any target equal to three times the number of creatures tapped this way.";
+
+const EXPLOSIVE_SINGULARITY: &str = "As an additional cost to cast this spell, you may tap any number of untapped creatures you control. This spell costs {1} less to cast for each creature tapped this way.\nExplosive Singularity deals 10 damage to any target.";
+
+/// CR 601.2h: the cast payment never pays a spell's "tap any number of
+/// untapped creatures you control" additional cost, so the coverage report
+/// names the gap instead of calling these spells supported.
+#[test]
+fn unpaid_spell_tap_cost_is_a_coverage_gap() {
+    assert_eq!(
+        gaps_with_subtypes("Burn at the Stake", &[], &["Sorcery"], &[], BURN_AT_THE_STAKE),
+        vec!["Cost:spell_tap_effect_cost_unpaid".to_string()]
+    );
+    assert_eq!(
+        gaps_with_subtypes("Explosive Singularity", &[], &["Sorcery"], &[], EXPLOSIVE_SINGULARITY),
+        vec!["Cost:spell_tap_effect_cost_unpaid".to_string()]
+    );
+}
+
+/// Control: a spell that taps creatures as an EFFECT (not a cost) stays
+/// supported, and so does the counted "tapped this way" amount.
+#[test]
+fn tapping_as_an_effect_is_still_supported() {
+    assert_eq!(
+        gaps_with_subtypes(
+            "Harmony of Nature",
+            &[],
+            &["Sorcery"],
+            &[],
+            "Tap any number of untapped creatures you control. You gain 4 life for each creature tapped this way."
+        ),
+        Vec::<String>::new()
+    );
+}

@@ -739,6 +739,12 @@ pub(crate) fn parse_quantity_ref_with_context(
         if let Some(qty) = parse_filtered_landing_zone_this_way(&rest.to_ascii_lowercase()) {
             return Some(qty);
         }
+        // CR 608.2c + CR 701.26a: "the number of <type> tapped this way" — the
+        // members of the chain's tracked set that the preceding tap instruction
+        // (or "tap any number of …" additional cost) tapped. Burn at the Stake.
+        if let Some(qty) = parse_filtered_tapped_this_way(&rest.to_ascii_lowercase()) {
+            return Some(qty);
+        }
         // CR 301.5a + CR 303.4: "the number of <type> attached to <source>" counts
         // objects whose `attached_to` is the source ("him"/"her"/"~" all denote the
         // source — Whiplash's "where X is the number of Equipment attached to him";
@@ -2930,6 +2936,34 @@ fn parse_filtered_landing_zone_this_way(lower: &str) -> Option<QuantityRef> {
         filter: Box::new(filter),
         caused_by: None,
         destination,
+    })
+}
+
+/// CR 608.2c + CR 701.26a: "<type> tapped this way" (the "number of" form of
+/// Harmony of Nature's "for each creature tapped this way"). The type must be
+/// specific and controller-agnostic, as for the landing-zone sibling.
+fn parse_filtered_tapped_this_way(lower: &str) -> Option<QuantityRef> {
+    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(lower);
+    match &filter {
+        TargetFilter::Typed(typed)
+            if typed.controller.is_none()
+                && !typed.type_filters.is_empty()
+                && !typed
+                    .type_filters
+                    .iter()
+                    .all(|t| matches!(t, TypeFilter::Card)) => {}
+        _ => return None,
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>("tapped this way")
+        .parse(remainder.trim_start())
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    Some(QuantityRef::FilteredTrackedSetSize {
+        filter: Box::new(filter),
+        caused_by: None,
+        destination: None,
     })
 }
 
