@@ -50564,10 +50564,12 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
         && shuffle.sub_ability.as_deref().is_some_and(|draw| {
             matches!(
                 &*draw.effect,
+                // "then draws that many" (The Great Aurora) or a fixed count
+                // ("then draws seven cards" — Sway of the Stars).
                 Effect::Draw {
                     count: QuantityExpr::Ref {
                         qty: QuantityRef::EventContextAmount,
-                    },
+                    } | QuantityExpr::Fixed { .. },
                     target,
                 } if matches!(target, TargetFilter::Controller | TargetFilter::Any | TargetFilter::ScopedPlayer)
                     || target == move_target

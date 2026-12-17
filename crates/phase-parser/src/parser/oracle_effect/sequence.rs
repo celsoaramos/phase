@@ -3137,6 +3137,13 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return Some((ClauseBoundary::Comma, whitespace_len));
     }
 
+    // CR 701.24c + CR 400.3: "shuffles their hand, graveyard, and all permanents
+    // they own into their library" (Sway of the Stars) — the commas list the
+    // shuffle's operands; they are not clause boundaries.
+    if super::imperative::continues_serial_shuffle_subjects(&current_lower, &trimmed_lower) {
+        return None;
+    }
+
     if starts_prefix_clause(&current_lower) {
         return None;
     }

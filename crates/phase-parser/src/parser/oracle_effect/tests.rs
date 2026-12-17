@@ -19674,6 +19674,44 @@ fn great_aurora_keeps_move_shuffle_draw_inside_each_player_iteration() {
     assert_eq!(draw.sub_link, SubAbilityLink::ContinuationStep);
 }
 
+/// CR 701.24c + CR 400.3: Sway of the Stars — the Oxford-comma operand list
+/// "their hand, graveyard, and all permanents they own" stays one clause and
+/// lowers to one three-member union `ChangeZoneAll`.
+#[test]
+fn sway_of_the_stars_serial_shuffle_subjects_are_one_union_move() {
+    let def = parse_effect_chain(
+        "Each player shuffles their hand, graveyard, and all permanents they own into their library, then draws seven cards. Each player's life total becomes 7.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        !crate::parser::oracle::has_unimplemented(&def),
+        "Sway of the Stars must parse fully: {def:#?}"
+    );
+    let Effect::ChangeZoneAll {
+        destination: Zone::Library,
+        target: TargetFilter::Or { filters },
+        ..
+    } = def.effect.as_ref()
+    else {
+        panic!("Sway must begin with one union ChangeZoneAll: {def:#?}");
+    };
+    assert_eq!(filters.len(), 3);
+    assert_eq!(def.player_scope, Some(PlayerFilter::All));
+    let shuffle = def.sub_ability.as_deref().expect("terminal shuffle");
+    let draw = shuffle.sub_ability.as_deref().expect("per-player draw");
+    assert!(
+        matches!(
+            draw.effect.as_ref(),
+            Effect::Draw {
+                count: QuantityExpr::Fixed { value: 7 },
+                target: TargetFilter::ScopedPlayer,
+            }
+        ),
+        "each player draws seven: {:?}",
+        draw.effect
+    );
+}
+
 fn targeted_zone_move_tree_has_unimplemented(def: &AbilityDefinition) -> bool {
     crate::parser::oracle::has_unimplemented(def)
 }
