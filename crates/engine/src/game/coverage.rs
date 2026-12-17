@@ -11716,6 +11716,13 @@ enum StructuralFeature {
     /// leaving an effect the rider depends on in play (Command Zone #348). Putting counters
     /// on the substitute's own source leaves those permanents on the battlefield.
     DamageSubstituteCrossRecipientOrder,
+    /// Fork (MagicFinder) — CR 707.12: "exile … target … cards … Copy them. You may
+    /// cast any number of the copies" (The Tale of Tamiyo, Bloodthirsty Adversary).
+    /// The copy of a TARGETED exile (`CopySpell { ParentTarget }`) followed by an
+    /// untyped free cast does not cast a copy: accepting grants a cast of the
+    /// original exiled card, which then leaves exile for the graveyard. The
+    /// copy-of-`ExiledBySource` shape (Arcane Bombardment) casts the copy.
+    TargetedExileCopyCastsOriginal,
 }
 
 impl StructuralFeature {
@@ -11744,6 +11751,7 @@ impl StructuralFeature {
             DamageSubstituteCrossRecipientOrder => {
                 "structural:damage_substitute_cross_recipient_order"
             }
+            TargetedExileCopyCastsOriginal => "structural:targeted_exile_copy_casts_original",
         }
     }
 
@@ -11779,6 +11787,9 @@ impl StructuralFeature {
             // 2-and-2 split, 2/21, is never offered).
             SharedShieldSplitUnoffered => FeatureSupport::Unhandled,
             DamageSubstituteCrossRecipientOrder => FeatureSupport::Unhandled,
+            // MEASURED UNHANDLED: `mf_cobertura_20261217_19` — the free cast of the
+            // copies cast the exiled original (it ended in the graveyard).
+            TargetedExileCopyCastsOriginal => FeatureSupport::Unhandled,
         }
     }
 }
@@ -12206,6 +12217,24 @@ fn extract_ability_features_with_token_statics(
     }
     if counter_exile_rider_drops_its_tail(def) {
         emit_structural(features, StructuralFeature::CounterExileRiderTailDropped);
+    }
+    // Fork (MagicFinder) — CR 707.12: a targeted exile's copies cast as the original.
+    if matches!(
+        &*def.effect,
+        Effect::CopySpell {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ) && def.sub_ability.as_deref().is_some_and(|sub| {
+        matches!(
+            &*sub.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::Any,
+                ..
+            }
+        )
+    }) {
+        emit_structural(features, StructuralFeature::TargetedExileCopyCastsOriginal);
     }
     // CR 615.7: several sources of one instruction can hit one shielded recipient.
     if matches!(

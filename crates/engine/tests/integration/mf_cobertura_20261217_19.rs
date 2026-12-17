@@ -537,10 +537,11 @@ fn intrepid_adversary_declined_gets_nothing() {
 // ---------------------------------------------------------------------------
 // Bloodthirsty Adversary — same repeated payment, then "exile up to that many
 // target instant and/or sorcery cards … and copy them. You may cast any number
-// of the copies without paying their mana costs." The cast of the COPIES does
-// not bind yet: in a game test it cast the exiled card itself, which then left
-// exile for the graveyard (CR 707.12 says the card stays exiled). The clause is
-// an explicit gap, shared with Arcane Bombardment and The Tale of Tamiyo.
+// of the copies without paying their mana costs." The copy of a TARGETED exile
+// followed by that free cast does not cast a copy: accepting it granted a cast
+// of the exiled original, which then left exile for the graveyard (CR 707.12
+// keeps the card exiled). Coverage now reports it; Arcane Bombardment, whose
+// copies come from "each card exiled with this", does cast the copy (control).
 // ---------------------------------------------------------------------------
 
 const BLOODTHIRSTY_ADVERSARY: &str = "Haste\nWhen this creature enters, you may pay {2}{R} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on this creature, then exile up to that many target instant and/or sorcery cards with mana value 3 or less from your graveyard and copy them. You may cast any number of the copies without paying their mana costs.";
@@ -548,5 +549,117 @@ const BLOODTHIRSTY_ADVERSARY: &str = "Haste\nWhen this creature enters, you may 
 #[test]
 fn bloodthirsty_adversary_reports_only_the_copy_cast_gap() {
     let gaps = gaps_with_subtypes("Bloodthirsty Adversary", &["Haste"], &["Creature"], &["Vampire"], BLOODTHIRSTY_ADVERSARY);
-    assert_eq!(gaps, vec!["Effect:cast_copies_unbound".to_string()]);
+    assert_eq!(
+        gaps,
+        vec!["ResolverFeature:structural:targeted_exile_copy_casts_original".to_string()]
+    );
+}
+
+const ARCANE_BOMBARDMENT: &str = "Whenever you cast your first instant or sorcery spell each turn, exile an instant or sorcery card at random from your graveyard. Then copy each card exiled with this enchantment. You may cast any number of the copies.";
+const ZAP: &str = "Zap deals 2 damage to each opponent.";
+
+/// Cast `spell_text` (free) with Zap in the graveyard, accept every "you may",
+/// cast anything offered. Returns (Zap's zone, P1 life).
+fn copy_cast(spell_text: &str, with_bombardment: bool) -> (Zone, i32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if with_bombardment {
+        scenario.add_enchantment_from_oracle(P0, "Arcane Bombardment", ARCANE_BOMBARDMENT);
+    }
+    let zap = scenario
+        .add_spell_to_graveyard(P0, "Zap", true)
+        .from_oracle_text(ZAP)
+        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Red], generic: 0 })
+        .id();
+    let spell = scenario
+        .add_spell_to_hand(P0, "Spell", true)
+        .from_oracle_text(spell_text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    assert!(try_cast(&mut runner, spell), "cast");
+    for _ in 0..60 {
+        let waiting = runner.state().waiting_for.clone();
+        let actions = engine::ai_support::legal_actions(runner.state());
+        if let WaitingFor::Priority { .. } = waiting {
+            if let Some(cast) = actions.iter().find(|a| matches!(a, GameAction::CastSpell { .. })) {
+                runner.act(cast.clone()).expect("cast");
+                continue;
+            }
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let action = actions
+            .iter()
+            .find(|a| format!("{a:?}").contains(&format!("{zap:?}")))
+            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("true")))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    (runner.state().objects[&zap].zone, runner.state().players[1].life)
+}
+
+/// Control: Arcane Bombardment casts a COPY — 2 damage, Zap stays exiled.
+#[test]
+fn arcane_bombardment_casts_the_copy_and_keeps_the_card_exiled() {
+    assert_eq!(copy_cast("You gain 1 life.", true), (Zone::Exile, 18));
+    let gaps = gaps_with_subtypes("Arcane Bombardment", &[], &["Enchantment"], &[], ARCANE_BOMBARDMENT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// MEASURED: Bloodthirsty Adversary paid once — the counter lands, Zap is
+/// exiled, but the free cast that follows is a cast of Zap ITSELF (it ends in
+/// the graveyard), not of a copy. This is why coverage reports the card.
+#[test]
+fn bloodthirsty_adversary_copy_cast_casts_the_original() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let adversary = scenario
+        .add_creature_to_hand_from_oracle(P0, "Bloodthirsty Adversary", 2, 2, BLOODTHIRSTY_ADVERSARY)
+        .with_mana_cost(free())
+        .id();
+    let zap = scenario
+        .add_spell_to_graveyard(P0, "Zap", true)
+        .from_oracle_text(ZAP)
+        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Red], generic: 0 })
+        .id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, &[ManaType::Red, ManaType::Colorless, ManaType::Colorless]);
+    assert!(try_cast(&mut runner, adversary), "cast");
+    for _ in 0..60 {
+        let waiting = runner.state().waiting_for.clone();
+        let actions = engine::ai_support::legal_actions(runner.state());
+        if let WaitingFor::Priority { .. } = waiting {
+            if let Some(cast) = actions.iter().find(|a| matches!(a, GameAction::CastSpell { .. })) {
+                runner.act(cast.clone()).expect("cast");
+                continue;
+            }
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner.act(GameAction::PassPriority).expect("pass");
+            continue;
+        }
+        let action = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::SubmitPayAmount { amount: 1 }))
+            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains(&format!("{zap:?}"))))
+            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("true")))
+            .or_else(|| actions.first())
+            .cloned()
+            .expect("a legal action");
+        runner.act(action).expect("act");
+    }
+    let counters = runner.state().objects[&adversary]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    assert_eq!(counters, 1);
+    assert_eq!(runner.state().objects[&zap].zone, Zone::Graveyard);
 }
