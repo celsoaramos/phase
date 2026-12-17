@@ -1074,3 +1074,63 @@ fn jaya_ballard_has_no_gap() {
     let gaps = gaps_with_subtypes("Jaya Ballard", &[], &["Legendary", "Planeswalker"], &["Jaya"], JAYA);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Grell Philosopher — "… each Horror you control gains all activated abilities
+// of target artifact an opponent controls until end of turn. You may spend
+// blue mana as though it were mana of any color to activate those abilities."
+// A permissão de gasto já era guardada; o aviso de "you may" engolido era falso.
+// ---------------------------------------------------------------------------
+
+const GRELL: &str = "Aberrant Tinkering — When this creature enters and at the beginning of your upkeep, each Horror you control gains all activated abilities of target artifact an opponent controls until end of turn. You may spend blue mana as though it were mana of any color to activate those abilities.";
+
+/// Grell entra com o artefato do oponente "{R}: You gain 1 life." em campo e
+/// uma Ilha. Devolve (vida ganha pela Grell usando a Ilha, a criatura comum
+/// ganhou a habilidade).
+fn grell_borrows() -> (i32, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P1, "Talismã", "{R}: You gain 1 life.");
+    s.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let grell = s
+        .add_creature_to_hand_from_oracle(P0, "Grell Philosopher", 1, 4, GRELL)
+        .with_subtypes(vec!["Horror"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, grell), "conjura");
+    runner.advance_until_stack_empty();
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let bear_has = runner.state().objects[&bear]
+        .abilities
+        .iter()
+        .any(|a| format!("{a:?}").contains("GainLife"));
+    let life = runner.state().players[0].life;
+    let index = runner.state().objects[&grell]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("GainLife"))
+        .expect("a Grell ganhou a habilidade do artefato");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: grell,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa pagando com a Ilha");
+    runner.advance_until_stack_empty();
+    (runner.state().players[0].life - life, bear_has)
+}
+
+#[test]
+fn grell_pays_the_borrowed_ability_with_blue() {
+    assert_eq!(grell_borrows(), (1, false));
+}
+
+#[test]
+fn grell_philosopher_has_no_gap() {
+    let gaps = gaps_with_subtypes("Grell Philosopher", &[], &["Creature"], &["Horror"], GRELL);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}

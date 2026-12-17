@@ -1351,6 +1351,14 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         Effect::Dig { up_to: true, .. }
         | Effect::GrantCastingPermission { .. }
         | Effect::CastFromZone { .. }
+        // Fork (MagicFinder) — CR 609.4b: "You may spend blue mana as though it
+        // were mana of any color to activate those abilities" (Grell
+        // Philosopher) is the spend permission riding on the granted
+        // abilities; the "may" is the permission itself.
+        | Effect::GainActivatedAbilitiesOfTarget {
+            mana_spend_concession: Some(_),
+            ..
+        }
         // CR 118.9b + CR 707.12: CastCopyOfCard encodes "you may cast the copy
         // without paying its mana cost" — CR 118.9b makes the alternative cost
         // optional; the resolver presents a TrackedSet
