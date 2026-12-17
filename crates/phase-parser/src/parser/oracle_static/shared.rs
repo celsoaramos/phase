@@ -5185,6 +5185,30 @@ pub(crate) fn parse_dynamic_x_clause(input: &str) -> OracleResult<'_, QuantityRe
         ));
     }
 
+    // Fork (MagicFinder) — CR 601.2c + CR 115.1 + CR 208.1: "the power of the
+    // creature it targets" (Belt of Giant Strength) reads the object this
+    // activation targets; the activation prices the rider after its targets
+    // are committed (target-dependent self riders).
+    if let Ok(("", qty)) = alt((
+        value(
+            QuantityRef::Power {
+                scope: ObjectScope::Target,
+                target_slot: crate::types::ability::PowerTargetSlot::Derived,
+            },
+            tag_no_case::<_, _, OracleError<'_>>("the power of the creature it targets"),
+        ),
+        value(
+            QuantityRef::Toughness {
+                scope: ObjectScope::Target,
+            },
+            tag_no_case("the toughness of the creature it targets"),
+        ),
+    ))
+    .parse(input)
+    {
+        return Ok(("", qty));
+    }
+
     // Delegate to the shared quantity-ref combinator which is case-sensitive on
     // lowercase patterns ("the number of"). Normalize to lowercase for the
     // remaining phrase so the upstream combinators match.

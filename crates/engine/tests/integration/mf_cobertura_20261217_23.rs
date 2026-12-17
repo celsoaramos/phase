@@ -1514,3 +1514,74 @@ fn jace_reawakened_has_no_gap() {
     let gaps = gaps_with_subtypes("Jace Reawakened", &[], &["Legendary", "Planeswalker"], &["Jace"], JACE_REAWAKENED);
     assert!(gaps.is_empty(), "{gaps:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Belt of Giant Strength — "Equip {10}. This ability costs {X} less to
+// activate, where X is the power of the creature it targets." A redução não
+// era lida e o custo do equipar virava duas lacunas.
+// ---------------------------------------------------------------------------
+
+const BELT: &str = "Equipped creature has base power and toughness 10/10.\nEquip {10}. This ability costs {X} less to activate, where X is the power of the creature it targets.";
+
+/// Com quatro Florestas, tenta equipar o Belt numa criatura `power`/`power`.
+/// Devolve (equipou, terrenos virados).
+fn belt_equip(power: i32) -> (bool, usize) {
+    belt_equip_text(power, BELT)
+}
+
+fn belt_equip_text(power: i32, text: &str) -> (bool, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lands: Vec<_> = (0..4).map(|_| s.add_basic_land(P0, ManaColor::Green)).collect();
+    let creature = s.add_creature(P0, "Alvo", power, power).id();
+    let belt = s
+        .add_artifact_from_oracle(P0, "Belt of Giant Strength", text)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = s.build();
+    let index = runner.state().objects[&belt]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("Attach"))
+        .expect("o equipar");
+    let activated = runner
+        .act(GameAction::ActivateAbility {
+            source_id: belt,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    let mut ok = activated;
+    if ok && matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        ok = runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(creature)],
+            })
+            .is_ok();
+    }
+    if ok {
+        runner.advance_until_stack_empty();
+    }
+    let st = runner.state();
+    let equipped = matches!(st.objects[&belt].attached_to, Some(engine::types::object_data::AttachTarget::Object(id)) if id == creature);
+    let tapped = lands.iter().filter(|id| st.objects[id].tapped).count();
+    (equipped, tapped)
+}
+
+#[test]
+fn belt_costs_four_on_a_six_power_creature() {
+    assert_eq!(belt_equip(6), (true, 4));
+}
+
+#[test]
+fn belt_is_too_expensive_on_a_one_power_creature() {
+    assert_eq!(belt_equip(1).0, false);
+}
+
+#[test]
+fn belt_of_giant_strength_has_no_gap() {
+    let gaps = gaps_with_subtypes("Belt of Giant Strength", &[], &["Artifact"], &["Equipment"], BELT);
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
