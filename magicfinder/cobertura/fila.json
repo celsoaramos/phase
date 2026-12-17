@@ -816,8 +816,9 @@
   },
   {
    "carta": "Sphinx of Foresight",
-   "estado": "aberta",
-   "grupo": 23
+   "estado": "corrigida",
+   "grupo": 23,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Twinning Staff",
@@ -1186,8 +1187,9 @@
   },
   {
    "carta": "Command the Stage",
-   "estado": "aberta",
-   "grupo": 89
+   "estado": "corrigida",
+   "grupo": 89,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Adrestia",
@@ -1315,8 +1317,9 @@
   },
   {
    "carta": "Critical Hit",
-   "estado": "aberta",
-   "grupo": 116
+   "estado": "bloqueada",
+   "grupo": 116,
+   "motivo": "\"When you roll a natural 20\": o evento de rolagem só guarda o resultado final, e \"natural\" é o valor do dado antes dos modificadores"
   },
   {
    "carta": "Karmic Justice",
@@ -1574,8 +1577,9 @@
   },
   {
    "carta": "Valiant Changeling",
-   "estado": "aberta",
-   "grupo": 157
+   "estado": "bloqueada",
+   "grupo": 157,
+   "motivo": "o teto \"This effect can't reduce the amount of mana this spell costs by more than {5}\" não tem onde morar: a redução de custo (ModifyCost) não tem campo de teto"
   },
   {
    "carta": "Impact Resonance",
@@ -2815,8 +2819,9 @@
   },
   {
    "carta": "Legion's Initiative",
-   "estado": "aberta",
-   "grupo": 417
+   "estado": "corrigida",
+   "grupo": 417,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Fumble",
@@ -3337,8 +3342,9 @@
   },
   {
    "carta": "Daredevil Dragster",
-   "estado": "aberta",
-   "grupo": 522
+   "estado": "corrigida",
+   "grupo": 522,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Darigaaz Reincarnated",
@@ -4068,8 +4074,9 @@
   },
   {
    "carta": "Floodgate",
-   "estado": "aberta",
-   "grupo": 683
+   "estado": "corrigida",
+   "grupo": 683,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Realm Razer",
@@ -4138,13 +4145,15 @@
   },
   {
    "carta": "Bloodthirsty Adversary",
-   "estado": "aberta",
-   "grupo": 697
+   "estado": "bloqueada",
+   "grupo": 697,
+   "motivo": "o pagamento repetido e os marcadores funcionam, mas o \"you may cast any number of the copies\" depois do exílio por ALVO conjura a carta original (testado: ela sai do exílio para o cemitério), não uma cópia; a cobertura agora acusa essa forma (structural:targeted_exile_copy_casts_original)"
   },
   {
    "carta": "Spectral Adversary",
-   "estado": "aberta",
-   "grupo": 698
+   "estado": "bloqueada",
+   "grupo": 698,
+   "motivo": "o pagamento repetido funciona, mas a cauda \"then up to that many other target artifacts, creatures, and/or enchantments phase out\" (alvos em número igual aos pagamentos) não é lida"
   },
   {
    "carta": "Primal Adversary",
@@ -4153,8 +4162,9 @@
   },
   {
    "carta": "Intrepid Adversary",
-   "estado": "aberta",
-   "grupo": 700
+   "estado": "corrigida",
+   "grupo": 700,
+   "branch": "card/mf-cobertura-20261217-19"
   },
   {
    "carta": "Foul Emissary",
@@ -4173,8 +4183,9 @@
   },
   {
    "carta": "Luxurious Locomotive",
-   "estado": "aberta",
-   "grupo": 704
+   "estado": "bloqueada",
+   "grupo": 704,
+   "motivo": "\"for each creature that crewed it this turn\": a contagem sobre quem tripulou é recusada de propósito, porque quem tripulou e saiu do campo deixaria de contar"
   },
   {
    "carta": "Agrus Kos, Eternal Soldier",
@@ -4263,8 +4274,9 @@
   },
   {
    "carta": "Myth Unbound",
-   "estado": "aberta",
-   "grupo": 724
+   "estado": "bloqueada",
+   "grupo": 724,
+   "motivo": "\"for each time it's been cast from the command zone\" é por comandante; na redução de custo o motor só sabe somar todos os comandantes (com parceiros reduziria demais)"
   },
   {
    "carta": "Mount Velus Manticore",

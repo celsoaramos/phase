@@ -214,15 +214,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 23,
-   "frase": "you may reveal ~ from your opening hand. if you do, scry N at the beginning of your N upkeep",
-   "exemplo": "You may reveal this card from your opening hand. If you do, scry 3 at the beginning of your first upkeep.",
-   "cartas": [
-    "Sphinx of Foresight"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 25,
    "frase": "lacuna: Swallow:Optional_YouMay",
    "sem_frase": true,
@@ -693,15 +684,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 89,
-   "frase": "if an opponent was dealt noncombat damage last turn, return ~ from your graveyard to your hand",
-   "exemplo": "if an opponent was dealt noncombat damage last turn, return this card from your graveyard to your hand",
-   "cartas": [
-    "Command the Stage"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 90,
    "frase": "if an T crewed it this turn, draw a card. ~ becomes an T in addition to its other types until end of turn",
    "exemplo": "if an Assassin crewed it this turn, draw a card. ~ becomes an Assassin in addition to its other types until end of turn",
@@ -878,15 +860,6 @@
    "exemplo": "Ward—Collect evidence 4.",
    "cartas": [
     "Axebane Ferox"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 116,
-   "frase": "when you roll a natural N, return ~ from your graveyard to your hand",
-   "exemplo": "When you roll a natural 20, return this card from your graveyard to your hand.",
-   "cartas": [
-    "Critical Hit"
    ],
    "tambem_em": []
   },
@@ -1217,15 +1190,6 @@
    "exemplo": "~ and that creature are goaded",
    "cartas": [
     "Kang, Suspicious Captain"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 157,
-   "frase": "~ costs {M} less to cast for each T type among T you control. this effect can't reduce the amount of mana ~ costs by more than {M}",
-   "exemplo": "This spell costs {1} less to cast for each creature type among creatures you control. This effect can't reduce the amount of mana this spell costs by more than {5}.",
-   "cartas": [
-    "Valiant Changeling"
    ],
    "tambem_em": []
   },
@@ -3246,15 +3210,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 417,
-   "frase": "at the beginning of the next combat, return those cards to the battlefield under their owner's control and those T gain haste",
-   "exemplo": "At the beginning of the next combat, return those cards to the battlefield under their owner's control and those creatures gain haste",
-   "cartas": [
-    "Legion's Initiative"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 418,
    "frase": "attach them to another T",
    "exemplo": "attach them to another creature",
@@ -4160,15 +4115,6 @@
    "exemplo": "have that creature become a copy of another target creature you control",
    "cartas": [
     "Blade of Shared Souls"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 522,
-   "frase": "if ~ attacked or blocked this combat, put a velocity counter on it. then if it has N or more velocity counters on it, sacrifice it and draw N cards",
-   "exemplo": "if ~ attacked or blocked this combat, put a velocity counter on it. Then if it has two or more velocity counters on it, sacrifice it and draw two cards",
-   "cartas": [
-    "Daredevil Dragster"
    ],
    "tambem_em": []
   },
@@ -5425,15 +5371,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 683,
-   "frase": "when ~ has flying, sacrifice it",
-   "exemplo": "When ~ has flying, sacrifice it.",
-   "cartas": [
-    "Floodgate"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 684,
    "frase": "when ~ leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control",
    "exemplo": "When ~ leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.",
@@ -5551,38 +5488,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 697,
-   "frase": "when you pay this cost N or more times, put that many N/N counters on ~, then exile up to that many target T and/or T cards with mana value N or less from your graveyard and copy them",
-   "exemplo": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then exile up to that many target instant and/or sorcery cards with mana value 3 or less from your graveyard and copy them",
-   "cartas": [
-    "Bloodthirsty Adversary"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 698,
-   "frase": "when you pay this cost N or more times, put that many N/N counters on ~, then up to that many other target T, T, and/or T phase out",
-   "exemplo": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then up to that many other target artifacts, creatures, and/or enchantments phase out",
-   "cartas": [
-    "Spectral Adversary"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 699,
    "frase": "when you pay this cost N or more times, put that many N/N counters on ~, then up to that many target T you control become N/N T with haste that are still T",
    "exemplo": "When you pay this cost one or more times, put that many +1/+1 counters on ~, then up to that many target lands you control become 3/3 Wolf creatures with haste that are still lands",
    "cartas": [
     "Primal Adversary"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 700,
-   "frase": "when you pay this cost N or more times, put that many valor counters on ~",
-   "exemplo": "When you pay this cost one or more times, put that many valor counters on ~",
-   "cartas": [
-    "Intrepid Adversary"
    ],
    "tambem_em": []
   },
@@ -5610,15 +5520,6 @@
    "exemplo": "When you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves",
    "cartas": [
     "Forger's Foundry"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 704,
-   "frase": "whenever ~ attacks, create a T token for each T that crewed it this turn",
-   "exemplo": "Whenever ~ attacks, create a Treasure token for each creature that crewed it this turn.",
-   "cartas": [
-    "Luxurious Locomotive"
    ],
    "tambem_em": []
   },
@@ -5772,15 +5673,6 @@
    "exemplo": "Whenever you visit an Attraction, you may attach ~ to target tapped creature.",
    "cartas": [
     "Motion Sickness"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 724,
-   "frase": "whenever your commander is put into the command zone from anywhere, draw a card",
-   "exemplo": "Whenever your commander is put into the command zone from anywhere, draw a card.",
-   "cartas": [
-    "Myth Unbound"
    ],
    "tambem_em": []
   },
