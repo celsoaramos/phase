@@ -465,8 +465,9 @@
   },
   {
    "carta": "Sanctum Prelate",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-20"
   },
   {
    "carta": "Suspend Aggression",
@@ -1739,8 +1740,9 @@
   },
   {
    "carta": "Vastwood Hydra",
-   "estado": "aberta",
-   "grupo": 191
+   "estado": "bloqueada",
+   "grupo": 191,
+   "motivo": "distribuir marcadores na resolução \"among any number of creatures you control\", sem alvo; o motor só distribui entre alvos anunciados"
   },
   {
    "carta": "Biomantic Mastery",
@@ -1992,8 +1994,9 @@
   },
   {
    "carta": "Caravan Vigil",
-   "estado": "aberta",
-   "grupo": 244
+   "estado": "bloqueada",
+   "grupo": 244,
+   "motivo": "\"you may put that card onto the battlefield instead of putting it into your hand if …\" troca o destino de uma cláusula que não é a primeira; o parser recusa de propósito (ligar à primeira cláusula perderia o resto do efeito)"
   },
   {
    "carta": "Iron Mastiff",
@@ -2251,8 +2254,9 @@
   },
   {
    "carta": "Mistbind Clique",
-   "estado": "aberta",
-   "grupo": 303
+   "estado": "bloqueada",
+   "grupo": 303,
+   "motivo": "\"When a Faerie is championed with ~\": o gatilho sobre a carta exilada pelo champion não casa — o registro da mudança de zona não lê o vínculo de exílio com a fonte (testado: a Fada é exilada e nenhuma terra vira)"
   },
   {
    "carta": "Saruman of Many Colors",
@@ -2276,8 +2280,9 @@
   },
   {
    "carta": "Summon: Kujata",
-   "estado": "aberta",
-   "grupo": 308
+   "estado": "bloqueada",
+   "grupo": 308,
+   "motivo": "capítulo III: \"Discard a card, then draw two cards. When you discard a card this way …\" — a compra fica entre o descarte e o reflexo, e o parser recusa de propósito o reflexo depois de uma compra"
   },
   {
    "carta": "Narset of the Ancient Way",
@@ -2286,8 +2291,9 @@
   },
   {
    "carta": "Hans Eriksson",
-   "estado": "aberta",
-   "grupo": 310
+   "estado": "bloqueada",
+   "grupo": 310,
+   "motivo": "\"When you put a creature card onto the battlefield this way, it fights ~\": o produtor é condicional (só põe no campo se for criatura); o parser recusa de propósito o reflexo sobre produtor que nem sempre move"
   },
   {
    "carta": "Divine Intervention",
@@ -2673,8 +2679,9 @@
   },
   {
    "carta": "Planar Nexus",
-   "estado": "aberta",
-   "grupo": 384
+   "estado": "corrigida",
+   "grupo": 384,
+   "branch": "card/mf-cobertura-20261217-20"
   },
   {
    "carta": "Escape Velocity",
@@ -2703,8 +2710,9 @@
   },
   {
    "carta": "Nemesis Phoenix",
-   "estado": "aberta",
-   "grupo": 390
+   "estado": "bloqueada",
+   "grupo": 390,
+   "motivo": "\"only if you're attacking two or more opponents\" precisa da contagem de oponentes atacados no combate, que o motor não tem"
   },
   {
    "carta": "Urza Assembles the Titans",
@@ -2895,8 +2903,9 @@
   },
   {
    "carta": "Gruesome Discovery",
-   "estado": "aberta",
-   "grupo": 432
+   "estado": "bloqueada",
+   "grupo": 432,
+   "motivo": "o ramo de mórbido precisa que quem conjura escolha DUAS cartas da mão revelada dentro do ramo \"instead\"; a escolha depois de revelar a mão é de uma carta"
   },
   {
    "carta": "The Three Seasons",
@@ -2975,8 +2984,9 @@
   },
   {
    "carta": "Profane Transfusion",
-   "estado": "aberta",
-   "grupo": 448
+   "estado": "bloqueada",
+   "grupo": 448,
+   "motivo": "X = diferença entre as vidas dos DOIS jogadores-alvo; as quantidades não leem a vida de cada alvo por posição"
   },
   {
    "carta": "Vault 12: The Necropolis",
@@ -3000,8 +3010,9 @@
   },
   {
    "carta": "Toralf, God of Fury",
-   "estado": "aberta",
-   "grupo": 453
+   "estado": "bloqueada",
+   "grupo": 453,
+   "motivo": "precisa do EXCESSO do evento de dano como quantidade e de \"any target other than that permanent\" (alvo que exclui a criatura do evento)"
   },
   {
    "carta": "Cerebral Eruption",
@@ -3399,8 +3410,9 @@
   },
   {
    "carta": "Equal Treatment",
-   "estado": "aberta",
-   "grupo": 533
+   "estado": "bloqueada",
+   "grupo": 533,
+   "motivo": "substituição de dano criada por mágica até o fim do turno com valor FIXO (\"it deals 2 damage … instead\"); não há modificação de dano que defina o valor"
   },
   {
    "carta": "Matoc, Lavamancer",
@@ -3698,8 +3710,9 @@
   },
   {
    "carta": "Nissa, Steward of Elements",
-   "estado": "aberta",
-   "grupo": 600
+   "estado": "bloqueada",
+   "grupo": 600,
+   "motivo": "o [0] (\"or a creature card with mana value less than or equal to the number of loyalty counters on ~\") não é lido, e no [−6] o \"They're still lands\" cai na própria Nissa em vez dos terrenos"
   },
   {
    "carta": "Soul Diviner",
@@ -4004,8 +4017,9 @@
   },
   {
    "carta": "Invasion of Tarkir",
-   "estado": "aberta",
-   "grupo": 669
+   "estado": "corrigida",
+   "grupo": 669,
+   "branch": "card/mf-cobertura-20261217-20"
   },
   {
    "carta": "Cultural Exchange",
@@ -4100,8 +4114,9 @@
   },
   {
    "carta": "Augusta, Order Returned",
-   "estado": "aberta",
-   "grupo": 688
+   "estado": "bloqueada",
+   "grupo": 688,
+   "motivo": "\"each player exiles a card … When one or more nonland cards are exiled this way\": produtor por jogador criaria um reflexo por jogador; recusado de propósito"
   },
   {
    "carta": "Graceful Reprieve",
