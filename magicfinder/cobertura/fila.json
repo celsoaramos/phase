@@ -483,8 +483,9 @@
   },
   {
    "carta": "Lethal Exploit",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "\"for each modified creature you controlled as you cast this spell\" precisa da contagem do momento da conjuração, que o motor não guarda"
   },
   {
    "carta": "Lim-Dûl's Hex",
@@ -513,8 +514,9 @@
   },
   {
    "carta": "Tangle Wire",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "na escolha feita na resolução quem escolhe é o controlador da habilidade; a carta manda o jogador da manutenção escolher, tantas quantas houver"
   },
   {
    "carta": "The Millennium Calendar",
@@ -533,8 +535,9 @@
   },
   {
    "carta": "Dead Man's Chest",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "\"its owner's library\" precisa de um jogador = dono do objeto que disparou, que o motor não tem (o próprio parser marca a lacuna)"
   },
   {
    "carta": "Diligent Zookeeper",
@@ -548,8 +551,9 @@
   },
   {
    "carta": "Embodiment of Agonies",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-15"
   },
   {
    "carta": "Hama, the Bloodbender",
@@ -568,8 +572,9 @@
   },
   {
    "carta": "Rofellos's Gift",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-15"
   },
   {
    "carta": "Soulfire Eruption",
@@ -775,9 +780,9 @@
   },
   {
    "carta": "Devoted Caretaker",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"mágicas instantâneas e feitiços\" (filtro da pilha); lacuna honesta",
-   "grupo": 17
+   "estado": "bloqueada",
+   "grupo": 17,
+   "motivo": "\"protection from instant spells\" exige saber se a fonte está na pilha; o casador de proteção lê só a fonte e recusa a forma de propósito"
   },
   {
    "carta": "Haktos the Unscarred",
@@ -1125,8 +1130,9 @@
   },
   {
    "carta": "Watchers of the Dead",
-   "estado": "aberta",
-   "grupo": 80
+   "estado": "bloqueada",
+   "grupo": 80,
+   "motivo": "\"chooses two cards in their graveyard and exiles the rest\" precisa de um efeito de guardar N cartas do cemitério e exilar o resto (o motor só tem a versão do campo, com sacrifício)"
   },
   {
    "carta": "Sculpted Sunburst",
@@ -1195,8 +1201,9 @@
   },
   {
    "carta": "Demonfire",
-   "estado": "aberta",
-   "grupo": 94
+   "estado": "bloqueada",
+   "grupo": 94,
+   "motivo": "\"the damage can't be prevented\" sob Hellbent não é modelado (mesmo bloqueio da Banefire)"
   },
   {
    "carta": "Abstract Performance",
@@ -1317,8 +1324,9 @@
   },
   {
    "carta": "Anzrag's Rampage",
-   "estado": "aberta",
-   "grupo": 120
+   "estado": "corrigida",
+   "grupo": 120,
+   "branch": "card/mf-cobertura-20261217-15"
   },
   {
    "carta": "Juxtapose",
@@ -1372,8 +1380,9 @@
   },
   {
    "carta": "Selenia, the Cursed Heart",
-   "estado": "aberta",
-   "grupo": 129
+   "estado": "bloqueada",
+   "grupo": 129,
+   "motivo": "a substituição \"If enchanted player would lose life\" precisa de um escopo de jogador encantado na substituição (ReplacementPlayerScope só tem You/Opponent/AnyPlayer)"
   },
   {
    "carta": "Sentinel Tower",
@@ -1629,8 +1638,9 @@
   },
   {
    "carta": "Dearly Departed",
-   "estado": "aberta",
-   "grupo": 172
+   "estado": "corrigida",
+   "grupo": 172,
+   "branch": "card/mf-cobertura-20261217-15"
   },
   {
    "carta": "Suncleanser",
@@ -1729,8 +1739,9 @@
   },
   {
    "carta": "Tevesh Szat, Doom of Fools",
-   "estado": "aberta",
-   "grupo": 194
+   "estado": "bloqueada",
+   "grupo": 194,
+   "motivo": "\"if the sacrificed permanent was a commander\" lê o registro do sacrifício, e o registro de mudança de zona não guarda se o objeto era comandante"
   },
   {
    "carta": "Galvanic Relay",
@@ -1869,8 +1880,9 @@
   },
   {
    "carta": "Rampaging Geoderm",
-   "estado": "aberta",
-   "grupo": 223
+   "estado": "bloqueada",
+   "grupo": 223,
+   "motivo": "\"If it's attacking a battle\" precisa de uma propriedade de filtro \"atacando uma batalha\", que o motor não tem"
   },
   {
    "carta": "Alaundo the Seer",
@@ -2191,8 +2203,9 @@
   },
   {
    "carta": "Flying Drone",
-   "estado": "aberta",
-   "grupo": 297
+   "estado": "bloqueada",
+   "grupo": 297,
+   "motivo": "a redução de custo do motor só reduz mana genérica; a carta reduz {1}{U}"
   },
   {
    "carta": "Wayta, Trainer Prodigy",
@@ -2301,18 +2314,21 @@
   },
   {
    "carta": "Officious Interrogation",
-   "estado": "aberta",
-   "grupo": 320
+   "estado": "bloqueada",
+   "grupo": 320,
+   "motivo": "X é a soma das criaturas de TODOS os jogadores-alvo; o controlador-alvo do motor só lê o primeiro alvo"
   },
   {
    "carta": "Infernal Offering",
-   "estado": "aberta",
-   "grupo": 321
+   "estado": "corrigida",
+   "grupo": 321,
+   "branch": "card/mf-cobertura-20261217-15"
   },
   {
    "carta": "Desolation",
-   "estado": "aberta",
-   "grupo": 322
+   "estado": "bloqueada",
+   "grupo": 322,
+   "motivo": "\"each player who tapped a land for mana this turn\" precisa de um histórico por jogador de terrenos virados para mana no turno, que o motor não guarda"
   },
   {
    "carta": "Erestor of the Council",

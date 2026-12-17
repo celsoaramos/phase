@@ -83,24 +83,19 @@
     "Suspend Aggression",
     "Hulking Metamorph",
     "In Search of Greatness",
-    "Lethal Exploit",
     "Lim-Dûl's Hex",
     "Mythweaver Poq",
     "Overencumbered",
     "Simic Manipulator",
     "Takeno, Samurai General",
-    "Tangle Wire",
     "The Millennium Calendar",
     "Urgent Necropsy",
     "Boreas Charger",
-    "Dead Man's Chest",
     "Diligent Zookeeper",
     "Ellywick Tumblestrum",
-    "Embodiment of Agonies",
     "Hama, the Bloodbender",
     "Hunted by The Family",
     "Minthara, Merciless Soul",
-    "Rofellos's Gift",
     "Soulfire Eruption",
     "Tectonic Split",
     "Tempt with Mayhem"
@@ -207,7 +202,6 @@
     "Emrakul, the Aeons Torn",
     "Geyadrone Dihada",
     "Spectra Ward",
-    "Devoted Caretaker",
     "Haktos the Unscarred"
    ],
    "tambem_em": []
@@ -675,15 +669,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 80,
-   "frase": "exile ~: each opponent chooses N cards in their graveyard and exiles the rest",
-   "exemplo": "Exile ~: Each opponent chooses two cards in their graveyard and exiles the rest.",
-   "cartas": [
-    "Watchers of the Dead"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 81,
    "frase": "exile each T not chosen by any player this way",
    "exemplo": "exile each creature not chosen by any player this way",
@@ -797,16 +782,6 @@
    "exemplo": "If you would get one or more {E} , you get that many plus one {E} instead.",
    "cartas": [
     "Izzet Generatorium"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 94,
-   "frase": "lacuna: Static:Unrecognized(you have no cards in hand)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(you have no cards in hand)",
-   "cartas": [
-    "Demonfire"
    ],
    "tambem_em": []
   },
@@ -1000,15 +975,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 120,
-   "frase": "where N is the number of T that were put into graveyards from the battlefield this turn",
-   "exemplo": "where X is the number of artifacts that were put into graveyards from the battlefield this turn",
-   "cartas": [
-    "Anzrag's Rampage"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 121,
    "frase": "you and target player exchange control of the T you each control with the greatest mana value. then exchange control of T the same way. if N or more T a player controls are tied for greatest, their controller chooses N of them",
    "exemplo": "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.",
@@ -1064,15 +1030,6 @@
    "exemplo": "For each of those opponents who didn't discard a card with mana value 4 or greater, draw a card",
    "cartas": [
     "Hollow Marauder"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 129,
-   "frase": "if enchanted player would lose life, they lose N that much life instead",
-   "exemplo": "if enchanted player would lose life, they lose twice that much life instead.",
-   "cartas": [
-    "Selenia, the Cursed Heart"
    ],
    "tambem_em": []
   },
@@ -1456,15 +1413,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 172,
-   "frase": "as long as ~ is in your graveyard, each T you control enters with an additional N/N counter on it",
-   "exemplo": "As long as ~ is in your graveyard, each Human creature you control enters with an additional +1/+1 counter on it.",
-   "cartas": [
-    "Dearly Departed"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 174,
    "frase": "can't get counters",
    "exemplo": "can't get counters",
@@ -1632,15 +1580,6 @@
    "exemplo": "draw a card, then that player may put a land card from their hand onto the battlefield",
    "cartas": [
     "Pendant of Prosperity"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 194,
-   "frase": "draw another card if the sacrificed T was a commander",
-   "exemplo": "draw another card if the sacrificed permanent was a commander",
-   "cartas": [
-    "Tevesh Szat, Doom of Fools"
    ],
    "tambem_em": []
   },
@@ -1884,15 +1823,6 @@
    "exemplo": "if it isn't being declared as an attacker, you may draw a card",
    "cartas": [
     "Verity Circle"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 223,
-   "frase": "if it's attacking a T, put a N/N counter on it instead",
-   "exemplo": "If it's attacking a battle, put a +1/+1 counter on it instead",
-   "cartas": [
-    "Rampaging Geoderm"
    ],
    "tambem_em": []
   },
@@ -2451,15 +2381,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 297,
-   "frase": "this ability costs {M} less to activate if another T with flying entered the battlefield under your control",
-   "exemplo": "This ability costs {1}{U} less to activate if another creature with flying entered the battlefield under your control",
-   "cartas": [
-    "Flying Drone"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 298,
    "frase": "this ability costs {M} less to activate if it targets N T you control",
    "exemplo": "This ability costs {2} less to activate if it targets two creatures you control",
@@ -2645,33 +2566,6 @@
    "exemplo": "where X is the number of different color pairs among permanents you control that are exactly two colors",
    "cartas": [
     "Niv-Mizzet, Guildpact"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 320,
-   "frase": "where N is the total number of T those players control",
-   "exemplo": "where X is the total number of creatures those players control",
-   "cartas": [
-    "Officious Interrogation"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 321,
-   "frase": "who sacrificed a T this way draws N cards",
-   "exemplo": "who sacrificed a creature this way draws two cards",
-   "cartas": [
-    "Infernal Offering"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 322,
-   "frase": "who tapped a T for mana this turn sacrifices a T of their choice",
-   "exemplo": "who tapped a land for mana this turn sacrifices a land of their choice",
-   "cartas": [
-    "Desolation"
    ],
    "tambem_em": []
   },
