@@ -4283,6 +4283,25 @@ fn parse_subject_application_for(
     {
         return subject_filter_application(TargetFilter::AttachedTo, false);
     }
+    // Fork (MagicFinder) — CR 120.3 + CR 608.2c: "creatures dealt damage this
+    // way" (Huatli, Warrior Poet) are the previous instruction's damage targets
+    // that were actually dealt damage (a prevented share leaves one out).
+    if all_consuming(tag::<_, _, OracleError<'_>>("creatures dealt damage this way"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return subject_filter_application(
+            TargetFilter::And {
+                filters: vec![
+                    TargetFilter::ParentTarget,
+                    TargetFilter::Typed(
+                        TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
+                    ),
+                ],
+            },
+            false,
+        );
+    }
     // "those creatures" / "those lands" — anaphoric reference to previous
     // targets. Maps to ParentTarget so the restriction applies to the same
     // objects.

@@ -1105,7 +1105,8 @@ fn bind_transient_effect(
         .affected
         .as_ref()
         .is_some_and(generic_effect_affected_uses_inherited_targets)
-        || application_filter.is_some_and(generic_effect_affected_uses_inherited_targets))
+        || application_filter.is_some_and(generic_effect_affected_uses_inherited_targets)
+        || application_filter.is_some_and(|f| parent_target_conjuncts(f).is_some()))
         && !static_affected_references_target_player
         && (ability
             .targets
@@ -1713,6 +1714,28 @@ fn is_bare_player_typed(tf: &TypedFilter) -> bool {
 // all-stale ability still enters the targeted branch and produces ZERO bound
 // filters, so `install_transient` is never called. That is already a clean,
 // event-preserving no-op, so no early return is required.
+/// Fork (MagicFinder) — CR 608.2c: the non-anaphor conjuncts of an
+/// `And` filter that names the inherited targets exactly once
+/// (`And[ParentTarget, <qualifier>…]`), or `None` for any other shape.
+fn parent_target_conjuncts(filter: &TargetFilter) -> Option<Vec<&TargetFilter>> {
+    let TargetFilter::And { filters } = filter else {
+        return None;
+    };
+    let parents = filters
+        .iter()
+        .filter(|f| matches!(f, TargetFilter::ParentTarget))
+        .count();
+    if parents != 1 || filters.len() < 2 {
+        return None;
+    }
+    Some(
+        filters
+            .iter()
+            .filter(|f| !matches!(f, TargetFilter::ParentTarget))
+            .collect(),
+    )
+}
+
 fn transient_bound_filters(
     state: &GameState,
     ability: &ResolvedAbility,
@@ -1726,6 +1749,28 @@ fn transient_bound_filters(
         let Some(filter) = resolved_filter else {
             return Vec::new();
         };
+        // Fork (MagicFinder) — CR 608.2c: `And[ParentTarget, <qualifier>]`
+        // ("creatures dealt damage this way", Huatli, Warrior Poet) binds the
+        // inherited targets that match the qualifier at resolution.
+        if let Some(rest) = parent_target_conjuncts(filter) {
+            let ctx = filter::FilterContext::from_ability(ability);
+            return crate::game::effects::effect_object_targets(
+                &TargetFilter::ParentTarget,
+                &live_targets,
+            )
+            .into_iter()
+            .filter(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|object| object.is_phased_in())
+                    && rest
+                        .iter()
+                        .all(|conjunct| filter::matches_target_filter(state, *id, conjunct, &ctx))
+            })
+            .map(|id| TargetFilter::SpecificObject { id })
+            .collect();
+        }
         let forwarded_objects = if ability.reads_chosen_group.is_some()
             && matches!(filter, TargetFilter::ParentTarget)
         {
