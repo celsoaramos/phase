@@ -899,3 +899,70 @@ fn arzakon_plus_two_creates_no_token() {
     assert_eq!(arzakon_activate(0).0, 0);
 }
 
+
+// ── Harsh Mercy ─────────────────────────────────────────────────────────────
+// CR 608.2c + CR 205.3m: "Each player chooses a creature type. Destroy all
+// creatures that aren't of a type chosen this way." A creature sharing any
+// player's answer survives; the rest are destroyed.
+
+const HARSH_MERCY: &str = "Each player chooses a creature type. Destroy all creatures that aren't of a type chosen this way. They can't be regenerated.";
+
+fn harsh_mercy_choose(
+    runner: &mut engine::game::scenario::GameRunner,
+    who: engine::types::player::PlayerId,
+    value: &str,
+) {
+    match &runner.state().waiting_for {
+        WaitingFor::NamedChoice { player, .. } => assert_eq!(*player, who),
+        other => panic!("esperava a escolha de tipo de {who:?}, veio {other:?}"),
+    }
+    runner
+        .act(GameAction::ChooseOption {
+            choice: value.to_string(),
+        })
+        .expect("escolhe um tipo de criatura");
+}
+
+/// (my Elf, their Goblin, their Zombie) on the battlefield after the spell.
+fn harsh_mercy(p1_choice: &str) -> (bool, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let mercy = s
+        .add_spell_to_hand_from_oracle(P0, "Harsh Mercy", false, HARSH_MERCY)
+        .with_mana_cost(free())
+        .id();
+    let elf = s
+        .add_creature(P0, "My Elf", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let goblin = s
+        .add_creature(P1, "Their Goblin", 1, 1)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let zombie = s
+        .add_creature(P1, "Their Zombie", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().all_creature_types = ["Goblin", "Elf", "Zombie"]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    runner.cast(mercy).resolve();
+    harsh_mercy_choose(&mut runner, P0, "Elf");
+    harsh_mercy_choose(&mut runner, P1, p1_choice);
+    runner.advance_until_stack_empty();
+    let st = runner.state();
+    let alive = |id| st.objects[&id].zone == Zone::Battlefield;
+    (alive(elf), alive(goblin), alive(zombie))
+}
+
+#[test]
+fn harsh_mercy_spares_every_chosen_type() {
+    assert_eq!(harsh_mercy("Goblin"), (true, true, false));
+}
+
+#[test]
+fn harsh_mercy_destroys_types_nobody_chose() {
+    assert_eq!(harsh_mercy("Elf"), (true, false, false));
+}

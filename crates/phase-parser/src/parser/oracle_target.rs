@@ -5345,10 +5345,22 @@ fn parse_type_phrase_folding_unbound<'a>(
         ctx.pending_choice_type.as_ref(),
         Some(ChoiceType::CreatureType { .. })
     ) {
-        if let Ok((rest, _)) =
-            tag::<_, _, OracleError<'_>>("of a type chosen this way").parse(remaining)
+        // CR 608.2c: the negated relative clause "that aren't of a type chosen
+        // this way" (Harsh Mercy) keeps every creature sharing NO answer.
+        if let Ok((rest, negated)) = alt((
+            value(false, tag::<_, _, OracleError<'_>>("of a type chosen this way")),
+            value(true, tag("that aren't of a type chosen this way")),
+            value(true, tag("that are not of a type chosen this way")),
+        ))
+        .parse(remaining)
         {
-            properties.push(FilterProp::IsAnyChosenCreatureType);
+            properties.push(if negated {
+                FilterProp::Not {
+                    prop: Box::new(FilterProp::IsAnyChosenCreatureType),
+                }
+            } else {
+                FilterProp::IsAnyChosenCreatureType
+            });
             pos += remaining_offset + (remaining.len() - rest.len());
         }
     }
@@ -32146,3 +32158,4 @@ mod protection_quality_tests {
         );
     }
 }
+

@@ -3666,12 +3666,16 @@ pub(crate) fn graveyard_arrival_return_spec(
     ))
 }
 
-/// True when the parsed filter carries `FilterProp::IsAnyChosenCreatureType`.
+/// True when the parsed filter carries `FilterProp::IsAnyChosenCreatureType`,
+/// plain or negated.
 fn filter_has_any_chosen_creature_type(target: &TargetFilter) -> bool {
     match target {
-        TargetFilter::Typed(typed) => typed
-            .properties
-            .contains(&FilterProp::IsAnyChosenCreatureType),
+        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
+            FilterProp::IsAnyChosenCreatureType => true,
+            // "that aren't of a type chosen this way" (Harsh Mercy).
+            FilterProp::Not { prop } => **prop == FilterProp::IsAnyChosenCreatureType,
+            _ => false,
+        }),
         TargetFilter::And { filters } | TargetFilter::Or { filters } => {
             filters.iter().any(filter_has_any_chosen_creature_type)
         }
