@@ -20,8 +20,8 @@
 //!     no basic lands."
 //!
 //! Runtime tests drive the production pipeline (cast, combat, castability); the
-//! line that fails closed (Woolly Razorback) is pinned at `parse_oracle_text`,
-//! where the gap is recorded.
+//! coordinated gated line (Woolly Razorback) is pinned at `parse_oracle_text`,
+//! where its shield and defender grant are built together.
 
 use engine::game::casting::can_cast_object_now;
 use engine::game::combat::AttackTarget;
@@ -110,14 +110,28 @@ fn bronze_horse_source_scope_parses_to_a_scoped_shield() {
 }
 
 /// CR 615.1a + CR 702.3a: Woolly Razorback's gated line also grants defender
-/// ("and it has defender"); the shield alone would drop it, so the line fails
-/// closed. Its other two lines still parse (the ice counters and the block
-/// trigger carry no gap).
+/// ("and it has defender"). Fork (MagicFinder): the line is split before the
+/// prevention reader, with the gate repeated on both halves, so it builds the
+/// shield AND the defender grant (never the shield alone). The runtime behaviour
+/// is witnessed in `mf_cobertura_20261217_23` (no combat damage and defender
+/// while it has ice; damage once the last counter leaves).
 #[test]
-fn woolly_razorback_coordinated_conjunct_fails_closed() {
+fn woolly_razorback_coordinated_conjunct_builds_shield_and_defender() {
     let (gaps, shield) = parsed_gaps_and_damage_shield(WOOLLY_RAZORBACK, "Woolly Razorback", &[]);
-    assert_eq!(gaps, vec!["prevention_conjunct".to_string()]);
-    assert!(!shield, "no shield may be built without the defender grant");
+    assert!(gaps.is_empty(), "no line-owned gap, got {gaps:?}");
+    assert!(shield, "the gated prevention shield is built");
+    let parsed = engine::parser::parse_oracle_text(
+        WOOLLY_RAZORBACK,
+        "Woolly Razorback",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        format!("{:?}", parsed.statics).contains("Defender"),
+        "the defender grant travels with the shield: {:?}",
+        parsed.statics
+    );
 }
 
 // ── "dealt to <recipient> by <subject>" source scope (CR 615.1a) ─────────────

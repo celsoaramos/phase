@@ -308,8 +308,16 @@ fn comma_inside_if_creature_subtype_list(lower: &str, comma_idx: usize) -> bool 
         // Pantheon). The disjunctive control reader is the authority on where
         // that list ends; it never consumes the comma after a one-type
         // condition, so that comma still splits.
-        || nom_condition::parse_you_control_a(after_prefix)
-            .is_ok_and(|(rest, _)| comma_idx < lower.len() - rest.len())
+        //
+        // Only a CLOSED serial list counts: the span must end in ", or <member>".
+        // Without that check "if you control a creature, creatures you control
+        // gain …" kept its condition comma (the reader's span ran past it) and
+        // the whole line lost the condition split.
+        || nom_condition::parse_you_control_a(after_prefix).is_ok_and(|(rest, _)| {
+            let start = lower.len() - after_prefix.len();
+            let end = lower.len() - rest.len();
+            comma_idx < end && lower[start..end].contains(", or ")
+        })
 }
 
 /// CR 205.3m: the byte span of a CLOSED subtype list ("a Fish, Octopus, …, or
