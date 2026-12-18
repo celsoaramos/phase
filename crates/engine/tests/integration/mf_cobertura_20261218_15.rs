@@ -1361,3 +1361,66 @@ fn grolnok_lets_you_cast_a_croaked_exiled_card() {
 fn grolnok_ignores_exiled_cards_without_croak() {
     assert!(!grolnok_offers(0));
 }
+
+// ── Watcher of Hours ─────────────────────────────────────────────────────────
+// CR 122.1 + CR 702.62a: "Whenever you remove a time counter from this card
+// while it's exiled, surveil 1." — suspend's upkeep removal triggers it.
+
+const WATCHER_OF_HOURS: &str = "Flying, ward {3}\nWhenever you remove a time counter from this card while it's exiled, surveil 1.\nSuspend 6—{1}{U}";
+
+/// How many surveil choices P0 is asked for by its next upkeep.
+fn watcher_surveils(time: u32) -> usize {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let watcher = s
+        .add_creature_to_exile(P0, "Watcher of Hours", 2, 4)
+        .from_oracle_text(WATCHER_OF_HOURS)
+        .id();
+    s.with_counter(watcher, CounterType::Time, time);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let mut runner = s.build();
+    let turn = runner.state().turn_number;
+    let mut surveils = 0;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > turn
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::SurveilChoice { .. }) {
+            surveils += 1;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    surveils
+}
+
+#[test]
+fn watcher_of_hours_surveils_when_suspend_removes_a_counter() {
+    assert_eq!(watcher_surveils(3), 1);
+}
+
+#[test]
+fn watcher_of_hours_without_time_counters_stays_quiet() {
+    assert_eq!(watcher_surveils(0), 0);
+}

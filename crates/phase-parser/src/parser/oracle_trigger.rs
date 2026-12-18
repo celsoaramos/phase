@@ -27105,12 +27105,25 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         let mut def = make_base();
         def.mode = TriggerMode::CounterRemoved;
         if let Ok((subject, _)) = tag::<_, _, OracleError<'_>>(" from ").parse(rest) {
-            // A subject rider this arm doesn't model ("… from this card while
-            // it's exiled") declines rather than being dropped.
+            // CR 122.1: the same exile zone rider as the passive arm ("… from
+            // this card while it's exiled", Watcher of Hours); any other
+            // unmodeled rider declines rather than being dropped.
             let (filter, remainder) =
                 parse_single_subject(subject.trim(), &mut ParseContext::default());
-            if !remainder.trim().is_empty() {
-                return None;
+            let (_, zone_constraint) = all_consuming(opt(preceded(
+                multispace0,
+                value(
+                    Zone::Exile,
+                    alt((
+                        tag::<_, _, OracleError<'_>>("while it's exiled"),
+                        tag("while ~ is exiled"),
+                    )),
+                ),
+            )))
+            .parse(remainder.trim())
+            .ok()?;
+            if let Some(zone) = zone_constraint {
+                def.trigger_zones = vec![zone];
             }
             def.valid_card = Some(filter);
         } else if !rest.trim().is_empty() {

@@ -46312,11 +46312,6 @@ fn repaired_grammar_neighbours_parse_to_their_meaning_or_an_explicit_gap() {
     // Unmodeled riders and targeted fixed-kind adjustments stay explicit gaps.
     for (name, text, card_type) in [
         (
-            "Watcher of Hours",
-            "Whenever you remove a time counter from this card while it's exiled, surveil 1.",
-            "Creature",
-        ),
-        (
             "Sigurd, Jarl of Ravensthorpe",
             "Boast \u{2014} {1}: Put a lore counter on target Saga you control or remove one from it.",
             "Creature",
