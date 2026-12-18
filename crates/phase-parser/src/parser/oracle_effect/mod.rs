@@ -44626,16 +44626,13 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("those cards")),
                 value(CastAnaphor::PluralCardsExiled, tag("cards exiled")),
                 value(CastAnaphor::Other, tag("that card")),
-                // Fork (MagicFinder) — CR 608.2c: "cast the card" (Master of
-                // Predicaments) names the card chosen earlier in the chain.
+                // Fork (MagicFinder) — CR 608.2c: "cast the card without paying
+                // its mana cost" (Master of Predicaments) names the card chosen
+                // earlier in the chain. Only this exact tail: "the card you own
+                // exiled this way" (Triple Triad) is a different referent.
                 value(
                     CastAnaphor::Other,
-                    terminated(
-                        tag("the card"),
-                        not(peek(nom::character::complete::satisfy(|c: char| {
-                            c.is_alphanumeric()
-                        }))),
-                    ),
+                    terminated(tag("the card"), peek(tag(" without paying"))),
                 ),
                 value(CastAnaphor::Other, tag("that spell")),
                 value(CastAnaphor::Other, tag("the copy")),

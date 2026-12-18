@@ -31945,9 +31945,10 @@ mod protection_quality_tests {
             // Fork: "creatures your opponents control" (Crypsis) is read against
             // the bearer, the same relation `ProtectionTarget::FromPlayer` uses
             // — see `opponent_controlled_quality_is_a_bearer_relative_filter`.
-            // read state a protection check does not hold
+            // read state a protection check does not hold. Fork: a fixed-count
+            // counter test ("permanents with corruption counters on them",
+            // Geyadrone Dihada) is read from the source's counters.
             "modified creatures",
-            "permanents with corruption counters on them",
             // spell scope: folding drops the word "spells"
             "instant spells",
             "sorcery spells",
