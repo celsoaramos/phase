@@ -4916,9 +4916,10 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
         Some(payload) => TargetFilter::And {
             filters: vec![
                 extract_when_next_spell_filter(payload)?,
-                TargetFilter::Typed(TypedFilter::default().properties(vec![
-                    FilterProp::CastFromZone { zone: Zone::Hand },
-                ])),
+                TargetFilter::Typed(
+                    TypedFilter::default()
+                        .properties(vec![FilterProp::CastFromZone { zone: Zone::Hand }]),
+                ),
             ],
         },
         None => extract_when_next_spell_filter(condition_fragment)?,
@@ -7776,6 +7777,46 @@ fn compose_chosen_type_next_spell_filter(
     })
 }
 
+/// CR 601.2f: "the next A spell and the next B spell you cast this turn have
+/// [keyword]" (Võx, Child of the Collective) — two independent next-spell
+/// grants sharing one predicate. Each lowers through the single-grant grammar
+/// (`try_parse_grant_next_spell_ability`) on its own "the next X spell you cast
+/// this turn has …" sentence, so a filter or ability the single form refuses is
+/// refused here too (fail-closed). The second grant rides the first as a
+/// `sub_ability`: they are separate one-shot grants, each consumed by its own
+/// next matching spell.
+fn try_parse_paired_next_spell_grant(rest: &str) -> Option<ParsedEffectClause> {
+    let (after_first, first_filter) = take_until::<_, _, OracleError<'_>>(" spell and the next ")
+        .parse(rest)
+        .ok()?;
+    let (second, _) = tag::<_, _, OracleError<'_>>(" spell and the next ")
+        .parse(after_first)
+        .ok()?;
+    let (predicate, second_filter) = take_until::<_, _, OracleError<'_>>(" spell ")
+        .parse(second)
+        .ok()?;
+    let (predicate, _) = tag::<_, _, OracleError<'_>>(" spell ")
+        .parse(predicate)
+        .ok()?;
+    let (ability, _) = tag::<_, _, OracleError<'_>>("you cast this turn have ")
+        .parse(predicate)
+        .ok()?;
+    let single = |filter: &str| {
+        let lower = format!("the next {filter} spell you cast this turn has {ability}");
+        try_parse_grant_next_spell_ability(TextPair::new(&lower, &lower))
+    };
+    let mut first = single(first_filter)?;
+    let second = single(second_filter)?;
+    if first.sub_ability.is_some() || second.sub_ability.is_some() {
+        return None;
+    }
+    first.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        second.effect,
+    )));
+    Some(first)
+}
+
 /// CR 601.2f: Parse "the next [type] spell you cast this turn [has keyword/can't be countered/etc.]"
 ///
 /// Handles patterns like:
@@ -7791,6 +7832,10 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .parse(tp.lower)
         .ok()
         .map(|(r, _)| r)?;
+
+    if let Some(clause) = try_parse_paired_next_spell_grant(rest) {
+        return Some(clause);
+    }
 
     // CR 305.1 + CR 601.2: "the next creature card you play this turn can be
     // played as though it had flash" (Scout's Warning). A creature card is never

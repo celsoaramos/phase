@@ -11044,6 +11044,24 @@ fn object_replacement_candidate_applies_on_entry_board(
             return false;
         }
     }
+    // Fork (MagicFinder) — CR 122.1 + CR 107.14: energy is a player counter
+    // stored apart (`CounterPlacement::Energy`); a kind-scoped replacement of
+    // another kind does not reach it, and an energy-scoped one ("If you would
+    // get one or more {E}" — Izzet Generatorium) does not reach other kinds
+    // (the check above).
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Energy { .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != "energy" {
+            return false;
+        }
+    }
     // CR 614.12 + CR 613.1f: the entrant's own "as [this] enters" roll applies
     // only if the permanent as it would exist on the battlefield has it,
     // checked against continuous effects that already exist (a resident

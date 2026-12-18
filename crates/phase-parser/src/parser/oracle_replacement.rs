@@ -158,7 +158,8 @@ fn parse_replacement_line_inner(
     {
         let body = &normalized[normalized.len() - rest.len()..];
         let def = parse_replacement_line_inner(body, card_name, history)?;
-        if matches!(def.valid_card, None | Some(TargetFilter::SelfRef)) || !def.active_zones.is_empty()
+        if matches!(def.valid_card, None | Some(TargetFilter::SelfRef))
+            || !def.active_zones.is_empty()
         {
             return None;
         }
@@ -1333,7 +1334,9 @@ fn parse_opponent_discard_reveal_to_library_top(
     let ((), after_prefix) = nom_on_lower(normalized, norm_lower, |i| {
         value(
             (),
-            tag("if a spell or ability an opponent controls causes you to discard a card, you may "),
+            tag(
+                "if a spell or ability an opponent controls causes you to discard a card, you may ",
+            ),
         )
         .parse(i)
     })?;
@@ -4402,13 +4405,19 @@ fn parse_optional_enter_tapped_if_you_do(
 ) -> Option<ReplacementDefinition> {
     let (rest, _) = (
         tag::<_, _, OracleError<'_>>("you may have "),
-        alt((tag("~"), tag("this land"), tag("this permanent"), tag("this creature"))),
+        alt((
+            tag("~"),
+            tag("this land"),
+            tag("this permanent"),
+            tag("this creature"),
+        )),
         tag(" enter tapped. if you do, "),
     )
         .parse(norm_lower)
         .ok()?;
     let consequence_text = &original_text[original_text.len() - rest.len()..];
-    let consequence = parse_effect_chain(consequence_text.trim_end_matches('.'), AbilityKind::Spell);
+    let consequence =
+        parse_effect_chain(consequence_text.trim_end_matches('.'), AbilityKind::Spell);
     if matches!(&*consequence.effect, Effect::Unimplemented { .. })
         || consequence.condition.is_some()
     {
@@ -15670,16 +15679,26 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
     // CR 122.1 + CR 614.1a: also the any-kind form, "If you would get one or
     // more counters, you get that many plus one of each of those kinds of
     // counters instead." (Winding Constrictor's second ability).
-    all_consuming(alt((
+    let (_, energy_only) = all_consuming(alt((
         value(
-            (),
+            true,
             (
-                tag::<_, _, OracleError<'_>>("if you would get one or more {e}, "),
-                tag("you get an additional {e} instead."),
+                tag::<_, _, OracleError<'_>>("if you would get one or more {e}"),
+                // The printed reminder sits mid-sentence (CR 107.14); stripped,
+                // it leaves a space before the comma.
+                opt(tag(" (energy counters)")),
+                opt(tag(" ")),
+                tag(", "),
+                // Fork (MagicFinder): the current Oracle wording says "that many
+                // plus one {E}"; same replacement as the older "an additional {E}".
+                alt((
+                    tag("you get an additional {e} instead."),
+                    tag("you get that many plus one {e} instead."),
+                )),
             ),
         ),
         value(
-            (),
+            false,
             (
                 tag::<_, _, OracleError<'_>>("if you would get one or more counters, "),
                 tag("you get that many plus one of each of those kinds of counters instead."),
@@ -15694,6 +15713,13 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
     def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
+    // Fork (MagicFinder) — CR 122.1: the {E} form names energy only; poison
+    // and other player counters are untouched.
+    if energy_only {
+        def = def.counter_match(CounterMatch::OfType(CounterType::Generic(
+            "energy".to_string(),
+        )));
+    }
     Some(def)
 }
 fn parse_counter_replacement(lower: &str, original_text: &str) -> Option<ReplacementDefinition> {

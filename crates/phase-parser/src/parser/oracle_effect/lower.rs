@@ -10555,7 +10555,9 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
             ),
             // CR 505.1 + CR 603.7a: "your next main phase" → PreCombatMain.
             // PlayerId(0) rewritten to ability.controller at resolve time
-            // in effects::delayed_trigger::resolve.
+            // in effects::delayed_trigger::resolve. Fork (MagicFinder) — CR
+            // 505.1: "first main phase" / "precombat main phase" name that same
+            // step explicitly (Plasm Capture: "your next first main phase").
             value(
                 DelayedTriggerCondition::AtNextPhaseForPlayer {
                     phase: Phase::PreCombatMain,
@@ -10563,7 +10565,11 @@ pub(crate) fn strip_temporal_prefix(text: &str) -> (&str, Option<DelayedTriggerC
                     gate: crate::types::ability::TurnGate::None,
                     binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
                 },
-                tag("at the beginning of your next main phase, "),
+                alt((
+                    tag("at the beginning of your next main phase, "),
+                    tag("at the beginning of your next first main phase, "),
+                    tag("at the beginning of your next precombat main phase, "),
+                )),
             ),
             // CR 603.7a + CR 500.6: "at the beginning of that combat" names the
             // combat phase the preceding instruction added (Moraug, Fury of
@@ -13412,7 +13418,13 @@ pub(super) fn try_parse_damage_with_remainder<'a>(
         let attached_split = recognize((
             take_until::<_, _, OracleError<'_>>(" attached to "),
             tag(" attached to "),
-            alt((tag("it"), tag("~"), tag("him"), tag("her"), tag("that creature"))),
+            alt((
+                tag("it"),
+                tag("~"),
+                tag("him"),
+                tag("her"),
+                tag("that creature"),
+            )),
         ))
         .parse(amount_lower.as_str())
         .ok()
@@ -14967,7 +14979,8 @@ fn parse_distinct_listed_keywords_among(lower: &str) -> Option<QuantityExpr> {
     if keywords.len() < 2 {
         return None;
     }
-    let (filter, remainder) = crate::parser::oracle_target::parse_type_phrase_folding(population.trim());
+    let (filter, remainder) =
+        crate::parser::oracle_target::parse_type_phrase_folding(population.trim());
     let TargetFilter::Typed(base) = filter else {
         return None;
     };
@@ -14978,7 +14991,9 @@ fn parse_distinct_listed_keywords_among(lower: &str) -> Option<QuantityExpr> {
         .into_iter()
         .map(|keyword| {
             let mut typed = base.clone();
-            typed.properties.push(FilterProp::WithKeyword { value: keyword });
+            typed
+                .properties
+                .push(FilterProp::WithKeyword { value: keyword });
             let count = QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount {
                     filter: TargetFilter::Typed(typed),
