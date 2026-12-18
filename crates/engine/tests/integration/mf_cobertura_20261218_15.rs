@@ -799,3 +799,103 @@ fn tom_bert_and_william_return_once_as_an_artifact() {
         "returned as a noncreature artifact; dying as an artifact does not return them"
     );
 }
+
+// ── Arzakon ─────────────────────────────────────────────────────────────────
+// CR 111.4 + CR 111.10: "Create a Black Lotus token. (It's a {0} artifact with
+// "{T}, Sacrifice this token: Add three mana of any one color.")" — the token is
+// defined by its reminder text. The −3 creates a noncreature artifact named
+// Black Lotus whose mana ability adds three mana; the +2 creates nothing.
+
+const ARZAKON: &str = "[+2]: Arzakon deals 3 damage to any other target.\n[−3]: Create a Black Lotus token. (It's a {0} artifact with \"{T}, Sacrifice this token: Add three mana of any one color.\")\n[−7]: Each player shuffles their hand and graveyard into their library, then draws seven cards.\nArzakon can be your commander.";
+
+/// (Black Lotus tokens on P0's battlefield, artifact, creature, mana ability adds 3)
+fn arzakon_activate(index: usize) -> (usize, bool, bool, bool) {
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let arzakon = s
+        .add_planeswalker_from_oracle(P0, "Arzakon", "Arzakon", 7, ARZAKON)
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: arzakon,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade de lealdade");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let lotuses: Vec<_> = st
+        .battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.name == "Black Lotus" && o.controller == P0)
+        .map(|o| {
+            (
+                o.id,
+                o.card_types.core_types.contains(&CoreType::Artifact),
+                o.card_types.core_types.contains(&CoreType::Creature),
+            )
+        })
+        .collect();
+    let Some(&(lotus, artifact, creature)) = lotuses.first() else {
+        return (0, false, false, false);
+    };
+    let count = lotuses.len();
+    // Tap and sacrifice it for mana.
+    let mana_action =
+        engine::game::mana_sources::activatable_mana_actions_for_player(runner.state(), P0)
+            .into_iter()
+            .find(|a| match a {
+                GameAction::TapLandForMana { selection }
+                | GameAction::ActivateManaSource { selection } => {
+                    selection.source.object_id == lotus
+                }
+                GameAction::ActivateAbility { source_id, .. } => *source_id == lotus,
+                _ => false,
+            });
+    let Some(action) = mana_action else {
+        return (count, artifact, creature, false);
+    };
+    runner.act(action).expect("ativa o Black Lotus");
+    for _ in 0..10 {
+        let st = runner.state();
+        if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = engine::ai_support::legal_actions(st)
+            .into_iter()
+            .next()
+            .expect("ação");
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let adds_three = st.players[0].mana_pool.total() == 3
+        && !st.battlefield.contains(&lotus);
+    (count, artifact, creature, adds_three)
+}
+
+#[test]
+fn arzakon_minus_three_creates_a_black_lotus() {
+    assert_eq!(arzakon_activate(1), (1, true, false, true));
+}
+
+#[test]
+fn arzakon_plus_two_creates_no_token() {
+    assert_eq!(arzakon_activate(0).0, 0);
+}
+

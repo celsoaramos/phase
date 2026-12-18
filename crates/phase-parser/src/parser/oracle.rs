@@ -12398,6 +12398,57 @@ fn mf_die_named_oracle_text(oracle_text: &str, card_name: &str) -> Option<String
     Some(out)
 }
 
+/// MagicFinder + CR 111.4 + CR 111.10: a named token defined only by its reminder
+/// text — Arzakon's "Create a Black Lotus token. (It's a {0} artifact with
+/// "{T}, Sacrifice this token: Add three mana of any one color.")". The reminder is
+/// stripped before the clause parser sees it, so the token had no body. Rewrite
+/// the pair into the long-supported "create a colorless artifact token named …
+/// with …" form. Only a `{0}` cost is rewritten: the engine's token carries no
+/// mana cost, so any other cost would give the token the wrong mana value.
+fn mf_reminder_defined_token_text(oracle_text: &str) -> Option<String> {
+    fn one<'a>(input: &'a str) -> OracleResult<'a, (&'a str, &'a str, &'a str, &'a str)> {
+        let (input, verb) = alt((tag("Create "), tag("create "))).parse(input)?;
+        let (input, article) = alt((tag("a "), tag("an "))).parse(input)?;
+        let (input, name) = take_until(" token. (").parse(input)?;
+        let (input, _) = tag(" token. (").parse(input)?;
+        let (input, _) = alt((tag("It's a "), tag("It's an "))).parse(input)?;
+        let (input, _) = tag("{0} ").parse(input)?;
+        let (input, body) = take_until(")").parse(input)?;
+        let (input, _) = tag(")").parse(input)?;
+        Ok((input, (verb, article, name, body)))
+    }
+    let mut out = String::with_capacity(oracle_text.len());
+    let mut rest = oracle_text;
+    let mut changed = false;
+    while !rest.is_empty() {
+        if let Ok((after, (verb, _article, name, body))) = one(rest) {
+            // The body is "<types> with <abilities>"; the token name must be a
+            // plain name (no clause punctuation) to be a named-token reminder.
+            if let Ok((with_tail, types)) =
+                take_until::<_, _, OracleError<'_>>(" with ").parse(body)
+            {
+                if !name.contains(['.', ',', '"']) && !types.contains(['.', ',', '"']) {
+                    out.push_str(verb);
+                    out.push_str("a colorless ");
+                    out.push_str(types);
+                    out.push_str(" token named ");
+                    out.push_str(name);
+                    out.push_str(with_tail);
+                    rest = after;
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        let mut chars = rest.chars();
+        if let Some(ch) = chars.next() {
+            out.push(ch);
+        }
+        rest = chars.as_str();
+    }
+    changed.then_some(out)
+}
+
 fn parse_oracle_pipeline(
     oracle_text: &str,
     card_name: &str,
@@ -12417,6 +12468,8 @@ fn parse_oracle_pipeline(
     // and the results table would lose its header. "a d6" is the same die.
     let die_named = mf_die_named_oracle_text(oracle_text, card_name);
     let oracle_text = die_named.as_deref().unwrap_or(oracle_text);
+    let reminder_token = mf_reminder_defined_token_text(oracle_text);
+    let oracle_text = reminder_token.as_deref().unwrap_or(oracle_text);
     let (normalized, refusals) = normalize_card_name_refs_reporting(oracle_text, card_name);
     let mut ir = {
         let _stage = tracing::debug_span!(target: "engine::parser::binding", "stage", stage = "ir_production").entered();
