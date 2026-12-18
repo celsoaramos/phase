@@ -5045,10 +5045,21 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         ..ParseContext::default()
     };
     let condition_for_parser = format!("you {condition_text}");
-    let (mode, mut trigger_def) = crate::parser::oracle_trigger::parse_trigger_condition(
+    let (mut mode, mut trigger_def) = crate::parser::oracle_trigger::parse_trigger_condition(
         &condition_for_parser,
         &mut inner_ctx,
     );
+    // CR 602.2 + CR 603.7: "when you next activate <ability>" (Pit Automaton,
+    // Dynaheir) — the activation recognizer reads only the full "when you
+    // activate …" head, so retry with it.
+    if matches!(mode, crate::types::triggers::TriggerMode::Unknown(_))
+        && condition_text.starts_with("activate ")
+    {
+        (mode, trigger_def) = crate::parser::oracle_trigger::parse_trigger_condition(
+            &format!("when you {condition_text}"),
+            &mut inner_ctx,
+        );
+    }
     // Only accept conditions the trigger matcher registry actually supports as a
     // delayed event; an unrecognized condition lowers to Unknown and must not
     // silently produce a never-firing delayed trigger.
@@ -5063,7 +5074,20 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         &mut inner_ctx,
         DamageTargetContext::InheritedTargets,
     );
-    let inner = inner_lowered.value;
+    let mut inner = inner_lowered.value;
+    // CR 603.7 + CR 707.10: "copy it" in a next-activation delayed trigger names
+    // the activated ability (the trigger's event source), not a parent target.
+    if matches!(
+        mode,
+        crate::types::triggers::TriggerMode::AbilityActivated
+            | crate::types::triggers::TriggerMode::KeywordAbilityActivated(_)
+    ) {
+        if let Effect::CopySpell { target, .. } = &mut *inner.effect {
+            if matches!(target, TargetFilter::ParentTarget | TargetFilter::Any) {
+                *target = TargetFilter::TriggeringSource;
+            }
+        }
+    }
 
     Some(ParsedEffectClause {
         history: inner_lowered

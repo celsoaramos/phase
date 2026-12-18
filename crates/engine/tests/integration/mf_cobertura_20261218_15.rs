@@ -1153,3 +1153,52 @@ fn ivy_copies_the_spell_onto_herself() {
 fn ivy_declined_leaves_the_spell_alone() {
     assert_eq!(ivy_pump(false), (2, 5));
 }
+
+// ── Pit Automaton ────────────────────────────────────────────────────────────
+// CR 603.7 + CR 707.10: "{2}, {T}: When you next activate an exhaust ability
+// that isn't a mana ability this turn, copy it."
+
+const PIT_AUTOMATON: &str = "Defender\n{T}: Add {C}{C}. Spend this mana only to activate abilities.\n{2}, {T}: When you next activate an exhaust ability that isn't a mana ability this turn, copy it. You may choose new targets for the copy.";
+
+/// P0's life after arming Pit Automaton and activating `ability`.
+fn pit_automaton(ability: &str) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pit = s
+        .add_creature_from_oracle(P0, "Pit Automaton", 0, 4, PIT_AUTOMATON)
+        .id();
+    let other = s.add_creature_from_oracle(P0, "Bateria", 1, 1, ability).id();
+    let mut runner = s.build();
+    give_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pit,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("arma a Pit Automaton");
+    runner.advance_until_stack_empty();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: other,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a outra habilidade");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    runner.state().players[0].life
+}
+
+#[test]
+fn pit_automaton_copies_the_next_exhaust_ability() {
+    assert_eq!(
+        pit_automaton("Exhaust — {0}: You gain 3 life. (Activate each exhaust ability only once.)"),
+        26
+    );
+}
+
+#[test]
+fn pit_automaton_ignores_a_plain_ability() {
+    assert_eq!(pit_automaton("{0}: You gain 3 life."), 23);
+}
