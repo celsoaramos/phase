@@ -4435,6 +4435,9 @@ fn parse_conjugated_player_action_verb(input: &str) -> OracleResult<'_, ()> {
             tag("mills "),
             tag("sacrifices "),
             tag("exiles "),
+            // "… and each player returns all creature cards from their graveyard
+            // to the battlefield" (All Hallow's Eve).
+            tag("returns "),
         )),
     )
     .parse(input)

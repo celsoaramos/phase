@@ -966,3 +966,124 @@ fn harsh_mercy_spares_every_chosen_type() {
 fn harsh_mercy_destroys_types_nobody_chose() {
     assert_eq!(harsh_mercy("Elf"), (true, false, false));
 }
+
+// ── Darigaaz Reincarnated / All Hallow's Eve ────────────────────────────────
+// CR 113.6b + CR 122.1: "At the beginning of your upkeep, if this card is
+// exiled with an egg counter on it, remove an egg counter from it. Then if
+// this card has no egg counters on it, return it to the battlefield." The
+// trigger works from exile; it only returns once the last counter is gone.
+
+const DARIGAAZ: &str = "Flying, trample, haste\nIf Darigaaz would die, instead exile it with three egg counters on it.\nAt the beginning of your upkeep, if this card is exiled with an egg counter on it, remove an egg counter from it. Then if this card has no egg counters on it, return it to the battlefield.";
+
+const ALL_HALLOWS_EVE: &str = "Exile All Hallow's Eve with two scream counters on it.\nAt the beginning of your upkeep, if this card is exiled with a scream counter on it, remove a scream counter from it. If there are no more scream counters on it, put it into your graveyard and each player returns all creature cards from their graveyard to the battlefield.";
+
+fn pass_to_own_upkeep(runner: &mut engine::game::scenario::GameRunner, from_turn: u32) {
+    for _ in 0..400 {
+        let state = runner.state();
+        if state.turn_number > from_turn
+            && state.active_player == P0
+            && state.phase == Phase::Upkeep
+            && state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { .. })
+        {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(state)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("não chegou à manutenção");
+}
+
+fn exiled_with_counters(name: &str, text: &str, counter: &str, n: u32) -> (Zone, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let id = s
+        .add_creature_to_exile(P0, name, 7, 7)
+        .from_oracle_text(text)
+        .id();
+    s.with_counter(id, CounterType::Generic(counter.to_string()), n);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let mut runner = s.build();
+    let turn = runner.state().turn_number;
+    pass_to_own_upkeep(&mut runner, turn);
+    let obj = &runner.state().objects[&id];
+    (
+        obj.zone,
+        obj.counters
+            .get(&CounterType::Generic(counter.to_string()))
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+#[test]
+fn darigaaz_returns_when_the_last_egg_is_removed() {
+    assert_eq!(
+        exiled_with_counters("Darigaaz Reincarnated", DARIGAAZ, "egg", 1).0,
+        Zone::Battlefield
+    );
+}
+
+#[test]
+fn darigaaz_stays_exiled_while_eggs_remain() {
+    assert_eq!(
+        exiled_with_counters("Darigaaz Reincarnated", DARIGAAZ, "egg", 2),
+        (Zone::Exile, 1)
+    );
+}
+
+/// (All Hallow's Eve zone, my creature card zone, their creature card zone)
+fn all_hallows_eve(screams: u32) -> (Zone, Zone, Zone) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let eve = s
+        .add_creature_to_exile(P0, "All Hallow's Eve", 0, 0)
+        .from_oracle_text(ALL_HALLOWS_EVE)
+        .id();
+    s.with_counter(eve, CounterType::Generic("scream".to_string()), screams);
+    let mine = s.add_creature_to_graveyard(P0, "Meu Zumbi", 2, 2).id();
+    let theirs = s.add_creature_to_graveyard(P1, "Zumbi Deles", 2, 2).id();
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let mut runner = s.build();
+    let turn = runner.state().turn_number;
+    pass_to_own_upkeep(&mut runner, turn);
+    let st = runner.state();
+    (
+        st.objects[&eve].zone,
+        st.objects[&mine].zone,
+        st.objects[&theirs].zone,
+    )
+}
+
+#[test]
+fn all_hallows_eve_returns_every_creature_on_the_last_scream() {
+    assert_eq!(
+        all_hallows_eve(1),
+        (Zone::Graveyard, Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+#[test]
+fn all_hallows_eve_waits_while_screams_remain() {
+    assert_eq!(
+        all_hallows_eve(2),
+        (Zone::Exile, Zone::Graveyard, Zone::Graveyard)
+    );
+}

@@ -3512,6 +3512,9 @@ fn parse_counter_condition_subject(input: &str) -> OracleResult<'_, CounterCondi
         // "~" / "this creature" — the source permanent carrying the static
         // (Demon Wall).
         value(CounterConditionSubject::Source, parse_source_subject),
+        // "this card" — the source card in a non-battlefield zone ("Then if this
+        // card has no egg counters on it", Darigaaz Reincarnated).
+        value(CounterConditionSubject::Source, tag("this card ")),
         // The bound pronoun "it" — the recipient/affected object, e.g. the
         // creature controlled "for as long as it has a counter".
         value(CounterConditionSubject::RecipientPronoun, tag("it ")),
@@ -3562,7 +3565,8 @@ fn parse_has_counters_quantity(input: &str) -> OracleResult<'_, (u32, Option<u32
             )),
         ),
         value((1u32, None), tag("one or more ")),
-        value((0u32, Some(0u32)), tag("no ")),
+        // "there are no more scream counters on it" (All Hallow's Eve) is "no".
+        value((0u32, Some(0u32)), alt((tag("no more "), tag("no ")))),
         parse_exactly_n_counters,
         parse_n_or_more_counters,
         parse_n_or_fewer_counters,
@@ -8175,6 +8179,32 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
             conditions.push(StaticCondition::SourceInZone { zone });
         }
         StaticCondition::Or { conditions }
+    };
+    // CR 122.1 + CR 113.6b: "this card is exiled with an egg counter on it"
+    // (Darigaaz Reincarnated, All Hallow's Eve) — the exile zone gate plus a
+    // counter on the source.
+    let (rest, with_counter) = if !negated && first == Zone::Exile && matches!(condition, StaticCondition::SourceInZone { .. }) {
+        opt(delimited(
+            (tag(" with "), alt((tag("an "), tag("a ")))),
+            super::primitives::parse_counter_type_typed,
+            tag(" counter on it"),
+        ))
+        .parse(rest)?
+    } else {
+        (rest, None)
+    };
+    let condition = match with_counter {
+        Some(counter) => StaticCondition::And {
+            conditions: vec![
+                condition,
+                StaticCondition::HasCounters {
+                    counters: CounterMatch::OfType(counter),
+                    minimum: 1,
+                    maximum: None,
+                },
+            ],
+        },
+        None => condition,
     };
     let condition = if negated {
         // CR 113.6c: an ability that states which zones it doesn't function in
