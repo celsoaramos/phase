@@ -4965,6 +4965,35 @@ fn any_optional_ability_has_reveal_until(parsed: &ParsedAbilities) -> bool {
             .any(|t| t.execute.as_deref().is_some_and(optional_reveal_until))
 }
 
+/// CR 707.10f + CR 611.2c: "copy it. … If it's a permanent spell, the copy
+/// gains haste and \"…sacrifice …\"" (Nalfeshnee). The rider rides the copy as
+/// `CopySpell.additional_modifications`; the gate is not carried because it
+/// cannot change the outcome — a copy of a non-permanent spell never becomes a
+/// permanent, so its haste and end-step trigger have nothing to act on.
+fn any_copy_spell_carries_rider(parsed: &ParsedAbilities) -> bool {
+    fn copy_with_rider(def: &AbilityDefinition) -> bool {
+        matches!(
+            &*def.effect,
+            Effect::CopySpell { additional_modifications, .. } if !additional_modifications.is_empty()
+        ) || def.sub_ability.as_deref().is_some_and(copy_with_rider)
+    }
+    parsed.abilities.iter().any(copy_with_rider)
+        || parsed
+            .triggers
+            .iter()
+            .any(|t| t.execute.as_deref().is_some_and(copy_with_rider))
+}
+
+fn permanent_spell_copy_gate_is_only_if_marker(stripped: &str) -> bool {
+    const GATE: &str = "if it's a permanent spell, the copy gains";
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if !stripped.contains(GATE) {
+        return false;
+    }
+    let without_gate = stripped.replace(GATE, "");
+    !without_gate.contains(" if ") // allow-noncombinator: swallow detector marker scan on classified text
+}
+
 fn reveal_until_if_does_is_only_if_marker(stripped: &str) -> bool {
     const LINKS: [&str; 4] = [
         "if you do",
@@ -6000,6 +6029,10 @@ fn detect_condition_if(
     }
     if any_optional_ability_has_reveal_until(parsed)
         && reveal_until_if_does_is_only_if_marker(&stripped)
+    {
+        return;
+    }
+    if any_copy_spell_carries_rider(parsed) && permanent_spell_copy_gate_is_only_if_marker(&stripped)
     {
         return;
     }

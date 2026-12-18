@@ -275,3 +275,83 @@ fn oath_of_druids_needs_an_opponent_with_more_creatures() {
         (Zone::Library, Zone::Hand, Zone::Library, None)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Nalfeshnee — "Whenever you cast a spell from exile, copy it. … If it's a
+// permanent spell, the copy gains haste and \"At the beginning of the end
+// step, sacrifice this permanent.\""
+// ---------------------------------------------------------------------------
+
+const NALFESHNEE: &str = "Flying\nWhenever you cast a spell from exile, copy it. You may choose new targets for the copy. If it's a permanent spell, the copy gains haste and \"At the beginning of the end step, sacrifice this permanent.\" (A copy of a permanent spell becomes a token.)";
+
+/// Conjura um 2/2 (do exílio com `from_exile`, senão da mão) com a Nalfeshnee
+/// no campo. Devolve (criaturas "Lobo" no campo depois de resolver, alguma com
+/// ímpeto, "Lobo" no campo depois do fim do turno).
+fn nalfeshnee_cast(from_exile: bool) -> (usize, bool, usize) {
+    use engine::types::ability::CastingPermission;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Carta 1", "Carta 2", "Carta 3"]);
+    s.with_library_top(P1, &["Carta 4", "Carta 5", "Carta 6"]);
+    s.add_creature_from_oracle(P0, "Nalfeshnee", 5, 6, NALFESHNEE);
+    let wolf = if from_exile {
+        let mut b = s.add_creature_to_exile(P0, "Lobo", 2, 2);
+        b.with_mana_cost(free());
+        b.id()
+    } else {
+        let mut b = s.add_creature_to_hand(P0, "Lobo", 2, 2);
+        b.with_mana_cost(free());
+        b.id()
+    };
+    let mut runner = s.build();
+    if from_exile {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&wolf)
+            .unwrap()
+            .casting_permissions
+            .push(CastingPermission::AdventureCreature);
+    }
+    assert!(try_cast(&mut runner, wolf), "conjura o Lobo");
+    answer_prompts(&mut runner);
+    runner.advance_until_stack_empty();
+    let wolves = |runner: &GameRunner| -> Vec<ObjectId> {
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .copied()
+            .filter(|id| runner.state().objects[id].name == "Lobo")
+            .collect()
+    };
+    let on_field = wolves(&runner);
+    let hasty = on_field
+        .iter()
+        .any(|id| runner.state().objects[id].has_keyword(&Keyword::Haste));
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.active_player == P1 {
+            break;
+        }
+        let action = match st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (on_field.len(), hasty, wolves(&runner).len())
+}
+
+/// CR 707.10f: do exílio, a cópia vira ficha com ímpeto e é sacrificada no
+/// começo da etapa final; o original fica.
+#[test]
+fn nalfeshnee_copies_a_permanent_spell_cast_from_exile() {
+    assert_eq!(nalfeshnee_cast(true), (2, true, 1));
+}
+
+/// Controle: da mão não há cópia.
+#[test]
+fn nalfeshnee_ignores_a_spell_cast_from_hand() {
+    assert_eq!(nalfeshnee_cast(false), (1, false, 1));
+}

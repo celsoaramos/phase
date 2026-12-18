@@ -2616,9 +2616,9 @@ fn quantity_ref_reads_other_revealed_card(qty: &QuantityRef) -> bool {
 /// `lower_effect_chain_ir` chokepoint for the trigger-execute form (Nalfeshnee),
 /// which never passes through the activated-ability `parse_effect_chain` wrappers.
 ///
-/// CR 611.2c deviation (Nalfeshnee): Nalfeshnee's grant is conditional ("If it's
-/// a permanent spell"); that condition is dropped upstream, so the rider is
-/// appended unconditionally. Practically harmless — Choreographed mode-2 targets
+/// CR 611.2c (Nalfeshnee): Nalfeshnee's grant is conditional ("If it's a
+/// permanent spell"); the rider is appended unconditionally because the gate
+/// cannot change the outcome — Choreographed mode-2 targets
 /// a creature spell (always a permanent); a non-permanent copy's haste is inert
 /// and its granted end-step-sacrifice trigger never fires (a copy of a
 /// non-permanent spell ceases to exist as it resolves, CR 707.10).
@@ -2677,7 +2677,13 @@ fn parse_copy_gains_haste_and_quoted_grant(desc: &str) -> Option<Vec<ContinuousM
     if mods.is_empty() || quoted.is_empty() {
         return None;
     }
-    mods.extend(quoted);
+    // The keyword-list reader can already carry the quoted grant; adding it
+    // again would give the copy two end-step sacrifice triggers.
+    for grant in quoted {
+        if !mods.contains(&grant) {
+            mods.push(grant);
+        }
+    }
     Some(mods)
 }
 
