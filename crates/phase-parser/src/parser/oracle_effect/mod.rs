@@ -51324,6 +51324,25 @@ fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
     Some(format!("your life total becomes the number of {counted}."))
 }
 
+/// CR 608.2c + CR 707.12: "Choose a <type> card exiled this way and copy it
+/// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
+/// copy of the chosen card, whose "N times" belongs to the copy. Split the
+/// conjunction into two sentences so each reaches its own reader.
+fn split_choose_exiled_and_copy(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let (_, (head, _)) =
+        nom_primitives::split_once_on(lower.as_str(), " exiled this way and copy it").ok()?;
+    let (_, _) = take_until::<_, _, OracleError<'_>>("choose ")
+        .parse(head)
+        .ok()?;
+    let at = head.len() + " exiled this way".len();
+    Some(format!(
+        "{}. Copy{}",
+        &text[..at],
+        &text[at + " and copy".len()..]
+    ))
+}
+
 /// CR 701.24c + CR 400.3: "Put ~ and target creature on top of their owners'
 /// libraries, then those players shuffle [their libraries]" (Void Stalker) puts
 /// each object on top of its owner's library and has each of those owners
@@ -57072,6 +57091,8 @@ fn parse_effect_chain_ir_body(
         };
     }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
+    let chosen_then_copied = split_choose_exiled_and_copy(text);
+    let text = chosen_then_copied.as_deref().unwrap_or(text);
     let counted_life_total = rewrite_count_then_life_total_becomes(text);
     let text = counted_life_total.as_deref().unwrap_or(text);
     let passive_sacrifice = rewrite_each_creature_sacrificed_by_its_controller(text);

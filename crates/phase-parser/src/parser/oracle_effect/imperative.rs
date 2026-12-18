@@ -7426,7 +7426,7 @@ fn try_parse_choose_exiled_anaphor(
             ),
         )),
         preceded(
-            alt((tag("a "), tag("one "))),
+            alt((tag("an "), tag("a "), tag("one "))),
             parse_choose_card_type_qualifier,
         ),
     )
@@ -7709,6 +7709,15 @@ fn parse_choose_card_type_qualifier(input: &str) -> OracleResult<'_, Option<Type
         map(
             terminated(preceded(tag("non"), card_type_word()), tag(" card")),
             |tf| Some(TypeFilter::Non(Box::new(tf))),
+        ),
+        // CR 205.2a: "<type> or <type> card" — either type ("an instant or
+        // sorcery card exiled this way", Chandra, Pyromaster).
+        map(
+            terminated(
+                (card_type_word(), preceded(tag(" or "), card_type_word())),
+                tag(" card"),
+            ),
+            |(a, b)| Some(TypeFilter::AnyOf(vec![a, b])),
         ),
         map(terminated(card_type_word(), tag(" card")), Some),
         value(None, tag("card")),

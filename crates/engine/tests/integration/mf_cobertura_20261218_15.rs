@@ -686,3 +686,71 @@ fn kynaios_opponent_who_put_a_land_does_not_draw() {
 fn kynaios_opponent_who_didnt_draws() {
     assert_eq!(kynaios_end_step(false), (2, 2, false));
 }
+
+// ---------------------------------------------------------------------------
+// Chandra, Pyromaster −7 — "Exile the top ten cards of your library. Choose an
+// instant or sorcery card exiled this way and copy it three times. You may
+// cast the copies without paying their mana costs."
+// ---------------------------------------------------------------------------
+
+const CHANDRA_PYROMASTER: &str = "[+1]: Chandra deals 1 damage to target player or planeswalker and 1 damage to up to one target creature that player or that planeswalker's controller controls. That creature can't block this turn.\n[0]: Exile the top card of your library. You may play it this turn.\n[−7]: Exile the top ten cards of your library. Choose an instant or sorcery card exiled this way and copy it three times. You may cast the copies without paying their mana costs.";
+
+/// Ativa o −7 com (`with_instant`) ou sem uma instantânea "Draw a card." entre
+/// as dez de cima. Devolve as cartas compradas pela resolução.
+fn chandra_ultimate(with_instant: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chandra = s
+        .add_planeswalker_from_oracle(P0, "Chandra, Pyromaster", "Chandra", 7, CHANDRA_PYROMASTER)
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    for i in 0..9 {
+        s.add_land_to_library_top(P0, &format!("Terreno {i}"));
+    }
+    if with_instant {
+        s.add_spell_to_library_top(P0, "Estudo", true)
+            .with_mana_cost(free())
+            .from_oracle_text("Draw a card.");
+    } else {
+        s.add_land_to_library_top(P0, "Terreno 9");
+    }
+    s.with_library_top(P1, &["Carta 1", "Carta 2"]);
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chandra,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .find(|a| !format!("{a:?}").contains("cards: []"))
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    hand_size(&runner, P0) - before
+}
+
+/// CR 707.12: a instantânea escolhida vira três cópias, conjuradas de graça.
+#[test]
+fn chandra_pyromaster_ultimate_casts_three_copies() {
+    assert_eq!(chandra_ultimate(true), 3);
+}
+
+/// Controle: sem instantânea ou feitiço entre as dez, nada é conjurado.
+#[test]
+fn chandra_pyromaster_ultimate_without_instants_does_nothing() {
+    assert_eq!(chandra_ultimate(false), 0);
+}
