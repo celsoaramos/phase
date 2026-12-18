@@ -57054,6 +57054,79 @@ fn parse_cast_window_owner_life_loss(
     })
 }
 
+/// CR 701.24c + CR 400.3: the rewritten "shuffle ~ and each <population> into
+/// their owners' libraries" (Vortex Elemental) lowered whole as one
+/// instruction. Out of `parse_effect_chain_ir_body` (boxed) so its locals do
+/// not grow that recursive function's frame.
+#[inline(never)]
+fn self_and_each_to_owners_libraries_chain(
+    text: &str,
+    shuffled: Option<&str>,
+    kind: AbilityKind,
+    ctx: &ParseContext,
+) -> Option<Box<EffectChainIr>> {
+    let target = imperative::parse_self_and_each_to_owners_libraries(shuffled?)?;
+    let mut builder = ClauseIrBuilder::new(text);
+    builder
+        .clause(
+            text,
+            imperative::lower_shuffle_ast(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+                target,
+                origin: None,
+                all: true,
+                multi_target: None,
+            }),
+            None,
+            ClauseDisposition::Emit {
+                followup: None,
+                intrinsic: None,
+            },
+        )
+        .push();
+    Some(Box::new(EffectChainIr {
+        clauses: builder.finish(),
+        kind,
+        continuation_kind: Some(kind),
+        player_scope_rewrite: PlayerScopeRewrite::Apply,
+        chain_rounding: None,
+        actor: ctx.actor.clone(),
+        in_trigger: ctx.in_trigger,
+        repeat_until: None,
+        injected_color_choice: InjectedColorChoice::Permitted,
+    }))
+}
+
+/// CR 707.10: "that player copies that spell for each …" (Precursor Golem,
+/// Mirrorwing Dragon) — the caster of the triggering spell makes the copies.
+#[inline(never)]
+fn starts_that_player_copies(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    let matched = tag::<_, _, OracleError<'_>>("that player copies ")
+        .parse(lower.trim_start())
+        .is_ok();
+    matched
+}
+
+/// CR 118.12 + CR 608.2d + CR 109.5: the past-tense decline tail ("…, then
+/// each opponent who didn't draws a card" — Kynaios and Tiro of Meletis). The
+/// parent's iteration may be wider than the tail's scope (every player may put
+/// a land; only opponents draw), so the gate also requires the iterated player
+/// to match. Kept out of `parse_effect_chain_ir_body` (and boxed) so its
+/// locals do not grow that recursive function's frame.
+#[inline(never)]
+fn who_didnt_decline_tail(text: &str) -> Option<Box<(String, AbilityCondition)>> {
+    let (scope, body) = lower::strip_each_scope_who_didnt_subject(text)?;
+    let condition = AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::Not {
+                condition: Box::new(AbilityCondition::effect_performed()),
+            },
+            AbilityCondition::ScopedPlayerMatches { filter: scope },
+        ],
+    };
+    Some(Box::new((body, condition)))
+}
+
 fn parse_effect_chain_ir_body(
     text: &str,
     kind: AbilityKind,
@@ -57085,38 +57158,10 @@ fn parse_effect_chain_ir_body(
     // into their owners' libraries" is one instruction. The clause splitter
     // would cut it at the population's own "or" ("blocking or blocked by it"),
     // so it is lowered whole here.
-    if let Some(target) = shuffled_self_and_target
-        .as_deref()
-        .and_then(imperative::parse_self_and_each_to_owners_libraries)
+    if let Some(chain) =
+        self_and_each_to_owners_libraries_chain(text, shuffled_self_and_target.as_deref(), kind, ctx)
     {
-        let mut builder = ClauseIrBuilder::new(text);
-        builder
-            .clause(
-                text,
-                imperative::lower_shuffle_ast(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
-                    target,
-                    origin: None,
-                    all: true,
-                    multi_target: None,
-                }),
-                None,
-                ClauseDisposition::Emit {
-                    followup: None,
-                    intrinsic: None,
-                },
-            )
-            .push();
-        return EffectChainIr {
-            clauses: builder.finish(),
-            kind,
-            continuation_kind: Some(kind),
-            player_scope_rewrite: PlayerScopeRewrite::Apply,
-            chain_rounding: None,
-            actor: ctx.actor.clone(),
-            in_trigger: ctx.in_trigger,
-            repeat_until: None,
-            injected_color_choice: InjectedColorChoice::Permitted,
-        };
+        return *chain;
     }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
     let chosen_then_copied = split_choose_exiled_and_copy(text);
@@ -60497,26 +60542,17 @@ fn parse_effect_chain_ir_body(
                     }),
                     DeclineDispatch::SubjectOnly,
                 )
-            } else if let Some((scope, body)) = lower::strip_each_scope_who_didnt_subject(&text) {
+            } else if let Some(arm) = who_didnt_decline_tail(&text) {
                 // CR 118.12 + CR 608.2d + CR 109.5: the past-tense decline tail
                 // ("…, then each opponent who didn't draws a card" — Kynaios and
-                // Tiro of Meletis). The parent's iteration may be wider than the
-                // tail's scope (every player may put a land; only opponents draw),
-                // so the gate also requires the iterated player to match.
+                // Tiro of Meletis); see `who_didnt_decline_tail`.
                 if let Some(prev) = builder.last_mut() {
                     if prev.boundary == Some(ClauseBoundary::Sentence) {
                         prev.boundary = Some(ClauseBoundary::Then);
                     }
                 }
-                let condition = AbilityCondition::And {
-                    conditions: vec![
-                        AbilityCondition::Not {
-                            condition: Box::new(AbilityCondition::effect_performed()),
-                        },
-                        AbilityCondition::ScopedPlayerMatches { filter: scope },
-                    ],
-                };
-                (body, Some(condition), DeclineDispatch::SubjectOnly)
+                let arm = *arm;
+                (arm.0, Some(arm.1), DeclineDispatch::SubjectOnly)
             } else if let Some((scope, body)) = strip_each_scope_who_does_subject(&text) {
                 // CR 118.12 + CR 608.2d + CR 109.5: subject-only OPTIONAL-ACCEPT
                 // consequence tail ("each player may draw a card. Each opponent
@@ -62013,10 +62049,7 @@ fn parse_effect_chain_ir_body(
                 // (Precursor Golem, Mirrorwing Dragon) — the caster of the
                 // triggering spell puts the copies on the stack and controls
                 // them, not the trigger's controller.
-                let copier_lower = text_no_qty.to_ascii_lowercase();
-                let caster_copies = tag::<_, _, OracleError<'_>>("that player copies ")
-                    .parse(copier_lower.trim_start())
-                    .is_ok();
+                let caster_copies = starts_that_player_copies(&text_no_qty);
                 if let Effect::CopySpell {
                     target,
                     retarget,

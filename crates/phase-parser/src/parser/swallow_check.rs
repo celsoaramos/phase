@@ -10247,7 +10247,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("Savage Punch", "Target creature you control fights target creature you don't control.\nFerocious — The creature you control gets +2/+2 until end of turn before it fights if you control a creature with power 4 or greater.", &["Sorcery"]),
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
-            ("Vortex Elemental", "{U}: Put this creature and each creature blocking or blocked by it on top of their owners' libraries, then those players shuffle.\n{3}{U}{U}: Target creature blocks this creature this turn if able.", &["Creature"]),
+            ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
             ("Mikey & Don, Party Planners", "Ward {2}\nYou may look at the top card of your library any time.\nYou may play lands and cast Mutant, Ninja, or Turtle spells from the top of your library. If you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.", &["Creature"]),
         ];
 
@@ -18110,15 +18110,16 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     }
 
     /// Make an Example's "For each opponent, you choose one of their piles" is
-    /// not a co-scoped reveal iteration; it still raises exactly one `DynamicQty`.
+    /// read as the per-opponent pile choice (MagicFinder fork, 18/12/2026), so
+    /// it raises no `DynamicQty`.
     #[test]
-    fn make_an_example_verbatim_still_raises_one_dynamic_qty() {
+    fn make_an_example_verbatim_raises_no_dynamic_qty() {
         let parsed = parse_named(
             "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)",
             "Make an Example",
             &["Sorcery"],
         );
-        assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 1);
+        assert_eq!(swallows_for(&parsed, "DynamicQty").len(), 0);
     }
 
     /// CR 101.4 + CR 608.2c: Breach the Multiverse's "For each player, choose …"
@@ -19571,15 +19572,15 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         )
     }
 
-    /// CR 509.1g + CR 509.1h: a pairing clause whose bare "it" has no `SelfRef`
-    /// antecedent (Vortex Elemental's compound "this creature and each creature
-    /// blocking or blocked by it") is left unconsumed and REPORTED. The detector
-    /// firing proves the unit was not skipped as unimplemented; the negative (no
-    /// pairing filter) is paired with it.
+    /// CR 509.1g + CR 509.1h: a pairing clause whose bare "it" has no
+    /// antecedent is left unconsumed and REPORTED. The detector firing proves the
+    /// unit was not skipped as unimplemented; the negative (no pairing filter) is
+    /// paired with it. Synthetic: Vortex Elemental, the printed card this used,
+    /// now binds its "it" to "this creature" (MagicFinder fork, 18/12/2026).
     #[test]
     fn combat_pairing_relation_detector_reports_an_unbound_clause() {
-        let name = "Vortex Elemental";
-        let text = "{U}: Put this creature and each creature blocking or blocked by it on top of their owners' libraries, then those players shuffle.\n{3}{U}{U}: Target creature blocks this creature this turn if able.";
+        let name = "Unbound Pairing Test";
+        let text = "{U}: Return each creature blocking or blocked by it to its owner's hand.";
         let parsed = parse_card(name, &[], &["Creature"], text);
         assert!(
             has_swallowed_detector(&parsed, "CombatPairingRelation"),
