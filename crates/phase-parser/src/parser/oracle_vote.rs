@@ -198,13 +198,35 @@ pub(crate) fn parse_vote_block_ir(
         // the players who chose this option (CR 701.38 + CR 101.4); the
         // aggregate-tally shape is controller-performed, so it stays `false`.
         let (rest, idx, mut parsed, voted_for) = if is_controller_labels {
-            let (rest, (choice, effect_text, who_chose)) = parse_each_class_clause(walk, &choices)?;
+            let (rest, (choice, effect_text, who_chose), restated_recipient) =
+                match parse_each_class_clause(walk, &choices) {
+                    Some((rest, (choice, effect_text, who_chose))) => {
+                        (rest, (choice, effect_text.to_string(), who_chose), false)
+                    }
+                    None => {
+                        let (rest, clause) = parse_damage_to_each_class_clause(walk, &choices)?;
+                        (rest, clause, true)
+                    }
+                };
             let idx = choices.iter().position(|c| c == &choice)?;
-            let parsed = parse_per_choice_body(
-                effect_text,
+            let mut parsed = parse_per_choice_body(
+                &effect_text,
                 kind,
                 who_chose.then_some(ControllerRef::ScopedPlayer),
             );
+            if restated_recipient {
+                // CR 608.2c: "their hand" in the restated damage body is the
+                // iterated (damaged) player's hand.
+                super::oracle_effect::rewrite_player_scope_refs(&mut parsed.value);
+            }
+            if parsed.value.sub_ability.is_some() {
+                // CR 608.2c: a multi-instruction class body ("discards …, then
+                // draws that many cards plus one") is performed in full by each
+                // labeled player, exactly like the "each player …" form.
+                if let Some(each) = parse_class_body_as_each_player(&effect_text, kind, idx) {
+                    parsed = each;
+                }
+            }
             (rest, idx, parsed, who_chose)
         } else if let Some((rest, (choice, effect_text, who_chose))) =
             parse_for_each_vote_clause(walk, &choices)
@@ -1110,6 +1132,73 @@ fn parse_each_class_clause<'a>(
     Some((rest, (choice_lower, effect_text, true)))
 }
 
+/// Battlebond friend-or-foe (no explicit CR section; CR 120.3 + CR 608.2c for the
+/// damage): a class clause whose class names the damage RECIPIENT instead of the
+/// sentence subject — Khorvath's Fury: "~ deals damage to each foe equal to the
+/// number of cards in their hand." The sentence fans out over the players with
+/// that label like "Each <choice> <effect>", so the body is restated on the
+/// iterated player: "~ deals damage to that player <tail>" (the per-choice body
+/// is parsed with that player as the "that player" / "their" antecedent).
+fn parse_damage_to_each_class_clause<'a>(
+    input: &'a str,
+    choices: &[String],
+) -> Option<(&'a str, (String, String, bool))> {
+    let (before, after_head) = scan_split_at_phrase(input, |i| {
+        tag_no_case::<_, _, OracleError<'_>>("deals damage to each ").parse(i)
+    })?;
+    // The subject must sit in the same sentence as the verb.
+    let subject = before.trim_end();
+    if subject.is_empty() || subject.contains('.') {
+        return None;
+    }
+    let (after_head, _) = tag_no_case::<_, _, OracleError<'_>>("deals damage to each ")
+        .parse(after_head)
+        .ok()?;
+    let (choice, after_choice) = read_word(after_head)?;
+    let choice_lower = choice.to_lowercase();
+    if !choices.iter().any(|c| c == &choice_lower) {
+        return None;
+    }
+    let (after_space, _): (&str, &str) =
+        tag::<_, _, OracleError<'_>>(" ").parse(after_choice).ok()?;
+    let (tail, rest) = read_effect_until_each_class(after_space, choices);
+    let body = format!("{subject} deals damage to that player {tail}");
+    Some((rest, (choice_lower, body, true)))
+}
+
+/// CR 608.2c + CR 109.5: re-reads a Battlebond class body under the "each player"
+/// subject, so every instruction of the body ("discards …, then draws …") gets the
+/// per-player scope and the possessives ("their hand") bind to the iterated
+/// player, then narrows that scope from all players to the players labeled with
+/// `choices[idx]`. `None` when the re-read is not a fully parsed per-player chain.
+fn parse_class_body_as_each_player(
+    body: &str,
+    kind: AbilityKind,
+    idx: usize,
+) -> Option<Lowered<AbilityDefinition>> {
+    fn narrow(def: &mut AbilityDefinition, idx: usize) -> bool {
+        if matches!(*def.effect, Effect::Unimplemented { .. }) {
+            return false;
+        }
+        if def.player_scope == Some(PlayerFilter::All) {
+            def.player_scope = Some(PlayerFilter::VotedFor {
+                choice_index: idx as u32,
+            });
+        }
+        match def.sub_ability.as_deref_mut() {
+            Some(sub) => narrow(sub, idx),
+            None => true,
+        }
+    }
+    let text = format!("each player {body}");
+    let mut parsed =
+        parse_effect_chain_with_context_and_provenance(&text, kind, &mut ParseContext::default());
+    if parsed.value.player_scope != Some(PlayerFilter::All) {
+        return None;
+    }
+    narrow(&mut parsed.value, idx).then_some(parsed)
+}
+
 /// Read maximally up to the next `"Each <choice>"` clause or end of input,
 /// where `<choice>` is a member of the parent vote's `choices` list. Strips
 /// trailing period.
@@ -1129,6 +1218,12 @@ fn parse_each_class_clause<'a>(
 fn read_effect_until_each_class<'a>(input: &'a str, choices: &[String]) -> (&'a str, &'a str) {
     let is_word_char = |c: char| c.is_alphanumeric() || c == '\'' || c == '-';
     let try_each_class_marker = |i: &'a str| -> nom::IResult<&'a str, (), OracleError<'a>> {
+        // A "~ deals damage to each <choice>" sentence opens the sibling class
+        // clause at its subject (see `parse_damage_to_each_class_clause`).
+        let i = match tag::<_, _, OracleError<'a>>("~ deals damage to ").parse(i) {
+            Ok((after, _)) => after,
+            Err(_) => i,
+        };
         let (after_each, _) = tag_no_case::<_, _, OracleError<'a>>("each ").parse(i)?;
         let (after_word, word) =
             take_while1::<_, _, OracleError<'a>>(is_word_char).parse(after_each)?;

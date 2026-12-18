@@ -50792,7 +50792,7 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     }
 }
 
-fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
+pub(crate) fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
     fn rewrite_condition(condition: &mut AbilityCondition) {
         match condition {
             AbilityCondition::QuantityCheck { lhs, rhs, .. } => {

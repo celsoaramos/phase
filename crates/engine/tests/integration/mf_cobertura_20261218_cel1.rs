@@ -1,0 +1,132 @@
+//! Cobertura do motor, sessão manual de 18/12/2026 (bloco cel1). Cada correção
+//! tem um teste que joga a carta e um caso de controle.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+fn free() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+fn give_mana(runner: &mut GameRunner, player: usize, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[player].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+fn hand_size(runner: &GameRunner, player: PlayerId) -> usize {
+    runner.state().players[player.0 as usize].hand.len()
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+/// Passa a prioridade até a pilha esvaziar, respondendo às perguntas com a
+/// primeira ação legal.
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Khorvath's Fury — "For each player, choose friend or foe. Each friend discards
+// all cards from their hand, then draws that many cards plus one. Khorvath's Fury
+// deals damage to each foe equal to the number of cards in their hand."
+// ---------------------------------------------------------------------------
+
+const KHORVATHS_FURY: &str = "For each player, choose friend or foe. Each friend discards all cards from their hand, then draws that many cards plus one. Khorvath's Fury deals damage to each foe equal to the number of cards in their hand.";
+
+/// P0 (2 cartas na mão além da magia) e P1 (3 cartas). `p0_friend` diz quem é
+/// o amigo; o outro é o inimigo. Devolve (mão P0, vida P0, mão P1, vida P1).
+fn khorvaths_fury(p0_friend: bool) -> (usize, i32, usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4", "B5", "B6"]);
+    s.add_card_to_hand(P0, "Mão P0 1");
+    s.add_card_to_hand(P0, "Mão P0 2");
+    s.add_card_to_hand(P1, "Mão P1 1");
+    s.add_card_to_hand(P1, "Mão P1 2");
+    s.add_card_to_hand(P1, "Mão P1 3");
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Khorvath's Fury", false, KHORVATHS_FURY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { player, .. } => {
+                let friend = (player == P0) == p0_friend;
+                let choice = if friend { "friend" } else { "foe" };
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("rotula o jogador");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    (
+        hand_size(&runner, P0),
+        life(&runner, P0),
+        hand_size(&runner, P1),
+        life(&runner, P1),
+    )
+}
+
+/// Battlebond (amigo ou inimigo): o amigo descarta a mão (2) e compra 3; o
+/// inimigo leva dano igual às cartas na própria mão (3).
+#[test]
+fn khorvaths_fury_friend_refills_and_foe_takes_hand_size_damage() {
+    assert_eq!(khorvaths_fury(true), (3, 20, 3, 17));
+}
+
+/// Controle: trocando os rótulos, o oponente descarta 3 e compra 4, e quem
+/// conjurou leva 2 (a própria mão).
+#[test]
+fn khorvaths_fury_swapped_labels_swap_the_outcome() {
+    assert_eq!(khorvaths_fury(false), (2, 18, 4, 20));
+}

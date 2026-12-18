@@ -1968,14 +1968,10 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
 
 /// CR 701.9a + CR 608.2c: whether an "all <noun>" discard can carry this parsed
 /// noun filter. Two parsed shapes are refused (fail closed):
-/// - a noun that names a zone ("all cards from their hand", Khorvath's Fury): a
+/// - a noun that names a zone ("all cards from their graveyard"): a
 ///   discard's pool is always the discarding player's hand (CR 701.9a), so the
-///   zone restates the whole-hand instruction rather than filtering the hand.
-///   Accepting it here would be wrong, not merely misplaced: the printed
-///   instruction sits under a per-player friend-or-foe fan-out, and this arm
-///   establishes neither which player discards under that fan-out nor how the
-///   following "draws that many cards" reads the discarded count, so a lowered
-///   discard would claim semantics nothing here backs;
+///   zone is not a filter of the hand (the whole-hand form "all cards from
+///   their hand" is read earlier, in the whole-hand arm);
 /// - a mana-value comparison over an `Anaphoric` / `Demonstrative` object
 ///   referent ("cards with that spell's mana value"): after a reveal of a
 ///   one-card hand the earlier-instruction referent (CR 608.2c) is the revealed
@@ -2969,9 +2965,13 @@ pub(super) fn parse_targeted_action_ast(
             };
         // Strip "all the cards in " / "all cards in " prefix compositionally for
         // patterns like "discard all the cards in your hand" / "discards all cards in their hand".
+        // CR 701.9a: "discards all cards from their hand" (Khorvath's Fury) is
+        // the same whole-hand instruction — a discard's pool is always the
+        // discarding player's hand.
         let after_discard = alt((
             tag::<_, _, OracleError<'_>>("all the cards in "),
             tag("all cards in "),
+            tag("all cards from "),
         ))
         .parse(after_discard)
         .map(|(rest, _)| rest)
