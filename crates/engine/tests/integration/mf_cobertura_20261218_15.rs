@@ -1202,3 +1202,65 @@ fn pit_automaton_copies_the_next_exhaust_ability() {
 fn pit_automaton_ignores_a_plain_ability() {
     assert_eq!(pit_automaton("{0}: You gain 3 life."), 23);
 }
+
+// ── Clown Car ────────────────────────────────────────────────────────────────
+// CR 706.2 + CR 706.4: "roll X six-sided dice. For each odd result, create a
+// 1/1 white Clown Robot artifact creature token. For each even result, put a
+// +1/+1 counter on this Vehicle." Every die lands on exactly one of the two.
+
+const CLOWN_CAR: &str = "When this Vehicle enters, roll X six-sided dice. For each odd result, create a 1/1 white Clown Robot artifact creature token. For each even result, put a +1/+1 counter on this Vehicle.\nCrew 2";
+
+/// (Clown Robot tokens, +1/+1 counters on the car) after casting it for X.
+fn clown_car(x: u32) -> (usize, u32) {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let car = s
+        .add_artifact_to_hand_from_oracle(P0, "Clown Car", CLOWN_CAR)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, &vec![ManaType::Colorless; (2 * x) as usize]);
+    assert!(try_cast(&mut runner, car), "conjura a Clown Car");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let robots = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Clown Robot")
+        .count();
+    let counters = st.objects[&car]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (robots, counters)
+}
+
+#[test]
+fn clown_car_gives_every_die_a_robot_or_a_counter() {
+    for _ in 0..4 {
+        let (robots, counters) = clown_car(3);
+        assert_eq!(robots as u32 + counters, 3);
+    }
+}
+
+#[test]
+fn clown_car_with_x_zero_rolls_nothing() {
+    assert_eq!(clown_car(0), (0, 0));
+}

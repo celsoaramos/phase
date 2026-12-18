@@ -11,16 +11,22 @@
 //!   the existing `RuntimeHandled { RepeatProcess }`; the chain root loops on
 //!   `RepeatDirectiveReached`, so the roll (and its table) runs again only when
 //!   that row was reached and the controller accepted.
+use crate::parser::oracle_nom::error::OracleError;
 use crate::types::ability::{
-    AbilityCondition, AbilityDefinition, Effect, EffectOutcomeSignal, RepeatContinuation,
-    RuntimeHandler,
+    AbilityCondition, AbilityDefinition, AbilityKind, DieResultBranch, Effect,
+    EffectOutcomeSignal, RepeatContinuation, RuntimeHandler,
 };
+use nom::branch::alt;
+use nom::bytes::complete::tag;
+use nom::combinator::value;
+use nom::Parser;
 
 use super::lower::rewrite_those_tokens_from_antecedent;
 
 /// Returns true when a "roll again" directive was installed in this chain, so
 /// the caller marks the chain root as a loop.
 fn fix_chain(def: &mut AbilityDefinition) -> bool {
+    absorb_parity_rows(def);
     let mut repeat = false;
     if let Effect::RollDie { results, .. } = &mut *def.effect {
         for i in 0..results.len() {
@@ -95,4 +101,64 @@ pub(crate) fn fix_die_tables(
             fix_root(execute);
         }
     }
+}
+
+/// CR 706.2 + CR 706.4: "roll X six-sided dice. For each odd result, <A>. For
+/// each even result, <B>." (Clown Car) — every die is read on its own, so the
+/// sentences are a per-face results table: odd faces run A, even faces run B.
+/// Only taken when the roll has no table yet and each sentence parses whole.
+fn absorb_parity_rows(def: &mut AbilityDefinition) {
+    let sides = match &*def.effect {
+        Effect::RollDie { results, sides, .. } if results.is_empty() => *sides,
+        _ => return,
+    };
+    let mut rows: Vec<(u8, AbilityDefinition)> = Vec::new();
+    while let Some(mut sub) = def.sub_ability.take() {
+        let row = sub.effect.unimplemented_description().and_then(|desc| {
+            let lower = desc.to_ascii_lowercase();
+            let (rest, parity) = alt((
+                value(1u8, tag::<_, _, OracleError<'_>>("for each odd result, ")),
+                value(0u8, tag("for each even result, ")),
+            ))
+            .parse(lower.as_str())
+            .ok()?;
+            let body = desc.get(desc.len() - rest.len()..)?.trim().trim_end_matches('.');
+            let parsed = super::lower_ability_ir(&super::parse_ability_ir_standalone(
+                body,
+                AbilityKind::Spell,
+            ));
+            (!chain_has_gap(&parsed)).then_some((parity, parsed))
+        });
+        match row {
+            Some(row) => {
+                def.sub_ability = sub.sub_ability.take();
+                rows.push(row);
+            }
+            None => {
+                def.sub_ability = Some(sub);
+                break;
+            }
+        }
+    }
+    if rows.is_empty() {
+        return;
+    }
+    if let Effect::RollDie { results, .. } = &mut *def.effect {
+        for face in 1..=sides {
+            for (parity, effect) in &rows {
+                if face % 2 == *parity {
+                    results.push(DieResultBranch {
+                        min: face,
+                        max: face,
+                        effect: Box::new(effect.clone()),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn chain_has_gap(def: &AbilityDefinition) -> bool {
+    def.effect.unimplemented_description().is_some()
+        || def.sub_ability.as_deref().is_some_and(chain_has_gap)
 }
