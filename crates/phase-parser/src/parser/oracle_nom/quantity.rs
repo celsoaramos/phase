@@ -4889,8 +4889,8 @@ pub(crate) fn parse_distinct_card_types_among_tracked_set(
     // CR 205.2a + CR 608.2c: "card types the discarded card has" (Mount Velus
     // Manticore) is the singular form of "card types among cards discarded
     // this way" — the same discard tracked set, holding the one card.
-    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("card types the discarded card has")
-        .parse(input)
+    if let Ok((rest, _)) =
+        tag::<_, _, OracleError<'_>>("card types the discarded card has").parse(input)
     {
         let (_, source) = parse_tracked_set_this_way_source("discarded this way")?;
         return Ok((rest, QuantityRef::DistinctCardTypes { source }));
@@ -8501,9 +8501,15 @@ fn parse_number_of_object_name_words_tail(input: &str) -> OracleResult<'_, Quant
     Ok((rest, QuantityRef::ObjectNameWordCount { scope }))
 }
 
+/// CR 105.1 + CR 105.2: "the number of colors <object> is". "it is" is
+/// recipient-relative: a per-object effect ("for each of them, put a number of
+/// +1/+1 counters on it equal to the number of colors it is", Jared Carthalion)
+/// reads each object it touches, and a single-object effect falls back to its
+/// object target, then to the source.
 fn parse_number_of_object_colors_tail(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, scope) = alt((
         value(ObjectScope::EventSource, tag("colors that spell is")),
+        value(ObjectScope::Recipient, tag("colors it is")),
         |i| {
             let (rest, _) = tag("colors of ").parse(i)?;
             let (rest, scope) = parse_object_prepositional_scope(rest)?;

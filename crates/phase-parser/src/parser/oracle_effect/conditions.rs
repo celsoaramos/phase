@@ -4308,6 +4308,30 @@ fn parse_referent_predicate(
                     ));
                 }
             }
+            // CR 105.2 + CR 608.2c: "that card <copula> <color-set predicate>" (Jared
+            // Carthalion: "Return target multicolored card ... If that card was all
+            // colors, ..."). Only the color-set axis is claimed for "that card": its
+            // type phrases keep their established routes.
+            if let Ok((predicate, (polarity, tense))) = preceded(
+                tag::<_, _, OracleError<'_>>("that card"),
+                parse_copula_tense_polarity,
+            )
+            .parse(input)
+            {
+                if let Some(prop) = parse_color_property_predicate(predicate) {
+                    return Ok((
+                        "",
+                        ReferentClause {
+                            polarity,
+                            tense,
+                            predicate: ReferentPredicate::Filter(TargetFilter::Typed(
+                                TypedFilter::default().properties(vec![prop]),
+                            )),
+                            noun: Some(ReferentNoun::Card),
+                        },
+                    ));
+                }
+            }
             let (predicate, (polarity, tense)) =
                 preceded(tag("that spell"), parse_copula_tense_polarity).parse(input)?;
             let filter = parse_spell_copula_filter(predicate).ok_or_else(|| oracle_err(input))?;

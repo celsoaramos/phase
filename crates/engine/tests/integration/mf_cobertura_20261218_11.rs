@@ -993,6 +993,126 @@ fn lutri_companion_still_parses_as_singleton() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Jared Carthalion — "[−3]: Choose up to two target creatures. For each of
+// them, put a number of +1/+1 counters on it equal to the number of colors it
+// is." e "[−6]: Return target multicolored card from your graveyard to your
+// hand. If that card was all colors, draw a card and create two Treasure
+// tokens." O "colors it is" e o "that card was all colors" não eram lidos.
+// ---------------------------------------------------------------------------
+
+const JARED: &str = "[+1]: Create a 3/3 Kavu creature token with trample that's all colors.\n[−3]: Choose up to two target creatures. For each of them, put a number of +1/+1 counters on it equal to the number of colors it is.\n[−6]: Return target multicolored card from your graveyard to your hand. If that card was all colors, draw a card and create two Treasure tokens.\nJared Carthalion can be your commander.";
+
+#[test]
+fn jared_carthalion_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Jared Carthalion",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Jared"],
+        JARED,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+const ALL_COLORS: [engine::types::mana::ManaColor; 5] = [
+    engine::types::mana::ManaColor::White,
+    engine::types::mana::ManaColor::Blue,
+    engine::types::mana::ManaColor::Black,
+    engine::types::mana::ManaColor::Red,
+    engine::types::mana::ManaColor::Green,
+];
+
+#[test]
+fn jared_minus_three_counts_each_creatures_own_colors() {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jared = s
+        .add_planeswalker_from_oracle(P0, "Jared Carthalion", "Jared", 6, JARED)
+        .id();
+    let two = s
+        .add_creature(P0, "Duas cores", 2, 2)
+        .with_color(vec![ManaColor::Red, ManaColor::Green])
+        .id();
+    let five = s
+        .add_creature(P0, "Cinco cores", 2, 2)
+        .with_color(ALL_COLORS.to_vec())
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jared,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −3");
+    let want = vec![two, five];
+    drive(&mut runner, |_, _, actions| pick_targets(actions, &want));
+    let counters = |id: ObjectId| {
+        runner.state().objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    // Cada uma ganha o número das PRÓPRIAS cores, não as da primeira.
+    assert_eq!(counters(two), 2);
+    assert_eq!(counters(five), 5);
+}
+
+/// O −6 devolve uma carta do cemitério com `colors`. Devolve (carta voltou
+/// para a mão, cartas compradas, Tesouros criados).
+fn jared_minus_six(colors: Vec<engine::types::mana::ManaColor>) -> (bool, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jared = s
+        .add_planeswalker_from_oracle(P0, "Jared Carthalion", "Jared", 6, JARED)
+        .id();
+    let card = s
+        .add_creature_to_graveyard(P0, "Multicolorida", 2, 2)
+        .with_color(colors)
+        .id();
+    for i in 0..3 {
+        s.add_land_to_library_top(P0, &format!("Compra {i}"));
+    }
+    let mut runner = s.build();
+    let before = runner.state().players[0].hand.len();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jared,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −6");
+    let want = vec![card];
+    drive(&mut runner, |_, _, actions| pick_targets(actions, &want));
+    let st = runner.state();
+    let back = st.objects[&card].zone == Zone::Hand;
+    let drawn = st.players[0].hand.len() - before - usize::from(back);
+    (
+        back,
+        drawn,
+        count_named(&runner, P0, "Treasure", Zone::Battlefield),
+    )
+}
+
+#[test]
+fn jared_minus_six_all_colors_draws_and_makes_treasures() {
+    assert_eq!(jared_minus_six(ALL_COLORS.to_vec()), (true, 1, 2));
+}
+
+/// Controle: carta de duas cores volta, mas sem compra nem Tesouro.
+#[test]
+fn jared_minus_six_two_colors_only_returns_the_card() {
+    use engine::types::mana::ManaColor;
+    assert_eq!(
+        jared_minus_six(vec![ManaColor::White, ManaColor::Blue]),
+        (true, 0, 0)
+    );
+}
+
 #[test]
 fn zz_probe_gaps() {
     let Ok(raw) = std::fs::read_to_string("/tmp/probe_cards.json") else {
