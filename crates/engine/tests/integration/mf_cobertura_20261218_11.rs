@@ -1113,46 +1113,108 @@ fn jared_minus_six_two_colors_only_returns_the_card() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Kang, Suspicious Captain — "When Kang enters, choose target creature an
+// opponent controls. Kang and that creature are goaded for as long as you
+// control Kang." O sujeito composto "Kang and that creature" não era lido.
+// ---------------------------------------------------------------------------
+
+const KANG: &str = "When Kang enters, choose target creature an opponent controls. Kang and that creature are goaded for as long as you control Kang. (They attack each combat if able and attack a player other than you if able.)\nWhenever one or more goaded creatures attack, put a +1/+1 counter on target creature you control.";
+
 #[test]
-fn zz_probe_gaps() {
-    let Ok(raw) = std::fs::read_to_string("/tmp/probe_cards.json") else {
-        return;
-    };
-    let cards: Vec<(String, Vec<String>, Vec<String>, Vec<String>, String)> =
-        serde_json::from_str(&raw).unwrap();
-    for (n, k, t, st, o) in cards {
-        let k: Vec<&str> = k.iter().map(|s| s.as_str()).collect();
-        let t: Vec<&str> = t.iter().map(|s| s.as_str()).collect();
-        let st: Vec<&str> = st.iter().map(|s| s.as_str()).collect();
-        eprintln!("PROBE {n} => {:?}", gaps_with_subtypes(&n, &k, &t, &st, &o));
-        let ks: Vec<String> = k.iter().map(|s| s.to_string()).collect();
-        let ts: Vec<String> = t.iter().map(|s| s.to_string()).collect();
-        let sts: Vec<String> = st.iter().map(|s| s.to_string()).collect();
-        let parsed = engine::parser::parse_oracle_text(&o, &n, &ks, &ts, &sts);
-        let dbg = format!(
-            "{:?} {:?} {:?} {:?} {:?}",
-            parsed.abilities,
-            parsed.triggers,
-            parsed.statics,
-            parsed.replacements,
-            parsed.parse_warnings
-        );
-        let mut rest = dbg.as_str();
-        while let Some(i) = rest.find("Unimplemented") {
-            let end = (i + 400).min(rest.len());
-            let mut e = end;
-            while !rest.is_char_boundary(e) {
-                e -= 1;
-            }
-            eprintln!("   UNIMPL {}", &rest[i..e]);
-            rest = &rest[e..];
-        }
-        if let Some(i) = dbg.find("Unknown") {
-            let mut e = (i + 300).min(dbg.len());
-            while !dbg.is_char_boundary(e) {
-                e -= 1;
-            }
-            eprintln!("   UNKNOWN {}", &dbg[i..e]);
-        }
+fn kang_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Kang, Suspicious Captain",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Pirate"],
+        KANG,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+/// Objetos que um efeito vivo do motor marca como goaded por `goader`.
+fn goaded_by_effect(runner: &GameRunner, goader: PlayerId) -> Vec<ObjectId> {
+    use engine::types::ability::{ContinuousModification, TargetFilter};
+    use engine::types::statics::StaticMode;
+    runner
+        .state()
+        .transient_continuous_effects
+        .iter()
+        .filter(|tce| {
+            tce.controller == goader
+                && tce.modifications.iter().any(|m| {
+                    matches!(
+                        m,
+                        ContinuousModification::AddStaticMode {
+                            mode: StaticMode::Goaded
+                        }
+                    )
+                })
+        })
+        .filter_map(|tce| match tce.affected {
+            TargetFilter::SpecificObject { id } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Kang entra e escolhe a criatura do oponente. Devolve (Kang goaded, a
+/// escolhida goaded, a outra criatura do oponente goaded) depois de
+/// `leave` = Kang sair do campo.
+fn kang(leave: bool) -> (bool, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kang = s
+        .add_creature_to_hand_from_oracle(P0, "Kang, Suspicious Captain", 3, 3, KANG)
+        .with_mana_cost(free())
+        .id();
+    let chosen = s.add_creature(P1, "Escolhida", 2, 2).id();
+    let other = s.add_creature(P1, "Outra", 2, 2).id();
+    let bounce = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Volta",
+            true,
+            "Return target creature to its owner's hand.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, kang), "conjura");
+    let want = vec![chosen];
+    drive(&mut runner, |_, _, actions| pick_targets(actions, &want));
+    if leave {
+        assert!(try_cast(&mut runner, bounce), "conjura a Volta");
+        let want = vec![kang];
+        drive(&mut runner, |_, _, actions| pick_targets(actions, &want));
+        assert_eq!(zone_of(&runner, kang), Zone::Hand);
     }
+    let goaded: Vec<ObjectId> = goaded_by_effect(&runner, P0)
+        .into_iter()
+        .filter(|id| {
+            let tce_live = runner
+                .state()
+                .objects
+                .get(id)
+                .is_some_and(|o| o.zone == Zone::Battlefield);
+            tce_live
+        })
+        .collect();
+    (
+        goaded.contains(&kang),
+        goaded.contains(&chosen),
+        goaded.contains(&other),
+    )
+}
+
+#[test]
+fn kang_goads_itself_and_the_chosen_creature() {
+    assert_eq!(kang(false), (true, true, false));
+}
+
+/// Controle: Kang saiu de baixo do controle — a designação acaba.
+#[test]
+fn kang_leaving_ends_the_goad() {
+    assert_eq!(kang(true), (false, false, false));
 }

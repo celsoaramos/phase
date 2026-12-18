@@ -29860,6 +29860,23 @@ pub fn generic_effect_affected_uses_inherited_targets(filter: &TargetFilter) -> 
     )
 }
 
+/// CR 608.2c + CR 113.7: a compound subject naming the source and an inherited
+/// referent ("Kang and that creature are goaded": `Or { SelfRef, ParentTarget }`).
+/// It governs where the modifications land exactly like a bare inherited
+/// reference, with the source as one more recipient.
+pub fn generic_effect_affected_is_source_and_inherited(filter: &TargetFilter) -> bool {
+    let TargetFilter::Or { filters } = filter else {
+        return false;
+    };
+    filters.iter().any(|f| matches!(f, TargetFilter::SelfRef))
+        && filters
+            .iter()
+            .any(generic_effect_affected_uses_inherited_targets)
+        && filters.iter().all(|f| {
+            matches!(f, TargetFilter::SelfRef) || generic_effect_affected_uses_inherited_targets(f)
+        })
+}
+
 /// CR 608.2c: Choose the filter that governs *where modifications land* at
 /// resolution. The outer `GenericEffect.target` slot names what the player
 /// chose; `static_def.affected` names how that choice is bound onto objects.
@@ -29870,7 +29887,10 @@ pub fn generic_effect_application_filter<'a>(
     target_filter: Option<&'a TargetFilter>,
     static_affected: Option<&'a TargetFilter>,
 ) -> Option<&'a TargetFilter> {
-    if static_affected.is_some_and(generic_effect_affected_uses_inherited_targets) {
+    if static_affected.is_some_and(|affected| {
+        generic_effect_affected_uses_inherited_targets(affected)
+            || generic_effect_affected_is_source_and_inherited(affected)
+    }) {
         static_affected
     } else {
         target_filter.or(static_affected)

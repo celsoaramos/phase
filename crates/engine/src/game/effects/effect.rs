@@ -1743,6 +1743,45 @@ fn transient_bound_filters(
     skip_companion_player_target: bool,
     inherited_object_target: bool,
 ) -> Vec<TargetFilter> {
+    // CR 608.2c + CR 113.7: a compound subject naming the source and the
+    // earlier instruction's target ("Kang and that creature are goaded",
+    // `Or { SelfRef, ParentTarget }`) binds the source object alongside the
+    // referents the other member names.
+    if let Some(TargetFilter::Or { filters }) = resolved_filter {
+        if filters.iter().any(|f| matches!(f, TargetFilter::SelfRef)) {
+            let others: Vec<TargetFilter> = filters
+                .iter()
+                .filter(|f| !matches!(f, TargetFilter::SelfRef))
+                .cloned()
+                .collect();
+            let rest = match others.as_slice() {
+                [single] => single.clone(),
+                _ => TargetFilter::Or { filters: others },
+            };
+            let mut bound = transient_bound_filters(
+                state,
+                ability,
+                Some(&rest),
+                skip_companion_player_target,
+                inherited_object_target,
+            );
+            // CR 400.7: a source that left and returned is a new object — the
+            // same currency proof the bare `SelfRef` install path uses.
+            let source_is_current = if ability.trigger_source.is_some() {
+                ability.self_ref_is_current(state)
+            } else {
+                ability.self_ref_binding(state).is_some()
+            };
+            let source = TargetFilter::SpecificObject {
+                id: ability.source_id,
+            };
+            if source_is_current && !bound.contains(&source) {
+                bound.push(source);
+            }
+            return bound;
+        }
+    }
+
     let live_targets = ability.live_object_targets(state);
 
     if inherited_object_target {

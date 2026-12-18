@@ -4286,16 +4286,19 @@ fn parse_subject_application_for(
     // Fork (MagicFinder) — CR 120.3 + CR 608.2c: "creatures dealt damage this
     // way" (Huatli, Warrior Poet) are the previous instruction's damage targets
     // that were actually dealt damage (a prevented share leaves one out).
-    if all_consuming(tag::<_, _, OracleError<'_>>("creatures dealt damage this way"))
-        .parse(lower.as_str())
-        .is_ok()
+    if all_consuming(tag::<_, _, OracleError<'_>>(
+        "creatures dealt damage this way",
+    ))
+    .parse(lower.as_str())
+    .is_ok()
     {
         return subject_filter_application(
             TargetFilter::And {
                 filters: vec![
                     TargetFilter::ParentTarget,
                     TargetFilter::Typed(
-                        TypedFilter::creature().properties(vec![FilterProp::WasDealtDamageThisTurn]),
+                        TypedFilter::creature()
+                            .properties(vec![FilterProp::WasDealtDamageThisTurn]),
                     ),
                 ],
             },
@@ -9689,6 +9692,43 @@ fn try_parse_copula_goaded_clause(
     ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {
     let lower = text.to_lowercase();
+    // CR 701.15a + CR 701.15b + CR 611.2a: "~ and that creature are goaded
+    // <duration>" (Kang, Suspicious Captain: "choose target creature an
+    // opponent controls. Kang and that creature are goaded for as long as you
+    // control Kang"). The compound subject names the source and the earlier
+    // instruction's target, the same pair "~ and that creature phase out" names
+    // (`TargetFilter::Or { SelfRef, ParentTarget }`); both are goaded by the
+    // ability's controller for the stated duration. Without a stated duration it
+    // declines, like the plural copula below.
+    if let Ok((after, _)) = (
+        tag::<_, _, OracleError<'_>>("~ and that creature are goaded"),
+        multispace0,
+    )
+        .parse(lower.as_str())
+    {
+        let remainder = after.trim_end_matches('.').trim();
+        let inline_duration = if remainder.is_empty() {
+            None
+        } else {
+            let (rest, d) = parse_duration(remainder).ok()?;
+            if !rest.trim().is_empty() {
+                return None;
+            }
+            Some(d)
+        };
+        let duration = inline_duration.or_else(|| ctx.stated_clause_duration.clone())?;
+        let affected = TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::ParentTarget],
+        };
+        let mut clause = super::parsed_clause(Effect::GenericEffect {
+            static_abilities: vec![goaded_designation_installer(affected)],
+            duration: Some(duration.clone()),
+            target: None,
+            end_cost: None,
+        });
+        clause.duration = Some(duration);
+        return Some(clause);
+    }
     // Strip subject + copula: "it's goaded ..." / "it is goaded ..." /
     // "they're goaded ..." / "they are goaded ...". The pronoun's grammatical
     // number selects the lowering below.
