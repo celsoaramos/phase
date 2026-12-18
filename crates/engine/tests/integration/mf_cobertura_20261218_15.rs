@@ -566,3 +566,64 @@ fn mirrorwing_dragon_turns_the_spell_on_the_casters_creatures() {
 fn mirrorwing_dragon_ignores_other_targets() {
     assert_eq!(mirrorwing_shot(false), [false, true, true]);
 }
+
+// ---------------------------------------------------------------------------
+// Leyline of Combustion — "Whenever you and/or at least one permanent you
+// control becomes the target of a spell or ability an opponent controls, this
+// enchantment deals 2 damage to that player."
+// ---------------------------------------------------------------------------
+
+const LEYLINE_COMBUSTION: &str = "If this card is in your opening hand, you may begin the game with it on the battlefield.\nWhenever you and/or at least one permanent you control becomes the target of a spell or ability an opponent controls, this enchantment deals 2 damage to that player.";
+
+/// P1 conjura "1 de dano em criatura alvo" na criatura de P0 (`at_mine`) ou
+/// na própria. Devolve a vida de P1 ao fim.
+fn leyline_combustion(at_mine: bool) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Leyline of Combustion", LEYLINE_COMBUSTION);
+    let mine = s.add_creature(P0, "Meu", 3, 3).id();
+    let theirs = s.add_creature(P1, "Deles", 3, 3).id();
+    let shot = s
+        .add_spell_to_hand_from_oracle(P1, "Tiro", true, "Tiro deals 1 damage to target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    let target = if at_mine { mine } else { theirs };
+    let card_id = runner.state().objects[&shot].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: shot,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("P1 conjura");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(target)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    runner.state().players[1].life
+}
+
+/// CR 603.2c: mirar a criatura de P0 custa 2 de vida a quem mirou.
+#[test]
+fn leyline_of_combustion_burns_the_opponent_who_targets() {
+    assert_eq!(leyline_combustion(true), 18);
+}
+
+/// Controle: mirar a própria criatura não dispara.
+#[test]
+fn leyline_of_combustion_ignores_their_own_targets() {
+    assert_eq!(leyline_combustion(false), 20);
+}

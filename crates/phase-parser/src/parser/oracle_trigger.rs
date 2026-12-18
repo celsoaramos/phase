@@ -1,6 +1,6 @@
 use crate::parser::oracle_nom::error::OracleError;
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_until};
+use nom::bytes::complete::{tag, take_until, take_while1};
 use nom::character::complete::{alpha1, anychar, digit1, multispace0, one_of, space0, space1};
 use nom::combinator::{
     all_consuming, consumed, eof, fail, map, map_opt, not, opt, peek, recognize, rest, value,
@@ -15950,6 +15950,20 @@ pub fn parse_trigger_condition(
     if !matches!(mode, TriggerMode::Unknown(_)) {
         return (mode, def);
     }
+    // CR 603.2c: "you and/or at least one permanent you control becomes the
+    // target of …" (Leyline of Combustion) is the batched "you and/or one or
+    // more permanents you control become the target of …" — the same single
+    // trigger per targeting spell or ability.
+    if let Some(rewritten) = rewrite_at_least_one_becomes_target(condition) {
+        let saved = ctx.diagnostics.split_off(pre_diagnostics);
+        let (batched_mode, batched_def) = parse_trigger_condition_inner(&rewritten, ctx);
+        if matches!(batched_mode, TriggerMode::BecomesTarget) {
+            return (batched_mode, batched_def);
+        }
+        ctx.diagnostics.truncate(pre_diagnostics);
+        ctx.diagnostics.extend(saved);
+        ctx.pending_trigger_subject_clause = None;
+    }
     // CR 603.2 + CR 603.4: a zone-change event qualified by a trailing "during
     // your turn" (Crawling Infestation: "whenever one or more creature cards are
     // put into your graveyard from anywhere during your turn") is the same event
@@ -15979,6 +15993,30 @@ pub fn parse_trigger_condition(
         ctx.pending_trigger_subject_clause = None;
     }
     (mode, def)
+}
+
+/// "<head> and/or at least one <noun> <rest> becomes the target of <tail>" →
+/// "<head> and/or one or more <noun>s <rest> become the target of <tail>".
+fn rewrite_at_least_one_becomes_target(condition: &str) -> Option<String> {
+    let lower = condition.to_lowercase();
+    let (after, head) = take_until::<_, _, OracleError<'_>>(" and/or at least one ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (after, _) = tag::<_, _, OracleError<'_>>(" and/or at least one ")
+        .parse(after)
+        .ok()?;
+    let (after, noun) = take_while1::<_, _, OracleError<'_>>(|c: char| c.is_ascii_alphabetic())
+        .parse(after)
+        .ok()?;
+    let (tail, middle) = take_until::<_, _, OracleError<'_>>(" becomes the target of ")
+        .parse(after)
+        .ok()?;
+    let (tail, _) = tag::<_, _, OracleError<'_>>(" becomes the target of ")
+        .parse(tail)
+        .ok()?;
+    Some(format!(
+        "{head} and/or one or more {noun}s{middle} become the target of {tail}"
+    ))
 }
 
 fn parse_trigger_condition_inner(
