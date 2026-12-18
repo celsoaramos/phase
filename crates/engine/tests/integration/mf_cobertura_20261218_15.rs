@@ -192,3 +192,86 @@ fn vortex_elemental_unblocked_leaves_alone() {
         (Zone::Library, Zone::Battlefield, Zone::Battlefield)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Oath of Druids — "The first player may reveal cards … until they reveal a
+// creature card. If the first player does, that player puts that card onto the
+// battlefield and all other cards revealed this way into their graveyard."
+// ---------------------------------------------------------------------------
+
+const OATH: &str = "At the beginning of each player's upkeep, that player chooses target player who controls more creatures than they do and is their opponent. The first player may reveal cards from the top of their library until they reveal a creature card. If the first player does, that player puts that card onto the battlefield and all other cards revealed this way into their graveyard.";
+
+/// P0 tem o Oath e duas criaturas; P1 tem `p1_creatures`. Joga até a compra de
+/// P1 (respondendo `accept` ao "may reveal") e devolve as zonas da criatura e
+/// dos dois terrenos de cima do grimório de P1, e o dono do controle da criatura.
+fn oath_upkeep(p1_creatures: usize, accept: bool) -> (Zone, Zone, Zone, Option<engine::types::player::PlayerId>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Oath of Druids", OATH);
+    s.add_creature(P0, "Urso A", 2, 2);
+    s.add_creature(P0, "Urso B", 2, 2);
+    for i in 0..p1_creatures {
+        s.add_creature(P1, &format!("Lobo {i}"), 2, 2);
+    }
+    s.with_library_top(P0, &["Carta 1", "Carta 2", "Carta 3"]);
+    s.add_card_to_library_top(P1, "Fundo 1");
+    s.add_card_to_library_top(P1, "Fundo 2");
+    let creature = s.add_creature_to_library_top(P1, "Revelada", 3, 3).id();
+    let land_b = s.add_land_to_library_top(P1, "Pântano").id();
+    let land_a = s.add_land_to_library_top(P1, "Floresta").id();
+    let mut runner = s.build();
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.active_player == P1 && st.phase == Phase::Draw {
+            break;
+        }
+        let kind = format!("{:?}", st.waiting_for);
+        let action = if kind.starts_with("Optional") || kind.contains("OptionalEffect") {
+            engine::ai_support::legal_actions(st)
+                .into_iter()
+                .find(|a| format!("{a:?}").contains(if accept { "true" } else { "false" }))
+                .expect("aceita ou recusa")
+        } else if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            GameAction::PassPriority
+        } else {
+            engine::ai_support::legal_actions(st).into_iter().next().expect("ação")
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&creature].zone,
+        st.objects[&land_a].zone,
+        st.objects[&land_b].zone,
+        (st.objects[&creature].zone == Zone::Battlefield).then(|| st.objects[&creature].controller),
+    )
+}
+
+/// CR 701.20a + CR 608.2c: P1, com menos criaturas, revela até a criatura,
+/// que entra sob o controle dele; os terrenos revelados vão ao cemitério.
+#[test]
+fn oath_of_druids_puts_the_revealed_creature_onto_the_battlefield() {
+    assert_eq!(
+        oath_upkeep(0, true),
+        (Zone::Battlefield, Zone::Graveyard, Zone::Graveyard, Some(P1))
+    );
+}
+
+/// Controle: recusar o "may" não revela nada (a carta de cima é a compra
+/// normal de P1).
+#[test]
+fn oath_of_druids_declined_reveals_nothing() {
+    assert_eq!(
+        oath_upkeep(0, false),
+        (Zone::Library, Zone::Hand, Zone::Library, None)
+    );
+}
+
+/// Controle: com o mesmo número de criaturas não há alvo, e nada acontece.
+#[test]
+fn oath_of_druids_needs_an_opponent_with_more_creatures() {
+    assert_eq!(
+        oath_upkeep(2, true),
+        (Zone::Library, Zone::Hand, Zone::Library, None)
+    );
+}

@@ -4946,6 +4946,45 @@ fn dig_if_you_do_is_only_if_marker(stripped: &str) -> bool {
     !(has_if_marker && !has_as_if_marker && !has_even_if_marker)
 }
 
+/// CR 701.20a + CR 608.2c: "<player> may reveal cards from the top of
+/// <their> library until <they> reveal a <type> card. If <player> does[,
+/// <they>] put that card onto the battlefield …" (Avenging Druid, Oath of
+/// Druids). The optional reveal lowers to an optional `RevealUntil` whose kept
+/// and rest destinations carry the dependent put; declining the reveal stops
+/// the chain. The "if … do(es)" is that linkage, not a game-state condition.
+fn any_optional_ability_has_reveal_until(parsed: &ParsedAbilities) -> bool {
+    fn optional_reveal_until(def: &AbilityDefinition) -> bool {
+        (def.optional && matches!(&*def.effect, Effect::RevealUntil { .. }))
+            || def.sub_ability.as_deref().is_some_and(optional_reveal_until)
+            || def.else_ability.as_deref().is_some_and(optional_reveal_until)
+    }
+    parsed.abilities.iter().any(optional_reveal_until)
+        || parsed
+            .triggers
+            .iter()
+            .any(|t| t.execute.as_deref().is_some_and(optional_reveal_until))
+}
+
+fn reveal_until_if_does_is_only_if_marker(stripped: &str) -> bool {
+    const LINKS: [&str; 4] = [
+        "if you do",
+        "if they do",
+        "if that player does",
+        "if the first player does",
+    ];
+    // allow-noncombinator: swallow detector marker scan on classified text
+    if !LINKS.iter().any(|link| stripped.contains(link)) {
+        return false;
+    }
+    let without_link = LINKS
+        .iter()
+        .fold(stripped.to_string(), |text, link| text.replace(link, ""));
+    let has_if_marker = without_link.contains(" if "); // allow-noncombinator: swallow detector marker scan on classified text
+    let has_as_if_marker = without_link.contains(" as if "); // allow-noncombinator: swallow detector marker scan on classified text
+    let has_even_if_marker = without_link.contains(" even if "); // allow-noncombinator: swallow detector marker scan on classified text
+    !(has_if_marker && !has_as_if_marker && !has_even_if_marker)
+}
+
 /// CR 603.7a + CR 608.2c + CR 702.170c: the exile-instead carrier
 /// (`Effect::ExileResolvingSpellInsteadOfGraveyard`) carries an `on_exile`
 /// rider representing the "If you do, ..." consequence — Feather, the Redeemed's
@@ -5957,6 +5996,11 @@ fn detect_condition_if(
     // same `Dig`; the "if you do" linkage IS represented by the optional `Dig`
     // (declining the look stops the whole chain), not swallowed.
     if any_optional_ability_has_dig(parsed) && dig_if_you_do_is_only_if_marker(&stripped) {
+        return;
+    }
+    if any_optional_ability_has_reveal_until(parsed)
+        && reveal_until_if_does_is_only_if_marker(&stripped)
+    {
         return;
     }
     // CR 603.7a + CR 608.2c + CR 702.170c: "exile that {card,spell} instead of
