@@ -224,13 +224,15 @@
   },
   {
    "carta": "Jaya Ballard",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "corrigida",
+   "grupo": 1,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Nephalia Academy",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "corrigida",
+   "grupo": 1,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Back for Seconds",
@@ -294,8 +296,9 @@
   },
   {
    "carta": "Draco",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Henzie \"Toolbox\" Torre",
@@ -314,8 +317,9 @@
   },
   {
    "carta": "Fumiko the Lowblood",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Make an Example",
@@ -334,13 +338,15 @@
   },
   {
    "carta": "In Search of Greatness",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Lim-Dûl's Hex",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "\"for each player, ~ deals 1 damage to that player unless they pay {B} or {3}\": o \"para cada jogador\" cai no \"a menos que pague\" (o pagador vira o jogador do gatilho) e o custo com duas opções ({B} ou {3}) não tem forma no unless_pay"
   },
   {
    "carta": "Mythweaver Poq",
@@ -359,8 +365,9 @@
   },
   {
    "carta": "The Millennium Calendar",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "corrigida",
+   "grupo": 7,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Urgent Necropsy",
@@ -399,8 +406,9 @@
   },
   {
    "carta": "Simic Manipulator",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "\"Gain control of target creature with power less than or equal to the number of +1/+1 counters removed this way\": o recorte de poder cai (o alvo vira qualquer criatura); ele depende da quantidade do custo, paga depois de escolher o alvo, e o filtro de alvo não lê quantidade do custo"
   },
   {
    "carta": "Soulfire Eruption",
@@ -409,8 +417,9 @@
   },
   {
    "carta": "Tectonic Split",
-   "estado": "aberta",
-   "grupo": 7
+   "estado": "bloqueada",
+   "grupo": 7,
+   "motivo": "\"As an additional cost to cast this spell, sacrifice half the lands you control, rounded up\": o custo de sacrifício só aceita número fixo (CostObjectCount Exactly/AtLeast); metade arredondada precisa de contagem dinâmica no custo"
   },
   {
    "carta": "Tempt with Mayhem",
@@ -449,8 +458,9 @@
   },
   {
    "carta": "Etrata, the Silencer",
-   "estado": "aberta",
-   "grupo": 12
+   "estado": "corrigida",
+   "grupo": 12,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Signal the Clans",
@@ -469,8 +479,9 @@
   },
   {
    "carta": "Conundrum Sphinx",
-   "estado": "aberta",
-   "grupo": 12
+   "estado": "bloqueada",
+   "grupo": 12,
+   "motivo": "\"If the card a player revealed has the name they chose … If it doesn't, … bottom\": a condição dá para ler (o motor já tem o filtro de nome escolhido), mas o \"each player reveals\" move as cartas reveladas de todos num lote só, sem condição por carta, e o nome escolhido fica um só por fonte, não um por jogador. Hoje toda carta revelada vai para a mão (erro calado)"
   },
   {
    "carta": "Dementia Sliver",
@@ -524,8 +535,9 @@
   },
   {
    "carta": "Khârn the Betrayer",
-   "estado": "aberta",
-   "grupo": 12
+   "estado": "corrigida",
+   "grupo": 12,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Midnight Crusader Shuttle",
@@ -564,9 +576,9 @@
   },
   {
    "carta": "Crypsis",
-   "estado": "aberta",
-   "motivo": "reaberta 14/12: o v0.145 não honra proteção de \"criaturas que seus oponentes controlam\" (filtro de controlador relativo); lacuna honesta",
-   "grupo": 13
+   "estado": "corrigida",
+   "grupo": 13,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Emrakul, the Aeons Torn",
@@ -575,8 +587,9 @@
   },
   {
    "carta": "Geyadrone Dihada",
-   "estado": "aberta",
-   "grupo": 13
+   "estado": "corrigida",
+   "grupo": 13,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Haktos the Unscarred",
@@ -602,13 +615,15 @@
   },
   {
    "carta": "Twinning Staff",
-   "estado": "aberta",
-   "grupo": 19
+   "estado": "bloqueada",
+   "grupo": 19,
+   "motivo": "\"You may choose new targets for the additional copy\": a cópia adicional é criada no mesmo lote das outras e herda a permissão de alvo do efeito original; quando o efeito copia mantendo os alvos (KeepOriginalTargets), a cópia extra não ganha a escolha de novos alvos"
   },
   {
    "carta": "Grell Philosopher",
-   "estado": "aberta",
-   "grupo": 19
+   "estado": "corrigida",
+   "grupo": 19,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Hurkyl, Master Wizard",
@@ -637,8 +652,9 @@
   },
   {
    "carta": "Cultivator Drone",
-   "estado": "aberta",
-   "grupo": 23
+   "estado": "bloqueada",
+   "grupo": 23,
+   "motivo": "\"Spend this mana only to cast a colorless spell, activate an ability of a colorless permanent, or pay a cost that contains {C}\": a restrição de mana não tem \"ou\" entre partes diferentes e não existe a parte \"pagar um custo que contém {C}\""
   },
   {
    "carta": "Seize the Spotlight",
@@ -657,8 +673,9 @@
   },
   {
    "carta": "Dovin Baan",
-   "estado": "aberta",
-   "grupo": 25
+   "estado": "corrigida",
+   "grupo": 25,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Rex, Cyber-Hound",
@@ -697,8 +714,9 @@
   },
   {
    "carta": "Firkraag, Cunning Instigator",
-   "estado": "aberta",
-   "grupo": 33
+   "estado": "bloqueada",
+   "grupo": 33,
+   "motivo": "\"if that creature had to attack this combat\": não há registro de que a criatura atacou por obrigação (goad/must attack) no combate; precisa marcar o requisito de ataque na declaração"
   },
   {
    "carta": "Eventide's Shadow",
@@ -731,12 +749,13 @@
    "carta": "Nelly Borca, Impulsive Accuser",
    "estado": "corrigida",
    "grupo": 39,
-   "branch": "card/mf-cobertura-20261217-21"
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Abstruse Appropriation",
-   "estado": "aberta",
-   "grupo": 40
+   "estado": "bloqueada",
+   "grupo": 40,
+   "motivo": "\"you may spend colorless mana as though it were mana of any color to cast that spell\": a permissão de conjuração só guarda concessão para toda mana (qualquer cor/tipo); \"só a mana incolor\" existe no pagamento de habilidade emprestada, mas não chega à permissão de conjuração"
   },
   {
    "carta": "Dynaheir, Invoker Adept",
@@ -755,13 +774,15 @@
   },
   {
    "carta": "Oscorp Industries",
-   "estado": "aberta",
-   "grupo": 44
+   "estado": "bloqueada",
+   "grupo": 44,
+   "motivo": "\"Mayhem\" em terreno (jogar do cemitério se descartado neste turno): o Mayhem só existe como conjuração com custo de mana; a jogada de terreno não olha o Mayhem e \"you may play this card from your graveyard\" também não é lido"
   },
   {
    "carta": "Jace Reawakened",
-   "estado": "aberta",
-   "grupo": 44
+   "estado": "corrigida",
+   "grupo": 44,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Ajani Steadfast",
@@ -770,8 +791,9 @@
   },
   {
    "carta": "Serra the Benevolent",
-   "estado": "aberta",
-   "grupo": 46
+   "estado": "bloqueada",
+   "grupo": 46,
+   "motivo": "[−6] o emblema é uma substituição (\"damage that would reduce your life total to less than 1 reduces it to 1\", a mesma da Worship, que funciona), mas o emblema só carrega estáticas e gatilhos; falta o emblema carregar substituições"
   },
   {
    "carta": "Ashiok, Nightmare Muse",
@@ -852,7 +874,7 @@
    "carta": "Loamcrafter Faun",
    "estado": "corrigida",
    "grupo": 63,
-   "branch": "card/mf-cobertura-20261217-21"
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Kasmina, Enigma Sage",
@@ -913,8 +935,9 @@
   },
   {
    "carta": "Page, Loose Leaf",
-   "estado": "aberta",
-   "grupo": 75
+   "estado": "corrigida",
+   "grupo": 75,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Anowon, the Ruin Thief",
@@ -938,8 +961,9 @@
   },
   {
    "carta": "Underdark Rift",
-   "estado": "aberta",
-   "grupo": 81
+   "estado": "corrigida",
+   "grupo": 81,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Capricopian",
@@ -973,8 +997,9 @@
   },
   {
    "carta": "Master of Predicaments",
-   "estado": "aberta",
-   "grupo": 89
+   "estado": "corrigida",
+   "grupo": 89,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Frontline Heroism",
@@ -1108,8 +1133,9 @@
   },
   {
    "carta": "Karai, Future of the Foot",
-   "estado": "aberta",
-   "grupo": 111
+   "estado": "corrigida",
+   "grupo": 111,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Balthier and Fran",
@@ -1118,8 +1144,9 @@
   },
   {
    "carta": "Nick Fury, Spymaster",
-   "estado": "aberta",
-   "grupo": 112
+   "estado": "bloqueada",
+   "grupo": 112,
+   "motivo": "\"It enters tapped and attacking and gains indestructible until end of turn\": o \"e ganha indestrutível\" cai junto com o \"entra virada e atacando\"; e separado, o \"ela\" depois de uma colocação sem alvo (da mão) vira a própria fonte — o indestrutível iria para a Nick Fury"
   },
   {
    "carta": "Savage Punch",
@@ -1153,8 +1180,9 @@
   },
   {
    "carta": "Intet, the Dreamer",
-   "estado": "aberta",
-   "grupo": 116
+   "estado": "bloqueada",
+   "grupo": 116,
+   "motivo": "mesma lacuna da Rogue Class: \"You may look at that card for as long as it remains exiled\" não tem permissão de olhar ligada à carta exilada virada para baixo"
   },
   {
    "carta": "Jacob Hauken, Inspector",
@@ -1168,8 +1196,9 @@
   },
   {
    "carta": "Demonlord Belzenlok",
-   "estado": "aberta",
-   "grupo": 117
+   "estado": "bloqueada",
+   "grupo": 117,
+   "motivo": "\"If the card's mana value is 4 or greater, repeat this process\": lido como \"that card's\" vira a condição certa (repeat_until WhileCondition), mas testado no jogo não repete — a releitura do valor de mana da carta movida não enxerga a carta (nem pelo escopo alvo nem pelo demonstrativo)"
   },
   {
    "carta": "Feroz, Ulgrotha's Warden",
@@ -1233,8 +1262,9 @@
   },
   {
    "carta": "Belt of Giant Strength",
-   "estado": "aberta",
-   "grupo": 130
+   "estado": "corrigida",
+   "grupo": 130,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Kang, Suspicious Captain",
@@ -1283,8 +1313,9 @@
   },
   {
    "carta": "Dragon's Disciple",
-   "estado": "aberta",
-   "grupo": 140
+   "estado": "bloqueada",
+   "grupo": 140,
+   "motivo": "\"If you do or if you control a Dragon, ~ enters with a +1/+1 counter\": testado com a revelação opcional na entrada — recusar também deu o marcador e controlar um Dragão sem revelar não deu; a revelação na entrada não separa o caminho de aceitar do de recusar"
   },
   {
    "carta": "Mirrormind Crown",
@@ -1363,8 +1394,9 @@
   },
   {
    "carta": "Pendant of Prosperity",
-   "estado": "aberta",
-   "grupo": 157
+   "estado": "bloqueada",
+   "grupo": 157,
+   "motivo": "\"~'s owner draws a card, then that player may put a land card…\": o \"então esse jogador\" não carrega o dono do Pingente para a segunda frase — o divisor de cláusulas segura a frase inteira de propósito e ela cai sem leitura; precisa de um portador do dono na cadeia"
   },
   {
    "carta": "Galvanic Relay",
@@ -1443,8 +1475,9 @@
   },
   {
    "carta": "Escape Detection",
-   "estado": "aberta",
-   "grupo": 174
+   "estado": "bloqueada",
+   "grupo": 174,
+   "motivo": "\"Freerunning—Return a blue creature you control to its owner's hand\": Keyword::Freerunning só guarda custo de mana (ManaCost); custo de devolver criatura precisa do custo não-mana no tipo, como EscapeCost"
   },
   {
    "carta": "Drain Life",
@@ -1468,8 +1501,9 @@
   },
   {
    "carta": "Diligent Farmhand",
-   "estado": "aberta",
-   "grupo": 179
+   "estado": "corrigida",
+   "grupo": 179,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Death Spark",
@@ -1498,8 +1532,9 @@
   },
   {
    "carta": "Adrestia",
-   "estado": "aberta",
-   "grupo": 185
+   "estado": "bloqueada",
+   "grupo": 185,
+   "motivo": "\"if an Assassin crewed it this turn\": não há registro de quais criaturas tripularam um Veículo no turno (só o evento de tripular); precisa do histórico de tripulantes por tipo"
   },
   {
    "carta": "Verity Circle",
@@ -1528,8 +1563,9 @@
   },
   {
    "carta": "Ramses, Assassin Lord",
-   "estado": "aberta",
-   "grupo": 192
+   "estado": "bloqueada",
+   "grupo": 192,
+   "motivo": "\"if they were attacked this turn by an Assassin you controlled\": o histórico de ataques do turno não guarda o tipo/controlador do atacante por jogador atacado"
   },
   {
    "carta": "Visions of Phyrexia",
@@ -1728,8 +1764,9 @@
   },
   {
    "carta": "Dune Chanter",
-   "estado": "aberta",
-   "grupo": 238
+   "estado": "corrigida",
+   "grupo": 238,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Gate to the Aether",
@@ -1783,13 +1820,15 @@
   },
   {
    "carta": "Axebane Ferox",
-   "estado": "aberta",
-   "grupo": 250
+   "estado": "bloqueada",
+   "grupo": 250,
+   "motivo": "\"Ward—Collect evidence 4\": dá para ler o custo, mas o pagamento de \"coletar evidência\" como custo de ward (pago pelo oponente) não tem diálogo de escolha das cartas do cemitério; o pagamento falha e o ward anularia sempre. Precisa de uma escolha própria, como a do ward de descartar ou sacrificar"
   },
   {
    "carta": "Timeline Culler",
-   "estado": "aberta",
-   "grupo": 251
+   "estado": "bloqueada",
+   "grupo": 251,
+   "motivo": "\"Warp—{B}, Pay 2 life\": Keyword::Warp só guarda custo de mana; o \"Pay 2 life\" precisa de custo composto no tipo (e a conjuração do cemitério usa o warp)"
   },
   {
    "carta": "Bronze Bombshell",
@@ -1823,8 +1862,9 @@
   },
   {
    "carta": "The Red Terror",
-   "estado": "aberta",
-   "grupo": 258
+   "estado": "bloqueada",
+   "grupo": 258,
+   "motivo": "\"Whenever a red source you control deals damage to one or more permanents and/or players\": precisa de um gatilho por fonte por evento de dano (todos os recebedores juntos); o DamageDone dispara por recebedor — com dano dividido daria marcadores a mais"
   },
   {
    "carta": "Scythe of the Wretched",
@@ -1943,8 +1983,9 @@
   },
   {
    "carta": "Mikey & Don, Party Planners",
-   "estado": "aberta",
-   "grupo": 282
+   "estado": "bloqueada",
+   "grupo": 282,
+   "motivo": "\"If you cast a creature spell this way, that creature enters with an additional +1/+1 counter\": a permissão de jogar do topo do grimório (TopOfLibraryCastPermission) não tem o campo de marcador ao entrar nem o registro no anúncio que as permissões de cemitério e exílio têm; o marcador não é colocado"
   },
   {
    "carta": "Seluma, Light of Aysen",
@@ -2003,8 +2044,9 @@
   },
   {
    "carta": "Narset Transcendent",
-   "estado": "aberta",
-   "grupo": 292
+   "estado": "corrigida",
+   "grupo": 292,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Ob Nixilis of the Black Oath",
@@ -2268,13 +2310,15 @@
   },
   {
    "carta": "Woolly Razorback",
-   "estado": "aberta",
-   "grupo": 349
+   "estado": "corrigida",
+   "grupo": 349,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Glimpse the Cosmos",
-   "estado": "aberta",
-   "grupo": 351
+   "estado": "bloqueada",
+   "grupo": 351,
+   "motivo": "\"As long as you control a Giant, you may cast this card from your graveyard by paying {U} rather than paying its mana cost\": a conjuração do cemitério com custo alternativo próprio só é lida como escape (com exílio/sacrifício); sem rider e com condição não há forma — seria um flashback condicional"
   },
   {
    "carta": "Averna, the Chaos Bloom",
@@ -2438,8 +2482,9 @@
   },
   {
    "carta": "Odric, Blood-Cursed",
-   "estado": "aberta",
-   "grupo": 384
+   "estado": "corrigida",
+   "grupo": 384,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Judgment of Alexander",
@@ -2488,8 +2533,9 @@
   },
   {
    "carta": "Wonderscape Sage",
-   "estado": "aberta",
-   "grupo": 394
+   "estado": "bloqueada",
+   "grupo": 394,
+   "motivo": "\"Then discard a card unless that land had a nonbasic land type\": não há filtro de \"tem um tipo de terreno não-básico\" e a condição do \"a menos que\" sobre o terreno devolvido como custo (LKI) não é lida"
   },
   {
    "carta": "Khorvath's Fury",
@@ -2593,8 +2639,9 @@
   },
   {
    "carta": "Skoa, Embermage",
-   "estado": "aberta",
-   "grupo": 415
+   "estado": "corrigida",
+   "grupo": 415,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Animate Library",
@@ -2638,8 +2685,9 @@
   },
   {
    "carta": "Baru, Fist of Krosa",
-   "estado": "aberta",
-   "grupo": 425
+   "estado": "corrigida",
+   "grupo": 425,
+   "branch": "card/mf-cobertura-20261217-23"
   },
   {
    "carta": "Starving Revenant",
@@ -2988,8 +3036,9 @@
   },
   {
    "carta": "Rogue Class",
-   "estado": "aberta",
-   "grupo": 498
+   "estado": "bloqueada",
+   "grupo": 498,
+   "motivo": "\"You may look at it for as long as it remains exiled\": o motor não tem permissão de olhar uma carta exilada virada para baixo ligada a essa carta (só o \"look at cards exiled with ~\" estático e o hideaway); a forma \"look at and play\" já descarta o olhar"
   },
   {
    "carta": "Dimir Machinations",
@@ -3018,8 +3067,9 @@
   },
   {
    "carta": "Shadowgrange Archfiend",
-   "estado": "aberta",
-   "grupo": 506
+   "estado": "bloqueada",
+   "grupo": 506,
+   "motivo": "\"Madness—{2}{B}, Pay 8 life\": Keyword::Madness só guarda custo de mana; o \"Pay 8 life\" precisa de custo composto no tipo"
   },
   {
    "carta": "Thran Portal",
@@ -3273,8 +3323,9 @@
   },
   {
    "carta": "Commander Liara Portyr",
-   "estado": "aberta",
-   "grupo": 568
+   "estado": "bloqueada",
+   "grupo": 568,
+   "motivo": "\"spells you cast from exile this turn cost {X} less to cast, where X is the number of players being attacked\": não há redução de custo temporária para \"mágicas conjuradas do exílio neste turno\", e o X precisa ser fixado na resolução (depois do combate o número de jogadores atacados volta a zero)"
   },
   {
    "carta": "Wicker Picker",
@@ -3303,8 +3354,9 @@
   },
   {
    "carta": "Enchanter's Bane",
-   "estado": "aberta",
-   "grupo": 575
+   "estado": "bloqueada",
+   "grupo": 575,
+   "motivo": "\"unless that player sacrifices it\": o \"a menos que\" só sabe pedir sacrifício de \"uma permanente do tipo X\"; sacrificar o próprio alvo da habilidade (o mesmo do Curse Artifact e do Archfiend of Spite) precisa de um custo que aponte para o alvo"
   },
   {
    "carta": "Invasion Plans",
@@ -3488,8 +3540,9 @@
   },
   {
    "carta": "Repeated Reverberation",
-   "estado": "aberta",
-   "grupo": 613
+   "estado": "bloqueada",
+   "grupo": 613,
+   "motivo": "o gatilho \"When you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability\" não é lido: a disjunção lançar-ou-ativar só conhece \"activate an ability\", não \"activate a loyalty ability\", nem a lista de três verbos"
   },
   {
    "carta": "Primal Adversary",
@@ -3638,8 +3691,9 @@
   },
   {
    "carta": "Burning of Xinye",
-   "estado": "aberta",
-   "grupo": 646
+   "estado": "bloqueada",
+   "grupo": 646,
+   "motivo": "\"target opponent destroys four lands they control\": o escolhedor de uma escolha sem alvo não representa \"o oponente-alvo\" (o parser recusa essa forma de propósito, Forgotten Lore idem); e \"destroy four lands you control\" hoje vira destruição de UM alvo — o número cai calado (ver relato)"
   },
   {
    "carta": "Missy",
