@@ -60448,6 +60448,26 @@ fn parse_effect_chain_ir_body(
                     }),
                     DeclineDispatch::SubjectOnly,
                 )
+            } else if let Some((scope, body)) = lower::strip_each_scope_who_didnt_subject(&text) {
+                // CR 118.12 + CR 608.2d + CR 109.5: the past-tense decline tail
+                // ("…, then each opponent who didn't draws a card" — Kynaios and
+                // Tiro of Meletis). The parent's iteration may be wider than the
+                // tail's scope (every player may put a land; only opponents draw),
+                // so the gate also requires the iterated player to match.
+                if let Some(prev) = builder.last_mut() {
+                    if prev.boundary == Some(ClauseBoundary::Sentence) {
+                        prev.boundary = Some(ClauseBoundary::Then);
+                    }
+                }
+                let condition = AbilityCondition::And {
+                    conditions: vec![
+                        AbilityCondition::Not {
+                            condition: Box::new(AbilityCondition::effect_performed()),
+                        },
+                        AbilityCondition::ScopedPlayerMatches { filter: scope },
+                    ],
+                };
+                (body, Some(condition), DeclineDispatch::SubjectOnly)
             } else if let Some((scope, body)) = strip_each_scope_who_does_subject(&text) {
                 // CR 118.12 + CR 608.2d + CR 109.5: subject-only OPTIONAL-ACCEPT
                 // consequence tail ("each player may draw a card. Each opponent

@@ -627,3 +627,62 @@ fn leyline_of_combustion_burns_the_opponent_who_targets() {
 fn leyline_of_combustion_ignores_their_own_targets() {
     assert_eq!(leyline_combustion(false), 20);
 }
+
+// ---------------------------------------------------------------------------
+// Kynaios and Tiro of Meletis — "At the beginning of your end step, draw a
+// card. Each player may put a land card from their hand onto the battlefield,
+// then each opponent who didn't draws a card."
+// ---------------------------------------------------------------------------
+
+const KYNAIOS: &str = "At the beginning of your end step, draw a card. Each player may put a land card from their hand onto the battlefield, then each opponent who didn't draws a card.";
+
+/// P0 tem o Kynaios e recusa baixar terreno; P1 aceita (`p1_lands`) ou
+/// recusa. Devolve (cartas na mão de P0, cartas na mão de P1, terreno de P1
+/// no campo) depois da etapa final de P0.
+fn kynaios_end_step(p1_lands: bool) -> (usize, usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    s.add_creature_from_oracle(P0, "Kynaios and Tiro of Meletis", 2, 8, KYNAIOS);
+    s.with_library_top(P0, &["Carta 1", "Carta 2", "Carta 3"]);
+    s.with_library_top(P1, &["Carta 4", "Carta 5", "Carta 6"]);
+    s.add_land_to_hand(P0, "Planície");
+    let their_land = s.add_land_to_hand(P1, "Ilha").id();
+    let mut runner = s.build();
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::Cleanup || st.active_player == P1 {
+            break;
+        }
+        let kind = format!("{:?}", st.waiting_for);
+        let action = if kind.contains("Optional") {
+            let accept = st.waiting_for.acting_player() == Some(P1) && p1_lands;
+            engine::ai_support::legal_actions(st)
+                .into_iter()
+                .find(|a| format!("{a:?}").contains(if accept { "true" } else { "false" }))
+                .expect("aceita ou recusa")
+        } else if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            GameAction::PassPriority
+        } else {
+            engine::ai_support::legal_actions(st).into_iter().next().expect("ação")
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0),
+        hand_size(&runner, P1),
+        runner.state().battlefield.contains(&their_land),
+    )
+}
+
+/// CR 118.12: P1 baixa o terreno e não compra; P0 compra só pelo Kynaios.
+#[test]
+fn kynaios_opponent_who_put_a_land_does_not_draw() {
+    assert_eq!(kynaios_end_step(true), (2, 0, true));
+}
+
+/// Controle: P1 recusa e compra; P0, que também recusou, não compra de novo
+/// (só oponentes).
+#[test]
+fn kynaios_opponent_who_didnt_draws() {
+    assert_eq!(kynaios_end_step(false), (2, 2, false));
+}

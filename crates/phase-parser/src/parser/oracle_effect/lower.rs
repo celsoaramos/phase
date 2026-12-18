@@ -8050,7 +8050,9 @@ fn strip_each_player_subject_with_discard_antecedent(
     // captures unrelated relative clauses (for example, choose), changing
     // their parser routes even though this dispatcher intentionally
     // supports only discard and sacrifice.
-    if strip_each_scope_who_didnt_verb_filter_this_way_subject(text).is_some() {
+    if strip_each_scope_who_didnt_verb_filter_this_way_subject(text).is_some()
+        || strip_each_scope_who_didnt_subject(text).is_some()
+    {
         return (None, text.to_string());
     }
 
@@ -8477,6 +8479,46 @@ pub(super) fn strip_each_scope_who_doesnt_subject(text: &str) -> Option<(PlayerF
         .parse(i)?;
         let (i, _) = alt((tag("doesn't"), tag("does not"))).parse(i)?;
         let (i, _) = preceded(opt(tag(",")), opt(multispace1)).parse(i)?;
+        Ok((i, scope))
+    })
+    .map(|(scope, rest)| (scope, rest.to_string()))
+}
+
+/// CR 118.12 + CR 608.2d + CR 109.5: the past-tense twin of
+/// `strip_each_scope_who_doesnt_subject` — "…, then each opponent who didn't
+/// draws a card" (Kynaios and Tiro of Meletis: "Each player may put a land card
+/// from their hand onto the battlefield, then each opponent who didn't draws a
+/// card"). The decline tail can name a narrower scope than the optional
+/// parent's, so the caller gates on the scope as well as on the decline.
+pub(super) fn strip_each_scope_who_didnt_subject(text: &str) -> Option<(PlayerFilter, String)> {
+    let lower = text.to_lowercase();
+    nom_on_lower(text, &lower, |i| {
+        let (i, scope) = alt((
+            value(
+                PlayerFilter::AllExcept {
+                    exclude: Box::new(PlayerFilter::Controller),
+                    relation: PlayerRelation::All,
+                },
+                tag("each other player who "),
+            ),
+            value(PlayerFilter::Opponent, tag("each opponent who ")),
+            value(PlayerFilter::All, tag("each player who ")),
+        ))
+        .parse(i)?;
+        let (i, _) = alt((tag("didn't"), tag("did not"))).parse(i)?;
+        let (i, _) = preceded(opt(tag(",")), multispace1).parse(i)?;
+        // The body is a conjugated action ("draws a card"); the bare-verb form
+        // ("who didn't discard a nonland card this way") is the Kroxa class.
+        let (i, _) = peek(alt((
+            tag("draws "),
+            tag("loses "),
+            tag("gains "),
+            tag("creates "),
+            tag("discards "),
+            tag("sacrifices "),
+            tag("mills "),
+        )))
+        .parse(i)?;
         Ok((i, scope))
     })
     .map(|(scope, rest)| (scope, rest.to_string()))
