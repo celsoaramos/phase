@@ -12809,6 +12809,39 @@ fn parse_self_and_zones_to_library(lower: &str) -> Option<(Vec<Zone>, TargetFilt
     Some((origins, owner))
 }
 
+/// CR 701.24c + CR 400.3: "shuffle ~ and each <population> into their owners'
+/// libraries" (Vortex Elemental, by way of the Void Stalker rewrite of "put …
+/// on top of their owners' libraries, then those players shuffle"). The second
+/// operand is a quantified, untargeted population, so the source and every
+/// matching object move as one mass zone change and each owner shuffles. Read
+/// as one object phrase, "each creature blocking or blocked by it" lost its
+/// combat relation and became a targeted creature. The population must parse
+/// whole.
+pub(super) fn parse_self_and_each_to_owners_libraries(text: &str) -> Option<TargetFilter> {
+    let lower = text.to_ascii_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower.as_str()).ok()?;
+    let (rest, _) = nom_target::parse_self_reference(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" and each ").parse(rest).ok()?;
+    let (_, (population, tail)) =
+        nom_primitives::split_once_on(rest, " into their owners' libraries").ok()?;
+    if !tail.trim_end_matches('.').is_empty() {
+        return None;
+    }
+    // CR 608.2k: the population's "it" names the source, the clause's own
+    // first operand.
+    let mut pinned = ParseContext {
+        object_pronoun_ref: Some(TargetFilter::SelfRef),
+        ..Default::default()
+    };
+    let (filter, rem) = parse_target_with_ctx(population, &mut pinned);
+    if !rem.trim().is_empty() || !matches!(filter, TargetFilter::Typed(_)) {
+        return None;
+    }
+    Some(TargetFilter::Or {
+        filters: vec![TargetFilter::SelfRef, filter],
+    })
+}
+
 /// Parse "the cards {in|from} {possessive} hand on the bottom/top [of
 /// {possessive} library] [in any order]" and return the target library position.
 ///
@@ -13060,6 +13093,16 @@ pub(super) fn parse_shuffle_ast(
         return Some(ShuffleImperativeAst::ChangeZoneToLibrary {
             target: TargetFilter::ParentTarget,
             owner_library: true,
+        });
+    }
+    // Precedes the "library" gate below: the plural owners' phrase reads
+    // "libraries".
+    if let Some(target) = parse_self_and_each_to_owners_libraries(lower) {
+        return Some(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+            target,
+            origin: None,
+            all: true,
+            multi_target: None,
         });
     }
     if tag::<_, _, OracleError<'_>>("shuffle")

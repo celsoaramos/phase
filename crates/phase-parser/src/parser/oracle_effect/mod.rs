@@ -51330,9 +51330,9 @@ fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
 /// shuffle — the same result as shuffling each object into its owner's library.
 /// Rewrite it to that form, which the compound-shuffle producer already lowers
 /// as one move per subject; read as written, the targeted second subject was
-/// dropped and only the source left the battlefield. Only the self-and-target
-/// pair is rewritten: other subjects ("each creature blocking it") keep their
-/// own reading.
+/// dropped and only the source left the battlefield. The self-and-each pair
+/// ("~ and each creature blocking or blocked by it", Vortex Elemental) is
+/// rewritten the same way and lowers as one mass move.
 fn rewrite_put_on_top_then_owners_shuffle(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     let body = lower.trim_end().trim_end_matches('.');
@@ -51344,9 +51344,12 @@ fn rewrite_put_on_top_then_owners_shuffle(text: &str) -> Option<String> {
     ))
     .parse(rest)
     .ok()?;
-    let (second, _) = tag::<_, _, OracleError<'_>>(" and target ")
-        .parse(rest)
-        .ok()?;
+    let (second, quantifier) = alt((
+        value("target", tag::<_, _, OracleError<'_>>(" and target ")),
+        value("each", tag(" and each ")),
+    ))
+    .parse(rest)
+    .ok()?;
     let (_, (second, _)) = nom_primitives::split_once_on(
         second,
         " on top of their owners' libraries, then those players shuffle",
@@ -51359,7 +51362,7 @@ fn rewrite_put_on_top_then_owners_shuffle(text: &str) -> Option<String> {
         return None;
     }
     Some(format!(
-        "shuffle {subject} and target {second} into their owners' libraries"
+        "shuffle {subject} and {quantifier} {second} into their owners' libraries"
     ))
 }
 
@@ -57031,6 +57034,43 @@ fn parse_effect_chain_ir_body(
     let merged_token_grant = merge_token_quoted_grant_sentence(text);
     let text = merged_token_grant.as_deref().unwrap_or(text);
     let shuffled_self_and_target = rewrite_put_on_top_then_owners_shuffle(text);
+    // CR 701.24c + CR 400.3: the rewritten "shuffle ~ and each <population>
+    // into their owners' libraries" is one instruction. The clause splitter
+    // would cut it at the population's own "or" ("blocking or blocked by it"),
+    // so it is lowered whole here.
+    if let Some(target) = shuffled_self_and_target
+        .as_deref()
+        .and_then(imperative::parse_self_and_each_to_owners_libraries)
+    {
+        let mut builder = ClauseIrBuilder::new(text);
+        builder
+            .clause(
+                text,
+                imperative::lower_shuffle_ast(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+                    target,
+                    origin: None,
+                    all: true,
+                    multi_target: None,
+                }),
+                None,
+                ClauseDisposition::Emit {
+                    followup: None,
+                    intrinsic: None,
+                },
+            )
+            .push();
+        return EffectChainIr {
+            clauses: builder.finish(),
+            kind,
+            continuation_kind: Some(kind),
+            player_scope_rewrite: PlayerScopeRewrite::Apply,
+            chain_rounding: None,
+            actor: ctx.actor.clone(),
+            in_trigger: ctx.in_trigger,
+            repeat_until: None,
+            injected_color_choice: InjectedColorChoice::Permitted,
+        };
+    }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
     let counted_life_total = rewrite_count_then_life_total_becomes(text);
     let text = counted_life_total.as_deref().unwrap_or(text);
