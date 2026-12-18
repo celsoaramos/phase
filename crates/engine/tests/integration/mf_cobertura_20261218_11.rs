@@ -912,3 +912,127 @@ fn will_of_the_temur_both_modes_only_with_a_commander() {
     assert_eq!(temur(true).0, 2);
     assert_eq!(temur(false).0, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Kaheera, the Orphanguard — "Companion — Each creature card in your starting
+// deck is a Cat, Elemental, Nightmare, Dinosaur, or Beast card." A linha era
+// cortada nas vírgulas pelo leitor de lista de palavras-chave e virava
+// lacuna: a Kaheera não valia como companheira.
+// ---------------------------------------------------------------------------
+
+const KAHEERA: &str = "Companion — Each creature card in your starting deck is a Cat, Elemental, Nightmare, Dinosaur, or Beast card. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} as a sorcery.)\nVigilance\nEach other creature you control that's a Cat, Elemental, Nightmare, Dinosaur, or Beast gets +1/+1 and has vigilance.";
+
+fn companion_of(name: &str, oracle: &str) -> Option<engine::types::keywords::CompanionCondition> {
+    let parsed = engine::parser::parse_oracle_text(
+        oracle,
+        name,
+        &["Companion".to_string(), "Vigilance".to_string()],
+        &["Legendary".to_string(), "Creature".to_string()],
+        &["Cat".to_string(), "Beast".to_string()],
+    );
+    parsed.extracted_keywords.iter().find_map(|k| match k {
+        engine::types::keywords::Keyword::Companion(c) => Some(c.clone()),
+        _ => None,
+    })
+}
+
+fn deck_creature(name: &str, subtype: &str) -> engine::game::deck_loading::DeckEntry {
+    engine::game::deck_loading::DeckEntry {
+        card: engine::types::card::CardFace {
+            name: name.to_string(),
+            mana_cost: ManaCost::Cost {
+                shards: vec![],
+                generic: 2,
+            },
+            card_type: engine::types::CardType {
+                supertypes: vec![],
+                core_types: vec![engine::types::CoreType::Creature],
+                subtypes: vec![subtype.to_string()],
+            },
+            ..Default::default()
+        },
+        count: 4,
+    }
+}
+
+#[test]
+fn kaheera_has_no_gap() {
+    let gaps = gaps_with_subtypes(
+        "Kaheera, the Orphanguard",
+        &["Companion", "Vigilance"],
+        &["Legendary", "Creature"],
+        &["Cat", "Beast"],
+        KAHEERA,
+    );
+    assert!(gaps.is_empty(), "{gaps:?}");
+}
+
+#[test]
+fn kaheera_companion_accepts_only_the_listed_creature_types() {
+    use engine::game::companion::validate_companion_condition;
+    let condition = companion_of("Kaheera, the Orphanguard", KAHEERA).expect("companheira");
+    let ok = vec![
+        deck_creature("Gato", "Cat"),
+        deck_creature("Fera", "Beast"),
+        deck_creature("Dino", "Dinosaur"),
+    ];
+    assert!(validate_companion_condition(&condition, &ok));
+    // Controle: um Goblin no deck quebra a condição.
+    let mut bad = ok.clone();
+    bad.push(deck_creature("Goblin", "Goblin"));
+    assert!(!validate_companion_condition(&condition, &bad));
+}
+
+/// Controle: outra companheira sem vírgula na condição segue igual.
+#[test]
+fn lutri_companion_still_parses_as_singleton() {
+    let lutri = "Companion — Each nonland card in your starting deck has a different name. (If this card is your chosen companion, you may put it into your hand from outside the game for {3} as a sorcery.)\nFlash";
+    assert_eq!(
+        companion_of("Lutri, the Spellchaser", lutri),
+        Some(engine::types::keywords::CompanionCondition::Singleton)
+    );
+}
+
+#[test]
+fn zz_probe_gaps() {
+    let Ok(raw) = std::fs::read_to_string("/tmp/probe_cards.json") else {
+        return;
+    };
+    let cards: Vec<(String, Vec<String>, Vec<String>, Vec<String>, String)> =
+        serde_json::from_str(&raw).unwrap();
+    for (n, k, t, st, o) in cards {
+        let k: Vec<&str> = k.iter().map(|s| s.as_str()).collect();
+        let t: Vec<&str> = t.iter().map(|s| s.as_str()).collect();
+        let st: Vec<&str> = st.iter().map(|s| s.as_str()).collect();
+        eprintln!("PROBE {n} => {:?}", gaps_with_subtypes(&n, &k, &t, &st, &o));
+        let ks: Vec<String> = k.iter().map(|s| s.to_string()).collect();
+        let ts: Vec<String> = t.iter().map(|s| s.to_string()).collect();
+        let sts: Vec<String> = st.iter().map(|s| s.to_string()).collect();
+        let parsed = engine::parser::parse_oracle_text(&o, &n, &ks, &ts, &sts);
+        let dbg = format!(
+            "{:?} {:?} {:?} {:?} {:?}",
+            parsed.abilities,
+            parsed.triggers,
+            parsed.statics,
+            parsed.replacements,
+            parsed.parse_warnings
+        );
+        let mut rest = dbg.as_str();
+        while let Some(i) = rest.find("Unimplemented") {
+            let end = (i + 400).min(rest.len());
+            let mut e = end;
+            while !rest.is_char_boundary(e) {
+                e -= 1;
+            }
+            eprintln!("   UNIMPL {}", &rest[i..e]);
+            rest = &rest[e..];
+        }
+        if let Some(i) = dbg.find("Unknown") {
+            let mut e = (i + 300).min(dbg.len());
+            while !dbg.is_char_boundary(e) {
+                e -= 1;
+            }
+            eprintln!("   UNKNOWN {}", &dbg[i..e]);
+        }
+    }
+}

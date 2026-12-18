@@ -470,6 +470,20 @@ fn parse_keyword_list_with_policy(
         }
     }
 
+    // CR 702.139a: "Companion — [condition]" is ONE keyword whose condition is a
+    // deckbuilding sentence; a comma inside that sentence ("is a Cat, Elemental,
+    // Nightmare, Dinosaur, or Beast card", Kaheera) belongs to the condition, not
+    // to a keyword list. Gated on MTGJSON reporting "Companion" so the generic
+    // comma split below still owns every other line.
+    if mtgjson_keyword_names
+        .iter()
+        .any(|n| n.eq_ignore_ascii_case("companion"))
+    {
+        if let Some(kw) = parse_companion_keyword_line(line) {
+            return Some(vec![kw]);
+        }
+    }
+
     let raw_parts: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
     if raw_parts.is_empty() {
         return None;
@@ -663,6 +677,29 @@ use super::oracle_nom::enchant::{parse_enchant_controller_suffix, parse_enchant_
 /// claims the multi-type union the generic path cannot represent. An optional
 /// trailing controller clause ("you control" / "an opponent controls") applies
 /// uniformly to every leg.
+/// CR 702.139a: a whole "Companion — [condition]" line as a single keyword. The
+/// condition text after the separator is handed to the typed `Keyword` reader
+/// (`companion:<condition>`), which owns the condition grammar.
+fn parse_companion_keyword_line(line: &str) -> Option<Keyword> {
+    let lower = line.to_lowercase();
+    let (condition, _) = (
+        tag::<_, _, OracleError<'_>>("companion"),
+        space0,
+        alt((tag("\u{2014}"), tag("\u{2013}"), tag("-"))),
+        space0,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    let condition = condition.trim().trim_end_matches('.');
+    if condition.is_empty() {
+        return None;
+    }
+    match format!("companion:{condition}").parse::<Keyword>().ok()? {
+        kw @ Keyword::Companion(_) => Some(kw),
+        _ => None,
+    }
+}
+
 fn try_parse_multi_type_enchant(line: &str) -> Option<Keyword> {
     let lower = line.trim().trim_end_matches('.').to_ascii_lowercase();
 
