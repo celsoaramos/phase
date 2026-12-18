@@ -945,11 +945,24 @@ pub fn resolve(
                 });
             });
     }
+    // Fork (MagicFinder) — CR 603.7c: only a phase-delayed trigger freezes
+    // "that spell's mana value" (`ObjectManaValue { EventSource }`) at creation:
+    // its firing event (a phase beginning) names no spell. An event-delayed
+    // trigger ("When you cast that spell", Ogre Battlecaster) reads the spell
+    // from its own firing event and stays live.
+    let freeze_event_source = matches!(
+        condition,
+        DelayedTriggerCondition::AtNextPhase { .. }
+            | DelayedTriggerCondition::AtNextPhaseForPlayer { .. }
+            | DelayedTriggerCondition::AtBeginningOfAddedPhase { .. }
+            | DelayedTriggerCondition::AtBeginningOfGrantedTurn { .. }
+    );
     snapshot_parent_dependent_quantities_in_ability_chain(
         &mut delayed_ability,
         state,
         ability,
         first_instruction_amount,
+        freeze_event_source,
     );
 
     // CR 603.7c: freeze a `LastCreated` reference to the tokens just snapshotted
@@ -2040,6 +2053,7 @@ fn snapshot_parent_dependent_quantities(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     match effect {
         Effect::Mana {
@@ -2051,19 +2065,37 @@ fn snapshot_parent_dependent_quantities(
                 | ManaProduction::ChosenColor { count, .. },
             ..
         } => {
-            snapshot_quantity_expr(count, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                count,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::DealDamage { amount, .. }
         | Effect::DamageAll { amount, .. }
         | Effect::DamageEachPlayer { amount, .. }
         | Effect::GainLife { amount, .. }
         | Effect::LoseLife { amount, .. } => {
-            snapshot_quantity_expr(amount, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                amount,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::Draw { count: amount, .. }
         | Effect::Mill { count: amount, .. }
         | Effect::PutCounter { count: amount, .. } => {
-            snapshot_quantity_expr(amount, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                amount,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         Effect::Pump {
             power, toughness, ..
@@ -2071,8 +2103,20 @@ fn snapshot_parent_dependent_quantities(
         | Effect::PumpAll {
             power, toughness, ..
         } => {
-            snapshot_pt_value(power, state, ability, first_instruction_amount);
-            snapshot_pt_value(toughness, state, ability, first_instruction_amount);
+            snapshot_pt_value(
+                power,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
+            snapshot_pt_value(
+                toughness,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         // CR 603.7c + CR 122.2: Snapshot counter-relative quantities inside
         // ChangeZone.enter_with_counters so the LKI-based counter count is
@@ -2083,13 +2127,25 @@ fn snapshot_parent_dependent_quantities(
             ..
         } => {
             for (_, qty) in enter_with_counters.iter_mut() {
-                snapshot_quantity_expr(qty, state, ability, first_instruction_amount);
+                snapshot_quantity_expr(
+                    qty,
+                    state,
+                    ability,
+                    first_instruction_amount,
+                    freeze_event_source,
+                );
             }
         }
         // CR 701.20a + CR 603.7a: a delayed reveal-until's match count ("until you reveal that many
         // creature cards" — Synthetic Destiny) is parent-dependent like any other payload count.
         Effect::RevealUntil { count, .. } => {
-            snapshot_quantity_expr(count, state, ability, first_instruction_amount);
+            snapshot_quantity_expr(
+                count,
+                state,
+                ability,
+                first_instruction_amount,
+                freeze_event_source,
+            );
         }
         _ => {}
     }
@@ -2103,12 +2159,14 @@ fn snapshot_parent_dependent_quantities_in_ability_chain(
     state: &GameState,
     parent: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     snapshot_parent_dependent_quantities(
         &mut ability.effect,
         state,
         parent,
         first_instruction_amount,
+        freeze_event_source,
     );
     // CR 608.2c: Else replaces this instruction; sub and coin outcomes follow it.
     for (edge, child) in ability.child_links_mut() {
@@ -2117,7 +2175,13 @@ fn snapshot_parent_dependent_quantities_in_ability_chain(
             crate::types::game_state::ChainStep::SubAbility
             | crate::types::game_state::ChainStep::CoinFlipBranch { .. } => None,
         };
-        snapshot_parent_dependent_quantities_in_ability_chain(child, state, parent, amount);
+        snapshot_parent_dependent_quantities_in_ability_chain(
+            child,
+            state,
+            parent,
+            amount,
+            freeze_event_source,
+        );
     }
 }
 
@@ -2126,9 +2190,16 @@ fn snapshot_pt_value(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     if let PtValue::Quantity(expr) = value {
-        snapshot_quantity_expr(expr, state, ability, first_instruction_amount);
+        snapshot_quantity_expr(
+            expr,
+            state,
+            ability,
+            first_instruction_amount,
+            freeze_event_source,
+        );
     }
 }
 
@@ -2139,9 +2210,16 @@ fn snapshot_quantity_expr(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) {
     snapshot_quantity_leaves(expr, &|qty| {
-        snapshot_quantity_ref(qty, state, ability, first_instruction_amount)
+        snapshot_quantity_ref(
+            qty,
+            state,
+            ability,
+            first_instruction_amount,
+            freeze_event_source,
+        )
     });
 }
 
@@ -2189,6 +2267,7 @@ fn snapshot_quantity_ref(
     state: &GameState,
     ability: &ResolvedAbility,
     first_instruction_amount: Option<i32>,
+    freeze_event_source: bool,
 ) -> Option<i32> {
     use crate::types::ability::ObjectScope;
     // CR 603.7a + CR 608.2c + CR 608.2h: "that many"/"that much" in the payload's first
@@ -2284,12 +2363,14 @@ fn snapshot_quantity_ref(
     // Capture's "Counter target spell. At the beginning of your next first main
     // phase, add X mana …, where X is that spell's mana value" — from the spell
     // that body's own text targeted. Without either it stays live, as before.
-    if matches!(
-        qty,
-        QuantityRef::ObjectManaValue {
-            scope: ObjectScope::EventSource,
-        }
-    ) {
+    if freeze_event_source
+        && matches!(
+            qty,
+            QuantityRef::ObjectManaValue {
+                scope: ObjectScope::EventSource,
+            }
+        )
+    {
         if let Some(spell_id) = state
             .current_trigger_event
             .as_ref()
@@ -6573,6 +6654,7 @@ mod tests {
             &state,
             &ability,
             None,
+            false,
         );
         assert_eq!(
             value,
