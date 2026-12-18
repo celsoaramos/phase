@@ -6793,7 +6793,7 @@ fn parse_attached_to_referent_count_ge(input: &str) -> OracleResult<'_, StaticCo
 /// reflects that only the battlefield (and stack) has a controller, so the
 /// presence check is battlefield-scoped; "any player controls" leaves the
 /// controller unset so a permanent controlled by anyone qualifies.
-fn parse_you_control_a(input: &str) -> OracleResult<'_, StaticCondition> {
+pub(crate) fn parse_you_control_a(input: &str) -> OracleResult<'_, StaticCondition> {
     // Verb axis: select the controller from the leading verb phrase. The rest of
     // the parse is identical for every branch. `None` = "any player controls"
     // (no controller restriction).
@@ -6835,9 +6835,21 @@ fn parse_you_control_a(input: &str) -> OracleResult<'_, StaticCondition> {
     // elided-verb continuation specific to the control-condition grammar, so the
     // recipient/attached `it's X or Y` paths (which DO repeat a parseable RHS)
     // are unaffected. Dispatch uses nom `tag(" or ")` + `peek(article)`.
+    //
+    // The serial form "you control a God, a Demigod, or a legendary
+    // enchantment" (Altar of the Pantheon) adds bare ", " members; such a list
+    // only counts once it closes with ", or". A comma member with no closing
+    // "or" is not part of the condition (the comma ends it), so the loop rolls
+    // back to the last member before that comma.
     let mut filters = vec![filter];
+    let mut open_comma: Option<(usize, &str)> = None;
     loop {
-        let Ok((after_or, _)) = tag::<_, _, OracleError<'_>>(" or ").parse(remainder) else {
+        let Ok((after_or, bare_comma)) = alt((
+            value(false, tag::<_, _, OracleError<'_>>(", or ")),
+            value(false, tag(" or ")),
+            value(true, tag(", ")),
+        ))
+        .parse(remainder) else {
             break;
         };
         // Require an article-led RHS — a bare-type RHS ("... or creatures") or a
@@ -6851,8 +6863,17 @@ fn parse_you_control_a(input: &str) -> OracleResult<'_, StaticCondition> {
         if matches!(next_filter, TargetFilter::Any) {
             break;
         }
+        if bare_comma {
+            open_comma.get_or_insert((filters.len(), remainder));
+        } else {
+            open_comma = None;
+        }
         filters.push(next_filter);
         remainder = next_remainder;
+    }
+    if let Some((members, before_comma)) = open_comma {
+        filters.truncate(members);
+        remainder = before_comma;
     }
 
     let combined = if filters.len() == 1 {
@@ -14482,7 +14503,10 @@ fn parse_affirmative_reflexive_connector_form(
         // Fork (MagicFinder) — CR 603.12: "When you pay this cost one or more
         // times, …" (the Adversary cycle) is the reflexive trigger of the
         // repeated payment just made; "that many" reads the number of payments.
-        value(ControllerWhen, tag("when you pay this cost one or more times, ")),
+        value(
+            ControllerWhen,
+            tag("when you pay this cost one or more times, "),
+        ),
         // CR 603.12 + CR 701.50a: "When it connives this way, …" (Obscura
         // Interceptor) — the reflexive trigger of the connive just performed.
         value(ControllerWhen, tag("when it connives this way, ")),

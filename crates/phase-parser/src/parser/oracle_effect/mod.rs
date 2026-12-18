@@ -31453,9 +31453,12 @@ fn parse_static_compound_second_subject(lower: &str) -> OracleResult<'_, TargetF
         ),
         value(TargetFilter::Player, tag("target player each ")),
         value(TargetFilter::ParentTarget, tag("that creature each ")),
-        // Fork (MagicFinder) — CR 603.2 + CR 109.4: "the controller of those
-        // creatures" — the controller of the creatures whose event fired the
-        // trigger (Nelly Borca, Impulsive Accuser).
+        // CR 603.2 + CR 109.4: "the controller of those creatures" names the
+        // player who controls the triggering creatures (Nelly Borca,
+        // Impulsive Accuser: "Whenever one or more creatures an opponent
+        // controls deal combat damage …, you and the controller of those
+        // creatures each draw a card"). The trigger subject is one player's
+        // creatures, so that controller is the triggering source's.
         value(
             TargetFilter::TriggeringSourceController,
             tag("the controller of those creatures each "),
