@@ -1903,3 +1903,45 @@ fn geyadrone_is_protected_from_a_corrupted_source() {
 fn geyadrone_takes_damage_from_a_clean_source() {
     assert_eq!(geyadrone_ping(false), (true, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Narset Transcendent — [−2]: "When you next cast an instant or sorcery spell
+// from your hand this turn, it gains rebound." O "from your hand" não era lido
+// e o gatilho inteiro ficava de fora.
+// ---------------------------------------------------------------------------
+
+const NARSET_MINUS_TWO: &str = "When you next cast an instant or sorcery spell from your hand this turn, it gains rebound.";
+
+/// P0 (com ou sem o −2 da Narset) lança da mão uma instantânea de ganhar vida.
+/// Devolve a zona em que ela termina.
+fn narset_rebound(armed: bool) -> Zone {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let minus_two = s
+        .add_spell_to_hand_from_oracle(P0, "Narset Minus Two", false, NARSET_MINUS_TWO)
+        .with_mana_cost(free())
+        .id();
+    let instant = s
+        .add_spell_to_hand_from_oracle(P0, "Vida", true, "You gain 3 life.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if armed {
+        assert!(try_cast(&mut runner, minus_two), "o −2");
+        runner.advance_until_stack_empty();
+    }
+    assert!(try_cast(&mut runner, instant), "a instantânea");
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.state().players[0].life, 23, "a instantânea resolveu");
+    runner.state().objects[&instant].zone
+}
+
+#[test]
+fn narset_minus_two_gives_rebound_to_the_next_spell_from_hand() {
+    assert_eq!(narset_rebound(true), Zone::Exile);
+}
+
+#[test]
+fn without_narset_the_instant_goes_to_the_graveyard() {
+    assert_eq!(narset_rebound(false), Zone::Graveyard);
+}

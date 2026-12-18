@@ -4909,7 +4909,20 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
         return Some(clause);
     }
 
-    let combined_filter = extract_when_next_spell_filter(condition_fragment)?;
+    // Fork (MagicFinder) — CR 601.2a: "… spell from your hand this turn"
+    // (Narset Transcendent) narrows the next cast to one that began in the
+    // hand; the spell's cast-origin stamp carries it.
+    let combined_filter = match condition_fragment.strip_suffix(" from your hand") {
+        Some(payload) => TargetFilter::And {
+            filters: vec![
+                extract_when_next_spell_filter(payload)?,
+                TargetFilter::Typed(TypedFilter::default().properties(vec![
+                    FilterProp::CastFromZone { zone: Zone::Hand },
+                ])),
+            ],
+        },
+        None => extract_when_next_spell_filter(condition_fragment)?,
+    };
 
     // Build a SpellCast trigger definition with the combined filter
     let mut trigger_def = crate::types::ability::TriggerDefinition::new(TriggerMode::SpellCast);
