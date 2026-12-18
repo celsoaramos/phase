@@ -902,6 +902,14 @@ fn is_static_compound_pattern(lower: &str) -> bool {
     ) {
         return true;
     }
+    // CR 122.1: "… from among cards you own in exile with croak counters on
+    // them" (Grolnok, the Omnivore) — the counter-keyed exile pool.
+    if scan_contains(lower, "play lands and cast spells from among cards")
+        && scan_contains(lower, " in exile with ")
+        && scan_contains(lower, "counters on them")
+    {
+        return true;
+    }
     // CR 117.1c + CR 113.6b: Evendo-class compact persistent exile-play
     // permission. Like the Matrix form above, this may be preceded by timing
     // and condition qualifiers.

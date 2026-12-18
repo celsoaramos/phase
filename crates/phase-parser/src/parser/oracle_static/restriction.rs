@@ -4212,17 +4212,34 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
 
     // Core permission phrase. CR 305.1: "play" lowers to Play mode (lands are
     // played, non-land cards are cast). CR 601.2a: "cast" lowers to Cast —
-    // spell-cast only. No "play lands and cast spells" long form: no printed
-    // counter-keyed permission uses it.
+    // spell-cast only. The "play lands and cast spells from among" long form
+    // (Grolnok) is Play too.
     let (rest, play_mode) = alt((
-        value(CardPlayMode::Play, tag::<_, _, OracleError<'_>>("play ")),
+        // "play lands and cast spells from among cards you own in exile with
+        // croak counters on them" (Grolnok, the Omnivore) — the long form.
+        value(
+            CardPlayMode::Play,
+            tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
+        ),
+        value(CardPlayMode::Play, tag("play ")),
         value(CardPlayMode::Cast, tag("cast ")),
     ))
     .parse(rest)
     .ok()?;
 
     // CR 406.2: split the affected filter text from the zone anchor riders.
-    let (_, (filter_text, trailing)) = nom_primitives::split_once_on(rest, " from exile").ok()?;
+    // The long form names the zone inside the filter ("cards you own in exile
+    // with croak counters on them"); the filter is the text around it.
+    let in_exile_filter;
+    let (filter_text, trailing) = match nom_primitives::split_once_on(rest, " from exile") {
+        Ok((_, pair)) => pair,
+        Err(_) => {
+            let (_, (head, tail)) = nom_primitives::split_once_on(rest, " in exile").ok()?;
+            let tail = tail.trim_end().trim_end_matches('.');
+            in_exile_filter = format!("{head}{tail}");
+            (in_exile_filter.as_str(), "")
+        }
+    };
 
     // CR 108.3 + CR 109.5 + CR 122.1: one call builds the complete affected
     // filter — "cards you don't own with stash counters on them" lowers to

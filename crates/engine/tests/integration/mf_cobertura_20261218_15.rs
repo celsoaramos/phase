@@ -1328,3 +1328,36 @@ fn attempted_murder_splits_dice_between_crows_and_the_target() {
 fn attempted_murder_with_x_zero_does_nothing() {
     assert_eq!(attempted_murder(0), (0, 0));
 }
+
+// ── Grolnok, the Omnivore ────────────────────────────────────────────────────
+// CR 122.1: "You may play lands and cast spells from among cards you own in
+// exile with croak counters on them."
+
+const GROLNOK: &str = "Whenever a Frog you control attacks, mill three cards.\nWhenever a permanent card is put into your graveyard from your library, exile it with a croak counter on it.\nYou may play lands and cast spells from among cards you own in exile with croak counters on them.";
+
+/// Can P0 cast its exiled creature card?
+fn grolnok_offers(croak: u32) -> bool {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Grolnok, the Omnivore", 3, 3, GROLNOK);
+    let frog = s
+        .add_creature_to_exile(P0, "Sapo Exilado", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    s.with_counter(frog, CounterType::Generic("croak".to_string()), croak);
+    let runner = s.build();
+    engine::ai_support::legal_actions(runner.state())
+        .iter()
+        .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == frog))
+}
+
+#[test]
+fn grolnok_lets_you_cast_a_croaked_exiled_card() {
+    assert!(grolnok_offers(1));
+}
+
+#[test]
+fn grolnok_ignores_exiled_cards_without_croak() {
+    assert!(!grolnok_offers(0));
+}
