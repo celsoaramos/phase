@@ -4882,9 +4882,16 @@ pub(super) fn try_parse_type_setting(text: &str) -> Option<AbilityDefinition> {
     let lower = text.to_lowercase();
     let lower = lower.trim_end_matches('.');
 
-    let (type_name, _) = alt((tag::<_, _, OracleError<'_>>("it's a "), tag("it's an ")))
-        .parse(lower)
-        .ok()?;
+    // "They're an artifact" is the same instruction for a plural-named object
+    // (Tom, Bert, and William).
+    let (type_name, _) = alt((
+        tag::<_, _, OracleError<'_>>("it's a "),
+        tag("it's an "),
+        tag("they're a "),
+        tag("they're an "),
+    ))
+    .parse(lower)
+    .ok()?;
 
     let type_name = type_name.trim();
     let capitalized = format!("{}{}", type_name[..1].to_uppercase(), &type_name[1..]);

@@ -11028,6 +11028,9 @@ enum DiesEventObjectPronoun {
     It,
     He,
     She,
+    /// A plural-named single object ("When ~ die, if they were a creature" —
+    /// Tom, Bert, and William) or a plural subject. Takes "were".
+    They,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11049,22 +11052,36 @@ fn parse_gendered_dies_event_object_condition<'a>(
         value(DiesEventObjectPronoun::It, tag("it ")),
         value(DiesEventObjectPronoun::He, tag("he ")),
         value(DiesEventObjectPronoun::She, tag("she ")),
+        value(DiesEventObjectPronoun::They, tag("they ")),
     ))
     .parse(rest)?;
-    let (rest, polarity) = alt((
-        value(PastCopulaPolarity::Negative, tag("wasn't ")),
-        value(PastCopulaPolarity::Negative, tag("wasn’t ")),
-        value(PastCopulaPolarity::Negative, tag("was not ")),
-        value(PastCopulaPolarity::Positive, tag("was ")),
-    ))
-    .parse(rest)?;
+    let (rest, polarity) = if pronoun == DiesEventObjectPronoun::They {
+        alt((
+            value(PastCopulaPolarity::Negative, tag("weren't ")),
+            value(PastCopulaPolarity::Negative, tag("weren’t ")),
+            value(PastCopulaPolarity::Negative, tag("were not ")),
+            value(PastCopulaPolarity::Positive, tag("were ")),
+        ))
+        .parse(rest)?
+    } else {
+        alt((
+            value(PastCopulaPolarity::Negative, tag("wasn't ")),
+            value(PastCopulaPolarity::Negative, tag("wasn’t ")),
+            value(PastCopulaPolarity::Negative, tag("was not ")),
+            value(PastCopulaPolarity::Positive, tag("was ")),
+        ))
+        .parse(rest)?
+    };
     let (descriptor, _) = alt((tag("an "), tag("a "))).parse(rest)?;
 
-    // All three pronouns name the same grammatical role here: the object whose
+    // All four pronouns name the same grammatical role here: the object whose
     // death produced the zone-change event. Keeping the axis typed and matched
     // exhaustively prevents a future pronoun from silently inheriting it.
     match pronoun {
-        DiesEventObjectPronoun::It | DiesEventObjectPronoun::He | DiesEventObjectPronoun::She => {}
+        DiesEventObjectPronoun::It
+        | DiesEventObjectPronoun::He
+        | DiesEventObjectPronoun::She
+        | DiesEventObjectPronoun::They => {}
     }
 
     let (filter, rest) = parse_type_phrase_folding(descriptor);

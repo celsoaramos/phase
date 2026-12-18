@@ -754,3 +754,48 @@ fn chandra_pyromaster_ultimate_casts_three_copies() {
 fn chandra_pyromaster_ultimate_without_instants_does_nothing() {
     assert_eq!(chandra_ultimate(false), 0);
 }
+
+// ── Tom, Bert, and William ──────────────────────────────────────────────────
+// CR 603.4 + CR 603.10a: "When ~ die, if they were a creature, return them to
+// the battlefield. They're an artifact." The plural copula reads the dying
+// object's last-known types; the returned object is an artifact, not a
+// creature, so dying again does not return it.
+
+const TBW_ORACLE: &str = "{1}, Sacrifice another creature: Draw cards equal to the sacrificed creature's power, then discard a card.\nWhen ~ die, if they were a creature, return them to the battlefield. They're an artifact. (They're no longer a creature.)";
+
+fn tbw_dies_twice() -> (Zone, bool, bool, Zone) {
+    use engine::game::scenario::GameScenario;
+    use engine::types::card_type::CoreType;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let tbw = scenario
+        .add_creature_from_oracle(P0, "Tom, Bert, and William", 4, 4, TBW_ORACLE)
+        .id();
+    let doom_a = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom A", false, "Destroy target permanent.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let doom_b = scenario
+        .add_spell_to_hand_from_oracle(P0, "Doom B", false, "Destroy target permanent.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+
+    let first = runner.cast(doom_a).target_objects(&[tbw]).resolve();
+    let zone_after_first = first.zone_of(tbw);
+    let types = &first.state().objects[&tbw].card_types.core_types;
+    let artifact = types.contains(&CoreType::Artifact);
+    let creature = types.contains(&CoreType::Creature);
+
+    let second = runner.cast(doom_b).target_objects(&[tbw]).resolve();
+    (zone_after_first, artifact, creature, second.zone_of(tbw))
+}
+
+#[test]
+fn tom_bert_and_william_return_once_as_an_artifact() {
+    assert_eq!(
+        tbw_dies_twice(),
+        (Zone::Battlefield, true, false, Zone::Graveyard),
+        "returned as a noncreature artifact; dying as an artifact does not return them"
+    );
+}
