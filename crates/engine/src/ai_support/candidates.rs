@@ -1548,7 +1548,9 @@ pub fn candidate_actions_broad_with_probe(
             // "any number" (Metalworker) admits every subset, which the shared
             // any-size enumerator covers with none, all, and each single card.
             let mut variants = match cardinality {
-                ObjectSelectionCardinality::Exactly { count } => {
+                // A random pick is never prompted; read as its exact count.
+                ObjectSelectionCardinality::Exactly { count }
+                | ObjectSelectionCardinality::AtRandom { count } => {
                     select_cards_variants(*player, cards, Some(*count as usize))
                 }
                 ObjectSelectionCardinality::AnyNumber => {

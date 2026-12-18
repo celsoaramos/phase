@@ -130,3 +130,101 @@ fn khorvaths_fury_friend_refills_and_foe_takes_hand_size_damage() {
 fn khorvaths_fury_swapped_labels_swap_the_outcome() {
     assert_eq!(khorvaths_fury(false), (2, 18, 4, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Chaos Defiler — "Battle Cannon — When this creature enters or dies, for each
+// opponent, choose a nonland permanent that player controls. Destroy one of them
+// chosen at random."
+// ---------------------------------------------------------------------------
+
+const CHAOS_DEFILER: &str = "Trample\nBattle Cannon — When this creature enters or dies, for each opponent, choose a nonland permanent that player controls. Destroy one of them chosen at random.";
+
+/// Três jogadores. P1 e P2 têm um "Alvo" e um "Resto" cada. Ao entrar, P0
+/// escolhe o Alvo de cada oponente. Devolve (alvos destruídos, restos destruídos).
+fn chaos_defiler_enters(seed: u64) -> (usize, usize) {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let alvos = [
+        s.add_creature(P1, "Alvo de P1", 1, 1).id(),
+        s.add_creature(P2, "Alvo de P2", 1, 1).id(),
+    ];
+    let restos = [
+        s.add_creature(P1, "Resto de P1", 1, 1).id(),
+        s.add_creature(P2, "Resto de P2", 1, 1).id(),
+    ];
+    let defiler = s
+        .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, defiler), "conjura");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| alvos.contains(id))
+                    .expect("o Alvo do oponente é escolhível");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe o Alvo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            // A ordem em que os oponentes são percorridos não importa aqui.
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let gone = |ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| !runner.state().battlefield.contains(id))
+            .count()
+    };
+    (gone(&alvos), gone(&restos))
+}
+
+/// CR 701.8a: das duas permanentes escolhidas, exatamente uma é destruída, ao
+/// acaso; as não escolhidas ficam. Várias sementes cobrem os dois sorteios.
+#[test]
+fn chaos_defiler_destroys_exactly_one_chosen_permanent() {
+    for seed in 0..6 {
+        assert_eq!(chaos_defiler_enters(seed), (1, 0), "semente {seed}");
+    }
+}
+
+/// Controle: o sorteio não é fixo — entre as sementes, cada oponente perde o
+/// seu Alvo pelo menos uma vez.
+#[test]
+fn chaos_defiler_random_pick_varies_between_opponents() {
+    const P2: PlayerId = PlayerId(2);
+    let mut lost = std::collections::HashSet::new();
+    for seed in 0..12 {
+        let mut s = GameScenario::new_n_player(3, seed);
+        s.at_phase(Phase::PreCombatMain);
+        let a1 = s.add_creature(P1, "Alvo de P1", 1, 1).id();
+        let a2 = s.add_creature(P2, "Alvo de P2", 1, 1).id();
+        let defiler = s
+            .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        assert!(try_cast(&mut runner, defiler), "conjura");
+        resolve_stack(&mut runner);
+        for (who, id) in [(P1, a1), (P2, a2)] {
+            if !runner.state().battlefield.contains(&id) {
+                lost.insert(who);
+            }
+        }
+    }
+    assert_eq!(lost.len(), 2, "{lost:?}");
+}
