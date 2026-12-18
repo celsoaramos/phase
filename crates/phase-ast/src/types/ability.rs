@@ -32818,6 +32818,9 @@ pub enum CopyRetargetPermission {
     /// creatures"). No player choice — the member-driven `repeat_for` loop binds
     /// the target before the copy is created.
     RetargetEachCopyToIterationMember,
+    /// CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
+    /// object target becomes the ability's source. No player choice.
+    RetargetToSource,
 }
 
 /// CR 611.2c: Which of a donor object's abilities a resolution-time

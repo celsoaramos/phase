@@ -1087,3 +1087,69 @@ fn all_hallows_eve_waits_while_screams_remain() {
         (Zone::Exile, Zone::Graveyard, Zone::Graveyard)
     );
 }
+
+// ── Ivy, Gleeful Spellthief ──────────────────────────────────────────────────
+// CR 707.10d: "Whenever a player casts a spell that targets only a single
+// creature other than Ivy, you may copy that spell. The copy targets Ivy."
+
+const IVY: &str = "Flying\nWhenever a player casts a spell that targets only a single creature other than Ivy, Gleeful Spellthief, you may copy that spell. The copy targets Ivy, Gleeful Spellthief.";
+
+/// (Ivy's power, the targeted creature's power) after P1's +3/+3 resolves.
+fn ivy_pump(accept: bool) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ivy = s
+        .add_creature_from_oracle(P0, "Ivy, Gleeful Spellthief", 2, 1, IVY)
+        .id();
+    let theirs = s.add_creature(P1, "Deles", 2, 2).id();
+    let pump = s
+        .add_spell_to_hand_from_oracle(
+            P1,
+            "Crescer",
+            true,
+            "Target creature gets +3/+3 until end of turn.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    let card_id = runner.state().objects[&pump].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: pump,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("P1 conjura");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let decide = actions.iter().find(|a| {
+            matches!(a, GameAction::DecideOptionalEffect { accept: x, .. } if *x == accept)
+        });
+        let action = match (&st.waiting_for, decide) {
+            (_, Some(a)) => a.clone(),
+            (WaitingFor::TargetSelection { .. }, _) => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(theirs)),
+            },
+            (WaitingFor::Priority { .. }, _) => GameAction::PassPriority,
+            _ => actions.into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (power_of(&runner, ivy), power_of(&runner, theirs))
+}
+
+#[test]
+fn ivy_copies_the_spell_onto_herself() {
+    assert_eq!(ivy_pump(true), (5, 5));
+}
+
+#[test]
+fn ivy_declined_leaves_the_spell_alone() {
+    assert_eq!(ivy_pump(false), (2, 5));
+}

@@ -347,6 +347,25 @@ fn prepare_from_source(
         kind: copy_kind,
     };
 
+    // CR 707.10d: "The copy targets ~" (Ivy, Gleeful Spellthief) — the copy's
+    // object target is the ability's source; no controller choice.
+    if matches!(
+        ability.effect,
+        Effect::CopySpell {
+            retarget: CopyRetargetPermission::RetargetToSource,
+            ..
+        }
+    ) && state.objects.contains_key(&ability.source_id)
+    {
+        let source_pin = state
+            .objects
+            .get(&ability.source_id)
+            .map(ObjectIncarnationRef::from_object);
+        if let Some(copy_ability) = entry.ability_mut() {
+            rewrite_copy_spell_object_targets(copy_ability, ability.source_id, source_pin);
+        }
+    }
+
     // CR 707.10d: Zada — each copy is put on the stack targeting the current
     // iteration member; no controller choice to change targets.
     if matches!(
