@@ -649,15 +649,11 @@ fn transcendent_dragon_exiles_the_spell_it_countered() {
     );
 }
 
-/// R5 — known-gap pin, not a correctness claim. By CR 608.2c the controller may
-/// then cast the exiled spell free; the counter rider branch drops the
-/// `ContinuationStep` tail that says so (`counter_exile_rider_runs_tail`), and
-/// coverage reports the same tail as the `counter_exile_rider_tail_dropped`
-/// resolver gap. This pins that the runtime agrees with that gap: with every
-/// optional accepted, the cast is NOT offered. The change that makes the cast
-/// run inverts this test. Precedent: `devious_cover_up_tail_is_parsed_but_inert`.
-#[test]
-fn transcendent_dragon_does_not_run_the_cast_coverage_reports_as_a_gap() {
+/// R5 — CR 608.2c: ", then you may cast it without paying its mana cost"
+/// continues the exile rider, so the controller may cast the exiled spell
+/// free. Accepting casts it from exile and it resolves; declining leaves it in
+/// exile.
+fn transcendent_dragon_counter_and_cast(accept: bool) -> (bool, Zone, bool) {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let divination = scenario
@@ -671,26 +667,39 @@ fn transcendent_dragon_does_not_run_the_cast_coverage_reports_as_a_gap() {
     let mut runner = scenario.build();
 
     let mut pending = runner.cast(divination).commit();
-    let outcome = pending
-        .cast(dragon)
-        .target_objects(&[divination])
-        .accept_optional()
-        .resolve();
+    let cast = pending.cast(dragon).target_objects(&[divination]);
+    let outcome = if accept {
+        cast.accept_optional().resolve()
+    } else {
+        cast.decline_optional().resolve()
+    };
 
     // Reach guard: the counter ran and its exile rider moved Divination.
     assert!(countered(outcome.events(), divination));
-    assert_eq!(outcome.zone_of(divination), Zone::Exile);
-    assert!(
-        !moved(outcome.events(), divination, Zone::Exile, Zone::Stack),
-        "the exiled spell is not cast"
-    );
-    assert!(!resolved(outcome.events(), EffectKind::CastFromZone));
-    assert!(!resolved_from(
-        outcome.events(),
-        EffectKind::Draw,
-        divination
-    ));
     assert_eq!(outcome.zone_of(dragon), Zone::Battlefield);
+    (
+        moved(outcome.events(), divination, Zone::Exile, Zone::Stack),
+        outcome.zone_of(divination),
+        resolved_from(outcome.events(), EffectKind::Draw, divination),
+    )
+}
+
+#[test]
+fn transcendent_dragon_casts_the_exiled_spell_when_accepted() {
+    assert_eq!(
+        transcendent_dragon_counter_and_cast(true),
+        (true, Zone::Graveyard, true),
+        "the exiled Divination is cast free and resolves"
+    );
+}
+
+#[test]
+fn transcendent_dragon_leaves_the_spell_exiled_when_declined() {
+    assert_eq!(
+        transcendent_dragon_counter_and_cast(false),
+        (false, Zone::Exile, false),
+        "declining the free cast leaves Divination in exile"
+    );
 }
 
 /// R4 — CR 608.2n: accepting the free cast leaves the enchantment in play and

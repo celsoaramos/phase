@@ -12852,14 +12852,11 @@ mod tests {
     }
 
     /// CR 608.2c + CR 614.1a: Transcendent Dragon's ", then you may cast it without
-    /// paying its mana cost" tail on its counter-rider is parsed but dropped at
-    /// runtime. Loaded from the checked-in export, so the face carries its printed
-    /// Flash, Flying and Dragon subtype, the deck coverage summary lists it as
-    /// unsupported for exactly that resolver gap (issue #9972).
+    /// paying its mana cost" tail on its counter-rider runs, so the deck coverage
+    /// summary counts it as supported. Loaded from the checked-in export, so the
+    /// face carries its printed Flash, Flying and Dragon subtype (issue #9972).
     #[test]
-    fn deck_coverage_marks_transcendent_dragon_resolver_gap_unsupported() {
-        use crate::game::coverage::ParseCategory;
-
+    fn deck_coverage_marks_transcendent_dragon_supported() {
         let db = crate::test_support::shared_card_db();
         let face = db
             .get_face_by_name("Transcendent Dragon")
@@ -12875,37 +12872,16 @@ mod tests {
             .coverage
             .expect("coverage present");
         assert_eq!(coverage.total_unique, 2);
-        assert_eq!(coverage.supported_unique, 1);
-        assert_eq!(coverage.unsupported_cards.len(), 1);
-        let unsupported = &coverage.unsupported_cards[0];
-        assert_eq!(unsupported.name, "Transcendent Dragon");
         assert_eq!(
-            unsupported.gaps,
-            vec!["ResolverFeature:structural:counter_exile_rider_tail_dropped".to_string()],
-            "the dropped tail is the only gap"
+            coverage.supported_unique, 2,
+            "unsupported: {:?}",
+            coverage
+                .unsupported_cards
+                .iter()
+                .map(|c| (&c.name, &c.gaps))
+                .collect::<Vec<_>>()
         );
-        // Reach guard: the public row carries the printed Flash and Flying.
-        for keyword in ["Flash", "Flying"] {
-            assert!(
-                unsupported.parse_details.iter().any(|item| {
-                    item.category == ParseCategory::Keyword
-                        && item.label == keyword
-                        && item.supported
-                }),
-                "{keyword} must reach the public parse details"
-            );
-        }
-        // The nested Counter item sits under the enters trigger.
-        assert!(
-            unsupported.parse_details.iter().any(|item| {
-                item.category == ParseCategory::Trigger
-                    && item.label == "ChangesZone"
-                    && item.children.iter().any(|child| {
-                        child.category == ParseCategory::Ability && child.label == "Counter"
-                    })
-            }),
-            "the enters trigger and its counter must reach the parse details"
-        );
+        assert!(coverage.unsupported_cards.is_empty());
     }
 
     /// Deck coverage reads the database subtype lexicon, the same one the report

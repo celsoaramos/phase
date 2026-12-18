@@ -30481,16 +30481,23 @@ fn counter_tail_family_has_runtime_evidence(effect: &Effect) -> bool {
 /// CR 608.2c + CR 614.1a (issue #8762): does the counter rider branch in
 /// [`resolve_chain_body`] run `link`/`effect`, the link hung directly after a
 /// counter's graveyard-exile rider? It runs a `SequentialSibling` tail whose
-/// family [`counter_tail_family_has_runtime_evidence`] admits, and drops every
-/// other tail: an unadmitted family (Devious Cover-Up's `ChangeZone`), or a
-/// `ContinuationStep` link (Transcendent Dragon's ", then you may cast it").
+/// family [`counter_tail_family_has_runtime_evidence`] admits, and a
+/// `ContinuationStep` cast of the exiled card (Transcendent Dragon's ", then you
+/// may cast it"); it drops every other tail (Devious Cover-Up's `ChangeZone`).
 /// Coverage reads the same answer (`coverage::counter_exile_rider_drops_its_tail`),
 /// so a tail this drops is reported as a resolver gap. Asked of the link's
 /// fields because the resolver holds a `ResolvedAbility` and coverage an
 /// `AbilityDefinition` (the same convention as
 /// `types::ability::is_graveyard_exile_rider_subability`).
 pub(crate) fn counter_exile_rider_runs_tail(link: SubAbilityLink, effect: &Effect) -> bool {
-    link == SubAbilityLink::SequentialSibling && counter_tail_family_has_runtime_evidence(effect)
+    match link {
+        SubAbilityLink::SequentialSibling => counter_tail_family_has_runtime_evidence(effect),
+        // CR 608.2c: ", then you may cast it" (Transcendent Dragon) continues the
+        // rider's own sentence. The tail inherits only the targets the rider
+        // actually exiled (`exile_rider_countered_ids`), so where nothing was
+        // countered and exiled the cast finds no card.
+        SubAbilityLink::ContinuationStep => matches!(effect, Effect::CastFromZone { .. }),
+    }
 }
 
 /// CR 118.12: the payment origin a chain body took from its drained head.
@@ -48143,10 +48150,10 @@ mod tests {
         );
     }
 
-    /// Issue #8762: the counter rider branch runs a tail only when it is a
-    /// `SequentialSibling` link of an admitted family — both axes, so coverage
-    /// (which reads the same authority) reports exactly the tails the branch
-    /// drops. Effects lifted from `client/public/card-data.json`; Transcendent
+    /// Issue #8762: the counter rider branch runs a `SequentialSibling` tail of an
+    /// admitted family, or a `ContinuationStep` cast of the exiled card — both
+    /// axes, so coverage (which reads the same authority) reports exactly the
+    /// tails the branch drops. Effects lifted from `client/public/card-data.json`; Transcendent
     /// Dragon's tail is its ", then you may cast it" `CastFromZone`.
     #[test]
     fn counter_exile_rider_runs_only_an_admitted_sequential_tail() {
@@ -48179,8 +48186,15 @@ mod tests {
                 counter_exile_rider_runs_tail(SubAbilityLink::SequentialSibling, admitted),
                 "a sequential {family} tail runs"
             );
+        }
+        // Transcendent Dragon's ", then you may cast it" continues the rider.
+        assert!(counter_exile_rider_runs_tail(
+            SubAbilityLink::ContinuationStep,
+            &cast
+        ));
+        for (family, refused) in [("Scry", &scry), ("GenericEffect", &generic)] {
             assert!(
-                !counter_exile_rider_runs_tail(SubAbilityLink::ContinuationStep, admitted),
+                !counter_exile_rider_runs_tail(SubAbilityLink::ContinuationStep, refused),
                 "a continuation-step {family} tail is dropped"
             );
         }

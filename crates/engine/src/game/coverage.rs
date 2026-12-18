@@ -11792,9 +11792,7 @@ impl StructuralFeature {
             // outside both can never match any source and the grant does nothing.
             InertProtectionQualityGrant => FeatureSupport::Unhandled,
             // MEASURED UNHANDLED: `counter_rider_tail_8762::devious_cover_up_tail_is_parsed_but_inert`
-            // (the graveyard is untouched) and
-            // `event_source_lift_referent_stops::transcendent_dragon_does_not_run_the_cast_coverage_reports_as_a_gap`
-            // (Transcendent Dragon's cast is never offered).
+            // (the graveyard is untouched).
             CounterExileRiderTailDropped => FeatureSupport::Unhandled,
             // MEASURED UNHANDLED: `damage_substitution_replacements`
             // (`a_batch_keeps_a_shared_shield_for_the_players_choice`: Mending Hands meets the
@@ -18042,11 +18040,11 @@ mod tests {
 
     /// CR 608.2c + CR 614.1a: coverage reports a counter's exile-rider tail as a
     /// resolver gap exactly when the resolver drops it
-    /// (`effects::counter_exile_rider_runs_tail`). Transcendent Dragon's
-    /// `ContinuationStep` cast and Devious Cover-Up's unadmitted `ChangeZone`
-    /// carry the tag; the admitted tails (Spelljack, No Escape, Delay,
-    /// Thranduil's Decree, Kheru Spellsnatcher) and the tail-less riders (Force
-    /// of Negation, Dissipate) do not.
+    /// (`effects::counter_exile_rider_runs_tail`). Devious Cover-Up's unadmitted
+    /// `ChangeZone` carries the tag; the admitted tails (Transcendent Dragon's
+    /// continuation cast, Spelljack, No Escape, Delay, Thranduil's Decree, Kheru
+    /// Spellsnatcher) and the tail-less riders (Force of Negation, Dissipate) do
+    /// not.
     #[test]
     fn counter_exile_rider_tail_the_resolver_drops_is_a_coverage_gap() {
         const TAG: &str = "structural:counter_exile_rider_tail_dropped";
@@ -18056,7 +18054,7 @@ mod tests {
                 TRANSCENDENT_DRAGON_ORACLE,
                 &["Flash", "Flying"],
                 &["Creature"],
-                true,
+                false,
             ),
             (
                 "Devious Cover-Up",
@@ -18442,12 +18440,11 @@ mod tests {
     }
 
     /// CR 608.2c + CR 614.1a: the card-level verdict. Transcendent Dragon's
-    /// "exile it instead" is represented (the rider), so it reports no swallowed
-    /// clause; its ", then you may cast it without paying its mana cost" is a
-    /// `ContinuationStep` tail the counter rider branch drops, so the card is
-    /// unsupported with exactly that resolver gap.
+    /// "exile it instead" is represented (the rider), and its ", then you may
+    /// cast it without paying its mana cost" is a `ContinuationStep` cast the
+    /// counter rider branch runs, so the card reports no gap.
     #[test]
-    fn transcendent_dragon_reports_its_dropped_counter_rider_tail() {
+    fn transcendent_dragon_reports_no_counter_rider_gap() {
         let face = counter_rider_face(
             "Transcendent Dragon",
             TRANSCENDENT_DRAGON_ORACLE,
@@ -18471,30 +18468,15 @@ mod tests {
             .iter()
             .map(|gap| gap.handler.as_str())
             .collect();
-        assert!(
-            !card.supported,
-            "the dropped free cast must leave the card unsupported; gaps: {gaps:?}"
-        );
-        assert_eq!(
-            gaps,
-            ["ResolverFeature:structural:counter_exile_rider_tail_dropped"],
-            "the dropped tail is the only gap — in particular no Swallow:Replacement_Instead"
-        );
+        assert!(card.supported, "the free cast runs; gaps: {gaps:?}");
+        assert!(gaps.is_empty(), "no gap expected: {gaps:?}");
 
         // Deck coverage authority (card_face_gaps and card_face_coverage) must agree
         // with analyze_coverage (issue #9972).
         let face_gaps = card_face_gaps(&face);
-        assert_eq!(
-            face_gaps,
-            vec!["ResolverFeature:structural:counter_exile_rider_tail_dropped".to_string()],
-            "card_face_gaps must report the resolver feature gap, agreeing with analyze_coverage"
-        );
+        assert!(face_gaps.is_empty(), "card_face_gaps: {face_gaps:?}");
         let coverage = card_face_coverage(&face);
-        assert!(
-            !coverage.is_supported(),
-            "card_face_coverage must mark the face unsupported"
-        );
-        assert_eq!(coverage.gap_handlers(), face_gaps);
+        assert!(coverage.is_supported());
     }
 
     /// The review's "execute/decline" half: the visitor yields decline bodies
