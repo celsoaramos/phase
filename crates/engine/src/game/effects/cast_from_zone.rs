@@ -952,6 +952,26 @@ fn resolve_as_caster(
         return Ok(());
     }
 
+    // CR 115.1 + CR 608.2g: an untargeted pick made while the ability resolves
+    // ("you may cast a spell with mana value 2 or less from your hand" — Kari
+    // Zev's Expertise, Baral's Expertise) names no card. An id the chain seam
+    // inherited from an earlier instruction's target (the creature the
+    // Expertise just stole) is not a candidate: only cards in the pick's own
+    // zone are, and with none left the pick opens below.
+    if ability.target_choice_timing == crate::types::ability::TargetChoiceTiming::Resolution {
+        if let Some(pick_zone) = target_filter
+            .extract_in_zone()
+            .filter(|zone| *zone == Zone::Hand || is_free_immediate_graveyard_pick(ability))
+        {
+            target_ids.retain(|id| {
+                state
+                    .objects
+                    .get(id)
+                    .is_some_and(|object| object.zone == pick_zone)
+            });
+        }
+    }
+
     // CR 601.2c + CR 608.2g: the head slot of a multi-slot free cast (Finale of
     // Promise) resolves every slot of its instruction as one cast window.
     let slot_links = cast_slot_group(ability);
