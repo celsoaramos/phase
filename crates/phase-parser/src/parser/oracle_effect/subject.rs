@@ -5018,7 +5018,26 @@ fn parse_subject_application_for(
     // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
     // previously mentioned object in the same effect sequence. Strip "that " and parse
     // the remainder as a type phrase. Covers all "that [type]" patterns generically.
-    if let Ok((rest_subject, _)) = tag::<_, _, OracleError<'_>>("that ").parse(lower.as_str()) {
+    // CR 608.2k: inside a trigger effect with no earlier declared or chosen
+    // object, the definite "the creature" names the object the trigger
+    // condition referred to, exactly like "that creature" (Pact Weapon:
+    // "Whenever equipped creature attacks, draw a card and reveal it. The
+    // creature gets +X/+X …"). With an earlier target in the chain it keeps
+    // the parent-target reading below.
+    let definite_trigger_creature = ctx.subject.is_some()
+        && ctx.chain_declared_object_target.is_none()
+        && ctx.chain_prior_chosen_target.is_none()
+        && all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+            .parse(lower.as_str())
+            .is_ok();
+    let that_determiner = if definite_trigger_creature {
+        Ok(("creature", ()))
+    } else {
+        tag::<_, _, OracleError<'_>>("that ")
+            .parse(lower.as_str())
+            .map(|(rest, _)| (rest, ()))
+    };
+    if let Ok((rest_subject, _)) = that_determiner {
         // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
         // previously mentioned object in the same effect sequence. Strip "that " and parse
         // the remainder as a type phrase. Covers all "that [type]" patterns generically.
