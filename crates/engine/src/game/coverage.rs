@@ -31825,11 +31825,11 @@ mod typed_protection_fence_tests {
             !features_of(&spare).contains_key(TAG),
             "the non-Human grant is read and must not be flagged {TAG}"
         );
-        // CR 810: "creatures your opponents control" needs the team topology the
-        // protection check lacks, so the opponent-controller quality stays raw
-        // text and flagged.
+        // Fork (MagicFinder) — CR 102.3 + CR 810: "creatures your opponents
+        // control" is read against the bearer, whose `is_opponent` is
+        // team-aware, so the opponent-controller quality is not flagged.
         assert!(
-            features_of(&parsed_face(
+            !features_of(&parsed_face(
                 // Printed text of Crypsis.
                 "Synthetic Opponent-Controller Quality Face",
                 "Target creature you control gains protection from creatures your opponents control until end of turn. Untap it.",
@@ -31838,7 +31838,7 @@ mod typed_protection_fence_tests {
                 &[],
             ))
             .contains_key(TAG),
-            "an opponent-controller quality is not team-aware and must stay flagged"
+            "an opponent-controller quality is read against the bearer"
         );
         // Reach guard: a quality that stays raw text is still flagged.
         let features = features_of(&parsed_face(
@@ -31957,11 +31957,16 @@ mod typed_protection_fence_tests {
         )));
         // Unreadable parts.
         for unreadable in [
+            // A fixed counter test is read (Geyadrone Dihada); a dynamic
+            // threshold still reads state.
             TypedFilter {
                 properties: vec![FilterProp::Counters {
                     counters: CounterMatch::OfType(CounterType::Plus1Plus1),
                     comparator: Comparator::GE,
-                    count: QuantityExpr::Fixed { value: 1 },
+                    count: QuantityExpr::Offset {
+                        inner: Box::new(QuantityExpr::Fixed { value: 1 }),
+                        offset: 0,
+                    },
                 }],
                 ..creature()
             },

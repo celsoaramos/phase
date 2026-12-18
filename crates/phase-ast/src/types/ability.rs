@@ -32292,6 +32292,15 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
                 | QuantityExpr::Difference { .. }
                 | QuantityExpr::Max { .. },
         } => ProtectionSourceRead::Unsupported,
+        // Fork (MagicFinder) — CR 702.16a + CR 122.1: "Protection from permanents
+        // with corruption counters on them" (Geyadrone Dihada). The source's
+        // counters are held by both the live object and its LKI snapshot
+        // (CR 608.2h), so a fixed-count counter test is readable.
+        FilterProp::Counters {
+            counters: _,
+            comparator: _,
+            count: QuantityExpr::Fixed { value: _ },
+        } => ProtectionSourceRead::SourceIntrinsic,
         FilterProp::AnyOf { props } => {
             ProtectionSourceRead::all(props.iter().map(nested_filter_prop_protection_read))
         }
@@ -32329,6 +32338,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::WithoutKeyword { .. }
         | FilterProp::WithoutKeywordKind { .. }
         | FilterProp::CanEnchant { .. }
+        // Dynamic counter thresholds still read state.
         | FilterProp::Counters { .. }
         | FilterProp::ManaValueParity { .. }
         | FilterProp::ManaCostIn { .. }

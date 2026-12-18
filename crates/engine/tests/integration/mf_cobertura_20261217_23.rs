@@ -1817,3 +1817,89 @@ fn dune_chanter_makes_owned_lands_deserts_everywhere() {
 fn without_dune_chanter_no_land_is_a_desert() {
     assert_eq!(dune_deserts(false), [false, false, false, false]);
 }
+
+// ---------------------------------------------------------------------------
+// Geyadrone Dihada — "Protection from permanents with corruption counters on
+// them". A proteção era lida, mas o conferidor nunca lia marcador na fonte e a
+// palavra-chave não fazia nada.
+// ---------------------------------------------------------------------------
+
+const GEYADRONE: &str = "Protection from permanents with corruption counters on them\n[+1]: Each opponent loses 2 life and you gain 2 life. Put a corruption counter on up to one other target creature or planeswalker.\n[−3]: Gain control of target creature or planeswalker until end of turn. Untap it and put a corruption counter on it. It gains haste until end of turn.\n[−7]: Gain control of each permanent with a corruption counter on it.";
+
+/// O Atirador de P0 (com ou sem marcador de corrupção) tenta causar 2 de dano
+/// na Geyadrone de P1. Devolve (o alvo foi aceito, lealdade depois).
+fn geyadrone_ping(corrupted: bool) -> (bool, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let protection = engine::parser::parse_oracle_text(
+        GEYADRONE,
+        "Geyadrone Dihada",
+        &["Protection".to_string()],
+        &["Planeswalker".to_string()],
+        &["Dihada".to_string()],
+    )
+    .extracted_keywords
+    .into_iter()
+    .find(|k| matches!(k, engine::types::keywords::Keyword::Protection(_)))
+    .expect("a proteção é lida");
+    let walker = s
+        .add_planeswalker_from_oracle(P1, "Geyadrone Dihada", "Dihada", 4, GEYADRONE)
+        .with_keyword(protection)
+        .id();
+    let shooter = s
+        .add_creature_from_oracle(
+            P0,
+            "Atirador",
+            1,
+            1,
+            "{T}: This creature deals 2 damage to any target.",
+        )
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&shooter).unwrap().summoning_sick = false;
+    if corrupted {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&shooter)
+            .unwrap()
+            .counters
+            .insert(CounterType::Generic("corruption".to_string()), 1);
+    }
+    let index = runner.state().objects[&shooter]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("DealDamage"))
+        .expect("a habilidade");
+    let mut accepted = runner
+        .act(GameAction::ActivateAbility {
+            source_id: shooter,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if accepted && matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        accepted = runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(walker)],
+            })
+            .is_ok();
+    }
+    if accepted {
+        runner.advance_until_stack_empty();
+    }
+    let loyalty = runner.state().objects[&walker].loyalty.unwrap_or(0);
+    (accepted, loyalty)
+}
+
+#[test]
+fn geyadrone_is_protected_from_a_corrupted_source() {
+    assert_eq!(geyadrone_ping(true), (false, 4));
+}
+
+#[test]
+fn geyadrone_takes_damage_from_a_clean_source() {
+    assert_eq!(geyadrone_ping(false), (true, 2));
+}

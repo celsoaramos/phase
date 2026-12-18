@@ -1059,6 +1059,17 @@ pub enum ProtectionSourceRef<'a> {
 }
 
 impl ProtectionSourceRef<'_> {
+    /// CR 122.1 + CR 608.2h: the source's counters, live or last known.
+    pub(crate) fn counters(
+        &self,
+    ) -> Option<&std::collections::HashMap<crate::types::counter::CounterType, u32>> {
+        match self {
+            Self::Live(object) => Some(&object.counters),
+            Self::Lki(lki) => Some(&lki.counters),
+            Self::NameOnly => None,
+        }
+    }
+
     pub(crate) fn core_types(&self) -> &[crate::types::card_type::CoreType] {
         match self {
             Self::Live(object) => &object.card_types.core_types,
@@ -1916,6 +1927,21 @@ fn protection_prop_matches(
             .iter()
             .any(|inner| protection_prop_matches(inner, source)),
         FilterProp::Not { prop } => !protection_prop_matches(prop, source),
+        // Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
+        // "permanents with corruption counters on them".
+        FilterProp::Counters {
+            counters,
+            comparator,
+            count: crate::types::ability::QuantityExpr::Fixed { value },
+        } => source.counters().is_some_and(|map| {
+            let held: u32 = match counters {
+                crate::types::counter::CounterMatch::Any => map.values().sum(),
+                crate::types::counter::CounterMatch::OfType(kind) => {
+                    map.get(kind).copied().unwrap_or(0)
+                }
+            };
+            comparator.evaluate(held as i32, *value)
+        }),
         FilterProp::IsAnyChosenCreatureType
         | FilterProp::PowerEqualsToughness
         | FilterProp::Cmc { .. }
@@ -4973,9 +4999,15 @@ mod typed_protection_quality_tests {
             controller: Some(ControllerRef::Opponent),
             properties: vec![],
         });
+        // Fork (MagicFinder) — CR 102.3: the Opponent axis is read against the
+        // bearer (team-aware `is_opponent`), as Crypsis needs.
         assert!(
-            matches(&opponents, &bearer, ProtectionSourceRef::Live(&other)).is_none(),
-            "the Opponent axis is not team-aware here, so it is never read"
+            matches(&opponents, &bearer, ProtectionSourceRef::Live(&other)).is_some(),
+            "an opponent's creature matches the Opponent axis"
+        );
+        assert!(
+            matches(&opponents, &bearer, ProtectionSourceRef::Live(&own)).is_none(),
+            "the bearer's own creature does not"
         );
     }
 
@@ -4993,6 +5025,32 @@ mod typed_protection_quality_tests {
         );
     }
 
+    /// Fork (MagicFinder) — CR 702.16a + CR 122.1: Geyadrone Dihada's
+    /// "Protection from permanents with corruption counters on them" reads the
+    /// source's counters (live object here; the LKI snapshot holds them too).
+    #[test]
+    fn counter_quality_reads_the_source_counters() {
+        let bearer = object(1, OWNER, &[CoreType::Creature], &[]);
+        let mut source = object(2, OPPONENT, &[CoreType::Creature], &[]);
+        let protection = quality(TypedFilter {
+            type_filters: vec![TypeFilter::Permanent],
+            controller: None,
+            properties: vec![FilterProp::Counters {
+                counters: crate::types::counter::CounterMatch::OfType(
+                    crate::types::counter::CounterType::Generic("corruption".to_string()),
+                ),
+                comparator: Comparator::GE,
+                count: QuantityExpr::Fixed { value: 1 },
+            }],
+        });
+        assert!(matches(&protection, &bearer, ProtectionSourceRef::Live(&source)).is_none());
+        source.counters.insert(
+            crate::types::counter::CounterType::Generic("corruption".to_string()),
+            1,
+        );
+        assert!(matches(&protection, &bearer, ProtectionSourceRef::Live(&source)).is_some());
+    }
+
     /// CR 702.16a: a quality part the protection check cannot read from the source
     /// never matches (the coverage fence flags the same shapes).
     #[test]
@@ -5001,14 +5059,8 @@ mod typed_protection_quality_tests {
         let source = object(2, OPPONENT, &[CoreType::Creature], &["Goblin"]);
         // Safety-shape fixtures, not printed counter-protection claims. The
         // nearest printed intrinsic quality is Ronom Hulk's "Protection from snow".
-        // Counters are unsupported by this reader, even though LKI stores them.
-        let counters = FilterProp::Counters {
-            counters: crate::types::counter::CounterMatch::OfType(
-                crate::types::counter::CounterType::Plus1Plus1,
-            ),
-            comparator: Comparator::GE,
-            count: QuantityExpr::Fixed { value: 1 },
-        };
+        // Tapped status is board state, not a quality this reader holds.
+        let counters = FilterProp::Tapped;
         let snow = FilterProp::HasSupertype {
             value: Supertype::Snow,
         };
