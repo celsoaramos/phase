@@ -20651,10 +20651,19 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
             .as_ref()
             .and_then(|sub| sub.condition.as_ref()),
     );
+    // CR 608.2c: a lingering play permission ("You may play them this turn" —
+    // Bonehoard Dracosaur, between its exile and the "if you exiled a land card
+    // this way" readers) moves nothing, so it is not the instruction the
+    // reader's "this way" names.
     next_head
         && (matches!(
             ability.effect,
-            Effect::GrantCastingPermission { .. } | Effect::Draw { .. }
+            Effect::GrantCastingPermission { .. }
+                | Effect::Draw { .. }
+                | Effect::CastFromZone {
+                    driver: crate::types::ability::CastFromZoneDriver::LingeringPermission { .. },
+                    ..
+                }
         ) || is_this_way_head(ability.condition.as_ref()))
 }
 

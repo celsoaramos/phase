@@ -2276,6 +2276,48 @@ fn snapshot_quantity_ref(
                 .map(|obj| obj.spell_mana_value() as i32);
         }
     }
+    // Fork (MagicFinder) — CR 603.7c + CR 608.2c: "where X is that spell's mana
+    // value" lowers to the event-source scope (`ObjectManaValue { EventSource }`).
+    // At fire time the delayed trigger's own event (a phase beginning) names no
+    // spell, so the ref must be frozen now: from the creating trigger event when
+    // there is one (the cast spell), else — a resolving spell's body, e.g. Plasm
+    // Capture's "Counter target spell. At the beginning of your next first main
+    // phase, add X mana …, where X is that spell's mana value" — from the spell
+    // that body's own text targeted. Without either it stays live, as before.
+    if matches!(
+        qty,
+        QuantityRef::ObjectManaValue {
+            scope: ObjectScope::EventSource,
+        }
+    ) {
+        if let Some(spell_id) = state
+            .current_trigger_event
+            .as_ref()
+            .and_then(crate::game::targeting::extract_source_from_event)
+        {
+            return state
+                .objects
+                .get(&spell_id)
+                .map(|obj| obj.spell_mana_value() as i32);
+        }
+        let target_object_id = ability.targets.iter().find_map(|t| match t {
+            TargetRef::Object(id) => Some(*id),
+            _ => None,
+        })?;
+        return Some(
+            state
+                .objects
+                .get(&target_object_id)
+                .map(|obj| obj.effective_mana_value() as i32)
+                .or_else(|| {
+                    state
+                        .lki_cache
+                        .get(&target_object_id)
+                        .map(|lki| lki.mana_value as i32)
+                })
+                .unwrap_or(0),
+        );
+    }
     let target_object_id = ability.targets.iter().find_map(|t| match t {
         TargetRef::Object(id) => Some(*id),
         _ => None,
