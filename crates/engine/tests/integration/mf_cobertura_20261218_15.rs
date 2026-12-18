@@ -417,3 +417,152 @@ fn make_an_example_spares_the_unchosen_pile() {
     use engine::types::game_state::PileSide;
     assert_eq!(make_an_example(PileSide::B), [true, true, false]);
 }
+
+// ---------------------------------------------------------------------------
+// Precursor Golem — "Whenever a player casts an instant or sorcery spell that
+// targets only a single Golem, that player copies that spell for each other
+// Golem that spell could target. Each copy targets a different one of those
+// Golems."
+// ---------------------------------------------------------------------------
+
+const PRECURSOR: &str = "When this creature enters, create two 3/3 colorless Golem artifact creature tokens.\nWhenever a player casts an instant or sorcery spell that targets only a single Golem, that player copies that spell for each other Golem that spell could target. Each copy targets a different one of those Golems.";
+
+/// P0 tem três Golems 3/3 (um deles a Precursor) e um 3/3 que não é Golem.
+/// P1 conjura "3 de dano em criatura alvo" no Golem A (`at_golem`) ou no 3/3
+/// comum. Devolve (cópias de P1 vistas na pilha, criaturas de P0 vivas).
+fn precursor_shot(at_golem: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let golem_a = s
+        .add_creature_from_oracle(P0, "Precursor Golem", 3, 3, PRECURSOR)
+        .with_subtypes(vec!["Golem"])
+        .id();
+    let golem_b = s.add_creature(P0, "Golem B", 3, 3).with_subtypes(vec!["Golem"]).id();
+    let golem_c = s.add_creature(P0, "Golem C", 3, 3).with_subtypes(vec!["Golem"]).id();
+    let plain = s.add_creature(P0, "Comum", 3, 3).id();
+    let shot = s
+        .add_spell_to_hand_from_oracle(P1, "Tiro", true, "Tiro deals 3 damage to target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    let target = if at_golem { golem_a } else { plain };
+    let card_id = runner.state().objects[&shot].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: shot,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("P1 conjura");
+    let mut p1_copies = 0;
+    for _ in 0..40 {
+        let st = runner.state();
+        let copies = st
+            .stack
+            .iter()
+            .filter(|e| e.controller == P1 && e.source_id != shot && e.id != shot)
+            .filter(|e| st.objects.get(&e.id).is_some_and(|o| o.name == "Tiro"))
+            .count();
+        p1_copies = p1_copies.max(copies);
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(target)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let alive = [golem_a, golem_b, golem_c, plain]
+        .iter()
+        .filter(|id| runner.state().battlefield.contains(id))
+        .count();
+    (p1_copies, alive)
+}
+
+/// CR 707.10: quem conjurou (P1) copia a mágica para cada outro Golem; cada
+/// cópia mira um diferente e os três Golems morrem.
+#[test]
+fn precursor_golem_copies_for_each_other_golem_under_the_caster() {
+    assert_eq!(precursor_shot(true), (2, 1));
+}
+
+/// Controle: mirando a criatura que não é Golem, não há cópia.
+#[test]
+fn precursor_golem_ignores_a_non_golem_target() {
+    assert_eq!(precursor_shot(false), (0, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Mirrorwing Dragon — "Whenever a player casts an instant or sorcery spell
+// that targets only this creature, that player copies that spell for each
+// other creature they control that the spell could target. Each copy targets
+// a different one of those creatures."
+// ---------------------------------------------------------------------------
+
+const MIRRORWING: &str = "Flying\nWhenever a player casts an instant or sorcery spell that targets only this creature, that player copies that spell for each other creature they control that the spell could target. Each copy targets a different one of those creatures.";
+
+/// P0 tem a Mirrorwing 4/5 e um 3/3; P1 tem dois 3/3. P1 atira 3 de dano na
+/// Mirrorwing (`at_dragon`) ou no 3/3 de P0. Devolve quais seguem vivos:
+/// [3/3 de P0, primeiro 3/3 de P1, segundo 3/3 de P1].
+fn mirrorwing_shot(at_dragon: bool) -> [bool; 3] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dragon = s
+        .add_creature_from_oracle(P0, "Mirrorwing Dragon", 4, 5, MIRRORWING)
+        .id();
+    let mine = s.add_creature(P0, "Meu", 3, 3).id();
+    let theirs_a = s.add_creature(P1, "Deles A", 3, 3).id();
+    let theirs_b = s.add_creature(P1, "Deles B", 3, 3).id();
+    let shot = s
+        .add_spell_to_hand_from_oracle(P1, "Tiro", true, "Tiro deals 3 damage to target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    let target = if at_dragon { dragon } else { mine };
+    let card_id = runner.state().objects[&shot].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: shot,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("P1 conjura");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(target)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let on = |id: ObjectId| runner.state().battlefield.contains(&id);
+    assert!(on(dragon), "a Mirrorwing 4/5 sobrevive aos 3 de dano");
+    [on(mine), on(theirs_a), on(theirs_b)]
+}
+
+/// CR 707.10: P1 copia o tiro para cada outra criatura DELE; as cópias matam
+/// as duas, e a criatura de P0 fica.
+#[test]
+fn mirrorwing_dragon_turns_the_spell_on_the_casters_creatures() {
+    assert_eq!(mirrorwing_shot(true), [true, false, false]);
+}
+
+/// Controle: mirando outra criatura, não há cópia.
+#[test]
+fn mirrorwing_dragon_ignores_other_targets() {
+    assert_eq!(mirrorwing_shot(false), [false, true, true]);
+}

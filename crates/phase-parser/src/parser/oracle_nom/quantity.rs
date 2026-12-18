@@ -9925,7 +9925,8 @@ fn difference_expr_for_direct_property(property: &FilterProp) -> Option<Quantity
 /// CR 115.1 + CR 707.10: "[other] <type> [you control] [on the battlefield] that
 /// [the] spell could target" — Zada ("other creature you control that the spell
 /// could target"), Ink-Treader Nephilim ("other creature that spell could target"),
-/// Precursor Golem ("other Golem on the battlefield that the spell could target").
+/// Precursor Golem ("other Golem on the battlefield that the spell could target"),
+/// Mirrorwing Dragon ("other creature they control that the spell could target").
 /// Optional "other"/"another" excludes the trigger source;
 /// `CouldBeTargetedByTriggeringSpell` gates on spell legality at runtime.
 fn parse_for_each_object_spell_could_target(input: &str) -> OracleResult<'_, QuantityRef> {
@@ -9935,10 +9936,16 @@ fn parse_for_each_object_spell_could_target(input: &str) -> OracleResult<'_, Qua
     )))
     .parse(input)?;
     let (rest, tf) = parse_type_filter_word(rest)?;
-    let (rest, controller) = opt(map(
-        alt((tag(" you already control"), tag(" you control"))),
-        |_| ControllerRef::You,
-    ))
+    // CR 608.2k: "they control" (Mirrorwing Dragon — "whenever a player casts
+    // … that player copies that spell for each other creature they control")
+    // names the caster of the triggering spell.
+    let (rest, controller) = opt(alt((
+        map(
+            alt((tag(" you already control"), tag(" you control"))),
+            |_| ControllerRef::You,
+        ),
+        map(tag(" they control"), |_| ControllerRef::TriggeringPlayer),
+    )))
     .parse(rest)?;
     let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
     let (rest, _) = alt((

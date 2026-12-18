@@ -665,6 +665,9 @@ fn resolve_copier_player(
         ControllerRef::Opponent => crate::game::players::opponents(state, controller)
             .into_iter()
             .next(),
+        // CR 707.10: "that player copies that spell" — the player whose action
+        // fired the trigger (the caster of the triggering spell).
+        ControllerRef::TriggeringPlayer => crate::game::quantity::triggering_event_player(state),
         ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
@@ -675,7 +678,6 @@ fn resolve_copier_player(
         | ControllerRef::DefendingPlayer { .. }
         | ControllerRef::ChosenPlayer { .. }
         | ControllerRef::SourceChosenPlayer
-        | ControllerRef::TriggeringPlayer
         // CR 303.4b: Enchanted-player scope cannot resolve a copier. Fail closed.
         | ControllerRef::EnchantedPlayer
         // CR 102.1: no card scopes "the active player copies this spell";

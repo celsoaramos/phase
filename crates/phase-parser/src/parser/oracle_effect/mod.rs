@@ -61940,10 +61940,24 @@ fn parse_effect_chain_ir_body(
                     || suffix_repeat_for
                         .as_ref()
                         .is_some_and(lower::zada_repeat_for_implies_distinct_copy_targets);
+                // CR 707.10: "that player copies that spell for each …"
+                // (Precursor Golem, Mirrorwing Dragon) — the caster of the
+                // triggering spell puts the copies on the stack and controls
+                // them, not the trigger's controller.
+                let copier_lower = text_no_qty.to_ascii_lowercase();
+                let caster_copies = tag::<_, _, OracleError<'_>>("that player copies ")
+                    .parse(copier_lower.trim_start())
+                    .is_ok();
                 if let Effect::CopySpell {
-                    target, retarget, ..
+                    target,
+                    retarget,
+                    copier,
+                    ..
                 } = &mut stripped_clause.effect
                 {
+                    if caster_copies {
+                        *copier = Some(ControllerRef::TriggeringPlayer);
+                    }
                     if zada_distinct_copy_targets {
                         *retarget = CopyRetargetPermission::RetargetEachCopyToIterationMember;
                     }

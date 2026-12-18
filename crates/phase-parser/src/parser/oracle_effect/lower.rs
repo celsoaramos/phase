@@ -7703,8 +7703,13 @@ fn scan_fanout_target_spec(
 /// Returns whether the rider was present so chain lowering can stamp
 /// `RetargetEachCopyToIterationMember` even after sentence splitting.
 fn parse_zada_distinct_copy_target_rider_clause(i: &str) -> OracleResult<'_, ()> {
+    // The closing noun names the iteration population ("those creatures",
+    // Zada; "those Golems", Precursor Golem; "those permanents and players",
+    // Radiant Performer) — the copies bind to the repeat_for members, so the
+    // noun only has to be a single sentence.
     all_consuming((
-        tag("each copy targets a different one of those creatures"),
+        tag("each copy targets a different one of those "),
+        take_till1(|c: char| c == '.'),
         opt(tag(".")),
         multispace0::<_, OracleError<'_>>,
     ))
@@ -7717,7 +7722,7 @@ pub(super) fn strip_each_copy_targets_distinct_member_suffix(text: &str) -> (boo
     if let Some(((consumed, ()), _remainder)) = nom_on_lower(text, &lower, |input| {
         let before = input.len();
         let (rest, _) = terminated(
-            take_until("each copy targets a different one of those creatures"),
+            take_until("each copy targets a different one of those "),
             parse_zada_distinct_copy_target_rider_clause,
         )
         .parse(input)?;
