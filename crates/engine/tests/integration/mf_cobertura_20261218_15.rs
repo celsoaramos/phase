@@ -355,3 +355,65 @@ fn nalfeshnee_copies_a_permanent_spell_cast_from_exile() {
 fn nalfeshnee_ignores_a_spell_cast_from_hand() {
     assert_eq!(nalfeshnee_cast(false), (1, false, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Make an Example — "Each opponent separates the creatures they control into
+// two piles. For each opponent, you choose one of their piles. Each opponent
+// sacrifices the creatures in their chosen pile."
+// ---------------------------------------------------------------------------
+
+const MAKE_AN_EXAMPLE: &str = "Each opponent separates the creatures they control into two piles. For each opponent, you choose one of their piles. Each opponent sacrifices the creatures in their chosen pile. (Piles can be empty.)";
+
+/// P1 tem três criaturas e as separa em {A, B} | {C}. P0 escolhe `side`.
+/// Devolve quais das três seguem no campo.
+fn make_an_example(side: engine::types::game_state::PileSide) -> [bool; 3] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let a = s.add_creature(P1, "A", 1, 1).id();
+    let b = s.add_creature(P1, "B", 1, 1).id();
+    let c = s.add_creature(P1, "C", 1, 1).id();
+    s.add_creature(P0, "Minha", 1, 1);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Make an Example", false, MAKE_AN_EXAMPLE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::SeparatePilesPartition { player, .. } => {
+                assert_eq!(player, P1, "quem separa é o oponente");
+                runner
+                    .act(GameAction::SubmitPilePartition { pile_a: vec![a, b] })
+                    .expect("separa");
+            }
+            WaitingFor::SeparatePilesChoice { player, .. } => {
+                assert_eq!(player, P0, "quem escolhe é quem conjurou");
+                runner
+                    .act(GameAction::ChoosePile { pile: side })
+                    .expect("escolhe a pilha");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    let on = |id: ObjectId| runner.state().battlefield.contains(&id);
+    [on(a), on(b), on(c)]
+}
+
+/// CR 701.21a: a pilha de duas escolhida é sacrificada inteira.
+#[test]
+fn make_an_example_sacrifices_the_whole_chosen_pile() {
+    use engine::types::game_state::PileSide;
+    assert_eq!(make_an_example(PileSide::A), [false, false, true]);
+}
+
+/// Controle: escolhendo a outra pilha, só a criatura dela sai.
+#[test]
+fn make_an_example_spares_the_unchosen_pile() {
+    use engine::types::game_state::PileSide;
+    assert_eq!(make_an_example(PileSide::B), [true, true, false]);
+}

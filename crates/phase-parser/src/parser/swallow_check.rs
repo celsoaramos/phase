@@ -3817,6 +3817,9 @@ fn detect_dynamic_qty(
     //   CR 701.34a ProliferateTarget — counter-kind iteration is intrinsic to proliferate.
     //   CR 122.1   EachPlayerCopyChosen — `scale_property` is read live at placement.
     //   Sylvan Library  ChooseDrawnThisTurnPayOrTopdeck — per-card choice effect.
+    //   CR 101.4   SeparateIntoPiles over each opponent — "for each opponent,
+    //              you choose one of their piles" is the per-opponent
+    //              partition the variant iterates (Make an Example).
     if evidence.any_effect(|e| {
         matches!(
             e,
@@ -3824,6 +3827,10 @@ fn detect_dynamic_qty(
                 | Effect::ProliferateTarget { .. }
                 | Effect::EachPlayerCopyChosen { .. }
                 | Effect::ChooseDrawnThisTurnPayOrTopdeck { .. }
+                | Effect::SeparateIntoPiles {
+                    partition_subject: crate::types::ability::VoterScope::EachOpponent,
+                    ..
+                }
         )
     }) {
         return;
