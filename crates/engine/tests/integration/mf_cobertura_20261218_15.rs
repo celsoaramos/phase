@@ -1264,3 +1264,67 @@ fn clown_car_gives_every_die_a_robot_or_a_counter() {
 fn clown_car_with_x_zero_rolls_nothing() {
     assert_eq!(clown_car(0), (0, 0));
 }
+
+// ── Attempted Murder ─────────────────────────────────────────────────────────
+// Same per-face table, with the even rows aimed at the chosen creature.
+
+const ATTEMPTED_MURDER: &str = "Choose target creature. Roll X six-sided dice. For each even result, put two -1/-1 counters on that creature. For each odd result, create a 1/2 blue Bird creature token with flying named Storm Crow.";
+
+/// (Storm Crow tokens, -1/-1 counters on the target) after casting for X.
+fn attempted_murder(x: u32) -> (usize, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let target = s.add_creature(P1, "Alvo", 10, 10).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Attempted Murder", false, ATTEMPTED_MURDER)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, &vec![ManaType::Colorless; x as usize]);
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(target)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let crows = st
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.name == "Storm Crow")
+        .count();
+    let minus = st.objects[&target]
+        .counters
+        .get(&CounterType::Minus1Minus1)
+        .copied()
+        .unwrap_or(0);
+    (crows, minus)
+}
+
+#[test]
+fn attempted_murder_splits_dice_between_crows_and_the_target() {
+    for _ in 0..4 {
+        let (crows, minus) = attempted_murder(3);
+        assert_eq!(minus % 2, 0);
+        assert_eq!(crows as u32 + minus / 2, 3);
+    }
+}
+
+#[test]
+fn attempted_murder_with_x_zero_does_nothing() {
+    assert_eq!(attempted_murder(0), (0, 0));
+}
