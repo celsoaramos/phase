@@ -169,8 +169,9 @@
   },
   {
    "carta": "Mirrorwing Dragon",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Henzie \"Toolbox\" Torre",
@@ -189,8 +190,9 @@
   },
   {
    "carta": "Make an Example",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Suspend Aggression",
@@ -219,8 +221,9 @@
   },
   {
    "carta": "Urgent Necropsy",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "bloqueada",
+   "grupo": 3,
+   "motivo": "o custo adicional \"collect evidence X, onde X é o valor de mana total das permanentes alvo\" depende dos alvos escolhidos; o custo CollectEvidence só aceita número fixo e não existe custo dinâmico calculado depois da escolha de alvos"
   },
   {
    "carta": "Boreas Charger",
@@ -294,8 +297,9 @@
   },
   {
    "carta": "Oath of Druids",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "corrigida",
+   "grupo": 4,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Sphinx Ambassador",
@@ -339,8 +343,9 @@
   },
   {
    "carta": "Nalfeshnee",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "corrigida",
+   "grupo": 4,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Sex Appeal",
@@ -480,8 +485,9 @@
   },
   {
    "carta": "Cait, Cage Brawler",
-   "estado": "aberta",
-   "grupo": 26
+   "estado": "bloqueada",
+   "grupo": 26,
+   "motivo": "\"you and defending player each draw a card, then discard a card\": o par só é distribuído sem escolha encadeada (o descarte de cada um precisaria de coordenação APNAP); falta também comparar o valor de mana das cartas descartadas"
   },
   {
    "carta": "Back for Seconds",
@@ -540,8 +546,9 @@
   },
   {
    "carta": "Eye of Doom",
-   "estado": "aberta",
-   "grupo": 39
+   "estado": "bloqueada",
+   "grupo": 39,
+   "motivo": "\"each player chooses a nonland permanent\" sem \"que controla\" só é lido como alvo (TargetOnly), o que excluiria permanentes com hexproof/shroud; falta a escolha não-alvo por jogador com o marcador posto nos escolhidos (hoje o marcador iria para o próprio Eye)"
   },
   {
    "carta": "Mirkwood Trapper",
@@ -690,8 +697,9 @@
   },
   {
    "carta": "Narset of the Ancient Way",
-   "estado": "aberta",
-   "grupo": 71
+   "estado": "bloqueada",
+   "grupo": 71,
+   "motivo": "\"When you discard a nonland card this way, ~ deals damage … to target creature or planeswalker\": o gatilho reflexo precisaria escolher alvo próprio ao ir para a pilha (CR 603.12); o motor não dá alvo novo ao reflexo de \"desta forma\""
   },
   {
    "carta": "Firesong and Sunspeaker",
@@ -715,8 +723,9 @@
   },
   {
    "carta": "Eumidian Wastewaker",
-   "estado": "aberta",
-   "grupo": 76
+   "estado": "bloqueada",
+   "grupo": 76,
+   "motivo": "\"you and defending player each discard a card or sacrifice a permanent\": o par você+jogador defensor só é distribuído para efeitos sem escolha (ou um sacrifício sozinho); descarte com escolha e a escolha entre descartar e sacrificar não têm coordenação APNAP"
   },
   {
    "carta": "Model of Unity",
@@ -780,8 +789,9 @@
   },
   {
    "carta": "Goblin Assassin",
-   "estado": "aberta",
-   "grupo": 86
+   "estado": "bloqueada",
+   "grupo": 86,
+   "motivo": "\"each player flips a coin. Each player whose coin comes up tails sacrifices…\" precisa do resultado da moeda de CADA jogador ligado a ele; o FlipCoins por jogador não tem ramo de resultado por jogador (e a forma \"If the coin comes up tails, that player…\" perde a condição)"
   },
   {
    "carta": "Hazezon, Shaper of Sand",
@@ -800,8 +810,9 @@
   },
   {
    "carta": "Radiant Performer",
-   "estado": "aberta",
-   "grupo": 88
+   "estado": "bloqueada",
+   "grupo": 88,
+   "motivo": "as cópias são de uma mágica ou habilidade ALVO (não a que disparou o gatilho) e podem mirar jogadores; a contagem \"could target\" só lê a mágica que disparou o gatilho e o laço que distribui um alvo por cópia só percorre objetos"
   },
   {
    "carta": "Radiate",
@@ -815,8 +826,9 @@
   },
   {
    "carta": "Transcendent Dragon",
-   "estado": "aberta",
-   "grupo": 89
+   "estado": "corrigida",
+   "grupo": 89,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Q, Stacking the Deck",
@@ -830,8 +842,9 @@
   },
   {
    "carta": "Feroz, Ulgrotha's Warden",
-   "estado": "aberta",
-   "grupo": 92
+   "estado": "bloqueada",
+   "grupo": 92,
+   "motivo": "A ficha Feroz's Ban é definida pelo lembrete com custo {6}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
   },
   {
    "carta": "Karn, Living Legacy",
@@ -855,8 +868,9 @@
   },
   {
    "carta": "Pit Automaton",
-   "estado": "aberta",
-   "grupo": 97
+   "estado": "corrigida",
+   "grupo": 97,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Surveyor's Scope",
@@ -985,8 +999,9 @@
   },
   {
    "carta": "Chandra, Pyromaster",
-   "estado": "aberta",
-   "grupo": 127
+   "estado": "corrigida",
+   "grupo": 127,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Distended Mindbender",
@@ -1010,8 +1025,9 @@
   },
   {
    "carta": "Harsh Mercy",
-   "estado": "aberta",
-   "grupo": 132
+   "estado": "corrigida",
+   "grupo": 132,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Void",
@@ -1080,13 +1096,15 @@
   },
   {
    "carta": "Starving Revenant",
-   "estado": "aberta",
-   "grupo": 146
+   "estado": "bloqueada",
+   "grupo": 146,
+   "motivo": "\"for each card you put on top of your library\" precisa da contagem de cartas mantidas no topo pela vidência; a vidência publica só as que foram ao cemitério, e N menos essas erra quando o grimório tem menos de N cartas"
   },
   {
    "carta": "Clown Car",
-   "estado": "aberta",
-   "grupo": 147
+   "estado": "corrigida",
+   "grupo": 147,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Celebr-8000",
@@ -1220,8 +1238,9 @@
   },
   {
    "carta": "Vortex Elemental",
-   "estado": "aberta",
-   "grupo": 177
+   "estado": "corrigida",
+   "grupo": 177,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Hostile Negotiations",
@@ -1380,8 +1399,9 @@
   },
   {
    "carta": "Ivy, Gleeful Spellthief",
-   "estado": "aberta",
-   "grupo": 215
+   "estado": "corrigida",
+   "grupo": 215,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Tezzeret, Betrayer of Flesh",
@@ -1625,13 +1645,15 @@
   },
   {
    "carta": "Arzakon",
-   "estado": "aberta",
-   "grupo": 258
+   "estado": "corrigida",
+   "grupo": 258,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Worzel, the Protector",
-   "estado": "aberta",
-   "grupo": 259
+   "estado": "bloqueada",
+   "grupo": 259,
+   "motivo": "As fichas Scryb Sprites são definidas pelo lembrete com custo {G}; a ficha do motor não guarda custo de mana (valor de mana ficaria 0)"
   },
   {
    "carta": "Mordenkainen",
@@ -1760,8 +1782,9 @@
   },
   {
    "carta": "Master Chef",
-   "estado": "aberta",
-   "grupo": 287
+   "estado": "bloqueada",
+   "grupo": 287,
+   "motivo": "o \"This creature enters with an additional +1/+1 counter on it\" concedido às criaturas-comandante só existe com elas no campo; pela CR 614.12 tem de valer como efeito de entrada do próprio Chef, e a concessão entre aspas não é levada para lá"
   },
   {
    "carta": "Apocalypse Hydra",
@@ -2155,8 +2178,9 @@
   },
   {
    "carta": "Precursor Golem",
-   "estado": "aberta",
-   "grupo": 367
+   "estado": "corrigida",
+   "grupo": 367,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Venser, Visionary Traveler",
@@ -2250,8 +2274,9 @@
   },
   {
    "carta": "Attempted Murder",
-   "estado": "aberta",
-   "grupo": 387
+   "estado": "corrigida",
+   "grupo": 387,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Mysterious Stranger",
@@ -2335,8 +2360,9 @@
   },
   {
    "carta": "Darigaaz Reincarnated",
-   "estado": "aberta",
-   "grupo": 404
+   "estado": "corrigida",
+   "grupo": 404,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Faceless One",
@@ -2835,8 +2861,9 @@
   },
   {
    "carta": "Aegar, the Freezing Flame",
-   "estado": "aberta",
-   "grupo": 522
+   "estado": "bloqueada",
+   "grupo": 522,
+   "motivo": "o \"if a Giant, Wizard, or spell you controlled dealt damage to it this turn\" só é lido em gatilho de morte, e \"spell\" vira qualquer carta sua (largo demais); falta ligar ao gatilho de dano excessivo e ler \"spell\" como mágica"
   },
   {
    "carta": "The Wedding of River Song",
@@ -3100,13 +3127,15 @@
   },
   {
    "carta": "Leyline of Combustion",
-   "estado": "aberta",
-   "grupo": 578
+   "estado": "corrigida",
+   "grupo": 578,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Watcher of Hours",
-   "estado": "aberta",
-   "grupo": 579
+   "estado": "corrigida",
+   "grupo": 579,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Sharae of Numbing Depths",
@@ -3130,8 +3159,9 @@
   },
   {
    "carta": "Kynaios and Tiro of Meletis",
-   "estado": "aberta",
-   "grupo": 584
+   "estado": "corrigida",
+   "grupo": 584,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Creeping Dread",
@@ -3190,8 +3220,9 @@
   },
   {
    "carta": "Grolnok, the Omnivore",
-   "estado": "aberta",
-   "grupo": 597
+   "estado": "corrigida",
+   "grupo": 597,
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "Chancellor of the Tangle",
@@ -3278,9 +3309,8 @@
   },
   {
    "carta": "Tom, Bert, and William",
-   "estado": "bloqueada",
-   "motivo": "\"return them to the battlefield. They're an artifact (no longer a creature)\": falta voltar ao campo com troca de tipo; e \"if they were a creature\" no gatilho de morte",
-   "branch": "card/mf-cobertura-20261218-16"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261218-15"
   },
   {
    "carta": "T'Pring, Never Parted",
