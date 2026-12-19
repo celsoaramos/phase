@@ -19784,12 +19784,6 @@ fn try_parse_event(
         if let Some(result) = try_parse_put_into_exile_from(subject, rest) {
             return Some(result);
         }
-
-        // CR 603.6c + CR 903.9b: "[subject] is put into the command zone" —
-        // Reyhan, Last of the Abzan. Fires on the commander replacement's move.
-        if let Some(result) = try_parse_put_into_command_zone(subject, rest) {
-            return Some(result);
-        }
     }
 
     // CR 701.13a + CR 603.6c: "is exiled" / "are exiled" — exile trigger, with an
@@ -28357,42 +28351,6 @@ fn try_parse_put_into_exile_from(
     if filter_references_self(subject) {
         def.trigger_zones = vec![Zone::Battlefield, Zone::Graveyard, Zone::Exile];
     }
-    Some((TriggerMode::ChangesZone, def))
-}
-
-/// CR 603.6c + CR 903.9b: "[subject] is/are put into the command zone". A
-/// commander reaches the command zone from the battlefield only through the
-/// CR 903.9b replacement (a bounce or tuck its owner redirects); the CR 903.9a
-/// return from a graveyard or exile is a separate move after the object has
-/// already left the battlefield. A permanent subject ("a creature you
-/// control") therefore names a leaves-the-battlefield trigger with a
-/// battlefield origin; a card subject ("a creature card") keeps any origin.
-/// Any trailing text fails the arm rather than silently widening it.
-fn try_parse_put_into_command_zone(
-    subject: &TargetFilter,
-    rest: &str,
-) -> Option<(TriggerMode, TriggerDefinition)> {
-    let (_, ()) = all_consuming(value(
-        (),
-        (
-            alt((
-                tag::<_, _, OracleError<'_>>("is put into "),
-                tag("are put into "),
-            )),
-            alt((tag("the command zone"), tag("a command zone"))),
-        ),
-    ))
-    .parse(rest.trim_end())
-    .ok()?;
-    let names_a_card = match subject {
-        TargetFilter::Typed(typed) => typed.type_filters.contains(&TypeFilter::Card),
-        _ => false,
-    };
-    let mut def = make_base();
-    def.mode = TriggerMode::ChangesZone;
-    def.destination = Some(Zone::Command);
-    def.origin = (!names_a_card).then_some(Zone::Battlefield);
-    def.valid_card = Some(subject.clone());
     Some((TriggerMode::ChangesZone, def))
 }
 
