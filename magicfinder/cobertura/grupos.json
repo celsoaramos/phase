@@ -36,7 +36,6 @@
     "Widespread Brutality",
     "Earthshape",
     "Suspend Aggression",
-    "Hulking Metamorph",
     "Mythweaver Poq",
     "Overencumbered",
     "Tempt with Mayhem",
@@ -58,11 +57,9 @@
     "Akroma, Vision of Ixidor",
     "Chief Montgomery Scott",
     "Signal the Clans",
-    "Spelltwine",
     "C.A.M.P.",
     "Dementia Sliver",
     "Midnight Crusader Shuttle",
-    "Sphinx Ambassador",
     "The Mimeoplasm",
     "Verdant Mastery",
     "Wheel of Potential",
@@ -104,15 +101,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 12,
-   "frase": "rather than pay {M} for each previous time you've cast ~ from the command zone this game, pay N life that many times",
-   "exemplo": "Rather than pay {2} for each previous time you've cast this spell from the command zone this game, pay 2 life that many times.",
-   "cartas": [
-    "Liesa, Shroud of Dusk"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 13,
    "frase": "lacuna: ResolverFeature:structural:inert_protection_quality_grant",
    "sem_frase": true,
@@ -130,15 +118,6 @@
    "exemplo": "~ has all activated abilities of all cards in exile with brain counters on them.",
    "cartas": [
     "Rex, Cyber-Hound"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 16,
-   "frase": "a T cast by an opponent this way costs {M} more to cast",
-   "exemplo": "A spell cast by an opponent this way costs {2} more to cast",
-   "cartas": [
-    "Soul Partition"
    ],
    "tambem_em": []
   },
@@ -197,15 +176,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 24,
-   "frase": "when you spend this mana to cast a T, it enters with an additional N/N counter on it and gains hexproof",
-   "exemplo": "When you spend this mana to cast a Dragon creature spell, it enters with an additional +1/+1 counter on it and gains hexproof",
-   "cartas": [
-    "Jade Orb of Dragonkind"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 27,
    "frase": "lacuna: Swallow:Replacement_Instead",
    "sem_frase": true,
@@ -255,29 +225,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 33,
-   "frase": "{M}, {M}: roll N N-sided dice, where N is the number of T you control. create a tapped T token for each even result. if you rolled N exactly N times, you win the game",
-   "exemplo": "{1}, {T}: Roll X six-sided dice, where X is the number of Bobbleheads you control. Create a tapped Treasure token for each even result. If you rolled 6 exactly seven times, you win the game.",
-   "cartas": [
-    "Luck Bobblehead"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 34,
    "frase": "{M}, sacrifice ~: exchange control of target T, T, or T you control and target T an opponent controls that shares N of those types with it. if those T are exchanged this way, destroy all T attached to them",
    "exemplo": "{5}, Sacrifice ~: Exchange control of target artifact, creature, or land you control and target permanent an opponent controls that shares one of those types with it. If those permanents are exchanged this way, destroy all Auras attached to them.",
    "cartas": [
     "Gauntlets of Chaos"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 36,
-   "frase": "{M}: when you next activate an ability that isn't a mana ability this turn by spending N or more mana to activate it, copy that ability. you may choose new targets for the copy",
-   "exemplo": "{T}: When you next activate an ability that isn't a mana ability this turn by spending four or more mana to activate it, copy that ability. You may choose new targets for the copy.",
-   "cartas": [
-    "Dynaheir, Invoker Adept"
    ],
    "tambem_em": []
   },
@@ -426,29 +378,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 55,
-   "frase": "N-N | choose any number of T. they block this turn if able",
-   "exemplo": "1—14 | Choose any number of creatures. They block this turn if able.",
-   "cartas": [
-    "Berserker's Frenzy"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 58,
    "frase": "reselect which player ~ is attacking",
    "exemplo": "reselect which player ~ is attacking",
    "cartas": [
     "Capricopian"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 59,
-   "frase": "reveal the player you chose: exile target T that's attacking you if it's controlled by the chosen player. activate only N",
-   "exemplo": "Reveal the player you chose: Exile target creature that's attacking you if it's controlled by the chosen player. Activate only once.",
-   "cartas": [
-    "Stalking Leonin"
    ],
    "tambem_em": []
   },
@@ -467,15 +401,6 @@
    "exemplo": "Secret council — Each player secretly votes for a creature you don't control, then those votes are revealed. For each creature with one or more votes, put that many stun counters on it, then tap it.",
    "cartas": [
     "Trap the Trespassers"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 63,
-   "frase": "T mastery - if there are N or more T and/or T cards in your graveyard, you may cast up to N T and/or T from among the revealed cards instead of N",
-   "exemplo": "Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.",
-   "cartas": [
-    "Talent of the Telepath"
    ],
    "tambem_em": []
   },
@@ -584,15 +509,6 @@
    "exemplo": "You and target player exchange control of the creature you each control with the greatest mana value. Then exchange control of artifacts the same way. If two or more permanents a player controls are tied for greatest, their controller chooses one of them.",
    "cartas": [
     "Juxtapose"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 79,
-   "frase": "you and that opponent each gain control of all T the other controls until end of turn",
-   "exemplo": "You and that opponent each gain control of all creatures the other controls until end of turn",
-   "cartas": [
-    "Reins of Power"
    ],
    "tambem_em": []
   },
@@ -870,15 +786,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 118,
-   "frase": "as ~ enters, you may put N cards your opponents own from exile into their owners' graveyards. if you do, ~ enters with N N/N counters on it",
-   "exemplo": "As ~ enters, you may put two cards your opponents own from exile into their owners' graveyards. If you do, ~ enters with four +1/+1 counters on it.",
-   "cartas": [
-    "Ulamog's Despoiler"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 119,
    "frase": "as long as ~ is attached to a T, the N time you would create N or more tokens each turn, you may instead create that many tokens that are copies of equipped T",
    "exemplo": "As long as ~ is attached to a creature, the first time you would create one or more tokens each turn, you may instead create that many tokens that are copies of equipped creature.",
@@ -1050,15 +957,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 149,
-   "frase": "for each other result, it gains the indicated ability",
-   "exemplo": "For each other result, it gains the indicated ability",
-   "cartas": [
-    "Celebr-8000"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 150,
    "frase": "gain life equal to the damage dealt, but not more life than the player's life total before the damage was dealt, the T's loyalty before the damage was dealt, or the T's toughness",
    "exemplo": "gain life equal to the damage dealt, but not more life than the player's life total before the damage was dealt, the planeswalker's loyalty before the damage was dealt, or the creature's toughness",
@@ -1095,15 +993,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 154,
-   "frase": "have no effect",
-   "exemplo": "have no effect",
-   "cartas": [
-    "Fiery Gambit"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 155,
    "frase": "have that T become a copy of another target T you control",
    "exemplo": "have that creature become a copy of another target creature you control",
@@ -1118,15 +1007,6 @@
    "exemplo": "If a modular triggered ability would put one or more +1/+1 counters on a creature you control, that many plus one +1/+1 counters are put on it instead.",
    "cartas": [
     "Zabaz, the Glimmerwasp"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 158,
-   "frase": "if a T an opponent controls attacks, all T that opponent controls attack if able",
-   "exemplo": "If a creature an opponent controls attacks, all creatures that opponent controls attack if able.",
-   "cartas": [
-    "War's Toll"
    ],
    "tambem_em": []
   },
@@ -1265,15 +1145,6 @@
    "exemplo": "Look at the cards in the other pile",
    "cartas": [
     "Abstract Performance"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 180,
-   "frase": "N | ~ deals damage equal to its power to each opponent",
-   "exemplo": "20 | ~ deals damage equal to its power to each opponent.",
-   "cartas": [
-    "Iron Mastiff"
    ],
    "tambem_em": []
   },
@@ -1494,15 +1365,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 211,
-   "frase": "T tapped for mana produce mana of the chosen color instead of any other color",
-   "exemplo": "lands tapped for mana produce mana of the chosen color instead of any other color",
-   "cartas": [
-    "Hall of Gemstone"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 212,
    "frase": "T that share a card type with the top card of a library can't be cast",
    "exemplo": "Spells that share a card type with the top card of a library can't be cast.",
@@ -1562,15 +1424,6 @@
    "exemplo": "the sacrificed card",
    "cartas": [
     "Rescue from the Underworld"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 221,
-   "frase": "they may play it",
-   "exemplo": "They may play it",
-   "cartas": [
-    "Urabrask, Heretic Praetor"
    ],
    "tambem_em": []
   },
@@ -1643,15 +1496,6 @@
    "exemplo": "When you cast it this turn, ~ gains all activated abilities of that card",
    "cartas": [
     "Havengul Lich"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 230,
-   "frase": "when you remove the last intervention counter from ~, the game is a draw",
-   "exemplo": "When you remove the last intervention counter from ~, the game is a draw.",
-   "cartas": [
-    "Divine Intervention"
    ],
    "tambem_em": []
   },
@@ -2314,15 +2158,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 314,
-   "frase": "attach them to another T",
-   "exemplo": "attach them to another creature",
-   "cartas": [
-    "Fumble"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 315,
    "frase": "become the N chosen type",
    "exemplo": "become the second chosen type",
@@ -2827,29 +2662,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 384,
-   "frase": "for each color, return up to N target T card of that color from your graveyard to your hand",
-   "exemplo": "For each color, return up to one target creature card of that color from your graveyard to your hand.",
-   "cartas": [
-    "Rogues' Gallery"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 385,
    "frase": "for each copy, the player may cast the copy without paying its mana cost",
    "exemplo": "For each copy, the player may cast the copy without paying its mana cost",
    "cartas": [
     "Eye of the Storm"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 386,
-   "frase": "for each different result, create a N/N white T token",
-   "exemplo": "For each different result, create a 1/1 white Clown Robot artifact creature token",
-   "cartas": [
-    "Circuits Act"
    ],
    "tambem_em": []
   },
@@ -3366,15 +3183,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 452,
-   "frase": "leave the chosen cards in your graveyard and put the rest into your hand",
-   "exemplo": "Leave the chosen cards in your graveyard and put the rest into your hand",
-   "cartas": [
-    "Deliver Unto Evil"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 453,
    "frase": "look at that card",
    "exemplo": "look at that card",
@@ -3425,15 +3233,6 @@
    "exemplo": "lose 1 life for each card type among those cards",
    "cartas": [
     "Polluted Cistern"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 461,
-   "frase": "mana abilities of ~ cost an additional N life to activate",
-   "exemplo": "Mana abilities of ~ cost an additional 1 life to activate.",
-   "cartas": [
-    "Thran Portal"
    ],
    "tambem_em": []
   },
@@ -3659,15 +3458,6 @@
    "exemplo": "Return a creature card put into a graveyard this way to the battlefield under your control",
    "cartas": [
     "Danse Macabre"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 495,
-   "frase": "return all nonland T not chosen this way to their owners' hands",
-   "exemplo": "Return all nonland permanents not chosen this way to their owners' hands",
-   "cartas": [
-    "Consuming Tide"
    ],
    "tambem_em": []
   },
@@ -3902,15 +3692,6 @@
    "exemplo": "The new targets can't be you or a permanent you control",
    "cartas": [
     "Chef's Kiss"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 531,
-   "frase": "the player skips each instance of the chosen step or phase this turn",
-   "exemplo": "The player skips each instance of the chosen step or phase this turn",
-   "cartas": [
-    "Fatespinner"
    ],
    "tambem_em": []
   },
@@ -4167,29 +3948,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 561,
-   "frase": "when you spend this mana to cast a T or activate an ability, copy that T or ability",
-   "exemplo": "When you spend this mana to cast a spell or activate an ability, copy that spell or ability",
-   "cartas": [
-    "Sunken Palace"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 562,
    "frase": "when you spend this mana to cast an T or T with mana value N or less, you may exile that T instead of putting it into its owner's graveyard as it resolves",
    "exemplo": "When you spend this mana to cast an instant or sorcery spell with mana value 3 or less, you may exile that spell instead of putting it into its owner's graveyard as it resolves",
    "cartas": [
     "Forger's Foundry"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 563,
-   "frase": "whenever ~ becomes the target of an ability that targets only it, you may pay {M}. if you do, copy that ability for each other T you control that ability could target. each copy targets a different N of those T",
-   "exemplo": "Whenever ~ becomes the target of an ability that targets only it, you may pay {1}{R/W}. If you do, copy that ability for each other creature you control that ability could target. Each copy targets a different one of those creatures.",
-   "cartas": [
-    "Agrus Kos, Eternal Soldier"
    ],
    "tambem_em": []
   },
@@ -4406,15 +4169,6 @@
    "exemplo": "You may cast ~ from your graveyard if you pay {1} more to cast it for each other creature card in your graveyard.",
    "cartas": [
     "Risen Executioner"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 594,
-   "frase": "you may cast T from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color to cast those T",
-   "exemplo": "You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color to cast those spells.",
-   "cartas": [
-    "Draugr Necromancer"
    ],
    "tambem_em": []
   },
