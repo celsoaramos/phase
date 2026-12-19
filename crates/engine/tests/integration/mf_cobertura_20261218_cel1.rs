@@ -5036,3 +5036,75 @@ fn heartseeker_unequipped_grants_nothing() {
     assert!(runner.state().objects[&bearer].abilities.is_empty());
 }
 
+
+/// O Portador (2/2, Blinding Powder equipado) ataca e a Muralha 3/3 de P1
+/// bloqueia; se `activate`, P0 ativa a habilidade concedida após os bloqueios.
+/// Devolve (Portador no campo, dano no Portador, Powder ainda anexado, Powder
+/// no campo, dano na Muralha).
+fn blinding_powder(activate: bool) -> (bool, u32, bool, bool, u32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let wall = s.add_creature(P1, "Muralha", 3, 3).id();
+    let powder = s
+        .add_artifact_from_oracle(P0, "Blinding Powder", BLINDING_POWDER)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&bearer).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    equip(&mut runner, powder, bearer);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bearer, AttackTarget::Player(P1))])
+        .expect("Portador ataca");
+    for _ in 0..10 {
+        if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(wall, bearer)])
+        .expect("Muralha bloqueia");
+    if activate {
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        let index = runner.state().objects[&bearer].abilities.len() - 1;
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: bearer,
+                ability_index: index,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa a habilidade concedida");
+        drive_preferring(&mut runner, powder);
+    }
+    runner.combat_damage();
+    let st = runner.state();
+    (
+        st.objects[&bearer].zone == Zone::Battlefield,
+        st.objects[&bearer].damage_marked,
+        st.objects[&powder].attached_to.and_then(|t| t.as_object()) == Some(bearer),
+        st.objects[&powder].zone == Zone::Battlefield,
+        st.objects[&wall].damage_marked,
+    )
+}
+
+/// CR 701.3d + CR 615.1: desanexar o Powder previne todo o dano de combate ao
+/// Portador neste turno; o Portador ainda causa o seu dano.
+#[test]
+fn blinding_powder_unattaches_to_prevent_combat_damage() {
+    assert_eq!(blinding_powder(true), (true, 0, false, true, 2));
+}
+
+/// Controle: sem ativar, o Portador recebe 3 de dano e morre.
+#[test]
+fn blinding_powder_unused_leaves_the_bearer_to_die() {
+    let (alive, _, attached, on_field, wall_damage) = blinding_powder(false);
+    assert_eq!((alive, attached, on_field, wall_damage), (false, false, true, 2));
+}
