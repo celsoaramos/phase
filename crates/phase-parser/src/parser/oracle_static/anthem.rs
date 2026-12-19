@@ -1599,7 +1599,17 @@ pub(crate) fn parse_dynamic_pt_in_text(
                 .filter(|(after, _)| after.is_empty())
                 .map(|(_, qty)| QuantityExpr::Ref { qty })
             });
+        // CR 607.2a: "the exiled card's power" on a static names the source's
+        // linked-exile pile (Drach'Nyen), never a cost-paid object.
+        let linked_exile_quantity = {
+            let lower = wx.trim().trim_end_matches('.').to_lowercase();
+            crate::parser::oracle_nom::quantity::parse_static_linked_exile_pt_ref(&lower)
+                .ok()
+                .filter(|(after, _)| after.is_empty())
+                .map(|(_, qty)| QuantityExpr::Ref { qty })
+        };
         attachment_quantity
+            .or(linked_exile_quantity)
             .or_else(|| parse_cda_quantity(wx))
             .or_else(|| parse_event_context_quantity(wx))
             .map(|x| super::oracle_effect::WhereXSlot::PtAdjustment.bind(x))

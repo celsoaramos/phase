@@ -514,9 +514,10 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_creature_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
         return Some(def);
     }
-    // CR 614.1a + CR 614.12: the self-referential sibling — "If this creature
-    // would enter and <condition>, exile it instead." (Primeval Spawn).
-    if let Some(def) = parse_self_enter_conditional_exile_replacement(&norm_lower, &normalized) {
+    // CR 614.1a + CR 614.12 + CR 601.2h: the self-referential form (Primeval
+    // Spawn): "If this creature would enter and it wasn't cast [or no mana was
+    // spent to cast it], exile it instead."
+    if let Some(def) = parse_self_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
         return Some(def);
     }
 
@@ -9247,20 +9248,9 @@ fn parse_creature_enter_wasnt_cast_exile_replacement(
         _ => return None,
     };
 
-    Some(
-        ReplacementDefinition::new(ReplacementEvent::ChangeZone)
-            .execute(exile_entering_object())
-            .valid_card(filter)
-            .destination_zone(Zone::Battlefield)
-            .description(original_text.to_string()),
-    )
-}
-
-/// CR 614.1a + CR 614.12: the "exile it instead" body of an ETB replacement.
-/// `SelfRef` names the object whose entry is being replaced (same convention
-/// as the die-exile / ETB-tapped replacements).
-fn exile_entering_object() -> AbilityDefinition {
-    AbilityDefinition::new(
+    // Exile the entering object. SelfRef refers to the object whose ETB event is
+    // being replaced (same convention as the die-exile / ETB-tapped replacements).
+    let exile_self = AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::ChangeZone {
             actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -9279,44 +9269,101 @@ fn exile_entering_object() -> AbilityDefinition {
             face_down_profile: None,
             enters_modified_if: None,
         },
+    );
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ChangeZone)
+            .execute(exile_self)
+            .valid_card(filter)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
     )
 }
 
-/// CR 614.1a + CR 614.12: "If this creature would enter and <condition>, exile
-/// it instead." (Primeval Spawn: "and it wasn't cast or no mana was spent to
-/// cast it"). CR 614.12 lets a permanent's own replacement modify how it
-/// enters, so the replacement is the card's own (`valid_card: SelfRef`). The
-/// gate is read by the shared condition authority (`parse_inner_condition`)
-/// and bridged to the replacement surface by `replacement_condition_from_static`;
-/// a condition the replacement surface cannot carry declines the line.
-fn parse_self_enter_conditional_exile_replacement(
+/// CR 614.1a + CR 614.12 + CR 601.2h: "If this creature | ~ would enter and it
+/// wasn't cast [or no mana was spent to cast it], exile it instead." (Primeval
+/// Spawn) — a self-replacement of the card's own entry. The gate reads the
+/// ENTERING object (the replacement source itself): `CastFromZone { None }`
+/// ("it was cast", from any zone) and, for the long form, the total mana spent
+/// to cast it (`ManaSpentToCast { SelfObject }` >= 1). The exile applies unless
+/// it was cast AND mana was spent: `Not(And[cast, mana >= 1])`.
+fn parse_self_enter_wasnt_cast_exile_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    let (rest, _) = (
+    let apostrophe =
+        |i| alt((tag::<_, _, OracleError<'_>>("wasn't"), tag("wasn\u{2019}t"))).parse(i);
+    let (_, (_, _, _, _, _, no_mana, _, _, _)) = all_consuming((
         tag::<_, _, OracleError<'_>>("if "),
         alt((tag("this creature"), tag("this permanent"), tag("~"))),
         tag(" would enter"),
         opt(tag(" the battlefield")),
-        tag(" and "),
-    )
-        .parse(norm_lower)
-        .ok()?;
-    let (rest, condition) = parse_inner_condition(rest).ok()?;
-    all_consuming((
-        tag::<_, _, OracleError<'_>>(", exile it instead"),
+        preceded(tag(" and it "), apostrophe),
+        preceded(
+            tag(" cast"),
+            opt(alt((
+                tag(" or no mana was spent to cast it"),
+                tag(" or no mana was spent to cast ~"),
+            ))),
+        ),
+        tag(", exile it instead"),
         opt(tag(".")),
         multispace0,
     ))
-    .parse(rest)
+    .parse(norm_lower)
     .ok()?;
-    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
+
+    let was_cast = ReplacementCondition::CastFromZone { zone: None };
+    let cast_and_paid = if no_mana.is_some() {
+        ReplacementCondition::And {
+            conditions: vec![
+                was_cast,
+                ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::ManaSpentToCast {
+                            scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                            metric: crate::types::ability::CastManaSpentMetric::Total,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                    active_player_req: None,
+                },
+            ],
+        }
+    } else {
+        was_cast
+    };
+
+    let exile_self = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            destination: Zone::Exile,
+            origin: None,
+            target: TargetFilter::SelfRef,
+            owner_library: false,
+            library_shuffle: Default::default(),
+            enter_transformed: false,
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            up_to: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            enters_modified_if: None,
+        },
+    );
+
     Some(
         ReplacementDefinition::new(ReplacementEvent::ChangeZone)
-            .execute(exile_entering_object())
+            .execute(exile_self)
             .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
-            .condition(condition)
+            .condition(ReplacementCondition::Not {
+                condition: Box::new(cast_and_paid),
+            })
             .description(original_text.to_string()),
     )
 }
