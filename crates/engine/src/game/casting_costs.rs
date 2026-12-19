@@ -19286,15 +19286,18 @@ fn finalize_cast_with_phyrexian_choices_inner(
             ));
         }
     }
-    // CR 702.35a + CR 608.2c: same for madness — a resolving instant or
-    // sorcery reads "if this spell's madness cost was paid" off the spell
-    // (From Under the Floorboards). A permanent is re-stamped in `stack.rs`.
-    if casting_variant == CastingVariant::Madness {
+    // CR 702.35a + CR 702.173a + CR 608.2c: same for madness and
+    // freerunning — a resolving instant or sorcery reads "if this spell's
+    // <variant> cost was paid" off the spell (From Under the Floorboards,
+    // Monastery Raid). A madness permanent is re-stamped in `stack.rs`.
+    let stamped_variant = match casting_variant {
+        CastingVariant::Madness => Some(crate::types::ability::CastVariantPaid::Madness),
+        CastingVariant::Freerunning => Some(crate::types::ability::CastVariantPaid::Freerunning),
+        _ => None,
+    };
+    if let Some(variant) = stamped_variant {
         if let Some(obj) = state.objects.get_mut(&object_id) {
-            obj.cast_variant_paid = Some((
-                crate::types::ability::CastVariantPaid::Madness,
-                state.turn_number,
-            ));
+            obj.cast_variant_paid = Some((variant, state.turn_number));
         }
     }
     // CR 702.102b + CR 709.4d: A fused split spell on the stack has the combined

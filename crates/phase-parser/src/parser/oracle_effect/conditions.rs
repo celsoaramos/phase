@@ -8593,7 +8593,7 @@ fn build_instead_def(
     // branch would run wrong, so the clause stays an honest gap.
     if matches!(
         &condition_inner_variant(&result),
-        Some(CastVariantPaid::Madness)
+        Some(CastVariantPaid::Madness | CastVariantPaid::Freerunning)
     ) && (result.distribute.is_some()
         || result
             .sub_ability
@@ -10374,7 +10374,10 @@ fn parse_cast_variant_cost_paid_condition(lower: &str) -> Option<AbilityConditio
             // Floorboards); the stamp is written on the spell at cast time.
             matches!(
                 variant,
-                CastVariantPaid::Emerge | CastVariantPaid::Mayhem | CastVariantPaid::Madness
+                CastVariantPaid::Emerge
+                    | CastVariantPaid::Mayhem
+                    | CastVariantPaid::Madness
+                    | CastVariantPaid::Freerunning
             )
         })
         .find_map(|&(phrase, variant)| {

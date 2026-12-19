@@ -409,3 +409,103 @@ fn kor_chant_leaves_other_sources_alone() {
     // Fonte escolhida = o ogro: o dano do gigante fica no urso, que morre.
     assert_eq!(kor_chant_then_fight(false), (Zone::Graveyard, 0, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Monastery Raid — "If this spell's freerunning cost was paid, exile the top X
+// cards of your library instead." (CR 702.173a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const MONASTERY_RAID: &str = "Freerunning {X}{R} (You may cast this spell for its freerunning cost if you dealt combat damage to a player this turn with an Assassin or commander.)\nExile the top two cards of your library. If this spell's freerunning cost was paid, exile the top X cards of your library instead. You may play the exiled cards until the end of your next turn.";
+
+#[test]
+fn monastery_raid_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Monastery Raid",
+        &["Freerunning"],
+        &["Sorcery"],
+        &[],
+        MONASTERY_RAID,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 conjura Monastery Raid ({2}{R}). `freerunning`: com a permissão do
+/// turno, paga {X}{R} com X = 4. Devolve quantas cartas do grimório foram
+/// exiladas.
+fn monastery_raid_exiled(freerunning: bool) -> usize {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["L1", "L2", "L3", "L4", "L5", "L6", "L7"]);
+    let raid = scenario
+        .add_spell_to_hand(P0, "Monastery Raid", false)
+        .from_oracle_text_with_keywords(&["freerunning:{X}{R}"], MONASTERY_RAID)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        })
+        .id();
+    let mut runner = scenario.build();
+    if freerunning {
+        runner
+            .state_mut()
+            .assassin_or_commander_dealt_combat_damage_this_turn
+            .insert(P0);
+    }
+    fund(&mut runner, ManaType::Red, 5);
+    let card_id = runner.state().objects[&raid].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: raid,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    for _ in 0..40 {
+        if runner.state().objects[&raid].zone == Zone::Graveyard
+            && runner.state().stack.is_empty()
+        {
+            break;
+        }
+        if let WaitingFor::CastingVariantChoice { options, .. } = &runner.state().waiting_for {
+            let index = options
+                .iter()
+                .position(|o| format!("{o:?}").contains("Freerunning") == freerunning)
+                .expect("the wanted casting variant");
+            runner
+                .act(GameAction::ChooseCastingVariant { index })
+                .expect("choose the casting variant");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::ChooseX { value: 4 }))
+            .cloned();
+        let next = match pick {
+            Some(a) => a,
+            None if matches!(runner.state().waiting_for, WaitingFor::Priority { .. }) => {
+                GameAction::PassPriority
+            }
+            None => actions.first().cloned().expect("a legal answer"),
+        };
+        runner.act(next).expect("answer");
+    }
+    assert_eq!(runner.state().objects[&raid].zone, Zone::Graveyard);
+    runner
+        .state()
+        .exile
+        .iter()
+        .filter(|id| runner.state().objects[*id].name.starts_with('L'))
+        .count()
+}
+
+#[test]
+fn monastery_raid_freerunning_exiles_x_cards() {
+    assert_eq!(monastery_raid_exiled(true), 4);
+}
+
+#[test]
+fn monastery_raid_normal_cast_exiles_two() {
+    assert_eq!(monastery_raid_exiled(false), 2);
+}

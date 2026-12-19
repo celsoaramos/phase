@@ -21015,6 +21015,10 @@ pub enum CastVariantPaid {
     /// modal (Sandman's Quicksand); the on-stack marker is stamped at cast
     /// finalize because a resolving sorcery never enters the battlefield.
     Mayhem,
+    /// CR 702.173a + CR 608.2c: Freerunning alternative cast cost was paid.
+    /// Read by "if this spell's freerunning cost was paid, … instead"
+    /// (Monastery Raid); stamped on the spell at cast finalize, like Mayhem.
+    Freerunning,
 }
 
 /// CR 601.3b + CR 702.8a: A timing permission actually used to cast a spell.
