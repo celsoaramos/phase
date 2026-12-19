@@ -5108,3 +5108,74 @@ fn blinding_powder_unused_leaves_the_bearer_to_die() {
     let (alive, _, attached, on_field, wall_damage) = blinding_powder(false);
     assert_eq!((alive, attached, on_field, wall_damage), (false, false, true, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Mark of Eviction — At the beginning of your upkeep, return enchanted creature
+// and all Auras attached to that creature to their owners' hands.
+// ---------------------------------------------------------------------------
+
+const MARK_OF_EVICTION: &str = "Enchant creature\nAt the beginning of your upkeep, return enchanted creature and all Auras attached to that creature to their owners' hands.";
+const PLAIN_AURA: &str = "Enchant creature\nEnchanted creature gets +1/+1.";
+
+/// Mark of Eviction (de P0) e a Aura "Bênção" (de P1) estão no Alvo de P1; a
+/// Aura "Manto" (de P1) está na Testemunha de P1. Passa à manutenção de P0.
+/// Devolve as zonas de (Alvo, Mark, Bênção, Testemunha, Manto) e se a mão de P0
+/// recebeu a Mark.
+fn mark_of_eviction() -> ([Zone; 5], bool) {
+    use engine::game::effects::attach::attach_to;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let target = s.add_creature(P1, "Alvo", 2, 2).id();
+    let witness = s.add_creature(P1, "Testemunha", 2, 2).id();
+    let mark = s
+        .add_enchantment_from_oracle(P0, "Mark of Eviction", MARK_OF_EVICTION)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let blessing = s
+        .add_enchantment_from_oracle(P1, "Bênção", PLAIN_AURA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let cloak = s
+        .add_enchantment_from_oracle(P1, "Manto", PLAIN_AURA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = s.build();
+    attach_to(runner.state_mut(), mark, target);
+    attach_to(runner.state_mut(), blessing, target);
+    attach_to(runner.state_mut(), cloak, witness);
+    runner.pass_both_players();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let zone = |id: ObjectId| st.objects[&id].zone;
+    (
+        [
+            zone(target),
+            zone(mark),
+            zone(blessing),
+            zone(witness),
+            zone(cloak),
+        ],
+        st.players[0].hand.contains(&mark),
+    )
+}
+
+/// CR 303.4 + CR 608.2c: a criatura encantada e todas as Auras nela (inclusive
+/// a própria Mark) voltam para a mão dos donos; a outra criatura e a Aura nela
+/// ficam.
+#[test]
+fn mark_of_eviction_returns_the_creature_and_its_auras() {
+    let (zones, mark_in_p0_hand) = mark_of_eviction();
+    assert_eq!(
+        zones,
+        [
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Battlefield,
+            Zone::Battlefield
+        ]
+    );
+    assert!(mark_in_p0_hand);
+}

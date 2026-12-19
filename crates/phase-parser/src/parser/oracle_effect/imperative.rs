@@ -17804,6 +17804,13 @@ fn parse_attached_set_clause_body(
         return Some(attached_set_head_clause(primary, mass, leading_multi));
     }
 
+    // Family E: a described, untargeted head object, then " and " + mass
+    // quantifier ("return enchanted creature and all Auras attached to that
+    // creature", Mark of Eviction).
+    if parse_mass_quantifier(&lower[base..]).is_err() {
+        return parse_described_head_attached_set(lower, after_verb, verb, leading_multi, ctx);
+    }
+
     // Families A / B / C′ / D: a mass quantifier opens the clause.
     let (after_quant_lower, _) = parse_mass_quantifier(&lower[base..]).ok()?;
     let after_quant = &after_verb[after_verb.len() - after_quant_lower.len()..];
@@ -17895,6 +17902,71 @@ fn parse_attached_set_clause_body(
     let mut clause = parsed_clause(effect);
     clause.multi_target = leading_multi;
     Some(clause)
+}
+
+/// CR 303.4 + CR 301.5 + CR 608.2c: family E — "<verb> <described object> and
+/// all/each <filter> attached to <it/that creature>", where the head names the
+/// object this ability's source enchants or equips ("enchanted creature",
+/// "equipped creature"). No target is announced, so the head is a described
+/// filter rather than a `TargetOnly` slot, and the attachment host is that same
+/// described object. One instruction, one population: the head object and the
+/// set attached to it, moved together.
+fn parse_described_head_attached_set(
+    lower: &str,
+    after_verb: &str,
+    verb: AttachedSetVerb,
+    leading_multi: Option<MultiTargetSpec>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (head, rest) = parse_target_with_ctx(after_verb, ctx);
+    if !is_source_attachee_filter(&head) {
+        return None;
+    }
+    let rest_lower = &lower[lower.len() - rest.len()..];
+    let (after_and_lower, _) = tag::<_, _, OracleError<'_>>(" and ")
+        .parse(rest_lower)
+        .ok()?;
+    let after_and = &rest[rest.len() - after_and_lower.len()..];
+    let (after_quant_lower, _) = parse_mass_quantifier(after_and_lower).ok()?;
+    let after_quant = &after_and[after_and.len() - after_quant_lower.len()..];
+    let (attachment, rest) = parse_target_with_ctx(after_quant, ctx);
+    if !attachment_phrase_admits(&after_quant[..after_quant.len() - rest.len()])
+        || !legs_admit_attachment_prop(&attachment)
+    {
+        return None;
+    }
+    let rest_lower = &lower[lower.len() - rest.len()..];
+    let (after_rel_lower, _) = parse_attachment_relation(rest_lower).ok()?;
+    let after_rel = &rest[rest.len() - after_rel_lower.len()..];
+    // The anaphor names this instruction's head; its host is the described
+    // head object, not an announced slot.
+    let (_, tail) =
+        parse_attached_set_referent(after_rel, ctx, AttachedSetRefSite::SameInstruction)?;
+    let referent = AttachmentReferent::Host {
+        filter: Box::new(head.clone()),
+    };
+    let population = TargetFilter::Or {
+        filters: vec![head, distribute_attached_set(attachment, referent)?],
+    };
+    parse_attached_set_tail(verb, tail, ctx)?;
+    let effect = attached_set_mass_effect(verb, population)?;
+    let mut clause = parsed_clause(effect);
+    clause.multi_target = leading_multi;
+    Some(clause)
+}
+
+/// CR 303.4 + CR 301.5: a described head naming the object this ability's
+/// source is attached to ("enchanted creature" / "equipped creature") — a
+/// single, determined object, so it can stand as an attachment host.
+fn is_source_attachee_filter(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::EnchantedBy | FilterProp::EquippedBy))
+    )
 }
 
 /// CR 701.3a: push the referent's `AttachedTo` prop onto every typed leg of an
