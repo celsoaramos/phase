@@ -4872,3 +4872,88 @@ fn creeping_renaissance_land_choice_leaves_the_creature() {
     assert_eq!((bear, land, bolt), (false, true, false));
 }
 
+// ---------------------------------------------------------------------------
+// Sigurd, Jarl of Ravensthorpe — "Boast — {1}: Put a lore counter on target Saga
+// you control or remove one from it."
+// ---------------------------------------------------------------------------
+
+const SIGURD: &str = "Vigilance, trample, lifelink\nBoast — {1}: Put a lore counter on target Saga you control or remove one from it. (Activate only if this creature attacked this turn and only once each turn.)\nWhenever you put a lore counter on a Saga you control, put a +1/+1 counter on up to one other target creature.";
+
+const LIFE_SAGA: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — You gain 1 life.\nII — You gain 2 life.\nIII — You gain 3 life.";
+
+/// Sigurd atacou neste turno e a Saga de P0 tem um marcador de saber. P0 ativa
+/// o Boast mirando a Saga e escolhe o ramo `branch` (0 = pôr, 1 = tirar).
+/// Devolve (a ativação estava disponível, marcadores de saber, vida ganha).
+fn sigurd_boast(attacked: bool, branch: usize) -> (bool, u32, i32) {
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    let sigurd = s
+        .add_creature_from_oracle(P0, "Sigurd, Jarl of Ravensthorpe", 3, 3, SIGURD)
+        .id();
+    let saga = s
+        .add_creature(P0, "Saga da Vida", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(LIFE_SAGA)
+        .id();
+    s.with_counter(saga, CounterType::Lore, 1);
+    let mut runner = s.build();
+    if attacked {
+        runner.state_mut().creatures_attacked_this_turn.insert(sigurd);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    let start = life(&runner, P0);
+    let lore = |runner: &GameRunner| {
+        runner.state().objects[&saga]
+            .counters
+            .get(&CounterType::Lore)
+            .copied()
+            .unwrap_or(0)
+    };
+    let Some(activation) = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == sigurd))
+    else {
+        return (false, lore(&runner), 0);
+    };
+    runner.act(activation).expect("ativa o Boast");
+    let needle = format!("{saga:?}");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseOneOfBranch { .. } => GameAction::ChooseBranch { index: branch },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (true, lore(&runner), life(&runner, P0) - start)
+}
+
+/// CR 122.1 + CR 714.2b: pôr um marcador de saber leva a Saga ao capítulo II,
+/// que dispara e dá 2 de vida.
+#[test]
+fn sigurd_boast_adds_a_lore_counter_and_the_chapter_triggers() {
+    assert_eq!(sigurd_boast(true, 0), (true, 2, 2));
+}
+
+/// CR 608.2d: o outro ramo tira o marcador; nenhum capítulo dispara.
+#[test]
+fn sigurd_boast_can_remove_the_lore_counter_instead() {
+    assert_eq!(sigurd_boast(true, 1), (true, 0, 0));
+}
+
+/// Controle: sem ter atacado no turno, o Boast não pode ser ativado.
+#[test]
+fn sigurd_boast_needs_an_attack_this_turn() {
+    assert_eq!(sigurd_boast(false, 0), (false, 1, 0));
+}

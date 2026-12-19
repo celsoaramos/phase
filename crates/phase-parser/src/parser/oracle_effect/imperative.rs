@@ -22329,7 +22329,7 @@ fn rebind_costpaid_scope_to_recipient(expr: QuantityExpr) -> QuantityExpr {
 /// CR 122.1 + CR 608.2d: the " or remove one from it" tail of a single-counter
 /// placement — the removal leg reuses the placement's kind ("one") and object
 /// ("it").
-fn is_remove_one_from_same_object(remainder: &str) -> bool {
+pub(super) fn is_remove_one_from_same_object(remainder: &str) -> bool {
     let remainder = remainder.to_ascii_lowercase();
     let parsed = (
         tag::<_, _, OracleError<'_>>(" or remove one from "),

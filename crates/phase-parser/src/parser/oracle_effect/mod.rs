@@ -26765,6 +26765,63 @@ fn try_parse_for_each_counter_kind_adjust_target(text: &str) -> Option<ParsedEff
     })
 }
 
+/// CR 122.1 + CR 608.2d + CR 115.1: "put a <kind> counter on target <object> or
+/// remove one from it" (Sigurd, Jarl of Ravensthorpe) — the targeted sibling of
+/// the self-source add-or-remove choice (Immard, the Stormcleaver). The
+/// add-or-remove choice announces no target slot of its own, so `TargetOnly`
+/// surfaces the declared target and the choice of the printed kind acts on it
+/// through `ParentTarget`.
+fn try_parse_put_counter_on_target_or_remove_one(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    // CR 115.1: only a declared target ("on target …") opens a slot here; the
+    // self-source form stays with the imperative counter route.
+    let (after_on, _) = (
+        tag::<_, _, OracleError<'_>>("put "),
+        many_till(anychar, tag(" on ")),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    nom_target::parse_declared_target_prefix(after_on).ok()?;
+    let (
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value: 1 },
+            target,
+        },
+        remainder,
+        None,
+    ) = counter::try_parse_put_counter(&lower, text, ctx)?
+    else {
+        return None;
+    };
+    if matches!(
+        target,
+        TargetFilter::SelfRef | TargetFilter::Any | TargetFilter::ParentTarget
+    ) || !imperative::is_remove_one_from_same_object(remainder)
+    {
+        return None;
+    }
+    let adjustment = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseCounterAdjustment {
+            adjustment: crate::types::ability::CounterAdjustment::AddOrRemove,
+            count: QuantityExpr::Fixed { value: 1 },
+            counter_type: Some(counter_type),
+            target: TargetFilter::ParentTarget,
+        },
+    );
+    Some(ParsedEffectClause {
+        effect: Effect::TargetOnly { target },
+        sub_ability: Some(Box::new(adjustment)),
+        ..parsed_clause(Effect::TargetOnly {
+            target: TargetFilter::Any,
+        })
+    })
+}
+
 fn lower_imperative_clause(
     text: &str,
     ctx: &mut ParseContext,
@@ -26784,6 +26841,10 @@ fn lower_imperative_clause(
 
     if let Some(effect) = try_parse_drawn_this_turn_choice(text) {
         return parsed_clause(effect);
+    }
+
+    if let Some(clause) = try_parse_put_counter_on_target_or_remove_one(text, ctx) {
+        return clause;
     }
 
     if let Some(clause) = try_parse_return_opponent_choice_from_graveyard(text) {
