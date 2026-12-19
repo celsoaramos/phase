@@ -4323,3 +4323,61 @@ fn void_with_another_number_hits_the_other_cards() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Visions of Phyrexia — "At the beginning of your upkeep, exile the top card of
+// your library. You may play that card this turn. At the beginning of your end
+// step, if you didn't play a card from exile this turn, create a tapped
+// Powerstone token." (CR 601.1a + CR 305.1)
+// ---------------------------------------------------------------------------
+
+const VISIONS_OF_PHYREXIA: &str = "At the beginning of your upkeep, exile the top card of your library. You may play that card this turn.\nAt the beginning of your end step, if you didn't play a card from exile this turn, create a tapped Powerstone token. (It's an artifact with \"{T}: Add {C}. This mana can't be spent to cast a nonartifact spell.\")";
+
+/// Turno de P0 desde o desvirar; o topo do grimório é um "Pântano". Se
+/// `play_it`, P0 joga o terreno exilado. Devolve (zona do Pântano, fichas
+/// Powerstone viradas ao fim do turno).
+fn visions_of_phyrexia(play_it: bool) -> (Zone, usize) {
+    use engine::types::identifiers::CardId;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["Filler", "Filler", "Filler"]);
+    let swamp = s.add_land_to_library_top(P0, "Pântano").id();
+    s.add_enchantment_from_oracle(P0, "Visions of Phyrexia", VISIONS_OF_PHYREXIA);
+    let mut runner = s.build();
+    runner.advance_to_phase(Phase::PreCombatMain);
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&swamp].zone, Zone::Exile, "reach guard");
+    if play_it {
+        let card_id: CardId = runner.state().objects[&swamp].card_id;
+        runner
+            .act(GameAction::PlayLand {
+                object_id: swamp,
+                card_id,
+            })
+            .expect("joga o terreno do exílio");
+    }
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let tokens = st
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &st.objects[*id];
+            o.is_token && o.name == "Powerstone" && o.tapped
+        })
+        .count();
+    (st.objects[&swamp].zone, tokens)
+}
+
+/// CR 601.1a: sem jogar nada do exílio, a etapa final cria a Powerstone virada.
+#[test]
+fn visions_of_phyrexia_makes_a_powerstone_when_nothing_was_played_from_exile() {
+    assert_eq!(visions_of_phyrexia(false), (Zone::Exile, 1));
+}
+
+/// Controle: jogar o terreno exilado conta como jogar um card do exílio.
+#[test]
+fn visions_of_phyrexia_playing_the_exiled_land_skips_the_powerstone() {
+    assert_eq!(visions_of_phyrexia(true), (Zone::Battlefield, 0));
+}

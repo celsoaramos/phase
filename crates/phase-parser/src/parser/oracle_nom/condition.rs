@@ -11542,6 +11542,9 @@ fn parse_you_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     }
 
     let (rest, _) = (tag("you "), parse_didnt, tag(" ")).parse(input)?;
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("play a card ").parse(rest) {
+        return parse_no_card_played_from_zone_this_turn(rest);
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("cast ").parse(rest) {
         let (rest, filter) = parse_one_spell_this_turn_filter(rest)?;
         return Ok((
@@ -11613,6 +11616,44 @@ fn parse_you_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
         ),
     ))
     .parse(rest)
+}
+
+/// CR 601.1a + CR 305.1: "[you didn't play a card] from <zone> this turn".
+/// Playing a card is playing it as a land or casting it as a spell, so the
+/// absence is both halves at zero: no land played from that zone (the
+/// per-zone land-play history) and no spell cast from it (the spell-cast
+/// history with the same origin qualifier). Visions of Phyrexia's end-step
+/// gate.
+fn parse_no_card_played_from_zone_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let fail = || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail));
+    let (props, consumed) = parse_spell_history_origin_props(input).ok_or_else(fail)?;
+    let (rest, _) = tag(" this turn").parse(&input[consumed..])?;
+    let spell_filter = TargetFilter::Typed(TypedFilter::default().properties(props));
+    let land_zones = target_filter_origin_zones(&spell_filter).ok_or_else(fail)?;
+    Ok((
+        rest,
+        StaticCondition::And {
+            conditions: vec![
+                make_quantity_comparison(
+                    QuantityRef::LandsPlayedThisTurn {
+                        player: PlayerScope::Controller,
+                        from_zones: Some(land_zones),
+                    },
+                    Comparator::EQ,
+                    0,
+                ),
+                make_quantity_comparison(
+                    QuantityRef::SpellsCast {
+                        scope: CountScope::Controller,
+                        filter: Some(spell_filter),
+                        window: TurnWindow::ThisTurn,
+                    },
+                    Comparator::EQ,
+                    0,
+                ),
+            ],
+        },
+    ))
 }
 
 /// CR 508.1a + CR 611.3a: "<source> attacked this turn" — the source object was
@@ -24390,6 +24431,43 @@ mod tests {
     }
 
     // -- "you didn't" negated event patterns --
+
+    #[test]
+    fn you_didnt_play_a_card_from_exile_this_turn_checks_lands_and_spells() {
+        let (rest, c) =
+            parse_inner_condition("you didn't play a card from exile this turn").unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::And { conditions } = c else {
+            panic!("expected And, got {c:?}");
+        };
+        assert!(matches!(
+            &conditions[0],
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::LandsPlayedThisTurn {
+                        from_zones: Some(zones),
+                        ..
+                    }
+                },
+                comparator: Comparator::EQ,
+                ..
+            } if zones == &vec![Zone::Exile]
+        ));
+        assert!(matches!(
+            &conditions[1],
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::SpellsCast {
+                        filter: Some(TargetFilter::Typed(typed)),
+                        window: TurnWindow::ThisTurn,
+                        ..
+                    }
+                },
+                comparator: Comparator::EQ,
+                ..
+            } if typed.properties == vec![FilterProp::InZone { zone: Zone::Exile }]
+        ));
+    }
 
     #[test]
     fn test_you_didnt_cast_a_spell_this_turn() {
