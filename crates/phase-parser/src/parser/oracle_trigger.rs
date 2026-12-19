@@ -17311,6 +17311,9 @@ fn rewrite_off_battlefield_source_self_target(ability: &mut AbilityDefinition) {
 ///   → Or { SelfRef, Typed{Creature, You, [Another]}, Typed{Artifact, You, [Another]} }
 ///   with remaining text "enters"
 fn parse_trigger_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFilter, &'a str) {
+    if let Ok((rest, filter)) = parse_source_or_its_pair_subject(text) {
+        return (filter, rest);
+    }
     let (first, rest) = parse_single_subject(text, ctx);
 
     // Check for "and/or " or "or " combinator to build compound subjects.
@@ -17328,6 +17331,29 @@ fn parse_trigger_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFi
     }
 
     (first, rest)
+}
+
+/// CR 702.95b + CR 603.2: "~ or a creature it's paired with" (Donna Noble) —
+/// one subject naming the source and, while it is paired, its pair partner.
+/// `SourceOrPaired` matches nothing for an unpaired source, so the source leg
+/// stays an explicit `SelfRef`.
+fn parse_source_or_its_pair_subject(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, ()) = value(
+        (),
+        (
+            alt((tag("~"), tag("this creature"))),
+            tag(" or "),
+            alt((tag("a creature"), tag("the creature"))),
+            tag(" it's paired with"),
+        ),
+    )
+    .parse(input)?;
+    Ok((
+        rest.trim_start(),
+        TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::SourceOrPaired],
+        },
+    ))
 }
 
 /// Which downstream parser handles a recognized player-subject event verb.

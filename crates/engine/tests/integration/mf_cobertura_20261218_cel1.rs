@@ -3799,3 +3799,102 @@ fn suspend_aggression_permission_expires_after_the_owners_next_turn() {
         (false, Zone::Battlefield, Zone::Exile, P1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Donna Noble — "Soulbond / Whenever Donna Noble or a creature it's paired
+// with is dealt damage, Donna Noble deals that much damage to target
+// opponent."
+// ---------------------------------------------------------------------------
+
+const DONNA_NOBLE: &str = "Soulbond (You may pair this creature with another unpaired creature when either enters. They remain paired for as long as you control both of them.)\nWhenever Donna Noble or a creature it's paired with is dealt damage, Donna Noble deals that much damage to target opponent.\nDoctor's companion (You can have two commanders if the other is the Doctor.)";
+
+/// Returns (Donna paired, P1's life) after a 2-damage spell hits Donna or the
+/// other creature.
+fn donna_noble(pair: bool, hit_donna: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let donna = s
+        .add_creature_from_oracle(P0, "Donna Noble", 2, 4, DONNA_NOBLE)
+        .id();
+    let partner = s
+        .add_creature_to_hand(P0, "Asa Parceira", 2, 4)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Soulbond"], SOULBOND_PARTNER)
+        .id();
+    let bolt = s
+        .add_spell_to_hand(P0, "Faísca Dupla", true)
+        .with_mana_cost(free())
+        .from_oracle_text("This spell deals 2 damage to target creature.")
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, partner), "conjura a outra criatura");
+    if pair {
+        drive_preferring(&mut runner, donna);
+    } else {
+        resolve_stack_declining(&mut runner);
+    }
+    let paired = runner.state().objects[&donna].paired_with == Some(partner);
+    let victim = if hit_donna { donna } else { partner };
+    assert!(try_cast(&mut runner, bolt), "conjura a Faísca");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(victim)),
+            },
+            WaitingFor::TriggerTargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (paired, life(&runner, P1))
+}
+
+/// Resolve the stack declining every optional choice (the soulbond pairing).
+fn resolve_stack_declining(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: false })
+                    .expect("recusa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+}
+
+/// CR 702.95b + CR 120.3: damage to Donna's pair partner makes Donna deal that
+/// much damage to the opponent.
+#[test]
+fn donna_noble_redirects_damage_dealt_to_her_partner() {
+    assert_eq!(donna_noble(true, false), (true, 18));
+}
+
+/// CR 603.2: Donna herself being dealt damage triggers even while unpaired.
+#[test]
+fn donna_noble_triggers_on_her_own_damage_unpaired() {
+    assert_eq!(donna_noble(false, true), (false, 18));
+}
+
+/// Control: an unpaired creature being dealt damage does not trigger Donna.
+#[test]
+fn donna_noble_ignores_damage_to_an_unpaired_creature() {
+    assert_eq!(donna_noble(false, false), (false, 20));
+}

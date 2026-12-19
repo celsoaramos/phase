@@ -35777,18 +35777,16 @@ fn cross_subject_state_change_or_not_split() {
     );
     assert_eq!(triggers.len(), 1);
     // Positive reach-guard. `len() == 1` alone is weak: a line that never reached the
-    // cross-subject gate at all would also yield one trigger. Donna Noble is honestly
-    // `Unknown` today, and the payload is the discriminator — it must still carry the
-    // WHOLE cross-subject condition, "is dealt damage" included. Widening that gate
-    // splits the line and truncates the payload to the bare subject, so this assertion
-    // proves the input reached the gate and was declined intact.
-    match &triggers[0].mode {
-        TriggerMode::Unknown(payload) => assert!(
-            payload.contains("or a creature it's paired with is dealt damage"),
-            "the whole cross-subject condition must survive unsplit, got {payload:?}"
-        ),
-        other => panic!("expected the cross-subject line to stay Unknown, got {other:?}"),
-    }
+    // cross-subject gate at all would also yield one trigger. The subject disjunction
+    // stays ONE damage-received trigger whose subject is the source or its soulbond
+    // partner (CR 702.95b) — splitting it would strand a bare "Whenever ~" husk.
+    assert_eq!(triggers[0].mode, TriggerMode::DamageReceived);
+    assert_eq!(
+        triggers[0].valid_card,
+        Some(TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::SourceOrPaired],
+        })
+    );
 
     let triggers = parse_trigger_lines(
         "Whenever this token or a Gamer you control becomes tapped, remove an hour counter from this token.",
