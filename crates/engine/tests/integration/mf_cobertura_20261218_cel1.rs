@@ -3405,7 +3405,9 @@ fn risky_move(seed: u64) -> (PlayerId, PlayerId, bool) {
     s.at_phase(Phase::End);
     s.with_library_top(P0, &["A1", "A2", "A3"]);
     s.with_library_top(P1, &["B1", "B2", "B3"]);
-    let risky = s.add_enchantment_from_oracle(P0, "Risky Move", RISKY_MOVE).id();
+    let risky = s
+        .add_enchantment_from_oracle(P0, "Risky Move", RISKY_MOVE)
+        .id();
     let wolf = s.add_creature(P1, "Lobo", 2, 2).id();
     let mut runner = s.build();
     {
@@ -3440,7 +3442,11 @@ fn risky_move(seed: u64) -> (PlayerId, PlayerId, bool) {
         })
         .expect("P1 jogou a moeda");
     let st = runner.state();
-    (st.objects[&risky].controller, st.objects[&wolf].controller, won)
+    (
+        st.objects[&risky].controller,
+        st.objects[&wolf].controller,
+        won,
+    )
 }
 
 /// CR 603.2 + CR 705.1: na manutenção de P1 o encantamento muda de lado; se P1
@@ -3456,4 +3462,101 @@ fn risky_move_changes_hands_and_the_coin_decides_the_creature() {
     }
     // Controle: as duas faces da moeda aparecem e só a derrota entrega o Lobo.
     assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Hazezon, Shaper of Sand — "Desertwalk / You may play Desert lands from your
+// graveyard. / Whenever a Desert you control enters, create two 1/1 red,
+// green, and white Sand Warrior creature tokens."
+// ---------------------------------------------------------------------------
+
+const HAZEZON: &str = "Desertwalk (This creature can't be blocked as long as defending player controls a Desert.)\nYou may play Desert lands from your graveyard.\nWhenever a Desert you control enters, create two 1/1 red, green, and white Sand Warrior creature tokens.";
+
+fn hazezon_scenario(s: &mut GameScenario) -> ObjectId {
+    s.add_creature(P0, "Hazezon, Shaper of Sand", 2, 2)
+        .from_oracle_text_with_keywords(&["Desertwalk", "Landwalk"], HAZEZON)
+        .id()
+}
+
+/// Hazezon ataca P1, que tem um Urso e (se `desert`) um Deserto. Devolve se o
+/// bloqueio do Urso foi aceito.
+fn hazezon_blocked(desert: bool) -> bool {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hazezon = hazezon_scenario(&mut s);
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    if desert {
+        s.add_land(P1, "Deserto").with_subtypes(vec!["Desert"]);
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(hazezon, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    runner.declare_blockers(&[(bear, hazezon)]).is_ok()
+}
+
+/// CR 702.14c: com um Deserto do defensor, Hazezon não pode ser bloqueado.
+#[test]
+fn hazezon_has_desertwalk() {
+    assert!(!hazezon_blocked(true));
+}
+
+/// Controle: sem Deserto, o bloqueio é legal.
+#[test]
+fn hazezon_can_be_blocked_without_a_desert() {
+    assert!(hazezon_blocked(false));
+}
+
+/// P0 joga do cemitério um terreno (Deserto se `desert`). Devolve se a jogada
+/// foi aceita e quantas fichas Sand Warrior P0 tem depois.
+fn hazezon_plays_from_graveyard(desert: bool) -> (bool, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    hazezon_scenario(&mut s);
+    let land = if desert {
+        s.add_land_to_graveyard(P0, "Deserto")
+            .with_subtypes(vec!["Desert"])
+            .id()
+    } else {
+        s.add_land_to_graveyard(P0, "Ermo").id()
+    };
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&land].card_id;
+    let played = runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .is_ok();
+    resolve_stack(&mut runner);
+    let warriors = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| runner.state().objects[*id].name.contains("Sand Warrior"))
+        .count();
+    (played, warriors)
+}
+
+/// CR 305.2 + CR 603.2: jogar o Deserto do cemitério é a jogada de terreno do
+/// turno, e a entrada dele cria dois Sand Warriors.
+#[test]
+fn hazezon_plays_a_desert_from_the_graveyard_and_makes_two_warriors() {
+    assert_eq!(hazezon_plays_from_graveyard(true), (true, 2));
+}
+
+/// Controle: um terreno que não é Deserto não pode ser jogado do cemitério.
+#[test]
+fn hazezon_does_not_play_other_lands_from_the_graveyard() {
+    assert_eq!(hazezon_plays_from_graveyard(false), (false, 0));
 }

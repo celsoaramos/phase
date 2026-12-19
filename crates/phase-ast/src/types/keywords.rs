@@ -3907,9 +3907,27 @@ impl FromStr for Keyword {
             "legendarylandwalk" => Ok(Keyword::Landwalk("Legendary".to_string())),
             "nonbasiclandwalk" => Ok(Keyword::Landwalk("Nonbasic".to_string())),
             "snowlandwalk" => Ok(Keyword::Landwalk("Snow".to_string())),
-            _ => Ok(Keyword::Unknown(s.to_string())),
+            // CR 702.14a: "[type]walk" for any other land subtype ("desertwalk").
+            other => Ok(parse_land_subtype_walk(other)
+                .map_or_else(|| Keyword::Unknown(s.to_string()), Keyword::Landwalk)),
         }
     }
+}
+
+/// CR 702.14a: "[type]walk" where [type] is a land subtype ("desertwalk").
+/// Returns the canonical subtype the landwalk names.
+fn parse_land_subtype_walk(name: &str) -> Option<String> {
+    super::card_type::LAND_SUBTYPES
+        .iter()
+        .find(|subtype| {
+            all_consuming((
+                nom::bytes::complete::tag_no_case::<_, _, nom::error::Error<&str>>(**subtype),
+                tag("walk"),
+            ))
+            .parse(name)
+            .is_ok()
+        })
+        .map(|subtype| (*subtype).to_string())
 }
 
 pub fn normalize_bands_with_other_quality(raw: &str) -> String {
@@ -7678,5 +7696,23 @@ mod tests {
                 parsed.unwrap()
             );
         }
+    }
+
+    /// CR 702.14a: "[type]walk" names any land subtype, not only the basics.
+    #[test]
+    fn land_subtype_walk_parses_any_land_subtype() {
+        assert_eq!(
+            "Desertwalk".parse::<Keyword>().unwrap(),
+            Keyword::Landwalk("Desert".to_string())
+        );
+        assert_eq!(
+            "Islandwalk".parse::<Keyword>().unwrap(),
+            Keyword::Landwalk("Island".to_string())
+        );
+        // Control: a word that is no land subtype stays unknown.
+        assert!(matches!(
+            "Sandwalk".parse::<Keyword>().unwrap(),
+            Keyword::Unknown(_)
+        ));
     }
 }
