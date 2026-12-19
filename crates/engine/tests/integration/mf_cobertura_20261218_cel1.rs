@@ -6524,3 +6524,58 @@ fn auditore_ambush_searching_the_library_shuffles_it() {
     assert_eq!(rest_after.len(), rest_before.len());
     assert_ne!(rest_after, rest_before, "o grimório foi embaralhado");
 }
+
+const THE_MIMEOPLASM: &str = "As The Mimeoplasm enters, you may exile two creature cards from graveyards. If you do, it enters as a copy of one of those cards with a number of additional +1/+1 counters on it equal to the power of the other card.";
+
+/// P0 conjura The Mimeoplasm. Há um "Dragão" 5/5 no cemitério de P0 e, se
+/// `elf_owner` for `Some`, um "Elfo" 2/1 no cemitério desse jogador.
+/// Devolve (nome do Mimeoplasm, zona dele, marcadores +1/+1, zona do Dragão).
+fn the_mimeoplasm(elf_owner: Option<PlayerId>) -> (String, Zone, u32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dragon = s.add_creature_to_graveyard(P0, "Dragão", 5, 5).id();
+    let elf = elf_owner.map(|owner| s.add_creature_to_graveyard(owner, "Elfo", 2, 1).id());
+    let ooze = s
+        .add_creature_to_hand_from_oracle(P0, "The Mimeoplasm", 0, 0, THE_MIMEOPLASM)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, ooze), "conjura");
+    drive_preferring(&mut runner, elf.unwrap_or(dragon));
+    let st = runner.state();
+    let obj = &st.objects[&ooze];
+    (
+        obj.name.clone(),
+        obj.zone,
+        obj.counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        st.objects[&dragon].zone,
+    )
+}
+
+/// CR 707.2 + CR 614.1c: exilando o Dragão e o Elfo (do cemitério do
+/// oponente), entra como cópia do Dragão com 2 marcadores (o poder do Elfo).
+#[test]
+fn the_mimeoplasm_copies_one_card_with_counters_from_the_others_power() {
+    assert_eq!(
+        the_mimeoplasm(Some(P1)),
+        ("Dragão".to_string(), Zone::Battlefield, 2, Zone::Exile)
+    );
+}
+
+/// Controle: com um só card de criatura nos cemitérios não dá para exilar
+/// dois; entra como ele mesmo, 0/0, e morre.
+#[test]
+fn the_mimeoplasm_without_two_creature_cards_enters_as_itself() {
+    assert_eq!(
+        the_mimeoplasm(None),
+        (
+            "The Mimeoplasm".to_string(),
+            Zone::Graveyard,
+            0,
+            Zone::Graveyard
+        )
+    );
+}
