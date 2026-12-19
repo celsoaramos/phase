@@ -5362,7 +5362,22 @@ fn predatory_focus(cast: bool) -> (bool, i32, u32) {
     let mut runner = s.build();
     if cast {
         assert!(try_cast(&mut runner, focus), "conjura");
-        resolve_stack(&mut runner);
+        // "You may have …": P0 aceita na resolução; a escolha por criatura
+        // vem depois, na atribuição de dano.
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    runner
+                        .act(GameAction::DecideOptionalEffect { accept: true })
+                        .expect("aceita");
+                }
+                other => panic!("espera inesperada: {other:?}"),
+            }
+        }
     }
     runner.advance_to_combat();
     runner
