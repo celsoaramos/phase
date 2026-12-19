@@ -4811,3 +4811,64 @@ fn breakthrough_x_zero_discards_all_and_large_x_discards_nothing() {
     assert_eq!(breakthrough(7), (6, 0));
 }
 
+// ---------------------------------------------------------------------------
+// Creeping Renaissance — "Choose a permanent type. Return all cards of the
+// chosen type from your graveyard to your hand. Flashback {5}{G}{G}"
+// ---------------------------------------------------------------------------
+
+const CREEPING_RENAISSANCE: &str = "Choose a permanent type. Return all cards of the chosen type from your graveyard to your hand.\nFlashback {5}{G}{G} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+/// Cemitério de P0: uma criatura, um terreno e um instantâneo. P0 conjura e
+/// escolhe `choice`. Devolve (criatura na mão, terreno na mão, instantâneo na
+/// mão, opções oferecidas).
+fn creeping_renaissance(choice: &str) -> (bool, bool, bool, Vec<String>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature_to_graveyard(P0, "Urso", 2, 2).id();
+    let land = s.add_land_to_graveyard(P0, "Pântano").id();
+    let bolt = s.add_spell_to_graveyard(P0, "Raio", true).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Creeping Renaissance", false, CREEPING_RENAISSANCE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Creeping Renaissance");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::NamedChoice { options, .. } => {
+                offered = options.clone();
+                GameAction::ChooseOption {
+                    choice: choice.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let in_hand = |id: ObjectId| runner.state().objects[&id].zone == Zone::Hand;
+    (in_hand(bear), in_hand(land), in_hand(bolt), offered)
+}
+
+/// CR 110.4 + CR 205.2a: escolhendo criatura, só a criatura volta para a mão,
+/// e a escolha oferece os seis tipos de permanente.
+#[test]
+fn creeping_renaissance_returns_only_the_chosen_permanent_type() {
+    let (bear, land, bolt, offered) = creeping_renaissance("Creature");
+    assert_eq!((bear, land, bolt), (true, false, false));
+    assert_eq!(offered.len(), 6, "{offered:?}");
+    assert!(!offered.iter().any(|o| o == "Instant"), "{offered:?}");
+}
+
+/// Controle: escolhendo terreno, volta o terreno e a criatura fica.
+#[test]
+fn creeping_renaissance_land_choice_leaves_the_creature() {
+    let (bear, land, bolt, _) = creeping_renaissance("Land");
+    assert_eq!((bear, land, bolt), (false, true, false));
+}
+
