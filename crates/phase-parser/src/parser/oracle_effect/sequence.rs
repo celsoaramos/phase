@@ -262,6 +262,31 @@ pub(super) fn parse_put_into_your_hand_prefix(
     Ok((input, referent))
 }
 
+/// CR 701.23a + CR 701.20a: The third-person restatement of a search-to-hand
+/// result — "reveals it" / "reveals that card" / "puts it into their hand" —
+/// following "target player searches their library … for a card".
+fn parse_third_person_search_result_restatement(input: &str) -> OracleResult<'_, ()> {
+    let (input, _) = opt(tag("and ")).parse(input)?;
+    alt((
+        value(
+            (),
+            (
+                tag("reveals "),
+                alt((tag("it"), tag("that card"), tag("them"), tag("those cards"))),
+            ),
+        ),
+        value(
+            (),
+            (
+                tag("puts "),
+                alt((tag("it "), tag("that card "))),
+                tag("into their hand"),
+            ),
+        ),
+    ))
+    .parse(input)
+}
+
 #[derive(Clone, Copy)]
 enum PutAgreement {
     Bare,
@@ -12282,8 +12307,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             };
             Some(ContinuationAst::ChooseFromExile { count, chooser })
         }
+        // CR 701.23a + CR 701.20a: a search-to-hand result restated as "reveal it"
+        // / "put it into your hand" — or the third-person "reveals it" / "puts it
+        // into their hand" of "target player searches …" — is already carried by
+        // the search delivery. A multi-zone search ("library and/or graveyard")
+        // has no single origin, so `None` is accepted alongside `Library`.
         Effect::ChangeZone {
-            origin: Some(Zone::Library),
+            origin: Some(Zone::Library) | None,
             destination: Zone::Hand,
             ..
         } if matches!(
@@ -12294,7 +12324,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             .is_ok_and(|(_, referent)| matches!(
                 referent,
                 SearchResultReferent::It | SearchResultReferent::ThatCard
-            )) =>
+            ))
+            || all_consuming(parse_third_person_search_result_restatement)
+                .parse(lower.trim())
+                .is_ok() =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }

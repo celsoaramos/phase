@@ -6399,3 +6399,128 @@ fn chief_montgomery_scott_same_named_lands_count_once() {
         (Zone::Battlefield, 1)
     );
 }
+
+const AUDITORE_AMBUSH: &str = "Choose one or both —\n\
+• Return target creature to its owner's hand.\n\
+• Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.";
+
+/// P0 conjura Auditore Ambush no segundo modo, mirando P1. O cemitério de P1
+/// tem "Ezio, Blade of Vengeance" se `ezio_in_graveyard`, senão um "Outro
+/// Card". Devolve (zona do card do cemitério, mão de P1, card do cemitério
+/// está na mão de P1).
+fn auditore_ambush(ezio_in_graveyard: bool) -> (Zone, usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let name = if ezio_in_graveyard {
+        "Ezio, Blade of Vengeance"
+    } else {
+        "Outro Card"
+    };
+    let card = s.add_creature_to_graveyard(P1, name, 3, 2).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Auditore Ambush", false)
+        .with_mana_cost(free())
+        .from_oracle_text(AUDITORE_AMBUSH)
+        .id();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        st.all_card_names = vec!["Ezio, Blade of Vengeance".to_string()].into();
+    }
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes { indices: vec![1] },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = format!("{card:?}");
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&card].zone,
+        st.players[1].hand.len(),
+        st.players[1].hand.contains(&card),
+    )
+}
+
+/// CR 701.23a: P1 procura no cemitério o card com o nome e o põe na mão.
+#[test]
+fn auditore_ambush_target_player_finds_ezio_in_their_graveyard() {
+    assert_eq!(auditore_ambush(true), (Zone::Hand, 1, true));
+}
+
+/// Controle: um card de outro nome fica no cemitério.
+#[test]
+fn auditore_ambush_leaves_a_card_with_another_name() {
+    assert_eq!(auditore_ambush(false), (Zone::Graveyard, 0, false));
+}
+
+/// CR 701.23a + CR 701.24a: com o Ezio no grimório de P1, ele vai para a mão
+/// e, como P1 procurou no grimório, o grimório é embaralhado.
+#[test]
+fn auditore_ambush_searching_the_library_shuffles_it() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let names: Vec<String> = (1..=12).map(|i| format!("B{i}")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_library_top(P1, &refs);
+    let ezio = s.add_card_to_library_top(P1, "Ezio, Blade of Vengeance");
+    let spell = s
+        .add_spell_to_hand(P0, "Auditore Ambush", false)
+        .with_mana_cost(free())
+        .from_oracle_text(AUDITORE_AMBUSH)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().all_card_names = vec!["Ezio, Blade of Vengeance".to_string()].into();
+    let rest_before: Vec<ObjectId> = runner.state().players[1]
+        .library
+        .iter()
+        .copied()
+        .filter(|id| *id != ezio)
+        .collect();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes { indices: vec![1] },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = format!("{ezio:?}");
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert!(
+        st.players[1].hand.contains(&ezio),
+        "Ezio vai para a mão de P1"
+    );
+    let rest_after: Vec<ObjectId> = st.players[1].library.iter().copied().collect();
+    assert_eq!(rest_after.len(), rest_before.len());
+    assert_ne!(rest_after, rest_before, "o grimório foi embaralhado");
+}
