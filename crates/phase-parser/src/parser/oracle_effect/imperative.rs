@@ -29709,18 +29709,19 @@ mod tests {
     }
 
     /// Whole-clause anchoring guard: near-miss clauses that share the "choose"
-    /// / "the rest" tokens must NOT be captured by the Monomania recognizer.
-    /// A bare "choose a card in their hand" (no disposal), a "discard it"
-    /// back-reference, a plain targeting clause, a "two cards" cardinality
-    /// mismatch, and the Balance-family "a number of ... they control ...
-    /// discards the rest" equalization clause all return `None`.
+    /// / "the rest" tokens must NOT be captured by the keep-and-discard
+    /// recognizer. A bare "choose a card in their hand" (no disposal), a
+    /// "discard it" back-reference, a plain targeting clause, a zone other than
+    /// the hand, and the Balance-family "a number of ... they control ...
+    /// discards the rest" equalization clause all return `None`. A count of
+    /// kept cards ("choose X cards in your hand", Breakthrough) is the class.
     #[test]
     fn parse_choose_discard_rest_of_hand_rejects_near_misses() {
         for s in [
             "choose a card in their hand",
             "choose a card in their hand and discard it",
             "choose a creature",
-            "choose two cards in their hand and discard the rest",
+            "choose two cards in their graveyard and discard the rest",
             "choose a number of lands they control equal to the number of lands controlled by the player who controls the fewest, then discards the rest",
         ] {
             assert!(
