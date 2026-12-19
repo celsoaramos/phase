@@ -81,8 +81,7 @@ use engine::types::zones::Zone;
 
 const XANATHAR: &str = "At the beginning of your upkeep, choose target opponent. Until end of turn, that player can't cast spells, you may look at the top card of their library any time, you may play the top card of their library, and you may spend mana as though it were mana of any color to cast spells this way.";
 /// Kiora's and Dovin's printed "dealt to and dealt by target permanent an
-/// opponent controls" is a declared recipient, which the engine cannot scope to
-/// the one chosen permanent and so fails closed. The anaphoric form ("that
+/// opponent controls" is a declared recipient; the anaphoric form ("that
 /// permanent", Maze of Ith's shape) lowers to the same two `PreventDamage` links
 /// under the same leading duration, so it carries this test's duration claim.
 const ANAPHORIC_BIDIRECTIONAL_PREVENT: &str = "[-1]: Untap target permanent an opponent controls. Until your next turn, prevent all damage that would be dealt to and dealt by that permanent.";

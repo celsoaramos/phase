@@ -11289,12 +11289,6 @@ pub(crate) const PREVENT_RECIPIENT_TARGET_ROLE_GAP: &str = "prevent_damage_recip
 /// spell route so a weaker priority cannot re-read the line with X as 0.
 pub(crate) const PREVENT_UNCONSUMED_QUANTITY_GAP: &str = "prevent_damage_unconsumed_quantity";
 
-/// Gap for a bidirectional prevent whose "to" half names a declared "target
-/// <X>" recipient; no representation scopes both halves to the one chosen
-/// object yet.
-pub(crate) const BIDIRECTIONAL_PREVENT_DECLARED_TARGET_GAP: &str =
-    "bidirectional_prevent_declared_target";
-
 /// CR 609.7 + CR 615.2: Recognize the passive source-scoped prevent wording
 /// "... that would be dealt [this turn] by target `<source>` [this turn]"
 /// (Kor Haven, Hidden Retreat, Benalish Missionary). Returns `None` when the

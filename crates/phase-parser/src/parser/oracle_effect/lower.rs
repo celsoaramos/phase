@@ -13129,17 +13129,17 @@ pub(super) fn try_parse_bidirectional_prevent(
     };
 
     // CR 601.2c + CR 608.2c: a declared "target <X>" recipient is chosen once,
-    // when the ability is put on the stack, and both halves must be scoped to
-    // that one object. The "to" half now scopes to it (`recipient_scope: Single` hosts the
-    // shield on the chosen object), but the "by" half's `damage_source_filter`
-    // is still the bare `Typed` filter, which is not bound to the chosen object.
-    // Fail closed until the source half binds to the declared object.
-    if parse_declared_target_prefix(anaphor_tp.lower).is_ok() {
-        return Some(parsed_clause(Effect::unimplemented(
-            super::imperative::BIDIRECTIONAL_PREVENT_DECLARED_TARGET_GAP,
-            text,
-        )));
-    }
+    // when the ability is put on the stack, and both halves are scoped to that
+    // one object. The "to" half hosts its shield on the chosen object
+    // (`recipient_scope: Single`); the "by" half reads that same chosen object
+    // through `ParentTarget`, exactly as an anaphoric recipient ("that
+    // creature") does. A bare `Typed` source filter would instead match every
+    // object of the type.
+    let by_source_filter = if parse_declared_target_prefix(anaphor_tp.lower).is_ok() {
+        TargetFilter::ParentTarget
+    } else {
+        anaphor_filter
+    };
 
     // CR 615: the source-only ("by") shield — scoped to the chosen creature as
     // the damage SOURCE (target: Any, damage_source_filter: ParentTarget). A
@@ -13153,7 +13153,7 @@ pub(super) fn try_parse_bidirectional_prevent(
             target: TargetFilter::Any,
             recipient_scope: EffectScope::Single,
             scope,
-            damage_source_filter: Some(anaphor_filter),
+            damage_source_filter: Some(by_source_filter),
             prevention_duration,
         },
     );

@@ -4495,3 +4495,84 @@ fn reyhan_moves_counters_when_a_commander_goes_to_the_command_zone() {
 fn reyhan_ignores_a_commander_returned_to_hand() {
     assert_eq!(reyhan(false), (Zone::Hand, 0));
 }
+
+
+// ---------------------------------------------------------------------------
+// Cephalid Illusionist — "{2}{U}, {T}: Prevent all combat damage that would be
+// dealt to and dealt by target creature you control this turn."
+// (CR 601.2c + CR 608.2c + CR 615.1a)
+// ---------------------------------------------------------------------------
+
+const CEPHALID_ILLUSIONIST: &str = "Whenever this creature becomes the target of a spell or ability, mill three cards.\n{2}{U}, {T}: Prevent all combat damage that would be dealt to and dealt by target creature you control this turn.";
+
+/// P0 ativa o Cephalid mirando o "Guerreiro" 3/3 (`shield_warrior`) ou o
+/// próprio Cephalid. O Guerreiro ataca e o "Ogro" 3/3 de P1 bloqueia.
+/// Devolve (zona do Guerreiro, zona do Ogro).
+fn cephalid_illusionist(shield_warrior: bool) -> (Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cephalid = s
+        .add_creature_from_oracle(P0, "Cephalid Illusionist", 1, 1, CEPHALID_ILLUSIONIST)
+        .id();
+    let warrior = s.add_creature_from_oracle(P0, "Guerreiro", 3, 3, "").id();
+    let ogre = s.add_creature_from_oracle(P1, "Ogro", 3, 3, "").id();
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Ilha");
+    }
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue, ManaType::Blue]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: cephalid,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o Cephalid");
+    drive_preferring(&mut runner, if shield_warrior { warrior } else { cephalid });
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(warrior, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[(ogre, warrior)]).expect("bloqueia");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let a = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação");
+                runner.act(a).expect("ação aceita");
+            }
+        }
+    }
+    let st = runner.state();
+    (st.objects[&warrior].zone, st.objects[&ogre].zone)
+}
+
+/// CR 615.1a: o Guerreiro não recebe nem causa dano de combate; os dois vivem.
+#[test]
+fn cephalid_illusionist_shields_both_directions_of_the_chosen_creature() {
+    assert_eq!(
+        cephalid_illusionist(true),
+        (Zone::Battlefield, Zone::Battlefield)
+    );
+}
+
+/// Controle: protegendo o próprio Cephalid, Guerreiro e Ogro trocam dano e morrem.
+#[test]
+fn cephalid_illusionist_on_another_creature_leaves_the_trade_alone() {
+    assert_eq!(
+        cephalid_illusionist(false),
+        (Zone::Graveyard, Zone::Graveyard)
+    );
+}

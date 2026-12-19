@@ -101556,9 +101556,10 @@ fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
     );
 }
 
-/// CR 615 + CR 609.7: a bidirectional prevent with a declared "target <X>"
-/// recipient stays a spell gap through the full spell-line router; it must not
-/// fall through to the replacement priority as a blanket prevention.
+/// CR 615 + CR 609.7 + CR 601.2c: a bidirectional prevent with a declared
+/// "target <X>" recipient stays a spell ability through the full spell-line
+/// router, with its "by" half bound to the chosen object; it must not fall
+/// through to the replacement priority as a blanket prevention.
 #[test]
 fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_replacement() {
     for text in [
@@ -101586,8 +101587,16 @@ fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_repl
         assert!(
             chain_any(&parsed.abilities[0], &|d| matches!(
                 &*d.effect,
-                Effect::Unimplemented { name, .. } if name == "bidirectional_prevent_declared_target"
+                Effect::PreventDamage {
+                    damage_source_filter: Some(TargetFilter::ParentTarget),
+                    ..
+                }
             )),
+            "{text}: the by half binds the chosen object: {:#?}",
+            parsed.abilities[0]
+        );
+        assert!(
+            !chain_has_unimplemented(&parsed.abilities[0]),
             "{text}: {:#?}",
             parsed.abilities[0]
         );
@@ -101657,10 +101666,10 @@ fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replaceme
 /// CR 601.2c + CR 608.2c + CR 615: the "by" half of "dealt to and dealt by
 /// <object>" shields the SAME object the "to" half does. An anaphoric recipient
 /// (Maze of Ith's "that creature") binds the "by" half to the chosen object via
-/// `ParentTarget`. A declared "target <X>" recipient cannot be scoped: it lowers
-/// to the same `Typed` filter as a mass recipient, so the hosted "to" shield
-/// would cover every matching object. That form fails closed (Cephalid
-/// Illusionist, Soratami Cloud Chariot, Kiora, Dovin).
+/// `ParentTarget`. A declared "target <X>" recipient is chosen once on the
+/// stack and the "by" half reads that same chosen object through
+/// `ParentTarget` too (Cephalid Illusionist, Soratami Cloud Chariot, Kiora,
+/// Dovin).
 #[test]
 fn bidirectional_prevent_binds_the_by_half_to_the_chosen_object() {
     let by_source_filters = |def: &AbilityDefinition| {
@@ -101693,11 +101702,13 @@ fn bidirectional_prevent_binds_the_by_half_to_the_chosen_object() {
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
-            chain_any(&def, &|d| matches!(
-                &*d.effect,
-                Effect::Unimplemented { name, .. } if name == "bidirectional_prevent_declared_target"
-            )),
-            "{text}: the declared form must fail closed, got {def:#?}"
+            !chain_has_unimplemented(&def),
+            "{text}: the declared form must lower: {def:#?}"
+        );
+        assert_eq!(
+            by_source_filters(&def),
+            vec![TargetFilter::ParentTarget],
+            "{text}: the by half binds the declared object"
         );
     }
 }
