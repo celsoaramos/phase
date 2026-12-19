@@ -13041,7 +13041,7 @@ fn parse_effect_clause_with_damage_context_inner(
             return attach_unless_slots(clause, None, unless_pay_deferred);
         }
         if let Some(mut clause) =
-            try_parse_additional_land_this_turn(TextPair::new(text, &original_lower))
+            try_parse_additional_land_this_turn(TextPair::new(text, &original_lower), ctx)
         {
             if clause.condition.is_none() {
                 clause.condition = peel_ctx.condition().cloned().or(unless_condition.clone());
@@ -16295,7 +16295,7 @@ fn parse_effect_clause_fallback(
     // turn-scoped extra-land-drop grant (Escape to the Wilds). Must win before
     // the generic CastFromZone parser, which would otherwise misread "play …"
     // as a card pick.
-    if let Some(clause) = try_parse_additional_land_this_turn(tp) {
+    if let Some(clause) = try_parse_additional_land_this_turn(tp, ctx) {
         return clause;
     }
 
@@ -22243,7 +22243,32 @@ fn try_parse_play_the_exiled_card_grant(tp: TextPair) -> Option<ParsedEffectClau
 /// applied to the controller for the rest of the turn via a transient
 /// continuous effect (`Duration::UntilEndOfTurn`), summed at land-drop time by
 /// `static_abilities::additional_land_drops`.
-fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
+fn try_parse_additional_land_this_turn(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    // CR 305.2 + CR 107.3a: "play X additional lands this turn" (Nahiri's
+    // Lithoforming) — the count is the spell's announced X, unknown at parse
+    // time. Each granted land play is its own +1 transient effect, and
+    // `transient_additional_land_drops` sums every one of them, so the grant is
+    // lowered as the single-land grant repeated X times.
+    if let Some(((), _)) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = opt(alt((tag("you may "), tag("may ")))).parse(input)?;
+        let (input, _) = tag("play ").parse(input)?;
+        let (input, _) = opt(tag("up to ")).parse(input)?;
+        let (input, _) = tag("x additional lands this turn").parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        Ok((input, ()))
+    }) {
+        let clause = additional_land_clause(1);
+        ctx.pending_repeat_for = Some(QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        });
+        return Some(clause);
+    }
     let (count, rest_orig) = nom_on_lower(tp.original, tp.lower, |input| {
         let (input, _) = opt(alt((tag("you may "), tag("may ")))).parse(input)?;
         let (input, _) = tag("play ").parse(input)?;
@@ -22269,7 +22294,13 @@ fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClaus
         Ok((input, count))
     })?;
     let _ = rest_orig;
+    Some(additional_land_clause(count))
+}
 
+/// CR 305.2 + CR 611.2c: the turn-scoped grant of `count` additional land plays
+/// to the controller, shared by the fixed-count and the X-count forms of
+/// [`try_parse_additional_land_this_turn`].
+fn additional_land_clause(count: u8) -> ParsedEffectClause {
     let mode = if count == 1 {
         StaticMode::MayPlayAdditionalLand
     } else {
@@ -22292,7 +22323,7 @@ fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClaus
     // CR 305.2: The printed "may" grants permission to play the extra land
     // later; it is not an optional choice to apply this continuous effect now.
     clause.optional = false;
-    Some(clause)
+    clause
 }
 
 /// CR 614.1d + CR 514.2 + CR 611.2a: Lift a turn-duration "enter tapped this
@@ -47071,7 +47102,7 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
     // turn-scoped extra-land-drop grant (Escape to the Wilds). Must win before
     // the generic CastFromZone parser, which would otherwise misread "play …"
     // as a card pick.
-    if let Some(clause) = try_parse_additional_land_this_turn(tp) {
+    if let Some(clause) = try_parse_additional_land_this_turn(tp, ctx) {
         return clause;
     }
 

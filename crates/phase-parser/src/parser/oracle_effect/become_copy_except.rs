@@ -320,7 +320,16 @@ pub(crate) fn parse_except_body<'a>(
         return Some((rest, vec![modification]));
     }
     if let Some((rest, modification)) = parse_has_this_ability(input, ctx) {
-        return Some((rest, vec![modification]));
+        let mut modifications = vec![modification];
+        // CR 707.9a: "it has this ability and \"<quoted ability>\"" (Aurora
+        // Shifter) — the "has" governs both objects, so the quoted ability is
+        // also part of the exception. Without this arm the conjunction loop
+        // reads the bare quote as an unknown body and drops it.
+        if let Some((after, quoted)) = parse_and_quoted_ability(rest) {
+            modifications.extend(quoted);
+            return Some((after, modifications));
+        }
+        return Some((rest, modifications));
     }
     if let Some((rest, modification)) = parse_is_supertype_in_addition(input) {
         return Some((rest, vec![modification]));
@@ -1730,6 +1739,19 @@ fn parse_it_has_quoted_ability(input: &str) -> Option<(&str, Vec<ContinuousModif
     }
 }
 
+/// CR 707.9a: the ` and "<quoted ability>"` object that shares the "has" of
+/// the body before it ("it has this ability and \"Whenever …\"").
+fn parse_and_quoted_ability(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" and ").parse(input).ok()?;
+    let (quoted_text, remainder) = split_single_quoted_ability(rest)?;
+    let modifications = parse_quoted_ability_modifications(quoted_text);
+    if modifications.is_empty() {
+        None
+    } else {
+        Some((remainder, modifications))
+    }
+}
+
 /// CR 707.9a + CR 707.2: `"except it has <keyword>[, <keyword>…] and
 /// \"<quoted ability>\""` — a copy exception that grants one or more keywords
 /// AND a quoted ability joined by " and ". Chandra, Flameshaper is the canonical
@@ -2360,6 +2382,36 @@ mod tests {
             vec![ContinuousModification::SetName {
                 name: "Mirror Pair".to_string(),
             }]
+        );
+    }
+
+    /// Aurora Shifter: "except it has this ability and \"Whenever ~ deals combat
+    /// damage to a player, you get that many {E}.\"" — the quoted ability shares
+    /// the "has" and must reach the copy (relato da mesa de 18/12/2026: a cópia
+    /// não dava energia ao causar dano).
+    #[test]
+    fn has_this_ability_and_quoted_ability_keeps_both() {
+        let ctx = ParseContext {
+            current_trigger_index: Some(1),
+            ..Default::default()
+        };
+        let (rest, mods) = parse_except_clause(
+            ", except it has this ability and \"Whenever ~ deals combat damage to a player, you get that many {E}.\"",
+            "Aurora Shifter",
+            &ctx,
+        )
+        .unwrap();
+        assert!(rest.trim().is_empty(), "unconsumed: {rest:?}");
+        assert!(mods.iter().any(|m| matches!(
+            m,
+            ContinuousModification::RetainPrintedTriggerFromSource {
+                source_trigger_index: 1
+            }
+        )));
+        assert!(
+            mods.iter()
+                .any(|m| matches!(m, ContinuousModification::GrantTrigger { .. })),
+            "the quoted trigger must be granted; got {mods:?}"
         );
     }
 

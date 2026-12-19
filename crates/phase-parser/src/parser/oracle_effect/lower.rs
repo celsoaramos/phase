@@ -8922,6 +8922,32 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
     ctx: &mut ParseContext,
 ) -> Option<(Comparator, QuantityExpr, TargetFilter, &'a str)> {
     let lower = rest.to_lowercase();
+    // CR 109.4 + CR 109.5: "controls at least N more <type> than you"
+    // (Surveyor's Scope: "the number of players who control at least two more
+    // lands than you") — the per-candidate count must be >= your own count
+    // plus N. Tried before the strict "controls more" arm and the bare
+    // presence arm, which would otherwise read "at least two" as a threshold
+    // and leave "more lands than you" unconsumed.
+    if let Some((n, after_verb)) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = alt((tag("controls at least "), tag("control at least "))).parse(i)?;
+        let (i, n) = nom_primitives::parse_number(i)?;
+        let (i, _) = tag(" more ").parse(i)?;
+        Ok((i, n))
+    }) {
+        if let Some(found) = parse_than_you_comparison(after_verb, Comparator::GE, ctx) {
+            return found.map(|(comparator, you_count, filter, remainder)| {
+                (
+                    comparator,
+                    QuantityExpr::Offset {
+                        inner: Box::new(you_count),
+                        offset: n as i32,
+                    },
+                    filter,
+                    remainder,
+                )
+            });
+        }
+    }
     // Comparative form tried FIRST: "who controls more <type> than you".
     // Mirrors `oracle_nom::condition::parse_that_player_controls_more_comparison`:
     // consume the verb prefix, then split the original-case remainder on
