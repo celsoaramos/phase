@@ -130,7 +130,11 @@ fn surveyors_scope(opponent_lands: usize) -> usize {
     }
     assert!(activate(&mut runner, scope, 0), "activate the Scope");
     answer_prompts(&mut runner);
-    assert_eq!(runner.state().objects[&scope].zone, Zone::Exile, "the Scope exiles itself");
+    assert_eq!(
+        runner.state().objects[&scope].zone,
+        Zone::Exile,
+        "the Scope exiles itself"
+    );
     forests
         .iter()
         .filter(|id| runner.state().objects[&**id].zone == Zone::Battlefield)
@@ -157,7 +161,13 @@ const KEY_TO_THE_ARCHIVE: &str = "This artifact enters tapped.\nWhen this artifa
 
 #[test]
 fn key_to_the_archive_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Key to the Archive", &[], &["Artifact"], &[], KEY_TO_THE_ARCHIVE);
+    let gaps = gaps_with_subtypes(
+        "Key to the Archive",
+        &[],
+        &["Artifact"],
+        &[],
+        KEY_TO_THE_ARCHIVE,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -230,7 +240,12 @@ fn key_to_the_archive_taps_for_two_mana() {
     let index = runner.state().objects[&key]
         .abilities
         .iter()
-        .position(|a| matches!(a.effect.as_ref(), engine::types::ability::Effect::Mana { .. }))
+        .position(|a| {
+            matches!(
+                a.effect.as_ref(),
+                engine::types::ability::Effect::Mana { .. }
+            )
+        })
         .expect("mana ability");
     assert!(activate(&mut runner, key, index), "tap for mana");
     answer_prompts(&mut runner);
@@ -394,10 +409,7 @@ fn rex_cyber_hound_has_no_coverage_gaps() {
 fn gain_life_index(runner: &GameRunner, id: ObjectId) -> Option<usize> {
     runner.state().objects[&id].abilities.iter().position(|a| {
         a.kind == engine::types::ability::AbilityKind::Activated
-            && matches!(
-                *a.effect,
-                engine::types::ability::Effect::GainLife { .. }
-            )
+            && matches!(*a.effect, engine::types::ability::Effect::GainLife { .. })
     })
 }
 
@@ -438,7 +450,10 @@ fn rex_exiles_with_a_brain_counter_and_gains_the_ability() {
     assert_eq!(runner.state().players[0].energy, 0, "paid {{E}}{{E}}");
     let granted = gain_life_index(&runner, rex).expect("Rex has the exiled card's ability");
     let life = runner.state().players[0].life;
-    assert!(activate(&mut runner, rex, granted), "activate the granted ability");
+    assert!(
+        activate(&mut runner, rex, granted),
+        "activate the granted ability"
+    );
     answer_prompts(&mut runner);
     assert_eq!(runner.state().players[0].life, life + 3);
 }
