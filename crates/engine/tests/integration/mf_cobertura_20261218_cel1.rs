@@ -1741,3 +1741,121 @@ fn devious_cover_up_without_graveyard_targets_only_counters() {
         )
     );
 }
+
+// ---------------------------------------------------------------------------
+// Psychic Possession / Curse of Fool's Wisdom — Auras that enchant a player and
+// trigger when that player draws.
+// ---------------------------------------------------------------------------
+
+const PSYCHIC_POSSESSION: &str = "Enchant opponent\nSkip your draw step.\nWhenever enchanted opponent draws a card, you may draw a card.";
+const CURSE_OF_FOOLS_WISDOM: &str = "Enchant player\nWhenever enchanted player draws a card, they lose 2 life and you gain 2 life.\nMadness {3}{B} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)";
+
+/// P0 conjura a aura `text` em `enchanted`; depois `drawer` conjura "Draw a
+/// card." (no turno de P0). Devolve (variação da mão de P0, vida de P0, vida
+/// de P1) após aceitar qualquer "você pode". Quando P0 conjura o Estudo, ele
+/// sai da mão e a compra repõe: variação 0.
+fn player_aura_draw(
+    name: &str,
+    text: &str,
+    enchanted: PlayerId,
+    drawer: PlayerId,
+) -> (isize, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_spell_to_hand(P0, name, false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura", "Curse"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant", "Madness"], text)
+        .id();
+    let draw = s
+        .add_spell_to_hand(drawer, "Estudo", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.cast(aura).target_player(enchanted).resolve();
+    assert_eq!(
+        runner.state().objects[&aura].zone,
+        Zone::Battlefield,
+        "a aura entra"
+    );
+    let before = hand_size(&runner, P0);
+    if drawer == P1 {
+        runner.act(GameAction::PassPriority).expect("P0 passa");
+    }
+    let card_id = runner.state().objects[&draw].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: draw,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Estudo");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("true"))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) as isize - before as isize,
+        life(&runner, P0),
+        life(&runner, P1),
+    )
+}
+
+/// CR 303.4 + CR 603.2: P1 (encantado) compra e P0 pode comprar também.
+#[test]
+fn psychic_possession_draws_when_the_enchanted_opponent_draws() {
+    assert_eq!(
+        player_aura_draw("Psychic Possession", PSYCHIC_POSSESSION, P1, P1),
+        (1, 20, 20)
+    );
+}
+
+/// Controle: P0 comprando não dispara a aura (só a própria compra conta).
+#[test]
+fn psychic_possession_ignores_your_own_draws() {
+    assert_eq!(
+        player_aura_draw("Psychic Possession", PSYCHIC_POSSESSION, P1, P0),
+        (0, 20, 20)
+    );
+}
+
+/// CR 303.4 + CR 603.2: o jogador amaldiçoado compra, perde 2 e P0 ganha 2.
+#[test]
+fn curse_of_fools_wisdom_drains_when_the_cursed_player_draws() {
+    assert_eq!(
+        player_aura_draw("Curse of Fool's Wisdom", CURSE_OF_FOOLS_WISDOM, P1, P1),
+        (0, 22, 18)
+    );
+}
+
+/// Controle: P0 comprando não dispara a maldição posta em P1.
+#[test]
+fn curse_of_fools_wisdom_ignores_other_players_draws() {
+    assert_eq!(
+        player_aura_draw("Curse of Fool's Wisdom", CURSE_OF_FOOLS_WISDOM, P1, P0),
+        (0, 20, 20)
+    );
+}
