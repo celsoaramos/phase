@@ -46,8 +46,8 @@ use super::super::oracle_nom::target::{
 use super::super::oracle_quantity;
 use super::super::oracle_static::{
     cant_block_object_mode, classify_block_exception, parse_additive_type_clause_modifications,
-    parse_block_object_filter, parse_cant_attack_defended_scope_nom,
-    parse_cant_be_activated_exemption_in_text, parse_chosen_qualifier_subject,
+    parse_assign_damage_unblocked_duration_predicate, parse_block_object_filter,
+    parse_cant_attack_defended_scope_nom, parse_cant_be_activated_exemption_in_text, parse_chosen_qualifier_subject,
     parse_continuous_modifications, parse_continuous_subject_filter,
     parse_replacement_type_with_quoted_ability, parse_static_line, parse_static_line_multi,
     parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
@@ -3008,6 +3008,58 @@ fn try_parse_subject_restriction_clause(
             unless_pay: None,
             entry_onset: ContinuousEffectOnset::WhenFollowed,
         });
+    }
+
+    // CR 510.1c + CR 609.4 + CR 608.2d: "[you may] have <subject> assign <its>
+    // combat damage this turn as though <it> weren't blocked" (Predatory Focus,
+    // Gurzigost) — a transient grant of the as-though-unblocked assignment. The
+    // engine offers that assignment as the controller's per-creature choice at
+    // combat damage (`CombatDamageAssignmentMode::AsThoughUnblocked`), which is
+    // exactly the causative "you may have" reading; the upstream optional strip
+    // leaves the bare "have" head. The mandatory form ("X target blocked
+    // creatures assign their combat damage ...", Outmaneuver) has no causative
+    // head and no forced-assignment modification, so it stays unparsed.
+    if let Some((head, duration, _)) =
+        nom_primitives::scan_preceded(&lower, parse_assign_damage_unblocked_duration_predicate)
+    {
+        if let Ok((subject_lower, _)) = alt((
+            tag::<_, _, OracleError<'_>>("you may have "),
+            tag("have "),
+        ))
+        .parse(head.trim_end())
+        {
+            let subject_start = head.trim_end().len() - subject_lower.len();
+            let subject = text[subject_start..head.trim_end().len()].trim();
+            let application =
+                parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
+            let affected = static_affected_for_application(&application);
+            return Some(ParsedEffectClause {
+                history: Vec::new(),
+                damage_source_subject: None,
+                head_text: None,
+                optional_targeting: false,
+                unlowered_guard: None,
+                linked_exile_return: None,
+                effect: Effect::GenericEffect {
+                    static_abilities: vec![StaticDefinition::continuous()
+                        .affected(affected)
+                        .modifications(vec![
+                            ContinuousModification::AssignDamageAsThoughUnblocked,
+                        ])],
+                    duration: Some(duration.clone()),
+                    target: application.target,
+                    end_cost: None,
+                },
+                distribute: None,
+                multi_target: None,
+                duration: Some(duration),
+                sub_ability: None,
+                condition: None,
+                optional: false,
+                unless_pay: None,
+                entry_onset: ContinuousEffectOnset::WhenFollowed,
+            });
+        }
     }
 
     let (subject, predicate) = if let Some(pos) = tp.find(" can't ") {

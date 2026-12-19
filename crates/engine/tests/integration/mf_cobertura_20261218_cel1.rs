@@ -5315,3 +5315,101 @@ fn guinan_draws_after_two_counters() {
 fn guinan_does_not_draw_after_one_counter() {
     assert_eq!(guinan(1), (0, 1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Predatory Focus — "You may have creatures you control assign their combat
+// damage this turn as though they weren't blocked."
+// ---------------------------------------------------------------------------
+
+const PREDATORY_FOCUS: &str = "You may have creatures you control assign their combat damage this turn as though they weren't blocked.";
+
+/// P0 (depois de resolver Predatory Focus, se `cast`) ataca com um Urso 3/3 que
+/// uma Parede 0/4 de P1 bloqueia; na atribuição de dano, P0 escolhe "como se não
+/// estivesse bloqueado" sempre que o motor oferecer. Devolve (o modo foi
+/// oferecido, vida de P1, dano marcado na Parede).
+fn predatory_focus(cast: bool) -> (bool, i32, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::game_state::CombatDamageAssignmentMode;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let focus = s
+        .add_spell_to_hand_from_oracle(P0, "Predatory Focus", false, PREDATORY_FOCUS)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_creature(P0, "Urso", 3, 3).id();
+    let wall = s.add_creature(P1, "Parede", 0, 4).id();
+    let mut runner = s.build();
+    if cast {
+        assert!(try_cast(&mut runner, focus), "conjura");
+        resolve_stack(&mut runner);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner.declare_blockers(&[(wall, bear)]).expect("bloqueia");
+    let mut offered = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::AssignCombatDamage {
+                total_damage,
+                blockers,
+                assignment_modes,
+                ..
+            } => {
+                let action = if assignment_modes
+                    .contains(&CombatDamageAssignmentMode::AsThoughUnblocked)
+                {
+                    offered = true;
+                    GameAction::AssignCombatDamage {
+                        mode: CombatDamageAssignmentMode::AsThoughUnblocked,
+                        assignments: vec![],
+                        trample_damage: 0,
+                        controller_damage: 0,
+                    }
+                } else {
+                    GameAction::AssignCombatDamage {
+                        mode: CombatDamageAssignmentMode::Normal,
+                        assignments: vec![(blockers[0].blocker_id, total_damage)],
+                        trample_damage: 0,
+                        controller_damage: 0,
+                    }
+                };
+                runner.act(action).expect("atribui o dano");
+            }
+            WaitingFor::Priority { .. }
+                if matches!(
+                    runner.state().phase,
+                    Phase::EndCombat | Phase::PostCombatMain | Phase::End
+                ) =>
+            {
+                break
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => break,
+        }
+    }
+    let wall_damage = runner.state().objects[&wall].damage_marked;
+    (offered, life(&runner, P1), wall_damage)
+}
+
+/// CR 510.1c + CR 609.4: com Predatory Focus resolvida, o Urso bloqueado pode
+/// atribuir os 3 de dano a P1 como se não estivesse bloqueado.
+#[test]
+fn predatory_focus_lets_a_blocked_creature_hit_the_player() {
+    assert_eq!(predatory_focus(true), (true, 17, 0));
+}
+
+/// Controle: sem a mágica, o Urso bloqueado só pode causar dano à Parede.
+#[test]
+fn predatory_focus_absent_keeps_the_damage_on_the_blocker() {
+    assert_eq!(predatory_focus(false), (false, 20, 3));
+}

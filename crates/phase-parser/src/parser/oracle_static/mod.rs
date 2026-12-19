@@ -171,7 +171,7 @@ pub(crate) use cost_mod::{
 };
 pub(crate) use evasion::{
     classify_block_exception, is_extra_blockers_static_candidate, is_forced_block_static_candidate,
-    parse_forced_block_blocker_slot,
+    parse_assign_damage_unblocked_duration_predicate, parse_forced_block_blocker_slot,
 };
 pub(crate) use grammar::cant_block_object_mode;
 pub(crate) use grammar::is_all_creature_types_phrase;

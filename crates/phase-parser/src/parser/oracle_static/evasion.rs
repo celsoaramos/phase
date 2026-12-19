@@ -2395,6 +2395,32 @@ fn parse_assign_damage_unblocked_tail(input: &str) -> OracleResult<'_, ()> {
     Ok((rest, ()))
 }
 
+/// CR 510.1c + CR 609.4: One-shot predicate "assign(s) <its> combat damage
+/// <this turn | this combat> as though <it> weren't blocked" (Predatory Focus,
+/// Gurzigost, Outmaneuver). Returns the transient grant's duration; the whole
+/// remainder (bar a terminal period) must be consumed.
+pub(crate) fn parse_assign_damage_unblocked_duration_predicate(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::Duration> {
+    use crate::types::ability::Duration;
+    let (rest, _) = alt((tag("assigns "), tag("assign "))).parse(input)?;
+    let (rest, _) = parse_possessive_pronoun(rest)?;
+    let (rest, _) = tag(" combat damage ").parse(rest)?;
+    // CR 511.3 + CR 514.2: "this combat" ends with the combat phase; "this turn"
+    // ends at the cleanup step.
+    let (rest, duration) = alt((
+        value(Duration::UntilEndOfTurn, tag("this turn")),
+        value(Duration::UntilEndOfCombat, tag("this combat")),
+    ))
+    .parse(rest)?;
+    let (rest, _) = tag(" as though ").parse(rest)?;
+    let (rest, _) = parse_nominative_pronoun(rest)?;
+    let (rest, _) = tag(" weren't blocked").parse(rest)?;
+    let (rest, _) = opt(tag(".")).parse(rest)?;
+    let (rest, _) = eof(rest)?;
+    Ok((rest, duration))
+}
+
 /// CR 510.1c + CR 609.4 + CR 508.1k + CR 611.3a: Parse the per-creature class grant
 /// "[As long as <condition>, ]for each <creature class> you control, you may have
 /// that creature assign its combat damage as though it weren't blocked." (Siege
