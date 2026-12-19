@@ -1294,10 +1294,17 @@ fn rebind_child_to_forwarded_objects(
     }
     if let Effect::Attach {
         attachment: TargetFilter::OriginalSource,
+        target,
         ..
     } = &child.effect
     {
         // CR 400.7 + CR 701.3a: the moved card is the host, and `OriginalSource` stays a live check of the trigger source's incarnation, so a source that left and returned attaches nothing.
+        // CR 400.7j + CR 608.2c: with no chosen parent target ("return that card to the
+        // battlefield under your control. Attach this Equipment to that creature." —
+        // Scythe of the Wretched), "that creature" is the card this effect just moved.
+        if matches!(target, TargetFilter::ParentTarget) && child.targets.is_empty() {
+            child.push_target(TargetRef::Object(moved[0]));
+        }
     } else if let Effect::Attach { target, .. } = &child.effect {
         let attach_target_is_last_created = matches!(target, TargetFilter::LastCreated);
         // CR 608.2c: ParentTarget hosts inherit an explicit parent
@@ -22959,6 +22966,21 @@ fn forwarded_attach_host_is_iteration_member(ability: &ResolvedAbility) -> bool 
 fn ability_iterates_over_parent_target(ability: &ResolvedAbility) -> bool {
     effect_iterates_over_parent_target(&ability.effect)
         || forwarded_attach_host_is_iteration_member(ability)
+        || created_token_fights_iteration_member(ability)
+}
+
+/// CR 701.14a + CR 608.2c: "For each creature your opponents control, create a
+/// 4/4 … token. Each of those tokens fights a different one of those creatures"
+/// (Ezuri's Predation): the counted creatures are the loop's members, and each
+/// repetition's token fights that repetition's member — a different creature
+/// per token. The member is the `Fight` sub's opponent; the token created in
+/// the same repetition is the other fighter (`fight::resolve_fight_fighters`).
+pub(crate) fn created_token_fights_iteration_member(ability: &ResolvedAbility) -> bool {
+    matches!(ability.effect, Effect::Token { .. })
+        && ability
+            .sub_ability
+            .as_deref()
+            .is_some_and(crate::game::effects::fight::fights_created_token_with_member)
 }
 
 /// CR 608.2c: bind this iteration's member where the instruction names it: the
@@ -22970,6 +22992,13 @@ fn ability_iterates_over_parent_target(ability: &ResolvedAbility) -> bool {
 /// target. The single binding authority of both `repeat_for` driver sites (the
 /// first pass and the resumed iterations), so they cannot diverge.
 fn bind_iteration_member(ability: &mut ResolvedAbility, member: ObjectId) {
+    if created_token_fights_iteration_member(ability) {
+        if let Some(sub) = ability.sub_ability.as_deref_mut() {
+            sub.targets.clear();
+            sub.push_target(TargetRef::Object(member));
+        }
+        return;
+    }
     if effect_iterates_over_parent_target(&ability.effect)
         || !forwarded_attach_host_is_iteration_member(ability)
     {
@@ -25700,6 +25729,8 @@ enum AmountEvents {
     LifeGained,
     /// CR 122.1: `CounterRemoved.count`.
     CountersRemoved,
+    /// CR 122.1: `CounterAdded.count`.
+    CountersAdded,
 }
 
 /// What a ZERO total on that channel means for the effect that produced it.
@@ -25775,6 +25806,13 @@ fn amount_channel(effect: &Effect) -> Option<AmountChannel> {
         // counter removed this way" is zero.
         Effect::RemoveCounter { .. } => {
             (AmountEvents::CountersRemoved, ZeroSemantics::MeasuredResult)
+        }
+        // CR 122.1 + CR 122.6: the counters a placing instruction actually put,
+        // after any replacement effect modified the number — "if you put two or
+        // more counters this way" reads that total. Putting counters on no
+        // object puts zero counters.
+        Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
+            (AmountEvents::CountersAdded, ZeroSemantics::MeasuredResult)
         }
         _ => return None,
     };
@@ -25905,6 +25943,13 @@ fn previous_effect_amount_from_events(
                 _ => None,
             });
             sum_saturating_i32(removed)
+        }
+        AmountEvents::CountersAdded => {
+            let added = events.iter().filter_map(|event| match event {
+                GameEvent::CounterAdded { count, .. } => Some(u32_to_i32_saturating(*count)),
+                _ => None,
+            });
+            sum_saturating_i32(added)
         }
     };
 
@@ -39883,14 +39928,19 @@ fn scoped_player_matches_filter(
         // the printed controller (Travel Through Caradhras: each Redhorn ballot searches the
         // spell controller's library, and the guard asks whether THAT player searched).
         // Only the `Controller` relation is emitted for this guard.
-        PlayerFilter::PerformedActionThisWay { relation, action } => {
-            crate::game::players::matches_relation(state, controller, controller, *relation)
-                && ability
-                    .context
-                    .performed_actions_this_way
-                    .iter()
-                    .any(|recorded| *recorded == (controller, *action))
-        }
+        // CR 608.2c + CR 701.23a: "if you search your library this way" reads the
+        // printed controller's own search (`Controller`); the third-person "if they
+        // search their library this way" (Auditore Ambush) reads the one searching
+        // player of the chain (`All`). Either way the recorded searcher must stand
+        // in `relation` to the printed controller.
+        PlayerFilter::PerformedActionThisWay { relation, action } => ability
+            .context
+            .performed_actions_this_way
+            .iter()
+            .any(|(player, recorded)| {
+                recorded == action
+                    && crate::game::players::matches_relation(state, *player, controller, *relation)
+            }),
         // Set-valued / event-context / aggregate variants: not used by
         // decline-tail today. Fail closed (mirrors the
         // `TriggerCondition::DuringPlayersTurn` fallthrough pattern).

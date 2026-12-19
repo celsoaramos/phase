@@ -18,8 +18,8 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::{scan_contains, split_once_on};
 use super::oracle_nom::quantity as nom_quantity;
 use super::oracle_nom::target::{
-    parse_cost_self_reference, parse_cost_self_reference_for, parse_self_reference,
-    split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
+    parse_cost_self_reference, parse_cost_self_reference_for, parse_granting_object_ref,
+    parse_self_reference, split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{
@@ -574,8 +574,24 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                     let filter_text = strip_count_article_prefix(rest.trim())
                         .trim_end_matches('.')
                         .trim();
-                    let (filter, remainder) = parse_type_phrase_folding(filter_text);
-                    if remainder.trim().is_empty() && !matches!(filter, TargetFilter::Any) {
+                    let (mut filter, remainder) = parse_type_phrase_folding(filter_text);
+                    // CR 400.1 + CR 601.2b: an exile continuation may close the
+                    // conjunction with the origin zone both legs share ("Exile this
+                    // card and two other cards named ~ from your graveyard").
+                    let shared_origin = match (verb, parse_continuation_origin(remainder)) {
+                        (_, Some(None)) => Some(None),
+                        (PrecedingVerb::Exile { .. }, Some(Some(origin))) => match &mut filter {
+                            TargetFilter::Typed(typed) => {
+                                typed.properties.push(FilterProp::InZone { zone: origin });
+                                Some(Some(origin))
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(shared_origin) =
+                        shared_origin.filter(|_| !matches!(filter, TargetFilter::Any))
+                    {
                         costs[i] = match verb {
                             PrecedingVerb::Sacrifice => {
                                 AbilityCost::Sacrifice(SacrificeCost::count(filter, count))
@@ -592,6 +608,16 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
                             // Handled (and `continue`d) before this branch.
                             PrecedingVerb::Discard => continue,
                         };
+                        // CR 400.1: the shared origin also names where the verb's
+                        // own zone-less self leg is exiled from.
+                        if let (Some(origin), Some(AbilityCost::Exile { zone, filter, .. })) = (
+                            shared_origin,
+                            i.checked_sub(1).and_then(|j| costs.get_mut(j)),
+                        ) {
+                            if zone.is_none() && *filter == Some(TargetFilter::SelfRef) {
+                                *zone = Some(origin);
+                            }
+                        }
                     }
                     // An explicit-count continuation is terminal: only the
                     // full-consumption/non-`Any` branch above may rehydrate it. If
@@ -636,6 +662,24 @@ fn fixup_bare_noun_continuations(costs: &mut [AbilityCost]) {
             }
         }
     }
+}
+
+/// CR 400.1 + CR 601.2b: what follows a continuation's object phrase. `Some(None)`
+/// when nothing does; `Some(Some(zone))` for the origin-zone suffix the
+/// conjunction shares ("... from your graveyard"); `None` for any other rider,
+/// so the leg stays an honest `Unimplemented`.
+fn parse_continuation_origin(remainder: &str) -> Option<Option<Zone>> {
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    all_consuming(opt(preceded(
+        tag::<_, _, E<'_>>(" from your "),
+        alt((
+            value(Zone::Graveyard, tag("graveyard")),
+            value(Zone::Hand, tag("hand")),
+        )),
+    )))
+    .parse(remainder.trim_end())
+    .ok()
+    .map(|(_, origin)| origin)
 }
 
 /// CR 601.2b + CR 701.9a: a bare continuation of a hand-discard cost leg
@@ -1788,6 +1832,19 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     .is_some()
     {
         return AbilityCost::Unattach;
+    }
+
+    // CR 701.3d + CR 201.5a: "Unattach <granter>" inside a granted body
+    // (Heartseeker's equipped creature has "{T}, Unattach Heartseeker: …").
+    // The ability lives on the host creature, so the cost unattaches the
+    // granting Equipment from that host — an unattach-from cost whose filter is
+    // the granting object, bound by the layer-6 grant stamp.
+    if let Some((filter, rest)) = nom_on_lower(text, &lower, |i| {
+        preceded(tag("unattach "), parse_granting_object_ref).parse(i)
+    }) {
+        if rest.trim().is_empty() {
+            return AbilityCost::UnattachFrom { filter, count: 1 };
+        }
     }
 
     // CR 701.3d + CR 608.2k: "Unattach a[n] <type> from ~" — unattach a matching
@@ -4342,6 +4399,56 @@ mod tests {
             }
             other => panic!("expected Composite, got {other:#?}"),
         }
+    }
+
+    /// CR 400.1 + CR 601.2b: a counted exile continuation that closes the
+    /// conjunction with the origin both legs share keeps the count, the name and
+    /// the origin for itself and the self leg (Say Its Name). Paired control: any
+    /// other trailing rider leaves the continuation unimplemented.
+    #[test]
+    fn cost_exile_self_and_counted_named_cards_shares_the_origin_zone() {
+        let AbilityCost::Composite { costs } = parse_oracle_cost(
+            "Exile this card and two other cards named Say Its Name from your graveyard",
+        ) else {
+            panic!("expected a composite cost");
+        };
+        assert!(
+            matches!(
+                &costs[0],
+                AbilityCost::Exile {
+                    count: 1,
+                    zone: Some(Zone::Graveyard),
+                    filter: Some(TargetFilter::SelfRef),
+                }
+            ),
+            "{costs:#?}"
+        );
+        let AbilityCost::Exile {
+            count: 2,
+            zone: Some(Zone::Graveyard),
+            filter: Some(TargetFilter::Typed(typed)),
+        } = &costs[1]
+        else {
+            panic!("expected two named cards from the graveyard: {costs:#?}");
+        };
+        assert!(typed.properties.contains(&FilterProp::Another));
+        assert!(typed.properties.contains(&FilterProp::InZone {
+            zone: Zone::Graveyard
+        }));
+        assert!(typed
+            .properties
+            .iter()
+            .any(|prop| matches!(prop, FilterProp::Named { name } if name.eq_ignore_ascii_case("say its name"))));
+
+        let AbilityCost::Composite { costs } = parse_oracle_cost(
+            "Exile this card and two other cards named Say Its Name from your graveyard at random",
+        ) else {
+            panic!("expected a composite cost");
+        };
+        assert!(
+            matches!(costs[1], AbilityCost::Unimplemented { .. }),
+            "an unmodeled rider stays unimplemented: {costs:#?}"
+        );
     }
 
     #[test]

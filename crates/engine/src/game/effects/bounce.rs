@@ -503,6 +503,14 @@ pub fn resolve(
             // `PermanentDomainFalse` for exactly this reason). Before this the
             // ability tapped the land and moved nothing (field report, 2026-09-16).
             Some(destination)
+        } else if current_zone == Some(Zone::Exile)
+            && matches!(target_filter, TargetFilter::ParentTarget)
+        {
+            // CR 400.7j: an earlier instruction of this same effect moved the
+            // parent's object to exile, a public zone, and "that card" finds it
+            // there — "instead exile it, then return that card to its owner's
+            // hand" (Meticulous Excavation).
+            Some(destination)
         } else if current_zone == Some(Zone::Stack) && destination == Zone::Hand {
             stack_spell_casting_variant(state, obj_id).map(|casting_variant| {
                 if casting_variant.exiles_when_leaving_stack_for_any_reason() {

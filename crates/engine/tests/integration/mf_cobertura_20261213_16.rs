@@ -254,13 +254,17 @@ fn ao_counter_mode_has_no_gap_and_the_dig_mode_keeps_its_gap() {
 /// The cards this round could not finish keep reporting their gap.
 #[test]
 fn blocked_cards_keep_their_gaps() {
-    assert!(!gaps(
-        "Kambal, Profiteering Mayor",
-        &[],
-        &["Creature", "Human", "Advisor"],
-        KAMBAL
-    )
-    .is_empty());
+    // Fork 19/12/2026 (relatos 19h): Kambal reads "for each of them" over the
+    // trigger batch now, so it reports no gap.
+    assert_eq!(
+        gaps(
+            "Kambal, Profiteering Mayor",
+            &[],
+            &["Creature", "Human", "Advisor"],
+            KAMBAL
+        ),
+        Vec::<String>::new()
+    );
     assert!(!gaps(
         "Aminatou, the Fateshifter",
         &[],

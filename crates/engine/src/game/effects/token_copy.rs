@@ -207,7 +207,23 @@ pub(crate) fn resolve_copy_token_specs(
     } else if let Some(sources) = attached_sources {
         sources
     } else {
-        let copy_source_ids: Vec<ObjectId> = if let Some(source_filter) = source_filter {
+        let copy_source_ids: Vec<ObjectId> = if matches!(
+            source_filter,
+            Some(TargetFilter::TriggeringSource)
+        ) {
+            // CR 603.2c + CR 707.2: "for each of them" on a batched trigger
+            // (Kambal, Profiteering Mayor) — one copy per object of the
+            // current trigger batch, each once, in event order.
+            let mut ids: Vec<ObjectId> = Vec::new();
+            for event in &state.current_trigger_events {
+                for id in targeting::extract_sources_from_event(event) {
+                    if !ids.contains(&id) && state.objects.contains_key(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            ids
+        } else if let Some(source_filter) = source_filter {
             let zones = {
                 let explicit_zones = source_filter.extract_zones();
                 if explicit_zones.is_empty() {

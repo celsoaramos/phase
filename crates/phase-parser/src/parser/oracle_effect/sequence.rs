@@ -262,6 +262,31 @@ pub(super) fn parse_put_into_your_hand_prefix(
     Ok((input, referent))
 }
 
+/// CR 701.23a + CR 701.20a: The third-person restatement of a search-to-hand
+/// result — "reveals it" / "reveals that card" / "puts it into their hand" —
+/// following "target player searches their library … for a card".
+fn parse_third_person_search_result_restatement(input: &str) -> OracleResult<'_, ()> {
+    let (input, _) = opt(tag("and ")).parse(input)?;
+    alt((
+        value(
+            (),
+            (
+                tag("reveals "),
+                alt((tag("it"), tag("that card"), tag("them"), tag("those cards"))),
+            ),
+        ),
+        value(
+            (),
+            (
+                tag("puts "),
+                alt((tag("it "), tag("that card "))),
+                tag("into their hand"),
+            ),
+        ),
+    ))
+    .parse(input)
+}
+
 #[derive(Clone, Copy)]
 enum PutAgreement {
     Bare,
@@ -524,14 +549,38 @@ fn choice_partition_owner(def: &mut AbilityDefinition) -> Option<&mut AbilityDef
     matches!(&*node.effect, Effect::ChooseFromZone { .. }).then_some(node)
 }
 
-/// The chosen half's destination is `None` when the chosen cards are left
-/// where they are ("Leave the chosen cards in your graveyard and put the rest
-/// into your hand").
-fn parse_choice_partition_destinations(lower: &str) -> Option<(Option<Zone>, Zone)> {
+/// `(chosen destination, rest destination, rest enters tapped)`. The chosen
+/// half's destination is `None` when the chosen cards are left where they are
+/// ("Leave the chosen cards in your graveyard and put the rest into your
+/// hand").
+fn parse_choice_partition_destinations(lower: &str) -> Option<(Option<Zone>, Zone, bool)> {
     parse_put_choice_partition_destinations(lower)
-        .or_else(|| parse_shuffle_choice_partition_destinations(lower))
-        .map(|(chosen, rest)| (Some(chosen), rest))
-        .or_else(|| parse_leave_choice_partition_destinations(lower).map(|rest| (None, rest)))
+        .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
+        .or_else(|| {
+            parse_shuffle_choice_partition_destinations(lower)
+                .map(|(chosen, rest)| (Some(chosen), rest, false))
+        })
+        .or_else(|| {
+            parse_leave_choice_partition_destinations(lower).map(|rest| (None, rest, false))
+        })
+}
+
+/// CR 110.2 + CR 608.2c: the rest leg of a choice partition may also put the
+/// unchosen cards onto the battlefield, tapped or not (Elemental Teachings:
+/// "Put the chosen cards into your graveyard and the rest onto the battlefield
+/// tapped").
+fn parse_rest_partition_destination(
+    input: &str,
+) -> Result<(&str, (Zone, bool)), nom::Err<OracleError<'_>>> {
+    alt((
+        value(
+            (Zone::Battlefield, true),
+            tag::<_, _, OracleError<'_>>(" onto the battlefield tapped"),
+        ),
+        value((Zone::Battlefield, false), tag(" onto the battlefield")),
+        map(parse_choice_partition_destination, |zone| (zone, false)),
+    ))
+    .parse(input)
 }
 
 /// CR 608.2c: "Leave the chosen cards in <zone> and put the rest into <zone>"
@@ -598,15 +647,15 @@ fn parse_put_chosen_cards_at_library_position(lower: &str) -> Option<LibraryPosi
     .ok()
 }
 
-fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
+fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("put ").parse(lower).ok()?;
     let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
     let (rest, chosen_destination) = parse_choice_partition_destination(rest).ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" and ").parse(rest).ok()?;
     let (rest, _) = opt(tag::<_, _, OracleError<'_>>("put ")).parse(rest).ok()?;
     let (rest, _) = parse_rest_cards_reference(rest).ok()?;
-    let (_, rest_destination) = parse_choice_partition_destination(rest).ok()?;
-    Some((chosen_destination, rest_destination))
+    let (_, (rest_destination, rest_tapped)) = parse_rest_partition_destination(rest).ok()?;
+    Some((chosen_destination, rest_destination, rest_tapped))
 }
 
 fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
@@ -2423,6 +2472,26 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         )
                         .parse(remainder_trimmed)
                         .is_ok();
+                        // CR 701.9a + CR 107.1b: "choose X cards in your hand and
+                        // discard the rest" (Breakthrough) is one keeper
+                        // instruction — the discard count is the cards not chosen —
+                        // so its tail stays on the keeper head.
+                        let hand_keeper_discard_rest = (
+                            opt(tag::<_, _, OracleError<'_>>("then ")),
+                            super::imperative::parse_choose_hand_keepers,
+                            eof,
+                        )
+                            .parse(before_lower.trim())
+                            .is_ok()
+                            && preceded(
+                                opt(tag::<_, _, OracleError<'_>>("then ")),
+                                alt((
+                                    tag::<_, _, OracleError<'_>>("discards the rest"),
+                                    tag("discard the rest"),
+                                )),
+                            )
+                            .parse(remainder_trimmed)
+                            .is_ok();
                         // CR 109.5 + CR 608.2c + CR 800.4g: "you and that player each <body>"
                         // (and analogous "you and <player-noun> each <body>" compound
                         // subjects) is a SINGLE compound subject distributing the body
@@ -2641,6 +2710,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || search_put_destination
                         || inside_except_clause
                         || choice_partition_remainder
+                        || hand_keeper_discard_rest
                         || compound_subject_each
                         || compound_subject_each_sticky // CR 109.5 + CR 115.1: keep the whole compound-subject body intact
                         || villainous_choice_sticky // CR 701.55a: keep the whole villainous-choice block intact
@@ -4790,6 +4860,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // Trailing space mirrors other transitive keyword actions (`create `,
     // `sacrifice `): amass always takes a subtype + count.
     .or(value((), tag("amass ")))
+    // CR 601.2d + CR 608.2c: "you gain that much life and distribute that many
+    // +1/+1 counters among any number of creatures you control" (Feast of the
+    // Victorious Dead) is two instructions; the distribution has its own
+    // amount and recipients.
+    .or(value((), tag("distribute ")))
     // CR 701.66a (blight): "draw a card and blight 1" (Sinister Gnarlbark) is
     // two independent instructions; blight always takes a count.
     .or(value((), tag("blight ")))
@@ -5376,15 +5451,49 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
 /// `"exile "` to prepend so the second conjunct reaches the exile parser as its
 /// own clause (Fugitive of the Judoon III).
 ///
+/// CR 701.21a: the same gapping in a conjoined sacrifice — "each opponent
+/// sacrifices an artifact creature **and** a nonartifact creature of their
+/// choice" (Perilous Predicament) names two distinct permanents, so the second
+/// conjunct gets its own "sacrifice " clause. The "of their choice" marker only
+/// confirms who chooses (CR 701.21a) and is set aside before the object check.
+///
 /// Tightly gated so it never fires on a genuine single-object continuation: the
 /// remainder must be `a/an <phrase>` AND must parse to a concrete typed filter
 /// with no unparsed remainder (other than an optional possessive tail).
 fn exile_conjunct_prepend(before_lower: &str, remainder_trimmed: &str) -> Option<String> {
-    // Conjunct 1 must contain the elided exile verb (the chunk may begin with an
-    // optional "you may " frame: "You may exile a Human you control and …").
-    if !nom_primitives::scan_contains(before_lower, "exile ") {
+    // Conjunct 1 must contain the elided verb (the chunk may begin with an
+    // optional "you may " frame: "You may exile a Human you control and …", or
+    // a player subject: "Each opponent sacrifices an artifact creature and …").
+    // A sacrifice conjunct keeps conjunct 1's player subject ("each opponent
+    // sacrifices "), so the second sacrifice is made by the same player(s)
+    // (CR 701.21a) rather than by the spell's controller.
+    let (gapped_verb, prepend) = if nom_primitives::scan_contains(before_lower, "exile ") {
+        (GappedObjectVerb::Exile, "exile ".to_string())
+    } else if let Some((offset, verb, _)) =
+        nom_primitives::scan_at_word_boundaries_with_offset(before_lower, |input| {
+            alt((
+                tag::<_, _, OracleError<'_>>("sacrifices "),
+                tag("sacrifice "),
+            ))
+            .parse(input)
+        })
+    {
+        // Only a quantified or implicit sacrificing player is restated: a
+        // "target player" subject would declare a second target, and a
+        // conditional or anaphoric head ("instead that player …") is left to
+        // its own recognizer.
+        let subject = &before_lower[..offset];
+        all_consuming(opt(alt((
+            tag::<_, _, OracleError<'_>>("each opponent "),
+            tag("each player "),
+            tag("you "),
+        ))))
+        .parse(subject)
+        .ok()?;
+        (GappedObjectVerb::Sacrifice, format!("{subject}{verb}"))
+    } else {
         return None;
-    }
+    };
     let remainder_lower = remainder_trimmed.to_ascii_lowercase();
     // Conjunct 2 must be an article-led noun phrase (never a verb-headed clause —
     // those are already handled by `starts_bare_and_clause`).
@@ -5405,14 +5514,26 @@ fn exile_conjunct_prepend(before_lower: &str, remainder_trimmed: &str) -> Option
         .find(['.', ','])
         .unwrap_or(remainder_trimmed.len());
     let phrase = remainder_trimmed[..phrase_end].trim();
+    let phrase = match gapped_verb {
+        GappedObjectVerb::Exile => phrase.to_string(),
+        GappedObjectVerb::Sacrifice => super::imperative::strip_sacrifice_choice_marker(phrase),
+    };
     // The phrase must parse to a concrete typed object filter with no stray
     // remainder — this rejects open-ended continuations ("... and an opponent
     // gains control of it") and incomplete noun phrases.
-    let (filter, rem) = parse_target(phrase);
+    let (filter, rem) = parse_target(phrase.trim());
     if !rem.trim().is_empty() || matches!(filter, TargetFilter::Any) {
         return None;
     }
-    Some("exile ".to_string())
+    Some(prepend)
+}
+
+/// The object-taking verb a gapped second conjunct elides (CR 701.13 exile,
+/// CR 701.21 sacrifice).
+#[derive(Clone, Copy)]
+enum GappedObjectVerb {
+    Exile,
+    Sacrifice,
 }
 
 /// What a mana-gated conjunct's elided head hands out, which fixes the noun the
@@ -8241,6 +8362,7 @@ pub(super) fn apply_clause_continuation(
         ContinuationAst::ChoicePartitionDestinations {
             chosen_destination,
             rest_destination,
+            rest_enter_tapped,
         } => {
             let Some(previous) = defs.last_mut().and_then(choice_partition_owner) else {
                 return;
@@ -8282,7 +8404,7 @@ pub(super) fn apply_clause_continuation(
                         owner_library: false,
                         enter_transformed: false,
                         enters_under: None,
-                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(rest_enter_tapped),
                         enters_attacking: false,
                         up_to: false,
                         enter_with_counters: vec![],
@@ -12248,10 +12370,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             Some(ContinuationAst::PutChoiceRemainderOnBottom)
         }
         Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
-            .map(|(chosen_destination, rest_destination)| {
+            .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
                 ContinuationAst::ChoicePartitionDestinations {
                     chosen_destination,
                     rest_destination,
+                    rest_enter_tapped,
                 }
             })
             .or_else(|| {
@@ -12291,8 +12414,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             };
             Some(ContinuationAst::ChooseFromExile { count, chooser })
         }
+        // CR 701.23a + CR 701.20a: a search-to-hand result restated as "reveal it"
+        // / "put it into your hand" — or the third-person "reveals it" / "puts it
+        // into their hand" of "target player searches …" — is already carried by
+        // the search delivery. A multi-zone search ("library and/or graveyard")
+        // has no single origin, so `None` is accepted alongside `Library`.
         Effect::ChangeZone {
-            origin: Some(Zone::Library),
+            origin: Some(Zone::Library) | None,
             destination: Zone::Hand,
             ..
         } if matches!(
@@ -12303,7 +12431,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             .is_ok_and(|(_, referent)| matches!(
                 referent,
                 SearchResultReferent::It | SearchResultReferent::ThatCard
-            )) =>
+            ))
+            || all_consuming(parse_third_person_search_result_restatement)
+                .parse(lower.trim())
+                .is_ok() =>
         {
             Some(ContinuationAst::SearchResultClauseHandled)
         }
@@ -19751,6 +19882,7 @@ mod tests {
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Some(Zone::Graveyard),
                 rest_destination: Zone::Hand,
+                rest_enter_tapped: false,
             })
         );
     }
@@ -19781,6 +19913,7 @@ mod tests {
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Some(Zone::Library),
                 rest_destination: Zone::Hand,
+                rest_enter_tapped: false,
             })
         );
     }
@@ -22046,6 +22179,7 @@ mod choice_assignment_gains_control_tests {
 
     fn player_choice() -> ChoiceType {
         ChoiceType::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }

@@ -1521,6 +1521,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // Group mana-value aggregate parsers to reduce alt arity
         alt((
             parse_linked_exile_mana_value_ref,
+            parse_linked_exile_pt_ref,
             parse_greatest_commander_mana_value_ref,
             parse_commander_mana_value_ref,
             parse_possessive_commander_mana_value_ref,
@@ -1801,6 +1802,83 @@ fn parse_linked_exile_mana_value_ref(input: &str) -> OracleResult<'_, QuantityRe
                 crate::types::ability::CardTypeSetSource::Objects {
                     filter: linked_exile_owned_filter(),
                 },
+            )
+            .expect("statically valid property aggregate"),
+        ),
+    ))
+}
+
+/// CR 607.2a + CR 208.1: "the exiled [creature] card's power|toughness"
+/// (Phyrexian Ingester) — the power or toughness of the card in exile linked to
+/// this object, read from the same `ExiledBySource` pile as "the power of the
+/// exiled card" (Bishop of Binding); with several linked cards it is their sum.
+/// The pile is not owner-scoped: the linked card usually belongs to an opponent.
+fn parse_linked_exile_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, property) = preceded(
+        (tag("the exiled "), opt(tag("creature ")), tag("card's ")),
+        parse_power_or_toughness_property,
+    )
+    .parse(input)?;
+    Ok((rest, linked_exile_property_aggregate(property)))
+}
+
+/// CR 208.1: the power-or-toughness characteristic named by "power" /
+/// "toughness".
+pub(crate) fn parse_power_or_toughness_property(input: &str) -> OracleResult<'_, ObjectProperty> {
+    alt((
+        value(ObjectProperty::Power, tag("power")),
+        value(ObjectProperty::Toughness, tag("toughness")),
+    ))
+    .parse(input)
+}
+
+/// CR 607.2a: the sum of `property` over the cards in exile linked to this
+/// object.
+pub(crate) fn linked_exile_property_aggregate(property: ObjectProperty) -> QuantityRef {
+    QuantityRef::PropertyAggregate(
+        crate::types::ability::PropertyAggregate::new(
+            AggregateFunction::Sum,
+            property,
+            crate::types::ability::CardTypeSetSource::ExiledBySource,
+        )
+        .expect("statically valid property aggregate"),
+    )
+}
+
+/// CR 607.2a + CR 613.4c: "the exiled card's power" read by a STATIC ability
+/// (Drach'Nyen: "Equipped creature ... gets +X/+0, where X is the exiled card's
+/// power"). A static has no cost-paid object (CR 608.2k governs abilities on the
+/// stack), so "the exiled card" there is the card the source's linked ability
+/// exiled — the source's linked-exile pile, whoever owns the card. Only the
+/// static P/T resolver calls this; abilities keep the cost-paid reading.
+pub(crate) fn parse_static_linked_exile_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let property = |i| {
+        alt((
+            value(ObjectProperty::Power, tag("power")),
+            value(ObjectProperty::Toughness, tag("toughness")),
+        ))
+        .parse(i)
+    };
+    let referent = |i| {
+        alt((
+            tag("the exiled creature card"),
+            tag("the exiled card"),
+            tag("the exiled creature"),
+        ))
+        .parse(i)
+    };
+    let (rest, prop) = alt((
+        preceded((referent, tag("'s ")), property),
+        terminated(preceded(tag("the "), property), (tag(" of "), referent)),
+    ))
+    .parse(input)?;
+    Ok((
+        rest,
+        QuantityRef::PropertyAggregate(
+            crate::types::ability::PropertyAggregate::new(
+                AggregateFunction::Sum,
+                prop,
+                crate::types::ability::CardTypeSetSource::ExiledBySource,
             )
             .expect("statically valid property aggregate"),
         ),
@@ -7034,6 +7112,20 @@ fn parse_for_each_dilemma_faced_this_turn(input: &str) -> OracleResult<'_, Quant
 /// CR 201.2: Distinct-by-name population count.
 fn parse_for_each_differently_named(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("differently named ").parse(input)?;
+    // CR 309.7: a dungeon is completed as its card leaves the game; the
+    // completion record holds one entry per dungeon card, so the count of
+    // differently named dungeons completed is that record's size.
+    if let Ok((after, qty)) = value(
+        QuantityRef::DungeonsCompleted,
+        (
+            alt((tag::<_, _, OracleError<'_>>("dungeons"), tag("dungeon"))),
+            alt((tag(" you've completed"), tag(" you have completed"))),
+        ),
+    )
+    .parse(rest)
+    {
+        return Ok((after, qty));
+    }
     let type_text = rest.trim_end_matches('.').trim_end_matches(',');
     let (filter, remainder) = parse_type_phrase_folding(type_text);
     if !remainder.trim().is_empty() || !quantity_filter_has_meaningful_content(&filter) {
@@ -17231,6 +17323,21 @@ mod tests {
             );
             assert_eq!(rest, "", "{phrase}");
         }
+    }
+
+    /// CR 607.2a + CR 208.1: "the exiled [creature] card's power|toughness"
+    /// reads the linked-exile pile, not owner-scoped.
+    #[test]
+    fn test_parse_linked_exile_pt_ref() {
+        for (phrase, property) in [
+            ("the exiled creature card's power", ObjectProperty::Power),
+            ("the exiled card's toughness", ObjectProperty::Toughness),
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
+        }
+        assert!(parse_linked_exile_pt_ref("the exiled creature card's name").is_err());
     }
 
     #[test]

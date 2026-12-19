@@ -3875,6 +3875,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // trigger condition). Wrap it as `EventTime` so `stack_condition_for_trigger`
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
+    rebind_state_trigger_event_anaphors(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
             TriggerCondition::EventTime {
@@ -3964,6 +3965,20 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     if let Some(gate_qty) = def.condition.as_ref().and_then(positive_count_gate_qty) {
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
+        }
+    } else if def.mode == TriggerMode::Phase {
+        // CR 603.4 + CR 608.2c: a phase trigger has no event amount, so the
+        // body's "that much" / "that many" after an intervening "if one or more
+        // <objects> <did something> this turn" is the count the gate measured
+        // (Feast of the Victorious Dead: "if one or more creatures died this
+        // turn, you gain that much life and distribute that many +1/+1
+        // counters …"). Same for any "N or more" gate (Desert Warfare: "if you
+        // control five or more Deserts, create that many … tokens").
+        if let Some(gate_qty) = def.condition.as_ref().and_then(one_or_more_count_gate_qty) {
+            if let Some(execute) = def.execute.as_deref_mut() {
+                rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
+                rebind_event_context_amount_target_counts(execute, &gate_qty);
+            }
         }
     }
 
@@ -4860,6 +4875,38 @@ fn condition_contains_source_counter(condition: &TriggerCondition) -> bool {
 /// card): on an event trigger that also carries an event amount, a positive gate still binds
 /// the anaphor, as `HadCounters` does. That includes a "that much" placeholder, which lowers
 /// to the same `EventContextAmount`.
+/// CR 603.4: the quantity an intervening "if N or more …" gate counts — a
+/// `QuantityComparison` of a quantity reference against "one or more" (Feast
+/// of the Victorious Dead) or any other positive "N or more" threshold (Desert
+/// Warfare: "if you control five or more Deserts, create that many …"). `None`
+/// for any other shape, so only a gate that measures a count names an
+/// antecedent.
+fn one_or_more_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
+    match condition {
+        TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref { qty },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value },
+        } if *value >= 1 => Some(qty.clone()),
+        _ => None,
+    }
+}
+
+/// CR 601.2d + CR 608.2c: a distribution's recipient count ("distribute that
+/// many counters among any number of creatures") is bounded by the same amount
+/// as the counters, so its target-count bounds take the bound antecedent too.
+fn rebind_event_context_amount_target_counts(def: &mut AbilityDefinition, gate_qty: &QuantityRef) {
+    if let Some(spec) = def.multi_target.as_mut() {
+        spec.min.rebind_event_context_amount(gate_qty);
+        if let Some(max) = spec.max.as_mut() {
+            max.rebind_event_context_amount(gate_qty);
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        rebind_event_context_amount_target_counts(sub, gate_qty);
+    }
+}
+
 fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
     match condition {
         TriggerCondition::HadCounters { counter_type } => Some(QuantityRef::CountersOn {
@@ -11550,7 +11597,14 @@ fn parse_event_object_has_alt_cost_keyword_intervening_if(
 /// the single-stat form emits one `PtComparison`. Mirrors the per-stat
 /// slice-map in `nom_filter::parse_pt_comparison` and `parse_combat_alone_props`.
 fn parse_entering_pt_vs_source_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
-    let (rest, _) = tag("if it has greater ").parse(input)?;
+    // CR 603.4 + CR 608.2c: "that creature" is the trigger's subject, the same
+    // entering object as "it" (Evolving Adaptive: "if that creature has greater
+    // power or toughness than this creature").
+    let (rest, _) = (
+        alt((tag("if it "), tag("if that creature "))),
+        tag("has greater "),
+    )
+        .parse(input)?;
     let (rest, stats): (_, &[PtStat]) = alt((
         value(
             &[PtStat::Power, PtStat::Toughness][..],
@@ -13256,7 +13310,8 @@ fn parse_additional_cost_intervening_if(
 /// needs (the generic-instead route accepts `Emerge` and `Mayhem`). Sharing the
 /// pairs keeps the recognized strings from drifting between the two consumers.
 /// Per-variant CR cites: Surge CR 702.117a, Spectacle CR 702.137a, Prowl
-/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b, Madness CR 702.35a.
+/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b, Madness CR 702.35a,
+/// Freerunning CR 702.173a.
 pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("sneak cost was paid", CastVariantPaid::Sneak),
     ("ninjutsu cost was paid", CastVariantPaid::Ninjutsu),
@@ -13266,6 +13321,7 @@ pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("emerge cost was paid", CastVariantPaid::Emerge),
     ("mayhem cost was paid", CastVariantPaid::Mayhem),
     ("madness cost was paid", CastVariantPaid::Madness),
+    ("freerunning cost was paid", CastVariantPaid::Freerunning),
 ];
 
 fn try_extract_cast_variant_paid_condition(
@@ -17274,6 +17330,9 @@ fn rewrite_off_battlefield_source_self_target(ability: &mut AbilityDefinition) {
 ///   → Or { SelfRef, Typed{Creature, You, [Another]}, Typed{Artifact, You, [Another]} }
 ///   with remaining text "enters"
 fn parse_trigger_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFilter, &'a str) {
+    if let Ok((rest, filter)) = parse_source_or_its_pair_subject(text) {
+        return (filter, rest);
+    }
     let (first, rest) = parse_single_subject(text, ctx);
 
     // Check for "and/or " or "or " combinator to build compound subjects.
@@ -17291,6 +17350,29 @@ fn parse_trigger_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFi
     }
 
     (first, rest)
+}
+
+/// CR 702.95b + CR 603.2: "~ or a creature it's paired with" (Donna Noble) —
+/// one subject naming the source and, while it is paired, its pair partner.
+/// `SourceOrPaired` matches nothing for an unpaired source, so the source leg
+/// stays an explicit `SelfRef`.
+fn parse_source_or_its_pair_subject(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, ()) = value(
+        (),
+        (
+            alt((tag("~"), tag("this creature"))),
+            tag(" or "),
+            alt((tag("a creature"), tag("the creature"))),
+            tag(" it's paired with"),
+        ),
+    )
+    .parse(input)?;
+    Ok((
+        rest.trim_start(),
+        TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::SourceOrPaired],
+        },
+    ))
 }
 
 /// Which downstream parser handles a recognized player-subject event verb.
@@ -17570,6 +17652,15 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
             parse_type_phrase_folding_with_ctx(after_another, scoped)
         });
         let with_another = add_another_prop(filter);
+        // CR 201.2a: "another creature with the same name" (Pirated Copy's
+        // granted "this creature or another creature with the same name deals
+        // combat damage") — the bare name relation reads the source's name.
+        if let Ok((after_name, ())) = parse_bare_same_name_postnominal(rest.trim_start()) {
+            return (
+                conjoin_filter_property(with_another, FilterProp::SameName),
+                after_name,
+            );
+        }
         return (with_another, rest);
     }
 
@@ -17769,6 +17860,13 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
 /// Add FilterProp::Another to a TargetFilter. Distributes into Or branches recursively.
 fn add_another_prop(filter: TargetFilter) -> TargetFilter {
     conjoin_filter_property(filter, FilterProp::Another)
+}
+
+/// CR 201.2a: a bare postnominal "with the same name" (no "as <referent>") on a
+/// trigger subject — the referent is the source named before it. Refuses
+/// "with the same name as …", whose referent `parse_same_name_suffix` owns.
+fn parse_bare_same_name_postnominal(input: &str) -> OracleResult<'_, ()> {
+    value((), terminated(tag("with the same name "), not(tag("as ")))).parse(input)
 }
 
 /// CR 508.1b: the postnominal attacked-player phrase of a trigger subject,
@@ -22450,22 +22548,38 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
-    // CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies"
+    // CR 700.4 + CR 120.1: "a creature dealt damage by <source> this turn dies"
     // This is a death trigger gated on the dying creature having received damage from
-    // the trigger source during the current turn. Maps to ChangesZone (dies) with
-    // a DealtDamageBySourceThisTurn condition.
-    for prefix in [
-        "whenever a creature dealt damage by ~ this turn dies",
-        "when a creature dealt damage by ~ this turn dies",
-    ] {
-        if tag::<_, _, OracleError<'_>>(prefix).parse(lower).is_ok() {
-            let mut def = make_base();
-            def.mode = TriggerMode::ChangesZone;
-            def.origin = Some(Zone::Battlefield);
-            def.destination = Some(Zone::Graveyard);
-            def.valid_card = Some(TargetFilter::Typed(TypedFilter::creature()));
-            def.condition = Some(TriggerCondition::DealtDamageBySourceThisTurn);
-            return Some((TriggerMode::ChangesZone, def));
+    // the named source during the current turn. Maps to ChangesZone (dies) with
+    // a damage-history condition: the trigger source itself ("~", Sengir Vampire)
+    // keeps its incarnation-exact `DealtDamageBySourceThisTurn`; any other source
+    // the shared damage-history grammar names — CR 303.4b / CR 301.5a "enchanted
+    // creature" / "equipped creature" (Vampiric Embrace, Scythe of the Wretched) —
+    // is matched through `DealtDamageThisTurnBySource`.
+    if let Ok((rest, _)) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a creature dealt damage by "),
+    )
+        .parse(lower)
+    {
+        if let Some((after_source, source)) =
+            super::oracle_replacement::parse_damage_history_source(rest)
+        {
+            if tag::<_, _, OracleError<'_>>(" this turn dies")
+                .parse(after_source)
+                .is_ok()
+            {
+                let mut def = make_base();
+                def.mode = TriggerMode::ChangesZone;
+                def.origin = Some(Zone::Battlefield);
+                def.destination = Some(Zone::Graveyard);
+                def.valid_card = Some(TargetFilter::Typed(TypedFilter::creature()));
+                def.condition = Some(match source {
+                    TargetFilter::SelfRef => TriggerCondition::DealtDamageBySourceThisTurn,
+                    source => TriggerCondition::DealtDamageThisTurnBySource { source },
+                });
+                return Some((TriggerMode::ChangesZone, def));
+            }
         }
     }
 
@@ -22509,8 +22623,69 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_keyword_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_source_controlled_by_non_owner_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// Fork (MagicFinder) — CR 603.8 + CR 108.3 + CR 108.4: "when a player other
+/// than ~'s owner controls it" (Bronze Bombshell) — a state trigger that holds
+/// while the source's controller is not its owner. The source filter is "not
+/// owned by its controller"; the effect is expected to be self-limiting (it
+/// removes the source), like the other source state triggers.
+fn try_parse_source_controlled_by_non_owner_state_trigger(
+    lower: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a player other than "),
+        alt((tag("~'s owner"), tag("its owner"))),
+        tag(" controls "),
+        alt((tag("it"), tag("~"))),
+    )
+        .parse(lower)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::SourceMatchesFilter {
+        filter: TargetFilter::Not {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![FilterProp::Owned {
+                    controller: ControllerRef::You,
+                }],
+            ))),
+        },
+    });
+    def.valid_card = Some(TargetFilter::SelfRef);
+    Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 603.8: a state trigger has no triggering event, so the event anaphors of
+/// its effect name the source itself ("it") and the player its condition
+/// names, who controls the source and so the ability (CR 603.3a; Bronze
+/// Bombshell's "that player sacrifices it … deals 7 damage to the player").
+fn rebind_state_trigger_event_anaphors(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::StateCondition {
+        return;
+    }
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let _ = crate::types::ability_visit::effects_mut::visit_ability_def(execute, &mut |effect| {
+        if let Some(target) = effect.target_filter_mut() {
+            match target {
+                TargetFilter::TriggeringSource => *target = TargetFilter::SelfRef,
+                TargetFilter::TriggeringPlayer => *target = TargetFilter::Controller,
+                _ => {}
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    });
 }
 
 /// Fork (MagicFinder) — CR 603.8: "when ~ has <keyword>" (Floodgate: "When this
@@ -24139,15 +24314,22 @@ fn parse_enchanted_controller_phrase(input: &str) -> OracleResult<'_, ()> {
 /// Parse phase triggers: "At the beginning of your upkeep/end step/combat/draw step"
 fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
     // CR 511.2: "at end of combat" triggers as the end of combat step begins.
-    if let Ok((rest, ())) = alt((
-        value((), tag::<_, _, OracleError<'_>>("at end of combat")),
-        value((), tag("at the end of combat")),
+    // CR 500.8 + CR 511.2: "at the end of the first combat phase" (Zariel's
+    // emblem) is the end of combat step of the turn's first combat phase only;
+    // an additional combat phase does not trigger it again.
+    if let Ok((rest, first_combat_only)) = alt((
+        value(false, tag::<_, _, OracleError<'_>>("at end of combat")),
+        value(false, tag("at the end of combat")),
+        value(true, tag("at the end of the first combat phase")),
     ))
     .parse(lower)
     {
         let mut def = make_base();
         def.mode = TriggerMode::Phase;
         def.phase = Some(Phase::EndCombat);
+        if first_combat_only {
+            def.condition = Some(TriggerCondition::FirstCombatPhaseOfTurn);
+        }
         // CR 511.2: "on your turn" restricts to active player's combat.
         let rest = rest.trim();
         if alt((
@@ -24668,19 +24850,32 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Drawn, def));
     }
 
-    // CR 701.26: "you tap an untapped creature an opponent controls"
-    for prefix in [
-        "whenever you tap an untapped creature an opponent controls",
-        "when you tap an untapped creature an opponent controls",
-    ] {
-        if lower == prefix {
-            let mut def = make_base();
-            def.mode = TriggerMode::Taps;
-            def.valid_card = Some(TargetFilter::Typed(
-                TypedFilter::creature().controller(ControllerRef::Opponent),
-            ));
-            return Some((TriggerMode::Taps, def));
-        }
+    // CR 701.26a: "you tap an untapped creature an opponent controls" and its
+    // plural "you tap one or more untapped creatures your opponents control"
+    // (Sharae of Numbing Depths). CR 603.2c: the "one or more" form triggers
+    // once per simultaneous batch of taps, so it groups its occurrences.
+    if let Ok((_, batched)) = all_consuming(preceded(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("you tap "),
+        ),
+        terminated(
+            alt((
+                value(false, tag("an untapped creature")),
+                value(true, tag("one or more untapped creatures")),
+            )),
+            alt((tag(" an opponent controls"), tag(" your opponents control"))),
+        ),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::Taps;
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent),
+        ));
+        def.batched = batched;
+        return Some((TriggerMode::Taps, def));
     }
 
     if parse_self_mana_ability_resolves_trigger(lower).is_ok() {

@@ -21,8 +21,8 @@ use engine::game::casting::can_pay_ability_mana_cost_after_auto_tap_excluding;
 use engine::game::engine::apply_as_current_for_simulation;
 use engine::game::layers::flush_layers;
 use engine::types::ability::{
-    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Effect, PtValue,
-    StaticDefinition, TargetFilter,
+    AbilityCost, AbilityDefinition, ContinuousModification, CostCategory, Duration, Effect,
+    PtValue, StaticDefinition, TargetFilter,
 };
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
@@ -87,6 +87,25 @@ fn effect_animates_self(effect: &Effect) -> bool {
         }
         _ => false,
     }
+}
+
+/// CR 514.2 + CR 611.2a: true when the self-animation lasts only "until end of
+/// turn" (Mutavault, Lumbering Falls). Activated on its controller's own turn,
+/// such an animation ends in that turn's cleanup, before any opponent's combat
+/// in which the creature could block.
+pub(crate) fn animation_ends_this_turn(ability: &AbilityDefinition) -> bool {
+    matches!(ability.duration, Some(Duration::UntilEndOfTurn))
+        || crate::cast_facts::collect_definition_effects(ability)
+            .into_iter()
+            .any(|effect| {
+                matches!(
+                    effect,
+                    Effect::GenericEffect {
+                        duration: Some(Duration::UntilEndOfTurn),
+                        ..
+                    }
+                ) && effect_animates_self(effect)
+            })
 }
 
 fn adds_creature_type(modification: &ContinuousModification) -> bool {

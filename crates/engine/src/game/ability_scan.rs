@@ -3255,7 +3255,10 @@ fn scan_choice_type(choice: &ChoiceType, mode: ScanMode) -> Axes<'_> {
         | ChoiceType::LandType
         | ChoiceType::CardPredicate { options: _ }
         | ChoiceType::CardPredicateGuess { options: _ }
-        | ChoiceType::Player { distinctness: _ }
+        | ChoiceType::Player {
+            restriction: _,
+            distinctness: _,
+        }
         | ChoiceType::TwoColors
         | ChoiceType::Word
         | ChoiceType::Artist

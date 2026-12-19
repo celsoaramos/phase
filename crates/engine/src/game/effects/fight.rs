@@ -119,6 +119,17 @@ pub(crate) fn resolve_fight_fighters(
         }
     }
 
+    // CR 701.14a + CR 608.2c: Ezuri's Predation — the repetition bound its
+    // member (the creature) into this node; the other fighter is the token the
+    // same repetition just created. After the root-pair arm: Longstalk Brawl and
+    // Malamet Battle Glyph share this `Fight` shape but declare both fighters.
+    if fights_created_token_with_member(ability) {
+        let token = state.last_created_token_ids.last().copied();
+        return Ok(match (token, object_targets.as_slice()) {
+            (Some(token), [member]) => Some((token, *member)),
+            _ => None,
+        });
+    }
     if object_targets.len() >= 2 {
         return Ok(Some((object_targets[0], object_targets[1])));
     }
@@ -162,6 +173,21 @@ pub(crate) fn resolve_fight_fighters(
         .copied()
         .ok_or_else(|| EffectError::MissingParam("Fight target".to_string()))?;
     Ok(Some((source_id, target_id)))
+}
+
+/// CR 701.14a + CR 608.2c: the `Fight` sub of "create a token … each of those
+/// tokens fights a different one of those creatures" — the created token
+/// (`ParentTarget`) against the counted population, written as the chain-set
+/// sentinel. The `repeat_for` driver binds one counted creature per repetition.
+pub(crate) fn fights_created_token_with_member(ability: &ResolvedAbility) -> bool {
+    matches!(
+        &ability.effect,
+        Effect::Fight {
+            subject: TargetFilter::ParentTarget,
+            target: TargetFilter::TrackedSet { id },
+            ..
+        } if *id == crate::types::identifiers::TrackedSetId(0)
+    )
 }
 
 /// CR 701.14b + CR 702.26b: A creature can fight only while it is on the

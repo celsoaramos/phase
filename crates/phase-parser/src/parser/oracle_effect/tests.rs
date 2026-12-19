@@ -101574,9 +101574,10 @@ fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
     );
 }
 
-/// CR 615 + CR 609.7: a bidirectional prevent with a declared "target <X>"
-/// recipient stays a spell gap through the full spell-line router; it must not
-/// fall through to the replacement priority as a blanket prevention.
+/// CR 615 + CR 609.7 + CR 601.2c: a bidirectional prevent with a declared
+/// "target <X>" recipient stays a spell ability through the full spell-line
+/// router, with its "by" half bound to the chosen object; it must not fall
+/// through to the replacement priority as a blanket prevention.
 #[test]
 fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_replacement() {
     for text in [
@@ -101604,8 +101605,16 @@ fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_repl
         assert!(
             chain_any(&parsed.abilities[0], &|d| matches!(
                 &*d.effect,
-                Effect::Unimplemented { name, .. } if name == "bidirectional_prevent_declared_target"
+                Effect::PreventDamage {
+                    damage_source_filter: Some(TargetFilter::ParentTarget),
+                    ..
+                }
             )),
+            "{text}: the by half binds the chosen object: {:#?}",
+            parsed.abilities[0]
+        );
+        assert!(
+            !chain_has_unimplemented(&parsed.abilities[0]),
             "{text}: {:#?}",
             parsed.abilities[0]
         );
@@ -101675,10 +101684,10 @@ fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replaceme
 /// CR 601.2c + CR 608.2c + CR 615: the "by" half of "dealt to and dealt by
 /// <object>" shields the SAME object the "to" half does. An anaphoric recipient
 /// (Maze of Ith's "that creature") binds the "by" half to the chosen object via
-/// `ParentTarget`. A declared "target <X>" recipient cannot be scoped: it lowers
-/// to the same `Typed` filter as a mass recipient, so the hosted "to" shield
-/// would cover every matching object. That form fails closed (Cephalid
-/// Illusionist, Soratami Cloud Chariot, Kiora, Dovin).
+/// `ParentTarget`. A declared "target <X>" recipient is chosen once on the
+/// stack and the "by" half reads that same chosen object through
+/// `ParentTarget` too (Cephalid Illusionist, Soratami Cloud Chariot, Kiora,
+/// Dovin).
 #[test]
 fn bidirectional_prevent_binds_the_by_half_to_the_chosen_object() {
     let by_source_filters = |def: &AbilityDefinition| {
@@ -101711,11 +101720,13 @@ fn bidirectional_prevent_binds_the_by_half_to_the_chosen_object() {
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         assert!(
-            chain_any(&def, &|d| matches!(
-                &*d.effect,
-                Effect::Unimplemented { name, .. } if name == "bidirectional_prevent_declared_target"
-            )),
-            "{text}: the declared form must fail closed, got {def:#?}"
+            !chain_has_unimplemented(&def),
+            "{text}: the declared form must lower: {def:#?}"
+        );
+        assert_eq!(
+            by_source_filters(&def),
+            vec![TargetFilter::ParentTarget],
+            "{text}: the by half binds the declared object"
         );
     }
 }
@@ -102273,46 +102284,57 @@ fn p7_declared_slot_destroy_authority_is_not_shadowed() {
     }
 }
 
-/// P8 (F5): Mark of Eviction / Flickerform stay out of class — the gap is
-/// retained and no `Host` is produced. Reach guard: the clause is reached and
-/// its primary effect still parses.
+/// CR 303.4 + CR 608.2c: Mark of Eviction — "return enchanted creature and
+/// all Auras attached to that creature" reads the described attachee head
+/// (the source's enchanted creature) as the population's head and hosts the
+/// Aura set on it: one mass bounce over `Or[head, Auras attached to Host(head)]`.
+#[test]
+fn p8_mark_of_eviction_bounces_the_attachee_and_its_auras() {
+    let parsed = parse_oracle_text(
+        "Enchant creature\nAt the beginning of your upkeep, return enchanted creature and all Auras attached to that creature to their owners' hands.",
+        "Mark of Eviction",
+        &[],
+        &[],
+        &attached_set_type_list("Enchantment"),
+    );
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(!json.contains("attached_to_qualifier"), "{json}");
+    assert!(json.contains("\"BounceAll\""), "{json}");
+    assert!(
+        json.contains("\"EnchantedBy\"") && json.contains("\"Host\""),
+        "{json}"
+    );
+}
+
+/// P8 (F5): Flickerform keeps an explicit gap — its exile head now reads the
+/// described attachee population (the same shape as Mark of Eviction), but the
+/// delayed "return the other cards exiled this way ... attached to that
+/// creature" stays `Unimplemented`, so the card remains uncovered.
 #[test]
 fn p8_enchanted_creature_boundary_keeps_the_gap() {
-    for (text, name, primary) in [
-        (
-            "Enchant creature\nAt the beginning of your upkeep, return enchanted creature and all Auras attached to that creature to their owners' hands.",
-            "Mark of Eviction",
-            "Bounce",
-        ),
-        (
-            "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
-            "Flickerform",
-            "ChangeZone",
-        ),
-    ] {
-        let parsed = parse_oracle_text(
-            text,
-            name,
-            &[],
-            &[],
-            &attached_set_type_list("Enchantment"),
-        );
-        let json = serde_json::to_string(&parsed).unwrap();
-        assert!(
-            json.contains("attached_to_qualifier"),
-            "{name}: the boundary gap stays: {json}"
-        );
-        assert!(!json.contains("\"Host\""), "{name}: no Host: {json}");
-        let reached = parsed
+    let parsed = parse_oracle_text(
+        "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
+        "Flickerform",
+        &[],
+        &[],
+        &attached_set_type_list("Enchantment"),
+    );
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(
+        json.contains("\"ChangeZoneAll\""),
+        "Flickerform: reach guard: {json}"
+    );
+    assert!(
+        json.contains("return the other cards exiled this way"),
+        "Flickerform: the return gap stays: {json}"
+    );
+    assert!(
+        parsed
             .abilities
             .iter()
-            .chain(parsed.triggers.iter().filter_map(|t| t.execute.as_deref()))
-            .any(|def| match primary {
-                "Bounce" => chain_any(def, &|d| matches!(&*d.effect, Effect::Bounce { .. })),
-                _ => chain_any(def, &|d| matches!(&*d.effect, Effect::ChangeZone { .. })),
-            });
-        assert!(reached, "{name}: reach guard, the clause was reached");
-    }
+            .any(crate::parser::oracle::has_unimplemented),
+        "Flickerform: the return gap stays unimplemented: {json}"
+    );
 }
 
 /// P9 (F8): Essence Reliquary's head keeps `FilterProp::Another` — the grammar
@@ -114392,13 +114414,6 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
             &["discard all cards with that spell's mana value"],
         ),
         (
-            "Void",
-            "Sorcery",
-            "Choose a number. Destroy all artifacts and creatures with mana value equal to that number. Then target player reveals their hand and discards all nonland cards with mana value equal to the number.",
-            &[],
-            &["discard all nonland cards with mana value equal to the number"],
-        ),
-        (
             "Rakdos Augermage",
             "Creature",
             "First strike\n{T}: Reveal your hand and discard a card of target opponent's choice. Then that player reveals their hand and discards a card of your choice. Activate only as a sorcery.",
@@ -116747,21 +116762,15 @@ fn search_this_way_guard_rung_does_not_widen() {
 }
 
 /// The two sentences above are constructed: no printed card says "an opponent searches their library this way"
-/// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). The printed neighbours of
-/// the clause are pinned here with their verbatim Oracle text: Auditore Ambush ("they", a targeted player's
-/// search) keeps an unguarded `Shuffle`, and
-/// Prishe's Wanderings (a "when you search your library this way" reflexive trigger) is not turned into a
-/// guard either. Each has a reach guard: the parse still carries its `Shuffle` or its counter effect.
+/// or "you searched your library this way" (MTGJSON 5.3.0+20261115 has no hit for either). The printed neighbour of
+/// the clause is pinned here with its verbatim Oracle text: Prishe's Wanderings (a "when you search your library
+/// this way" reflexive trigger) is not turned into a guard. It has a reach guard: the parse still carries its
+/// counter effect. (Auditore Ambush's third-person "If they search their library this way, they shuffle" IS a
+/// guard, reading the chain's one searcher — pinned by
+/// `auditore_ambush_third_person_search_guard_reads_the_searcher`.)
 #[test]
 fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
     let cases = [
-        (
-            "Auditore Ambush",
-            "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
-            "Sorcery",
-            "\"Shuffle\"",
-            "reach guard: the modal ability parsed a Shuffle",
-        ),
         (
             "Prishe's Wanderings",
             "Search your library for a basic land card or Town card, put it onto the battlefield tapped, then shuffle. When you search your library this way, put a +1/+1 counter on target creature you control.",
@@ -116784,6 +116793,37 @@ fn search_this_way_guard_rung_leaves_printed_neighbours_alone() {
             "{name}: the printed neighbour must not gain a PerformedActionThisWay guard"
         );
     }
+}
+
+/// CR 701.23a + CR 608.2c: Auditore Ambush's "Target player searches their library and/or
+/// graveyard …. If they search their library this way, they shuffle." guards the `Shuffle` on the
+/// chain's one searcher (`PlayerRelation::All`), and the third-person "reveals it, and puts it into
+/// their hand" restatement adds no reveal of a library top.
+#[test]
+fn auditore_ambush_third_person_search_guard_reads_the_searcher() {
+    let parsed = parse_oracle_text(
+        "Choose one or both \u{2014}\n\u{2022} Return target creature to its owner's hand.\n\u{2022} Target player searches their library and/or graveyard for a card named Ezio, Blade of Vengeance, reveals it, and puts it into their hand. If they search their library this way, they shuffle.",
+        "Auditore Ambush",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let json = serde_json::to_string(&parsed).expect("serialize parsed abilities");
+    // allow-noncombinator: test assertion scans serialized AST JSON, not parsing dispatch
+    assert!(
+        json.contains("\"Shuffle\""),
+        "the modal ability parsed a Shuffle"
+    );
+    // allow-noncombinator: test assertion scans serialized AST JSON, not parsing dispatch
+    assert!(
+        json.contains("\"PerformedActionThisWay\""),
+        "the shuffle is guarded"
+    );
+    // allow-noncombinator: test assertion scans serialized AST JSON, not parsing dispatch
+    assert!(
+        !json.contains("\"RevealTop\""),
+        "\"reveals it\" is the search result"
+    );
 }
 
 /// CR 603.2b + CR 608.2c + CR 611.2a + CR 702.1d: the shared-predicate
@@ -122569,5 +122609,82 @@ fn parse_duration_scoped_activate_as_instant_hostiles() {
         ),
         "Comet clause must still lower to GrantExtraLoyaltyActivations, got {:?}",
         comet.effect
+    );
+}
+
+/// CR 118.1 + CR 608.2c: "pay <mana> for each <population>" scales the printed
+/// mana cost by the counted population (Overencumbered). Before the building
+/// block the population was dropped and the clause paid a single "{1}".
+/// Paired control: a bare "pay {2}" carries no scale.
+#[test]
+fn pay_mana_for_each_population_scales_the_cost() {
+    let pay_of = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+            .find_map(|node| match &*node.effect {
+                Effect::PayCost { cost, scale, .. } => Some((cost.clone(), scale.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text}: expected a PayCost, got {def:#?}"))
+    };
+    let (cost, scale) = pay_of("You may pay {1} for each creature you control.");
+    assert!(matches!(cost, AbilityCost::Mana { .. }), "{cost:?}");
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount { filter },
+    }) = scale
+    else {
+        panic!("expected an ObjectCount scale, got {scale:?}");
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("expected a typed population, got {filter:?}");
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::Creature));
+
+    let (_, scale) = pay_of("You may pay {2}.");
+    assert_eq!(scale, None, "a bare mana payment is not scaled");
+}
+
+/// CR 608.2c + CR 705.2: a coin-flip outcome that chooses a player keeps the
+/// next sentence's "that player" inside the outcome (Goblin Festival). Read
+/// outside it, "that player" bound the damage target's controller. Paired
+/// control: an outcome without a player choice leaves the next sentence as a
+/// separate instruction.
+#[test]
+fn coin_flip_outcome_choosing_a_player_absorbs_the_that_player_sentence() {
+    let def = parse_effect_chain(
+        "Flip a coin. If you lose the flip, choose one of your opponents. That player gains control of ~.",
+        AbilityKind::Spell,
+    );
+    let flip = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+        .find_map(|node| match &*node.effect {
+            Effect::FlipCoins { lose_effect, .. } => Some(lose_effect.clone()),
+            _ => None,
+        })
+        .flatten()
+        .unwrap_or_else(|| panic!("expected a lose branch: {def:#?}"));
+    let in_branch = std::iter::successors(Some(&*flip), |node| node.sub_ability.as_deref())
+        .any(|node| matches!(&*node.effect, Effect::GiveControl { .. }));
+    assert!(
+        in_branch,
+        "the hand-over belongs to the lose branch: {flip:#?}"
+    );
+    let outside = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+        .any(|node| matches!(&*node.effect, Effect::GiveControl { .. }));
+    assert!(!outside, "no hand-over outside the branch: {def:#?}");
+
+    let control = parse_effect_chain(
+        "Flip a coin. If you lose the flip, sacrifice ~. That player draws a card.",
+        AbilityKind::Spell,
+    );
+    let flip = std::iter::successors(Some(&control), |node| node.sub_ability.as_deref())
+        .find_map(|node| match &*node.effect {
+            Effect::FlipCoins { lose_effect, .. } => lose_effect.clone(),
+            _ => None,
+        })
+        .expect("lose branch");
+    assert!(
+        !std::iter::successors(Some(&*flip), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::Draw { .. })),
+        "without a player choice the next sentence stays outside: {flip:#?}"
     );
 }

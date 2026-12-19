@@ -46,11 +46,11 @@ use super::super::oracle_nom::target::{
 use super::super::oracle_quantity;
 use super::super::oracle_static::{
     cant_block_object_mode, classify_block_exception, parse_additive_type_clause_modifications,
-    parse_block_object_filter, parse_cant_attack_defended_scope_nom,
-    parse_cant_be_activated_exemption_in_text, parse_chosen_qualifier_subject,
-    parse_continuous_modifications, parse_continuous_subject_filter,
-    parse_replacement_type_with_quoted_ability, parse_static_line, parse_static_line_multi,
-    parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
+    parse_assign_damage_unblocked_duration_predicate, parse_block_object_filter,
+    parse_cant_attack_defended_scope_nom, parse_cant_be_activated_exemption_in_text,
+    parse_chosen_qualifier_subject, parse_continuous_modifications,
+    parse_continuous_subject_filter, parse_replacement_type_with_quoted_ability, parse_static_line,
+    parse_static_line_multi, parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
 };
 use super::super::oracle_target::{
     bare_pronoun_names_ability_source, parse_block_filter_phrase, parse_target,
@@ -3010,6 +3010,56 @@ fn try_parse_subject_restriction_clause(
         });
     }
 
+    // CR 510.1c + CR 609.4 + CR 608.2d: "[you may] have <subject> assign <its>
+    // combat damage this turn as though <it> weren't blocked" (Predatory Focus,
+    // Gurzigost) — a transient grant of the as-though-unblocked assignment. The
+    // engine offers that assignment as the controller's per-creature choice at
+    // combat damage (`CombatDamageAssignmentMode::AsThoughUnblocked`), which is
+    // exactly the causative "you may have" reading; the upstream optional strip
+    // leaves the bare "have" head. The mandatory form ("X target blocked
+    // creatures assign their combat damage ...", Outmaneuver) has no causative
+    // head and no forced-assignment modification, so it stays unparsed.
+    if let Some((head, duration, _)) =
+        nom_primitives::scan_preceded(&lower, parse_assign_damage_unblocked_duration_predicate)
+    {
+        if let Ok((subject_lower, _)) =
+            alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have ")))
+                .parse(head.trim_end())
+        {
+            let subject_start = head.trim_end().len() - subject_lower.len();
+            let subject = text[subject_start..head.trim_end().len()].trim();
+            let application =
+                parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
+            let affected = static_affected_for_application(&application);
+            return Some(ParsedEffectClause {
+                history: Vec::new(),
+                damage_source_subject: None,
+                head_text: None,
+                optional_targeting: false,
+                unlowered_guard: None,
+                linked_exile_return: None,
+                effect: Effect::GenericEffect {
+                    static_abilities: vec![StaticDefinition::continuous()
+                        .affected(affected)
+                        .modifications(vec![
+                            ContinuousModification::AssignDamageAsThoughUnblocked,
+                        ])],
+                    duration: Some(duration.clone()),
+                    target: application.target,
+                    end_cost: None,
+                },
+                distribute: None,
+                multi_target: None,
+                duration: Some(duration),
+                sub_ability: None,
+                condition: None,
+                optional: false,
+                unless_pay: None,
+                entry_onset: ContinuousEffectOnset::WhenFollowed,
+            });
+        }
+    }
+
     let (subject, predicate) = if let Some(pos) = tp.find(" can't ") {
         let (before, after) = tp.split_at(pos);
         (before.original.trim(), after.original[1..].trim())
@@ -5203,16 +5253,30 @@ fn parse_subject_application_for(
         }
     }
 
-    // CR 608.2c: the definite "the creature" names the object the preceding
-    // instruction acted on — "You return that card to the battlefield … The
-    // creature is a Vampire in addition to its other types" (Drana, the Last
-    // Bloodchief) — the same parent-target binding `parse_target` gives it.
-    // Unlike "that creature" it never reaches back to a trigger's subject: the
-    // returned card, not the attacking source, is the creature meant.
-    if all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+    // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
+    // previously mentioned object in the same effect sequence. Strip "that " and parse
+    // the remainder as a type phrase. Covers all "that [type]" patterns generically.
+    // CR 608.2k: inside a trigger effect with no earlier object referent
+    // (no parent target, declared or chosen), the definite "the creature"
+    // names the object the trigger
+    // condition referred to, exactly like "that creature" (Pact Weapon:
+    // "Whenever equipped creature attacks, draw a card and reveal it. The
+    // creature gets +X/+X …"). With an earlier target in the chain it keeps
+    // the parent-target reading below.
+    let is_definite_creature = all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
         .parse(lower.as_str())
-        .is_ok()
-    {
+        .is_ok();
+    let definite_trigger_creature = is_definite_creature
+        && ctx.subject.is_some()
+        && !ctx.parent_target_available
+        && ctx.chain_declared_object_target.is_none()
+        && ctx.chain_prior_chosen_target.is_none();
+    // CR 608.2c: otherwise the definite "the creature" names the object the
+    // preceding instruction acted on — "You return that card to the
+    // battlefield … The creature is a Vampire in addition to its other types"
+    // (Drana, the Last Bloodchief) — the same parent-target binding
+    // `parse_target` gives it, never the trigger's subject.
+    if is_definite_creature && !definite_trigger_creature {
         return Some(SubjectApplication {
             affected: TargetFilter::ParentTarget,
             target: None,
@@ -5222,10 +5286,14 @@ fn parse_subject_application_for(
             player_anaphor: None,
         });
     }
-    // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
-    // previously mentioned object in the same effect sequence. Strip "that " and parse
-    // the remainder as a type phrase. Covers all "that [type]" patterns generically.
-    if let Ok((rest_subject, _)) = tag::<_, _, OracleError<'_>>("that ").parse(lower.as_str()) {
+    let that_determiner = if definite_trigger_creature {
+        Ok(("creature", ()))
+    } else {
+        tag::<_, _, OracleError<'_>>("that ")
+            .parse(lower.as_str())
+            .map(|(rest, _)| (rest, ()))
+    };
+    if let Ok((rest_subject, _)) = that_determiner {
         // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
         // previously mentioned object in the same effect sequence. Strip "that " and parse
         // the remainder as a type phrase. Covers all "that [type]" patterns generically.
