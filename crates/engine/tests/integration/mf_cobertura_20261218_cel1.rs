@@ -7202,3 +7202,67 @@ fn blim_damaged_player_loses_and_discards_per_foreign_permanent() {
 fn blim_each_player_counts_their_own_foreign_permanents() {
     assert_eq!(blim(true), (19, 1, 18, 1));
 }
+
+const ECSTATIC_BEAUTY: &str = "Exile the top three cards of your library. You may play those cards until end of turn. Put four time counters on each of those cards that has suspend.";
+
+/// P0 conjura Ecstatic Beauty com três cards no topo do grimório; se
+/// `with_suspend`, o do meio ("Suspensa") tem suspender 2—{R}. Devolve, para
+/// cada um dos três, (zona, marcadores de tempo).
+fn ecstatic_beauty(with_suspend: bool) -> Vec<(Zone, u32)> {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bottom = s.add_spell_to_library_top(P0, "Comum B", false).id();
+    let mut middle = s.add_spell_to_library_top(P0, "Suspensa", false);
+    if with_suspend {
+        middle.with_keyword(Keyword::Suspend {
+            count: 2,
+            cost: ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Red],
+            },
+        });
+    }
+    let middle = middle.id();
+    let top = s.add_spell_to_library_top(P0, "Comum A", false).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Ecstatic Beauty", false)
+        .with_mana_cost(free())
+        .from_oracle_text(ECSTATIC_BEAUTY)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Ecstatic Beauty");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    [top, middle, bottom]
+        .iter()
+        .map(|id| {
+            let obj = &st.objects[id];
+            (
+                obj.zone,
+                obj.counters.get(&CounterType::Time).copied().unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+/// CR 122.1 + CR 702.62b: só o card exilado que tem suspender recebe os quatro
+/// marcadores de tempo (e fica suspenso); os outros dois ficam sem marcador.
+#[test]
+fn ecstatic_beauty_puts_time_counters_on_the_exiled_suspend_card() {
+    assert_eq!(
+        ecstatic_beauty(true),
+        vec![(Zone::Exile, 0), (Zone::Exile, 4), (Zone::Exile, 0)]
+    );
+}
+
+/// Controle: sem card com suspender entre os exilados, nenhum recebe marcador.
+#[test]
+fn ecstatic_beauty_without_suspend_cards_puts_no_counters() {
+    assert_eq!(
+        ecstatic_beauty(false),
+        vec![(Zone::Exile, 0), (Zone::Exile, 0), (Zone::Exile, 0)]
+    );
+}

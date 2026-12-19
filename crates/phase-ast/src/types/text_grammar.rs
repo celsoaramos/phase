@@ -1294,6 +1294,7 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             | "foretell"
             | "miracle"
             | "modular"
+            | "suspend"
     ) {
         let kind = match text {
             "flashback" => KeywordKind::Flashback,
@@ -1312,6 +1313,9 @@ fn parse_keyword_match(text: &str) -> Option<KeywordMatch> {
             // CR 702.43a: "creature with modular" (Arcbound Overseer) names
             // the keyword whatever its number.
             "modular" => KeywordKind::Modular, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
+            // CR 702.62a: "card that has suspend" (Ecstatic Beauty) names the
+            // keyword whatever its time-counter count and cost.
+            "suspend" => KeywordKind::Suspend, // allow-noncombinator: normalized keyword-token -> KeywordKind lookup (finite set, gated by matches! above), not Oracle-text dispatch
             _ => unreachable!(),
         };
         return Some(KeywordMatch::Kind(kind));

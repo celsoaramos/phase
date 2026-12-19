@@ -12579,6 +12579,24 @@ pub(crate) fn parse_that_clause_suffix<'a>(
                 return Some((vec![FilterProp::HasAdventure], consumed));
             }
         }
+        // CR 702.1 + CR 702.62a: "that has <keyword>" / "that have <keyword>" —
+        // the relative-clause form of "with <keyword>" ("each of those cards
+        // that has suspend", Ecstatic Beauty). The shared keyword vocabulary
+        // decides what is a keyword, so the two positions cannot disagree.
+        if let Some((keyword_match, keyword_len)) =
+            crate::types::text_grammar::parse_leading_keyword_match(after_verb)
+        {
+            let prop = match keyword_match {
+                crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+                    FilterProp::WithKeyword { value: keyword }
+                }
+                crate::types::text_grammar::KeywordMatch::Kind(kind) => {
+                    FilterProp::HasKeywordKind { value: kind }
+                }
+            };
+            let consumed = that_len + (after_that.len() - after_verb.len()) + keyword_len;
+            return Some((vec![prop], consumed));
+        }
     }
 
     // CR 508.6: "that attacked you this turn" — defender-scoped attack-history
