@@ -6151,3 +6151,98 @@ fn showstopping_surprise_turns_the_creature_face_up_then_it_deals_its_power() {
 fn showstopping_surprise_with_a_face_up_creature_only_deals_damage() {
     assert_eq!(showstopping_surprise(false), (false, 0, 5));
 }
+
+const ASSIMILATION_ASSESSOR: &str = "When this creature enters, exile target opponent's graveyard.\nWhenever this creature attacks, assimilate a creature card exiled with it. (Put it onto the battlefield under your control with a +1/+1 counter. It's a Borg artifact creature and loses all other creature types.)";
+
+/// P0 conjura o Assessor (cemitério de P1: um "Morto" 3/3 se `with_creature`,
+/// sempre um "Terreno Morto") e depois ataca com ele. Devolve (zona e
+/// controlador do Morto, marcadores +1/+1, é artefato, subtipos, tamanho do
+/// cemitério de P1 depois do ETB).
+fn assimilation_assessor(
+    with_creature: bool,
+) -> (Option<(Zone, PlayerId)>, u32, bool, Vec<String>, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dead = with_creature.then(|| {
+        s.add_creature_to_graveyard(P1, "Morto", 3, 3)
+            .with_subtypes(vec!["Zombie"])
+            .id()
+    });
+    s.add_land_to_graveyard(P1, "Terreno Morto");
+    let assessor = s
+        .add_creature_to_hand_from_oracle(P0, "Assimilation Assessor", 3, 3, ASSIMILATION_ASSESSOR)
+        .as_artifact_creature()
+        .with_subtypes(vec!["Borg"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    // CR 205.3m: "creature types" is resolved against the game's type list.
+    runner.state_mut().all_creature_types = vec!["Zombie".to_string(), "Borg".to_string()];
+    let card_id = runner.state().objects[&assessor].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: assessor,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura o Assessor");
+    resolve_stack(&mut runner);
+    let graveyard_after_etb = runner.state().players[1].graveyard.len();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&assessor).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(assessor, AttackTarget::Player(P1))])
+        .expect("o Assessor ataca");
+    resolve_stack(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let Some(dead) = dead else {
+        let returned = st
+            .battlefield
+            .iter()
+            .filter(|id| st.objects[id].owner == P1)
+            .count();
+        return (None, returned as u32, false, vec![], graveyard_after_etb);
+    };
+    let obj = &st.objects[&dead];
+    (
+        Some((obj.zone, obj.controller)),
+        obj.counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.card_types.core_types.contains(&CoreType::Artifact),
+        obj.card_types.subtypes.clone(),
+        graveyard_after_etb,
+    )
+}
+
+/// CR 607.2a + CR 110.2a: a criatura exilada pelo Assessor entra sob o controle de P0
+/// com um marcador +1/+1, como criatura artefato Borg sem outros tipos.
+#[test]
+fn assimilation_assessor_assimilates_a_creature_card_it_exiled() {
+    assert_eq!(
+        assimilation_assessor(true),
+        (
+            Some((Zone::Battlefield, P0)),
+            1,
+            true,
+            vec!["Borg".to_string()],
+            0
+        )
+    );
+}
+
+/// Controle: só um terreno foi exilado, nada volta.
+#[test]
+fn assimilation_assessor_returns_nothing_without_an_exiled_creature_card() {
+    assert_eq!(assimilation_assessor(false), (None, 0, false, vec![], 0));
+}
