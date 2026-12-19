@@ -2553,9 +2553,8 @@
   },
   {
    "carta": "Hulking Metamorph",
-   "estado": "bloqueada",
-   "motivo": "P/T iguais aos do próprio Metamorph (possivelmente protótipo) congelados no momento da cópia; BecomeCopy mantém SetPowerDynamic em camada e Power{Source} leria a própria cópia (circular).",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 3
   },
   {
@@ -2586,8 +2585,8 @@
   {
    "carta": "Sphinx Ambassador",
    "estado": "bloqueada",
-   "motivo": "o nome de card escolhido pelo oponente depois da busca e a condição \"creature card that doesn't have that name\" não são representados (o \"If you searched…\" é engolido).",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "a busca sem destino ganha um ChangeZone incondicional para o campo; \"that player chooses a card name\" fica com quem conjura como escolhedor; e \"If you searched for a creature card that doesn't have that name\" é engolido (falta condição sobre o card buscado e o nome escolhido pelo oponente).",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 4
   },
   {
@@ -2646,9 +2645,8 @@
   },
   {
    "carta": "Liesa, Shroud of Dusk",
-   "estado": "bloqueada",
-   "motivo": "trocar o imposto de comandante ({2} por conjuração anterior da zona de comando, CR 903.8) por 2 de vida por vez exige custo alternativo do imposto, que o motor não tem.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 12
   },
   {
@@ -2756,8 +2754,8 @@
   {
    "carta": "Talent of the Telepath",
    "estado": "bloqueada",
-   "motivo": "\"Target opponent reveals the top seven cards\" não cria alvo: RevealTop só abre alvo de jogador para \"target player\" (adiamento D8 documentado em ability.rs por causa do vínculo ParentTarget de Cerebral Eruption), então nada é revelado e a janela de conjuração fica vazia; o Spell mastery (\"up to two … instead of one\") ainda precisaria trocar o limite da janela por condição.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "\"Target opponent reveals the top seven cards\" não abre alvo (RevealTop só abre alvo para \"target player\"), então revela o grimório de quem conjura; e a janela de conjuração da resolução (CastFromZone ResolutionWindow) só aceita cards exilados ligados à fonte: conjurar um card revelado que ainda está no grimório do oponente e mandar o resto ao cemitério não existe.",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 63
   },
   {
@@ -2782,8 +2780,8 @@
   {
    "carta": "Reins of Power",
    "estado": "bloqueada",
-   "motivo": "troca de controle de todas as criaturas entre você e o oponente até o fim do turno; o sujeito \"You and that opponent each\" não é vinculado e não há troca de controle de grupos.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "\"You and that opponent each gain control of all creatures the other controls\" exige trocar dois grupos ao mesmo tempo: GainControlAll só dá controle a quem conjura e GiveControl é por objeto; aplicar um depois do outro faria o segundo grupo incluir as criaturas recém-roubadas. Falta um efeito de troca de controle em massa.",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 79
   },
   {
@@ -2888,9 +2886,8 @@
   },
   {
    "carta": "Ulamog's Despoiler",
-   "estado": "bloqueada",
-   "motivo": "custo de processador \"put two cards your opponents own from exile into their owners' graveyards\" perde a contagem (EffectCost/ChangeZone não carrega quantidade 2); a substituição As-enters MayCost precisaria desse custo com contagem exata.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 118
   },
   {
@@ -3399,8 +3396,8 @@
   {
    "carta": "Consuming Tide",
    "estado": "bloqueada",
-   "motivo": "\"Return all nonland permanents not chosen this way\" não é lido (a escolha por jogador que guarda um permanente só existe para sacrifício); \"draw a card for each opponent who has more cards in their hand than you\" precisa de contagem de oponentes por comparação de tamanho de mão, que o parser não lê.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "\"Each player chooses a nonland permanent they control\" vira um alvo por jogador, e ChooseObjectsIntoTrackedSet cria um conjunto novo a cada escolha: não há conjunto compartilhado para \"Return all nonland permanents not chosen this way\"; \"draw a card for each opponent who has more cards in their hand than you\" não lê o \"their\" da comparação de mão.",
+   "branch": "card/mf-cobertura-20261219-mec2",
    "grupo": 495
   },
   {
@@ -7203,8 +7200,8 @@
   },
   {
    "carta": "Rescuer Sphinx",
-   "estado": "bloqueada",
-   "motivo": "o parse 'As ~ enters, you may return a nonland permanent you control to its owner's hand. If you do, ~ enters with a +1/+1 counter' como MayCost sai, mas o motor não paga ReturnToHand num MayCost de entrada (pay_replacement_may_cost devolve Unpaid): aceitar não devolveria nada. Precisa do pagamento de ReturnToHand em pay_ability_cost_for_replacement_may_cost."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec2"
   },
   {
    "carta": "Soul Tithe",
