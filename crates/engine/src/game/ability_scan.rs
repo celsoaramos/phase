@@ -13306,6 +13306,10 @@ mod tests {
             "ExploreAll",
             "GainControlAll",
             "GoadAll",
+            // CR 613.1b: the mutual exchange ("you and that player each gain
+            // control of all … the other controls") enumerates both players'
+            // battlefield populations (`gain_control::resolve_mutual_all`).
+            "MutualGainControlAll",
             "PumpAll",
             "PutCounterAll",
             // CR 122.1 + CR 115.10a: mass counter removal (scope:All) enumerates the
@@ -13354,7 +13358,7 @@ mod tests {
             got, want,
             "census tag set drifted from the enumeration-derived mass-population set"
         );
-        assert_eq!(got.len(), 36, "exactly 36 mass-population census tags");
+        assert_eq!(got.len(), 37, "exactly 37 mass-population census tags");
     }
 
     /// With `SnapshotOrEvent` the DEFAULT, the obligation-(ii)-PROVEN census-role
@@ -13550,7 +13554,7 @@ mod tests {
             etc_census, ecr_census,
             "effect_census_role Census set diverged from effect_target_ctx"
         );
-        assert_eq!(ecr_census.len(), 36, "exactly 36 census members");
+        assert_eq!(ecr_census.len(), 37, "exactly 37 census members");
 
         // -- Behavioral: the two oracles agree on the Census/Relax boundary for every
         // discriminator. `census(e, true)` requires BOTH `effect_census_role == Census`
