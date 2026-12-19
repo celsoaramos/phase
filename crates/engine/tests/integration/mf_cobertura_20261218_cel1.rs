@@ -5516,3 +5516,55 @@ fn ward_of_piety_redirects_one_damage_from_the_enchanted_creature() {
 fn ward_of_piety_unactivated_redirects_nothing() {
     assert_eq!(ward_of_piety(false), (2, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Pirated Copy — You may have this creature enter as a copy of any creature on
+// the battlefield, except it's a Pirate in addition to its other types and it
+// has "Whenever this creature or another creature with the same name deals
+// combat damage to a player, you draw a card."
+// ---------------------------------------------------------------------------
+
+const PIRATED_COPY: &str = "You may have this creature enter as a copy of any creature on the battlefield, except it's a Pirate in addition to its other types and it has \"Whenever this creature or another creature with the same name deals combat damage to a player, you draw a card.\"";
+
+/// P0 tem "Urso" e "Lobo" no campo e conjura Pirated Copy copiando `copied`;
+/// depois só o Urso ataca P1. Devolve (nome da cópia, cartas compradas).
+fn pirated_copy(copy_the_bear: bool) -> (String, usize) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["C1", "C2", "C3"]);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = s.add_creature(P0, "Lobo", 3, 3).id();
+    let copy = s
+        .add_creature_to_hand_from_oracle(P0, "Pirated Copy", 0, 0, PIRATED_COPY)
+        .with_subtypes(vec!["Shapeshifter", "Pirate"])
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let copied = if copy_the_bear { bear } else { wolf };
+    assert!(try_cast(&mut runner, copy), "conjura Pirated Copy");
+    drive_preferring(&mut runner, copied);
+    let name = runner.state().objects[&copy].name.clone();
+    let before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("Urso ataca");
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    (name, hand_size(&runner, P0) - before)
+}
+
+/// CR 707.9a + CR 201.2a: a cópia do Urso ganha o gatilho; o Urso original é
+/// "outra criatura com o mesmo nome" e, ao causar dano de combate, P0 compra.
+#[test]
+fn pirated_copy_draws_when_a_creature_with_its_name_deals_combat_damage() {
+    assert_eq!(pirated_copy(true), ("Urso".to_string(), 1));
+}
+
+/// Controle: copiando o Lobo, o Urso que ataca não tem o mesmo nome.
+#[test]
+fn pirated_copy_ignores_creatures_with_another_name() {
+    assert_eq!(pirated_copy(false), ("Lobo".to_string(), 0));
+}
+

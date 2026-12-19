@@ -17636,6 +17636,15 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
             parse_type_phrase_folding_with_ctx(after_another, scoped)
         });
         let with_another = add_another_prop(filter);
+        // CR 201.2a: "another creature with the same name" (Pirated Copy's
+        // granted "this creature or another creature with the same name deals
+        // combat damage") — the bare name relation reads the source's name.
+        if let Ok((after_name, ())) = parse_bare_same_name_postnominal(rest.trim_start()) {
+            return (
+                conjoin_filter_property(with_another, FilterProp::SameName),
+                after_name,
+            );
+        }
         return (with_another, rest);
     }
 
@@ -17835,6 +17844,13 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
 /// Add FilterProp::Another to a TargetFilter. Distributes into Or branches recursively.
 fn add_another_prop(filter: TargetFilter) -> TargetFilter {
     conjoin_filter_property(filter, FilterProp::Another)
+}
+
+/// CR 201.2a: a bare postnominal "with the same name" (no "as <referent>") on a
+/// trigger subject — the referent is the source named before it. Refuses
+/// "with the same name as …", whose referent `parse_same_name_suffix` owns.
+fn parse_bare_same_name_postnominal(input: &str) -> OracleResult<'_, ()> {
+    value((), terminated(tag("with the same name "), not(tag("as ")))).parse(input)
 }
 
 /// CR 508.1b: the postnominal attacked-player phrase of a trigger subject,
