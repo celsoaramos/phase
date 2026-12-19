@@ -35421,6 +35421,36 @@ fn prior_clause_granter_referent(clauses: &[ClauseIr]) -> Option<ObjectScope> {
 /// your next turn." — and Nahiri, the Harbinger's −8 ("… then shuffle. It
 /// gains haste.") grant to the found card, not to the spell or the planeswalker.
 /// A shuffle that closes no search still stops the walk.
+/// CR 608.2c: whether `cond` is a present-tense gate on the very referent the
+/// `ParentTarget` carrier clause `clause` acts on ("untap it if it's tapped",
+/// "turn it face up if it's face down"), affirmative or negated. Such a gate
+/// tests that referent and introduces no other object.
+fn gates_its_own_parent_referent(clause: &ClauseIr, cond: &AbilityCondition) -> bool {
+    let cond = match cond {
+        AbilityCondition::Not { condition } => condition.as_ref(),
+        other => other,
+    };
+    matches!(
+        cond,
+        AbilityCondition::TargetMatchesFilter {
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+            ..
+        }
+    ) && (matches!(
+        clause.parsed.effect.target_filter(),
+        Some(TargetFilter::ParentTarget)
+    ) || matches!(
+        // `Effect::target_filter` does not expose a turn-face-up's object (it is
+        // no stack target), so the anaphoric carrier is matched directly.
+        clause.parsed.effect,
+        Effect::TurnFaceUp {
+            target: TargetFilter::ParentTarget
+        }
+    ))
+}
+
 fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: bool) -> bool {
     // CR 608.2c: An `Otherwise` else-branch anaphor ("... and it's a 3/3 Robot ...")
     // binds to the referent that was in scope BEFORE the paired conditional it is the
@@ -35445,7 +35475,13 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
     let mut skipped_conditional = false;
     for (index, prev) in clauses.iter().enumerate().rev() {
         if let Some(cond) = prev.condition.as_ref() {
-            if skip_first_conditional && !skipped_conditional {
+            if gates_its_own_parent_referent(prev, cond) {
+                // CR 608.2c: "Turn it face up if it's face down. Then it deals
+                // damage …" — the gate only tests the referent the clause already
+                // acts on, so the referent stays in scope whether or not the
+                // gated instruction is performed; the walk steps over it to the
+                // referent's introducer.
+            } else if skip_first_conditional && !skipped_conditional {
                 skipped_conditional = true;
             } else if !cond.has_when_you_do_marker()
                 && !cond.is_affirmative_reflexive_gate()

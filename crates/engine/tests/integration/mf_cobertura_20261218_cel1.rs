@@ -6077,3 +6077,77 @@ fn evolving_adaptive_grows_when_a_bigger_creature_enters() {
 fn evolving_adaptive_ignores_a_creature_no_bigger() {
     assert_eq!(evolving_adaptive(1, 1), 0);
 }
+
+const SHOWSTOPPING_SURPRISE: &str = "Choose target creature you control. Turn it face up if it's face down. Then it deals damage equal to its power to each other creature.";
+
+/// P0 conjura Showstopping Surprise na sua criatura "Estrela" 5/5, manifestada
+/// com a face para baixo se `face_down`. P1 tem uma "Plateia" 6/6. Devolve
+/// (Estrela ficou com a face para baixo, dano na Estrela, dano na Plateia).
+fn showstopping_surprise(face_down: bool) -> (bool, u32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let star = if face_down {
+        s.add_creature_to_library_top(P0, "Estrela", 5, 5).id()
+    } else {
+        s.add_creature(P0, "Estrela", 5, 5).id()
+    };
+    let crowd = s.add_creature(P1, "Plateia", 6, 6).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Showstopping Surprise", true, SHOWSTOPPING_SURPRISE)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if face_down {
+        let mut events = Vec::new();
+        engine::game::morph::manifest(runner.state_mut(), P0, &mut events).expect("manifesta");
+        assert!(
+            runner.state().objects[&star].face_down,
+            "Estrela manifestada"
+        );
+        assert_eq!(runner.state().objects[&star].power, Some(2));
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![star],
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Showstopping Surprise");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{star:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    (
+        st.objects[&star].face_down,
+        st.objects[&star].damage_marked,
+        st.objects[&crowd].damage_marked,
+    )
+}
+
+/// CR 708.7 + CR 708.8: a criatura com a face para baixo vira 5/5 e causa 5 de
+/// dano a cada outra criatura, mas não a si mesma.
+#[test]
+fn showstopping_surprise_turns_the_creature_face_up_then_it_deals_its_power() {
+    assert_eq!(showstopping_surprise(true), (false, 0, 5));
+}
+
+/// Controle: já com a face para cima, só causa o dano.
+#[test]
+fn showstopping_surprise_with_a_face_up_creature_only_deals_damage() {
+    assert_eq!(showstopping_surprise(false), (false, 0, 5));
+}

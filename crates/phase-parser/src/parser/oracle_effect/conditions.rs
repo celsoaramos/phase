@@ -4046,6 +4046,13 @@ fn parse_reflexive_object_property(input: &str) -> OracleResult<'_, FilterProp> 
         // CR 702.112b: the renowned designation (Enshrouding Mist: "If it's
         // renowned, untap it").
         value(FilterProp::Renowned, tag("renowned")),
+        // CR 708.2 + CR 708.7: face-down status (Showstopping Surprise: "Turn it
+        // face up if it's face down"). Only a face-down permanent can be turned
+        // face up, so the rider gates the turn on that status.
+        value(
+            FilterProp::FaceDown,
+            alt((tag("face down"), tag("face-down"))),
+        ),
         // CR 202.3: "mana value N or less/greater" (Consuming Ashes).
         map(
             preceded(tag("mana value "), parse_or_threshold),
