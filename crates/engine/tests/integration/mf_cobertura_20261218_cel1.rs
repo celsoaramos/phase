@@ -3162,3 +3162,64 @@ fn sauron_raises_an_attacking_wraith_that_leaves_at_end_step() {
 fn sauron_without_a_creature_card_raises_nothing() {
     assert_eq!(sauron(false), (false, false, None));
 }
+
+// ---------------------------------------------------------------------------
+// The Caretaker — "At the beginning of each end step, if you faced a dilemma
+// this turn, target opponent exiles cards from the top of their library until
+// they exile a nonland card. You may cast that card without paying its mana
+// cost."
+// ---------------------------------------------------------------------------
+
+const THE_CARETAKER: &str = "Vigilance, ward {2}\nAt the beginning of each end step, if you faced a dilemma this turn, target opponent exiles cards from the top of their library until they exile a nonland card. You may cast that card without paying its mana cost. (You face a dilemma as you choose one or more modes for a spell or ability.)";
+
+/// O topo do grimório de P1 é um terreno e, embaixo, "Presente" ("You gain 4
+/// life."). Se `dilemma`, P0 conjura uma mágica modal antes. Devolve (vida de
+/// P0, zona do terreno, zona do Presente).
+fn the_caretaker(dilemma: bool) -> (i32, Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    // Recém-chegado, para o turno ir direto à etapa final sem ataque.
+    s.add_creature_from_oracle(P0, "The Caretaker", 5, 6, THE_CARETAKER)
+        .with_summoning_sickness();
+    let modal = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Escolha",
+            true,
+            "Choose one —\n• You gain 1 life.\n• You lose 1 life.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let gift = s
+        .add_spell_to_library_top(P1, "Presente", true)
+        .with_mana_cost(ManaCost::generic(3))
+        .from_oracle_text("You gain 4 life.")
+        .id();
+    let land = s.add_land_to_library_top(P1, "Terreno").id();
+    let mut runner = s.build();
+    if dilemma {
+        runner.cast(modal).modes(&[0]).resolve();
+    }
+    runner.advance_to_end_step();
+    drive_preferring(&mut runner, gift);
+    let st = runner.state();
+    (
+        life(&runner, P0),
+        st.objects[&land].zone,
+        st.objects[&gift].zone,
+    )
+}
+
+/// CR 700.2 + CR 603.4: depois de escolher o modo de uma mágica, a etapa final
+/// exila o terreno e o Presente de P1; P0 conjura o Presente de graça (1 + 4
+/// de vida) e ele vai para o cemitério do dono.
+#[test]
+fn the_caretaker_casts_the_opponents_first_nonland_card_after_a_dilemma() {
+    assert_eq!(the_caretaker(true), (25, Zone::Exile, Zone::Graveyard));
+}
+
+/// Controle: sem escolher modos no turno, nada é exilado.
+#[test]
+fn the_caretaker_without_a_dilemma_does_nothing() {
+    assert_eq!(the_caretaker(false), (20, Zone::Library, Zone::Library));
+}
