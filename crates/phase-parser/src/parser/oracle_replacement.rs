@@ -180,6 +180,9 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_as_enters_sacrifice_for_counters(&norm_lower, &text) {
         return Some(def);
     }
+    if let Some(def) = parse_as_enters_optional_action_for_counters(&norm_lower, &text) {
+        return Some(def);
+    }
 
     // CR 614.1c + CR 608.2c: a line of several sentences whose enters-with
     // sentence names this object or a distributive subset is the enters-with
@@ -1782,6 +1785,125 @@ fn parse_as_enters_sacrifice_for_counters(
     Some(
         ReplacementDefinition::new(ReplacementEvent::Moved)
             .execute(execute)
+            .valid_card(TargetFilter::SelfRef)
+            // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1c + CR 614.12a + CR 608.2c: "As ~ enters, you may <action>. If you
+/// do, it enters with N <kind> counters on it." — an optional one-shot action
+/// performed as the permanent enters, whose performance (not its count) adds a
+/// fixed number of counters (Ulamog's Despoiler: "put two cards your opponents
+/// own from exile into their owners' graveyards"; "discard a card",
+/// "sacrifice a creature" …).
+///
+/// Lowers to a `Moved` replacement on `SelfRef` whose execute is the action as
+/// the shared imperative parser reads it (optional, with its own resolution
+/// choice and count), chained to a `PutCounter` on `SelfRef` gated by
+/// `EffectOutcome { OptionalEffectPerformed }` — the same "if you do" gate the
+/// trigger form of the action carries. The ranged Devour form ("sacrifice any
+/// number of …", counters per sacrifice) is
+/// [`parse_as_enters_sacrifice_for_counters`], dispatched first.
+///
+/// The line has two sentences, so it is dispatched above the line-owned
+/// enters-with gate (`is_line_owned_enters_with_clause`).
+fn parse_as_enters_optional_action_for_counters(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("as "),
+        alt((
+            tag("~ enters, "),
+            tag("this creature enters, "),
+            tag("this permanent enters, "),
+        )),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (_, (action_text, continuation)) =
+        nom_primitives::split_once_on(rest, ". if you do, ").ok()?;
+    tag::<_, _, OracleError<'_>>("you may ")
+        .parse(action_text)
+        .ok()?;
+
+    // The counter sentence: a fixed count of one counter kind on this object.
+    let (_, (count, counter_type)) = all_consuming(delimited(
+        alt((
+            tag::<_, _, OracleError<'_>>("it enters with "),
+            tag("~ enters with "),
+        )),
+        (
+            terminated(
+                alt((
+                    value(1u32, alt((tag("a"), tag("an")))),
+                    nom_primitives::parse_number,
+                )),
+                tag(" "),
+            ),
+            terminated(
+                nom_primitives::parse_counter_type_typed,
+                (alt((tag(" counters"), tag(" counter"))), tag(" on it")),
+            ),
+        ),
+        opt(tag(".")),
+    ))
+    .parse(continuation.trim_end())
+    .ok()?;
+    if count == 0 {
+        return None;
+    }
+
+    // The optional action, read whole by the shared imperative parser. Only a
+    // single optional instruction whose performance the gate can observe.
+    let mut action = parse_effect_chain(action_text, AbilityKind::Spell);
+    if !action.optional
+        || action.sub_ability.is_some()
+        || action.condition.is_some()
+        || action.effect.unimplemented_description().is_some()
+    {
+        return None;
+    }
+    // CR 614.12a: the action happens before this object enters, so a population
+    // read from the battlefield can't include it ("return a nonland permanent you
+    // control to its owner's hand" can't return the entering creature itself).
+    // The engine performs the action once the replaced entry is applied, so the
+    // entering object is excluded explicitly.
+    if let Effect::ChangeZone {
+        origin: Some(Zone::Battlefield),
+        target: TargetFilter::Typed(filter),
+        ..
+    }
+    | Effect::Bounce {
+        target: TargetFilter::Typed(filter),
+        ..
+    } = &mut *action.effect
+    {
+        if !filter.properties.contains(&FilterProp::Another) {
+            filter.properties.push(FilterProp::Another);
+        }
+    }
+
+    let mut counters = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed {
+                value: count as i32,
+            },
+            target: TargetFilter::SelfRef,
+        },
+    );
+    counters.condition = Some(AbilityCondition::EffectOutcome {
+        signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed,
+    });
+    counters.sub_link = crate::types::ability::SubAbilityLink::SequentialSibling;
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::Moved)
+            .execute(action.sub_ability(counters))
             .valid_card(TargetFilter::SelfRef)
             // CR 614.1c: battlefield-entry-scoped (see destination-gate note above).
             .destination_zone(Zone::Battlefield)
@@ -37525,14 +37647,11 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
 
     /// CR 614.1c + CR 614.12a + CR 608.2c: Rescuer Sphinx's "If you do" gate is
     /// printed before the payload, in the sentence after the "As ~ enters" frame.
-    /// An ungated, mandatory counter with the optional return dropped is wrong
-    /// for the card. The frame's optional instruction and the
-    /// gated counter are two instructions one replacement cannot carry, so the
-    /// whole line is one `enters_with_clause` gap (an "As ~ enters, you may X. If
-    /// you do, ~ enters with …" carrier is follow-up work).
+    /// The frame's optional instruction and the gated counter are one Moved
+    /// replacement: the optional return, then a counter gated on its performance.
+    /// The return's battlefield population excludes the entering creature.
     #[test]
-    fn rescuer_sphinx_later_sentence_if_is_outside_the_enters_with_gate() {
-        const NORMALIZED_LINE: &str = "As ~ enters, you may return a nonland permanent you control to its owner's hand. If you do, ~ enters with a +1/+1 counter on it.";
+    fn rescuer_sphinx_optional_return_gates_the_enters_with_counter() {
         let parsed = parse_oracle_text(
             "Flying\nAs this creature enters, you may return a nonland permanent you control to its owner's hand. If you do, this creature enters with a +1/+1 counter on it.",
             "Rescuer Sphinx",
@@ -37540,21 +37659,43 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             &["Creature".to_string()],
             &["Sphinx".to_string()],
         );
+        let moved: Vec<_> = parsed
+            .replacements
+            .iter()
+            .filter(|r| r.event == ReplacementEvent::Moved)
+            .collect();
+        assert_eq!(moved.len(), 1, "got {:?}", parsed.replacements);
+        let execute = moved[0].execute.as_ref().expect("execute");
+        assert!(execute.optional);
+        let Effect::Bounce {
+            target: TargetFilter::Typed(filter),
+            selection: crate::types::ability::BounceSelection::AtResolution,
+            ..
+        } = &*execute.effect
+        else {
+            panic!("optional return, got {:?}", execute.effect);
+        };
+        assert!(filter.properties.contains(&FilterProp::Another));
+        let counter = execute.sub_ability.as_ref().expect("gated counter");
+        assert!(matches!(
+            &*counter.effect,
+            Effect::PutCounter {
+                target: TargetFilter::SelfRef,
+                ..
+            }
+        ));
+        assert!(matches!(
+            counter.condition,
+            Some(AbilityCondition::EffectOutcome {
+                signal: crate::types::ability::EffectOutcomeSignal::OptionalEffectPerformed
+            })
+        ));
         assert!(
             parsed
-                .replacements
+                .abilities
                 .iter()
-                .all(|r| r.event != ReplacementEvent::Moved),
-            "no ungated counter replacement, got {:?}",
-            parsed.replacements
-        );
-        assert!(
-            parsed.abilities.iter().any(|a| matches!(
-                &*a.effect,
-                Effect::Unimplemented { name, description: Some(text) }
-                    if name == "enters_with_clause" && text == NORMALIZED_LINE
-            )),
-            "the whole line is one gap, got {:?}",
+                .all(|a| a.effect.unimplemented_description().is_none()),
+            "no gap left, got {:?}",
             parsed.abilities
         );
     }

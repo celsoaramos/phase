@@ -102,6 +102,47 @@ pub fn resolve(
     apply_copy_values_to_recipients(state, ability, &recipient, copy, events)
 }
 
+/// CR 707.9b: settles a P/T copy exception that names the copying object's own
+/// power or toughness into its fixed value, read before the copy effect exists.
+fn settle_own_pt_copy_exception(
+    state: &GameState,
+    recipient_id: ObjectId,
+    modification: ContinuousModification,
+) -> ContinuousModification {
+    use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef};
+    let Some(recipient) = state.objects.get(&recipient_id) else {
+        return modification;
+    };
+    match &modification {
+        ContinuousModification::SetPowerDynamic {
+            value:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::Power {
+                            scope: ObjectScope::Source,
+                            ..
+                        },
+                },
+        } => recipient
+            .power
+            .map(|value| ContinuousModification::SetPower { value })
+            .unwrap_or(modification),
+        ContinuousModification::SetToughnessDynamic {
+            value:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::Toughness {
+                            scope: ObjectScope::Source,
+                        },
+                },
+        } => recipient
+            .toughness
+            .map(|value| ContinuousModification::SetToughness { value })
+            .unwrap_or(modification),
+        _ => modification,
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct PrecomputedCopyValues {
     pub source_id: ObjectId,
@@ -138,6 +179,15 @@ pub(crate) fn apply_precomputed_copy_values(
         additional_modifications,
         effect_kind,
     } = copy;
+
+    // CR 707.9b + CR 718.3b: "its power and toughness are equal to this
+    // creature's power and toughness" (Hulking Metamorph) reads the copying
+    // object's own P/T once, before the copy applies — its prototype values
+    // when it was cast prototyped — and that final value is copiable.
+    let additional_modifications: Vec<_> = additional_modifications
+        .into_iter()
+        .map(|modification| settle_own_pt_copy_exception(state, recipient_id, modification))
+        .collect();
 
     let classified_modifications: Vec<_> = additional_modifications
         .iter()

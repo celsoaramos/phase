@@ -65732,7 +65732,12 @@ fn try_parse_put_zone_change_parts(
             } else {
                 (false, target_text)
             };
-            let up_to = parse_up_to_one_target_prefix(before.lower) || choice_count.is_some();
+            // An exact count ("two cards") must move that many; only the
+            // open-ended quantifiers ("up to N", "any number of") may move none.
+            let up_to = parse_up_to_one_target_prefix(before.lower)
+                || choice_count
+                    .as_ref()
+                    .is_some_and(MultiTargetSpec::min_is_fixed_zero);
             // CR 608.2c + CR 608.2k + CR 406.6 + CR 607.2a: a bare plural
             // anaphor whose antecedent is the trigger's linked-exile pool
             // ("if there are cards exiled with ~, put THEM into their owner's
@@ -66108,6 +66113,30 @@ fn strip_put_resolution_choice_quantifier(target_text: &str) -> (&str, Option<Mu
             if !target_starts_with_target(&stripped.to_ascii_lowercase()) {
                 return (stripped, Some(MultiTargetSpec::up_to(max)));
             }
+        }
+    }
+
+    // CR 608.2c: an exact count of two or more non-targeted cards
+    // ("put two cards your opponents own from exile into their owners'
+    // graveyards" — the processor class) chooses exactly that many during
+    // resolution. A single card ("a card", "one card") already is the default
+    // one-object choice, and "<n> of them" / "<n> target …" belong to other
+    // readers.
+    if let Ok((rest, count)) = verify(
+        terminated(nom_primitives::parse_number, tag(" ")),
+        |count: &u32| *count >= 2,
+    )
+    .parse(lower.as_str())
+    {
+        let is_other_reader = target_starts_with_target(rest)
+            || tag::<_, _, OracleError<'_>>("of ").parse(rest).is_ok();
+        if !is_other_reader {
+            let consumed = lower.len() - rest.len();
+            let count = count as usize;
+            return (
+                target_text[consumed..].trim_start(),
+                Some(MultiTargetSpec::fixed(count, count)),
+            );
         }
     }
 

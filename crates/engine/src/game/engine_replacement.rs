@@ -8411,6 +8411,24 @@ pub(super) fn apply_post_replacement_effect(
     // ETB-style replacements (the Devour shape). Damage riders with the same shape
     // take `rider_population` below.
     let sacrifice_typed_scope = is_as_enters_sacrifice_scope_replacement(event, &real_work.effect);
+    // CR 614.12a + CR 608.2c: an as-enters move over a population ("you may put
+    // two cards your opponents own from exile into their owners' graveyards",
+    // the processor class; "you may return a nonland permanent you control to
+    // its owner's hand", Rescuer Sphinx) picks its objects at resolution; the
+    // entering object is not among them, so it must not be injected as a
+    // pre-selected subject.
+    let as_enters_population_move = matches!(event, Some(ReplacementEvent::Moved))
+        && matches!(
+            &*real_work.effect,
+            Effect::ChangeZone {
+                target: TargetFilter::Typed(_),
+                ..
+            } | Effect::Bounce {
+                target: TargetFilter::Typed(_),
+                selection: crate::types::ability::BounceSelection::AtResolution,
+                ..
+            }
+        );
     // CR 614.6 + CR 615.5 + CR 608.2d: a damage rider that picks from a population ("sacrifice that
     // many permanents", "exile that many cards from your graveyard", "sacrifice an
     // Equipment attached to Outfitted Jouster") names no pre-selected object; the injected
@@ -8435,7 +8453,7 @@ pub(super) fn apply_post_replacement_effect(
                 ..
             }
         );
-    let targets = if sacrifice_typed_scope || rider_population {
+    let targets = if sacrifice_typed_scope || as_enters_population_move || rider_population {
         Vec::new()
     } else {
         object_id

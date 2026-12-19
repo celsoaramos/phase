@@ -1024,6 +1024,13 @@ fn special_action_from_registry_str(s: &str) -> Option<SpecialAction> {
 pub enum AdditionalCostTaxAction {
     /// "... cost an additional N life to cast."
     Cast,
+    /// CR 903.8: the spell's own commander tax is paid with `cost` once for each
+    /// previous time it was cast from the command zone, rather than {2} each
+    /// time ("Rather than pay {2} for each previous time you've cast this spell
+    /// from the command zone this game, pay 2 life that many times." — Liesa,
+    /// Shroud of Dusk). Read from the spell itself, only when it is cast from
+    /// the command zone.
+    CommanderTax,
 }
 
 /// CR 702.122a / CR 702.171a / CR 702.184c: How a creature's contributed power
@@ -3706,6 +3713,7 @@ impl fmt::Display for StaticMode {
             },
             StaticMode::ImposeAdditionalCost { action, .. } => match action {
                 AdditionalCostTaxAction::Cast => write!(f, "ImposeAdditionalCastCost"),
+                AdditionalCostTaxAction::CommanderTax => write!(f, "CommanderTaxCost"),
             },
             StaticMode::ReduceAbilityCost {
                 mode,
