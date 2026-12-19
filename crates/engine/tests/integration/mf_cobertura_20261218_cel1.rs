@@ -2854,3 +2854,57 @@ fn tamiyo_minus_x_rejects_a_card_of_another_mana_value() {
     assert_eq!(st.objects[&bear].zone, Zone::Graveyard);
     assert!(!st.battlefield.iter().any(|id| st.objects[id].is_token));
 }
+
+// ---------------------------------------------------------------------------
+// Monoxa, Midway Manager — "Whenever you roll a 3 or higher, Monoxa gains first
+// strike until end of turn. If the roll was 4 or higher, it gains menace until
+// end of turn. If the roll was 5 or higher, it gains lifelink until end of
+// turn. / {6}: Roll a six-sided die."
+// ---------------------------------------------------------------------------
+
+const MONOXA: &str = "Whenever you roll a 3 or higher, Monoxa gains first strike until end of turn. If the roll was 4 or higher, it gains menace until end of turn. If the roll was 5 or higher, it gains lifelink until end of turn.\n{6}: Roll a six-sided die.";
+
+/// CR 706.2 + CR 603.2: o resultado do dado decide cada palavra-chave ganha —
+/// iniciativa com 3+, ameaça com 4+, vínculo com a vida com 5+. Testa várias
+/// partidas para cobrir resultados altos e baixos.
+#[test]
+fn monoxa_gains_keywords_by_the_die_result() {
+    use engine::types::events::GameEvent;
+    use engine::types::keywords::Keyword;
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..24u64 {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let monoxa = s
+            .add_creature_from_oracle(P0, "Monoxa, Midway Manager", 3, 3, MONOXA)
+            .id();
+        let mut runner = s.build();
+        {
+            use rand::SeedableRng;
+            runner.state_mut().rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+        }
+        give_mana(&mut runner, 0, &[ManaType::Colorless; 6]);
+        let outcome = runner.activate(monoxa, 0).resolve();
+        let roll = outcome.events().iter().find_map(|e| match e {
+            GameEvent::DieRolled { result, .. } => *result,
+            _ => None,
+        });
+        resolve_stack(&mut runner);
+        let r = roll.expect("o dado foi rolado");
+        seen.insert(r);
+        let me = &runner.state().objects[&monoxa];
+        assert_eq!(
+            (
+                me.has_keyword(&Keyword::FirstStrike),
+                me.has_keyword(&Keyword::Menace),
+                me.has_keyword(&Keyword::Lifelink),
+            ),
+            (r >= 3, r >= 4, r >= 5),
+            "resultado {r}"
+        );
+    }
+    assert!(
+        seen.iter().any(|r| *r < 3) && seen.iter().any(|r| *r >= 5),
+        "{seen:?}"
+    );
+}
