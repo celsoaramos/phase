@@ -6704,6 +6704,12 @@ pub(super) fn parse_choose_ast(
         return Some(ast);
     }
 
+    // CR 101.4 + CR 608.2c: "choose three cards in each graveyard" (The Three
+    // Seasons) — N cards from every graveyard of the population.
+    if let Some(ast) = try_parse_choose_count_cards_in_each_zone(lower) {
+        return Some(ast);
+    }
+
     // CR 701.20a + CR 608.2c: "choose one of the revealed [<type>] cards" —
     // the reveal-pool choose anaphor (Dance, Pathetic Marionette). The pool is
     // the chain's tracked set (the cards a preceding reveal revealed this
@@ -7750,6 +7756,39 @@ fn try_parse_choose_typed_card_from_among_them(lower: &str) -> Option<ChooseImpe
         up_to: false,
         selection: CardSelectionMode::Chosen,
         candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+    })
+}
+
+/// CR 101.4 + CR 608.2c: "choose N cards in each [opponent's] <zone>" — the
+/// controller picks N cards from every zone of the population, one owner after
+/// another; a zone holding fewer than N cards gives up all of them (CR 609.3).
+/// The picks accumulate into the chain's tracked set, which the following
+/// instruction ("Their owners shuffle those cards into their libraries")
+/// consumes. Only the per-player `Each` owner is admitted: a single named zone
+/// is the one-card `try_parse_choose_from_zone` shape.
+fn try_parse_choose_count_cards_in_each_zone(lower: &str) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    let (_, (_, count, _, (zone_owner, zones), _)) = all_consuming((
+        alt((tag::<_, _, E>("you choose "), tag("choose "))),
+        nom_primitives::parse_number,
+        preceded(tag(" "), alt((tag("cards "), tag("card ")))),
+        parse_choose_zone_connector,
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    if !matches!(zone_owner, ZoneOwner::Each(_)) {
+        return None;
+    }
+    Some(ChooseImperativeAst::FromZone {
+        count,
+        zones,
+        zone_owner,
+        filter: TargetFilter::Any,
+        chooser: Chooser::Controller,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
     })
 }
 
@@ -8856,6 +8895,16 @@ fn parse_choose_zone_connector(
                 preceded(tag("an opponent's "), parse_choose_zone_list),
                 |zones| (ZoneOwner::Opponent, zones),
             ),
+            // CR 101.4 + CR 608.2c: "in each [opponent's] graveyard" — one
+            // selection from every graveyard of the population, made by the
+            // controller in turn (The Three Seasons).
+            map(
+                preceded(tag("each opponent's "), parse_choose_zone_list),
+                |zones| (ZoneOwner::Each(PerPlayerScope::Opponents), zones),
+            ),
+            map(preceded(tag("each "), parse_choose_zone_list), |zones| {
+                (ZoneOwner::Each(PerPlayerScope::AllPlayers), zones)
+            }),
         )),
     )
     .parse(input)
@@ -13169,6 +13218,27 @@ pub(super) fn parse_shuffle_ast(
         return Some(ShuffleImperativeAst::ChangeZoneToLibrary {
             target: TargetFilter::ParentTarget,
             owner_library: true,
+        });
+    }
+    // CR 400.3 + CR 701.24c: "their owners shuffle those cards into their
+    // libraries" after a per-graveyard selection (The Three Seasons) — every
+    // chosen card goes to its owner's library and each such owner shuffles.
+    // "those cards" names the chain's accumulated selection (the tracked set),
+    // not declared targets.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("their owners shuffle those cards into their libraries"),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            origin: None,
+            all: true,
+            multi_target: None,
         });
     }
     // Precedes the "library" gate below: the plural owners' phrase reads

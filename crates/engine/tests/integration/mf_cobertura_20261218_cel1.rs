@@ -438,3 +438,71 @@ fn shadow_kin_without_a_milled_creature_stays_itself() {
         ("Shadow Kin".to_string(), 3, false, true)
     );
 }
+
+// ---------------------------------------------------------------------------
+// The Three Seasons — "III — Choose three cards in each graveyard. Their owners
+// shuffle those cards into their libraries."
+// ---------------------------------------------------------------------------
+
+const THE_THREE_SEASONS: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI \u{2014} Mill three cards.\nII \u{2014} Return up to two target snow permanent cards from your graveyard to your hand.\nIII \u{2014} Choose three cards in each graveyard. Their owners shuffle those cards into their libraries.";
+
+/// Dispara o capítulo III com `mine`/`theirs` cartas nos cemitérios de P0/P1.
+/// Devolve (cemitério P0, grimório P0, cemitério P1, grimório P1) ao final.
+fn three_seasons_chapter_three(mine: usize, theirs: usize) -> (usize, usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    for i in 0..mine {
+        s.add_land_to_graveyard(P0, &format!("Terreno P0 {i}"));
+    }
+    for i in 0..theirs {
+        s.add_land_to_graveyard(P1, &format!("Terreno P1 {i}"));
+    }
+    let saga = s
+        .add_creature(P0, "The Three Seasons", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(THE_THREE_SEASONS)
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .unwrap()
+            .counters
+            .insert(engine::types::counter::CounterType::Lore, 2);
+        state.turn_number = 2;
+        state.active_player = P0;
+        state.phase = Phase::Upkeep;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    runner.advance_to_phase_collecting_events(Phase::PreCombatMain);
+    drive_preferring(&mut runner, saga);
+    let st = runner.state();
+    (
+        st.players[0].graveyard.len(),
+        st.players[0].library.len(),
+        st.players[1].graveyard.len(),
+        st.players[1].library.len(),
+    )
+}
+
+/// CR 101.4 + CR 701.24c: três cartas de cada cemitério voltam ao grimório do
+/// dono; um cemitério com menos de três entrega todas.
+#[test]
+fn the_three_seasons_shuffles_three_cards_from_each_graveyard() {
+    // O cemitério de P0 também recebe a saga sacrificada depois do III, e o
+    // grimório de P0 perde a carta da etapa de compra (4 - 1 + 3).
+    assert_eq!(three_seasons_chapter_three(5, 2), (3, 6, 0, 6));
+}
+
+/// Controle: cemitérios vazios do oponente não impedem a escolha nos demais, e
+/// nada além das três escolhidas sai do cemitério de P0.
+#[test]
+fn the_three_seasons_moves_only_the_chosen_cards() {
+    assert_eq!(three_seasons_chapter_three(4, 0), (2, 6, 0, 4));
+}

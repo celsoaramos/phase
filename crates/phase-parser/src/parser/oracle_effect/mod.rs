@@ -53835,8 +53835,9 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
 /// `Not(InTrackedSet)`. This deliberately does NOT fire for other bare "choose
 /// N X" shapes — e.g. "Choose up to one creature. Destroy the rest." (a
 /// `TrackedSet`-anaphor complement the runtime models differently) or "Choose
-/// three cards in each graveyard" (a zone selection) — so those honest
-/// `Unimplemented` heads are left untouched rather than mis-converted.
+/// three cards in each graveyard" (a zone selection, lowered on its own to
+/// `ChooseFromZone`) — so those heads are left untouched rather than
+/// mis-converted.
 fn maybe_convert_choose_head_into_tracked_set(def: &mut AbilityDefinition) {
     // The discriminators are the gates below — `tag("choose ")`,
     // `parse_choose_object_selection_filter`, the lifted `multi_target` and the
