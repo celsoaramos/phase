@@ -470,6 +470,7 @@ mod mf_cobertura_20261218_cel1;
 mod mf_cobertura_20261219_mec1;
 mod mf_cobertura_20261219_mec2;
 mod mf_cobertura_20261219_mec3;
+mod mf_cobertura_20261219_21;
 mod mf_dice_rolls;
 mod mf_field_reports_alt_costs;
 mod mf_fireweaver_tapped_artifact_tokens;

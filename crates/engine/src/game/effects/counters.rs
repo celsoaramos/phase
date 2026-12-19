@@ -2537,6 +2537,32 @@ pub fn resolve_add_all(
                 .get(&id)
                 .cloned()
                 .unwrap_or_default()
+        } else if let TargetFilter::TrackedSetFiltered { id, .. } = &target_filter {
+            // CR 122.1 + CR 608.2c: "each of those cards that has suspend"
+            // (Ecstatic Beauty) puts counters on the tracked cards that match,
+            // wherever the preceding instruction left them — the exiled cards
+            // are in exile, not on the battlefield. Only battlefield and exile
+            // members are eligible, so a member that moved to another zone
+            // since the set was recorded is left alone.
+            state
+                .tracked_object_sets
+                .get(id)
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|obj_id| {
+                    state
+                        .objects
+                        .get(obj_id)
+                        .is_some_and(|obj| matches!(obj.zone, Zone::Battlefield | Zone::Exile))
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            *obj_id,
+                            &target_filter,
+                            &ctx,
+                        )
+                })
+                .collect()
         } else {
             state
                 .battlefield

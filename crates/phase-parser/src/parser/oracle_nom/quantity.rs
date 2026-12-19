@@ -5636,6 +5636,25 @@ fn parse_damage_dealt_this_turn_ref(input: &str) -> OracleResult<'_, QuantityRef
                 )),
             )),
         ),
+        // CR 120.1: "the damage dealt to you this turn" (Simulacrum) — every kind
+        // of damage dealt to the controller this turn.
+        value(
+            QuantityRef::DamageDealtThisTurn {
+                source: Box::new(TargetFilter::Any),
+                target: Box::new(TargetFilter::And {
+                    filters: vec![
+                        TargetFilter::Player,
+                        TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
+                    ],
+                }),
+                aggregate: AggregateFunction::Sum,
+                group_by: None,
+                damage_kind: DamageKindFilter::Any,
+
+                channel: DamageChannel::Total,
+            },
+            (tag("damage dealt to you"), opt(tag(" this turn"))),
+        ),
         // CR 120.1 + CR 603.10a: "the amount of damage dealt to it this turn"
         // (Tangled Colony's dies trigger) — all damage the source itself was dealt
         // this turn, read from the turn's damage records.

@@ -426,9 +426,30 @@ pub enum BracketMode {
 pub fn apply_bracket_mode(text: &str, mode: BracketMode) -> String {
     let mut result = String::with_capacity(text.len());
     let mut depth = 0u32;
-    for ch in text.chars() {
+    for (index, ch) in text.char_indices() {
         match ch {
-            '[' => depth += 1,
+            '[' => {
+                // CR 702.148a + CR 107.3: a bracketed whole sentence that only
+                // defines X ("… and you gain X life. [X is the number of
+                // creatures you control.]" — Lantern Flare) belongs to the
+                // sentence before it in the printed-cost text: it is that
+                // sentence's "where X is …" definition. With the brackets kept,
+                // fold it in so the X of the previous instruction is bound; with
+                // them removed (cleave cost) X stays the announced cost value.
+                if depth == 0
+                    && mode == BracketMode::KeepContent
+                    && (text[index + 1..].starts_with("X is ")
+                        || text[index + 1..].starts_with("x is "))
+                    && result.trim_end().ends_with('.')
+                {
+                    let kept = result.trim_end().len() - 1;
+                    result.truncate(kept);
+                    result.push_str(", where ");
+                    depth += 1;
+                    continue;
+                }
+                depth += 1;
+            }
             ']' => {
                 depth = depth.saturating_sub(1);
             }
