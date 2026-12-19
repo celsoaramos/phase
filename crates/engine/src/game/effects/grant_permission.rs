@@ -1,6 +1,6 @@
 use crate::types::ability::{
     CastingPermission, Effect, EffectError, EffectKind, PermissionGrantee,
-    PlayPermissionInvalidation, ResolvedAbility, TargetFilter, TargetRef,
+    PlayPermissionInvalidation, PlayerRelation, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::GameState;
@@ -384,19 +384,11 @@ fn settle_cast_cost_caster_scope(
     modifier: crate::types::ability::CastCostModifier,
 ) -> Option<crate::types::ability::CastCostModifier> {
     let in_scope = match modifier.caster() {
-        None => return Some(modifier),
-        Some(crate::types::ability::ControllerRef::Opponent) => {
+        PlayerRelation::All => return Some(modifier),
+        PlayerRelation::Opponent => {
             crate::game::players::is_opponent(state, ability.controller, grantee)
         }
-        Some(reference) => {
-            crate::game::filter::controller_ref_player(
-                state,
-                ability.source_id,
-                Some(ability.controller),
-                Some(ability),
-                reference,
-            ) == Some(grantee)
-        }
+        PlayerRelation::Controller => grantee == ability.controller,
     };
     in_scope.then(|| modifier.without_caster())
 }

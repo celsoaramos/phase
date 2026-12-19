@@ -1260,16 +1260,16 @@ pub(super) fn attach_graveyard_redirect_rider_to_prior_free_cast_from_zones(
 /// the printed sentence scopes to. Every printed form of this class names the
 /// same set (the spells cast via the immediately-preceding grant); only the
 /// noun phrase and its verb agreement differ.
-fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, PlayerRelation> {
     let (input, caster) = alt((
-        value(None, tag("each spell cast this way")),
-        value(None, tag("a spell cast this way")),
-        value(None, tag("spells you cast this way")),
+        value(PlayerRelation::All, tag("each spell cast this way")),
+        value(PlayerRelation::All, tag("a spell cast this way")),
+        value(PlayerRelation::All, tag("spells you cast this way")),
         // CR 601.2f + CR 102.2: "A spell cast by an opponent this way costs {2}
         // more to cast." (Soul Partition) — the grant reaches a player who may
         // not be an opponent, so the rider carries its caster scope.
         value(
-            Some(ControllerRef::Opponent),
+            PlayerRelation::Opponent,
             alt((
                 tag("a spell cast by an opponent this way"),
                 tag("spells cast by an opponent this way"),
@@ -1333,13 +1333,7 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((
-                i,
-                match caster {
-                    Some(caster) => modifier.with_caster(caster),
-                    None => modifier,
-                },
-            ))
+            Ok((i, modifier.with_caster(caster)))
         },
     )
     .map(|(modifier, _)| modifier)
@@ -1508,7 +1502,7 @@ pub(super) fn attach_cast_cost_modifier_to_prior_cast_from_zone(
 ) -> bool {
     // CR 601.2f: a caster-scoped rider is settled per grantee by the
     // `PlayFromExile` grant; a `CastFromZone` host has no such step.
-    if modifier.caster().is_some() {
+    if modifier.caster() != PlayerRelation::All {
         return false;
     }
     let Some(slot) = find_prev_cast_from_zone_cost_modifier_mut(defs) else {
@@ -11215,6 +11209,19 @@ pub(super) fn strip_each_color_target_frame(text: &str) -> Option<String> {
         &text[start..cut],
         &text[cut + OF_THAT_COLOR_QUALIFIER.len()..]
     ))
+}
+
+/// CR 115.1 + CR 205.2a / CR 105.1: the one-target-per-member frames ("… of
+/// each card type", "for each color, … of that color") — the clause text with
+/// the frame removed and the most targets it can announce, or `None`.
+#[inline(never)]
+pub(super) fn strip_per_member_target_frame(text: &str) -> Option<(String, i32)> {
+    strip_each_card_type_target_qualifier(text)
+        .map(|stripped| (stripped, EACH_CARD_TYPE_TARGET_CEILING))
+        .or_else(|| {
+            strip_each_color_target_frame(text)
+                .map(|stripped| (stripped, EACH_COLOR_TARGET_CEILING))
+        })
 }
 
 /// CR 115.1 + CR 601.2c: one target per category member — "up to one target …

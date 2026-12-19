@@ -12818,13 +12818,9 @@ fn parse_effect_clause_with_damage_context_inner(
     // of that color …" (Rogues' Gallery) is the same one-target-per-member frame
     // over the five colors: the clause parses without the frame, announces up to
     // one target per color, and assembly attaches the color constraint.
-    let per_member = lower::strip_each_card_type_target_qualifier(text)
-        .map(|stripped| (stripped, lower::EACH_CARD_TYPE_TARGET_CEILING))
-        .or_else(|| {
-            lower::strip_each_color_target_frame(text)
-                .map(|stripped| (stripped, lower::EACH_COLOR_TARGET_CEILING))
-        });
-    if let Some((stripped, ceiling)) = per_member {
+    // Kept to one `ParsedEffectClause` slot: this frame sits on every clause
+    // parse's recursion path, so a second slot costs stack on every card.
+    if let Some((stripped, ceiling)) = lower::strip_per_member_target_frame(text) {
         let mut clause = parse_effect_clause_with_damage_context(&stripped, ctx, damage_context);
         if clause.multi_target.is_some() {
             clause.multi_target = Some(MultiTargetSpec::up_to(QuantityExpr::Fixed {
@@ -26029,6 +26025,7 @@ pub(super) struct ExiledNotCastPartition {
     pub(super) random_order: bool,
 }
 
+#[inline(never)]
 pub(super) fn parse_exiled_not_cast_partition(lower: &str) -> Option<ExiledNotCastPartition> {
     let not_cast = || {
         alt((
