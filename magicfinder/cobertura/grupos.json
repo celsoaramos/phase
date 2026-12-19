@@ -35,7 +35,6 @@
     "Henzie \"Toolbox\" Torre",
     "Widespread Brutality",
     "Earthshape",
-    "Suspend Aggression",
     "Mythweaver Poq",
     "Overencumbered",
     "Tempt with Mayhem",
@@ -66,7 +65,6 @@
     "Auditore Ambush",
     "Chorus of the Conclave",
     "Guinan, Ancient Advisor",
-    "Jhoira's Timebug",
     "Sex Appeal",
     "Titania's Song"
    ],
@@ -518,9 +516,6 @@
    "sem_frase": true,
    "exemplo": "Keyword:CumulativeUpkeep",
    "cartas": [
-    "Herald of Leshrac",
-    "Jötun Grunt",
-    "Karplusan Minotaur",
     "Varchild's War-Riders"
    ],
    "tambem_em": []
@@ -540,17 +535,6 @@
    "exemplo": "Whenever an instant or sorcery spell is cast during your turn, ~ deals damage to any target equal to 1 plus the number of instant and sorcery spells cast before that spell this turn.",
    "cartas": [
     "Sentinel Tower"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 87,
-   "frase": "lacuna: SilentDrop:2_of_3",
-   "sem_frase": true,
-   "exemplo": "SilentDrop:2_of_3",
-   "cartas": [
-    "Hazezon, Shaper of Sand",
-    "Library of Lat-Nam"
    ],
    "tambem_em": []
   },
@@ -966,15 +950,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 151,
-   "frase": "gain that much life and distribute that many N/N counters among any number of T you control",
-   "exemplo": "gain that much life and distribute that many +1/+1 counters among any number of creatures you control",
-   "cartas": [
-    "Feast of the Victorious Dead"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 152,
    "frase": "gift an T",
    "exemplo": "Gift an Octopus",
@@ -1107,16 +1082,6 @@
    "exemplo": "Effect:empty",
    "cartas": [
     "Anrakyr the Traveller"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 175,
-   "frase": "lacuna: Static:Unrecognized(it's an enchantment. Otherwise, prevent all damage that woul)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(it's an enchantment. Otherwise, prevent all damage that woul)",
-   "cartas": [
-    "Armament of Nyx"
    ],
    "tambem_em": []
   },
@@ -1500,15 +1465,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 231,
-   "frase": "whenever a T dealt damage by equipped T this turn dies, return that card to the battlefield under your control. attach ~ to that T",
-   "exemplo": "Whenever a creature dealt damage by equipped creature this turn dies, return that card to the battlefield under your control. Attach ~ to that creature.",
-   "cartas": [
-    "Scythe of the Wretched"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 232,
    "frase": "whenever a T you control is put into the command zone, if it had N or more N/N counters on it, you may put that many N/N counters on target T",
    "exemplo": "Whenever a creature you control is put into the command zone, if it had one or more +1/+1 counters on it, you may put that many +1/+1 counters on target creature.",
@@ -1675,18 +1631,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 252,
-   "frase": "lacuna: SilentDrop:1_of_2",
-   "sem_frase": true,
-   "exemplo": "SilentDrop:1_of_2",
-   "cartas": [
-    "Druid of the Emerald Grove"
-   ],
-   "tambem_em": [
-    "Chorus of the Conclave"
-   ]
-  },
-  {
    "grupo": 253,
    "frase": "rulebreaker - a deck with this commander can have T cards of any color identity and any basic T cards",
    "exemplo": "Rulebreaker — A deck with this commander can have Angel cards of any color identity and any basic land cards.",
@@ -1816,15 +1760,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 274,
-   "frase": "{M}: choose another player. that player gains control of target T you control. you draw a card",
-   "exemplo": "{2}{W}: Choose another player. That player gains control of target Treasure you control. You draw a card.",
-   "cartas": [
-    "Discerning Financier"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 275,
    "frase": "{M}: if you control T named ~, sword of kaldra, and shield of kaldra, create kaldra, a legendary N/N colorless T token. attach those T to it",
    "exemplo": "{1}: If you control Equipment named Helm of Kaldra, Sword of Kaldra, and Shield of Kaldra, create Kaldra, a legendary 4/4 colorless Avatar creature token. Attach those Equipment to it.",
@@ -1929,33 +1864,6 @@
    "exemplo": "~ deals 1 damage to each player whose coin comes up tails",
    "cartas": [
     "Mana Clash"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 288,
-   "frase": "~ enters with N N/N counters on it. if N is N or more, it enters with an additional N N/N counters on it",
-   "exemplo": "~ enters with X +1/+1 counters on it. If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
-   "cartas": [
-    "Apocalypse Hydra"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 289,
-   "frase": "~ gets +N/+y, where N is the exiled T card's power and y is its toughness",
-   "exemplo": "~ gets +X/+Y, where X is the exiled creature card's power and Y is its toughness.",
-   "cartas": [
-    "Phyrexian Ingester"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 290,
-   "frase": "~-{M}, exile N other cards from your graveyard",
-   "exemplo": "~—{1}{R}, Exile two other cards from your graveyard.",
-   "cartas": [
-    "Escape Velocity"
    ],
    "tambem_em": []
   },
@@ -2451,15 +2359,6 @@
    "exemplo": "discard each card with the same name as a card spliced onto that spell",
    "cartas": [
     "Minamo's Meddling"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 356,
-   "frase": "discard N of them",
-   "exemplo": "discard one of them",
-   "cartas": [
-    "Soldevi Sage"
    ],
    "tambem_em": []
   },
@@ -3103,16 +3002,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 442,
-   "frase": "lacuna: Static:Unrecognized(as long as defending player has a rad counter)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(as long as defending player has a rad counter)",
-   "cartas": [
-    "Nightkin Ambusher"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 443,
    "frase": "lacuna: Static:Unrecognized(it attacked a battle this turn)",
    "sem_frase": true,
@@ -3123,62 +3012,12 @@
    "tambem_em": []
   },
   {
-   "grupo": 444,
-   "frase": "lacuna: Static:Unrecognized(its controller controls another creature)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(its controller controls another creature)",
-   "cartas": [
-    "Favorable Destiny"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 445,
-   "frase": "lacuna: Static:Unrecognized(unless defending player has seven or more cards in their gra)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(unless defending player has seven or more cards in their gra)",
-   "cartas": [
-    "Vantress Gargoyle"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 446,
-   "frase": "lacuna: Static:Unrecognized(unless it's paired with a creature with soulbond)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(unless it's paired with a creature with soulbond)",
-   "cartas": [
-    "Flowering Lumberknot"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 447,
    "frase": "lacuna: Static:Unrecognized(unless that player cast a spell or put a nontoken permanent )",
    "sem_frase": true,
    "exemplo": "Static:Unrecognized(unless that player cast a spell or put a nontoken permanent )",
    "cartas": [
     "Arboria"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 448,
-   "frase": "lacuna: Static:Unrecognized(unless you control more creatures than attacking player)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(unless you control more creatures than attacking player)",
-   "cartas": [
-    "Goblin Goon"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 450,
-   "frase": "lacuna: Static:Unrecognized(unless you sacrifice two Islands)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(unless you sacrifice two Islands)",
-   "cartas": [
-    "Leviathan"
    ],
    "tambem_em": []
   },
@@ -3260,15 +3099,6 @@
    "exemplo": "Once during each of your turns, you may cast a spell from among cards in your graveyard that were milled this turn.",
    "cartas": [
     "Raul, Trouble Shooter"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 465,
-   "frase": "N is the mana value of the exiled card",
-   "exemplo": "X is the mana value of the exiled card",
-   "cartas": [
-    "Elite Arcanist"
    ],
    "tambem_em": []
   },
@@ -3386,15 +3216,6 @@
    "exemplo": "Radiance — ~ deals X damage to target creature and each other creature that shares a color with it. You gain life equal to the damage dealt this way.",
    "cartas": [
     "Brightflame"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 486,
-   "frase": "remove a N/N counter or a charge counter from a T you control",
-   "exemplo": "Remove a +1/+1 counter or a charge counter from a permanent you control",
-   "cartas": [
-    "Ion Storm"
    ],
    "tambem_em": []
   },
@@ -3876,15 +3697,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 553,
-   "frase": "when target T dies this turn, return that card to the battlefield under its owner's control",
-   "exemplo": "When target creature dies this turn, return that card to the battlefield under its owner's control.",
-   "cartas": [
-    "Graceful Reprieve"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 554,
    "frase": "when the last refine counter is removed from ~, if it's exiled, you may cast it. it costs {M} less to cast this way",
    "exemplo": "When the last refine counter is removed from this card, if it's exiled, you may cast it. It costs {4} less to cast this way.",
@@ -3957,15 +3769,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 564,
-   "frase": "whenever ~ or a T it's paired with is dealt damage, ~ deals that much damage to target opponent",
-   "exemplo": "Whenever ~ or a creature it's paired with is dealt damage, ~ deals that much damage to target opponent.",
-   "cartas": [
-    "Donna Noble"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 565,
    "frase": "whenever ~ trains, exile up to N other target T from the battlefield or T card from a graveyard",
    "exemplo": "Whenever ~ trains, exile up to one other target creature from the battlefield or creature card from a graveyard.",
@@ -3980,15 +3783,6 @@
    "exemplo": "Whenever a player chooses one or more targets, each player reveals the top card of their library. The player who reveals the card with the greatest mana value may change the target or targets. If two or more cards are tied for greatest, the target or targets remain unchanged. Changing targets this way doesn't trigger abilities of permanents named Psychic Battle.",
    "cartas": [
     "Psychic Battle"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 567,
-   "frase": "whenever a player puts a nontoken T onto the battlefield, that player returns a T they control to its owner's hand",
-   "exemplo": "Whenever a player puts a nontoken creature onto the battlefield, that player returns a land they control to its owner's hand.",
-   "cartas": [
-    "Overburden"
    ],
    "tambem_em": []
   },
@@ -4034,15 +3828,6 @@
    "exemplo": "Whenever another creature becomes the target of an ability of a land you control named Labyrinth of Skophos, you may have ~ fight that creature.",
    "cartas": [
     "Skophos Maze-Warden"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 574,
-   "frase": "whenever enchanted player casts a T other than the N T they cast each turn or copies a T, ~ deals N damage to them",
-   "exemplo": "Whenever enchanted player casts a spell other than the first spell they cast each turn or copies a spell, ~ deals 2 damage to them.",
-   "cartas": [
-    "Curse of Shaken Faith"
    ],
    "tambem_em": []
   },
