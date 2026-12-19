@@ -19246,6 +19246,33 @@ fn try_parse_mass_forced_block(tp: TextPair, ctx: &mut ParseContext) -> Option<P
     })
 }
 
+/// CR 701.58a + CR 701.58e: "cloak[s] the top [N] card[s] of their/your library"
+/// after a player subject. Returns the cloak count.
+fn parse_subject_cloaks_library_top(pred_lower: &str) -> Option<QuantityExpr> {
+    let card_noun = || alt((tag::<_, _, OracleError<'_>>("cards"), tag("card")));
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("cloaks the top "),
+            tag("cloak the top "),
+        )),
+        alt((
+            value(QuantityExpr::Fixed { value: 1 }, card_noun()),
+            terminated(
+                map(nom_primitives::parse_number, |n| QuantityExpr::Fixed {
+                    value: n as i32,
+                }),
+                preceded(tag(" "), card_noun()),
+            ),
+        )),
+        alt((tag(" of their library"), tag(" of your library"))),
+        opt(tag(".")),
+    ))
+    .map(|(_, count, _, _)| count)
+    .parse(pred_lower.trim_end())
+    .ok()
+    .map(|(_, count)| count)
+}
+
 fn parse_retained_type_clause(tp: TextPair) -> Option<ParsedRetainedTypeClause> {
     // Match singular "it's still a/an [type]" / "that's still a/an [type]"
     // or plural "they're still [type]s" — CR 205.1b type retention after
@@ -39166,6 +39193,20 @@ fn lower_subject_predicate_ast_body(
                     count,
                     object_source: None,
                     profile: None,
+                    enters_under: None,
+                });
+            }
+            // CR 701.58a + CR 701.58e + CR 608.2c: "<player> cloaks the top [N]
+            // card(s) of their library" — the cloak sibling of the manifest arm
+            // above (Unexplained Absence: "its controller cloaks the top card of
+            // their library"). The acting player is the subject (`affected`), and
+            // with no stated controller the face-down card enters under its
+            // owner's control, the player whose library it left.
+            if let Some(count) = parse_subject_cloaks_library_top(&pred_lower) {
+                return parsed_clause(Effect::Cloak {
+                    target: affected,
+                    count,
+                    object_source: None,
                     enters_under: None,
                 });
             }

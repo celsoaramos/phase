@@ -13251,6 +13251,18 @@ pub fn effect_parent_ref_slots(effect: &Effect) -> Vec<&TargetFilter> {
             slots.push(performer);
         }
     }
+    // CR 701.40a + CR 701.58a + CR 608.2c: the same holds for the player who
+    // manifests or cloaks ("for each permanent exiled this way, its controller
+    // cloaks the top card of their library" — Unexplained Absence): an
+    // object-derived acting player is rebound per member of a member-driven loop.
+    if let Effect::Manifest { target, .. } | Effect::Cloak { target, .. } = effect {
+        if matches!(
+            target,
+            TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner
+        ) {
+            slots.push(target);
+        }
+    }
     slots
 }
 

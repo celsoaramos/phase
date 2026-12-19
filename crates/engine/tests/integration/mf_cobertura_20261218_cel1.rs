@@ -7455,3 +7455,89 @@ fn timecrafting_removes_x_time_counters_from_a_suspended_card() {
 fn timecrafting_puts_x_time_counters_only_on_a_permanent_with_one() {
     assert_eq!(timecrafting(1), (3, 3, false));
 }
+
+const UNEXPLAINED_ABSENCE: &str = "For each player, exile up to one target nonland permanent that player controls. For each permanent exiled this way, its controller cloaks the top card of their library. (To cloak a card, put it onto the battlefield face down as a 2/2 creature with ward {2}. Turn it face up any time for its mana cost if it's a creature card.)";
+
+/// P0 conjura Unexplained Absence. P0 controla o "Totem" e P1 a "Fera"; cada
+/// um tem um card no topo do grimório. Se `both`, mira as duas permanentes;
+/// senão só a Fera. Devolve, para P0 e P1, (a permanente foi exilada, o topo do
+/// grimório entrou virado para baixo sob o controle do próprio jogador).
+fn unexplained_absence(both: bool) -> [(bool, bool); 2] {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let totem = s.add_creature(P0, "Totem", 1, 1).id();
+    let beast = s.add_creature(P1, "Fera", 3, 3).id();
+    let tops = [
+        s.add_card_to_library_top(P0, "Topo P0"),
+        s.add_card_to_library_top(P1, "Topo P1"),
+    ];
+    let spell = s
+        .add_spell_to_hand(P0, "Unexplained Absence", true)
+        .with_mana_cost(free())
+        .from_oracle_text(UNEXPLAINED_ABSENCE)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Unexplained Absence");
+    let picks = if both {
+        vec![totem, beast]
+    } else {
+        vec![beast]
+    };
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            // Cada jogador tem a sua vaga de alvo: escolhe a permanente desejada
+            // que a vaga atual aceitar, ou deixa a vaga vazia.
+            WaitingFor::TargetSelection { .. } => {
+                let legal = engine::ai_support::legal_actions(st);
+                let target = picks.iter().copied().find(|id| {
+                    legal.iter().any(|a| {
+                        matches!(a, GameAction::ChooseTarget { target: Some(TargetRef::Object(o)) } if o == id)
+                    })
+                });
+                GameAction::ChooseTarget {
+                    target: target.map(TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let cloaked = |id: &ObjectId, player: PlayerId| {
+        let obj = &st.objects[id];
+        obj.zone == Zone::Battlefield && obj.face_down && obj.controller == player
+    };
+    [
+        (
+            st.objects[&totem].zone == Zone::Exile,
+            cloaked(&tops[0], P0),
+        ),
+        (
+            st.objects[&beast].zone == Zone::Exile,
+            cloaked(&tops[1], P1),
+        ),
+    ]
+}
+
+/// CR 701.58a + CR 608.2c: só a Fera de P1 é exilada, e é P1 (o controlador
+/// dela) quem encoberta o topo do próprio grimório; P0 não encoberta nada.
+#[test]
+fn unexplained_absence_exiled_permanents_controller_cloaks() {
+    assert_eq!(unexplained_absence(false), [(false, false), (true, true)]);
+}
+
+/// Controle: mirando uma permanente de cada jogador, cada um encoberta o topo
+/// do próprio grimório.
+#[test]
+fn unexplained_absence_each_controller_cloaks_their_own_top_card() {
+    assert_eq!(unexplained_absence(true), [(true, true), (true, true)]);
+}

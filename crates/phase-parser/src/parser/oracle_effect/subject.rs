@@ -10763,6 +10763,9 @@ pub(crate) const PREDICATE_VERBS: &[&str] = &[
     "can",
     "cast",
     "choose",
+    // CR 701.58a: Cloak — "its controller cloaks the top card of their library"
+    // (Unexplained Absence), the cloak sibling of "manifest" below.
+    "cloak",
     "connive",
     "copy",
     "assign",
