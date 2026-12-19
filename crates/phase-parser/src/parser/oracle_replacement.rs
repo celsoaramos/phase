@@ -34,7 +34,8 @@ use super::oracle_ir::static_ir::StaticIr;
 use super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
 use super::oracle_nom::condition::{
     parse_attached_subject_target_filter, parse_inner_condition,
-    parse_opponent_who_controls_at_least_as_many, parse_you_cast_another_spell_filter_this_turn,
+    parse_opponent_who_controls_at_least_as_many, parse_paid_x_comparison,
+    parse_you_cast_another_spell_filter_this_turn,
 };
 use super::oracle_nom::duration::parse_duration;
 use super::oracle_nom::filter as nom_filter;
@@ -7076,6 +7077,26 @@ fn extract_enters_with_leading_if_gate(text: &str) -> (&str, EntersWithGate) {
         return (text, EntersWithGate::Absent);
     };
 
+    // CR 107.3m + CR 614.1c: "if X is N or more, it enters with …" (Apocalypse
+    // Hydra) gates the replacement on the X paid for the spell that became this
+    // permanent — the entering object's `cost_x_paid`, as the counter amount's
+    // own X reads.
+    if let Ok((body, (comparator, amount))) =
+        terminated(parse_paid_x_comparison, tag(", ")).parse(condition_text)
+    {
+        return (
+            body,
+            EntersWithGate::Parsed(GatePolarity::OnlyIf.quantity(
+                QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator,
+                QuantityExpr::Fixed {
+                    value: amount as i32,
+                },
+            )),
+        );
+    }
     // `parse_inner_condition` is self-delimiting (not `all_consuming`), so it
     // stops at the comma that separates the gate from the payload.
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
@@ -37162,6 +37183,52 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 ..
             }
         )));
+    }
+
+    /// CR 107.3m + CR 614.1c: a leading "if X is N or more" gate reads the X
+    /// paid for the spell that became the permanent (Apocalypse Hydra), and the
+    /// two-sentence line keeps both placements.
+    #[test]
+    fn paid_x_leading_gate_on_additional_enters_with() {
+        let gated = parse_replacement_line(
+            "If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .expect("the gated enters-with replacement must parse");
+        assert_eq!(
+            gated.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 5 },
+                active_player_req: None,
+            })
+        );
+        let card = parse_oracle_text(
+            "This creature enters with X +1/+1 counters on it. If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+            &[],
+            &["Creature".to_string()],
+            &["Hydra".to_string()],
+        );
+        assert_eq!(card.replacements.len(), 2, "{:?}", card.replacements);
+        assert!(card.replacements[0].condition.is_none());
+        assert_eq!(card.replacements[1].condition, gated.condition);
+        assert!(
+            card.abilities
+                .iter()
+                .all(|a| a.effect.unimplemented_description().is_none()),
+            "{:?}",
+            card.abilities
+        );
+        // Control: an unreadable leading gate still fails closed.
+        assert!(parse_replacement_line(
+            "If the moon is full, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .is_none());
     }
 
     /// CR 614.1c: an unparseable trailing gate fails closed — no replacement,

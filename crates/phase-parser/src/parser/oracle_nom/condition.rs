@@ -6006,6 +6006,25 @@ pub(crate) fn parse_ge_threshold(input: &str) -> OracleResult<'_, u32> {
 /// `parse_there_are_conditions` ("there are fewer than six creature cards in
 /// your graveyard"), and `parse_strict_n_counters` ("has fewer than three
 /// +1/+1 counters on it" / "has more than two +1/+1 counters on it").
+/// CR 107.3a + CR 107.3m: "x is N or more" / "or less" / "or greater" / "or
+/// fewer" — a comparison of the X chosen for the spell (and, CR 107.3m, the
+/// X of the spell that became this permanent, read by its own enters-the-
+/// battlefield replacement). Returns the comparator and N; the caller owns the
+/// quantity it compares (`QuantityRef::CostXPaid`). Not `all_consuming`: the
+/// caller decides what may follow.
+pub(crate) fn parse_paid_x_comparison(input: &str) -> OracleResult<'_, (Comparator, u32)> {
+    let (rest, _) = tag("x is ").parse(input)?;
+    let (rest, amount) = parse_number(rest)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GE, tag(" or more")),
+        value(Comparator::LE, tag(" or less")),
+        value(Comparator::GE, tag(" or greater")),
+        value(Comparator::LE, tag(" or fewer")),
+    ))
+    .parse(rest)?;
+    Ok((rest, (comparator, amount)))
+}
+
 pub(crate) fn parse_strict_comparator_prefix(input: &str) -> OracleResult<'_, Comparator> {
     alt((
         value(Comparator::LT, tag("fewer than ")),

@@ -8236,15 +8236,7 @@ fn parse_paid_x_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.to_ascii_lowercase();
     let (comparator, amount) = nom_parse_lower(&lower, |input| {
         all_consuming(|input| {
-            let (rest, _) = tag::<_, _, OracleError<'_>>("x is ").parse(input)?;
-            let (rest, amount) = nom_primitives::parse_number(rest)?;
-            let (rest, comparator) = alt((
-                value(Comparator::GE, tag::<_, _, OracleError<'_>>(" or more")),
-                value(Comparator::LE, tag(" or less")),
-                value(Comparator::GE, tag(" or greater")),
-                value(Comparator::LE, tag(" or fewer")),
-            ))
-            .parse(rest)?;
+            let (rest, (comparator, amount)) = nom_condition::parse_paid_x_comparison(input)?;
             let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest)?;
             Ok((rest, (comparator, amount)))
         })

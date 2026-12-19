@@ -2262,3 +2262,62 @@ fn draw_then_discard_a_card_offers_the_whole_hand() {
 // Apocalypse Hydra — "This creature enters with X +1/+1 counters on it. If X is
 // 5 or more, it enters with an additional X +1/+1 counters on it."
 // ---------------------------------------------------------------------------
+
+const APOCALYPSE_HYDRA: &str = "This creature enters with X +1/+1 counters on it. If X is 5 or more, it enters with an additional X +1/+1 counters on it.\n{1}{R}, Remove a +1/+1 counter from this creature: It deals 1 damage to any target.";
+
+/// Marcadores +1/+1 da Hydra depois de conjurá-la com X.
+fn apocalypse_hydra(x: u32) -> u32 {
+    use engine::types::counter::CounterType;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let hydra = s
+        .add_creature_to_hand_from_oracle(P0, "Apocalypse Hydra", 0, 0, APOCALYPSE_HYDRA)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &vec![ManaType::Colorless; x as usize]);
+    assert!(try_cast(&mut runner, hydra), "conjura a Hydra");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let obj = &runner.state().objects[&hydra];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    obj.counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn apocalypse_hydra_doubles_its_counters_when_x_is_five_or_more() {
+    assert_eq!(apocalypse_hydra(5), 10);
+    assert_eq!(apocalypse_hydra(6), 12);
+}
+
+/// Controle: com X abaixo de 5 só entra com os X marcadores.
+#[test]
+fn apocalypse_hydra_below_five_enters_with_just_x_counters() {
+    assert_eq!(apocalypse_hydra(4), 4);
+}
+
+// ---------------------------------------------------------------------------
+// Feast of the Victorious Dead — "At the beginning of your end step, if one or
+// more creatures died this turn, you gain that much life and distribute that
+// many +1/+1 counters among any number of creatures you control."
+// ---------------------------------------------------------------------------
