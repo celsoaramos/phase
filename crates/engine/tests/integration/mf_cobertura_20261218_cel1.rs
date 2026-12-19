@@ -6301,3 +6301,48 @@ fn perilous_predicament_with_only_an_artifact_creature() {
         (vec!["Autômato".to_string(), "Lobo".to_string()], vec![])
     );
 }
+
+const OURA: &str = "Flash\nFlying, Lifelink\n\
+As long as the top card of your library is a Faerie or instant card, you may look at it any time and you may cast it.\n\
+You may cast Faerie spells as though they had flash.";
+
+/// P0 controla Oura, the Imitator. O topo do grimório de P0 é uma
+/// instantânea ("Bênção": ganhe 3 de vida) se `instant_on_top`, senão uma
+/// criatura não Fada ("Urso"). P0 tenta conjurar o card do topo.
+/// Devolve (conjurou?, vida de P0, zona do card do topo).
+fn oura_the_imitator(instant_on_top: bool) -> (bool, i32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature(P0, "Oura, the Imitator", 1, 1)
+        .with_subtypes(vec!["Faerie", "Noble"])
+        .from_oracle_text(OURA);
+    let top = if instant_on_top {
+        s.add_spell_to_library_top(P0, "Bênção", true)
+            .from_oracle_text("You gain 3 life.")
+            .with_mana_cost(free())
+            .id()
+    } else {
+        s.add_creature_to_library_top(P0, "Urso", 2, 2)
+            .with_subtypes(vec!["Bear"])
+            .with_mana_cost(free())
+            .id()
+    };
+    let mut runner = s.build();
+    let cast = try_cast(&mut runner, top);
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (cast, st.players[0].life, st.objects[&top].zone)
+}
+
+/// CR 401.5 + CR 601.2a + CR 611.3a: com uma instantânea no topo, P0 pode
+/// conjurá-la direto do grimório.
+#[test]
+fn oura_the_imitator_casts_an_instant_from_the_top_of_the_library() {
+    assert_eq!(oura_the_imitator(true), (true, 23, Zone::Graveyard));
+}
+
+/// Controle: uma criatura que não é Fada no topo não pode ser conjurada.
+#[test]
+fn oura_the_imitator_cannot_cast_a_non_faerie_creature_from_the_top() {
+    assert_eq!(oura_the_imitator(false), (false, 20, Zone::Library));
+}
