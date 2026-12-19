@@ -2756,3 +2756,101 @@ fn quicksilver_elemental_borrows_an_ability_and_pays_it_with_blue() {
 fn quicksilver_elemental_without_copying_has_no_second_ability() {
     assert_eq!(quicksilver_elemental(false), (false, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Tamiyo, Compleated Sage — "[−X]: Exile target nonland permanent card with
+// mana value X from your graveyard. Create a token that's a copy of that card."
+// ---------------------------------------------------------------------------
+
+// A linha da palavra-chave Compleated fica de fora: ela é lida dos dados da
+// carta, não do texto de regras.
+const TAMIYO_COMPLEATED_SAGE: &str = "[+1]: Tap up to one target artifact or creature. It doesn't untap during its controller's next untap step.\n[−X]: Exile target nonland permanent card with mana value X from your graveyard. Create a token that's a copy of that card.\n[−7]: Create Tamiyo's Notebook, a legendary colorless Book artifact token with \"Spells you cast cost {2} less to cast\" and \"{T}: Draw a card.\"";
+
+/// Um "Urso" de valor de mana 2 está no cemitério de P0; Tamiyo ativa −X com
+/// `x`. Devolve (aceita, zona do Urso, há ficha "Urso", lealdade da Tamiyo).
+fn tamiyo_minus_x(x: u32) -> (bool, Zone, bool, Option<u32>) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tamiyo = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Tamiyo, Compleated Sage",
+            "Tamiyo",
+            5,
+            TAMIYO_COMPLEATED_SAGE,
+        )
+        .id();
+    let bear = s
+        .add_creature_to_graveyard(P0, "Urso", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = s.build();
+    let accepted = runner
+        .activate(tamiyo, 1)
+        .x(x)
+        .target_object(bear)
+        .try_resolve()
+        .is_ok();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let token = st
+        .battlefield
+        .iter()
+        .any(|id| st.objects[id].is_token && st.objects[id].name == "Urso");
+    (
+        accepted,
+        st.objects[&bear].zone,
+        token,
+        st.objects[&tamiyo].loyalty,
+    )
+}
+
+/// CR 107.3 + CR 707.2: com X = 2 exila o Urso (valor 2), cria uma cópia dele e
+/// a lealdade cai de 5 para 3.
+#[test]
+fn tamiyo_minus_x_exiles_and_copies_a_card_of_mana_value_x() {
+    assert_eq!(tamiyo_minus_x(2), (true, Zone::Exile, true, Some(3)));
+}
+
+/// Controle: com X = 3, o Urso de valor 2 não é alvo legal.
+#[test]
+fn tamiyo_minus_x_rejects_a_card_of_another_mana_value() {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tamiyo = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Tamiyo, Compleated Sage",
+            "Tamiyo",
+            5,
+            TAMIYO_COMPLEATED_SAGE,
+        )
+        .id();
+    let bear = s
+        .add_creature_to_graveyard(P0, "Urso", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = s.build();
+    assert!(activation_announced(&mut runner, tamiyo, 1));
+    // X = 3 não deixa alvo legal: o Urso tem valor de mana 2.
+    let _ = runner.act(GameAction::ChooseX { value: 3 });
+    let st = runner.state();
+    let needle = format!("{bear:?}");
+    assert!(
+        !engine::ai_support::legal_actions(st)
+            .iter()
+            .any(|a| format!("{a:?}").contains(&needle)),
+        "o Urso não pode ser alvo com X = 3: {:?}",
+        st.waiting_for
+    );
+    assert_eq!(st.objects[&bear].zone, Zone::Graveyard);
+    assert!(!st.battlefield.iter().any(|id| st.objects[id].is_token));
+}
