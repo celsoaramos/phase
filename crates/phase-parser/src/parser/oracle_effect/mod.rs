@@ -25967,6 +25967,30 @@ fn placement_noun_phrase_is_targeted(input: &str) -> bool {
     }
 }
 
+/// CR 608.2c + CR 400.7: the subject "the exiled <type> cards that weren't cast
+/// this way" / "… not cast this way" (Muse Vortex) — the cards of the batch
+/// exiled earlier in this resolution that are still in exile, restricted to a
+/// type phrase. Returns that type phrase ("instant and sorcery cards"). The
+/// untyped "the exiled cards …" stays with
+/// `parse_exiled_cards_not_cast_cleanup`'s bottom-of-library cleanup.
+pub(super) fn exiled_not_cast_put_subject(subject: &str) -> Option<&str> {
+    fn ending<'a>(
+        suffix: &'static str,
+    ) -> impl Parser<&'a str, Output = &'a str, Error = OracleError<'a>> {
+        terminated(take_until(suffix), (tag(suffix), eof))
+    }
+    let (_, type_phrase) = preceded(
+        tag::<_, _, OracleError<'_>>("the exiled "),
+        alt((
+            ending(" that weren't cast this way"),
+            ending(" not cast this way"),
+        )),
+    )
+    .parse(subject.trim_end())
+    .ok()?;
+    (type_phrase != "cards").then_some(type_phrase)
+}
+
 fn parse_exiled_cards_not_cast_cleanup(input: &str) -> Option<bool> {
     let (input, _) = tag::<_, _, OracleError<'_>>("put the exiled cards")
         .parse(input)
@@ -65411,6 +65435,19 @@ fn try_parse_put_zone_change_parts(
                 None => target_text,
             };
             let (target_text, choice_count) = strip_put_resolution_choice_quantifier(target_text);
+            // CR 608.2c + CR 400.7: "the exiled <type> cards that weren't cast
+            // this way" (Muse Vortex) names the still-exiled members of the
+            // batch this resolution exiled; only the type phrase reaches
+            // `parse_target`, and the set binding is applied below.
+            let exiled_not_cast = exiled_not_cast_put_subject(&target_text.to_ascii_lowercase())
+                .map(|phrase| phrase.len());
+            let target_text = match exiled_not_cast {
+                Some(len) => {
+                    let start = "the exiled ".len();
+                    &target_text[start..start + len]
+                }
+                None => target_text,
+            };
             // CR 202.3: An interior "with total mana value <X|N> or less" phrase
             // (Ancient Brass Dragon: "creature cards with total mana value X or
             // less from graveyards") sits between the type phrase and the zone
@@ -65539,8 +65576,11 @@ fn try_parse_put_zone_change_parts(
             // action-agnostic (`None`). Binding to the action (not the zone)
             // keeps a sacrifice redirected to Exile by a replacement counted.
             // The outer `Option` is the tracked-anaphor flag.
-            let tracked_caused_by =
-                tracked_anaphor_cause(before.lower, from_among_anaphor.is_some());
+            let tracked_caused_by = if exiled_not_cast.is_some() {
+                Some(Some(ThisWayCause::Exiled))
+            } else {
+                tracked_anaphor_cause(before.lower, from_among_anaphor.is_some())
+            };
             let is_tracked_anaphor = tracked_caused_by.is_some();
             let target = match tracked_caused_by {
                 Some(caused_by) => TargetFilter::TrackedSetFiltered {
@@ -65556,6 +65596,7 @@ fn try_parse_put_zone_change_parts(
             // form, so it takes the mass branch, which keeps the library
             // position and the ordering instruction.
             let is_mass = is_mass
+                || exiled_not_cast.is_some()
                 || (is_tracked_anaphor && matches!(needle, " on the bottom of" | " on top of"));
             // CR 406.6 + CR 607.1/607.2a (#5577): a singular "the exiled card"
             // anaphor in a `ChangeZoneAll` "put" clause whose exile was made in a
@@ -65602,11 +65643,13 @@ fn try_parse_put_zone_change_parts(
             // graveyard"); "into your graveyard" then yields `origin: None`,
             // matching the hand branch and letting the injected reveal target
             // drive the move uniformly across the whole destination class.
-            let origin = if pool_bound {
+            let origin = if pool_bound || exiled_not_cast.is_some() {
                 // CR 607.2a: the linked pool's members are in exile by
                 // definition, so the sweep scans Exile (Bomat Courier's proven
                 // `origin: Some(Exile)` shape — `resolve_all` with
-                // `origin: None` would fall back to a Battlefield scan).
+                // `origin: None` would fall back to a Battlefield scan). CR 400.7:
+                // the still-exiled members of an exiled batch scan Exile too,
+                // so a member cast from exile (a new object) is never moved.
                 Some(Zone::Exile)
             } else if is_tracked_anaphor
                 || multi_origin_zones.is_some()

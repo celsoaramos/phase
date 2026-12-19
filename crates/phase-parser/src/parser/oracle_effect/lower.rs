@@ -1894,7 +1894,9 @@ mod linked_exile_cleanup_tests {
     }
 
     /// H3 (SHAPE): Muse Vortex's partition tail ("… into your hand and the rest
-    /// on the bottom") names no pile, so the gate leaves it alone.
+    /// on the bottom") names no pile, so the gate leaves it alone; it lowers to
+    /// the still-exiled instant/sorcery cards into hand, then the rest of the
+    /// exiled batch on the bottom in a random order (CR 608.2c + CR 400.7).
     #[test]
     fn muse_vortex_partition_tail_is_not_rewritten() {
         let vortex = parse(MUSE_VORTEX, "Muse Vortex", &["Sorcery"]);
@@ -1911,19 +1913,48 @@ mod linked_exile_cleanup_tests {
             Some(ResolutionCastPool::CurrentResolution)
         );
         assert!(target.references_exiled_by_source(), "{target:?}");
+        let nodes = chain_nodes(def);
         assert!(
-            chain_nodes(def).into_iter().any(|node| matches!(
+            !nodes
+                .iter()
+                .any(|node| matches!(&*node.effect, Effect::PutAtLibraryPosition { .. })),
+            "no positional fallback: {def:?}"
+        );
+        let to_hand = nodes
+            .iter()
+            .find_map(|node| match &*node.effect {
+                Effect::ChangeZoneAll {
+                    origin: Some(Zone::Exile),
+                    destination: Zone::Hand,
+                    target:
+                        TargetFilter::TrackedSetFiltered {
+                            filter,
+                            caused_by: Some(crate::types::ability::ThisWayCause::Exiled),
+                            ..
+                        },
+                    ..
+                } => Some(filter),
+                _ => None,
+            })
+            .expect("still-exiled instant/sorcery cards go to hand");
+        let shown = format!("{to_hand:?}");
+        assert!(
+            shown.contains("Instant") && shown.contains("Sorcery"),
+            "{shown}"
+        );
+        assert!(
+            nodes.iter().any(|node| matches!(
                 &*node.effect,
-                Effect::PutAtLibraryPosition {
-                    target: TargetFilter::Any,
+                Effect::ChangeZoneAll {
+                    origin: Some(Zone::Exile),
+                    destination: Zone::Library,
+                    library_position: Some(LibraryPosition::Bottom),
+                    random_order: true,
                     ..
                 }
             )),
-            "Muse Vortex's tail stays PutAtLibraryPosition {{ Any }}: {def:?}"
+            "the rest goes to the bottom in a random order: {def:?}"
         );
-        assert!(!chain_nodes(def)
-            .into_iter()
-            .any(|node| node.effect.is_random_bottom_from_exile()));
     }
 }
 

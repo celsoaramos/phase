@@ -1164,3 +1164,104 @@ fn kasmina_does_not_grant_to_opponents_or_herself() {
     assert!(ability_indices(&runner, theirs, "Scry 1").is_empty());
     assert_eq!(ability_indices(&runner, kasmina, "Scry 1").len(), 1);
 }
+
+const MUSE_VORTEX: &str = "Exile the top X cards of your library. You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost. Then put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom of your library in a random order.";
+
+/// P0 conjura Muse Vortex com X=3. Topo do grimório: uma instantânea MV 1
+/// ("Draw a card.") e um feitiço MV 4 se `with_spells` (senão duas criaturas),
+/// mais um terreno. Devolve as zonas finais das três cartas, na ordem, e se o
+/// terreno ficou entre as três últimas cartas do grimório.
+fn muse_vortex(with_spells: bool) -> ([Zone; 3], bool) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let land = s.add_land_to_library_top(P0, "Terreno Exilado").id();
+    let (first, second) = if with_spells {
+        let big = s
+            .add_spell_to_library_top(P0, "Feitiço Caro", false)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 4,
+            })
+            .from_oracle_text("Draw a card.")
+            .id();
+        let cheap = s
+            .add_spell_to_library_top(P0, "Instantânea Barata", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 1,
+            })
+            .from_oracle_text("Draw a card.")
+            .id();
+        (cheap, big)
+    } else {
+        let a = s.add_creature_to_library_top(P0, "Criatura A", 2, 2).id();
+        let b = s.add_creature_to_library_top(P0, "Criatura B", 2, 2).id();
+        (b, a)
+    };
+    let vortex = s
+        .add_spell_to_hand_from_oracle(P0, "Muse Vortex", false, MUSE_VORTEX)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    assert!(try_cast(&mut runner, vortex), "conjura Muse Vortex");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 3 },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{first:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let library = &st.players[0].library;
+    let near_bottom = library.iter().rev().take(3).any(|&id| id == land);
+    (
+        [
+            st.objects[&first].zone,
+            st.objects[&second].zone,
+            st.objects[&land].zone,
+        ],
+        near_bottom,
+    )
+}
+
+/// CR 608.2c + CR 400.7: a instantânea é conjurada de graça (vai ao cemitério),
+/// o feitiço caro que não foi conjurado vai para a mão e o terreno vai para o
+/// fundo do grimório.
+#[test]
+fn muse_vortex_casts_one_and_hands_back_the_other_instants_and_sorceries() {
+    assert_eq!(
+        muse_vortex(true),
+        ([Zone::Graveyard, Zone::Hand, Zone::Library], true)
+    );
+}
+
+/// Controle: sem instantâneas nem feitiços, nada vai para a mão — tudo volta
+/// para o fundo do grimório.
+#[test]
+fn muse_vortex_sends_non_instant_sorcery_cards_to_the_bottom() {
+    assert_eq!(
+        muse_vortex(false),
+        ([Zone::Library, Zone::Library, Zone::Library], true)
+    );
+}
