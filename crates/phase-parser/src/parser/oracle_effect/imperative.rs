@@ -11920,6 +11920,26 @@ pub(super) fn parse_put_ast(
         }
     }
 
+    // CR 608.2c + CR 401.4: the exile-origin partition "put the exiled <type>
+    // cards that weren't cast this way into your hand and the rest on the
+    // bottom of your library in a random order" (Muse Vortex) is the same
+    // tracked-set partition as the reveal form below: the typed pile leaves
+    // exile for the named zone and the lowering emits the complement move for
+    // the rest.
+    if let Some(partition) = super::parse_exiled_not_cast_partition(lower) {
+        return Some(PutImperativeAst::ZoneChangeAll {
+            origin: Some(Zone::Exile),
+            destination: partition.destination,
+            target: partition.target,
+            enters_under: EntersUnderSpec::Default,
+            enter_tapped: false,
+            library_position: None,
+            random_order: partition.random_order,
+            rest_destination: Some(Zone::Library),
+            rest_library_position: Some(LibraryPosition::Bottom),
+        });
+    }
+
     let has_mass_zone_origin = (nom_primitives::scan_contains(lower, "all")
         || nom_primitives::scan_contains(lower, "each"))
         && nom_primitives::scan_contains(lower, "from");

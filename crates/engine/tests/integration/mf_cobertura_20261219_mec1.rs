@@ -558,3 +558,116 @@ fn copies_may_be_declined_without_if_able() {
     let (gained, drawn, _, _, _) = spelltwine_with(&may, true);
     assert_eq!((gained, drawn), (0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Muse Vortex
+// ---------------------------------------------------------------------------
+
+const MUSE_VORTEX: &str = "Exile the top X cards of your library. You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost. Then put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom of your library in a random order.";
+
+/// P0 conjura Muse Vortex com X=3 sobre uma instantânea de valor 1 ("ganhe 2
+/// vidas"), um feitiço de valor 5 e uma criatura. `cast_one` conjura a
+/// instantânea do exílio. Devolve (vida ganha, zonas da instantânea, do
+/// feitiço e da criatura, posição da criatura contada do fundo do grimório).
+fn muse_vortex(cast_one: bool) -> (i32, Zone, Zone, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let big = {
+        let mut b = s.add_spell_to_library_top(P0, "Grande", false);
+        b.from_oracle_text("Draw a card.");
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 5,
+        });
+        b.id()
+    };
+    let small = {
+        let mut b = s.add_spell_to_library_top(P0, "Bênção", true);
+        b.from_oracle_text("You gain 2 life.");
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        });
+        b.id()
+    };
+    let vortex = s
+        .add_spell_to_hand_from_oracle(P0, "Muse Vortex", false, MUSE_VORTEX)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, P0, &[ManaType::Blue; 5]);
+    let life = runner.state().players[0].life;
+    cast(&mut runner, vortex).expect("conjura Muse Vortex");
+    drive(&mut runner, |_, actions| {
+        if let Some(x) = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::ChooseX { value: 3 }))
+        {
+            return Some(x.clone());
+        }
+        let wants_small = |a: &GameAction| match a {
+            GameAction::CastSpell { object_id, .. } => *object_id == small,
+            GameAction::FreeCastWindowChoice { selection } => *selection == Some(small),
+            _ => false,
+        };
+        let declines = |a: &GameAction| match a {
+            GameAction::FreeCastWindowChoice { selection } => selection.is_none(),
+            GameAction::PassPriority => true,
+            _ => false,
+        };
+        actions
+            .iter()
+            .find(|a| {
+                if cast_one {
+                    wants_small(a)
+                } else {
+                    declines(a)
+                }
+            })
+            .cloned()
+    });
+    let library = &runner.state().players[0].library;
+    let from_bottom = library
+        .iter()
+        .rev()
+        .position(|id| *id == bear)
+        .unwrap_or(usize::MAX);
+    (
+        runner.state().players[0].life - life,
+        zone(&runner, small),
+        zone(&runner, big),
+        zone(&runner, bear),
+        from_bottom,
+    )
+}
+
+/// CR 608.2c + CR 401.4: a instantânea conjurada resolve; o feitiço caro, que
+/// não foi conjurado, vai para a mão; a criatura vai para o fundo do grimório.
+#[test]
+fn muse_vortex_puts_uncast_spells_in_hand_and_the_rest_on_the_bottom() {
+    let (gained, small, big, bear, from_bottom) = muse_vortex(true);
+    assert_eq!(gained, 2, "a instantânea foi conjurada do exílio");
+    assert_eq!(small, Zone::Graveyard);
+    assert_eq!(big, Zone::Hand, "o feitiço não conjurado vai para a mão");
+    assert_eq!(
+        (bear, from_bottom),
+        (Zone::Library, 0),
+        "a criatura no fundo"
+    );
+}
+
+/// Controle: sem conjurar nada, as duas mágicas vão para a mão e a criatura
+/// para o fundo.
+#[test]
+fn muse_vortex_without_casting_returns_both_spells_to_hand() {
+    let (gained, small, big, bear, from_bottom) = muse_vortex(false);
+    assert_eq!(gained, 0);
+    assert_eq!((small, big), (Zone::Hand, Zone::Hand));
+    assert_eq!((bear, from_bottom), (Zone::Library, 0));
+}
