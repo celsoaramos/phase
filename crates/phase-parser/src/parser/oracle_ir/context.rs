@@ -1285,6 +1285,13 @@ pub struct ParseContext {
     /// `chain_prior_targeted_player(builder.clauses())`; `false` on every
     /// standalone parse and on the first chunk of every chain.
     pub chain_prior_targeted_player: bool,
+    /// CR 115.1 + CR 608.2c: the targeted player an earlier same-chain mass
+    /// clause names through its filter's controller ("all creatures target
+    /// opponent controls" → `TargetOpponent`). A later coordinated "that
+    /// opponent" subject names that announced target. Seeded per chunk via
+    /// `chain_prior_controller_target(builder.clauses())`; `None` on every
+    /// standalone parse.
+    pub chain_prior_controller_target: Option<ControllerRef>,
     /// CR 601.2c + CR 608.2c: the object-target FILTER declared by the nearest
     /// EARLIER clause of this same effect chain — the antecedent a later
     /// clause's demonstrative anaphor ("that token", "that artifact") can name.

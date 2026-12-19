@@ -1292,6 +1292,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }

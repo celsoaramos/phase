@@ -2173,6 +2173,20 @@ fn chain_nodes(defs: &[AbilityDefinition]) -> impl Iterator<Item = &AbilityDefin
         .flat_map(|def| std::iter::successors(Some(def), |node| node.sub_ability.as_deref()))
 }
 
+/// CR 601.2c + CR 608.2c: [`publishes_tracked_set_from_resolution`] for an
+/// assembled clause. A `TargetOnly` head only announces the targets ("You and
+/// target opponent each gain control of …"); the instruction that acts — and
+/// publishes the affected set — is its sub-ability chain.
+fn def_publishes_tracked_set_from_resolution(def: &AbilityDefinition) -> bool {
+    if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
+        return publishes_tracked_set_from_resolution(&def.effect);
+    }
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(|node| publishes_tracked_set_from_resolution(&node.effect))
+}
+
 /// CR 601.2c: an instruction that publishes its moved objects and declares a
 /// player-chosen object target (not a context reference or the untyped `Any`).
 fn declares_published_object_target(effect: &Effect) -> bool {
@@ -2652,6 +2666,7 @@ fn optional_decline_exile_origin(
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -4923,9 +4938,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // intermediate non-publishing clause (e.g. Investigate) must not
             // shadow an earlier exile clause. Example: Disorder in the Court
             // (exile → investigate → return the exiled cards).
-            let any_prior_publishes = defs
-                .iter()
-                .any(|d| publishes_tracked_set_from_resolution(&d.effect));
+            let any_prior_publishes = defs.iter().any(def_publishes_tracked_set_from_resolution);
             // CR 608.2c + CR 603.7c: a clause whose own head is the PLURAL recall
             // anaphor ("Return them …", Golden Argosy) names the set this chain
             // published. Applied AFTER the origin stamp below, so the CR 400.7 zone

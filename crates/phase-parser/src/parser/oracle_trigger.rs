@@ -5056,6 +5056,7 @@ fn rebind_parent_target_to_event_target_in_effect(effect: &mut Effect) {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
@@ -5284,6 +5285,7 @@ fn rebind_parent_target_controller_in_effect(effect: &mut Effect) {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
@@ -5582,6 +5584,7 @@ fn effect_contains_event_target(effect: &Effect) -> bool {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }

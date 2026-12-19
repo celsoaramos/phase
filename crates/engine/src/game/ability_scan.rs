@@ -1371,7 +1371,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
         }
-        Effect::GainControlAll { target } => {
+        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
             let mut acc = Axes::NONE;
             acc = acc.or(scan_target_filter(target, target_ctx, mode));
             acc
@@ -7586,6 +7586,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -9916,6 +9917,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::DamageEachPlayer { .. }
         | Effect::DestroyAll { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::PumpAll { .. }
         | Effect::BounceAll { .. }
         | Effect::UnattachAll { .. }
@@ -10345,6 +10347,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::DamageEachPlayer { .. }
         | Effect::DestroyAll { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::PumpAll { .. }
         | Effect::BounceAll { .. }
         | Effect::UnattachAll { .. }

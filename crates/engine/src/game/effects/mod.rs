@@ -7851,6 +7851,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::DestroyAll { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -8500,6 +8501,7 @@ impl MovedObjectsSource {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -8992,6 +8994,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -9539,6 +9542,7 @@ fn node_with_entry_modifications(
         | Effect::GainActivatedAbilitiesOfTarget { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::GainEnergy { .. }
         | Effect::GainLife { .. }
         | Effect::GiftDelivery { .. }
@@ -12095,6 +12099,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -13236,7 +13241,9 @@ fn effect_fields_read_filter_population(
                 })
         }
         Effect::GainControl { target } => has_filter(target),
-        Effect::GainControlAll { target } => has_filter(target),
+        Effect::GainControlAll { target } | Effect::MutualGainControlAll { target, .. } => {
+            has_filter(target)
+        }
         Effect::ControlNextTurn { target, .. } => has_filter(target),
         Effect::Attach {
             attachment, target, ..
@@ -16600,6 +16607,7 @@ fn is_control_change_effect(effect: &Effect) -> bool {
         effect,
         Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GiveControl { .. }
             | Effect::ExchangeControl { .. }
     )
@@ -17930,6 +17938,9 @@ fn resolve_legacy_effect(
         Effect::Dig { .. } => dig::resolve(state, ability, events),
         Effect::GainControl { .. } => gain_control::resolve(state, ability, events),
         Effect::GainControlAll { .. } => gain_control::resolve_all(state, ability, events),
+        Effect::MutualGainControlAll { .. } => {
+            gain_control::resolve_mutual_all(state, ability, events)
+        }
         Effect::Goad { .. } | Effect::GoadAll { .. } => goad::resolve(state, ability, events),
         Effect::Detain { .. } => detain::resolve(state, ability, events),
         Effect::SetRoomDoorLock { .. } => set_room_door_lock::resolve(state, ability, events),
@@ -20295,7 +20306,7 @@ fn affected_objects_from_events(
                 TargetRef::Player(_) => None,
             })
             .collect(),
-        Effect::GainControlAll { .. } => events
+        Effect::GainControlAll { .. } | Effect::MutualGainControlAll { .. } => events
             .iter()
             .filter_map(|event| match event {
                 GameEvent::ControllerChanged { object_id, .. } => Some(*object_id),

@@ -12865,6 +12865,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ChangeZoneAll { .. }
         | Effect::Dig { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -13283,6 +13284,7 @@ pub fn mass_population_target(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::PumpAll { target, .. }
         | Effect::PutCounterAll { target, .. }
         // CR 122.1 + CR 115.10a: a mass counter removal's population is a
@@ -17999,6 +18001,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -18314,6 +18317,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -26346,6 +26350,17 @@ pub enum Effect {
         #[serde(default = "default_target_filter_none")]
         target: TargetFilter,
     },
+    /// CR 613.1b + CR 608.2e: Mutual mass control-change — "you and <other>
+    /// each gain control of all <filter> the other controls" (Reins of Power).
+    /// Both populations are fixed at the same instant, before either change
+    /// applies, so a permanent that changes hands is never handed back by the
+    /// other half. `target` is the population filter without a controller;
+    /// `other` names the second player (the ability controller is the first).
+    MutualGainControlAll {
+        #[serde(default = "default_target_filter_none")]
+        target: TargetFilter,
+        other: ControllerRef,
+    },
     ControlNextTurn {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
@@ -29818,6 +29833,7 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::PumpAll { target, .. }
         | Effect::DamageAll { target, .. }
         | Effect::SetTapState {
@@ -34867,6 +34883,10 @@ impl Effect {
         // Seek publishes its sought cards the same way ("Seek two cards. You may
         // shuffle them into your library." — Choice of Fortunes).
         || matches!(self, Effect::Seek { .. })
+        // CR 613.1b + CR 608.2c: a mutual mass control change publishes the
+        // permanents that changed hands, the antecedent of "those creatures"
+        // (Reins of Power: "Those creatures gain haste until end of turn").
+        || matches!(self, Effect::MutualGainControlAll { .. })
         || matches!(
             self,
             Effect::PutCounter { .. }
@@ -35225,6 +35245,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -35487,6 +35508,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -36180,6 +36202,7 @@ impl Effect {
             // (enumerated at resolution), not a chosen target slot — like
             // DestroyAll, its `target_filter()` is None.
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GoadAll { .. }
             | Effect::BounceAll { .. }
             | Effect::CounterAll { .. }
@@ -36725,6 +36748,7 @@ impl Effect {
             | Effect::DamageEachPlayer { .. }
             | Effect::DestroyAll { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GoadAll { .. }
             | Effect::BounceAll { .. }
             | Effect::CounterAll { .. }
@@ -37473,6 +37497,7 @@ impl Effect {
             | Effect::GainActivatedAbilitiesOfTarget { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GainEnergy { .. }
             | Effect::GainLife { .. }
             | Effect::GiveControl { .. }
@@ -37738,6 +37763,7 @@ impl Effect {
             | Effect::GainActivatedAbilitiesOfTarget { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GainEnergy { .. }
             | Effect::GainLife { .. }
             | Effect::GiveControl { .. }
@@ -38434,6 +38460,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::DestroyAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -38756,6 +38783,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39079,6 +39107,7 @@ impl Effect {
             | Effect::ChangeZoneAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39358,6 +39387,7 @@ impl Effect {
             | Effect::ChangeZoneAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39581,6 +39611,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Dig { .. } => "Dig",
         Effect::GainControl { .. } => "GainControl",
         Effect::GainControlAll { .. } => "GainControlAll",
+        Effect::MutualGainControlAll { .. } => "MutualGainControlAll",
         Effect::ControlNextTurn { .. } => "ControlNextTurn",
         Effect::Attach { .. } => "Attach",
         Effect::UnattachAll { .. } => "UnattachAll",
@@ -39851,6 +39882,7 @@ pub enum EffectKind {
     Dig,
     GainControl,
     GainControlAll,
+    MutualGainControlAll,
     ControlNextTurn,
     Attach,
     AttachAll,
@@ -40129,6 +40161,7 @@ impl From<&Effect> for EffectKind {
             Effect::Dig { .. } => EffectKind::Dig,
             Effect::GainControl { .. } => EffectKind::GainControl,
             Effect::GainControlAll { .. } => EffectKind::GainControlAll,
+            Effect::MutualGainControlAll { .. } => EffectKind::MutualGainControlAll,
             Effect::ControlNextTurn { .. } => EffectKind::ControlNextTurn,
             Effect::Attach { .. } => EffectKind::Attach,
             Effect::UnattachAll { .. } => EffectKind::UnattachAll,

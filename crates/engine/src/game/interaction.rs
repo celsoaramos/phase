@@ -4883,6 +4883,7 @@ fn target_intent(effect_kind: EffectKind, detail: TargetEffectDetail) -> Interac
         // CR 613.1b: control change.
         EffectKind::GainControl
         | EffectKind::GainControlAll
+        | EffectKind::MutualGainControlAll
         | EffectKind::ControlNextTurn
         | EffectKind::GiveControl
         | EffectKind::ExchangeControl => InteractionIntentCode::GainControl,

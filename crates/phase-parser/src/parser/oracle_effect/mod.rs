@@ -12801,6 +12801,81 @@ fn parse_effect_clause_with_damage_context(
     clause
 }
 
+/// CR 613.1b + CR 608.2e: the coordinated body "gain control of all <type> the
+/// other controls [<duration>]" after "you and <player> each" (Reins of Power,
+/// Twist Allegiance). Both players gain control at once, so it lowers to one
+/// `MutualGainControlAll` instead of a player set the body's "the other" could
+/// not name. The second player is a declared target ("target opponent", whose
+/// slot a `TargetOnly` head announces) or the anaphor "that player" / "that
+/// opponent" to the player the chain already declared.
+#[inline(never)]
+fn try_lower_mutual_gain_control_all(
+    body_lower: &str,
+    second: &TargetFilter,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (other, head) = match declared_player_controller_ref(second) {
+        Some(other) => (other, Some(second.clone())),
+        // CR 608.2c: "that opponent" names the player the chain declared, or
+        // the targeted player an earlier mass clause's controller announced.
+        None => match (
+            second,
+            ctx.declared_player_scope
+                .as_ref()
+                .or(ctx.chain_prior_controller_target.as_ref()),
+        ) {
+            (
+                TargetFilter::ScopedPlayer,
+                Some(other @ (ControllerRef::TargetOpponent | ControllerRef::TargetPlayer)),
+            ) => (other.clone(), None),
+            _ => return None,
+        },
+    };
+    let (rest, _) = tag::<_, _, OracleError<'_>>("gain control of all ")
+        .parse(body_lower.trim())
+        .ok()?;
+    let (rest, population) = take_until::<_, _, OracleError<'_>>(" the other controls")
+        .parse(rest)
+        .ok()?;
+    let (target, leftover) = crate::parser::oracle_target::parse_type_phrase_folding(population);
+    let names_a_type = matches!(&target, TargetFilter::Typed(typed)
+        if !typed.type_filters.is_empty() && typed.controller.is_none());
+    if !leftover.trim().is_empty() || !names_a_type {
+        return None;
+    }
+    let (rest, (_, duration, _)) = (
+        tag::<_, _, OracleError<'_>>(" the other controls"),
+        opt(preceded(
+            tag(" "),
+            super::oracle_nom::duration::parse_duration,
+        )),
+        opt(tag(".")),
+    )
+        .parse(rest)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut mutual = parsed_clause(Effect::MutualGainControlAll { target, other });
+    // CR 611.2a: a duration the clause shell peeled off ("… until end of turn")
+    // bounds the exchange itself, not only an announcing `TargetOnly` head.
+    mutual.duration = duration.or_else(|| ctx.stated_clause_duration.clone());
+    let Some(head) = head else {
+        return Some(mutual);
+    };
+    // CR 115.1 + CR 601.2c: "target opponent" announces its player target through
+    // a `TargetOnly` head; the control change reads that declared player.
+    let (definition, history) = ability_definition_from_clause(AbilityKind::Spell, mutual);
+    let mut clause = parsed_clause(Effect::TargetOnly { target: head });
+    clause.sub_ability = Some(Box::new(definition));
+    carry_nested_clause_history(
+        &mut clause.history,
+        history,
+        crate::parser::oracle_ir::history_provenance::InstructionStep::SubAbility,
+    );
+    Some(clause)
+}
+
 fn parse_effect_clause_with_damage_context_inner(
     text: &str,
     ctx: &mut ParseContext,
@@ -31985,6 +32060,14 @@ fn try_parse_compound_subject_each(
         second_multi_target,
     } = parse_compound_subject_prefix(lower.as_str())?;
 
+    if first_filter == TargetFilter::OriginalController {
+        if let Some(clause) =
+            try_lower_mutual_gain_control_all(&lower[consumed_prefix..], &second_filter, ctx)
+        {
+            return Some(clause);
+        }
+    }
+
     // CR 109.5 + CR 608.2c: "you and <player> each <body>" names a coordinated
     // player set when the mapper names the second conjunct. Computed from the
     // conjunct as parsed, before the #6381 shadowing below (fallback only).
@@ -35753,6 +35836,53 @@ fn chain_prior_targeted_player(clauses: &[ClauseIr]) -> bool {
         return false;
     }
     false
+}
+
+/// CR 115.1 + CR 608.2c: the targeted player (`TargetOpponent` /
+/// `TargetPlayer`) the nearest earlier clause of this chain names through its
+/// operand's controller — "untap all creatures target opponent controls" —
+/// so a later "that opponent" names the same announced target. Only clauses
+/// acting on the controller's own objects or continuing the chain's referent
+/// are walked through; any other operand, a conditional clause, or a clause
+/// that announces a player of its own ends the walk.
+fn chain_prior_controller_target(clauses: &[ClauseIr]) -> Option<ControllerRef> {
+    for prev in clauses.iter().rev() {
+        if prev.condition.is_some() {
+            return None;
+        }
+        // CR 608.2c: a list instruction ("untap all creatures you control and
+        // all creatures target opponent controls") carries its later members as
+        // the clause's sub-ability chain; the nearest member is the last one.
+        let mut members = vec![&prev.parsed.effect];
+        let mut sub = prev.parsed.sub_ability.as_deref();
+        while let Some(def) = sub {
+            members.push(&*def.effect);
+            sub = def.sub_ability.as_deref();
+        }
+        for effect in members.into_iter().rev() {
+            let operand = effect
+                .target_filter()
+                .or_else(|| mass_population_filter(effect));
+            match operand {
+                Some(TargetFilter::Typed(TypedFilter {
+                    controller:
+                        Some(
+                            controller @ (ControllerRef::TargetOpponent
+                            | ControllerRef::TargetPlayer),
+                        ),
+                    ..
+                })) => return Some(controller.clone()),
+                Some(TargetFilter::Typed(TypedFilter {
+                    controller: Some(ControllerRef::You),
+                    ..
+                }))
+                | Some(TargetFilter::ParentTarget | TargetFilter::Controller)
+                    if !clause_announces_player(effect) => {}
+                _ => return None,
+            }
+        }
+    }
+    None
 }
 
 /// CR 601.2c + CR 608.2c: Binds a later plural subject ("each of them") to
@@ -49109,7 +49239,9 @@ fn chain_prior_zone_choice_partition(clauses: &[ClauseIr]) -> Option<PriorZoneCh
 macro_rules! mass_population_filter_arms {
     ($effect:expr) => {
         match $effect {
-            Effect::CounterAll { target } | Effect::GainControlAll { target } => Some(target),
+            Effect::CounterAll { target }
+            | Effect::GainControlAll { target }
+            | Effect::MutualGainControlAll { target, .. } => Some(target),
             Effect::PumpAll { target, .. }
             | Effect::DamageAll { target, .. }
             | Effect::DestroyAll { target, .. }
@@ -49287,6 +49419,27 @@ pub fn publishes_exiled_cause_at_resolution(effect: &Effect) -> bool {
 /// for the measured argument against widening this predicate.
 pub fn publishes_tracked_set_from_resolution(effect: &Effect) -> bool {
     is_exile_effect(effect) || effect.publishes_direct_tracked_set()
+}
+
+/// CR 601.2c + CR 608.2c: [`publishes_tracked_set_from_resolution`] for a
+/// whole parsed clause. A `TargetOnly` head only announces the targets ("You
+/// and target opponent each gain control of …"); the instruction that acts —
+/// and publishes the affected set — is its sub-ability chain.
+fn clause_publishes_tracked_set_from_resolution(clause: &ParsedEffectClause) -> bool {
+    if publishes_tracked_set_from_resolution(&clause.effect) {
+        return true;
+    }
+    if !matches!(clause.effect, Effect::TargetOnly { .. }) {
+        return false;
+    }
+    let mut sub = clause.sub_ability.as_deref();
+    while let Some(def) = sub {
+        if publishes_tracked_set_from_resolution(&def.effect) {
+            return true;
+        }
+        sub = def.sub_ability.as_deref();
+    }
+    false
 }
 
 /// CR 608.2c + CR 400.7j: a singular battlefield recall after a self-move
@@ -52147,6 +52300,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -61427,6 +61581,7 @@ fn parse_effect_chain_ir_body(
             // "you may cast that card" driver to a graveyard-chosen target.
             chain_prior_chosen_target: chain_prior_chosen_target_filter,
             chain_prior_targeted_player,
+            chain_prior_controller_target: chain_prior_controller_target(builder.clauses()),
             // CR 608.2c + CR 400.7: seed the zone published by an earlier
             // "choose card(s) in <zone>" producer so this chunk's "put those
             // cards onto the battlefield" anaphor binds its `TrackedSet` move to
@@ -63476,7 +63631,7 @@ fn parse_effect_chain_ir_body(
         // clause (e.g. Investigate) must not shadow an earlier exile.
         let any_prior_publishes = builder.clauses().iter().any(|c| {
             !matches!(c.disposition, ClauseDisposition::Continue { .. })
-                && publishes_tracked_set_from_resolution(&c.parsed.effect)
+                && clause_publishes_tracked_set_from_resolution(&c.parsed)
         });
         let needs_tracked_set = any_prior_publishes
             && (contains_explicit_tracked_set_pronoun(&lower_check)

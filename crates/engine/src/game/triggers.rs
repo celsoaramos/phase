@@ -15352,6 +15352,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Dig { .. }
                 | Effect::GainControl { .. }
                 | Effect::GainControlAll { .. }
+                | Effect::MutualGainControlAll { .. }
                 | Effect::ControlNextTurn { .. }
                 | Effect::UnattachAll { .. }
                 | Effect::Surveil { .. }

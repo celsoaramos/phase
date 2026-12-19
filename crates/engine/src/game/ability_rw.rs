@@ -3365,6 +3365,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::DoublePTAll { target, .. }
         | Effect::GainControl { target }
         | Effect::GainControlAll { target }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::ControlNextTurn { target, .. }
         | Effect::Bounce { target, .. }
         | Effect::DestroyAll { target, .. }
@@ -6628,6 +6629,7 @@ fn rw_effect(
         // ---- Control (SetMembership external) ----
         Effect::GainControl { target: _ }
         | Effect::GainControlAll { target: _ }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ExchangeControl {
             target_a: _,
             target_b: _,
