@@ -1,6 +1,6 @@
 {
  "sobre": "Grupos da fila de cobertura: cartas cuja frase não lida tem o mesmo molde (nome → ~, número → N, custo → {M}, tipo → T). Ordem = prioridade. Gerado por scripts/coverage-queue.mjs (magic).",
- "gerada_em": "2026-12-19T21:08:29.523Z",
+ "gerada_em": "2026-12-19T11:23:14.904Z",
  "grupos": [
   {
    "grupo": 5,
@@ -120,7 +120,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 10,
+   "grupo": 336,
    "frase": "its foretell cost is its mana cost reduced by {M}",
    "exemplo": "Its foretell cost is its mana cost reduced by {2}",
    "cartas": [
@@ -138,7 +138,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 15,
+   "grupo": 347,
    "frase": "lose all abilities",
    "exemplo": "lose all abilities",
    "cartas": [
@@ -156,7 +156,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 20,
+   "grupo": 359,
    "frase": "N/N T with hexproof",
    "exemplo": "1/3 Turtle with hexproof",
    "cartas": [
@@ -165,34 +165,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 21,
-   "frase": "N/N T with reach",
-   "exemplo": "1/5 Spider with reach",
-   "cartas": [],
-   "tambem_em": [
-    "Wild Shape"
-   ]
-  },
-  {
-   "grupo": 22,
-   "frase": "N/N T with trample",
-   "exemplo": "3/3 Elephant with trample",
-   "cartas": [],
-   "tambem_em": [
-    "Wild Shape"
-   ]
-  },
-  {
-   "grupo": 23,
-   "frase": "N+ | return those cards from your graveyard to the battlefield",
-   "exemplo": "15+ | Return those cards from your graveyard to the battlefield.",
-   "cartas": [],
-   "tambem_em": [
-    "Revivify"
-   ]
-  },
-  {
-   "grupo": 24,
+   "grupo": 364,
    "frase": "play T",
    "exemplo": "play lands",
    "cartas": [
@@ -201,7 +174,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 26,
+   "grupo": 369,
    "frase": "put N time counters on target T with a time counter on it or suspended card",
    "exemplo": "Put X time counters on target permanent with a time counter on it or suspended card",
    "cartas": [
@@ -219,16 +192,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 31,
-   "frase": "the sacrificed card",
-   "exemplo": "the sacrificed card",
-   "cartas": [
-    "Rescue from the Underworld"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 32,
+   "grupo": 415,
    "frase": "the T's controller may choose new targets for it",
    "exemplo": "the spell's controller may choose new targets for it",
    "cartas": [

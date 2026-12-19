@@ -1,182 +1,7 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-19T21:08:29.523Z",
+ "gerada_em": "2026-12-19T11:23:14.904Z",
  "cartas": [
-  {
-   "carta": "Dark Sphere",
-   "estado": "aberta",
-   "grupo": 1
-  },
-  {
-   "carta": "Sivriss, Nightmare Speaker",
-   "estado": "aberta",
-   "grupo": 2
-  },
-  {
-   "carta": "The Beamtown Bullies",
-   "estado": "aberta",
-   "grupo": 3
-  },
-  {
-   "carta": "Soulgorger Orgg",
-   "estado": "aberta",
-   "grupo": 4
-  },
-  {
-   "carta": "Tablet of the Guilds",
-   "estado": "aberta",
-   "grupo": 5
-  },
-  {
-   "carta": "Liege of the Tangle",
-   "estado": "aberta",
-   "grupo": 6
-  },
-  {
-   "carta": "Radiant Scrollwielder",
-   "estado": "aberta",
-   "grupo": 7
-  },
-  {
-   "carta": "Silver Surfer, Cosmic Voyager",
-   "estado": "aberta",
-   "grupo": 8
-  },
-  {
-   "carta": "Unexplained Absence",
-   "estado": "aberta",
-   "grupo": 9
-  },
-  {
-   "carta": "Ethereal Valkyrie",
-   "estado": "aberta",
-   "grupo": 10
-  },
-  {
-   "carta": "Scrambleverse",
-   "estado": "aberta",
-   "grupo": 11
-  },
-  {
-   "carta": "Q, Stacking the Deck",
-   "estado": "aberta",
-   "grupo": 12
-  },
-  {
-   "carta": "Balthier and Fran",
-   "estado": "aberta",
-   "grupo": 13
-  },
-  {
-   "carta": "Arvinox, the Mind Flail",
-   "estado": "aberta",
-   "grupo": 14
-  },
-  {
-   "carta": "Monument to Perfection",
-   "estado": "aberta",
-   "grupo": 15
-  },
-  {
-   "carta": "Blim, Comedic Genius",
-   "estado": "aberta",
-   "grupo": 17
-  },
-  {
-   "carta": "Lantern Flare",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261219-21"
-  },
-  {
-   "carta": "Revivify",
-   "estado": "aberta",
-   "grupo": 19
-  },
-  {
-   "carta": "Wild Shape",
-   "estado": "aberta",
-   "grupo": 20
-  },
-  {
-   "carta": "Shaman's Trance",
-   "estado": "aberta",
-   "grupo": 24
-  },
-  {
-   "carta": "Ecstatic Beauty",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261219-21"
-  },
-  {
-   "carta": "Timecrafting",
-   "estado": "aberta",
-   "grupo": 26
-  },
-  {
-   "carta": "Hollow Specter",
-   "estado": "bloqueada",
-   "motivo": "Mesma peça do Blackmail: 'that player reveals X cards from their hand' precisa que o jogador que revela escolha as X cartas; o motor pega as primeiras X da mão. Sem essa escolha a carta jogaria errado."
-  },
-  {
-   "carta": "Blackmail",
-   "estado": "bloqueada",
-   "motivo": "'Target player reveals three cards from their hand': quem revela escolhe QUAIS cartas mostra, e o RevealHand com contagem do motor pega as primeiras N da mão, sem perguntar ao jogador. Falta a escolha do revelador antes do 'you choose one of them'; ligar a frase sem ela jogaria errado."
-  },
-  {
-   "carta": "Chef's Kiss",
-   "estado": "aberta",
-   "grupo": 30
-  },
-  {
-   "carta": "Rescue from the Underworld",
-   "estado": "aberta",
-   "grupo": 31
-  },
-  {
-   "carta": "Sudden Substitution",
-   "estado": "aberta",
-   "grupo": 32
-  },
-  {
-   "carta": "Endless Whispers",
-   "estado": "aberta",
-   "grupo": 33
-  },
-  {
-   "carta": "Brazen Cannonade",
-   "estado": "bloqueada",
-   "motivo": "'Until end of combat on your next turn, you may play that card' pede uma duração que o motor não tem (fim do combate do SEU próximo turno); as durações existentes (UntilEndOfCombat, UntilEndOfNextTurnOf) mudariam a janela."
-  },
-  {
-   "carta": "Casey & Raph, Hotheads",
-   "estado": "aberta",
-   "grupo": 35
-  },
-  {
-   "carta": "Realm Razer",
-   "estado": "bloqueada",
-   "motivo": "O retorno 'return the exiled cards to the battlefield tapped' tem lacuna de propósito do upstream (modifier_bearing_linked_return, teste mass_exile_ltb_return_with_entry_modifier_is_not_paired): retorno ligado com modificador de entrada ainda não é pareado."
-  },
-  {
-   "carta": "Matopi Golem",
-   "estado": "aberta",
-   "grupo": 37
-  },
-  {
-   "carta": "Mind Spike",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261219-21"
-  },
-  {
-   "carta": "Simulacrum",
-   "estado": "corrigida",
-   "branch": "card/mf-cobertura-20261219-21"
-  },
-  {
-   "carta": "Apple of Eden, Isu Relic",
-   "estado": "aberta",
-   "grupo": 40
-  },
   {
    "carta": "Key to the Archive",
    "estado": "corrigida",
@@ -1419,6 +1244,11 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
+   "carta": "Rescue from the Underworld",
+   "estado": "aberta",
+   "grupo": 156
+  },
+  {
    "carta": "Wayta, Trainer Prodigy",
    "estado": "bloqueada",
    "grupo": 157,
@@ -2430,6 +2260,11 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
+   "carta": "Liege of the Tangle",
+   "estado": "aberta",
+   "grupo": 301
+  },
+  {
    "carta": "Faceless One",
    "estado": "bloqueada",
    "grupo": 302,
@@ -2764,6 +2599,21 @@
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
+   "carta": "Revivify",
+   "estado": "aberta",
+   "grupo": 358
+  },
+  {
+   "carta": "Wild Shape",
+   "estado": "aberta",
+   "grupo": 359
+  },
+  {
+   "carta": "Shaman's Trance",
+   "estado": "aberta",
+   "grupo": 364
+  },
+  {
    "carta": "Serene Sunset",
    "estado": "bloqueada",
    "grupo": 365,
@@ -2783,6 +2633,18 @@
    "grupo": 367,
    "motivo": "\"prevent all damage one or two target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
    "branch": "card/mf-cobertura-20261219-cel6"
+  },
+  {
+   "carta": "Ecstatic Beauty",
+   "estado": "corrigida",
+   "grupo": 368,
+   "branch": "card/mf-cobertura-20261219-21",
+   "motivo": "'Put four time counters on each of those cards that has suspend' ficava sem efeito; agora o conjunto exilado é filtrado pela palavra-chave e só a carta com suspend recebe os quatro marcadores de tempo, no exílio."
+  },
+  {
+   "carta": "Timecrafting",
+   "estado": "aberta",
+   "grupo": 369
   },
   {
    "carta": "Bruna, Light of Alabaster",
@@ -3037,6 +2899,11 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
+   "carta": "Chef's Kiss",
+   "estado": "aberta",
+   "grupo": 411
+  },
+  {
    "carta": "Cairn Wanderer",
    "estado": "bloqueada",
    "grupo": 413,
@@ -3049,6 +2916,11 @@
    "grupo": 414,
    "motivo": "Falta rastrear por criatura se ela alistou outra neste combate (CR 702.154); 'the creature that attacked' fica sem sujeito.",
    "branch": "card/mf-cobertura-20261219-cel7"
+  },
+  {
+   "carta": "Sudden Substitution",
+   "estado": "aberta",
+   "grupo": 415
   },
   {
    "carta": "Happily Ever After",
