@@ -20,8 +20,8 @@ use nom::sequence::{preceded, terminated};
 use nom::{IResult, Parser};
 
 use super::ability::{
-    AttachmentKind, AttackerBlockStatus, Comparator, ControllerRef, FilterProp, TargetFilter,
-    TypeFilter, TypedFilter,
+    AttachmentKind, AttackerBlockStatus, Comparator, ControllerRef, FilterProp, PtStat,
+    PtValueScope, QuantityExpr, TargetFilter, TypeFilter, TypedFilter,
 };
 use super::card_type::{
     fixed_noncreature_subtypes, noncreature_subtype_set, SubtypeSet, Supertype,
@@ -1524,6 +1524,49 @@ pub fn parse_enchant_attachment_qualifier(input: &str) -> OracleResult<'_, Filte
             } else {
                 crate::types::ability::SourceExclusion::Include
             },
+        },
+    ))
+}
+
+/// CR 303.4a + CR 702.5a: Optional trailing characteristic qualifier on an
+/// "Enchant <type>" line — "with power 3 or less" (Runner's Bane), "with mana
+/// value 2 or less" (Threads of Disloyalty). The qualifier narrows both the Aura
+/// spell's legal targets and what the Aura may remain attached to; a host that
+/// stops satisfying it is an illegal object for CR 704.5m. Power reads the
+/// current value (CR 208.1); mana value per CR 202.3. The leading space ensures
+/// the qualifier only matches after a preceding type leg.
+pub fn parse_enchant_characteristic_qualifier(input: &str) -> OracleResult<'_, FilterProp> {
+    #[derive(Clone, Copy)]
+    enum Characteristic {
+        Pt(PtStat),
+        ManaValue,
+    }
+    let (input, _) = tag(" with ").parse(input)?;
+    let (input, characteristic) = alt((
+        value(Characteristic::Pt(PtStat::Power), tag("power ")),
+        value(Characteristic::Pt(PtStat::Toughness), tag("toughness ")),
+        value(Characteristic::ManaValue, tag("mana value ")),
+    ))
+    .parse(input)?;
+    let (input, number) = parse_number(input)?;
+    let (input, comparator) = alt((
+        value(Comparator::LE, tag(" or less")),
+        value(Comparator::GE, tag(" or greater")),
+    ))
+    .parse(input)?;
+    let value = QuantityExpr::Fixed {
+        value: number as i32,
+    };
+    Ok((
+        input,
+        match characteristic {
+            Characteristic::Pt(stat) => FilterProp::PtComparison {
+                stat,
+                scope: PtValueScope::Current,
+                comparator,
+                value,
+            },
+            Characteristic::ManaValue => FilterProp::Cmc { comparator, value },
         },
     ))
 }

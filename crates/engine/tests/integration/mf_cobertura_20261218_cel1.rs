@@ -1428,3 +1428,68 @@ fn not_forgotten_puts_the_card_on_top_when_chosen() {
 fn not_forgotten_puts_the_card_on_the_bottom_when_chosen() {
     assert_eq!(not_forgotten(false), (Zone::Library, Some(3), 4, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Runner's Bane — Enchant creature with power 3 or less.
+// ---------------------------------------------------------------------------
+
+const RUNNERS_BANE: &str = "Enchant creature with power 3 or less\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature doesn't untap during its controller's untap step.";
+
+/// P0 conjura Runner's Bane (de graça) mirando uma criatura de P1 com poder
+/// `power`. Se `pump`, depois conjura "+2/+0" na criatura encantada. Devolve se
+/// o alvo foi aceito, se a criatura ficou virada e a zona final da aura.
+fn runners_bane(power: i32, pump: bool) -> (bool, bool, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let creature = s.add_creature(P1, "Corredor", power, 4).id();
+    let aura = s
+        .add_spell_to_hand(P0, "Runner's Bane", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant"], RUNNERS_BANE)
+        .id();
+    let growth = s
+        .add_spell_to_hand(P0, "Impulso", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Target creature gets +2/+0 until end of turn.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    let accepted = runner
+        .cast(aura)
+        .target_object(creature)
+        .try_resolve()
+        .is_ok();
+    if accepted && pump {
+        runner.cast(growth).target_object(creature).resolve();
+    }
+    let st = runner.state();
+    (
+        accepted,
+        st.objects[&creature].tapped,
+        st.objects[&aura].zone,
+    )
+}
+
+/// CR 303.4a + CR 702.5a: poder 3 é alvo legal; a aura entra e vira a criatura.
+#[test]
+fn runners_bane_enchants_a_creature_with_power_three() {
+    assert_eq!(runners_bane(3, false), (true, true, Zone::Battlefield));
+}
+
+/// Controle: poder 4 não é alvo legal e a aura fica na mão.
+#[test]
+fn runners_bane_cannot_target_a_creature_with_power_four() {
+    assert_eq!(runners_bane(4, false), (false, false, Zone::Hand));
+}
+
+/// CR 704.5m: com o poder levado a 5, a criatura deixa de ser legal e a aura
+/// vai para o cemitério.
+#[test]
+fn runners_bane_falls_off_when_the_power_grows() {
+    assert_eq!(runners_bane(3, true), (true, true, Zone::Graveyard));
+}

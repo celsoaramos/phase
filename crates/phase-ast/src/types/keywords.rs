@@ -3154,9 +3154,11 @@ fn parse_enchant_target(s: &str) -> Option<TargetFilter> {
     use super::text_grammar::parse_zone_filter;
     use super::text_grammar::OracleResult;
     use super::text_grammar::{
-        parse_enchant_attachment_qualifier, parse_enchant_controller_suffix,
-        parse_enchant_player_base, parse_enchant_qualified_type_leg,
+        parse_enchant_attachment_qualifier, parse_enchant_characteristic_qualifier,
+        parse_enchant_controller_suffix, parse_enchant_player_base,
+        parse_enchant_qualified_type_leg,
     };
+    use nom::branch::alt;
     use nom::bytes::complete::tag;
     use nom::combinator::opt;
     use nom::sequence::preceded;
@@ -3224,7 +3226,14 @@ fn parse_enchant_target(s: &str) -> Option<TargetFilter> {
     // CR 303.4 + CR 702.5a: Optional trailing attachment qualifier — "with
     // another Aura attached to it" (Daybreak Coronet) narrows the legal target
     // set to objects that already carry an attachment of the named kind.
-    let (rest, attachment) = opt(parse_enchant_attachment_qualifier).parse(rest).ok()?;
+    // CR 303.4a + CR 702.5a: or a characteristic qualifier — "with power 3 or
+    // less" (Runner's Bane), "with mana value 2 or less" (Threads of Disloyalty).
+    let (rest, attachment) = opt(alt((
+        parse_enchant_attachment_qualifier,
+        parse_enchant_characteristic_qualifier,
+    )))
+    .parse(rest)
+    .ok()?;
     let (rest, without_keyword) = match super::text_grammar::parse_without_keyword_suffix(rest) {
         Some((props, consumed)) => (&rest[consumed..], props),
         None => (rest, Vec::new()),
@@ -6221,6 +6230,54 @@ mod tests {
             assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
             assert_eq!(tf.properties, vec![prop], "{phrase}");
         }
+    }
+
+    /// CR 303.4a + CR 702.5a: a trailing characteristic qualifier narrows the
+    /// creature leg — "with power 3 or less" (Runner's Bane), "with mana value 2
+    /// or less" (Threads of Disloyalty), and the "or greater" direction.
+    #[test]
+    fn parse_enchant_creature_with_characteristic_qualifier() {
+        use super::super::ability::{Comparator, PtStat, PtValueScope, QuantityExpr};
+        let fixed = |value| QuantityExpr::Fixed { value };
+        for (phrase, prop) in [
+            (
+                "Enchant:creature with power 3 or less",
+                FilterProp::PtComparison {
+                    stat: PtStat::Power,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::LE,
+                    value: fixed(3),
+                },
+            ),
+            (
+                "Enchant:creature with toughness 4 or greater",
+                FilterProp::PtComparison {
+                    stat: PtStat::Toughness,
+                    scope: PtValueScope::Current,
+                    comparator: Comparator::GE,
+                    value: fixed(4),
+                },
+            ),
+            (
+                "Enchant:creature with mana value 2 or less",
+                FilterProp::Cmc {
+                    comparator: Comparator::LE,
+                    value: fixed(2),
+                },
+            ),
+        ] {
+            let Keyword::Enchant(TargetFilter::Typed(tf)) = Keyword::from_str(phrase).unwrap()
+            else {
+                panic!("expected typed Enchant for {phrase}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature], "{phrase}");
+            assert_eq!(tf.properties, vec![prop], "{phrase}");
+        }
+        // A qualifier with no comparator suffix is not an Enchant restriction.
+        assert!(!matches!(
+            Keyword::from_str("Enchant:creature with power 3"),
+            Ok(Keyword::Enchant(_))
+        ));
     }
 
     #[test]
