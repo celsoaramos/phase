@@ -51,10 +51,10 @@ use super::swallow_evidence::UnitEvidence;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, CastManaObjectScope,
     CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipRun,
-    CombatRelationSubject, Comparator, ContinuousModification, CopyManaValueLimit,
-    CopyRetargetPermission, DamageModification, DelayedTriggerCondition, Duration, Effect,
-    FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope, ParsedCondition,
-    PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
+    CombatRelationSubject, Comparator, ContinuousModification, CopyCastObligation,
+    CopyManaValueLimit, CopyRetargetPermission, DamageModification, DelayedTriggerCondition,
+    Duration, Effect, FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope,
+    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
     ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellStackToGraveyardReplacement,
     StaticCondition, StaticDefinition, TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution,
     TriggerCondition, TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling,
@@ -3201,6 +3201,7 @@ fn copy_cast_exile_quantifier<'a>(cleaned: &'a str, parsed: &ParsedAbilities) ->
         cost,
         count: None,
         constraint: None,
+        ..
     } = &*consumer.effect
     else {
         return None;
@@ -6282,6 +6283,12 @@ fn detect_condition_if(
                 | Effect::RollDie { .. }
                 | Effect::ForceBlock { .. }
                 | Effect::ForceAttack { .. }
+                // CR 608.2d: "cast the copies if able" is the mandatory-cast
+                // obligation carried on the copy cast itself.
+                | Effect::CastCopyOfCard {
+                    obligation: CopyCastObligation::IfAble,
+                    ..
+                }
         )
     }) {
         return;
@@ -16452,6 +16459,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     #[test]
     fn effect_has_internal_optionality_cast_copy_of_card() {
         let effect = Effect::CastCopyOfCard {
+            obligation: crate::types::ability::CopyCastObligation::May,
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),
             },
@@ -20530,6 +20538,7 @@ mod detect_condition_if_replacement_exemption_tests {
         parsed_with_host_and_gains_rider(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::CastCopyOfCard {
+                obligation: CopyCastObligation::May,
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
                 },

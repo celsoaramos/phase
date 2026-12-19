@@ -457,3 +457,104 @@ fn jade_orb_non_dragon_gets_nothing() {
     assert_eq!(counters, 0);
     assert!(!hexproof);
 }
+
+// ---------------------------------------------------------------------------
+// Spelltwine
+// ---------------------------------------------------------------------------
+
+const SPELLTWINE: &str = "Exile target instant or sorcery card from your graveyard and target instant or sorcery card from an opponent's graveyard. Copy those cards. Cast the copies if able without paying their mana costs. Exile Spelltwine.";
+
+/// P0 conjura Spelltwine com um feitiço "ganhe 3 vidas" no próprio cemitério e
+/// uma mágica instantânea "compre dois cards" no cemitério de P1. `decline`
+/// tenta recusar a conjuração das cópias. Devolve (vida ganha, cards comprados,
+/// zonas dos dois cards e da Spelltwine).
+fn spelltwine(decline: bool) -> (i32, usize, Zone, Zone, Zone) {
+    spelltwine_with(SPELLTWINE, decline)
+}
+
+fn spelltwine_with(oracle: &str, decline: bool) -> (i32, usize, Zone, Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let twine = s
+        .add_spell_to_hand_from_oracle(P0, "Spelltwine", false, oracle)
+        .with_mana_cost(free())
+        .id();
+    let mine = {
+        let mut b = s.add_spell_to_graveyard(P0, "Bênção", false);
+        b.from_oracle_text("You gain 3 life.");
+        b.id()
+    };
+    let theirs = {
+        let mut b = s.add_spell_to_graveyard(P1, "Estudo", true);
+        b.from_oracle_text("Draw two cards.");
+        b.id()
+    };
+    let mut runner = s.build();
+    let life = runner.state().players[0].life;
+    let hand = runner.state().players[0].hand.len();
+    cast(&mut runner, twine).expect("conjura Spelltwine");
+    let (a, b) = (
+        engine::types::ability::TargetRef::Object(mine),
+        engine::types::ability::TargetRef::Object(theirs),
+    );
+    drive(&mut runner, |_, actions| {
+        let pick = actions.iter().find(|act| match act {
+            GameAction::ChooseTarget { target: Some(t) } => *t == a || *t == b,
+            GameAction::SelectTargets { targets } => targets.contains(&a) || targets.contains(&b),
+            _ => false,
+        });
+        if pick.is_some() {
+            return pick.cloned();
+        }
+        // Cópias a conjurar: todas, ou nenhuma se `decline`.
+        actions
+            .iter()
+            .filter_map(|act| match act {
+                GameAction::SelectCards { cards } => Some((cards.len(), act)),
+                _ => None,
+            })
+            .max_by_key(|(n, _)| if decline { usize::MAX - n } else { *n })
+            .map(|(_, act)| act.clone())
+    });
+    (
+        runner.state().players[0].life - life,
+        runner.state().players[0].hand.len() + 1 - hand,
+        zone(&runner, mine),
+        zone(&runner, theirs),
+        zone(&runner, twine),
+    )
+}
+
+/// CR 707.12: as duas cópias são conjuradas e resolvem; os originais ficam no
+/// exílio e a Spelltwine também.
+#[test]
+fn spelltwine_casts_both_copies() {
+    let (gained, drawn, mine, theirs, twine) = spelltwine(false);
+    assert_eq!(gained, 3, "a cópia de \"ganhe 3 vidas\" resolveu");
+    assert_eq!(
+        drawn, 2,
+        "a cópia de \"compre dois cards\" resolveu para P0"
+    );
+    assert_eq!(
+        (mine, theirs, twine),
+        (Zone::Exile, Zone::Exile, Zone::Exile)
+    );
+}
+
+/// CR 707.12: "if able" — conjurar as cópias é obrigatório; recusar não é opção.
+#[test]
+fn spelltwine_copies_are_cast_even_when_declining() {
+    let (gained, drawn, _, _, _) = spelltwine(true);
+    assert_eq!((gained, drawn), (3, 2));
+}
+
+/// Controle (CR 707.12a): com "you may cast the copies" a escolha continua
+/// livre — recusar não conjura nenhuma cópia.
+#[test]
+fn copies_may_be_declined_without_if_able() {
+    let may = SPELLTWINE.replace("Cast the copies if able", "You may cast the copies");
+    let (gained, drawn, _, _, _) = spelltwine_with(&may, true);
+    assert_eq!((gained, drawn), (0, 0));
+}

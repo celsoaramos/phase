@@ -1201,6 +1201,26 @@ pub struct KeeperCounterMark {
     pub count: QuantityExpr,
 }
 
+/// CR 707.12a + CR 608.2d: whether an effect that has its controller cast
+/// copies of cards leaves each cast to the player's choice ("you may cast the
+/// copies") or requires every castable copy to be cast ("cast the copies if
+/// able", Spelltwine).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CopyCastObligation {
+    /// CR 707.12a: the player chooses individually whether to cast each copy.
+    #[default]
+    May,
+    /// CR 608.2d: the instruction is mandatory; only a copy that can't be cast
+    /// is left uncast.
+    IfAble,
+}
+
+impl CopyCastObligation {
+    pub fn is_may(&self) -> bool {
+        matches!(self, Self::May)
+    }
+}
+
 /// Additional selection constraints for tracked-set card picks during resolution.
 ///
 /// Internally tagged (`{ "type": "DistinctCardTypes", "categories": [...] }`) to
@@ -26687,6 +26707,10 @@ pub enum Effect {
         /// `WaitingFor::ChooseFromZoneChoice` that offers the copies.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<ChooseFromZoneConstraint>,
+        /// CR 707.12a + CR 608.2d: "you may cast" (the default) versus "cast
+        /// the copies if able".
+        #[serde(default, skip_serializing_if = "CopyCastObligation::is_may")]
+        obligation: CopyCastObligation,
     },
     /// CR 707.2 / CR 707.5: Create a token that's a copy of a permanent.
     /// Copies copiable characteristics (name, mana cost, color, types, P/T, abilities, keywords)

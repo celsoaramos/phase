@@ -23,13 +23,14 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let (target_filter, cost, count, constraint) = match &ability.effect {
+    let (target_filter, cost, count, constraint, obligation) = match &ability.effect {
         Effect::CastCopyOfCard {
             target,
             cost,
             count,
             constraint,
-        } => (target, cost, count, constraint),
+            obligation,
+        } => (target, cost, count, constraint, *obligation),
         _ => return Err(EffectError::MissingParam("CastCopyOfCard".to_string())),
     };
 
@@ -76,7 +77,10 @@ pub fn resolve(
             .filter(|id| copy_castable_from_original_zone(state, *id, ability.controller))
             .collect();
 
-        if !source_ids.is_empty() {
+        // CR 608.2d: "cast the copies if able" with no cap or set bound leaves
+        // nothing to choose — every castable copy is cast below.
+        let choice_needed = obligation.is_may() || count.is_some() || constraint.is_some();
+        if choice_needed && !source_ids.is_empty() {
             // CR 707.12a: "you may cast UP TO N of the copies" caps how many of
             // the copies may be cast. `count: None` (the 13 existing cards) means
             // every copy may be cast. The choice is always `up_to` (the player
@@ -98,6 +102,7 @@ pub fn resolve(
                 // chosen copies (explicit targets) must not re-apply it.
                 count: None,
                 constraint: None,
+                obligation,
             };
             resume.sub_ability = None;
             // CR 707.12a: under a "copy that card N times" loop the
@@ -110,7 +115,9 @@ pub fn resolve(
                 player: ability.controller,
                 cards: source_ids,
                 count: choose,
-                up_to: true,
+                // CR 707.12a: a "may" cast is chosen copy by copy; CR 608.2d: an
+                // "if able" cast with a cap must fill it.
+                up_to: obligation.is_may(),
                 // CR 707.12a + CR 202.3: "with total mana value N or less" bounds
                 // the chosen SET of copies (Uldaros Theorix).
                 constraint: constraint.clone(),
@@ -154,6 +161,7 @@ pub fn resolve(
                 cost: cost.clone(),
                 count: None,
                 constraint: None,
+                obligation,
             };
             resume.sub_ability = None;
             // The rest of this iteration only (see the choice resume above).
