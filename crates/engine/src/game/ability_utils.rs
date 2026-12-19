@@ -10156,19 +10156,33 @@ pub(crate) fn per_player_target_fanout_population(
     }
 
     // Shape B preserves the legacy opponent-only repeat with an implicit controller.
+    // CR 102.2 + CR 122.1: the population may also be a qualified subset of the
+    // opponents ("for each opponent who has three or more poison counters" —
+    // Geth's Summons); `per_player_fanout_players` then seats only its members.
     match (controller, maximum, ability.repeat_for.as_ref()) {
         (
             None | Some(ControllerRef::You),
             Some(QuantityExpr::Fixed { value: 1 }),
             Some(QuantityExpr::Ref {
-                qty:
-                    QuantityRef::PlayerCount {
-                        filter: population @ PlayerFilter::Opponent,
-                    },
+                qty: QuantityRef::PlayerCount { filter: population },
             }),
-        ) => Some(population),
+        ) if is_opponent_fanout_population(population) => Some(population),
         _ => None,
     }
+}
+
+/// CR 102.2: a Shape B fanout population is the opponents, or a subset of them
+/// selected by a per-candidate attribute (`PlayerFilter::PlayerAttribute` with
+/// the opponent relation).
+fn is_opponent_fanout_population(population: &PlayerFilter) -> bool {
+    matches!(
+        population,
+        PlayerFilter::Opponent
+            | PlayerFilter::PlayerAttribute {
+                relation: crate::types::ability::PlayerRelation::Opponent,
+                ..
+            }
+    )
 }
 
 /// CR 115.1: Order the available seats for presentation, active seat first.
@@ -10178,10 +10192,19 @@ fn per_player_fanout_players(state: &GameState, ability: &ResolvedAbility) -> Ve
     let Some(population) = per_player_target_fanout_population(ability) else {
         return Vec::new();
     };
+    // CR 102.2 + CR 122.1: a qualified population seats only the players it
+    // counts, read through the same authority as its `PlayerCount`.
+    let members = match population {
+        PlayerFilter::All | PlayerFilter::Opponent => None,
+        qualified => Some(super::quantity::player_count_matching_ids_for_ability(
+            state, qualified, ability,
+        )),
+    };
     players::apnap_order_from(state, None, ability.controller)
         .into_iter()
         .filter(|&id| {
             (*population == PlayerFilter::All || id != ability.controller)
+                && members.as_ref().is_none_or(|members| members.contains(&id))
                 && players::player_exists_for_choice(state, id)
         })
         .collect()
@@ -10362,6 +10385,25 @@ fn collect_per_player_target_fanout_slots(
     }
 
     Ok(())
+}
+
+/// CR 115.1 + CR 601.2c: how many announcement slots a per-player fanout node
+/// contributes — a player header and an object slot per seated player, with
+/// the seats `collect_per_player_target_fanout_slots` builds (an optional
+/// fanout omits a seat whose object pool is empty).
+fn per_player_fanout_announced_slot_count(state: &GameState, ability: &ResolvedAbility) -> usize {
+    let Some(object_filter) = per_player_fanout_object_filter(ability) else {
+        return 0;
+    };
+    per_player_fanout_players(state, ability)
+        .into_iter()
+        .filter(|&player| {
+            !ability.targeting_is_optional()
+                || !legal_object_targets_for_fanout_seat(state, ability, &object_filter, player)
+                    .is_empty()
+        })
+        .count()
+        * 2
 }
 
 fn collect_per_player_target_fanout_specs(
@@ -13413,6 +13455,33 @@ fn assign_selected_slots_recursive(
     // with `collect_target_slots_inner`: a chosen-group reader has no new
     // announcement-time target slot.
     if ability.reads_chosen_group.is_some() {
+        assign_sub_chain_selected_slots(state, ability, selected_slots, next_slot, announced)?;
+        return Ok(());
+    }
+
+    // CR 115.1 + CR 601.2c: a per-player fanout below the chain root ("Corrupted
+    // — For each opponent who has three or more poison counters ..., put up to
+    // one target creature card from that player's graveyard" — Geth's Summons)
+    // consumes its header and object slots here, exactly as the root fanout
+    // stores them; a declined optional object slot stores nothing.
+    if per_player_target_fanout_population(ability).is_some() {
+        for _ in 0..per_player_fanout_announced_slot_count(state, ability) {
+            let Some(selected_slot) = selected_slots.get(*next_slot) else {
+                return Err(EngineError::InvalidAction(
+                    "Missing target selection".to_string(),
+                ));
+            };
+            match selected_slot {
+                Some(target) => ability.push_chosen_target(target.clone()),
+                None if ability.targeting_is_optional() => {}
+                None => {
+                    return Err(EngineError::InvalidAction(
+                        "Missing required target".to_string(),
+                    ));
+                }
+            }
+            *next_slot += 1;
+        }
         assign_sub_chain_selected_slots(state, ability, selected_slots, next_slot, announced)?;
         return Ok(());
     }

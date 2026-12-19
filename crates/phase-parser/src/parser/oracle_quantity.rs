@@ -1783,8 +1783,18 @@ fn parse_for_each_opponent_player_attribute_clause(clause: &str) -> Option<Quant
             map(parse_battlefield_entries_attr_clause, |(a, n)| {
                 (a, Comparator::GE, QuantityExpr::Fixed { value: n })
             }),
+            // CR 122.1: "who has three or more poison counters" (Geth's
+            // Summons) — the player-counter predicate the "the number of
+            // opponents who have …" population already reads.
+            map(parse_player_counter_attr_clause, |(a, n)| {
+                (a, Comparator::GE, QuantityExpr::Fixed { value: n })
+            }),
         ))
         .parse(input)?;
+        // CR 601.2c: "as you cast this spell" states when the population is
+        // read — while the spell is cast, which is when a per-opponent target
+        // fanout announces its seats from this very count.
+        let (input, _) = opt(tag(" as you cast this spell")).parse(input)?;
         Ok((input, (relation, attr, comparator, value_expr)))
     })?;
     if !rest.is_empty() || relation != PlayerRelation::Opponent {
@@ -10923,6 +10933,36 @@ mod tests {
                     value: Box::new(QuantityExpr::Fixed { value: 1 }),
                 },
             })
+        );
+    }
+
+    /// CR 122.1 + CR 601.2c: "for each opponent who has three or more poison
+    /// counters [as you cast this spell]" (Geth's Summons) lowers to the same
+    /// `PlayerCounter` population the "the number of opponents who have …"
+    /// count reads; the cast-time rider is read as the population's timing.
+    #[test]
+    fn for_each_opponent_player_counter_lowers_to_ge_player_count() {
+        use crate::types::player::PlayerCounterKind;
+        let expected = Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::PlayerAttribute {
+                relation: PlayerRelation::Opponent,
+                attr: Box::new(QuantityRef::PlayerCounter {
+                    kind: PlayerCounterKind::Poison,
+                    scope: CountScope::ScopedPlayer,
+                }),
+                comparator: Comparator::GE,
+                value: Box::new(QuantityExpr::Fixed { value: 3 }),
+            },
+        });
+        assert_eq!(
+            parse_for_each_clause("opponent who has three or more poison counters"),
+            expected
+        );
+        assert_eq!(
+            parse_for_each_clause(
+                "opponent who has three or more poison counters as you cast this spell"
+            ),
+            expected
         );
     }
 

@@ -1027,3 +1027,74 @@ fn ashiok_ultimate_ignores_face_down_or_own_exiled_cards() {
     assert_eq!(ashiok_ultimate(P1, true), (0, Zone::Exile));
     assert_eq!(ashiok_ultimate(P0, false), (0, Zone::Exile));
 }
+
+// ---------------------------------------------------------------------------
+// Geth's Summons — Corrupted: for each opponent who has three or more poison
+// counters as you cast this spell, put up to one target creature card from that
+// player's graveyard onto the battlefield under your control.
+// ---------------------------------------------------------------------------
+
+const GETHS_SUMMONS: &str = "Return up to one target creature card from your graveyard to the battlefield.\nCorrupted — For each opponent who has three or more poison counters as you cast this spell, put up to one target creature card from that player's graveyard onto the battlefield under your control.";
+
+/// P1 tem `poison` marcadores de veneno e uma criatura no cemitério; P0
+/// conjura Geth's Summons escolhendo essa criatura sempre que oferecida.
+/// Devolve a zona e o controlador finais da criatura de P1.
+fn geths_summons(poison: u32) -> (Zone, PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let summons = s
+        .add_spell_to_hand_from_oracle(P0, "Geth's Summons", false, GETHS_SUMMONS)
+        .with_mana_cost(free())
+        .id();
+    let theirs = s.add_creature_to_graveyard(P1, "Zumbi Alheio", 3, 3).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    assert!(try_cast(&mut runner, summons), "conjura Geth's Summons");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { selection, .. }
+                if selection
+                    .current_legal_targets
+                    .contains(&engine::types::ability::TargetRef::Object(theirs)) =>
+            {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(theirs)),
+                }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{theirs:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let obj = &runner.state().objects[&theirs];
+    (obj.zone, obj.controller)
+}
+
+/// CR 102.2 + CR 122.1: com três venenos, P1 entra na população e a criatura
+/// do cemitério dele vem para o campo sob o controle de P0.
+#[test]
+fn geths_summons_corrupted_steals_from_a_poisoned_opponent() {
+    assert_eq!(geths_summons(3), (Zone::Battlefield, P0));
+}
+
+/// Controle: com dois venenos, não há alvo no cemitério de P1.
+#[test]
+fn geths_summons_ignores_an_opponent_below_three_poison() {
+    assert_eq!(geths_summons(2), (Zone::Graveyard, P1));
+}
