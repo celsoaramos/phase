@@ -44133,8 +44133,24 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 /// class is not Invoke-Calamity-only.
 fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)> {
     type E<'a> = OracleError<'a>;
-    let instant = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant));
-    let sorcery = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery));
+    // CR 105.2 + CR 118.9: an optional color adjective narrows every candidate
+    // ("cast any number of red instant and/or sorcery cards from your
+    // graveyard" — Chandra Ablaze).
+    let (input, color) = opt(terminated(
+        crate::types::text_grammar::parse_color_property,
+        tag::<_, _, E>(" "),
+    ))
+    .parse(input)
+    .ok()?;
+    let typed = |type_filter: Option<TypeFilter>| {
+        let typed = type_filter.map_or_else(TypedFilter::default, TypedFilter::new);
+        TargetFilter::Typed(match &color {
+            Some(prop) => typed.properties(vec![prop.clone()]),
+            None => typed,
+        })
+    };
+    let instant = || typed(Some(TypeFilter::Instant));
+    let sorcery = || typed(Some(TypeFilter::Sorcery));
     let both = || TargetFilter::Or {
         filters: vec![instant(), sorcery()],
     };
@@ -44158,11 +44174,16 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     // than by this filter. Consumes the noun itself, plurals first; the zone
     // tail's leading-space tag is the word-boundary check, so anything else
     // fails closed back to the tail-branch refusal.
+    let any = if color.is_some() {
+        typed(None)
+    } else {
+        TargetFilter::Any
+    };
     alt((
-        value(TargetFilter::Any, tag::<_, _, E>("spells")),
-        value(TargetFilter::Any, tag("spell")),
-        value(TargetFilter::Any, tag("cards")),
-        value(TargetFilter::Any, tag("card")),
+        value(any.clone(), tag::<_, _, E>("spells")),
+        value(any.clone(), tag("spell")),
+        value(any.clone(), tag("cards")),
+        value(any, tag("card")),
     ))
     .parse(input)
     .ok()

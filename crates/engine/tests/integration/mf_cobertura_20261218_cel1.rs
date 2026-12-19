@@ -588,3 +588,94 @@ fn drana_never_returns_a_legendary_creature() {
     let (zone, counters, vampire, _) = drana(false);
     assert_eq!((zone, counters, vampire), (Zone::Graveyard, 0, false));
 }
+
+// ---------------------------------------------------------------------------
+// Chandra Ablaze — [−7]: Cast any number of red instant and/or sorcery cards
+// from your graveyard without paying their mana costs.
+// ---------------------------------------------------------------------------
+
+const CHANDRA_ABLAZE: &str = "[+1]: Discard a card. If a red card is discarded this way, Chandra deals 4 damage to any target.\n[−2]: Each player discards their hand, then draws three cards.\n[−7]: Cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs.";
+
+/// Ativa o −7 com uma mágica azul no cemitério e, se `with_red`, também um
+/// instantâneo vermelho. Cada mágica compra uma carta; devolve quantas cartas
+/// P0 ganhou na mão e a zona final da mágica azul.
+fn chandra_ablaze_ultimate(with_red: bool) -> (usize, Zone) {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let costly = |shard| ManaCost::Cost {
+        shards: vec![shard, shard],
+        generic: 2,
+    };
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chandra = s
+        .add_planeswalker_from_oracle(P0, "Chandra Ablaze", "Chandra", 7, CHANDRA_ABLAZE)
+        .id();
+    if with_red {
+        s.add_spell_to_graveyard(P0, "Faísca", true)
+            .with_mana_cost(costly(ManaCostShard::Red))
+            .with_color(vec![ManaColor::Red])
+            .from_oracle_text("Draw a card.");
+    }
+    let blue = s
+        .add_spell_to_graveyard(P0, "Estudo Azul", false)
+        .with_mana_cost(costly(ManaCostShard::Blue))
+        .with_color(vec![ManaColor::Blue])
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chandra,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Prefere conjurar tudo o que for oferecido, inclusive a azul.
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{blue:?}")))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("selection: Some("))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) - before,
+        runner.state().objects[&blue].zone,
+    )
+}
+
+/// CR 105.2 + CR 118.9: o −7 conjura de graça o instantâneo vermelho do
+/// cemitério (compra 1); a mágica azul não é elegível.
+#[test]
+fn chandra_ablaze_ultimate_casts_only_red_spells_for_free() {
+    assert_eq!(chandra_ablaze_ultimate(true), (1, Zone::Graveyard));
+}
+
+/// Controle: só com a mágica azul no cemitério, nada é conjurado.
+#[test]
+fn chandra_ablaze_ultimate_ignores_non_red_cards() {
+    assert_eq!(chandra_ablaze_ultimate(false), (0, Zone::Graveyard));
+}
+
