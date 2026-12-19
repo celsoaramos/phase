@@ -122408,3 +122408,48 @@ fn pay_mana_for_each_population_scales_the_cost() {
     let (_, scale) = pay_of("You may pay {2}.");
     assert_eq!(scale, None, "a bare mana payment is not scaled");
 }
+
+/// CR 608.2c + CR 705.2: a coin-flip outcome that chooses a player keeps the
+/// next sentence's "that player" inside the outcome (Goblin Festival). Read
+/// outside it, "that player" bound the damage target's controller. Paired
+/// control: an outcome without a player choice leaves the next sentence as a
+/// separate instruction.
+#[test]
+fn coin_flip_outcome_choosing_a_player_absorbs_the_that_player_sentence() {
+    let def = parse_effect_chain(
+        "Flip a coin. If you lose the flip, choose one of your opponents. That player gains control of ~.",
+        AbilityKind::Spell,
+    );
+    let flip = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+        .find_map(|node| match &*node.effect {
+            Effect::FlipCoins { lose_effect, .. } => Some(lose_effect.clone()),
+            _ => None,
+        })
+        .flatten()
+        .unwrap_or_else(|| panic!("expected a lose branch: {def:#?}"));
+    let in_branch = std::iter::successors(Some(&*flip), |node| node.sub_ability.as_deref())
+        .any(|node| matches!(&*node.effect, Effect::GiveControl { .. }));
+    assert!(
+        in_branch,
+        "the hand-over belongs to the lose branch: {flip:#?}"
+    );
+    let outside = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+        .any(|node| matches!(&*node.effect, Effect::GiveControl { .. }));
+    assert!(!outside, "no hand-over outside the branch: {def:#?}");
+
+    let control = parse_effect_chain(
+        "Flip a coin. If you lose the flip, sacrifice ~. That player draws a card.",
+        AbilityKind::Spell,
+    );
+    let flip = std::iter::successors(Some(&control), |node| node.sub_ability.as_deref())
+        .find_map(|node| match &*node.effect {
+            Effect::FlipCoins { lose_effect, .. } => lose_effect.clone(),
+            _ => None,
+        })
+        .expect("lose branch");
+    assert!(
+        !std::iter::successors(Some(&*flip), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::Draw { .. })),
+        "without a player choice the next sentence stays outside: {flip:#?}"
+    );
+}

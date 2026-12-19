@@ -127,6 +127,15 @@ pub(super) fn definition_targets_self_source(def: &AbilityDefinition) -> bool {
     matches!(def.effect.target_filter(), Some(TargetFilter::SelfRef))
 }
 
+/// CR 608.2c: True when some instruction of an ability chain chooses a player
+/// (`Effect::Choose` over a player-valued choice) — the antecedent a following
+/// "that player" names.
+pub(super) fn definition_chooses_player(def: &AbilityDefinition) -> bool {
+    std::iter::successors(Some(def), |node| node.sub_ability.as_deref()).any(|node| {
+        matches!(&*node.effect, Effect::Choose { choice_type, .. } if choice_type.chooses_player())
+    })
+}
+
 /// CR 608.2c: True when a `QuantityExpr` is a bare reference to the
 /// immediately-preceding instruction's amount (`EventContextAmount`) — the
 /// runtime binding for the "that much" / "that many" anaphor. Used to detect a

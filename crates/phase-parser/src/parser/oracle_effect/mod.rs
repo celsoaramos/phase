@@ -50,7 +50,7 @@ pub(super) use lower::{
 use lower::{
     absorb_trailing_rounding_suffix, apply_where_x_ability_expression,
     apply_where_x_quantity_expression, compute_sentence_leading_duration, compute_sentence_where_x,
-    consolidate_die_and_coin_defs, definition_targets_self_source,
+    consolidate_die_and_coin_defs, definition_chooses_player, definition_targets_self_source,
     extract_deal_damage_multi_target, extract_double_counter_multi_target,
     extract_put_counter_multi_target, extract_remove_counter_multi_target,
     extract_switch_pt_multi_target, for_each_continuation_step_mut,
@@ -59238,18 +59238,18 @@ fn parse_effect_chain_ir_body(
 
         if let Some((result, effect_text)) = imperative::try_parse_coin_flip_branch(normalized_text)
         {
-            let mut branch_def = {
-                // CR 608.2c: this fold precedes chunk_ctx's chosen-player
-                // seeding. Carry the enclosing choice into the nested parse,
-                // restoring the caller's scope when that one parse returns.
-                //
-                // The count travels with the scope: a player chosen inside the
-                // branch is appended after the enclosing choices at runtime, so
-                // its `ChosenPlayer` index must start after them.
+            // CR 608.2c: this fold precedes chunk_ctx's chosen-player
+            // seeding. Carry the enclosing choice into the nested parse,
+            // restoring the caller's scope when that one parse returns.
+            //
+            // The count travels with the scope: a player chosen inside the
+            // branch is appended after the enclosing choices at runtime, so
+            // its `ChosenPlayer` index must start after them.
+            let parse_branch = |text: &str, ctx: &mut ParseContext| {
                 let ir = match chain_chosen_player_scope.as_ref() {
                     Some(scope) => ctx.with_player_scope(scope.clone(), |ctx| {
                         parse_effect_chain_ir_with_damage_context(
-                            effect_text,
+                            text,
                             kind,
                             ctx,
                             chain_chosen_player_count,
@@ -59257,7 +59257,7 @@ fn parse_effect_chain_ir_body(
                         )
                     }),
                     None => parse_effect_chain_ir_with_damage_context(
-                        effect_text,
+                        text,
                         kind,
                         ctx,
                         chain_chosen_player_count,
@@ -59266,6 +59266,30 @@ fn parse_effect_chain_ir_body(
                 };
                 lower_effect_chain_ir(&ir)
             };
+            let mut branch_def = parse_branch(effect_text, ctx);
+            // CR 608.2c + CR 705.2: a player the outcome chooses exists only when
+            // that outcome happened, so the next sentence's "that player" (Goblin
+            // Festival: "If you lose the flip, choose one of your opponents. That
+            // player gains control of ~.") continues the same outcome. Read it
+            // inside the branch, where the choice is its antecedent; left outside,
+            // "that player" would bind an unrelated earlier referent.
+            let next_continues_choice = chunks.get(chunk_idx + 1).filter(|next| {
+                let next_lower = next.text.trim().to_lowercase();
+                chunk.boundary_after == Some(ClauseBoundary::Sentence)
+                    && definition_chooses_player(&branch_def)
+                    && tag::<_, _, OracleError<'_>>("that player ")
+                        .parse(next_lower.as_str())
+                        .is_ok()
+            });
+            if let Some(next) = next_continues_choice {
+                let joined = format!(
+                    "{}. {}",
+                    effect_text.trim_end().trim_end_matches('.'),
+                    next.text.trim()
+                );
+                branch_def = parse_branch(&joined, ctx);
+                swallowed_chunk_indices.push(chunk_idx + 1);
+            }
             // CR 608.2c + CR 705.2: the outcomes of one flip are mutually exclusive
             // branches, like an "If …, A on it. Otherwise, B it." pair. When the
             // outcome printed just before this one acted on the source, this
