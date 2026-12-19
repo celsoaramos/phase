@@ -1634,15 +1634,27 @@ fn parse_target_with_referent<'a>(
         // The legs may carry their own possessive qualifiers: "target permanent
         // you control or suspended card you own" (Jhoira's Timebug, CR 108.3 +
         // CR 110.2) — control for the permanent, ownership for the exiled card.
-        if let Ok((rest, (permanent_yours, card_yours))) = (
-            preceded(
-                tag::<_, _, OracleError<'_>>("permanent"),
-                opt(tag(" you control")),
-            ),
-            preceded(tag(" or suspended card"), opt(tag(" you own"))),
+        // The permanent leg may also carry a counter qualifier: "target permanent
+        // with a time counter on it or suspended card" (Timecrafting, CR 122.1).
+        if let Some((rest, (permanent_yours, permanent_counter, card_yours))) = preceded(
+            tag::<_, _, OracleError<'_>>("permanent"),
+            opt(tag(" you control")),
         )
-            .parse(after_target)
-        {
+        .parse(after_target)
+        .ok()
+        .and_then(|(after_permanent, permanent_yours)| {
+            let (permanent_counter, after_qualifier) = match parse_counter_suffix(after_permanent) {
+                Some((prop, consumed)) => (Some(prop), &after_permanent[consumed..]),
+                None => (None, after_permanent),
+            };
+            preceded(
+                tag::<_, _, OracleError<'_>>(" or suspended card"),
+                opt(tag(" you own")),
+            )
+            .parse(after_qualifier)
+            .ok()
+            .map(|(rest, card_yours)| (rest, (permanent_yours, permanent_counter, card_yours)))
+        }) {
             let mut card_props = vec![
                 FilterProp::InZone { zone: Zone::Exile },
                 FilterProp::HasKeywordKind {
@@ -1669,9 +1681,11 @@ fn parse_target_with_referent<'a>(
                         TargetFilter::Typed(TypedFilter {
                             type_filters: vec![TypeFilter::Permanent],
                             controller: permanent_yours.map(|_| ControllerRef::You),
-                            properties: vec![FilterProp::InZone {
+                            properties: std::iter::once(FilterProp::InZone {
                                 zone: Zone::Battlefield,
-                            }],
+                            })
+                            .chain(permanent_counter)
+                            .collect(),
                         }),
                         // CR 702.62b: a suspended card.
                         TargetFilter::Typed(TypedFilter::card().properties(card_props)),

@@ -7360,3 +7360,98 @@ fn liege_of_the_tangle_declined_awakens_nothing() {
     let plain = (false, true, true, false, 0, 0, 0);
     assert_eq!(liege_of_the_tangle(false), vec![plain, plain, plain]);
 }
+
+const TIMECRAFTING: &str = "Choose one —\n• Remove X time counters from target permanent or suspended card.\n• Put X time counters on target permanent with a time counter on it or suspended card.";
+
+/// P0 conjura Timecrafting com X = 2 no modo `mode`. Há um card suspenso com 3
+/// marcadores de tempo, o "Relógio" (permanente com 1 marcador de tempo) e o
+/// "Comum" (permanente sem marcador). O modo 0 mira o card suspenso; o modo 1, o
+/// Relógio. Devolve (marcadores no suspenso, marcadores no Relógio, o Comum foi
+/// oferecido como alvo).
+fn timecrafting(mode: usize) -> (u32, u32, bool) {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let suspended = s
+        .add_spell_to_exile(P0, "Suspensa", false)
+        .with_keyword(Keyword::Suspend {
+            count: 3,
+            cost: ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Red],
+            },
+        })
+        .id();
+    s.with_counter(suspended, CounterType::Time, 3);
+    let clock = s.add_creature(P0, "Relógio", 1, 1).id();
+    s.with_counter(clock, CounterType::Time, 1);
+    let plain = s.add_creature(P0, "Comum", 1, 1).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Timecrafting", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text(TIMECRAFTING)
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, spell), "conjura Timecrafting");
+    let wanted = if mode == 0 { suspended } else { clock };
+    let mut plain_offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } => {
+                plain_offered = engine::ai_support::legal_actions(st).iter().any(|a| {
+                    matches!(a, GameAction::ChooseTarget { target: Some(engine::types::ability::TargetRef::Object(id)) } if *id == plain)
+                });
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(wanted)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let time = |id: &ObjectId| {
+        st.objects[id]
+            .counters
+            .get(&CounterType::Time)
+            .copied()
+            .unwrap_or(0)
+    };
+    (time(&suspended), time(&clock), plain_offered)
+}
+
+/// CR 107.3a + CR 702.62b: o primeiro modo remove X = 2 dos 3 marcadores de
+/// tempo do card suspenso; qualquer permanente é alvo legal.
+#[test]
+fn timecrafting_removes_x_time_counters_from_a_suspended_card() {
+    assert_eq!(timecrafting(0), (1, 1, true));
+}
+
+/// CR 122.1: o segundo modo põe X = 2 marcadores no Relógio. Controle: uma
+/// permanente sem marcador de tempo não é alvo legal desse modo.
+#[test]
+fn timecrafting_puts_x_time_counters_only_on_a_permanent_with_one() {
+    assert_eq!(timecrafting(1), (3, 3, false));
+}
