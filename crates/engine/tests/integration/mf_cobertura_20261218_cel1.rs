@@ -5874,3 +5874,81 @@ fn meticulous_excavation_bounces_a_permanent_without_unearth() {
     assert_eq!(meticulous_excavation(false), (true, false));
 }
 
+// ---------------------------------------------------------------------------
+// Dementia Sliver — All Slivers have "{T}: Choose a card name. Target opponent
+// reveals a card at random from their hand. If that card has the chosen name,
+// that player discards it. Activate only during your turn."
+// ---------------------------------------------------------------------------
+
+const DEMENTIA_SLIVER: &str = "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"";
+
+/// A mão de P1 tem só `card_in_hand`; P0 ativa a habilidade da Dementia Sliver
+/// nomeando "Llanowar Elves". Devolve (cartas na mão de P1, no cemitério de P1).
+fn dementia_sliver(card_in_hand: &str) -> (usize, usize) {
+    use engine::types::ability::ChoiceType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sliver = s
+        .add_creature_from_oracle(P0, "Dementia Sliver", 3, 3, DEMENTIA_SLIVER)
+        .with_subtypes(vec!["Sliver"])
+        .id();
+    s.add_creature_to_hand(P1, card_in_hand, 1, 1);
+    let mut runner = s.build();
+    // The card-name choice validates against the game's name pool.
+    runner.state_mut().all_card_names =
+        std::sync::Arc::from(["Llanowar Elves".to_string(), "Grizzly Bears".to_string()]);
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&sliver).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let index = runner.state().objects[&sliver].abilities.len() - 1;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sliver,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade concedida");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::NamedChoice {
+                choice_type: ChoiceType::CardName { .. },
+                ..
+            } => GameAction::ChooseOption {
+                choice: "Llanowar Elves".to_string(),
+            },
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .find(|a| {
+                    format!("{a:?}").contains("P1") || format!("{a:?}").contains("PlayerId(1)")
+                })
+                .or_else(|| {
+                    engine::ai_support::legal_actions(runner.state())
+                        .into_iter()
+                        .next()
+                })
+                .expect("ação"),
+        };
+        runner.act(action).expect("responde");
+    }
+    let st = runner.state();
+    (st.players[1].hand.len(), st.players[1].graveyard.len())
+}
+
+/// CR 201.4 + CR 201.2a + CR 608.2c: a carta revelada tem o nome escolhido e é descartada.
+#[test]
+fn dementia_sliver_discards_the_revealed_card_with_the_chosen_name() {
+    assert_eq!(dementia_sliver("Llanowar Elves"), (0, 1));
+}
+
+/// Controle: com outro nome, a carta revelada fica na mão.
+#[test]
+fn dementia_sliver_keeps_a_card_with_another_name() {
+    assert_eq!(dementia_sliver("Grizzly Bears"), (1, 0));
+}
+

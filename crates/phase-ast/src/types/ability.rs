@@ -43198,7 +43198,10 @@ pub enum AbilityCondition {
         /// CR 205.3m: Optional subtype constraint on the revealed card (e.g.
         /// Kenessos: "If it's a Kraken, Leviathan, Octopus, or Serpent
         /// creature card"). Evaluated against `last_revealed_ids` alongside
-        /// `card_types`.
+        /// `card_types`. Any object filter reads here; CR 201.4 + CR 201.2a: with no
+        /// `card_types`, `HasChosenName` checks the revealed card's name
+        /// against the name chosen earlier ("if that card has the chosen
+        /// name" — Dementia Sliver).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subtype_filter: Option<Box<TargetFilter>>,
     },

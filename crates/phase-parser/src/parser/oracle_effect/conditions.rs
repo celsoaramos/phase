@@ -10694,6 +10694,27 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
 
     let lower = text.to_lowercase();
 
+    // CR 201.4 + CR 201.2a + CR 608.2c: "that card has the chosen name" — the card just
+    // revealed matches the name chosen earlier in the same ability (Dementia
+    // Sliver, Cursed Scroll, Mise).
+    if let Ok((rest, _)) = (
+        alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
+        tag(" has the chosen name"),
+    )
+        .parse(lower.as_str())
+    {
+        if rest.trim().is_empty() {
+            // The referent is the revealed card, not a target: the condition
+            // reads `last_revealed_ids` through `RevealedHasCardType`, with no
+            // card-type constraint and the chosen-name filter.
+            return Some(AbilityCondition::RevealedHasCardType {
+                card_types: vec![],
+                additional_filter: None,
+                subtype_filter: Some(Box::new(TargetFilter::HasChosenName)),
+            });
+        }
+    }
+
     if let Some(condition) = parse_you_controlled_parent_target_condition(lower.as_str()) {
         return Some(condition);
     }
