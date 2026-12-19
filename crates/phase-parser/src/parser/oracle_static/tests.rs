@@ -46348,13 +46348,19 @@ fn repaired_grammar_neighbours_parse_to_their_meaning_or_an_explicit_gap() {
         gollum.contains(r#""parity":{"type":"SourceChosen"}"#),
         "{gollum}"
     );
-    // Unmodeled riders and targeted fixed-kind adjustments stay explicit gaps.
+    // CR 122.1 + CR 608.2d: a targeted fixed-kind add-or-remove adjustment
+    // targets the permanent and lets the controller pick the direction.
+    let sigurd = parsed_json(
+        "Sigurd, Jarl of Ravensthorpe",
+        "Boast \u{2014} {1}: Put a lore counter on target Saga you control or remove one from it.",
+        "Creature",
+    );
+    assert!(
+        sigurd.contains(r#""adjustment":"AddOrRemove""#) && !sigurd.contains("Unimplemented"),
+        "{sigurd}"
+    );
+    // Unmodeled riders stay explicit gaps.
     for (name, text, card_type) in [
-        (
-            "Sigurd, Jarl of Ravensthorpe",
-            "Boast \u{2014} {1}: Put a lore counter on target Saga you control or remove one from it.",
-            "Creature",
-        ),
         (
             "Discover the Formula",
             "Seek three nonland cards, then nonland cards in your hand perpetually gain \"This spell costs {1} less to cast.\"",
