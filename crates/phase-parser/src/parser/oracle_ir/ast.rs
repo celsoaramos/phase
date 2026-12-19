@@ -602,8 +602,11 @@ pub(crate) enum ContinuationAst {
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.
+    /// `chosen_destination` is `None` when the chosen cards are left where they
+    /// are ("Leave the chosen cards in your graveyard and put the rest into your
+    /// hand").
     ChoicePartitionDestinations {
-        chosen_destination: Zone,
+        chosen_destination: Option<Zone>,
         rest_destination: Zone,
     },
     /// "Put those cards/the chosen cards on top ..." after a search/dig/choice

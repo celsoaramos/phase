@@ -63776,6 +63776,19 @@ fn parse_effect_chain_ir_body(
         // excess-damage redirect) targeting the DealDamage never matches and
         // silently falls back to `Effect::Unimplemented`.
         fn deepest_clause_effect(clause: &ClauseIr) -> Effect {
+            // CR 608.2c: a sentence after "Otherwise, <player> chooses N of them."
+            // continues that branch's choice ("Leave the chosen cards in your
+            // graveyard and put the rest into your hand", Deliver Unto Evil).
+            if let ClauseDisposition::BranchOtherwise {
+                else_def,
+                kind: OtherwiseKind::Bound,
+            } = &clause.disposition
+            {
+                let tail = sequence::deepest_effect(else_def);
+                if matches!(tail, Effect::ChooseFromZone { .. }) {
+                    return tail.clone();
+                }
+            }
             match clause.parsed.sub_ability.as_deref() {
                 Some(sub) => sequence::deepest_effect(sub).clone(),
                 None => clause.parsed.effect.clone(),

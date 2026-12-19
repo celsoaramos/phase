@@ -5972,8 +5972,56 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // Temporal Pilgrim -12 follow-up), so no object target is announced.
     refuse_unsupported_target_opponent_choice(&mut result);
 
+    bind_zone_choice_to_announced_targets(&mut result);
+
     bind_arrival_controller_guards(&mut result, false);
     history_transport.finish(result)
+}
+
+/// CR 601.2c + CR 608.2c + CR 608.2d: "Choose up to four target cards in your
+/// graveyard. … an opponent chooses two of them" (Deliver Unto Evil) — the
+/// counted anaphor names the cards the head announced as targets, which are
+/// still in the zone they were targeted in. The choice reads exactly those
+/// targets (`ParentTargets`, filtered to that zone) instead of the legacy
+/// tracked-set fallback, which could read a set an unrelated earlier
+/// resolution published. Only the instruction right after the announcement is
+/// rebound, or — when that instruction is conditional — its "Otherwise"
+/// branch, whose own instruction never ran.
+#[inline(never)]
+fn bind_zone_choice_to_announced_targets(def: &mut AbilityDefinition) {
+    let Effect::TargetOnly { target } = &*def.effect else {
+        return;
+    };
+    let Some(zone) = target
+        .extract_in_zone()
+        .filter(|zone| *zone != Zone::Battlefield)
+    else {
+        return;
+    };
+    let Some(next) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if let Some(otherwise) = next.else_ability.as_deref_mut() {
+        bind_announced_target_zone_choice(otherwise, zone);
+    }
+    if next.condition.is_none() {
+        bind_announced_target_zone_choice(next, zone);
+    }
+}
+
+fn bind_announced_target_zone_choice(node: &mut AbilityDefinition, announced_zone: Zone) {
+    if let Effect::ChooseFromZone {
+        zone,
+        additional_zones,
+        candidate_source:
+            candidate_source @ crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        ..
+    } = &mut *node.effect
+    {
+        *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::ParentTargets;
+        *zone = announced_zone;
+        additional_zones.clear();
+    }
 }
 
 /// CR 608.2c: install forwarding only once the preceding instruction and its rider

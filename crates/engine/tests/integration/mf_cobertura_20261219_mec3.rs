@@ -494,3 +494,106 @@ fn fumble_without_another_creature_leaves_equipment_unattached() {
         assert_eq!(attached_host(&runner, sword), None);
     }
 }
+
+// ---------------------------------------------------------------------------
+// Deliver Unto Evil
+// ---------------------------------------------------------------------------
+
+const DELIVER_UNTO_EVIL: &str = "Choose up to four target cards in your graveyard. If you control a Bolas planeswalker, return those cards to your hand. Otherwise, an opponent chooses two of them. Leave the chosen cards in your graveyard and put the rest into your hand.\nExile Deliver Unto Evil.";
+
+/// P0 conjura Deliver Unto Evil mirando `targets` cartas do próprio cemitério
+/// (há sempre uma carta a mais, fora dos alvos). Com `bolas`, P0 controla um
+/// planeswalker Bolas. P1 escolhe as duas primeiras cartas-alvo. Devolve a
+/// zona de cada carta do cemitério (alvos primeiro, a extra por último) e a
+/// zona da própria mágica.
+fn deliver_unto_evil(targets: usize, bolas: bool) -> (Vec<Zone>, Zone) {
+    deliver_with(DELIVER_UNTO_EVIL, targets, bolas)
+}
+
+fn deliver_with(oracle: &str, targets: usize, bolas: bool) -> (Vec<Zone>, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let cards: Vec<ObjectId> = (0..=targets)
+        .map(|i| {
+            s.add_creature_to_graveyard(P0, &format!("Carta {i}"), 2, 2)
+                .id()
+        })
+        .collect();
+    if bolas {
+        s.add_planeswalker_from_oracle(P0, "Bolas Teste", "Bolas", 5, "+1: You gain 1 life.");
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Deliver Unto Evil", false, oracle)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    let _ = runner
+        .cast(spell)
+        .target_objects(&cards[..targets])
+        .commit();
+    let chosen: Vec<ObjectId> = cards.iter().take(2).copied().collect();
+    drive(&mut runner, |_, actions| {
+        actions
+            .iter()
+            .find(|a| matches!(a, GameAction::SelectCards { cards } if *cards == chosen))
+            .cloned()
+    });
+    let zones = cards
+        .iter()
+        .map(|id| runner.state().objects[id].zone)
+        .collect();
+    (zones, runner.state().objects[&spell].zone)
+}
+
+#[test]
+fn deliver_unto_evil_opponent_keeps_two_in_the_graveyard() {
+    let (zones, spell) = deliver_unto_evil(4, false);
+    assert_eq!(
+        zones,
+        vec![
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Graveyard
+        ]
+    );
+    assert_eq!(spell, Zone::Exile);
+}
+
+#[test]
+fn deliver_unto_evil_with_bolas_returns_every_target() {
+    let (zones, spell) = deliver_unto_evil(4, true);
+    assert_eq!(
+        zones,
+        vec![
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Hand,
+            Zone::Graveyard
+        ]
+    );
+    assert_eq!(spell, Zone::Exile);
+}
+
+/// Controle: com três alvos e sem Bolas, só o que o oponente não escolheu vai
+/// para a mão; a carta que não foi alvo fica no cemitério.
+#[test]
+fn deliver_unto_evil_with_three_targets_returns_one() {
+    let (zones, _) = deliver_unto_evil(3, false);
+    assert_eq!(
+        zones,
+        vec![
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Hand,
+            Zone::Graveyard
+        ]
+    );
+}
