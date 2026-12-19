@@ -3386,3 +3386,74 @@ fn jhoiras_timebug_adds_a_time_counter_to_a_suspended_card() {
 fn jhoiras_timebug_without_a_time_counter_does_nothing() {
     assert_eq!(jhoiras_timebug(false, 0), (0, false));
 }
+
+// ---------------------------------------------------------------------------
+// Risky Move — "At the beginning of each player's upkeep, that player gains
+// control of this enchantment. / When you gain control of this enchantment
+// from another player, choose a creature you control and an opponent. Flip a
+// coin. If you lose the flip, that opponent gains control of that creature."
+// ---------------------------------------------------------------------------
+
+const RISKY_MOVE: &str = "At the beginning of each player's upkeep, that player gains control of this enchantment.\nWhen you gain control of this enchantment from another player, choose a creature you control and an opponent. Flip a coin. If you lose the flip, that opponent gains control of that creature.";
+
+/// P0 controla Risky Move e passa o turno; na manutenção de P1 o controle
+/// muda e P1 escolhe seu Lobo. Devolve (controlador do encantamento,
+/// controlador do Lobo, P1 ganhou a moeda).
+fn risky_move(seed: u64) -> (PlayerId, PlayerId, bool) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let risky = s.add_enchantment_from_oracle(P0, "Risky Move", RISKY_MOVE).id();
+    let wolf = s.add_creature(P1, "Lobo", 2, 2).id();
+    let mut runner = s.build();
+    {
+        use rand::SeedableRng;
+        runner.state_mut().rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+    }
+    let mut events = runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase != Phase::Upkeep && st.phase != Phase::Untap {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                events.extend(runner.act(GameAction::PassPriority).expect("passa").events);
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                events.extend(runner.act(pick).expect("responde").events);
+            }
+        }
+    }
+    let won = events
+        .iter()
+        .find_map(|e| match e {
+            GameEvent::CoinFlipped { player_id, won } if *player_id == P1 => Some(*won),
+            _ => None,
+        })
+        .expect("P1 jogou a moeda");
+    let st = runner.state();
+    (st.objects[&risky].controller, st.objects[&wolf].controller, won)
+}
+
+/// CR 603.2 + CR 705.1: na manutenção de P1 o encantamento muda de lado; se P1
+/// perde a moeda, P0 ganha o Lobo, e se ganha, o Lobo fica com P1.
+#[test]
+fn risky_move_changes_hands_and_the_coin_decides_the_creature() {
+    let mut outcomes = std::collections::BTreeSet::new();
+    for seed in 0..16u64 {
+        let (enchantment, wolf, won) = risky_move(seed);
+        assert_eq!(enchantment, P1, "seed {seed}");
+        assert_eq!(wolf, if won { P1 } else { P0 }, "seed {seed}");
+        outcomes.insert(won);
+    }
+    // Controle: as duas faces da moeda aparecem e só a derrota entrega o Lobo.
+    assert_eq!(outcomes.len(), 2, "{outcomes:?}");
+}
