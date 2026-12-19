@@ -2336,9 +2336,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }),
             |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
         ),
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            ability_definition_axes(replacement_effect, mode)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => ability_definition_axes(replacement_effect, mode),
         Effect::LoseTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {

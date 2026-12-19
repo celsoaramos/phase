@@ -1744,6 +1744,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(fight_def()),
                 },
             ),

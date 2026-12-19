@@ -34,7 +34,10 @@ fn mangaras_tome_activated_ability_parses_to_a_draw_replacement() {
         .iter()
         .find(|a| matches!(a.effect.as_ref(), Effect::CreateDrawReplacement { .. }))
         .unwrap_or_else(|| panic!("{{2}} must be a draw replacement: {:#?}", parsed.abilities));
-    let Effect::CreateDrawReplacement { replacement_effect } = activated.effect.as_ref() else {
+    let Effect::CreateDrawReplacement {
+        replacement_effect, ..
+    } = activated.effect.as_ref()
+    else {
         unreachable!()
     };
     assert!(

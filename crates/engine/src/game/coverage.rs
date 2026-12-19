@@ -18984,6 +18984,7 @@ mod tests {
     #[test]
     fn draw_replacement_details_distinguish_substitute_player_scope() {
         let make = |scope| Effect::CreateDrawReplacement {
+            drawer: None,
             replacement_effect: Box::new(
                 AbilityDefinition::new(AbilityKind::Spell, Effect::NoOp).player_scope(scope),
             ),

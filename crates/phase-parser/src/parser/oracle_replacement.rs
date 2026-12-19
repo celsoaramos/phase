@@ -11357,6 +11357,23 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
     {
         return None;
     }
+    // CR 614.1a + CR 121.1: whose draw is watched. "they" / "that player" is
+    // the player the creating trigger bound (Urabrask, Heretic Praetor: "At the
+    // beginning of each opponent's upkeep, the next time they would draw");
+    // anything else keeps the creating ability's controller (the Words cycle).
+    let drawer = alt((
+        value(
+            Some(crate::types::ability::ControllerRef::ScopedPlayer),
+            alt((
+                tag::<_, _, OracleError<'_>>("they would draw"),
+                tag("that player would draw"),
+            )),
+        ),
+        value(None, tag("you would draw")),
+    ))
+    .parse(after_prefix)
+    .ok()
+    .and_then(|(_, drawer)| drawer);
 
     // CR 614.6: isolate the substitute payload — the clause after "this turn,"
     // up to (and excluding) the trailing "instead". Split with the shared nom
@@ -11385,7 +11402,10 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
         return Some(destination);
     }
 
-    let payload = parse_effect_chain(payload_text, AbilityKind::Spell);
+    let mut payload = parse_effect_chain(payload_text, AbilityKind::Spell);
+    if drawer.is_some() {
+        bind_drawer_library_anaphor(&mut payload);
+    }
     // Honest-gap guard: a payload with an Unimplemented anywhere in its chain
     // is not a clean replacement — leave the whole line an honest gap.
     if super::oracle::has_unimplemented(&payload) {
@@ -11401,8 +11421,25 @@ pub(crate) fn parse_oneshot_draw_replacement(norm_lower: &str) -> Option<Effect>
     }
 
     Some(Effect::CreateDrawReplacement {
+        drawer,
         replacement_effect: Box::new(payload),
     })
+}
+
+/// CR 608.2c + CR 121.1: in a substitute for ANOTHER player's draw ("instead
+/// they exile the top card of their library" — Urabrask, Heretic Praetor),
+/// "they"/"their library" is the player whose draw is replaced, not a parent
+/// target: the creating trigger announced none. The resolver binds that player
+/// as the substitute's scoped player, so the library reference reads it.
+fn bind_drawer_library_anaphor(def: &mut crate::types::ability::AbilityDefinition) {
+    if let Effect::ExileTop { player, .. } = &mut *def.effect {
+        if matches!(player, TargetFilter::ParentTarget) {
+            *player = TargetFilter::ScopedPlayer;
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        bind_drawer_library_anaphor(sub);
+    }
 }
 
 /// CR 406.3 + CR 608.2c: "put the top card of the exiled pile into its owner's
@@ -11464,6 +11501,7 @@ fn parse_exiled_pile_top_card_move(payload: &str) -> Option<Effect> {
         move_to_hand,
     )));
     Some(Effect::CreateDrawReplacement {
+        drawer: None,
         replacement_effect: Box::new(substitute),
     })
 }
@@ -39663,9 +39701,9 @@ mod snapshot_tests {
         // Words of Waste ("each opponent discards...") lower their subject onto
         // the payload's `player_scope`, exactly like a standalone sentence.
         let scope_of = |text: &str| match parse_oneshot_draw_replacement(text) {
-            Some(Effect::CreateDrawReplacement { replacement_effect }) => {
-                (replacement_effect.player_scope, *replacement_effect.effect)
-            }
+            Some(Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            }) => (replacement_effect.player_scope, *replacement_effect.effect),
             other => panic!("expected CreateDrawReplacement for {text:?}, got {other:?}"),
         };
 
@@ -39761,7 +39799,9 @@ mod snapshot_tests {
         match parse_oneshot_draw_replacement(
             "the next time you would draw a card this turn, ~ deals 2 damage to any target instead",
         ) {
-            Some(Effect::CreateDrawReplacement { replacement_effect }) => assert!(
+            Some(Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            }) => assert!(
                 matches!(
                     *replacement_effect.effect,
                     Effect::DealDamage {

@@ -11832,9 +11832,9 @@ fn resolve_guards_in_ability(def: &mut AbilityDefinition, parent: Option<&Effect
 fn resolve_guards_in_effect(effect: &mut Effect) {
     match effect {
         // CR 614.11: a one-shot draw replacement nests a substitute definition.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            resolve_guards_in_ability(replacement_effect, None)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => resolve_guards_in_ability(replacement_effect, None),
         // CR 614.1a: a one-shot planeswalk replacement nests a substitute
         // `Effect`, which may itself be a definition carrier.
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {
@@ -12512,6 +12512,11 @@ fn parse_oracle_pipeline(
         &mut parsed.abilities,
         &mut parsed.triggers,
     );
+    // MagicFinder: "They may play it this turn" after a draw replacement's exile.
+    crate::parser::oracle_effect::mf_draw_grant::fold_draw_replacement_play_grants(
+        &mut parsed.abilities,
+        &mut parsed.triggers,
+    );
     #[cfg(debug_assertions)]
     crate::parser::oracle_effect::debug_assert_exile_top_opponent_sentinel_lifted(
         &parsed, card_name,
@@ -13064,7 +13069,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
             demote_lifetimes_in_effect(replacement_effect)
         }
         // --- nested ability definition ---
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             demote_lifetimes_in_ability(replacement_effect)
         }
         // --- nested ability definitions ---
@@ -14000,9 +14005,9 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
         Effect::AddTargetReplacement { replacement, .. } => {
             render_replacement_descriptions(replacement, card_name)
         }
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            render_ability_descriptions(replacement_effect, card_name)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => render_ability_descriptions(replacement_effect, card_name),
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {
             render_effect_descriptions(replacement_effect, card_name)
         }
@@ -16648,6 +16653,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 uses_tracked_set: false,
             },
             Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: payload("draw_replacement"),
             },
             Effect::RollDie {

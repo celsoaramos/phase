@@ -945,6 +945,7 @@ fn installed_coin_replacements_round_trip_and_execute_the_selected_bound_branch(
             };
             let install = match family {
                 ReplacementEvent::Draw => Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(AbilityDefinition::new(
                         AbilityKind::Spell,
                         substitute,

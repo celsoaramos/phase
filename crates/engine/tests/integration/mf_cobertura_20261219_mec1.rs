@@ -250,3 +250,58 @@ fn divine_intervention_with_a_counter_left_continues() {
         "o jogo continua: {waiting:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Urabrask, Heretic Praetor
+// ---------------------------------------------------------------------------
+
+const URABRASK: &str = "Haste\nAt the beginning of your upkeep, exile the top card of your library. You may play it this turn.\nAt the beginning of each opponent's upkeep, the next time they would draw a card this turn, instead they exile the top card of their library. They may play it this turn.";
+
+/// Fim do turno de P0, que controla o Urabrask (ou não, no controle). Passa
+/// pela manutenção de P1 até a fase principal dele. Devolve a zona do card do
+/// topo de P1 e se P1 pode jogá-lo do exílio.
+fn urabrask(with_urabrask: bool) -> (Zone, bool, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Mountain", "Forest", "Forest"]);
+    if with_urabrask {
+        s.add_creature_from_oracle(P0, "Urabrask, Heretic Praetor", 4, 4, URABRASK);
+    }
+    let mut runner = s.build();
+    let top = *runner.state().players[1]
+        .library
+        .front()
+        .expect("P1 tem biblioteca");
+    let hand_before = runner.state().players[1].hand.len();
+    runner.advance_to_upkeep();
+    drive(&mut runner, |_, _| None);
+    runner.advance_to_phase(Phase::PreCombatMain);
+    drive(&mut runner, |_, _| None);
+    let obj = &runner.state().objects[&top];
+    let playable = obj
+        .casting_permissions
+        .iter()
+        .any(|p| matches!(p, engine::types::ability::CastingPermission::PlayFromExile { granted_to, .. } if *granted_to == P1));
+    let drawn = runner.state().players[1].hand.len() - hand_before;
+    (obj.zone, playable, drawn)
+}
+
+/// CR 614.6 + CR 611.2a: a compra de P1 vira o exílio do card do topo, e P1
+/// pode jogá-lo neste turno.
+#[test]
+fn urabrask_turns_the_opponents_draw_into_an_exile_they_may_play() {
+    let (top_zone, playable, drawn) = urabrask(true);
+    assert_eq!(top_zone, Zone::Exile, "o card do topo de P1 foi exilado");
+    assert!(playable, "P1 (dono do card) pode jogá-lo do exílio");
+    assert_eq!(drawn, 0, "a compra foi substituída");
+}
+
+/// Controle: sem o Urabrask, P1 compra normalmente.
+#[test]
+fn urabrask_absent_the_opponent_draws_normally() {
+    let (top_zone, playable, drawn) = urabrask(false);
+    assert_eq!(top_zone, Zone::Hand);
+    assert!(!playable);
+    assert_eq!(drawn, 1);
+}

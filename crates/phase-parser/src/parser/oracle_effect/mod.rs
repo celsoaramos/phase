@@ -9,6 +9,7 @@ pub(super) mod lower;
 pub mod mana;
 pub(crate) mod meld;
 pub(crate) mod mf_dice;
+pub(crate) mod mf_draw_grant;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
@@ -21431,6 +21432,12 @@ fn try_parse_per_grantee_play_grant(
         tag("may cast those cards"),
         tag("may play it"),
         tag("may cast it"),
+        // CR 611.2a + CR 108.3: "instead they exile the top card of their
+        // library. They may play it this turn." (Urabrask, Heretic Praetor) —
+        // the singular "it" is the card the player exiled from their OWN
+        // library, so the grant binds to that card's owner.
+        tag("they may play it"),
+        tag("they may cast it"),
     ))
     .parse(lower)
     .is_ok()
@@ -21467,6 +21474,7 @@ fn try_parse_per_grantee_play_grant(
             tag("they may cast them"),
             tag("they may cast that card"),
             tag("they may cast that spell"),
+            tag("they may cast it"),
             tag("that creature's controller may cast "),
         ))
         .parse(lower)
@@ -51638,6 +51646,7 @@ fn resolve_difference_anaphor_in_effect(effect: &mut Effect, bound: Option<&Quan
     match effect {
         Effect::CreateDrawReplacement {
             replacement_effect: inner,
+            ..
         } => resolve_difference_anaphor_in_ability(inner, bound),
         // CR 603.7a: a delayed trigger carries a complete ability definition;
         // walk that definition so a comparison-derived binding reaches a
@@ -51782,7 +51791,9 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         // CR 614.11 / CR 614.1a: a one-shot draw or planeswalk replacement
         // nests its substitute — bake the gate's count into it now, matching
         // `resolve_difference_anaphor_in_effect`'s sibling rewrite.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => {
             rebind_event_context_amount_counts_in_ability(replacement_effect, gate_qty);
         }
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {

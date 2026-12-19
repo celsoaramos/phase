@@ -8809,6 +8809,7 @@ mod tests {
             (
                 "CreateDrawReplacement",
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(link(draw_one())),
                 },
             ),

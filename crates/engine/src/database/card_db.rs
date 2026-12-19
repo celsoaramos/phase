@@ -1948,6 +1948,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Activated,
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: Box::new(current.clone()),
                 },
             )
@@ -1982,8 +1983,9 @@ mod tests {
                     .expect("populated face survives loading");
                 assert_eq!(loaded.abilities.len(), 1);
                 assert_eq!(loaded.abilities[0].kind, AbilityKind::Activated);
-                let Effect::CreateDrawReplacement { replacement_effect } =
-                    &*loaded.abilities[0].effect
+                let Effect::CreateDrawReplacement {
+                    replacement_effect, ..
+                } = &*loaded.abilities[0].effect
                 else {
                     panic!("expected replacement on loaded face")
                 };

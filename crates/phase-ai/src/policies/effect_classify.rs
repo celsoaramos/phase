@@ -321,7 +321,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         // CR 115.1c: a draw replacement's target slot is its substitute head's
         // slot (Words of War's "deals 2 damage to any target"), so the slot's
         // polarity is the substitute's.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             effect_polarity(&replacement_effect.effect)
         }
         // Pump: beneficial only if both modifiers are non-negative. The sign
@@ -718,7 +718,7 @@ pub(crate) fn extract_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         // engine's slot authority decides; an untargeted "each player returns a
         // permanent they control" substitute (Words of
         // Wind) declares none.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             engine::types::ability::extract_target_filter_from_effect(&replacement_effect.effect)
         }
         // Beneficial effects
@@ -3939,6 +3939,7 @@ mod grant_trigger_polarity_tests {
         // so its polarity must read the substitute (harmful damage), not a
         // neutral carrier that lets the AI aim the damage at itself.
         let wrap = |effect: Effect| Effect::CreateDrawReplacement {
+            drawer: None,
             replacement_effect: Box::new(AbilityDefinition::new(AbilityKind::Spell, effect)),
         };
         let damage = wrap(Effect::DealDamage {

@@ -28263,6 +28263,13 @@ pub enum Effect {
     CreateDrawReplacement {
         #[serde(deserialize_with = "deserialize_draw_replacement_effect_compat")]
         replacement_effect: Box<AbilityDefinition>,
+        /// CR 614.1a + CR 121.1: whose draw the shield watches. `None` is the
+        /// creating ability's controller ("the next time you would draw" — the
+        /// Words cycle); `Some(ScopedPlayer)` is the player the creating
+        /// trigger bound ("At the beginning of each opponent's upkeep, the
+        /// next time they would draw" — Urabrask, Heretic Praetor).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drawer: Option<ControllerRef>,
     },
     /// CR 614.1a + CR 611.2 + CR 901.9c: Install a floating "if a player would
     /// planeswalk as a result of rolling the planar die, [replacement_effect]
@@ -30139,7 +30146,10 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     // activated and carried into the shield — so its slot is the substitute
     // head's slot. Unlike `CreateDelayedTrigger`, no later stack object exists
     // to choose it: a replacement effect never uses the stack (CR 614.1).
-    if let Effect::CreateDrawReplacement { replacement_effect } = effect {
+    if let Effect::CreateDrawReplacement {
+        replacement_effect, ..
+    } = effect
+    {
         return extract_target_filter_from_effect(&replacement_effect.effect);
     }
     // CR 701.21a: Sacrifice does not target — the controller chooses permanents
@@ -38585,7 +38595,7 @@ macro_rules! define_nested_definition_walk {
             }
             // CR 614.6: the substitute a one-shot draw replacement performs
             // in place of the replaced draw.
-            Effect::CreateDrawReplacement { replacement_effect } => f(
+            Effect::CreateDrawReplacement { replacement_effect, .. } => f(
                 NestedDefinitionEdge::CreateDrawReplacementEffect,
                 replacement_effect,
             ),
@@ -50548,7 +50558,10 @@ mod tests {
     fn draw_replacement_reads_legacy_effect_and_emits_full_definition() {
         let effect: Effect = serde_json::from_value(legacy_worship_draw_replacement())
             .expect("legacy Worship payload must decode at the Effect boundary");
-        let Effect::CreateDrawReplacement { replacement_effect } = &effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = &effect
+        else {
             panic!("expected a draw replacement");
         };
         assert_eq!(**replacement_effect, worship_replacement_definition());
@@ -50586,11 +50599,15 @@ mod tests {
                     vec![worship_replacement_definition().description("mode".to_string())],
                 );
             let effect = Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: Box::new(definition),
             };
             let decoded: Effect =
                 serde_json::from_value(serde_json::to_value(&effect).unwrap()).unwrap();
-            let Effect::CreateDrawReplacement { replacement_effect } = &decoded else {
+            let Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            } = &decoded
+            else {
                 panic!("expected a draw replacement");
             };
             assert_eq!(replacement_effect.player_scope, Some(scope));
@@ -50662,7 +50679,10 @@ mod tests {
             decoded.else_ability.as_deref().unwrap(),
             &decoded.mode_abilities[0],
         ] {
-            let Effect::CreateDrawReplacement { replacement_effect } = &*child.effect else {
+            let Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            } = &*child.effect
+            else {
                 panic!("nested definition must reach the draw replacement");
             };
             assert_eq!(**replacement_effect, worship_replacement_definition());
@@ -50676,7 +50696,10 @@ mod tests {
             "effect": { "kind": "Spell", "effect": legacy_worship_draw_replacement() }
         });
         let effect: Effect = serde_json::from_value(delayed).unwrap();
-        let Effect::CreateDrawReplacement { replacement_effect } = effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = effect
+        else {
             panic!("expected outer replacement")
         };
         assert_eq!(replacement_effect.kind, AbilityKind::Spell);
@@ -50684,7 +50707,10 @@ mod tests {
         let Effect::CreateDelayedTrigger { effect: child, .. } = *replacement_effect.effect else {
             panic!("legacy tagged effect must select Effect decoding")
         };
-        let Effect::CreateDrawReplacement { replacement_effect } = *child.effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = *child.effect
+        else {
             panic!("expected inner replacement")
         };
         assert_eq!(*replacement_effect, worship_replacement_definition());
@@ -50696,7 +50722,10 @@ mod tests {
         defaulted["replacement_effect"] = serde_json::json!({ "type": "GainLife" });
         let decoded: Effect = serde_json::from_value(defaulted)
             .expect("the established missing amount default remains valid");
-        let Effect::CreateDrawReplacement { replacement_effect } = decoded else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = decoded
+        else {
             panic!("expected draw replacement")
         };
         assert!(matches!(

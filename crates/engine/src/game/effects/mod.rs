@@ -66570,6 +66570,7 @@ mod tests {
             (
                 "CreateDrawReplacement",
                 Effect::CreateDrawReplacement {
+                    drawer: None,
                     replacement_effect: payload(),
                 },
             ),

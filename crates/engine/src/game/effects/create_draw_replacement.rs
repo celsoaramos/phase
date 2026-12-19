@@ -38,10 +38,31 @@ pub fn resolve(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<(), EffectError> {
-    let Effect::CreateDrawReplacement { replacement_effect } = &ability.effect else {
+    let Effect::CreateDrawReplacement {
+        replacement_effect,
+        drawer,
+    } = &ability.effect
+    else {
         return Err(EffectError::InvalidParam(
             "expected CreateDrawReplacement effect".to_string(),
         ));
+    };
+    // CR 614.1a + CR 121.1: the player whose next draw is replaced — the
+    // controller ("you would draw"), or the player the creating trigger bound
+    // ("they would draw" — Urabrask, Heretic Praetor). A named player that no
+    // longer resolves has no draw to replace.
+    let drawer = match drawer {
+        None => ability.controller,
+        Some(reference) => match crate::game::filter::controller_ref_player(
+            state,
+            ability.source_id,
+            Some(ability.controller),
+            Some(ability),
+            reference,
+        ) {
+            Some(player) => player,
+            None => return Ok(()),
+        },
     };
 
     // CR 614.6: the substitute that runs once in place of the replaced draw.
@@ -64,6 +85,11 @@ pub fn resolve(
         Vec::new(),
     );
     substitute.mirror_targets_from(ability);
+    // CR 608.2c + CR 121.1: a substitute for another player's draw acts for
+    // that player ("instead they exile the top card of their library").
+    if drawer != ability.controller {
+        substitute.set_scoped_player_recursive(drawer);
+    }
     // CR 400.7 + CR 603.7c: referent pins the creating ability inherited stay
     // keyed on the substitute's non-declaring riders.
     substitute.set_target_incarnations_recursive(ability.target_incarnations.clone());
@@ -76,7 +102,7 @@ pub fn resolve(
         .draw_scope(crate::types::ability::DrawReplacementScope::IndividualDraw);
     shield.consume_on_apply = true; // CR 614.6: one-shot ("the next time").
     shield.expiry = Some(RestrictionExpiry::EndOfTurn); // CR 514.2: "this turn".
-    shield.source_controller = Some(ability.controller);
+    shield.source_controller = Some(drawer);
     shield.valid_player = Some(ReplacementPlayerScope::You);
 
     shield.runtime_execute = Some(state.install_replacement_continuation(substitute));
@@ -120,6 +146,7 @@ mod tests {
     fn gain_five_replacement(source: ObjectId, controller: PlayerId) -> ResolvedAbility {
         ResolvedAbility::new(
             Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: Box::new(AbilityDefinition::new(
                     AbilityKind::Spell,
                     Effect::GainLife {
@@ -262,6 +289,7 @@ mod tests {
         );
         let install = ResolvedAbility::new(
             Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: Box::new(AbilityDefinition::new(
                     AbilityKind::Spell,
                     token_payload,
