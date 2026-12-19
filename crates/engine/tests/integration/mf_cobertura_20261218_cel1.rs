@@ -1859,3 +1859,82 @@ fn curse_of_fools_wisdom_ignores_other_players_draws() {
         (0, 20, 20)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Soul Diviner — {T}, Remove a counter from an artifact, creature, land, or
+// planeswalker you control: Draw a card.
+// ---------------------------------------------------------------------------
+
+const SOUL_DIVINER: &str = "{T}, Remove a counter from an artifact, creature, land, or planeswalker you control: Draw a card.";
+
+/// P0 controla Soul Diviner e um artefato com `counters` marcadores +1/+1.
+/// Devolve se a ativação foi aceita, a variação da mão de P0 e os marcadores
+/// que sobraram no artefato.
+fn soul_diviner(counters: u32) -> (bool, usize, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let diviner = s
+        .add_creature_from_oracle(P0, "Soul Diviner", 2, 3, SOUL_DIVINER)
+        .id();
+    let relic = {
+        let mut b = s.add_artifact_from_oracle(P0, "Relicário", "{1}: You gain 1 life.");
+        if counters > 0 {
+            b.with_plus_counters(counters);
+        }
+        b.id()
+    };
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    let ok = runner
+        .act(GameAction::ActivateAbility {
+            source_id: diviner,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if ok {
+        for _ in 0..40 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => {
+                    let actions = engine::ai_support::legal_actions(st);
+                    actions
+                        .iter()
+                        .find(|a| format!("{a:?}").contains(&format!("{relic:?}")))
+                        .or_else(|| actions.first())
+                        .cloned()
+                        .expect("ação")
+                }
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    let left = st.objects[&relic]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (ok, hand_size(&runner, P0) - before, left)
+}
+
+/// CR 602.2b + CR 601.2h: tira o marcador do artefato e compra uma carta.
+#[test]
+fn soul_diviner_removes_a_counter_from_an_artifact_to_draw() {
+    assert_eq!(soul_diviner(2), (true, 1, 1));
+}
+
+/// Controle: sem marcadores em permanentes, o custo não pode ser pago.
+#[test]
+fn soul_diviner_cannot_activate_without_counters() {
+    let (ok, drew, _) = soul_diviner(0);
+    assert!(!ok || drew == 0, "sem marcador não há compra");
+}

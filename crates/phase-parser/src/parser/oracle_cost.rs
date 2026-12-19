@@ -365,6 +365,27 @@ fn after_sacrifice_type_list(component: &str) -> Option<&str> {
     .map(|((), tail)| tail)
 }
 
+/// CR 602.2b + CR 601.2h: "Remove a counter from an artifact, creature, land,
+/// or planeswalker you control" (Soul Diviner) names ONE permanent that may be
+/// any of the listed card types — the commas belong to the type list, not to
+/// the cost list. Returns the text after the list so the splitter skips it.
+fn after_remove_counter_type_list(component: &str) -> Option<&str> {
+    nom_on_lower(component, &component.to_ascii_lowercase(), |s| {
+        value(
+            (),
+            (
+                tag("remove "),
+                take_until(" from "),
+                tag(" from "),
+                nom_primitives::parse_article,
+                parse_comma_type_list,
+            ),
+        )
+        .parse(s)
+    })
+    .map(|((), tail)| tail)
+}
+
 struct CostParts<'a> {
     components: Vec<&'a str>,
     alternative: Option<(&'a str, &'a str)>,
@@ -380,7 +401,10 @@ fn split_cost_parts(text: &str) -> CostParts<'_> {
 
     while i < text.len() {
         if i == start {
-            if let Some(tail) = after_sacrifice_type_list(text[start..].trim_start()) {
+            let component = text[start..].trim_start();
+            if let Some(tail) = after_sacrifice_type_list(component)
+                .or_else(|| after_remove_counter_type_list(component))
+            {
                 i = text.len() - tail.len();
                 continue;
             }
@@ -3312,6 +3336,66 @@ mod tests {
                 "Sacrifice an artifact, creature, enchantment, land or planeswalker",
             ),
             &[Artifact, Creature, Enchantment, Land, Planeswalker],
+        );
+    }
+
+    /// CR 602.2b + CR 601.2h: Soul Diviner — "Remove a counter from an
+    /// artifact, creature, land, or planeswalker you control" is ONE cost whose
+    /// permanent may be any listed type; the adjacent {T} stays separate.
+    #[test]
+    fn remove_counter_type_list_is_one_cost_component() {
+        let AbilityCost::Composite { costs } = parse_oracle_cost(
+            "{T}, Remove a counter from an artifact, creature, land, or planeswalker you control",
+        ) else {
+            panic!("expected tap + remove counter")
+        };
+        assert_eq!(costs.len(), 2, "{costs:?}");
+        assert_eq!(costs[0], AbilityCost::Tap);
+        let AbilityCost::RemoveCounter {
+            count: 1,
+            counter_type: CounterMatch::Any,
+            target: Some(target),
+            ..
+        } = &costs[1]
+        else {
+            panic!("expected one RemoveCounter: {:?}", costs[1])
+        };
+        let mut types = Vec::new();
+        let mut controllers = Vec::new();
+        fn walk(
+            f: &TargetFilter,
+            types: &mut Vec<TypeFilter>,
+            ctl: &mut Vec<Option<ControllerRef>>,
+        ) {
+            match f {
+                TargetFilter::Or { filters } => {
+                    for b in filters {
+                        walk(b, types, ctl);
+                    }
+                }
+                TargetFilter::Typed(t) => {
+                    match t.type_filters.as_slice() {
+                        [TypeFilter::AnyOf(list)] => types.extend_from_slice(list),
+                        list => types.extend_from_slice(list),
+                    }
+                    ctl.push(t.controller.clone());
+                }
+                other => panic!("unexpected filter {other:?}"),
+            }
+        }
+        walk(target, &mut types, &mut controllers);
+        assert_eq!(
+            types,
+            vec![
+                TypeFilter::Artifact,
+                TypeFilter::Creature,
+                TypeFilter::Land,
+                TypeFilter::Planeswalker
+            ]
+        );
+        assert!(
+            controllers.iter().all(|c| *c == Some(ControllerRef::You)),
+            "{controllers:?}"
         );
     }
 
