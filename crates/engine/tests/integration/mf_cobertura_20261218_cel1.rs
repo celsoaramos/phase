@@ -4075,3 +4075,147 @@ fn goblin_festival_without_the_hand_over_keeps_control() {
         assert_eq!((flips.len(), controller, p1_life), (1, P0, 19), "seed {seed}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Primeval Spawn — "If this creature would enter and it wasn't cast or no mana
+// was spent to cast it, exile it instead. / Vigilance, trample, lifelink /
+// When this creature leaves the battlefield, exile the top ten cards of your
+// library. You may cast any number of spells with total mana value 10 or less
+// from among them without paying their mana costs."
+// ---------------------------------------------------------------------------
+
+const PRIMEVAL_SPAWN: &str = "If this creature would enter and it wasn't cast or no mana was spent to cast it, exile it instead.\nVigilance, trample, lifelink\nWhen this creature leaves the battlefield, exile the top ten cards of your library. You may cast any number of spells with total mana value 10 or less from among them without paying their mana costs.";
+
+#[derive(Clone, Copy)]
+enum SpawnEntry {
+    /// Cast from hand paying two mana.
+    PaidCast,
+    /// Cast from hand with a cost of zero: cast, but no mana spent.
+    FreeCast,
+    /// Returned from the graveyard by a spell: never cast.
+    Reanimated,
+}
+
+/// Returns the zone Primeval Spawn ends up in after `entry`.
+fn primeval_spawn(oracle: &str, entry: SpawnEntry) -> Zone {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let keywords = ["Vigilance", "Trample", "Lifelink"];
+    let spawn = match entry {
+        SpawnEntry::PaidCast | SpawnEntry::FreeCast => {
+            let generic = if matches!(entry, SpawnEntry::PaidCast) { 2 } else { 0 };
+            s.add_creature_to_hand(P0, "Primeval Spawn", 10, 10)
+                .with_mana_cost(ManaCost::Cost {
+                    shards: vec![],
+                    generic,
+                })
+                .from_oracle_text_with_keywords(&keywords, oracle)
+                .id()
+        }
+        SpawnEntry::Reanimated => s
+            .add_creature_to_graveyard(P0, "Primeval Spawn", 10, 10)
+            .from_oracle_text_with_keywords(&keywords, oracle)
+            .id(),
+    };
+    let raise = s
+        .add_spell_to_hand(P0, "Reanimar", false)
+        .with_mana_cost(free())
+        .from_oracle_text("Return target creature card from your graveyard to the battlefield.")
+        .id();
+    for i in 0..12 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    match entry {
+        SpawnEntry::PaidCast => {
+            give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+            assert!(try_cast(&mut runner, spawn), "conjura o Spawn pagando");
+        }
+        SpawnEntry::FreeCast => assert!(try_cast(&mut runner, spawn), "conjura o Spawn de graça"),
+        SpawnEntry::Reanimated => assert!(try_cast(&mut runner, raise), "conjura o Reanimar"),
+    }
+    drive_preferring(&mut runner, spawn);
+    runner.state().objects[&spawn].zone
+}
+
+/// CR 614.12 + CR 614.1a: the Spawn's own replacement exiles it unless it was
+/// cast with mana spent — a reanimated Spawn and a Spawn cast for no mana are
+/// exiled; a Spawn cast by paying mana enters.
+#[test]
+fn primeval_spawn_is_exiled_unless_cast_with_mana() {
+    assert_eq!(
+        primeval_spawn(PRIMEVAL_SPAWN, SpawnEntry::PaidCast),
+        Zone::Battlefield
+    );
+    assert_eq!(
+        primeval_spawn(PRIMEVAL_SPAWN, SpawnEntry::FreeCast),
+        Zone::Exile
+    );
+    assert_eq!(
+        primeval_spawn(PRIMEVAL_SPAWN, SpawnEntry::Reanimated),
+        Zone::Exile
+    );
+}
+
+/// Control: without the replacement line a reanimated creature stays.
+#[test]
+fn reanimated_creature_without_the_replacement_stays() {
+    let plain = PRIMEVAL_SPAWN
+        .split_once('\n')
+        .map(|(_, rest)| rest)
+        .expect("tem mais de uma linha");
+    assert_eq!(
+        primeval_spawn(plain, SpawnEntry::Reanimated),
+        Zone::Battlefield
+    );
+}
+
+/// CR 603.6c + CR 603.10a: when the Spawn leaves the battlefield its
+/// controller exiles the top ten cards and may cast spells among them with
+/// total mana value 10 or less for free.
+#[test]
+fn primeval_spawn_leaving_exiles_ten_and_casts_from_them() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spawn = s
+        .add_creature_from_oracle(P0, "Primeval Spawn", 10, 10, PRIMEVAL_SPAWN)
+        .id();
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    for i in 0..10 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let gift = s
+        .add_spell_to_library_top(P0, "Presente", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 3,
+        })
+        .from_oracle_text("You gain 5 life.")
+        .id();
+    for i in 0..9 {
+        s.add_card_to_library_top(P0, &format!("Topo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, kill), "conjura o Destruir");
+    drive_preferring(&mut runner, gift);
+    let exiled_named = |runner: &GameRunner, prefix: &str| {
+        runner
+            .state()
+            .exile
+            .iter()
+            .filter(|id| runner.state().objects[id].name.starts_with(prefix))
+            .count()
+    };
+    assert_eq!(runner.state().objects[&spawn].zone, Zone::Graveyard);
+    assert_eq!(exiled_named(&runner, "Topo"), 9, "os nove de cima vão ao exílio");
+    assert_eq!(
+        runner.state().objects[&gift].zone,
+        Zone::Graveyard,
+        "o décimo card foi conjurado de graça"
+    );
+    assert_eq!(life(&runner, P0), 25);
+}

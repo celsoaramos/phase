@@ -514,6 +514,11 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_creature_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
         return Some(def);
     }
+    // CR 614.1a + CR 614.12: the self-referential sibling — "If this creature
+    // would enter and <condition>, exile it instead." (Primeval Spawn).
+    if let Some(def) = parse_self_enter_conditional_exile_replacement(&norm_lower, &normalized) {
+        return Some(def);
+    }
 
     // CR 614.1a + CR 120.6: Wolverine, Fierce Fighter — heal-prior-damage
     // replacement ("instead that damage is dealt, but all other damage already
@@ -9242,9 +9247,20 @@ fn parse_creature_enter_wasnt_cast_exile_replacement(
         _ => return None,
     };
 
-    // Exile the entering object. SelfRef refers to the object whose ETB event is
-    // being replaced (same convention as the die-exile / ETB-tapped replacements).
-    let exile_self = AbilityDefinition::new(
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ChangeZone)
+            .execute(exile_entering_object())
+            .valid_card(filter)
+            .destination_zone(Zone::Battlefield)
+            .description(original_text.to_string()),
+    )
+}
+
+/// CR 614.1a + CR 614.12: the "exile it instead" body of an ETB replacement.
+/// `SelfRef` names the object whose entry is being replaced (same convention
+/// as the die-exile / ETB-tapped replacements).
+fn exile_entering_object() -> AbilityDefinition {
+    AbilityDefinition::new(
         AbilityKind::Spell,
         Effect::ChangeZone {
             actor: crate::types::ability::LibraryInstructionActor::Controller,
@@ -9263,13 +9279,44 @@ fn parse_creature_enter_wasnt_cast_exile_replacement(
             face_down_profile: None,
             enters_modified_if: None,
         },
-    );
+    )
+}
 
+/// CR 614.1a + CR 614.12: "If this creature would enter and <condition>, exile
+/// it instead." (Primeval Spawn: "and it wasn't cast or no mana was spent to
+/// cast it"). CR 614.12 lets a permanent's own replacement modify how it
+/// enters, so the replacement is the card's own (`valid_card: SelfRef`). The
+/// gate is read by the shared condition authority (`parse_inner_condition`)
+/// and bridged to the replacement surface by `replacement_condition_from_static`;
+/// a condition the replacement surface cannot carry declines the line.
+fn parse_self_enter_conditional_exile_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let (rest, _) = (
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((tag("this creature"), tag("this permanent"), tag("~"))),
+        tag(" would enter"),
+        opt(tag(" the battlefield")),
+        tag(" and "),
+    )
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, condition) = parse_inner_condition(rest).ok()?;
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(", exile it instead"),
+        opt(tag(".")),
+        multispace0,
+    ))
+    .parse(rest)
+    .ok()?;
+    let condition = replacement_condition_from_static(condition, GatePolarity::OnlyIf)?;
     Some(
         ReplacementDefinition::new(ReplacementEvent::ChangeZone)
-            .execute(exile_self)
-            .valid_card(filter)
+            .execute(exile_entering_object())
+            .valid_card(TargetFilter::SelfRef)
             .destination_zone(Zone::Battlefield)
+            .condition(condition)
             .description(original_text.to_string()),
     )
 }
