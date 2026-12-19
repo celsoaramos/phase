@@ -622,6 +622,13 @@ fn mana_entry_counter_grant_residual_sentences(cleaned: &str) -> Option<Vec<&str
             sentence.trim_start(),
         )
         .is_some()
+            // Jade Orb of Dragonkind: "When you spend this mana to cast …, it
+            // enters with an additional +1/+1 counter on it and gains …".
+            || crate::parser::oracle_effect::mana::parse_mana_spend_entry_grants(
+                sentence.trim_start(),
+                None,
+            )
+            .is_some()
     };
     let matching_rider_count = sentences
         .iter()
@@ -4962,8 +4969,14 @@ fn dig_if_you_do_is_only_if_marker(stripped: &str) -> bool {
 fn any_optional_ability_has_reveal_until(parsed: &ParsedAbilities) -> bool {
     fn optional_reveal_until(def: &AbilityDefinition) -> bool {
         (def.optional && matches!(&*def.effect, Effect::RevealUntil { .. }))
-            || def.sub_ability.as_deref().is_some_and(optional_reveal_until)
-            || def.else_ability.as_deref().is_some_and(optional_reveal_until)
+            || def
+                .sub_ability
+                .as_deref()
+                .is_some_and(optional_reveal_until)
+            || def
+                .else_ability
+                .as_deref()
+                .is_some_and(optional_reveal_until)
     }
     parsed.abilities.iter().any(optional_reveal_until)
         || parsed
@@ -6039,7 +6052,8 @@ fn detect_condition_if(
     {
         return;
     }
-    if any_copy_spell_carries_rider(parsed) && permanent_spell_copy_gate_is_only_if_marker(&stripped)
+    if any_copy_spell_carries_rider(parsed)
+        && permanent_spell_copy_gate_is_only_if_marker(&stripped)
     {
         return;
     }

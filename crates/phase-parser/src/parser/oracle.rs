@@ -14725,6 +14725,15 @@ pub(crate) fn extract_mana_spend_trigger_from_chain(def: &mut AbilityDefinition)
     if !matches!(&*def.effect, Effect::Mana { .. }) {
         return;
     }
+    // CR 106.6a + CR 614.1c: "When you spend this mana to cast a Dragon creature
+    // spell, it enters with an additional +1/+1 counter on it and gains hexproof
+    // until your next turn" (Jade Orb of Dragonkind) — two spend grants.
+    if let Some(entry_grants) = strip_mana_spend_entry_grant_node(&mut def.sub_ability) {
+        if let Effect::Mana { grants, .. } = &mut *def.effect {
+            grants.extend(entry_grants);
+        }
+        return;
+    }
     if let Some(mut grant) = strip_mana_spend_trigger_node(&mut def.sub_ability) {
         // CR 707.10c: "… copy that spell AND you may choose new targets for the copy"
         // (Pyromancer's Goggles, Primal Wellspring). The retarget sentence could not
@@ -14785,6 +14794,24 @@ fn strip_mana_spend_trigger_node(
         }
     }
     strip_mana_spend_trigger_node(&mut sub.sub_ability)
+}
+
+/// Sibling of [`strip_mana_spend_trigger_node`] for the entry-grant form
+/// (`parse_mana_spend_entry_grants`): removes the gap node and returns its grants.
+fn strip_mana_spend_entry_grant_node(
+    slot: &mut Option<Box<AbilityDefinition>>,
+) -> Option<Vec<crate::types::mana::ManaSpellGrant>> {
+    let sub = slot.as_mut()?;
+    if let Some(desc) = sub.effect.unimplemented_description() {
+        if let Some(grants) = super::oracle_effect::mana::parse_mana_spend_entry_grants(
+            &desc.to_lowercase(),
+            sub.duration.as_ref(),
+        ) {
+            *slot = sub.sub_ability.take();
+            return Some(grants);
+        }
+    }
+    strip_mana_spend_entry_grant_node(&mut sub.sub_ability)
 }
 
 /// Find the position of ":" that indicates an activated ability cost/effect split.

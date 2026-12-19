@@ -1,7 +1,7 @@
 use crate::parser::oracle_effect::lower::WhereXBinding;
 use crate::parser::oracle_nom::error::{oracle_err, OracleError};
 use nom::branch::alt;
-use nom::bytes::complete::{tag, take_until};
+use nom::bytes::complete::{tag, take_till, take_until};
 use nom::character::complete::{anychar, char};
 use nom::combinator::{all_consuming, map, map_opt, not, opt, recognize, rest as nom_rest, value};
 use nom::multi::{many1, separated_list1};
@@ -3072,7 +3072,8 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     // additional +1/+1 counter on it AND GAINS HEXPROOF until your next turn" parses
     // the counter clause and drops the rest. Admitting an effect like that would flip
     // the card to "supported" while a printed clause quietly vanished, so the gate
-    // keeps the WHOLE clause an honest gap instead. Only effects whose parse provably
+    // keeps the WHOLE clause an honest gap here (Jade Orb itself is read whole by
+    // `parse_mana_spend_entry_grants`, tried first). Only effects whose parse provably
     // consumes the clause are admitted — extend it only when that holds for the new
     // effect, and say why.
     //
@@ -3099,6 +3100,74 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
         filter,
         ability: Box::new(ability),
     })
+}
+
+/// CR 106.6a + CR 614.1c + CR 702.11: "When you spend this mana to cast a
+/// [subtype] creature spell, it enters with an additional [counter] counter on
+/// it and gains [keyword] [until …]" (Jade Orb of Dragonkind). Both halves act
+/// on the permanent the spell becomes, so they are the two spend grants the
+/// engine already applies to the spell a unit is spent on: the entry counter
+/// (`EntersWithCounters`, gated by the spell filter) and the keyword
+/// (`AddKeywordUntilEndOfTurn`, gated by the same creature-type restriction).
+/// `duration` is the duration the clause splitter peeled off the sentence
+/// ("until your next turn"); with none the keyword is kept indefinitely.
+pub(crate) fn parse_mana_spend_entry_grants(
+    lower: &str,
+    duration: Option<&Duration>,
+) -> Option<Vec<ManaSpellGrant>> {
+    let (rest, _) = alt((
+        tag::<_, _, OracleError<'_>>("when you spend this mana to cast "),
+        tag("when that mana is spent to cast "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    let (after, filter_part) = terminated(
+        take_until::<_, _, OracleError<'_>>(", "),
+        tag::<_, _, OracleError<'_>>(", "),
+    )
+    .parse(rest)
+    .ok()?;
+    let filter = parse_spend_trigger_filter(filter_part.trim())?;
+    // CR 205.3m: the keyword half's restriction names the same creature type.
+    let (_, subtype) = all_consuming(delimited(
+        opt(alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))),
+        take_until(" creature spell"),
+        tag(" creature spell"),
+    ))
+    .parse(filter_part.trim())
+    .ok()?;
+    let (_, (counter_type, keyword_text)) = all_consuming(terminated(
+        (
+            delimited(
+                tag::<_, _, OracleError<'_>>("it enters with an additional "),
+                nom_primitives::parse_counter_type_typed,
+                tag(" counter on it and gains "),
+            ),
+            take_till(|c| c == '.'),
+        ),
+        opt(char('.')),
+    ))
+    .parse(after.trim())
+    .ok()?;
+    // CR 611.2a: the duration may still be on the text ("… until your next
+    // turn") when the clause splitter did not peel it.
+    let (keyword_text, stated) = super::lower::strip_trailing_duration(keyword_text.trim());
+    let keyword = parse_granted_keyword_fragment(keyword_text.trim())?;
+    let duration = stated.or_else(|| duration.cloned());
+    Some(vec![
+        ManaSpellGrant::EntersWithCounters {
+            filter,
+            counter_type,
+            count: QuantityExpr::Fixed { value: 1 },
+        },
+        ManaSpellGrant::AddKeywordUntilEndOfTurn {
+            keyword,
+            restriction: Some(ManaRestriction::OnlyForCreatureType(super::capitalize(
+                subtype.trim(),
+            ))),
+            duration: Box::new(duration.unwrap_or(Duration::Permanent)),
+        },
+    ])
 }
 
 /// CR 603.3: Parse the spell-filter portion of a "when you spend this mana to

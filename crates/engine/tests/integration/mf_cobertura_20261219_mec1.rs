@@ -394,3 +394,66 @@ fn soul_partition_owner_who_is_not_an_opponent_pays_no_surcharge() {
     assert!(!surcharge, "sem aumento para quem não é oponente");
     assert!(cast_with_one, "com {{1}} P0 conjura o card do exílio");
 }
+
+// ---------------------------------------------------------------------------
+// Jade Orb of Dragonkind
+// ---------------------------------------------------------------------------
+
+const JADE_ORB: &str = "{T}: Add {G}. When you spend this mana to cast a Dragon creature spell, it enters with an additional +1/+1 counter on it and gains hexproof until your next turn. (It can't be the target of spells or abilities your opponents control.)";
+
+/// P0 só tem a Jade Orb como fonte de mana e conjura uma criatura de custo {G}
+/// (Dragão ou não). Devolve os marcadores +1/+1 e se ela tem resistência a
+/// magia no campo, e de novo depois do turno do oponente começar.
+fn jade_orb(dragon: bool) -> (u32, bool, bool) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest", "Forest"]);
+    s.add_artifact_from_oracle(P0, "Jade Orb of Dragonkind", JADE_ORB);
+    let creature = {
+        let mut b = s.add_creature_to_hand(P0, "Filhote", 2, 2);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 0,
+        });
+        if dragon {
+            b.with_subtypes(vec!["Dragon"]);
+        }
+        b.id()
+    };
+    let mut runner = s.build();
+    cast(&mut runner, creature).expect("conjura a criatura com a mana da Orb");
+    drive(&mut runner, |_, _| None);
+    assert_eq!(zone(&runner, creature), Zone::Battlefield);
+    let obj = &runner.state().objects[&creature];
+    let counters = obj
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let hexproof = obj.has_keyword(&Keyword::Hexproof);
+    // CR 611.2a: "until your next turn" atravessa o turno do oponente.
+    runner.advance_to_end_step();
+    runner.advance_to_upkeep();
+    let still = runner.state().objects[&creature].has_keyword(&Keyword::Hexproof);
+    (counters, hexproof, still)
+}
+
+/// CR 106.6a + CR 614.1c: o Dragão pago com a mana da Orb entra com um
+/// marcador +1/+1 a mais e tem resistência a magia até o próximo turno de P0.
+#[test]
+fn jade_orb_dragon_enters_with_a_counter_and_hexproof() {
+    let (counters, hexproof, still) = jade_orb(true);
+    assert_eq!(counters, 1);
+    assert!(hexproof, "o Dragão ganha resistência a magia");
+    assert!(still, "a resistência dura durante o turno do oponente");
+}
+
+/// Controle: uma criatura que não é Dragão não ganha nada.
+#[test]
+fn jade_orb_non_dragon_gets_nothing() {
+    let (counters, hexproof, _) = jade_orb(false);
+    assert_eq!(counters, 0);
+    assert!(!hexproof);
+}
