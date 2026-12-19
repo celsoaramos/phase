@@ -3687,3 +3687,115 @@ fn flowering_lumberknot_attacks_when_paired_with_a_soulbond_creature() {
 fn flowering_lumberknot_cannot_attack_unpaired() {
     assert_eq!(flowering_lumberknot(false), (false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Suspend Aggression — "Exile target nonland permanent and the top card of
+// your library. For each of those cards, its owner may play it until the end of
+// their next turn."
+// ---------------------------------------------------------------------------
+
+const SUSPEND_AGGRESSION: &str = "Exile target nonland permanent and the top card of your library. For each of those cards, its owner may play it until the end of their next turn.";
+
+fn next_main_phase(runner: &mut GameRunner) {
+    // CR 508.1: a creature on the active player's side surfaces the
+    // declare-attackers prompt; declare no attacks and keep advancing.
+    for _ in 0..4 {
+        runner.advance_to_end_step();
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ) {
+            runner.declare_attackers(&[]).expect("sem ataques");
+            continue;
+        }
+        break;
+    }
+    runner.advance_to_phase(Phase::PreCombatMain);
+}
+
+/// Returns (P0 could cast the opponent's card, P0's top card zone after casting
+/// it, rival's zone at the end, active player when the rival was tried).
+fn suspend_aggression(wait_extra_turn: bool) -> (bool, Zone, Zone, PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand(P0, "Suspend Aggression", true)
+        .with_mana_cost(free())
+        .from_oracle_text(SUSPEND_AGGRESSION)
+        .id();
+    let rival = s
+        .add_creature(P1, "Urso Rival", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let top = s
+        .add_creature_to_library_top(P0, "Topo", 1, 1)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Suspend Aggression");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Object(rival)),
+                    })
+                    .expect("alvo legal");
+            }
+            _ => break,
+        }
+    }
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&rival].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&top].zone, Zone::Exile);
+    // CR 108.3: only the card's owner gets the permission.
+    let p0_cast_theirs = try_cast(&mut runner, rival);
+    assert!(try_cast(&mut runner, top), "P0 joga o card do topo exilado");
+    resolve_stack(&mut runner);
+    let top_zone = runner.state().objects[&top].zone;
+    // CR 500.1: advance to P1's first (or second) main phase after the cast.
+    let wanted = if wait_extra_turn { 2 } else { 1 };
+    let mut p1_turns = 0;
+    for _ in 0..8 {
+        next_main_phase(&mut runner);
+        if runner.state().active_player == P1 {
+            p1_turns += 1;
+            if p1_turns == wanted {
+                break;
+            }
+        }
+    }
+    let active = runner.state().active_player;
+    if try_cast(&mut runner, rival) {
+        resolve_stack(&mut runner);
+    }
+    (
+        p0_cast_theirs,
+        top_zone,
+        runner.state().objects[&rival].zone,
+        active,
+    )
+}
+
+/// CR 611.2a + CR 514.2: the opponent plays its exiled permanent on its next
+/// turn; P0 plays its own top card; neither can play the other's card.
+#[test]
+fn suspend_aggression_each_owner_plays_their_exiled_card() {
+    assert_eq!(
+        suspend_aggression(false),
+        (false, Zone::Battlefield, Zone::Battlefield, P1)
+    );
+}
+
+/// CR 611.2a: the permission ends with the owner's next turn.
+#[test]
+fn suspend_aggression_permission_expires_after_the_owners_next_turn() {
+    assert_eq!(
+        suspend_aggression(true),
+        (false, Zone::Battlefield, Zone::Exile, P1)
+    );
+}
