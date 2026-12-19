@@ -62159,6 +62159,7 @@ fn parse_effect_chain_ir_body(
         ctx.stamped_delayed_chosen_player = saved_suffix_stamp;
         let mut clause = clause;
         bind_unless_pay_damage_event_context_amount(&clause.effect, unless_pay.as_mut());
+        bind_object_anaphor_past_declared_unless_payer(&mut clause, unless_pay.as_ref(), ctx);
         if inherited_compound_owner_seed.is_some() {
             // CR 608.2c: every inherited owner instruction needs an announced
             // object, including a shuffle after a conditionally skipped draw.
@@ -66226,6 +66227,35 @@ fn parse_unless_discard_hand_cost(after_unless: &str) -> Option<AbilityCost> {
     })
 }
 
+/// CR 115.1 + CR 608.2c: an unless clause that declares its payer as a target
+/// ("unless target opponent has ~ deal 3 damage to them", Pia's Revolution)
+/// gives the ability a player target, but that player is never the antecedent
+/// of the instruction's own object anaphor ("return that card"). Inside a
+/// trigger, that anaphor names the object the trigger event moved, so it binds
+/// to the triggering object instead of the declared player.
+#[inline(never)]
+fn bind_object_anaphor_past_declared_unless_payer(
+    clause: &mut ParsedEffectClause,
+    unless_pay: Option<&UnlessPayModifier>,
+    ctx: &ParseContext,
+) {
+    let declared_player_payer = unless_pay.is_some_and(|modifier| {
+        matches!(
+            &modifier.payer,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.is_empty() && typed.properties.is_empty()
+        )
+    });
+    if !ctx.in_trigger || !declared_player_payer {
+        return;
+    }
+    if let Some(target) = clause.effect.target_filter_mut() {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::TriggeringSource;
+        }
+    }
+}
+
 /// CR 118.12a: Tail of "deal N damage to them" unless-cost alternatives.
 fn parse_deal_damage_to_them_tail(input: &str) -> Option<()> {
     all_consuming(terminated(
@@ -66268,6 +66298,18 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
         ),
         value(TargetFilter::Player, tag("that player has ")),
         value(TargetFilter::Player, tag("that opponent has ")),
+        // CR 115.1 + CR 118.12a: a payer declared as a target inside the
+        // unless clause (Pia's Revolution: "unless target opponent has this
+        // enchantment deal 3 damage to them"), same shape as the "target
+        // opponent pays" arm of `parse_resolution_unless_payer`.
+        value(
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+            tag("target opponent has "),
+        ),
+        value(
+            TargetFilter::Typed(TypedFilter::default()),
+            tag("target player has "),
+        ),
     ))
     .parse(after_unless)
     .ok()?;

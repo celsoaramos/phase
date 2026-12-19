@@ -281,3 +281,75 @@ fn capricious_hellraiser_casts_a_copy_of_the_exiled_spell() {
 fn capricious_hellraiser_without_a_spell_copies_nothing() {
     assert_eq!(capricious_hellraiser(false), (0, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Pia's Revolution — "Whenever a nontoken artifact is put into your graveyard
+// from the battlefield, return that card to your hand unless target opponent has
+// this enchantment deal 3 damage to them."
+// ---------------------------------------------------------------------------
+
+const PIAS_REVOLUTION: &str = "Whenever a nontoken artifact is put into your graveyard from the battlefield, return that card to your hand unless target opponent has this enchantment deal 3 damage to them.";
+
+/// P0 sacrifica um artefato com Pia's Revolution em jogo; o oponente alvo
+/// (P1) aceita ou não levar 3 de dano. Devolve (artefato na mão de P0, vida de
+/// P1).
+fn pias_revolution(opponent_takes_damage: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Pia's Revolution", PIAS_REVOLUTION);
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", "Sacrifice this artifact: You gain 1 life.")
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: relic,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("sacrifica a Relíquia");
+    let mut asked = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                asked = true;
+                runner
+                    .act(GameAction::PayUnlessCost {
+                        pay: opponent_takes_damage,
+                    })
+                    .expect("responde ao unless");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert!(asked, "o oponente alvo é perguntado");
+    let in_hand = runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Relíquia");
+    (in_hand, life(&runner, P1))
+}
+
+/// CR 118.12a: o oponente recusa o dano, então a carta volta para a mão.
+#[test]
+fn pias_revolution_returns_the_artifact_when_the_opponent_declines() {
+    assert_eq!(pias_revolution(false), (true, 20));
+}
+
+/// Controle: o oponente aceita os 3 de dano e o artefato fica no cemitério.
+#[test]
+fn pias_revolution_opponent_takes_three_to_keep_it_in_the_graveyard() {
+    assert_eq!(pias_revolution(true), (false, 17));
+}
