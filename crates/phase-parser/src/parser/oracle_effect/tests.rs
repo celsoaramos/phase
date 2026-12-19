@@ -66336,10 +66336,11 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
             "you may cast any number of target cards of the other type from your graveyard",
         ),
         // A quantified pool whose noun Branch 2 could not type: the bare `Any`
-        // fallback would grant a cast of every card in every zone.
+        // fallback would grant a cast of every card in every zone. (Synthetic:
+        // a supertype adjective the free-cast candidate grammar does not read.)
         (
-            "Chandra Ablaze",
-            "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
+            "legendary pool",
+            "cast any number of legendary instant and/or sorcery cards from your graveyard without paying their mana costs",
         ),
     ] {
         let effect = parse_effect(text);
@@ -66348,6 +66349,29 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
         };
         assert_eq!(gap, CAST_TARGET_UNTYPED_GAP, "{name}");
     }
+
+    // CR 105.2 + CR 118.9: a color adjective narrows every candidate type of
+    // the free-cast window (Chandra Ablaze).
+    let effect = parse_effect(
+        "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
+    );
+    let red = |type_filter| {
+        TargetFilter::Typed(
+            TypedFilter::new(type_filter).properties(vec![FilterProp::HasColor {
+                color: crate::types::mana::ManaColor::Red,
+            }]),
+        )
+    };
+    let Effect::FreeCastFromZones { filter, zones, .. } = &effect else {
+        panic!("Chandra Ablaze: expected a free-cast window, got {effect:?}");
+    };
+    assert_eq!(
+        *filter,
+        TargetFilter::Or {
+            filters: vec![red(TypeFilter::Instant), red(TypeFilter::Sorcery)]
+        }
+    );
+    assert_eq!(*zones, vec![Zone::Graveyard]);
 
     // CR 608.2g + CR 118.9: The Great Synthesis III — the free, uncapped
     // hand-cast window (`FreeCastFromZones { count: None }`), not the untyped
