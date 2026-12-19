@@ -534,16 +534,13 @@ fn vizier_of_remedies_parses_to_single_counter_replacement() {
     );
 }
 
-/// CR 607.2a: Realm Razer's LTB return carries an entry modifier ("return the
-/// exiled cards to the battlefield TAPPED") the emitted `ExiledBySource` return
-/// can't carry, so the pair is `ModifierUnsupported`: the LTB is not rewritten
-/// and the unsupported return must be VISIBLE to
-/// the coverage tooling (an `Effect::unimplemented("modifier_bearing_linked_return")`
-/// marker on the LTB trigger) rather than the card showing as falsely
-/// supported. Oracle text verbatim from Scryfall (2026-07). Caught in review of
-/// #6055.
+/// CR 607.2a + CR 110.5b: Realm Razer's LTB return carries a "tapped" entry
+/// status ("return the exiled cards to the battlefield TAPPED"). The promoted
+/// `ExiledBySource` return carries that status, so the pair is linked like
+/// Worldgorger Dragon's and the card reports no coverage gap. Oracle text
+/// verbatim from Scryfall (2026-07).
 #[test]
-fn mass_exile_ltb_return_with_entry_modifier_is_not_paired() {
+fn mass_exile_ltb_return_with_entry_modifier_is_paired_tapped() {
     use engine::game::coverage::{card_face_gaps, card_face_has_unimplemented_parts};
     use engine::types::card::CardFace;
 
@@ -566,41 +563,30 @@ fn mass_exile_ltb_return_with_entry_modifier_is_not_paired() {
     assert!(
         matches!(
             &**ltb_effect,
-            Effect::ChangeZone {
-                target: TargetFilter::TrackedSet { .. },
+            Effect::ChangeZoneAll {
+                origin: Some(engine::types::zones::Zone::Exile),
+                destination: engine::types::zones::Zone::Battlefield,
+                target: TargetFilter::ExiledBySource,
+                enter_tapped: engine::types::zones::EtbTapState::Tapped,
                 ..
             }
         ),
-        "{name}: the modifier-bearing LTB return must not be rewritten, got {ltb_effect:?}"
+        "{name}: the LTB return must bring back the exiled cards tapped, got {ltb_effect:?}"
     );
 
-    // Coverage-honesty gate (the maintainer's explicit ask, #6055): the
-    // unsupported modifier-bearing return must be visible to the coverage
-    // tooling, not silently green. Build a CardFace with BOTH triggers (the gap
-    // marker lives on the LTB return trigger) and assert the gap surfaces.
     let face = CardFace {
         name: name.to_string(),
         triggers: result.triggers.clone(),
         ..CardFace::default()
     };
     assert!(
-        card_face_has_unimplemented_parts(&face),
-        "{name}: the modifier-bearing linked return must report an Unimplemented part so the \
-         card is not falsely marked supported"
-    );
-    let gaps = card_face_gaps(&face);
-    assert!(
-        !gaps.is_empty(),
-        "{name}: coverage must report a non-empty gap set for the unsupported return"
-    );
-    assert!(
-        gaps.iter()
-            .any(|g| g == "Effect:modifier_bearing_linked_return"),
-        "{name}: coverage gaps must contain the modifier_bearing_linked_return marker, got: {gaps:?}"
+        !card_face_has_unimplemented_parts(&face),
+        "{name}: gaps {:?}",
+        card_face_gaps(&face)
     );
 }
 
-/// Positive-safety companion to `mass_exile_ltb_return_with_entry_modifier_is_not_paired`:
+/// Positive-safety companion to `mass_exile_ltb_return_with_entry_modifier_is_paired_tapped`:
 /// the already-merged unmodified class (Worldgorger Dragon) must still report
 /// ZERO coverage gaps after the modifier-unsupported path was added — proving
 /// the coverage-honesty fix did not regress the supported class. Oracle text

@@ -46475,9 +46475,9 @@ const PIRANHA_MARSH_ORACLE_FULL: &str =
 /// CR 607.2a + CR 607.3: WGD's ETB exile and its LTB return are linked
 /// abilities. The exile records a `TrackedBySource` link for each exiled object,
 /// and the exiled cards return only when WGD's printed LTB trigger resolves.
-/// (Realm Razer shares WGD's mass-exile ETB shape but its LTB return carries a
-/// "tapped" entry modifier; see `parser/oracle_tests.rs`'s
-/// `mass_exile_ltb_return_with_entry_modifier_is_not_paired`.)
+/// (Realm Razer shares WGD's mass-exile ETB shape; its LTB return also carries
+/// a "tapped" entry status — see `parser_oracle.rs`'s
+/// `mass_exile_ltb_return_with_entry_modifier_is_paired_tapped`.)
 ///
 /// SCOPE: two independent fixes now compose to close a full cycle. (1) The
 /// mass-exile-return parser fix (this branch): the exiled permanents (the plain

@@ -6983,3 +6983,76 @@ fn lantern_flare_printed_cost_x_counts_your_creatures() {
 fn lantern_flare_cleave_uses_the_paid_x() {
     assert_eq!(lantern_flare(Some(1)), (1, 21));
 }
+
+const REALM_RAZER: &str = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
+
+/// P0 conjura Realm Razer com um terreno de cada lado; se `destroy`, depois o
+/// destrói com uma mágica. Devolve, para cada terreno, (zona, virado, controlador).
+fn realm_razer(destroy: bool) -> Vec<(Zone, bool, PlayerId)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lands = [s.add_land(P0, "Planície").id(), s.add_land(P1, "Ilha").id()];
+    let razer = s
+        .add_creature_to_hand_from_oracle(P0, "Realm Razer", 4, 2, REALM_RAZER)
+        .with_mana_cost(free())
+        .id();
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, razer), "conjura Realm Razer");
+    resolve_stack(&mut runner);
+    assert!(
+        lands
+            .iter()
+            .all(|id| runner.state().objects[id].zone == Zone::Exile),
+        "os terrenos foram exilados"
+    );
+    if destroy {
+        assert!(try_cast(&mut runner, kill), "conjura a remoção");
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(razer)),
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    lands
+        .iter()
+        .map(|id| {
+            (
+                st.objects[id].zone,
+                st.objects[id].tapped,
+                st.objects[id].controller,
+            )
+        })
+        .collect()
+}
+
+/// CR 607.2a + CR 110.5b: ao sair do campo, Realm Razer devolve os terrenos
+/// exilados virados, cada um sob o controle do dono.
+#[test]
+fn realm_razer_returns_the_exiled_lands_tapped() {
+    assert_eq!(
+        realm_razer(true),
+        vec![(Zone::Battlefield, true, P0), (Zone::Battlefield, true, P1)]
+    );
+}
+
+/// Controle: enquanto Realm Razer fica no campo, os terrenos continuam exilados.
+#[test]
+fn realm_razer_keeps_the_lands_exiled_while_it_stays() {
+    let state = realm_razer(false);
+    assert!(state.iter().all(|(zone, _, _)| *zone == Zone::Exile));
+}

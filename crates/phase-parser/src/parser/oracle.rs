@@ -5969,7 +5969,9 @@ fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
             owner_library: false,
             enter_transformed: false,
             enters_under: None,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            // CR 110.5b + CR 607.2a: the tapped/untapped entry status is carried
+            // onto the promoted linked return (Realm Razer: "return the exiled
+            // cards to the battlefield tapped"), so it is not a blocking modifier.
             enters_attacking: false,
             enter_with_counters,
             conditional_enter_with_counters,
@@ -6015,7 +6017,7 @@ fn trigger_is_ltb_return(def: &TriggerDefinition) -> bool {
 
 /// CR 607.2a: Whether a trigger is the LTB return side whose shape matches but
 /// whose return carries an entry modifier the emitted return can't carry
-/// (Realm Razer's "return the exiled cards to the battlefield tapped"). This is
+/// (counters, a new controller, face down). This is
 /// exactly the class that shape-matched yet the modifier check rejected — the
 /// surviving signal that distinguishes "shape matched, modifier rejected it"
 /// from "no LTB-return shape at all", so coverage can flag the unsupported
@@ -6057,7 +6059,7 @@ fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
 /// other permanents you control" — Worldgorger Dragon). When an unmodified
 /// LTB-return side exists, emit `ReturnsExiledBySource` relations. Otherwise,
 /// if a shape-matching LTB return carries an entry modifier the emitted return
-/// can't carry (Realm Razer), emit `ModifierUnsupported` relations so the
+/// can't carry (anything but a tapped status), emit `ModifierUnsupported` relations so the
 /// unsupported return is marked visible to coverage. When neither side exists,
 /// no relation is emitted and ordinary cards are untouched. The diagnostic
 /// fragment is captured here, while `items` is in scope, because the relation
@@ -6540,6 +6542,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         actor,
         destination: Zone::Battlefield,
         target: TargetFilter::TrackedSet { .. },
+        enter_tapped,
         ..
     } = effect
     else {
@@ -6554,7 +6557,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         // CR 110.2a: the printed "under its/their owner's control" overrides the
         // instructing-player default; enters_under: None resolves to the owner.
         enters_under: None,
-        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enter_tapped: *enter_tapped,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
         conditional_enter_with_counters: Vec::new(),

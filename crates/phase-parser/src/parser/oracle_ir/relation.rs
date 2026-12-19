@@ -38,9 +38,10 @@ pub(crate) enum DocumentRelationIr {
     /// `outcome` records how the pair is applied. An unmodified LTB return is
     /// `ReturnsExiledBySource`: applying it rewrites the LTB into a return of
     /// the cards exiled by this source (CR 607.2a, CR 607.3) and leaves the ETB
-    /// unchanged. A return carrying an entry rider (Realm Razer's "return the
-    /// exiled cards to the battlefield TAPPED") is `ModifierUnsupported`: the
-    /// emitted return carries no entry rider, so the LTB return is marked
+    /// unchanged; a "tapped" entry status (Realm Razer) rides on that return. A
+    /// return carrying any other entry rider (counters, a new controller, face
+    /// down) is `ModifierUnsupported`: the emitted return carries no such
+    /// rider, so the LTB return is marked
     /// unsupported through `Effect::unimplemented` and coverage reports the gap.
     /// See `trigger_is_ltb_return_shape` and
     /// `change_zone_return_has_no_entry_modifiers` in `parser/oracle.rs`.
@@ -119,9 +120,9 @@ pub(crate) enum LinkedExileOutcome {
     /// CR 607.2a + CR 607.3: The LTB return is unmodified. Applying the relation
     /// rewrites the LTB into a return of every card exiled by this source.
     ReturnsExiledBySource,
-    /// The LTB return carries an entry modifier (Realm Razer's "return the
-    /// exiled cards to the battlefield tapped") the emitted return carries no
-    /// rider for. Applying the relation attaches an `Effect::unimplemented`
+    /// The LTB return carries an entry modifier (counters, a new controller,
+    /// face down — anything but a tapped/untapped status) the emitted return
+    /// carries no rider for. Applying the relation attaches an `Effect::unimplemented`
     /// marker to the LTB return trigger so coverage reports the gap.
     /// `fragment` is the verbatim LTB return text, captured at detection time
     /// because the relation applier no longer has access to the item list.
