@@ -26,7 +26,7 @@ use super::filter::{
     matches_target_filter_on_damage_record_source, matches_target_filter_on_event_snapshot,
     FilterContext,
 };
-use crate::types::ability::{DamageGuardReading, SettledDamageGuard};
+use crate::types::ability::{DamageGuardReading, SettledDamageGuard, StepSkipTarget};
 use crate::types::events::GameEvent;
 use crate::types::game_state::DamageBatchLedger;
 use crate::types::game_state::{
@@ -86,6 +86,12 @@ const TURN_SCOPED_COMBAT_SKIP_INDEX: u64 = u64::MAX - 4;
 /// `GameState::pending_combat_phase_skips` (encoded into the sentinel `source`
 /// `ObjectId`), which applying it uses up.
 const PENDING_COMBAT_PHASE_SKIP_INDEX: u64 = u64::MAX - 10;
+/// CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this turn"
+/// (Fatespinner). The skip leaves no battlefield object, so it is a virtual
+/// BeginPhase replacement keyed on its position in `GameState::turn_unit_skips`
+/// (encoded into the sentinel `source` `ObjectId`). Applying it does not use it
+/// up: it replaces each instance until the turn ends.
+const TURN_UNIT_SKIP_INDEX: u64 = u64::MAX - 12;
 /// CR 122.1h: Finality-counter redirect — a virtual `ZoneChange{BF→GY}`
 /// replacement keyed on the dying permanent. Intrinsic to the counter (persists
 /// past cleanup, like shield counters), so a reserved candidate id lets the
@@ -275,6 +281,32 @@ fn pending_combat_phase_skip_replacement_id(position: usize) -> ReplacementId {
 
 fn is_pending_combat_phase_skip_replacement(rid: ReplacementId) -> bool {
     rid.index == PENDING_COMBAT_PHASE_SKIP_INDEX
+}
+
+/// CR 614.10 + CR 500.11: virtual replacement id for the this-turn skip at
+/// `position` in `GameState::turn_unit_skips`.
+fn turn_unit_skip_replacement_id(position: usize) -> ReplacementId {
+    ReplacementId {
+        source: ObjectId(position as u64),
+        index: TURN_UNIT_SKIP_INDEX,
+    }
+}
+
+fn is_turn_unit_skip_replacement(rid: ReplacementId) -> bool {
+    rid.index == TURN_UNIT_SKIP_INDEX
+}
+
+/// CR 500.11 + CR 505.1 + CR 614.10: whether skipping `unit` replaces the
+/// beginning of `phase`. "The main phase" names each main phase (CR 505.1). A
+/// combat phase is skipped as one unit, decided at its first step, so a combat
+/// already in progress is never skipped (CR 614.10).
+fn turn_unit_skip_covers(unit: StepSkipTarget, phase: crate::types::phase::Phase) -> bool {
+    use crate::types::phase::Phase;
+    match unit {
+        StepSkipTarget::Step(step) => step == phase,
+        StepSkipTarget::MainPhase => matches!(phase, Phase::PreCombatMain | Phase::PostCombatMain),
+        StepSkipTarget::CombatPhase => phase == Phase::BeginCombat,
+    }
 }
 
 /// The position of the pending skip `rid` names.
@@ -2342,7 +2374,9 @@ fn replacement_choice_definition(
 fn replacement_choice_display_source(state: &GameState, rid: ReplacementId) -> ObjectId {
     // CR 614.10: a combat skip has no host, and its `rid.source` encodes a player
     // or a list position, which must not name whichever object has that id.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return ObjectId(0);
     }
@@ -2376,6 +2410,19 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     // affected player's choice.
     if is_turn_scoped_combat_skip_replacement(rid) {
         return "Skip all combat phases this turn".to_string();
+    }
+    if is_turn_unit_skip_replacement(rid) {
+        let unit = state
+            .turn_unit_skips
+            .as_deref()
+            .and_then(|skips| skips.get(rid.source.0 as usize))
+            .map(|skip| skip.unit);
+        return match unit {
+            Some(StepSkipTarget::MainPhase) => "Skip each main phase this turn".to_string(),
+            Some(StepSkipTarget::CombatPhase) => "Skip each combat phase this turn".to_string(),
+            Some(StepSkipTarget::Step(step)) => format!("Skip each {step:?} step this turn"),
+            None => "Skip this step this turn".to_string(),
+        };
     }
     if is_pending_combat_phase_skip_replacement(rid) {
         let limited = state
@@ -12361,6 +12408,24 @@ fn find_applicable_replacements_for_batch(
                 }
             }
         }
+
+        // CR 614.10 + CR 500.11: a "skips each instance of [a step or phase]
+        // this turn" of the active player's team (CR 805.8) replaces each
+        // beginning of that step or phase. None is used up, so the first such
+        // skip stands for every identical one and CR 616.1 has no choice to
+        // offer between them.
+        if let Some(skips) = state.turn_unit_skips.as_deref() {
+            let team = super::topology::normalize_shared_turn_recipient(state, *player_id);
+            if let Some(position) = skips.iter().position(|skip| {
+                turn_unit_skip_covers(skip.unit, *phase)
+                    && super::topology::normalize_shared_turn_recipient(state, skip.player) == team
+            }) {
+                let rid = turn_unit_skip_replacement_id(position);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
+                }
+            }
+        }
     }
 
     candidates.extend(object_replacement_candidates_on_entry_board(
@@ -14365,7 +14430,8 @@ fn rule_derived_candidate_executes(
         || is_commander_hand_or_library_return_replacement(rid)
         || is_finality_counter_replacement(rid)
         || is_umbra_armor_replacement(rid)
-        || is_turn_scoped_combat_skip_replacement(rid))
+        || is_turn_scoped_combat_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid))
     .then_some(true)
 }
 
@@ -14496,6 +14562,12 @@ fn apply_single_replacement(
     // phase that turn (including extra combat phases) is prevented; it is cleared
     // at the start of the player's following turn in `start_next_turn`.
     if is_turn_scoped_combat_skip_replacement(rid) {
+        return Err(ApplyResult::Prevented);
+    }
+
+    // CR 614.10 + CR 500.11: a this-turn skip prevents the beginning and stays,
+    // so every later instance of the step or phase this turn is skipped too.
+    if is_turn_unit_skip_replacement(rid) {
         return Err(ApplyResult::Prevented);
     }
 
@@ -17166,7 +17238,9 @@ fn candidate_materiality(
     // CR 614.10: a combat skip fully prevents the BeginPhase event, so it is
     // unconditional like the umbra-armor / shield-counter destroy. Which one
     // applies decides which is left, so competing skips are the CR 616.1e choice.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return CandidateMateriality::Unconditional;
     }

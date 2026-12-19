@@ -318,3 +318,129 @@ fn stalking_leonin_spares_an_attacker_of_the_other_opponent_and_is_spent() {
     });
     assert!(again.is_err(), "a habilidade só pode ser ativada uma vez");
 }
+
+// ---------------------------------------------------------------------------
+// Fatespinner: na manutenção de cada oponente, esse jogador escolhe etapa de
+// compra, fase principal ou fase de combate e pula cada ocorrência dela neste
+// turno (CR 614.10 + CR 500.11; CR 505.1: as duas fases principais são "a fase
+// principal").
+// ---------------------------------------------------------------------------
+
+const FATESPINNER: &str = "At the beginning of each opponent's upkeep, that player chooses draw step, main phase, or combat phase. The player skips each instance of the chosen step or phase this turn.";
+
+struct FatespinnerTurn {
+    /// Quem respondeu a escolha nomeada, se houve.
+    chooser: Option<PlayerId>,
+    /// Fases e etapas que começaram no turno 2 (o turno de P1).
+    phases: Vec<Phase>,
+    /// Mão de P1 no fim do turno 2.
+    p1_hand: usize,
+}
+
+/// `owner` controla Fatespinner. O jogo vai do fim do turno 1 de P0 até o fim
+/// do turno 2 de P1; P1 responde a escolha com `label`.
+fn fatespinner_turn(owner: PlayerId, label: &str) -> FatespinnerTurn {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest", "Forest"]);
+    s.add_creature_from_oracle(owner, "Fatespinner", 1, 2, FATESPINNER);
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.turn_number = 1;
+        state.active_player = P0;
+        state.phase = Phase::End;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    let mut chooser = None;
+    let mut phases = Vec::new();
+    for _ in 0..300 {
+        if runner.state().turn_number > 2 {
+            break;
+        }
+        let waiting = runner.state().waiting_for.clone();
+        let action = match waiting {
+            WaitingFor::GameOver { .. } => break,
+            WaitingFor::NamedChoice { player, .. } => {
+                chooser = Some(player);
+                GameAction::ChooseOption {
+                    choice: label.to_string(),
+                }
+            }
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .first()
+                .cloned()
+                .expect("uma ação legal"),
+        };
+        let result = runner.act(action).expect("a ação é aceita");
+        for event in result.events {
+            if let GameEvent::PhaseChanged { phase } = event {
+                if runner.state().turn_number == 2 || phase == Phase::Untap {
+                    phases.push(phase);
+                }
+            }
+        }
+    }
+    let p1_hand = runner.state().players[1].hand.len();
+    FatespinnerTurn {
+        chooser,
+        phases,
+        p1_hand,
+    }
+}
+
+fn count(phases: &[Phase], phase: Phase) -> usize {
+    phases.iter().filter(|p| **p == phase).count()
+}
+
+#[test]
+fn fatespinner_opponent_skipping_combat_has_both_main_phases_and_no_combat() {
+    let turn = fatespinner_turn(P0, "Combat phase");
+    assert_eq!(turn.chooser, Some(P1), "o oponente da vez escolhe");
+    assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::BeginCombat), 0, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::EndCombat), 0, "{:?}", turn.phases);
+    assert_eq!(turn.p1_hand, 1, "a compra aconteceu");
+}
+
+#[test]
+fn fatespinner_opponent_skipping_the_main_phase_skips_both_main_phases() {
+    let turn = fatespinner_turn(P0, "Main phase");
+    assert_eq!(turn.chooser, Some(P1));
+    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 0, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 0, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::End), 1, "{:?}", turn.phases);
+}
+
+#[test]
+fn fatespinner_opponent_skipping_the_draw_step_draws_nothing() {
+    let turn = fatespinner_turn(P0, "Draw step");
+    assert_eq!(turn.chooser, Some(P1));
+    assert_eq!(count(&turn.phases, Phase::Draw), 0, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
+    assert_eq!(turn.p1_hand, 0, "nenhuma carta comprada");
+}
+
+#[test]
+fn fatespinner_does_not_trigger_in_its_controllers_own_upkeep() {
+    // Controle: Fatespinner é de P1, então a manutenção de P1 não dispara nada.
+    let turn = fatespinner_turn(P1, "Combat phase");
+    assert_eq!(turn.chooser, None, "ninguém escolhe");
+    assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
+    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(turn.p1_hand, 1);
+}

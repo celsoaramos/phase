@@ -1047,6 +1047,16 @@ pub struct PendingCombatPhaseSkip {
     pub duration: Option<Duration>,
 }
 
+/// CR 614.10 + CR 500.11: one "[player] skips each instance of [a step or
+/// phase] this turn" (Fatespinner). A virtual replacement of every beginning of
+/// that step or phase in `player`'s turn for the rest of the current turn; it is
+/// not used up by a skip, and it ends with the turn (CR 514.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnUnitSkip {
+    pub player: PlayerId,
+    pub unit: crate::types::ability::StepSkipTarget,
+}
+
 /// CR 614.10 + CR 614.10a: Turn-scoped combat-phase skip lifecycle for a single
 /// player. Backs `GameState::combat_phase_skip_next_turn` (False Peace / Empty
 /// City Ruse: "skips all combat phases of their next turn").
@@ -34651,6 +34661,13 @@ declare_game_state! {
     ///   bound turn has ended. A turn that was `Active` becomes `None`.
     #[serde(default)]
     pub combat_phase_skip_next_turn: Vec<CombatPhaseSkipState>,
+    /// CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this
+    /// turn" skips, in resolution order (`SkipScope::ThisTurn`). Each is a
+    /// virtual BeginPhase replacement until cleanup ends the turn's effects.
+    /// Boxed and optional (8 B inline): it is populated only for the rest of a
+    /// turn in which such a skip resolved (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_unit_skips: Option<Box<Vec<TurnUnitSkip>>>,
     #[serde(default)]
     pub scheduled_turn_controls: Vec<ScheduledTurnControl>,
 
@@ -46790,6 +46807,7 @@ impl GameState {
                 CombatPhaseSkipState::default();
                 player_count as usize
             ],
+            turn_unit_skips: None,
             scheduled_turn_controls: Vec::new(),
             extra_phases: Vec::new(),
             extra_phase_resume: Vec::new(),
@@ -51111,6 +51129,7 @@ impl GameState {
             steps_to_skip: _,
             pending_combat_phase_skips: _,
             combat_phase_skip_next_turn: _,
+            turn_unit_skips: _,
             scheduled_turn_controls: _,
             extra_phases: _,
             extra_phase_resume: _,
@@ -52777,6 +52796,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         steps_to_skip: _,
         pending_combat_phase_skips: _,
         combat_phase_skip_next_turn: _,
+        turn_unit_skips: _,
         scheduled_turn_controls: _,
         extra_phases: _,
         extra_phase_resume: _,
@@ -53531,6 +53551,7 @@ impl PartialEq for GameState {
             && self.steps_to_skip == other.steps_to_skip
             && self.pending_combat_phase_skips == other.pending_combat_phase_skips
             && self.combat_phase_skip_next_turn == other.combat_phase_skip_next_turn
+            && self.turn_unit_skips == other.turn_unit_skips
             && self.scheduled_turn_controls == other.scheduled_turn_controls
             && self.extra_phases == other.extra_phases
             && self.extra_phase_resume == other.extra_phase_resume

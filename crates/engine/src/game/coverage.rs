@@ -4827,6 +4827,8 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             // occurrence-scoped default keeps the existing rows unchanged.
             if matches!(scope, crate::types::ability::SkipScope::AllOfNextTurn) {
                 d.push(("scope".into(), "all of next turn".into()));
+            } else if matches!(scope, crate::types::ability::SkipScope::ThisTurn) {
+                d.push(("scope".into(), "each instance this turn".into()));
             } else if !matches!(
                 count,
                 crate::types::ability::QuantityExpr::Fixed { value: 1 }

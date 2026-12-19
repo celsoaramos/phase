@@ -43758,3 +43758,70 @@ fn stalking_leonin_reveal_cost_gate_and_persisted_choice() {
         Effect::Choose { persist: true, .. }
     ));
 }
+
+/// CR 614.10 + CR 500.11 + CR 505.1 + CR 608.2c: Fatespinner — "that player"
+/// in an opponent's-upkeep trigger chooses, and the skip clause expands into
+/// one label-gated this-turn skip per option ("main phase" names both main
+/// phases).
+#[test]
+fn fatespinner_labeled_step_or_phase_choice_expands_into_gated_skips() {
+    use crate::types::ability::{SkipScope, StepSkipTarget};
+    use crate::types::phase::Phase;
+    let parsed = parse(
+        "At the beginning of each opponent's upkeep, that player chooses draw step, main phase, or combat phase. The player skips each instance of the chosen step or phase this turn.",
+        "Fatespinner",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::Choose {
+        chooser,
+        choice_type: ChoiceType::Labeled { options },
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a labeled choice, got {:?}", execute.effect);
+    };
+    assert_eq!(chooser, &ControllerRef::ScopedPlayer);
+    let mut node = execute.sub_ability.as_deref();
+    let expected = [
+        StepSkipTarget::Step(Phase::Draw),
+        StepSkipTarget::MainPhase,
+        StepSkipTarget::CombatPhase,
+    ];
+    for (label, unit) in options.iter().zip(expected) {
+        let branch = node.expect("one branch per option");
+        assert_eq!(
+            branch.condition,
+            Some(AbilityCondition::ChosenLabelIs {
+                label: label.clone()
+            })
+        );
+        assert_eq!(
+            *branch.effect,
+            Effect::SkipNextStep {
+                target: TargetFilter::ScopedPlayer,
+                step: unit,
+                count: QuantityExpr::Fixed { value: 1 },
+                scope: SkipScope::ThisTurn,
+            }
+        );
+        node = branch.sub_ability.as_deref();
+    }
+    assert!(node.is_none());
+}
+
+/// Control: a skip clause with no labeled step/phase choice before it stays a gap.
+#[test]
+fn chosen_step_or_phase_skip_without_a_labeled_choice_stays_a_gap() {
+    let parsed = parse(
+        "At the beginning of each opponent's upkeep, that player chooses odd or even. The player skips each instance of the chosen step or phase this turn.",
+        "Probe",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    assert!(crate::parser::oracle::has_unimplemented(execute));
+}

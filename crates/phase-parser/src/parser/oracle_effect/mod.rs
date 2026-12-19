@@ -19484,6 +19484,10 @@ fn try_parse_skip_next_step(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEf
         }
     }
 
+    if let Some(clause) = try_parse_skip_each_chosen_unit_this_turn(tp) {
+        return Some(clause);
+    }
+
     if let Some((target, after_verb_orig)) = nom_on_lower(tp.original, tp.lower, |input| {
         alt((
             value(
@@ -19572,6 +19576,48 @@ fn try_parse_skip_next_step(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEf
         count: QuantityExpr::Fixed { value: 1 },
         scope,
     }))
+}
+
+/// The gap name of "[that|the] player skips each instance of the chosen step or
+/// phase this turn" before the preceding labeled choice binds it
+/// (`expand_chosen_unit_skips` in `oracle.rs`). It stays a gap when no labeled
+/// choice of steps and phases precedes it.
+pub(crate) const CHOSEN_UNIT_SKIP_GAP: &str = "chosen_step_or_phase_skip";
+
+/// CR 614.10 + CR 500.11: "[that|the] player skips each instance of the chosen
+/// step or phase this turn" (Fatespinner). Which step or phase is the label a
+/// preceding "chooses A, B, or C" picked, so the clause is held as the
+/// [`CHOSEN_UNIT_SKIP_GAP`] gap until the chain's labeled choice expands it into
+/// one label-gated `SkipScope::ThisTurn` skip per option.
+#[inline(never)]
+fn try_parse_skip_each_chosen_unit_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("that player skips "),
+            tag("the player skips "),
+        )),
+        tag("each instance of the chosen step or phase this turn"),
+        opt(tag(".")),
+    )
+        .parse(tp.lower.trim())
+        .ok()?;
+    rest.is_empty().then(|| {
+        parsed_clause(Effect::unimplemented(
+            CHOSEN_UNIT_SKIP_GAP,
+            tp.original.trim(),
+        ))
+    })
+}
+
+/// CR 500.11 + CR 505.1: a labeled choice's option naming a step or phase a
+/// player can skip — the one-shot step names plus "main phase" (CR 505.1: both
+/// main phases are "the main phase").
+pub(crate) fn parse_chosen_skip_unit_label(input: &str) -> OracleResult<'_, StepSkipTarget> {
+    alt((
+        parse_skip_step_name,
+        value(StepSkipTarget::MainPhase, tag("main phase")),
+    ))
+    .parse(input)
 }
 
 fn parse_skip_step_name(input: &str) -> OracleResult<'_, StepSkipTarget> {
@@ -42119,6 +42165,10 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         Effect::Choose { chooser, .. } if *chooser == ControllerRef::You => {
             match &subject_filter {
                 TargetFilter::TriggeringPlayer => *chooser = ControllerRef::TriggeringPlayer,
+                // CR 608.2c: "at the beginning of each opponent's upkeep, that
+                // player chooses …" — the player whose step it is, which a
+                // phase trigger binds as the ability's scoped player.
+                TargetFilter::ScopedPlayer => *chooser = ControllerRef::ScopedPlayer,
                 TargetFilter::DeclaredPlayer { group } => {
                     *chooser = ControllerRef::DeclaredPlayer { group: *group }
                 }

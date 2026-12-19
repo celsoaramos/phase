@@ -2416,6 +2416,9 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
     state.attacked_players_directly_this_turn.clear();
     state.creature_attacked_defenders_this_turn.clear();
     state.steps_started_this_turn.clear();
+    // CR 614.10: a "this turn" skip that resolved after its turn's cleanup
+    // still cannot reach into the next turn.
+    state.turn_unit_skips = None;
     // CR 614.10 + CR 614.10a + CR 500.11: A turn-scoped combat skip that was
     // bound (`active`) to this player's PREVIOUS (now-ended) turn is satisfied —
     // release the binding so this new turn has normal combat unless another
@@ -5142,6 +5145,9 @@ fn end_turn_limited_combat_phase_skips(state: &mut GameState) {
     state
         .pending_combat_phase_skips
         .retain(|skip| skip.duration != Some(crate::types::ability::Duration::UntilEndOfTurn));
+    // CR 514.2 + CR 614.10: "skips each instance of [a step or phase] this
+    // turn" ends with the turn.
+    state.turn_unit_skips = None;
 }
 
 /// CR 500.11 + CR 614.10: why the untap, upkeep or draw step about to begin

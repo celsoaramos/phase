@@ -21,9 +21,9 @@ use crate::types::ability::{
     DelayedTriggerCondition, DelayedTriggerLifetime, Duration, Effect, EffectScope, FilterProp,
     GuardReading, LingeringCastBudget, ModalChoice, ParitySource, ParsedCondition,
     PermissionGrantee, PlayerFilter, QuantityExpr, QuantityRef, ReplacementDefinition,
-    ReplacementMode, ResolutionCastWindow, SolveCondition, SpellCastingOption, StaticCondition,
-    StaticDefinition, SubAbilityLink, TapStateChange, TargetFilter, TriggerCondition,
-    TriggerDefinition, TypeFilter, TypedFilter, UnloweredGuard, VoteSubject,
+    ReplacementMode, ResolutionCastWindow, SkipScope, SolveCondition, SpellCastingOption,
+    StaticCondition, StaticDefinition, SubAbilityLink, TapStateChange, TargetFilter,
+    TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter, UnloweredGuard, VoteSubject,
 };
 use crate::types::ability_visit::{
     granter_symbols, visit_ability_def_scoped, visit_direct_effect_ability_payloads,
@@ -3859,6 +3859,89 @@ fn reconcile_host_bound_phase_outs_in_ability(def: &mut AbilityDefinition) {
     }
 }
 
+// --- CR 614.10 + CR 500.11: labeled step/phase choice → this-turn skips ---
+
+/// CR 614.10 + CR 500.11 + CR 608.2c: "[that player] chooses draw step, main
+/// phase, or combat phase. The player skips each instance of the chosen step or
+/// phase this turn." (Fatespinner). The skip clause names no step itself; it
+/// reads the label the preceding choice picked. Expand its
+/// `CHOSEN_UNIT_SKIP_GAP` gap into one `SkipScope::ThisTurn` skip per option,
+/// each gated by `ChosenLabelIs` on its own label, so exactly the chosen one
+/// applies. "The player" is the chooser. A choice whose options are not all
+/// skippable steps or phases leaves the gap in place.
+fn expand_chosen_unit_skips(result: &mut ParsedAbilities) {
+    for ability in &mut result.abilities {
+        expand_chosen_unit_skips_in_ability(ability);
+    }
+    for trigger in &mut result.triggers {
+        if let Some(execute) = trigger.execute.as_mut() {
+            expand_chosen_unit_skips_in_ability(execute);
+        }
+    }
+}
+
+fn expand_chosen_unit_skips_in_ability(def: &mut AbilityDefinition) {
+    if let Some(branches) = chosen_unit_skip_branches(def) {
+        def.sub_ability = Some(Box::new(branches));
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        expand_chosen_unit_skips_in_ability(sub);
+    }
+}
+
+/// The label-gated skip chain replacing `def`'s gap continuation, or `None`
+/// when `def` is not a labeled step/phase choice followed by that gap.
+fn chosen_unit_skip_branches(def: &AbilityDefinition) -> Option<AbilityDefinition> {
+    let Effect::Choose {
+        choice_type: ChoiceType::Labeled { options },
+        chooser,
+        ..
+    } = &*def.effect
+    else {
+        return None;
+    };
+    let gap = def.sub_ability.as_deref()?;
+    if !matches!(&*gap.effect, Effect::Unimplemented { name, .. }
+        if name == super::oracle_effect::CHOSEN_UNIT_SKIP_GAP)
+    {
+        return None;
+    }
+    // CR 608.2c: "the player" is the one who chose.
+    let player = match chooser {
+        ControllerRef::You => TargetFilter::Controller,
+        ControllerRef::ScopedPlayer => TargetFilter::ScopedPlayer,
+        ControllerRef::TriggeringPlayer => TargetFilter::TriggeringPlayer,
+        _ => return None,
+    };
+    let units = options
+        .iter()
+        .map(|label| {
+            nom_parse_lower(&label.to_lowercase(), |input| {
+                all_consuming(super::oracle_effect::parse_chosen_skip_unit_label).parse(input)
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut chain = gap.sub_ability.clone();
+    for (label, unit) in options.iter().zip(units).rev() {
+        let mut branch = AbilityDefinition::new(
+            gap.kind,
+            Effect::SkipNextStep {
+                target: player.clone(),
+                step: unit,
+                count: QuantityExpr::Fixed { value: 1 },
+                scope: SkipScope::ThisTurn,
+            },
+        )
+        .condition(AbilityCondition::ChosenLabelIs {
+            label: label.clone(),
+        });
+        branch.sub_link = gap.sub_link;
+        branch.sub_ability = chain;
+        chain = Some(Box::new(branch));
+    }
+    chain.map(|branch| *branch)
+}
+
 // --- CR 607.2d + CR 613.1: player choice → durable SourceChosenPlayer reader ---
 
 /// CR 613.1 + CR 608.2c: A `choose a player` / `choose an opponent` instruction
@@ -5661,6 +5744,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &static_ids,
     );
     reconcile_host_bound_phase_outs(&mut result);
+    expand_chosen_unit_skips(&mut result);
     // CR 116.2a + CR 611.2c: deliver the coordinated "play lands and cast spells
     // from your graveyard" grant through the permission channel the runtime
     // actually reads.

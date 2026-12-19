@@ -24388,6 +24388,10 @@ pub enum SpeedDelta {
 pub enum StepSkipTarget {
     Step(Phase),
     CombatPhase,
+    /// CR 505.1: "the main phase" — the precombat and postcombat main phases
+    /// are individually and collectively known as the main phase, so a skip
+    /// naming it covers each of them.
+    MainPhase,
 }
 
 /// CR 500.8 + CR 500.9 + CR 500.10: where an added phase or step is inserted.
@@ -24490,6 +24494,12 @@ pub enum SkipScope {
     /// the player's entire next non-skipped turn. Turn-binding subsumes
     /// counting, so this scope ignores any finite `count`.
     AllOfNextTurn,
+    /// CR 614.10 + CR 500.11: skip each instance of the named step or phase
+    /// for the rest of the current turn (Fatespinner: "skips each instance of
+    /// the chosen step or phase this turn"). A step or phase that has already
+    /// begun can no longer be skipped (CR 614.10), and the skip ends with the
+    /// turn, so it ignores any finite `count`.
+    ThisTurn,
 }
 
 /// CR 115.1: Whether the `Bounce` effect selects its affected object at
