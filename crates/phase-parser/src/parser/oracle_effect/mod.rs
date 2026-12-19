@@ -1817,7 +1817,10 @@ fn bind_trigger_batch_copy_distributor(clause: &mut ParsedEffectClause, ctx: &Pa
         ..
     } = &mut clause.effect
     {
-        if matches!(target, TargetFilter::ParentTarget | TargetFilter::TriggeringSource) {
+        if matches!(
+            target,
+            TargetFilter::ParentTarget | TargetFilter::TriggeringSource
+        ) {
             *target = TargetFilter::TriggeringSource;
             *source_filter = Some(TargetFilter::TriggeringSource);
         }

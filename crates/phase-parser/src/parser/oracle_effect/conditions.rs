@@ -2670,40 +2670,6 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
-/// CR 701.20a + CR 608.2c: `"If they didn't reveal a card this way, …"` /
-/// `"If no cards were revealed this way, …"` — gates a sub_ability on the
-/// preceding reveal producing no card at all (Mind Spike). The revealed set is
-/// the chain's tracked set, so the gate is "the tracked set is empty".
-fn parse_if_no_card_revealed_this_way_conditional(
-    text: &str,
-) -> Option<(AbilityCondition, String)> {
-    let lower = text.to_lowercase();
-    let ((), remainder) = nom_on_lower(text, &lower, |input| {
-        let (rest, _) = alt((
-            tag::<_, _, OracleError<'_>>("if they didn't reveal a card this way"),
-            tag("if that player didn't reveal a card this way"),
-            tag("if no cards were revealed this way"),
-            tag("if no card was revealed this way"),
-        ))
-        .parse(input)?;
-        Ok((rest, ()))
-    })?;
-    Some((
-        AbilityCondition::QuantityCheck {
-            lhs: QuantityExpr::Ref {
-                qty: QuantityRef::FilteredTrackedSetSize {
-                    filter: Box::new(TargetFilter::Any),
-                    caused_by: None,
-                    destination: None,
-                },
-            },
-            comparator: Comparator::EQ,
-            rhs: QuantityExpr::Fixed { value: 0 },
-        },
-        remainder_after_optional_comma(remainder).to_string(),
-    ))
-}
-
 /// CR 701.20a + CR 608.2c: `"If all cards revealed this way are <types> cards,
 /// …"` — gates a sub_ability on EVERY card the preceding reveal produced having
 /// the type (Game Preserve). The revealed set is the chain's tracked set, so
@@ -3279,9 +3245,6 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
-        return (Some(condition), remainder);
-    }
-    if let Some((condition, remainder)) = parse_if_no_card_revealed_this_way_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {

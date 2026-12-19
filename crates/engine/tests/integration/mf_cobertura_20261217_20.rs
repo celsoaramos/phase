@@ -101,20 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Planar Nexus — "This land is every nonbasic land type." (CR 205.3i + CR 604.3)
@@ -181,7 +173,13 @@ const SANCTUM_PRELATE: &str = "As this creature enters, choose a number.\nNoncre
 
 #[test]
 fn sanctum_prelate_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Sanctum Prelate", &[], &["Creature"], &["Human", "Cleric"], SANCTUM_PRELATE);
+    let gaps = gaps_with_subtypes(
+        "Sanctum Prelate",
+        &[],
+        &["Creature"],
+        &["Human", "Cleric"],
+        SANCTUM_PRELATE,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -194,7 +192,10 @@ fn prelate_allows(mv: u32, creature: bool) -> bool {
         .add_creature_to_hand_from_oracle(P0, "Sanctum Prelate", 2, 2, SANCTUM_PRELATE)
         .with_mana_cost(free())
         .id();
-    let cost = ManaCost::Cost { shards: vec![], generic: mv };
+    let cost = ManaCost::Cost {
+        shards: vec![],
+        generic: mv,
+    };
     let spell = if creature {
         scenario
             .add_creature_to_hand_from_oracle(P0, "Bear", 2, 2, "")
@@ -227,7 +228,11 @@ fn prelate_allows(mv: u32, creature: bool) -> bool {
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    assert_eq!(runner.state().objects[&prelate].zone, Zone::Battlefield, "reach guard");
+    assert_eq!(
+        runner.state().objects[&prelate].zone,
+        Zone::Battlefield,
+        "reach guard"
+    );
     give_mana(&mut runner, &vec![ManaType::Colorless; mv as usize]);
     try_cast(&mut runner, spell)
 }
@@ -255,7 +260,13 @@ const TARKIR_TRIGGER: &str = "When this Siege enters, reveal any number of Drago
 
 #[test]
 fn invasion_of_tarkir_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Invasion of Tarkir", &[], &["Battle"], &["Siege"], TARKIR_TRIGGER);
+    let gaps = gaps_with_subtypes(
+        "Invasion of Tarkir",
+        &[],
+        &["Battle"],
+        &["Siege"],
+        TARKIR_TRIGGER,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -294,16 +305,27 @@ fn tarkir(reveal: usize) -> (i32, i32) {
             .iter()
             .find(|a| {
                 let s = format!("{a:?}");
-                dbg.contains("Reveal") && chosen.iter().all(|id| s.contains(&format!("{id:?}")))
-                    && dragons.iter().skip(reveal).all(|id| !s.contains(&format!("{id:?}")))
+                dbg.contains("Reveal")
+                    && chosen.iter().all(|id| s.contains(&format!("{id:?}")))
+                    && dragons
+                        .iter()
+                        .skip(reveal)
+                        .all(|id| !s.contains(&format!("{id:?}")))
             })
-            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("Player(PlayerId(1))")))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("Player(PlayerId(1))"))
+            })
             .or_else(|| actions.first())
             .cloned()
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    (runner.state().players[0].life, runner.state().players[1].life)
+    (
+        runner.state().players[0].life,
+        runner.state().players[1].life,
+    )
 }
 
 /// X plus 2: two Dragons revealed → 4 damage; one → 3.

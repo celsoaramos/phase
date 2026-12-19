@@ -9152,13 +9152,6 @@ fn parse_choose_anaphoric(lower: &str) -> Option<(u32, Chooser, CardSelectionMod
         .map(|(r, _)| r)
         .unwrap_or(rest);
 
-    // CR 701.20a + CR 608.2c: "you choose a card revealed this way" (Mind Spike)
-    // is the same single choice over the revealed set as "one of those cards".
-    if chooser == Chooser::Controller && super::sequence::is_choose_a_card_revealed_this_way(lower)
-    {
-        return Some((1, chooser, CardSelectionMode::Chosen));
-    }
-
     let (after_anaphor, count) = parse_counted_group_anaphor(rest).ok()?;
 
     // CR 608.2d (override) + CR 701.9b (analogous): "choose one of them at

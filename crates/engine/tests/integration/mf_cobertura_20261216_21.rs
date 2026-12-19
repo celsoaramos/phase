@@ -1512,4 +1512,3 @@ fn scourge_of_nel_toth_needs_two_creatures_to_sacrifice() {
     assert!(!cast, "com uma criatura só não se conjura");
     assert_eq!((zone, left), (Zone::Graveyard, 1));
 }
-

@@ -1962,7 +1962,9 @@ fn token_cda_power_toughness(statics: &[StaticDefinition]) -> Option<(QuantityEx
     for modification in &cda.modifications {
         match modification {
             ContinuousModification::SetDynamicPower { value } => power = Some(value.clone()),
-            ContinuousModification::SetDynamicToughness { value } => toughness = Some(value.clone()),
+            ContinuousModification::SetDynamicToughness { value } => {
+                toughness = Some(value.clone())
+            }
             _ => {}
         }
     }
@@ -2269,8 +2271,12 @@ mod tests {
     /// token name (relato da mesa de 16/12/2026).
     #[test]
     fn token_color_prefix_reads_oxford_comma_list() {
-        let (colors, rest) = parse_token_color_prefix("red, green, and white Sand Warrior creature");
-        assert_eq!(colors, vec![ManaColor::Red, ManaColor::Green, ManaColor::White]);
+        let (colors, rest) =
+            parse_token_color_prefix("red, green, and white Sand Warrior creature");
+        assert_eq!(
+            colors,
+            vec![ManaColor::Red, ManaColor::Green, ManaColor::White]
+        );
         assert_eq!(rest, "Sand Warrior creature");
         let (colors, rest) = parse_token_color_prefix("white and blue Spirit creature");
         assert_eq!(colors, vec![ManaColor::White, ManaColor::Blue]);

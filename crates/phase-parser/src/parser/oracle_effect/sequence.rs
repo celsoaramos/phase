@@ -8404,7 +8404,9 @@ pub(super) fn apply_clause_continuation(
                         owner_library: false,
                         enter_transformed: false,
                         enters_under: None,
-                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(rest_enter_tapped),
+                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(
+                            rest_enter_tapped,
+                        ),
                         enters_attacking: false,
                         up_to: false,
                         enter_with_counters: vec![],
@@ -11590,22 +11592,6 @@ pub(super) fn parse_discard_scoped_search_hand_restatement(
     .then_some(ContinuationAst::SearchResultClauseHandled)
 }
 
-/// CR 701.20a + CR 608.2c: the bare choice "[you] choose a card revealed this
-/// way." — no type filter and no other verb, so it is exactly the "one of those
-/// cards" choice over the revealed set.
-pub(super) fn is_choose_a_card_revealed_this_way(lower: &str) -> bool {
-    (
-        opt(tag::<_, _, OracleError<'_>>("you ")),
-        tag("choose a card "),
-        opt(alt((tag("they "), tag("that player ")))),
-        tag("revealed this way"),
-        opt(tag(".")),
-        eof,
-    )
-        .parse(lower.trim())
-        .is_ok()
-}
-
 /// Variant used by the effect-chain assembler when the effective previous
 /// effect was produced by a structural `SearchDestination` continuation. The
 /// provenance is needed because multi-zone searches deliberately lower their
@@ -11678,11 +11664,7 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // lowers the choice (typed card filter) onto a single-player reveal or, after
         // a per-player reveal, as its own co-scoped step; the chain builder re-binds
         // the consumer to the chosen card.
-        // The bare "you choose a card revealed this way" is the anaphoric choice
-        // over the revealed set (`parse_choose_anaphoric`), not a consumer.
-        Effect::RevealHand { .. }
-            if revealed_this_way_card.is_some() && !is_choose_a_card_revealed_this_way(&lower) =>
-        {
+        Effect::RevealHand { .. } if revealed_this_way_card.is_some() => {
             revealed_this_way_card.map(|card_filter| ContinuationAst::RevealHandFilter {
                 card_filter: Some(card_filter),
                 choice_optional: reveal_choice_is_optional(&lower),

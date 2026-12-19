@@ -101,15 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
 
 // ---------------------------------------------------------------------------
 // Consuming Blob
@@ -120,7 +117,13 @@ const CONSUMING_BLOB: &str = "Consuming Blob's power is equal to the number of c
 #[test]
 fn consuming_blob_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Consuming Blob", &[], &["Creature"], &["Ooze"], CONSUMING_BLOB),
+        gaps_with_subtypes(
+            "Consuming Blob",
+            &[],
+            &["Creature"],
+            &["Ooze"],
+            CONSUMING_BLOB
+        ),
         Vec::<String>::new()
     );
 }
@@ -141,7 +144,11 @@ fn blob_token_pt(graveyard: bool) -> (i32, i32) {
         runner.declare_attackers(&[]).expect("no attack");
         runner.advance_to_end_step();
     }
-    assert_eq!(runner.state().phase, Phase::End, "reach guard: the end step");
+    assert_eq!(
+        runner.state().phase,
+        Phase::End,
+        "reach guard: the end step"
+    );
     runner.advance_until_stack_empty();
     let token = runner
         .state()
@@ -149,7 +156,10 @@ fn blob_token_pt(graveyard: bool) -> (i32, i32) {
         .values()
         .find(|o| o.zone == Zone::Battlefield && o.name == "Ooze")
         .expect("the Ooze token was created");
-    (token.power.unwrap_or_default(), token.toughness.unwrap_or_default())
+    (
+        token.power.unwrap_or_default(),
+        token.toughness.unwrap_or_default(),
+    )
 }
 
 /// CR 604.3: the token's power is the number of card types in your
@@ -174,11 +184,23 @@ const EXPLOSIVE_SINGULARITY: &str = "As an additional cost to cast this spell, y
 #[test]
 fn unpaid_spell_tap_cost_is_a_coverage_gap() {
     assert_eq!(
-        gaps_with_subtypes("Burn at the Stake", &[], &["Sorcery"], &[], BURN_AT_THE_STAKE),
+        gaps_with_subtypes(
+            "Burn at the Stake",
+            &[],
+            &["Sorcery"],
+            &[],
+            BURN_AT_THE_STAKE
+        ),
         vec!["Cost:spell_tap_effect_cost_unpaid".to_string()]
     );
     assert_eq!(
-        gaps_with_subtypes("Explosive Singularity", &[], &["Sorcery"], &[], EXPLOSIVE_SINGULARITY),
+        gaps_with_subtypes(
+            "Explosive Singularity",
+            &[],
+            &["Sorcery"],
+            &[],
+            EXPLOSIVE_SINGULARITY
+        ),
         vec!["Cost:spell_tap_effect_cost_unpaid".to_string()]
     );
 }
@@ -258,12 +280,19 @@ fn without_irencrag_feat_both_spells_are_cast() {
 // ---------------------------------------------------------------------------
 
 const THE_AKROAN_WAR: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Gain control of target creature for as long as this Saga remains on the battlefield.\nII — Until your next turn, creatures your opponents control attack each combat if able.\nIII — Each tapped creature deals damage to itself equal to its power.";
-const AKROAN_WAR_II: &str = "Until your next turn, creatures your opponents control attack each combat if able.";
+const AKROAN_WAR_II: &str =
+    "Until your next turn, creatures your opponents control attack each combat if able.";
 
 #[test]
 fn the_akroan_war_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("The Akroan War", &[], &["Enchantment"], &["Saga"], THE_AKROAN_WAR),
+        gaps_with_subtypes(
+            "The Akroan War",
+            &[],
+            &["Enchantment"],
+            &["Saga"],
+            THE_AKROAN_WAR
+        ),
         Vec::<String>::new()
     );
 }
@@ -315,7 +344,8 @@ fn without_the_chapter_the_opponent_may_skip_attacking() {
 // ---------------------------------------------------------------------------
 
 const CONE_OF_COLD: &str = "Roll a d20.\n1—9 | Tap all creatures your opponents control.\n10—19 | Tap all creatures your opponents control. Those creatures don't untap during their controllers' next untap steps.\n20 | Tap all creatures your opponents control. Those creatures don't untap during their controllers' next untap steps. Until your next turn, creatures your opponents control enter tapped.";
-const ENTER_TAPPED_UNTIL_NEXT_TURN: &str = "Until your next turn, creatures your opponents control enter tapped.";
+const ENTER_TAPPED_UNTIL_NEXT_TURN: &str =
+    "Until your next turn, creatures your opponents control enter tapped.";
 
 #[test]
 fn cone_of_cold_has_no_coverage_gaps() {

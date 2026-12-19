@@ -3135,7 +3135,12 @@ impl GameObject {
                     .unwrap_or(0);
                 let right = unlocks
                     .is_unlocked(RoomDoor::Right)
-                    .then(|| halves.right.as_ref().map_or(0, |h| h.mana_cost.mana_value()))
+                    .then(|| {
+                        halves
+                            .right
+                            .as_ref()
+                            .map_or(0, |h| h.mana_cost.mana_value())
+                    })
                     .unwrap_or(0);
                 return left + right;
             }

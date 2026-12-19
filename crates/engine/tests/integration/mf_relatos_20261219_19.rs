@@ -23,7 +23,12 @@ fn galea_and_collar_on_top() -> (GameRunner, ObjectId, ObjectId) {
         .id();
     scenario.with_mana_pool(
         P0,
-        vec![ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])],
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
     );
     let mut runner = scenario.build();
     {
@@ -78,7 +83,12 @@ fn elemental_teachings_opponent_picks_two_for_the_graveyard() {
         .collect();
     scenario.with_mana_pool(
         P0,
-        vec![ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])],
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
     );
     let mut runner = scenario.build();
     let _ = runner.cast(teachings).commit();
@@ -100,7 +110,10 @@ fn elemental_teachings_opponent_picks_two_for_the_graveyard() {
         );
     }
     let WaitingFor::ChooseFromZoneChoice { player, .. } = runner.state().waiting_for.clone() else {
-        panic!("escolha do oponente esperada, veio {:?}", runner.state().waiting_for);
+        panic!(
+            "escolha do oponente esperada, veio {:?}",
+            runner.state().waiting_for
+        );
     };
     assert_eq!(player, P1);
     let chosen = vec![lands[0], lands[1]];
@@ -113,7 +126,12 @@ fn elemental_teachings_opponent_picks_two_for_the_graveyard() {
     for l in &lands {
         let o = &runner.state().objects[l];
         if chosen.contains(l) {
-            assert_eq!(o.zone, Zone::Graveyard, "{} escolhido vai ao cemitério", o.name);
+            assert_eq!(
+                o.zone,
+                Zone::Graveyard,
+                "{} escolhido vai ao cemitério",
+                o.name
+            );
         } else {
             assert_eq!(o.zone, Zone::Battlefield, "{} entra no campo", o.name);
             assert!(o.tapped, "{} entra virado", o.name);
@@ -135,7 +153,12 @@ fn kambal_copies_after_opponent_creates_soldiers() -> usize {
         .id();
     scenario.with_mana_pool(
         P0,
-        vec![ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])],
+        vec![ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            vec![],
+        )],
     );
     let mut runner = scenario.build();
     runner.cast(alarm).resolve();

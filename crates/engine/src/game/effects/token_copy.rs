@@ -207,154 +207,156 @@ pub(crate) fn resolve_copy_token_specs(
     } else if let Some(sources) = attached_sources {
         sources
     } else {
-        let copy_source_ids: Vec<ObjectId> = if matches!(
-            source_filter,
-            Some(TargetFilter::TriggeringSource)
-        ) {
-            // CR 603.2c + CR 707.2: "for each of them" on a batched trigger
-            // (Kambal, Profiteering Mayor) — one copy per object of the
-            // current trigger batch, each once, in event order.
-            let mut ids: Vec<ObjectId> = Vec::new();
-            for event in &state.current_trigger_events {
-                for id in targeting::extract_sources_from_event(event) {
-                    if !ids.contains(&id) && state.objects.contains_key(&id) {
-                        ids.push(id);
+        let copy_source_ids: Vec<ObjectId> =
+            if matches!(source_filter, Some(TargetFilter::TriggeringSource)) {
+                // CR 603.2c + CR 707.2: "for each of them" on a batched trigger
+                // (Kambal, Profiteering Mayor) — one copy per object of the
+                // current trigger batch, each once, in event order.
+                let mut ids: Vec<ObjectId> = Vec::new();
+                for event in &state.current_trigger_events {
+                    for id in targeting::extract_sources_from_event(event) {
+                        if !ids.contains(&id) && state.objects.contains_key(&id) {
+                            ids.push(id);
+                        }
                     }
                 }
-            }
-            ids
-        } else if let Some(source_filter) = source_filter {
-            let zones = {
-                let explicit_zones = source_filter.extract_zones();
-                if explicit_zones.is_empty() {
-                    vec![Zone::Battlefield]
-                } else {
-                    explicit_zones
-                }
-            };
-            let filter_ctx = FilterContext::from_ability(ability);
-            // CR 607.2a: a pile filter's direct `ExiledBySource` membership reads the link store once for this scan, not per candidate.
-            let pile = crate::game::filter::scan_linked_pile(state, source_filter, &filter_ctx);
-            let filter_ctx = filter_ctx.scoped_to(&pile);
-            zones
-                .into_iter()
-                .flat_map(|zone| targeting::zone_object_ids(state, zone))
-                .filter(|id| matches_target_filter(state, *id, source_filter, &filter_ctx))
-                .collect()
-        } else if matches!(target_filter, TargetFilter::ExiledBySource)
-            && matches!(
-                ability.linked_exile_role,
-                Some(crate::types::ability::LinkedExileRole::Reader { .. })
-            )
-        {
-            // CR 607.3: the definite operand creates a copy of each card.
-            ability
-                .context
-                .linked_exile_reader
-                .into_iter()
-                .flat_map(|reader| {
-                    crate::game::players::linked_exile_cards_for_supplier(state, reader)
-                })
-                .map(|entry| entry.exiled_id)
-                .collect()
-        } else if matches!(target_filter, TargetFilter::ExiledBySource) {
-            // CR 607.2a + CR 400.7: read the linked exile of the acting
-            // incarnation. A departed trigger source keeps its own pile even
-            // if the permanent returned and exiled a different card.
-            let linked = match ability.trigger_source.as_ref() {
-                Some(source) if !ability.source_is_current(state) => {
-                    crate::game::players::linked_exile_pile(state, source)
-                }
-                _ => crate::game::players::linked_exile_cards_for_source(state, ability.source_id),
-            };
-            linked
-                .into_iter()
-                .filter(|entry| entry.is_still_exiled(state))
-                .map(|entry| entry.exiled_id)
-                .collect()
-        } else if matches!(target_filter, TargetFilter::CostPaidObject) {
-            // CR 400.7: resolve through the shared live-reference guard — a
-            // referent that changed zones is a new object and must not become the
-            // copy source (no fallback to a same-id object).
-            // An ABSENT referent is a malformed ability (nothing was ever bound) and
-            // stays a parameter error. A PRESENT but stale referent is different:
-            // the object was bound and then became a new object (CR 400.7), so the
-            // copy has no legal source and resolves as a clean no-op through the
-            // empty-source path below, which still emits `EffectResolved`.
-            //
-            // CR 608.2c + CR 701.68c: an earlier instruction of this resolution
-            // can bind the referent instead of a cost ("the blighted creature"),
-            // so the read goes through the shared ladder. Absence stays an error
-            // for either binder: a chain whose producer can produce nothing is
-            // gated at that producer, so only a chain with no producer reaches it.
-            if ability.cost_paid_object.is_none() && ability.effect_context_object.is_none() {
-                // CR 607.2a: "the exiled card" with no bound referent is the card
-                // this source exiled via a linked "until ~ leaves the battlefield"
-                // effect (Mardu Siegebreaker's attack trigger). Only a source with
-                // no live link is the malformed-ability case.
-                let linked: Vec<ObjectId> =
-                    crate::game::exile_links::live_links_for_source(state, ability.source_id)
-                        .map(|link| link.exiled_id)
-                        .filter(|id| {
-                            state
-                                .objects
-                                .get(id)
-                                .is_some_and(|obj| obj.zone == Zone::Exile)
-                        })
-                        .collect();
-                if linked.is_empty()
-                    && !crate::game::exile_links::source_is_linked_exile_consumer(
+                ids
+            } else if let Some(source_filter) = source_filter {
+                let zones = {
+                    let explicit_zones = source_filter.extract_zones();
+                    if explicit_zones.is_empty() {
+                        vec![Zone::Battlefield]
+                    } else {
+                        explicit_zones
+                    }
+                };
+                let filter_ctx = FilterContext::from_ability(ability);
+                // CR 607.2a: a pile filter's direct `ExiledBySource` membership reads the link store once for this scan, not per candidate.
+                let pile = crate::game::filter::scan_linked_pile(state, source_filter, &filter_ctx);
+                let filter_ctx = filter_ctx.scoped_to(&pile);
+                zones
+                    .into_iter()
+                    .flat_map(|zone| targeting::zone_object_ids(state, zone))
+                    .filter(|id| matches_target_filter(state, *id, source_filter, &filter_ctx))
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::ExiledBySource)
+                && matches!(
+                    ability.linked_exile_role,
+                    Some(crate::types::ability::LinkedExileRole::Reader { .. })
+                )
+            {
+                // CR 607.3: the definite operand creates a copy of each card.
+                ability
+                    .context
+                    .linked_exile_reader
+                    .into_iter()
+                    .flat_map(|reader| {
+                        crate::game::players::linked_exile_cards_for_supplier(state, reader)
+                    })
+                    .map(|entry| entry.exiled_id)
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::ExiledBySource) {
+                // CR 607.2a + CR 400.7: read the linked exile of the acting
+                // incarnation. A departed trigger source keeps its own pile even
+                // if the permanent returned and exiled a different card.
+                let linked = match ability.trigger_source.as_ref() {
+                    Some(source) if !ability.source_is_current(state) => {
+                        crate::game::players::linked_exile_pile(state, source)
+                    }
+                    _ => crate::game::players::linked_exile_cards_for_source(
                         state,
                         ability.source_id,
-                    )
-                {
-                    return Err(EffectError::MissingParam(
-                        "CopyTokenOf requires a cost-paid object".to_string(),
-                    ));
-                }
+                    ),
+                };
                 linked
-            } else {
-                crate::game::effects::resolved_effect_object_ids(state, ability, target_filter)
-            }
-        } else if matches!(
-            target_filter,
-            TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
-        ) {
-            let effective_filter =
-                crate::game::targeting::resolve_tracked_set_sentinel(state, target_filter.clone());
-            let id = match &effective_filter {
-                TargetFilter::TrackedSet { id } | TargetFilter::TrackedSetFiltered { id, .. } => {
-                    *id
+                    .into_iter()
+                    .filter(|entry| entry.is_still_exiled(state))
+                    .map(|entry| entry.exiled_id)
+                    .collect()
+            } else if matches!(target_filter, TargetFilter::CostPaidObject) {
+                // CR 400.7: resolve through the shared live-reference guard — a
+                // referent that changed zones is a new object and must not become the
+                // copy source (no fallback to a same-id object).
+                // An ABSENT referent is a malformed ability (nothing was ever bound) and
+                // stays a parameter error. A PRESENT but stale referent is different:
+                // the object was bound and then became a new object (CR 400.7), so the
+                // copy has no legal source and resolves as a clean no-op through the
+                // empty-source path below, which still emits `EffectResolved`.
+                //
+                // CR 608.2c + CR 701.68c: an earlier instruction of this resolution
+                // can bind the referent instead of a cost ("the blighted creature"),
+                // so the read goes through the shared ladder. Absence stays an error
+                // for either binder: a chain whose producer can produce nothing is
+                // gated at that producer, so only a chain with no producer reaches it.
+                if ability.cost_paid_object.is_none() && ability.effect_context_object.is_none() {
+                    // CR 607.2a: "the exiled card" with no bound referent is the card
+                    // this source exiled via a linked "until ~ leaves the battlefield"
+                    // effect (Mardu Siegebreaker's attack trigger). Only a source with
+                    // no live link is the malformed-ability case.
+                    let linked: Vec<ObjectId> =
+                        crate::game::exile_links::live_links_for_source(state, ability.source_id)
+                            .map(|link| link.exiled_id)
+                            .filter(|id| {
+                                state
+                                    .objects
+                                    .get(id)
+                                    .is_some_and(|obj| obj.zone == Zone::Exile)
+                            })
+                            .collect();
+                    if linked.is_empty()
+                        && !crate::game::exile_links::source_is_linked_exile_consumer(
+                            state,
+                            ability.source_id,
+                        )
+                    {
+                        return Err(EffectError::MissingParam(
+                            "CopyTokenOf requires a cost-paid object".to_string(),
+                        ));
+                    }
+                    linked
+                } else {
+                    crate::game::effects::resolved_effect_object_ids(state, ability, target_filter)
                 }
-                _ => unreachable!("tracked-set filter resolved to non-tracked filter"),
-            };
-            let filter_ctx = FilterContext::from_ability(ability);
-            state
-                .tracked_object_sets
-                .get(&id)
-                .into_iter()
-                .flatten()
-                .copied()
-                .filter(|id| matches_target_filter(state, *id, &effective_filter, &filter_ctx))
-                .collect()
-        } else {
-            // CR 608.2c + 603.10a: Delegate to the unified 3-tier dispatch so
-            // `None` / `ParentTarget` fall back to source only when
-            // `ability.targets` is empty. An own-source `SelfRef`, or an
-            // inferred own-source `ParentTarget` / `None`, never reaches this
-            // branch: it is read through `copy_source` above, which never reads
-            // `ability.targets`, so a chained `CopyTokenOf { target: SelfRef }`
-            // sub-ability cannot inherit the parent's targets via chain
-            // propagation in `effects::mod.rs::resolve_ability_chain` (issue
-            // #323 class).
-            // CR 707.2 + CR 608.2h: the copy reads the referent's copiable values.
-            crate::game::effects::resolved_effect_object_ids_with(
-                state,
-                resolution_ability,
+            } else if matches!(
                 target_filter,
-                crate::game::targeting::ReferentRead::Inform,
-            )
-        };
+                TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }
+            ) {
+                let effective_filter = crate::game::targeting::resolve_tracked_set_sentinel(
+                    state,
+                    target_filter.clone(),
+                );
+                let id = match &effective_filter {
+                    TargetFilter::TrackedSet { id }
+                    | TargetFilter::TrackedSetFiltered { id, .. } => *id,
+                    _ => unreachable!("tracked-set filter resolved to non-tracked filter"),
+                };
+                let filter_ctx = FilterContext::from_ability(ability);
+                state
+                    .tracked_object_sets
+                    .get(&id)
+                    .into_iter()
+                    .flatten()
+                    .copied()
+                    .filter(|id| matches_target_filter(state, *id, &effective_filter, &filter_ctx))
+                    .collect()
+            } else {
+                // CR 608.2c + 603.10a: Delegate to the unified 3-tier dispatch so
+                // `None` / `ParentTarget` fall back to source only when
+                // `ability.targets` is empty. An own-source `SelfRef`, or an
+                // inferred own-source `ParentTarget` / `None`, never reaches this
+                // branch: it is read through `copy_source` above, which never reads
+                // `ability.targets`, so a chained `CopyTokenOf { target: SelfRef }`
+                // sub-ability cannot inherit the parent's targets via chain
+                // propagation in `effects::mod.rs::resolve_ability_chain` (issue
+                // #323 class).
+                // CR 707.2 + CR 608.2h: the copy reads the referent's copiable values.
+                crate::game::effects::resolved_effect_object_ids_with(
+                    state,
+                    resolution_ability,
+                    target_filter,
+                    crate::game::targeting::ReferentRead::Inform,
+                )
+            };
         copy_source_ids
             .into_iter()
             .map(|id| {

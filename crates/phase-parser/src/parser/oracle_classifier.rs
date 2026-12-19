@@ -1195,7 +1195,12 @@ fn is_replacement_compound_pattern(lower: &str) -> bool {
     // (`parse_optional_enter_tapped_if_you_do`).
     if (
         tag::<_, _, OracleError<'_>>("you may have "),
-        alt((tag("~"), tag("this land"), tag("this permanent"), tag("this creature"))),
+        alt((
+            tag("~"),
+            tag("this land"),
+            tag("this permanent"),
+            tag("this creature"),
+        )),
         tag(" enter tapped. if you do, "),
     )
         .parse(lower)

@@ -101,7 +101,6 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
@@ -132,7 +131,10 @@ fn faun_returns(discard: usize) -> usize {
         .collect();
     s.add_creature_to_hand(P0, "Criatura na mão", 1, 1);
     let grave: Vec<ObjectId> = (0..3)
-        .map(|i| s.add_creature_to_graveyard(P0, &format!("Morta {i}"), 2, 2).id())
+        .map(|i| {
+            s.add_creature_to_graveyard(P0, &format!("Morta {i}"), 2, 2)
+                .id()
+        })
         .collect();
     let mut runner = s.build();
     assert!(try_cast(&mut runner, faun), "conjura");
@@ -173,7 +175,10 @@ fn faun_returns(discard: usize) -> usize {
         .filter(|l| st.objects[*l].zone == Zone::Graveyard)
         .count();
     assert_eq!(discarded, discard, "descartou o pedido");
-    grave.iter().filter(|g| st.objects[*g].zone == Zone::Hand).count()
+    grave
+        .iter()
+        .filter(|g| st.objects[*g].zone == Zone::Hand)
+        .count()
 }
 
 #[test]
@@ -189,7 +194,13 @@ fn loamcrafter_faun_declining_returns_nothing() {
 
 #[test]
 fn loamcrafter_faun_has_no_gap() {
-    let gaps = gaps_with_subtypes("Loamcrafter Faun", &[], &["Creature"], &["Satyr", "Druid"], FAUN);
+    let gaps = gaps_with_subtypes(
+        "Loamcrafter Faun",
+        &[],
+        &["Creature"],
+        &["Satyr", "Druid"],
+        FAUN,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -213,7 +224,8 @@ fn odric_blood(creatures: &[&[Keyword]]) -> usize {
         }
     }
     // Uma criatura do oponente com toque mortífero não conta ("you control").
-    s.add_creature(P1, "Do oponente", 2, 2).with_keyword(Keyword::Deathtouch);
+    s.add_creature(P1, "Do oponente", 2, 2)
+        .with_keyword(Keyword::Deathtouch);
     let odric = s
         .add_creature_to_hand_from_oracle(P0, "Odric", 3, 3, ODRIC)
         .with_mana_cost(free())
@@ -249,7 +261,13 @@ fn odric_ignores_unlisted_abilities_and_opponents() {
 
 #[test]
 fn odric_has_no_gap() {
-    let gaps = gaps_with_subtypes("Odric, Blood-Cursed", &[], &["Legendary", "Creature"], &["Vampire", "Soldier"], ODRIC);
+    let gaps = gaps_with_subtypes(
+        "Odric, Blood-Cursed",
+        &[],
+        &["Legendary", "Creature"],
+        &["Vampire", "Soldier"],
+        ODRIC,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -290,7 +308,11 @@ fn fumiko_power(extra: usize, blocked: bool) -> i32 {
                 bands: vec![],
             },
             WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
-                assignments: if blocked { vec![(blocker, fumiko)] } else { vec![] },
+                assignments: if blocked {
+                    vec![(blocker, fumiko)]
+                } else {
+                    vec![]
+                },
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
             _ => engine::ai_support::legal_actions(st)
@@ -319,7 +341,13 @@ fn fumiko_unblocked_gets_nothing() {
 
 #[test]
 fn fumiko_has_no_gap() {
-    let gaps = gaps_with_subtypes("Fumiko the Lowblood", &[], &["Legendary", "Creature"], &["Human", "Samurai"], FUMIKO);
+    let gaps = gaps_with_subtypes(
+        "Fumiko the Lowblood",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Samurai"],
+        FUMIKO,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -341,7 +369,9 @@ fn underdark_rift() -> (usize, usize) {
     let names: Vec<String> = (0..12).map(|i| format!("G{i}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     s.with_library_top(P1, &refs);
-    let rift = s.add_land_from_oracle(P0, "Underdark Rift", UNDERDARK_RIFT).id();
+    let rift = s
+        .add_land_from_oracle(P0, "Underdark Rift", UNDERDARK_RIFT)
+        .id();
     let victim = s.add_creature(P1, "Vítima", 3, 3).id();
     let mut runner = s.build();
     let index = runner.state().objects[&rift]
@@ -369,14 +399,19 @@ fn underdark_rift() -> (usize, usize) {
                 target: Some(engine::types::ability::TargetRef::Object(victim)),
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         events.extend(runner.act(action).expect("ação aceita").events);
     }
     let rolled = events
         .iter()
         .find_map(|e| match e {
-            GameEvent::DieRolled { result, sides: 10, .. } => result.map(usize::from),
+            GameEvent::DieRolled {
+                result, sides: 10, ..
+            } => result.map(usize::from),
             _ => None,
         })
         .expect("rolou o d10");
@@ -422,7 +457,8 @@ fn in_search_cast(hand_mvs: &[u32]) -> Vec<u32> {
     s.with_library_top(P1, &refs);
     s.add_enchantment_from_oracle(P0, "In Search of Greatness", IN_SEARCH)
         .with_mana_cost(ManaCost::generic(3));
-    s.add_creature(P0, "Outra", 1, 1).with_mana_cost(ManaCost::generic(2));
+    s.add_creature(P0, "Outra", 1, 1)
+        .with_mana_cost(ManaCost::generic(2));
     let hand: Vec<(ObjectId, u32)> = hand_mvs
         .iter()
         .map(|&mv| {
@@ -452,19 +488,18 @@ fn in_search_cast(hand_mvs: &[u32]) -> Vec<u32> {
                 assignments: vec![],
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept: true },
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: true }
+            }
             _ => {
                 let legal = engine::ai_support::legal_actions(st);
                 // Prefere a ação que escolhe uma carta da mão (a de maior valor).
-                let pick = hand
-                    .iter()
-                    .rev()
-                    .find_map(|(id, _)| {
-                        legal
-                            .iter()
-                            .find(|a| format!("{a:?}").contains(&format!("{id:?}")))
-                            .cloned()
-                    });
+                let pick = hand.iter().rev().find_map(|(id, _)| {
+                    legal
+                        .iter()
+                        .find(|a| format!("{a:?}").contains(&format!("{id:?}")))
+                        .cloned()
+                });
                 pick.unwrap_or_else(|| legal.into_iter().next().expect("ação"))
             }
         };
@@ -496,7 +531,13 @@ fn in_search_of_greatness_ignores_other_values() {
 
 #[test]
 fn in_search_of_greatness_has_no_gap() {
-    let gaps = gaps_with_subtypes("In Search of Greatness", &[], &["Enchantment"], &[], IN_SEARCH);
+    let gaps = gaps_with_subtypes(
+        "In Search of Greatness",
+        &[],
+        &["Enchantment"],
+        &[],
+        IN_SEARCH,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -512,7 +553,12 @@ const BARU: &str = "Whenever a Forest enters, green creatures you control get +1
 
 /// Ativa o Grandeur de `name` tendo na mão uma carta chamada `in_hand`.
 /// Devolve se a ativação foi aceita, e o runner depois de resolver.
-fn grandeur(name: &str, oracle: &str, in_hand: &str, setup: impl FnOnce(&mut GameScenario)) -> (bool, GameRunner, ObjectId) {
+fn grandeur(
+    name: &str,
+    oracle: &str,
+    in_hand: &str,
+    setup: impl FnOnce(&mut GameScenario),
+) -> (bool, GameRunner, ObjectId) {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     setup(&mut s);
@@ -539,7 +585,10 @@ fn grandeur(name: &str, oracle: &str, in_hand: &str, setup: impl FnOnce(&mut Gam
             }
             let action = match &st.waiting_for {
                 WaitingFor::Priority { .. } => GameAction::PassPriority,
-                _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+                _ => engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação"),
             };
             runner.act(action).expect("ação aceita");
         }
@@ -605,7 +654,9 @@ fn skoa(mountains: usize) -> (bool, i32, usize) {
     for _ in 0..mountains {
         s.add_basic_land(P0, ManaColor::Red);
     }
-    let source = s.add_creature_from_oracle(P0, "Skoa, Embermage", 4, 4, SKOA).id();
+    let source = s
+        .add_creature_from_oracle(P0, "Skoa, Embermage", 4, 4, SKOA)
+        .id();
     s.add_creature_to_hand(P0, "Skoa, Embermage", 4, 4);
     let mut runner = s.build();
     let index = runner.state().objects[&source]
@@ -631,7 +682,10 @@ fn skoa(mountains: usize) -> (bool, i32, usize) {
                 WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
                     target: Some(TargetRef::Player(P1)),
                 },
-                _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+                _ => engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação"),
             };
             runner.act(action).expect("ação aceita");
         }
@@ -653,12 +707,21 @@ fn skoa_grandeur_discards_sacrifices_two_mountains_and_deals_four() {
 #[test]
 fn skoa_grandeur_needs_two_mountains() {
     let (accepted, life, lands) = skoa(1);
-    assert!(!accepted || (life == 20 && lands == 1), "{accepted} {life} {lands}");
+    assert!(
+        !accepted || (life == 20 && lands == 1),
+        "{accepted} {life} {lands}"
+    );
 }
 
 #[test]
 fn skoa_has_no_gap() {
-    let gaps = gaps_with_subtypes("Skoa, Embermage", &[], &["Legendary", "Creature"], &[], SKOA);
+    let gaps = gaps_with_subtypes(
+        "Skoa, Embermage",
+        &[],
+        &["Legendary", "Creature"],
+        &[],
+        SKOA,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -708,7 +771,10 @@ fn nelly_draws(defender: engine::types::player::PlayerId) -> [usize; 3] {
                 assignments: vec![],
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -730,7 +796,13 @@ fn nelly_borca_damage_to_you_draws_nothing() {
 
 #[test]
 fn nelly_borca_has_no_gap() {
-    let gaps = gaps_with_subtypes("Nelly Borca, Impulsive Accuser", &["Vigilance"], &["Legendary", "Creature"], &["Human", "Detective"], NELLY);
+    let gaps = gaps_with_subtypes(
+        "Nelly Borca, Impulsive Accuser",
+        &["Vigilance"],
+        &["Legendary", "Creature"],
+        &["Human", "Detective"],
+        NELLY,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -754,10 +826,14 @@ fn etrata_hit(already: usize) -> bool {
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     s.with_library_top(P0, &refs);
     s.with_library_top(P1, &refs);
-    let etrata = s.add_creature_from_oracle(P0, "Etrata, the Silencer", 3, 5, ETRATA).id();
+    let etrata = s
+        .add_creature_from_oracle(P0, "Etrata, the Silencer", 3, 5, ETRATA)
+        .id();
     let victim = s.add_creature(P1, "Vítima", 2, 2).id();
     for i in 0..already {
-        let id = s.add_creature_to_exile(P1, &format!("Golpeado {i}"), 1, 1).id();
+        let id = s
+            .add_creature_to_exile(P1, &format!("Golpeado {i}"), 1, 1)
+            .id();
         s.with_counter(id, CounterType::Generic("hit".into()), 1);
     }
     let mut runner = s.build();
@@ -782,13 +858,20 @@ fn etrata_hit(already: usize) -> bool {
                 }
             }
             WaitingFor::GameOver { .. } => break,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         if runner.act(action).is_err() {
             break;
         }
     }
-    assert_eq!(runner.state().objects[&victim].zone, Zone::Exile, "a vítima foi exilada");
+    assert_eq!(
+        runner.state().objects[&victim].zone,
+        Zone::Exile,
+        "a vítima foi exilada"
+    );
     runner.state().players[1].is_eliminated
         || matches!(runner.state().waiting_for, WaitingFor::GameOver { .. })
 }
@@ -805,7 +888,13 @@ fn etrata_first_hit_does_not_end_the_game() {
 
 #[test]
 fn etrata_has_no_gap() {
-    let gaps = gaps_with_subtypes("Etrata, the Silencer", &[], &["Legendary", "Creature"], &["Vampire", "Assassin"], ETRATA);
+    let gaps = gaps_with_subtypes(
+        "Etrata, the Silencer",
+        &[],
+        &["Legendary", "Creature"],
+        &["Vampire", "Assassin"],
+        ETRATA,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -828,7 +917,9 @@ fn calendar_time_counters(tapped_count: usize) -> u32 {
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     s.with_library_top(P0, &refs);
     s.with_library_top(P1, &refs);
-    let cal = s.add_artifact_from_oracle(P0, "The Millennium Calendar", CALENDAR).id();
+    let cal = s
+        .add_artifact_from_oracle(P0, "The Millennium Calendar", CALENDAR)
+        .id();
     let tapped: Vec<ObjectId> = (0..tapped_count)
         .map(|i| s.add_creature(P0, &format!("Virada {i}"), 1, 1).id())
         .collect();
@@ -839,14 +930,27 @@ fn calendar_time_counters(tapped_count: usize) -> u32 {
     let start = runner.state().turn_number;
     for _ in 0..400 {
         let st = runner.state();
-        if st.turn_number > start + 1 && st.active_player == P0 && st.phase == Phase::Upkeep && st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+        if st.turn_number > start + 1
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
             break;
         }
         let action = match &st.waiting_for {
-            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers { attacks: vec![], bands: vec![] },
-            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers { assignments: vec![] },
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação");
     }
@@ -869,7 +973,13 @@ fn millennium_calendar_nothing_tapped_adds_nothing() {
 
 #[test]
 fn millennium_calendar_has_no_gap() {
-    let gaps = gaps_with_subtypes("The Millennium Calendar", &[], &["Legendary", "Artifact"], &[], CALENDAR);
+    let gaps = gaps_with_subtypes(
+        "The Millennium Calendar",
+        &[],
+        &["Legendary", "Artifact"],
+        &[],
+        CALENDAR,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -888,7 +998,9 @@ fn razorback_block_kills(ice: u32) -> bool {
     use engine::types::counter::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let razorback = s.add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK).id();
+    let razorback = s
+        .add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK)
+        .id();
     s.with_counter(razorback, CounterType::Generic("ice".into()), ice);
     let attacker = s.add_creature(P1, "Atacante", 2, 2).id();
     let mut runner = s.build();
@@ -912,7 +1024,10 @@ fn razorback_block_kills(ice: u32) -> bool {
                 assignments: vec![(razorback, attacker)],
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -921,12 +1036,18 @@ fn razorback_block_kills(ice: u32) -> bool {
 
 #[test]
 fn woolly_razorback_with_ice_deals_no_combat_damage() {
-    assert!(!razorback_block_kills(2), "com gelo restante, o dano é prevenido");
+    assert!(
+        !razorback_block_kills(2),
+        "com gelo restante, o dano é prevenido"
+    );
 }
 
 #[test]
 fn woolly_razorback_last_ice_counter_removed_deals_damage() {
-    assert!(razorback_block_kills(1), "o bloqueio tira o último marcador e o dano passa");
+    assert!(
+        razorback_block_kills(1),
+        "o bloqueio tira o último marcador e o dano passa"
+    );
 }
 
 #[test]
@@ -934,16 +1055,26 @@ fn woolly_razorback_with_ice_has_defender() {
     use engine::types::counter::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let id = s.add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK).id();
+    let id = s
+        .add_creature_from_oracle(P0, "Woolly Razorback", 7, 7, RAZORBACK)
+        .id();
     s.with_counter(id, CounterType::Generic("ice".into()), 1);
     let mut runner = s.build();
     runner.act(GameAction::PassPriority).expect("passa");
-    assert!(runner.state().objects[&id].keywords.contains(&Keyword::Defender));
+    assert!(runner.state().objects[&id]
+        .keywords
+        .contains(&Keyword::Defender));
 }
 
 #[test]
 fn woolly_razorback_has_no_gap() {
-    let gaps = gaps_with_subtypes("Woolly Razorback", &[], &["Creature"], &["Boar", "Beast"], RAZORBACK);
+    let gaps = gaps_with_subtypes(
+        "Woolly Razorback",
+        &[],
+        &["Creature"],
+        &["Boar", "Beast"],
+        RAZORBACK,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -962,13 +1093,19 @@ fn karai_returns_to(sneak_turn_offset: Option<u32>) -> Zone {
     use engine::types::ability::{CastVariantPaid, TargetRef};
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let karai = s.add_creature_from_oracle(P0, "Karai, Future of the Foot", 3, 3, KARAI).id();
+    let karai = s
+        .add_creature_from_oracle(P0, "Karai, Future of the Foot", 3, 3, KARAI)
+        .id();
     let dead = s.add_creature_to_graveyard(P0, "Morta", 2, 2).id();
     let mut runner = s.build();
     if let Some(back) = sneak_turn_offset {
         let turn = runner.state().turn_number - back;
-        runner.state_mut().objects.get_mut(&karai).unwrap().cast_variant_paid =
-            Some((CastVariantPaid::Sneak, turn));
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&karai)
+            .unwrap()
+            .cast_variant_paid = Some((CastVariantPaid::Sneak, turn));
     }
     runner.act(GameAction::PassPriority).expect("passa");
     for _ in 0..200 {
@@ -990,7 +1127,10 @@ fn karai_returns_to(sneak_turn_offset: Option<u32>) -> Zone {
                     target: Some(TargetRef::Object(dead)),
                 }
             }
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -1010,7 +1150,13 @@ fn karai_sneak_on_an_earlier_turn_returns_to_hand() {
 
 #[test]
 fn karai_has_no_gap() {
-    let gaps = gaps_with_subtypes("Karai, Future of the Foot", &[], &["Legendary", "Creature"], &["Human", "Ninja"], KARAI);
+    let gaps = gaps_with_subtypes(
+        "Karai, Future of the Foot",
+        &[],
+        &["Legendary", "Creature"],
+        &["Human", "Ninja"],
+        KARAI,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1031,7 +1177,9 @@ fn jaya_emblem_cast(emblem: bool) -> (bool, Zone) {
     let names: Vec<String> = (0..4).map(|i| format!("G{i}")).collect();
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
     s.with_library_top(P0, &refs);
-    let jaya = s.add_planeswalker_from_oracle(P0, "Jaya Ballard", "Jaya", 8, JAYA).id();
+    let jaya = s
+        .add_planeswalker_from_oracle(P0, "Jaya Ballard", "Jaya", 8, JAYA)
+        .id();
     let instant = s
         .add_spell_to_graveyard(P0, "Instantânea", true)
         .with_mana_cost(free())
@@ -1071,7 +1219,13 @@ fn jaya_without_emblem_cannot_cast_from_graveyard() {
 
 #[test]
 fn jaya_ballard_has_no_gap() {
-    let gaps = gaps_with_subtypes("Jaya Ballard", &[], &["Legendary", "Planeswalker"], &["Jaya"], JAYA);
+    let gaps = gaps_with_subtypes(
+        "Jaya Ballard",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Jaya"],
+        JAYA,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1165,7 +1319,9 @@ fn nephalia_discard(victim: engine::types::player::PlayerId) -> (Zone, bool) {
                     .iter()
                     .position(|c| c.description != "Decline")
                     .expect("aceitar a Nephalia");
-                runner.act(GameAction::ChooseReplacement { index }).expect("aceita");
+                runner
+                    .act(GameAction::ChooseReplacement { index })
+                    .expect("aceita");
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
             WaitingFor::Priority { .. } => {
@@ -1220,7 +1376,9 @@ fn draco_upkeep(lands: &[engine::types::mana::ManaColor]) -> (bool, usize) {
         match runner.state().waiting_for.clone() {
             WaitingFor::UnlessPayment { .. } => {
                 if runner.act(GameAction::PayUnlessCost { pay: true }).is_err() {
-                    runner.act(GameAction::PayUnlessCost { pay: false }).expect("recusa");
+                    runner
+                        .act(GameAction::PayUnlessCost { pay: false })
+                        .expect("recusa");
                 }
             }
             WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
@@ -1238,7 +1396,12 @@ fn draco_upkeep(lands: &[engine::types::mana::ManaColor]) -> (bool, usize) {
 #[test]
 fn draco_upkeep_costs_two_with_four_basic_types() {
     use engine::types::mana::ManaColor;
-    let lands = [ManaColor::White, ManaColor::Blue, ManaColor::Black, ManaColor::Red];
+    let lands = [
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+    ];
     // {10} − 4×{2} = {2}: paga com dois terrenos e o Draco fica.
     assert_eq!(draco_upkeep(&lands), (true, 2));
 }
@@ -1253,7 +1416,13 @@ fn draco_upkeep_with_one_basic_type_is_too_expensive() {
 
 #[test]
 fn draco_has_no_gap() {
-    let gaps = gaps_with_subtypes("Draco", &["Flying"], &["Artifact", "Creature"], &["Dragon"], DRACO);
+    let gaps = gaps_with_subtypes(
+        "Draco",
+        &["Flying"],
+        &["Artifact", "Creature"],
+        &["Dragon"],
+        DRACO,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1291,14 +1460,19 @@ fn kharn_takes_damage(hit_kharn: bool) -> (engine::types::player::PlayerId, u32,
             payment_mode: Default::default(),
         })
         .expect("conjura");
-    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
         let target = if hit_kharn {
             TargetRef::Object(kharn)
         } else {
             TargetRef::Player(P1)
         };
         runner
-            .act(GameAction::SelectTargets { targets: vec![target] })
+            .act(GameAction::SelectTargets {
+                targets: vec![target],
+            })
             .expect("alvo");
     }
     runner.advance_until_stack_empty();
@@ -1307,7 +1481,11 @@ fn kharn_takes_damage(hit_kharn: bool) -> (engine::types::player::PlayerId, u32,
     let st = runner.state();
     // A mão perdeu o Raio (−1).
     let drawn = hand_size(&runner, P0) + 1 - hand;
-    (st.objects[&kharn].controller, st.objects[&kharn].damage_marked, drawn)
+    (
+        st.objects[&kharn].controller,
+        st.objects[&kharn].damage_marked,
+        drawn,
+    )
 }
 
 #[test]
@@ -1322,7 +1500,13 @@ fn kharn_stays_when_the_damage_goes_elsewhere() {
 
 #[test]
 fn kharn_the_betrayer_has_no_gap() {
-    let gaps = gaps_with_subtypes("Khârn the Betrayer", &[], &["Legendary", "Creature"], &["Astartes", "Berserker"], KHARN);
+    let gaps = gaps_with_subtypes(
+        "Khârn the Betrayer",
+        &[],
+        &["Legendary", "Creature"],
+        &["Astartes", "Berserker"],
+        KHARN,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1362,7 +1546,10 @@ fn muscle_burst_power(farmhand_in_graveyard: bool) -> i32 {
             payment_mode: Default::default(),
         })
         .expect("conjura");
-    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
         runner
             .act(GameAction::SelectTargets {
                 targets: vec![TargetRef::Object(bear)],
@@ -1384,7 +1571,13 @@ fn farmhand_counts_as_muscle_burst_in_the_graveyard() {
 
 #[test]
 fn diligent_farmhand_has_no_gap() {
-    let gaps = gaps_with_subtypes("Diligent Farmhand", &[], &["Creature"], &["Human", "Druid"], FARMHAND);
+    let gaps = gaps_with_subtypes(
+        "Diligent Farmhand",
+        &[],
+        &["Creature"],
+        &["Human", "Druid"],
+        FARMHAND,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1420,7 +1613,10 @@ fn crypsis_block(cast: bool) -> (bool, i32) {
                 payment_mode: Default::default(),
             })
             .expect("conjura");
-        if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        ) {
             runner
                 .act(GameAction::SelectTargets {
                     targets: vec![TargetRef::Object(bear)],
@@ -1453,7 +1649,9 @@ fn crypsis_block(cast: bool) -> (bool, i32) {
                 blocked = tried.is_ok();
                 if !blocked {
                     runner
-                        .act(GameAction::DeclareBlockers { assignments: vec![] })
+                        .act(GameAction::DeclareBlockers {
+                            assignments: vec![],
+                        })
                         .expect("sem bloqueio");
                 }
             }
@@ -1511,7 +1709,13 @@ fn jace_reawakened_waits_until_your_fourth_turn() {
 
 #[test]
 fn jace_reawakened_has_no_gap() {
-    let gaps = gaps_with_subtypes("Jace Reawakened", &[], &["Legendary", "Planeswalker"], &["Jace"], JACE_REAWAKENED);
+    let gaps = gaps_with_subtypes(
+        "Jace Reawakened",
+        &[],
+        &["Legendary", "Planeswalker"],
+        &["Jace"],
+        JACE_REAWAKENED,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1534,7 +1738,9 @@ fn belt_equip_text(power: i32, text: &str) -> (bool, usize) {
     use engine::types::mana::ManaColor;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let lands: Vec<_> = (0..4).map(|_| s.add_basic_land(P0, ManaColor::Green)).collect();
+    let lands: Vec<_> = (0..4)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
     let creature = s.add_creature(P0, "Alvo", power, power).id();
     let belt = s
         .add_artifact_from_oracle(P0, "Belt of Giant Strength", text)
@@ -1554,7 +1760,12 @@ fn belt_equip_text(power: i32, text: &str) -> (bool, usize) {
         })
         .is_ok();
     let mut ok = activated;
-    if ok && matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+    if ok
+        && matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        )
+    {
         ok = runner
             .act(GameAction::SelectTargets {
                 targets: vec![TargetRef::Object(creature)],
@@ -1582,7 +1793,13 @@ fn belt_is_too_expensive_on_a_one_power_creature() {
 
 #[test]
 fn belt_of_giant_strength_has_no_gap() {
-    let gaps = gaps_with_subtypes("Belt of Giant Strength", &[], &["Artifact"], &["Equipment"], BELT);
+    let gaps = gaps_with_subtypes(
+        "Belt of Giant Strength",
+        &[],
+        &["Artifact"],
+        &["Equipment"],
+        BELT,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -1636,7 +1853,9 @@ fn master_guess(guess: &str) -> (Option<engine::types::player::PlayerId>, bool) 
             }
             WaitingFor::DeclareBlockers { .. } => {
                 runner
-                    .act(GameAction::DeclareBlockers { assignments: vec![] })
+                    .act(GameAction::DeclareBlockers {
+                        assignments: vec![],
+                    })
                     .expect("sem bloqueio");
             }
             WaitingFor::OpponentGuess { player, .. } => {
@@ -1704,8 +1923,12 @@ fn dovin_untaps(emblem: bool) -> (usize, usize) {
     use engine::types::mana::ManaColor;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
-    let theirs: Vec<_> = (0..4).map(|_| s.add_basic_land(P1, ManaColor::Red)).collect();
-    let mine: Vec<_> = (0..4).map(|_| s.add_basic_land(P0, ManaColor::Blue)).collect();
+    let theirs: Vec<_> = (0..4)
+        .map(|_| s.add_basic_land(P1, ManaColor::Red))
+        .collect();
+    let mine: Vec<_> = (0..4)
+        .map(|_| s.add_basic_land(P0, ManaColor::Blue))
+        .collect();
     s.with_library_top(P0, &["Carta A", "Carta B", "Carta C"]);
     s.with_library_top(P1, &["Carta D", "Carta E", "Carta F"]);
     let spell = s
@@ -1721,7 +1944,9 @@ fn dovin_untaps(emblem: bool) -> (usize, usize) {
         runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
     }
     let untapped = |runner: &GameRunner, ids: &[ObjectId]| {
-        ids.iter().filter(|id| !runner.state().objects[id].tapped).count()
+        ids.iter()
+            .filter(|id| !runner.state().objects[id].tapped)
+            .count()
     };
     let mut theirs_count = None;
     for _ in 0..400 {
@@ -1749,7 +1974,9 @@ fn dovin_untaps(emblem: bool) -> (usize, usize) {
             }
             _ => {
                 let actions = engine::ai_support::legal_actions(runner.state());
-                let Some(a) = actions.into_iter().next() else { break };
+                let Some(a) = actions.into_iter().next() else {
+                    break;
+                };
                 runner.act(a).expect("responde");
             }
         }
@@ -1805,7 +2032,12 @@ fn dune_deserts(chanter: bool) -> [bool; 4] {
             .iter()
             .any(|t| t == "Desert")
     };
-    [desert(plains), desert(in_hand), desert(in_yard), desert(theirs)]
+    [
+        desert(plains),
+        desert(in_hand),
+        desert(in_yard),
+        desert(theirs),
+    ]
 }
 
 #[test]
@@ -1858,7 +2090,12 @@ fn geyadrone_ping(corrupted: bool) -> (bool, u32) {
         )
         .id();
     let mut runner = s.build();
-    runner.state_mut().objects.get_mut(&shooter).unwrap().summoning_sick = false;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&shooter)
+        .unwrap()
+        .summoning_sick = false;
     if corrupted {
         runner
             .state_mut()
@@ -1880,7 +2117,12 @@ fn geyadrone_ping(corrupted: bool) -> (bool, u32) {
             payment_mode: Default::default(),
         })
         .is_ok();
-    if accepted && matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+    if accepted
+        && matches!(
+            runner.state().waiting_for,
+            WaitingFor::TargetSelection { .. }
+        )
+    {
         accepted = runner
             .act(GameAction::SelectTargets {
                 targets: vec![TargetRef::Object(walker)],
@@ -1910,7 +2152,8 @@ fn geyadrone_takes_damage_from_a_clean_source() {
 // e o gatilho inteiro ficava de fora.
 // ---------------------------------------------------------------------------
 
-const NARSET_MINUS_TWO: &str = "When you next cast an instant or sorcery spell from your hand this turn, it gains rebound.";
+const NARSET_MINUS_TWO: &str =
+    "When you next cast an instant or sorcery spell from your hand this turn, it gains rebound.";
 
 /// P0 (com ou sem o −2 da Narset) lança da mão uma instantânea de ganhar vida.
 /// Devolve a zona em que ela termina.

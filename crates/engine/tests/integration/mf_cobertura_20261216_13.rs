@@ -110,7 +110,13 @@ const MELIRA: &str = "You can't get poison counters.\nCreatures you control can'
 
 #[test]
 fn melira_sylvok_outcast_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Melira, Sylvok Outcast", &[], &["Creature"], &["Human", "Rebel"], MELIRA);
+    let gaps = gaps_with_subtypes(
+        "Melira, Sylvok Outcast",
+        &[],
+        &["Creature"],
+        &["Human", "Rebel"],
+        MELIRA,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -132,7 +138,10 @@ fn poison_after(melira: bool) -> (u32, u32) {
     assert!(try_cast(&mut runner, spell), "cast");
     answer_prompts(&mut runner);
     let state = runner.state();
-    (state.players[0].poison_counters, state.players[1].poison_counters)
+    (
+        state.players[0].poison_counters,
+        state.players[1].poison_counters,
+    )
 }
 
 #[test]
@@ -319,7 +328,8 @@ fn unattached_garrison_does_not_protect_the_land() {
 // becomes that number." (CR 119.5)
 // ---------------------------------------------------------------------------
 
-const INVINCIBLE_HYMN: &str = "Count the number of cards in your library. Your life total becomes that number.";
+const INVINCIBLE_HYMN: &str =
+    "Count the number of cards in your library. Your life total becomes that number.";
 
 #[test]
 fn invincible_hymn_has_no_coverage_gaps() {
@@ -397,9 +407,13 @@ fn tide_of_war_sacrifices_either_the_blockers_or_the_blocked() {
             if runner.waiting_for_kind() == "DeclareBlockers" {
                 break;
             }
-            runner.act(GameAction::PassPriority).expect("pass to blockers");
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass to blockers");
         }
-        runner.declare_blockers(&[(blocker, blocked)]).expect("block");
+        runner
+            .declare_blockers(&[(blocker, blocked)])
+            .expect("block");
         answer_prompts(&mut runner);
         let state = runner.state();
         let gone = |id: ObjectId| state.objects[&id].zone == Zone::Graveyard;
@@ -411,5 +425,9 @@ fn tide_of_war_sacrifices_either_the_blockers_or_the_blocked() {
         assert!(!gone(idle), "seed {seed}: quem não bloqueou fica");
         outcomes.insert(gone(blocker));
     }
-    assert_eq!(outcomes.len(), 2, "as duas faces da moeda aparecem nas sementes");
+    assert_eq!(
+        outcomes.len(),
+        2,
+        "as duas faces da moeda aparecem nas sementes"
+    );
 }

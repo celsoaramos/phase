@@ -38,7 +38,10 @@ fn godsend_only_prohibits_names_it_exiled() {
         .id();
     let mut runner = scenario.build();
 
-    assert!(castable(&runner, divination), "nada exilado: Divination sai");
+    assert!(
+        castable(&runner, divination),
+        "nada exilado: Divination sai"
+    );
     assert!(castable(&runner, opt), "nada exilado: Opt sai");
 
     let state = runner.state_mut();
@@ -108,7 +111,10 @@ fn bello_animates_room_after_second_door_unlocks() {
             .contains(&CoreType::Creature)
     };
     assert_eq!(runner.state().objects[&room].zone, Zone::Battlefield);
-    assert!(!is_creature(&runner), "só Walk-In Closet: valor 3, não anima");
+    assert!(
+        !is_creature(&runner),
+        "só Walk-In Closet: valor 3, não anima"
+    );
 
     runner.state_mut().players[0].mana_pool.clear();
     let pool = green(5, room);
@@ -129,7 +135,9 @@ fn bello_animates_room_after_second_door_unlocks() {
     }
     let obj = &runner.state().objects[&room];
     assert!(
-        obj.room_unlocks.map(|u| u.left_unlocked && u.right_unlocked) == Some(true),
+        obj.room_unlocks
+            .map(|u| u.left_unlocked && u.right_unlocked)
+            == Some(true),
         "premissa: as duas portas destrancadas"
     );
     assert!(
@@ -178,10 +186,19 @@ fn tragic_slip_morbid_counts_a_dead_token() {
         .id();
     let mut runner = scenario.build();
     runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
-    runner.state_mut().objects.get_mut(&token).unwrap().damage_marked = 5;
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&token)
+        .unwrap()
+        .damage_marked = 5;
     let mut events = Vec::new();
     engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
-    assert!(!runner.state().objects.get(&token).is_some_and(|o| o.zone == Zone::Battlefield));
+    assert!(!runner
+        .state()
+        .objects
+        .get(&token)
+        .is_some_and(|o| o.zone == Zone::Battlefield));
     runner.cast(slip).target_object(atarka).resolve();
     assert_ne!(
         runner.state().objects.get(&atarka).map(|o| o.zone),
@@ -253,5 +270,8 @@ fn rite_of_replication_kicker_offered_with_caged_sun_mana() {
     if crate::support::shared_card_db().is_none() {
         return;
     }
-    assert!(rite_kicker_offered(5, true), "5 Ilhas + Caged Sun = 10 manas");
+    assert!(
+        rite_kicker_offered(5, true),
+        "5 Ilhas + Caged Sun = 10 manas"
+    );
 }
