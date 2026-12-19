@@ -1660,3 +1660,84 @@ fn karmic_justice_ignores_a_destroyed_creature() {
         (Zone::Battlefield, Zone::Graveyard)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Devious Cover-Up — counter, exile instead, shuffle up to four target cards
+// from your graveyard into your library.
+// ---------------------------------------------------------------------------
+
+const DEVIOUS_COVER_UP: &str = "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may shuffle up to four target cards from your graveyard into your library.";
+
+/// P1 conjura "Draw a card." no turno de P0; P0 responde com Devious Cover-Up
+/// mirando a mágica e `picked` cartas do próprio cemitério (de três). Devolve a
+/// zona da mágica de P1, as zonas das três cartas do cemitério e o tamanho do
+/// grimório de P0.
+fn devious_cover_up(picked: usize) -> (Zone, Vec<Zone>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cover = s
+        .add_spell_to_hand(P0, "Devious Cover-Up", true)
+        .with_mana_cost(free())
+        .from_oracle_text(DEVIOUS_COVER_UP)
+        .id();
+    let theirs = s
+        .add_spell_to_hand(P1, "Pesquisa", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Draw a card.")
+        .id();
+    let graves: Vec<ObjectId> = (0..3)
+        .map(|i| {
+            s.add_spell_to_graveyard(P0, &format!("Lembrança {i}"), false)
+                .id()
+        })
+        .collect();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    let mut commit = runner.cast(theirs).commit();
+    commit.act(GameAction::PassPriority).expect("P1 passa");
+    let mut targets = vec![theirs];
+    targets.extend(graves.iter().take(picked).copied());
+    commit
+        .cast(cover)
+        .target_objects(&targets)
+        .accept_optional()
+        .resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&theirs].zone,
+        graves.iter().map(|g| st.objects[g].zone).collect(),
+        st.players[0].library.len(),
+    )
+}
+
+/// CR 701.6a + CR 608.2c: a mágica de P1 vai para o exílio e as duas cartas
+/// escolhidas voltam ao grimório de P0.
+#[test]
+fn devious_cover_up_exiles_the_spell_and_shuffles_two_cards_back() {
+    assert_eq!(
+        devious_cover_up(2),
+        (
+            Zone::Exile,
+            vec![Zone::Library, Zone::Library, Zone::Graveyard],
+            7
+        )
+    );
+}
+
+/// Controle: sem cartas escolhidas, o cemitério fica intacto.
+#[test]
+fn devious_cover_up_without_graveyard_targets_only_counters() {
+    assert_eq!(
+        devious_cover_up(0),
+        (
+            Zone::Exile,
+            vec![Zone::Graveyard, Zone::Graveyard, Zone::Graveyard],
+            5
+        )
+    );
+}

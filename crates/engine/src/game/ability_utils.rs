@@ -11082,7 +11082,13 @@ fn defers_conditional_target_selection(sub: &ResolvedAbility) -> bool {
             && !matches!(
                 sub.effect,
                 Effect::PutSticker { .. } | Effect::TargetOnly { .. }
-            ))
+            )
+            // CR 601.2c + CR 608.2c: a node that acts on its parent's referent
+            // ("exile it instead") makes no choice of its own, so it defers
+            // nothing — following targeted instructions ("You may shuffle up to
+            // four target cards from your graveyard" — Devious Cover-Up) are
+            // still announced as the spell is cast.
+            && !matches!(sub.effect.target_filter(), Some(TargetFilter::ParentTarget)))
 }
 
 /// CR 601.2b + CR 601.2c: whether `sub` is gated on a specific additional-cost
