@@ -7099,7 +7099,7 @@ fn parse_for_each_differently_named(input: &str) -> OracleResult<'_, QuantityRef
     if let Ok((after, qty)) = value(
         QuantityRef::DungeonsCompleted,
         (
-            alt((tag("dungeons"), tag("dungeon"))),
+            alt((tag::<_, _, OracleError<'_>>("dungeons"), tag("dungeon"))),
             alt((tag(" you've completed"), tag(" you have completed"))),
         ),
     )
