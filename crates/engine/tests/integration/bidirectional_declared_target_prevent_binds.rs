@@ -32,7 +32,13 @@ fn declared_target_bidirectional_prevent_binds_the_by_half_to_the_chosen_object(
             .first()
             .unwrap_or_else(|| panic!("{name}: expected an ability"));
         assert!(
-            matches!(&*ability.effect, Effect::PreventDamage { damage_source_filter: None, .. }),
+            matches!(
+                &*ability.effect,
+                Effect::PreventDamage {
+                    damage_source_filter: None,
+                    ..
+                }
+            ),
             "{name}: the to half prevents damage dealt to the chosen object, got {:?}",
             ability.effect
         );

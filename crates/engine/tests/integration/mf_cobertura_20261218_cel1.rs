@@ -4072,7 +4072,11 @@ fn goblin_festival_without_the_hand_over_keeps_control() {
     let ping = "{2}: This enchantment deals 1 damage to any target. Flip a coin.";
     for seed in 0..8u64 {
         let (flips, controller, p1_life) = goblin_festival(ping, seed);
-        assert_eq!((flips.len(), controller, p1_life), (1, P0, 19), "seed {seed}");
+        assert_eq!(
+            (flips.len(), controller, p1_life),
+            (1, P0, 19),
+            "seed {seed}"
+        );
     }
 }
 
@@ -4103,7 +4107,11 @@ fn primeval_spawn(oracle: &str, entry: SpawnEntry) -> Zone {
     let keywords = ["Vigilance", "Trample", "Lifelink"];
     let spawn = match entry {
         SpawnEntry::PaidCast | SpawnEntry::FreeCast => {
-            let generic = if matches!(entry, SpawnEntry::PaidCast) { 2 } else { 0 };
+            let generic = if matches!(entry, SpawnEntry::PaidCast) {
+                2
+            } else {
+                0
+            };
             s.add_creature_to_hand(P0, "Primeval Spawn", 10, 10)
                 .with_mana_cost(ManaCost::Cost {
                     shards: vec![],
@@ -4211,7 +4219,11 @@ fn primeval_spawn_leaving_exiles_ten_and_casts_from_them() {
             .count()
     };
     assert_eq!(runner.state().objects[&spawn].zone, Zone::Graveyard);
-    assert_eq!(exiled_named(&runner, "Topo"), 9, "os nove de cima vão ao exílio");
+    assert_eq!(
+        exiled_named(&runner, "Topo"),
+        9,
+        "os nove de cima vão ao exílio"
+    );
     assert_eq!(
         runner.state().objects[&gift].zone,
         Zone::Graveyard,
@@ -4280,7 +4292,11 @@ fn void_resolves(text: &str, number: &str) -> [Zone; 6] {
                 let pick = actions
                     .iter()
                     .find(|a| matches!(a, GameAction::ChooseOption { choice } if choice == number))
-                    .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("Player(PlayerId(1))")))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("Player(PlayerId(1))"))
+                    })
                     .or_else(|| actions.first())
                     .cloned()
                     .expect("há uma ação legal");
@@ -4289,7 +4305,14 @@ fn void_resolves(text: &str, number: &str) -> [Zone; 6] {
         }
     }
     let zone = |id: ObjectId| runner.state().objects[&id].zone;
-    [zone(bear), zone(ogre), zone(relic), zone(two), zone(three), zone(land)]
+    [
+        zone(bear),
+        zone(ogre),
+        zone(relic),
+        zone(two),
+        zone(three),
+        zone(land),
+    ]
 }
 
 /// CR 608.2c: o número escolhido vale para as duas instruções seguintes.
@@ -4346,7 +4369,11 @@ fn visions_of_phyrexia(play_it: bool) -> (Zone, usize) {
     let mut runner = s.build();
     runner.advance_to_phase(Phase::PreCombatMain);
     resolve_stack(&mut runner);
-    assert_eq!(runner.state().objects[&swamp].zone, Zone::Exile, "reach guard");
+    assert_eq!(
+        runner.state().objects[&swamp].zone,
+        Zone::Exile,
+        "reach guard"
+    );
     if play_it {
         let card_id: CardId = runner.state().objects[&swamp].card_id;
         runner
@@ -4448,7 +4475,12 @@ fn reyhan(to_command: bool) -> (Zone, u32) {
         .id();
     let bear = s.add_creature(P0, "Urso", 2, 2).id();
     let bounce = s
-        .add_spell_to_hand_from_oracle(P0, "Devolver", true, "Return target creature to its owner's hand.")
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Devolver",
+            true,
+            "Return target creature to its owner's hand.",
+        )
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
@@ -4462,14 +4494,22 @@ fn reyhan(to_command: bool) -> (Zone, u32) {
     cast.act(GameAction::PassPriority).expect("P0 passa");
     cast.act(GameAction::PassPriority).expect("P1 passa");
     let WaitingFor::ReplacementChoice { candidates, .. } = cast.state().waiting_for.clone() else {
-        panic!("esperava a escolha do CR 903.9b: {:?}", cast.state().waiting_for);
+        panic!(
+            "esperava a escolha do CR 903.9b: {:?}",
+            cast.state().waiting_for
+        );
     };
-    let wanted = if to_command { "Move to command zone" } else { "Put into hand" };
+    let wanted = if to_command {
+        "Move to command zone"
+    } else {
+        "Put into hand"
+    };
     let index = candidates
         .iter()
         .position(|c| c.description == wanted)
         .expect("a opção existe");
-    cast.act(GameAction::ChooseReplacement { index }).expect("escolhe");
+    cast.act(GameAction::ChooseReplacement { index })
+        .expect("escolhe");
     drop(cast);
     drive_preferring(&mut runner, bear);
     let st = runner.state();
@@ -4496,7 +4536,6 @@ fn reyhan_ignores_a_commander_returned_to_hand() {
     assert_eq!(reyhan(false), (Zone::Hand, 0));
 }
 
-
 // ---------------------------------------------------------------------------
 // Cephalid Illusionist — "{2}{U}, {T}: Prevent all combat damage that would be
 // dealt to and dealt by target creature you control this turn."
@@ -4521,7 +4560,11 @@ fn cephalid_illusionist(shield_warrior: bool) -> (Zone, Zone) {
         s.add_card_to_library_top(P0, "Ilha");
     }
     let mut runner = s.build();
-    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue, ManaType::Blue]);
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Blue],
+    );
     runner
         .act(GameAction::ActivateAbility {
             source_id: cephalid,
@@ -4541,7 +4584,9 @@ fn cephalid_illusionist(shield_warrior: bool) -> (Zone, Zone) {
         }
         match st.waiting_for.clone() {
             WaitingFor::DeclareBlockers { .. } => {
-                runner.declare_blockers(&[(ogre, warrior)]).expect("bloqueia");
+                runner
+                    .declare_blockers(&[(ogre, warrior)])
+                    .expect("bloqueia");
             }
             WaitingFor::Priority { .. } => {
                 runner.act(GameAction::PassPriority).expect("passa");
