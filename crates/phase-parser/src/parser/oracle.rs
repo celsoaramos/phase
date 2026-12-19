@@ -5714,6 +5714,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
+    bind_defined_x_spell_text(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -6372,6 +6373,58 @@ fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
             .is_some_and(|cost| bind_printed_x_cost(cost, &quantity))
         {
             drop_trailing_sub_ability(&mut ability.sub_ability);
+        }
+    }
+}
+
+/// CR 107.3c: a spell whose own text defines X ("~ deals X damage to target
+/// creature and you gain X life. X is the number of creatures you control." —
+/// Lantern Flare's printed-cost reading) uses that value for every X in its
+/// text; its controller never chooses it. The definition is the chain's terminal
+/// sentence, which the effect parser leaves as an unrecognized clause: rewrite
+/// each `X` the earlier instructions read and drop that sentence. A chain with
+/// no `X` to rewrite keeps the sentence as its honest gap.
+fn bind_defined_x_spell_text(result: &mut ParsedAbilities) {
+    fn is_x(leaf: &QuantityRef) -> bool {
+        matches!(leaf, QuantityRef::Variable { name } if name == "X")
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
+            continue;
+        }
+        let Some(QuantityExpr::Ref { qty: defined }) =
+            trailing_x_definition(ability.sub_ability.as_deref())
+        else {
+            continue;
+        };
+        let mut reads_x = false;
+        let mut node = Some(&*ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr(&mut |quantity| {
+                reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
+            });
+            node = current.sub_ability.as_deref();
+        }
+        // Nothing earlier reads X: the definition names no instruction's value,
+        // so the sentence stays as the chain's honest gap.
+        if !reads_x {
+            continue;
+        }
+        drop_trailing_sub_ability(&mut ability.sub_ability);
+        let mut node = Some(&mut *ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr_mut(&mut |quantity| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if is_x(leaf) {
+                        *leaf = defined.clone();
+                    }
+                });
+            });
+            node = current.sub_ability.as_deref_mut();
         }
     }
 }

@@ -6902,3 +6902,84 @@ fn mind_spike_discards_the_chosen_noncreature_nonland_card() {
 fn mind_spike_with_nothing_revealed_draws_a_card() {
     assert_eq!(mind_spike(false), (vec![], 2, 18, 1));
 }
+
+const LANTERN_FLARE: &str = "Cleave {X}{R}{W} (You may cast this spell for its cleave cost. If you do, remove the words in square brackets.)\nLantern Flare deals X damage to target creature or planeswalker and you gain X life. [X is the number of creatures you control.]";
+
+/// P0 controla três criaturas e conjura Lantern Flare num 5/5 de P1, pelo
+/// custo impresso ou (com `cleave = Some(x)`) pelo custo de cleave com X = x.
+/// Devolve (dano no 5/5, vida de P0).
+fn lantern_flare(cleave: Option<u32>) -> (u32, i32) {
+    use engine::types::actions::AlternativeCastDecision;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_creature(P0, &format!("Aliado {i}"), 1, 1);
+    }
+    let foe = s.add_creature(P1, "Gigante", 5, 5).id();
+    let flare = {
+        let mut b = s.add_creature_to_hand(P0, "Lantern Flare", 0, 0);
+        b.as_instant();
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        });
+        b.from_oracle_text_with_keywords(&["cleave"], LANTERN_FLARE);
+        b.id()
+    };
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    assert!(try_cast(&mut runner, flare), "conjura Lantern Flare");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
+                choice: if cleave.is_some() {
+                    AlternativeCastDecision::Alternative
+                } else {
+                    AlternativeCastDecision::Normal
+                },
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: cleave.unwrap_or(0),
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(foe)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        runner.state().objects[&foe].damage_marked,
+        life(&runner, P0),
+    )
+}
+
+/// CR 107.3c: pelo custo impresso, X é o número de criaturas de P0 (três).
+#[test]
+fn lantern_flare_printed_cost_x_counts_your_creatures() {
+    assert_eq!(lantern_flare(None), (3, 23));
+}
+
+/// Controle (CR 702.148a): pelo cleave a definição de X é removida e vale o X
+/// pago (um).
+#[test]
+fn lantern_flare_cleave_uses_the_paid_x() {
+    assert_eq!(lantern_flare(Some(1)), (1, 21));
+}
