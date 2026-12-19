@@ -1,0 +1,199 @@
+//! Cobertura do motor, bloco mec1 (sessão manual de 19/12/2026): cartas que pediam
+//! peça nova no motor. Cada correção tem um teste que joga a carta e um caso de
+//! controle.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::card_type::CoreType;
+use engine::types::game_state::{
+    CastPaymentMode, CastingVariant, StackEntry, StackEntryKind, WaitingFor,
+};
+use engine::types::identifiers::{CardId, ObjectId};
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+fn free() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+fn give_mana(runner: &mut GameRunner, player: PlayerId, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[player.0 as usize].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+fn cast(runner: &mut GameRunner, spell: ObjectId) -> Result<(), String> {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+}
+
+fn zone(runner: &GameRunner, id: ObjectId) -> Zone {
+    runner.state().objects[&id].zone
+}
+
+/// Uma mágica do oponente na pilha (o molde de `counter_rider_tail_8762.rs`).
+fn opponent_spell_on_stack(runner: &mut GameRunner, controller: PlayerId) -> ObjectId {
+    let spell = engine::game::zones::create_object(
+        runner.state_mut(),
+        CardId(701),
+        controller,
+        "Shock".to_string(),
+        Zone::Stack,
+    );
+    if let Some(obj) = runner.state_mut().objects.get_mut(&spell) {
+        obj.card_types.core_types = vec![CoreType::Instant];
+    }
+    runner.state_mut().stack.push_back(StackEntry {
+        id: spell,
+        source_id: spell,
+        controller,
+        kind: StackEntryKind::Spell {
+            card_id: CardId(701),
+            ability: None,
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+    spell
+}
+
+/// Responde os prompts escolhendo a primeira ação legal, ou a seleção de alvos
+/// `pick` quando ela é oferecida; passa a prioridade até a pilha esvaziar.
+fn drive(
+    runner: &mut GameRunner,
+    mut pick: impl FnMut(&GameRunner, &[GameAction]) -> Option<GameAction>,
+) {
+    for _ in 0..40 {
+        let waiting = runner.state().waiting_for.clone();
+        if matches!(waiting, WaitingFor::GameOver { .. }) {
+            break;
+        }
+        if matches!(waiting, WaitingFor::Priority { .. }) {
+            if runner.state().stack.is_empty() {
+                break;
+            }
+            runner
+                .act(GameAction::PassPriority)
+                .expect("passa a prioridade");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(runner.state());
+        if std::env::var("MF_DEBUG").is_ok() {
+            println!(
+                "WAIT {:?}\nACTIONS {:?}",
+                std::mem::discriminant(&waiting),
+                actions
+            );
+        }
+        let action = pick(runner, &actions).or_else(|| actions.first().cloned());
+        let Some(action) = action else { break };
+        runner.act(action).expect("responde o prompt");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Devious Cover-Up
+// ---------------------------------------------------------------------------
+
+const DEVIOUS_COVER_UP: &str = "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may shuffle up to four target cards from your graveyard into your library.";
+
+/// Conjura a Devious Cover-Up contra uma mágica do oponente e escolhe como
+/// alvos do "shuffle" os cards `chosen` do cemitério. Devolve as zonas da
+/// mágica anulada, dos cards escolhidos e de um card do cemitério não escolhido.
+fn devious_cover_up(choose_graveyard: bool) -> (Zone, Vec<Zone>, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let mut cs = s.add_spell_to_hand_from_oracle(P0, "Devious Cover-Up", true, DEVIOUS_COVER_UP);
+    cs.with_mana_cost(free());
+    let counter = cs.id();
+    let chosen: Vec<ObjectId> = (0..2)
+        .map(|_| s.add_spell_to_graveyard(P0, "Lightning Bolt", true).id())
+        .collect();
+    let left = s.add_spell_to_graveyard(P0, "Shock", true).id();
+    let mut runner = s.build();
+    let spell = opponent_spell_on_stack(&mut runner, P1);
+    let library_before = runner.state().players[0].library.len();
+    cast(&mut runner, counter).expect("conjura a Devious Cover-Up");
+    let mut picked: Vec<ObjectId> = Vec::new();
+    drive(&mut runner, |_, actions| {
+        let choose = |id: ObjectId| {
+            actions.iter().find(|a| {
+                matches!(a, GameAction::ChooseTarget { target: Some(engine::types::ability::TargetRef::Object(o)) } if *o == id)
+            })
+        };
+        if let Some(a) = choose(spell) {
+            return Some(a.clone());
+        }
+        if choose_graveyard {
+            for id in &chosen {
+                if !picked.contains(id) {
+                    if let Some(a) = choose(*id) {
+                        picked.push(*id);
+                        return Some(a.clone());
+                    }
+                }
+            }
+        }
+        actions
+            .iter()
+            .find(|a| {
+                matches!(
+                    a,
+                    GameAction::ChooseTarget { target: None }
+                        | GameAction::DecideOptionalEffect { accept: true }
+                )
+            })
+            .cloned()
+    });
+    let zones = chosen.iter().map(|id| zone(&runner, *id)).collect();
+    let library_after = runner.state().players[0].library.len();
+    (
+        zone(&runner, spell),
+        zones,
+        zone(&runner, left),
+        library_after - library_before,
+    )
+}
+
+/// CR 608.2c + CR 601.2c: a Devious Cover-Up anula e exila a mágica, e os dois
+/// cards escolhidos como alvo voltam ao grimório; o não escolhido fica.
+#[test]
+fn devious_cover_up_shuffles_its_graveyard_targets_into_the_library() {
+    let (spell, chosen, left, added) = devious_cover_up(true);
+    assert_eq!(spell, Zone::Exile, "a mágica anulada vai para o exílio");
+    assert_eq!(chosen, vec![Zone::Library, Zone::Library]);
+    assert_eq!(
+        left,
+        Zone::Graveyard,
+        "o card não escolhido fica no cemitério"
+    );
+    assert_eq!(added, 2);
+}
+
+/// Controle: sem alvos no cemitério ("up to four"), só a anulação acontece.
+#[test]
+fn devious_cover_up_without_graveyard_targets_only_counters() {
+    let (spell, chosen, left, added) = devious_cover_up(false);
+    assert_eq!(spell, Zone::Exile);
+    assert_eq!(chosen, vec![Zone::Graveyard, Zone::Graveyard]);
+    assert_eq!(left, Zone::Graveyard);
+    assert_eq!(added, 0);
+}
