@@ -1588,6 +1588,62 @@ fn parse_gated_prevention_and_keyword(
     Some((statics, vec![replacement]))
 }
 
+/// Fork (MagicFinder) — CR 611.3a + CR 615.1a: "<attached grant> as long as
+/// <condition>. Otherwise, prevent <damage>." (Armament of Nyx). The head is a
+/// gated static the static parser reads whole; the Otherwise tail is a
+/// prevention shield, a replacement effect the static splitter cannot host.
+/// The shield applies under the strict complement of the head's gate, so the
+/// two halves never apply at once. A recipient-relative head gate ("as long as
+/// it's an enchantment") is re-anchored on the attached object the head
+/// affects, because a replacement has no recipient to read it from.
+fn parse_gated_static_otherwise_prevention(
+    line: &str,
+    lower: &str,
+    card_name: &str,
+) -> Option<(Vec<StaticDefinition>, Vec<ReplacementIr>)> {
+    let lower = lower.strip_suffix('.').unwrap_or(lower);
+    let (prevention, head) = terminated(
+        take_until::<_, _, OracleError<'_>>(". otherwise, "),
+        tag(". otherwise, "),
+    )
+    .parse(lower)
+    .ok()?;
+    tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(prevention)
+        .ok()?;
+    // Original-case slices: the head and the tail sit at the same offsets.
+    let at = |part: &str| part.as_ptr() as usize - lower.as_ptr() as usize;
+    let head = &line[at(head)..at(head) + head.len()];
+    let prevention = &line[at(prevention)..at(prevention) + prevention.len()];
+    let statics =
+        parse_static_line_with_graveyard_keyword_continuation(&format!("{head}."), None, None);
+    let [head_def] = statics.as_slice() else {
+        return None;
+    };
+    let head_condition = head_def.condition.clone()?;
+    let complement = match head_condition {
+        // CR 611.3a: the recipient is the attached object the head affects.
+        StaticCondition::RecipientMatchesFilter { filter } => StaticCondition::IsPresent {
+            filter: Some(TargetFilter::And {
+                filters: vec![head_def.affected.clone()?, filter],
+            }),
+        },
+        StaticCondition::Unrecognized { .. } => return None,
+        other => other,
+    };
+    let mut replacement = parse_replacement_line_ir(&format!("{prevention}."), card_name)?;
+    if replacement.definition.condition.is_some() {
+        return None;
+    }
+    replacement.definition.condition =
+        Some(crate::types::ability::ReplacementCondition::OnlyIfStatic {
+            condition: Box::new(StaticCondition::Not {
+                condition: Box::new(complement),
+            }),
+        });
+    Some((statics, vec![replacement]))
+}
+
 /// CR 614.6: Split `<subject> can't <P1> and can't <P2>` into the shared subject
 /// and the two bare predicates (the leading `can't ` already stripped). Operates
 /// on the lowercase view for matching but returns ORIGINAL-case slices of `line`.
@@ -9018,6 +9074,13 @@ fn parse_normalized_oracle_ir(
             parse_static_replacement_compound(&static_line, &static_line_lower, card_name)
                 .or_else(|| {
                     parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name)
+                })
+                .or_else(|| {
+                    parse_gated_static_otherwise_prevention(
+                        &static_line,
+                        &static_line_lower,
+                        card_name,
+                    )
                 })
         {
             for __item in statics {

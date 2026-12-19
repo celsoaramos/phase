@@ -43763,3 +43763,54 @@ fn activated_cost_x_defined_by_trailing_sentence_binds_the_printed_x() {
         free_x.abilities[0].cost
     );
 }
+
+/// CR 611.3a + CR 615.1a: an Otherwise tail that is a prevention shield
+/// becomes a replacement under the complement of the head's gate, with a
+/// recipient-relative gate re-anchored on the attached object.
+#[test]
+fn gated_static_otherwise_prevention_tail_is_a_complement_gated_shield() {
+    let parse_aura = |oracle: &str, name: &str| {
+        parse_oracle_text(
+            oracle,
+            name,
+            &["Enchant".to_string()],
+            &["Enchantment".to_string()],
+            &["Aura".to_string()],
+        )
+    };
+    let parsed = parse_aura(
+        "Enchant creature\nEnchanted creature has double strike as long as it's an enchantment. Otherwise, prevent all damage that would be dealt by enchanted creature.",
+        "Armament of Nyx",
+    );
+    assert_eq!(parsed.statics.len(), 1, "{:?}", parsed.statics);
+    assert!(matches!(
+        parsed.statics[0].condition,
+        Some(StaticCondition::RecipientMatchesFilter { .. })
+    ));
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.replacements);
+    let Some(crate::types::ability::ReplacementCondition::OnlyIfStatic { condition }) =
+        &parsed.replacements[0].condition
+    else {
+        panic!("expected a gated shield, got {:?}", parsed.replacements[0]);
+    };
+    assert!(
+        matches!(
+            condition.as_ref(),
+            StaticCondition::Not { condition }
+                if matches!(condition.as_ref(), StaticCondition::IsPresent { filter: Some(TargetFilter::And { .. }) })
+        ),
+        "{condition:?}"
+    );
+
+    // Control: an Otherwise tail that is a static stays two statics.
+    let infusion = parse_aura(
+        "Enchant creature\nEnchanted creature gets +2/+2 as long as it's an enchantment. Otherwise, it gets -2/-2.",
+        "Nyx Infusion",
+    );
+    assert_eq!(infusion.statics.len(), 2, "{:?}", infusion.statics);
+    assert!(
+        infusion.replacements.is_empty(),
+        "{:?}",
+        infusion.replacements
+    );
+}

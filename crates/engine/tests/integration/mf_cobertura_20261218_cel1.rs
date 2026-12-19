@@ -3223,3 +3223,72 @@ fn the_caretaker_casts_the_opponents_first_nonland_card_after_a_dilemma() {
 fn the_caretaker_without_a_dilemma_does_nothing() {
     assert_eq!(the_caretaker(false), (20, Zone::Library, Zone::Library));
 }
+
+/// Recalcula as camadas, para ler força, resistência e palavras-chave depois
+/// de mexer no estado direto.
+fn flush_layers(runner: &mut GameRunner) {
+    let st = runner.state_mut();
+    engine::game::layers::mark_layers_full(st);
+    engine::game::layers::flush_layers(st);
+}
+
+// ---------------------------------------------------------------------------
+// Armament of Nyx — "Enchanted creature has double strike as long as it's an
+// enchantment. Otherwise, prevent all damage that would be dealt by enchanted
+// creature."
+// ---------------------------------------------------------------------------
+
+const ARMAMENT_OF_NYX: &str = "Enchant creature\nEnchanted creature has double strike as long as it's an enchantment. Otherwise, prevent all damage that would be dealt by enchanted creature. (A creature with double strike deals both first-strike and regular combat damage.)";
+
+/// A aura encanta um 3/3 (também encantamento se `enchantment`) que ataca sem
+/// bloqueio. Devolve a vida de P1.
+fn armament_of_nyx(enchantment: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Armament of Nyx", ARMAMENT_OF_NYX)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let host = s.add_creature(P0, "Hoplita", 3, 3).id();
+    let mut runner = s.build();
+    if enchantment {
+        let o = runner.state_mut().objects.get_mut(&host).unwrap();
+        o.card_types.core_types.push(CoreType::Enchantment);
+        o.base_card_types.core_types.push(CoreType::Enchantment);
+    }
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    flush_layers(&mut runner);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(host, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..12 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    life(&runner, P1)
+}
+
+/// CR 702.4b: sendo encantamento, a criatura tem golpe duplo e causa 6.
+#[test]
+fn armament_of_nyx_gives_double_strike_to_an_enchantment_creature() {
+    assert_eq!(armament_of_nyx(true), 14);
+}
+
+/// CR 615.1a: sem ser encantamento, todo dano dela é prevenido.
+#[test]
+fn armament_of_nyx_prevents_the_damage_of_a_non_enchantment() {
+    assert_eq!(armament_of_nyx(false), 20);
+}
