@@ -6625,3 +6625,60 @@ fn simulacrum_gains_and_redeals_the_damage_dealt_to_you_this_turn() {
 fn simulacrum_without_damage_taken_does_nothing() {
     assert_eq!(simulacrum(false), (20, 0));
 }
+
+const Q_STACKING_THE_DECK: &str = "When Q enters, shuffle your library, then exile cards from the top of your library until you exile a nonland card. That nonland card gains \"Exile a card from your hand: Create a copy of this card. You may cast the copy. Activate only during your turn and only if this card is exiled.\"";
+
+/// P0 conjura Q; o grimório tem dois terrenos e a "Bênção" (instantânea:
+/// ganhe 2 de vida). Se `bait_in_hand`, P0 tem uma "Isca" na mão. Depois P0
+/// ativa (se puder) a habilidade que a Bênção exilada ganhou e conjura a
+/// cópia. Devolve (Bênção no exílio, havia ativação, vida de P0, zona da Isca).
+fn q_stacking_the_deck(bait_in_hand: bool) -> (bool, bool, i32, Option<Zone>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land_to_library_top(P0, "Terra 1");
+    let blessing = s
+        .add_spell_to_library_top(P0, "Bênção", true)
+        .with_mana_cost(free())
+        .from_oracle_text("You gain 2 life.")
+        .id();
+    s.add_land_to_library_top(P0, "Terra 2");
+    let q = s
+        .add_creature_to_hand_from_oracle(P0, "Q, Stacking the Deck", 2, 2, Q_STACKING_THE_DECK)
+        .with_mana_cost(free())
+        .id();
+    let bait = bait_in_hand.then(|| s.add_card_to_hand(P0, "Isca"));
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, q), "conjura Q");
+    resolve_stack(&mut runner);
+    let exiled = runner.state().objects[&blessing].zone == Zone::Exile;
+    let activation = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == blessing));
+    let can_activate = activation.is_some();
+    if let Some(action) = activation {
+        runner.act(action).expect("ativa a habilidade da Bênção");
+        drive_preferring(&mut runner, bait.unwrap_or(blessing));
+    }
+    (
+        exiled,
+        can_activate,
+        life(&runner, P0),
+        bait.map(|id| runner.state().objects[&id].zone),
+    )
+}
+
+/// CR 707.12 + CR 602.5b: a Bênção exilada ganha a habilidade; exilar a Isca
+/// da mão cria uma cópia, que P0 conjura (ganha 2).
+#[test]
+fn q_stacking_the_deck_copies_the_exiled_card_and_casts_the_copy() {
+    assert_eq!(
+        q_stacking_the_deck(true),
+        (true, true, 22, Some(Zone::Exile))
+    );
+}
+
+/// Controle: sem card na mão para exilar, a habilidade não pode ser ativada.
+#[test]
+fn q_stacking_the_deck_needs_a_card_in_hand_to_activate() {
+    assert_eq!(q_stacking_the_deck(false), (true, false, 20, None));
+}
