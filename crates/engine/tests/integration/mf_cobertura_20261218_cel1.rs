@@ -5413,3 +5413,68 @@ fn predatory_focus_lets_a_blocked_creature_hit_the_player() {
 fn predatory_focus_absent_keeps_the_damage_on_the_blocker() {
     assert_eq!(predatory_focus(false), (false, 20, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Ward of Piety — "Enchant creature / {1}{W}: The next 1 damage that would be
+// dealt to enchanted creature this turn is dealt to any target instead."
+// ---------------------------------------------------------------------------
+
+const WARD_OF_PIETY: &str = "Enchant creature\n{1}{W}: The next 1 damage that would be dealt to enchanted creature this turn is dealt to any target instead.";
+
+/// O Urso 3/3 de P0 (encantado pela Ward of Piety) ataca e o Bloqueador 2/2 de
+/// P1 o bloqueia. Se `activate`, depois dos bloqueios P0 ativa a Ward
+/// escolhendo o Alvo 1/4 de P1. Devolve (dano no Urso, dano no Alvo).
+fn ward_of_piety(activate: bool) -> (u32, u32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ward = s
+        .add_enchantment_from_oracle(P0, "Ward of Piety", WARD_OF_PIETY)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 3, 3).id();
+    let blocker = s.add_creature(P1, "Bloqueador", 2, 2).id();
+    let victim = s.add_creature(P1, "Alvo", 1, 4).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), ward, bear);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, bear)])
+        .expect("bloqueia");
+    if activate {
+        give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::White]);
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: ward,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa a Ward");
+        drive_preferring(&mut runner, victim);
+    }
+    runner.combat_damage();
+    let st = runner.state();
+    (st.objects[&bear].damage_marked, st.objects[&victim].damage_marked)
+}
+
+/// CR 614.9 + CR 303.4m: 1 dos 2 de dano do Bloqueador no Urso encantado vai
+/// para o Alvo escolhido.
+#[test]
+fn ward_of_piety_redirects_one_damage_from_the_enchanted_creature() {
+    assert_eq!(ward_of_piety(true), (1, 1));
+}
+
+/// Controle: sem ativar, o Urso leva os 2 de dano e o Alvo nada.
+#[test]
+fn ward_of_piety_unactivated_redirects_nothing() {
+    assert_eq!(ward_of_piety(false), (2, 0));
+}

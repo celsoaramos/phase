@@ -11861,11 +11861,24 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
 /// recipient is a chosen target ("target creature you control", or "any target"
 /// — Zhalfirin Crusader). The amount N is retained as a depletion-style
 /// redirection cap so only that much damage is moved to the chosen recipient.
+///
+/// CR 303.4m + CR 301.5a: the original recipient may instead be the source's
+/// attached host — "enchanted creature" / "equipped creature" (Ward of Piety) —
+/// encoded as the context-ref `recipient_object_filter: AttachedTo`, which the
+/// resolver binds to the host at resolution and hosts the shield on.
 fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _)) = (
+    let (rest, (_, amount, _, recipient, _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
         nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to ~ this turn is dealt to "),
+        tag::<_, _, OracleError<'_>>(" damage that would be dealt to "),
+        alt((
+            value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+            value(
+                TargetFilter::AttachedTo,
+                alt((tag("enchanted creature"), tag("equipped creature"))),
+            ),
+        )),
+        tag::<_, _, OracleError<'_>>(" this turn is dealt to "),
     )
         .parse(norm_lower)
         .ok()?;
@@ -11906,7 +11919,7 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         redirect_to: Some(DamageRedirectTarget::ChosenTarget),
         redirect_amount: Some(PreventionAmount::Next(amount)),
         redirect_object_filter: Some(redirect_object_filter),
-        recipient_object_filter: Some(TargetFilter::SelfRef),
+        recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
     })
