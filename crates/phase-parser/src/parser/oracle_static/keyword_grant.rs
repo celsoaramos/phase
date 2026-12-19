@@ -1192,6 +1192,10 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
         // CR 613.1f + CR 108.3: "all <type> cards in your graveyard | all
         // graveyards" (Necrotic Ooze, Thranduil, the Elvenking).
         grant_graveyard_source,
+        // CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on
+        // them" (Rex, Cyber-Hound) — every exiled card carrying that counter,
+        // whoever owns it and whatever exiled it.
+        grant_exile_counter_source,
         // CR 613.1f: "all lands on the battlefield" (Manascape Refractor)
         // — zone is explicit in the phrase; encode it so graveyard/hand land
         // cards are excluded from the runtime provider scan.
@@ -1346,6 +1350,31 @@ fn grant_graveyard_source(input: &str) -> OracleResult<'_, TargetFilter> {
                 }))
                 .collect();
             TargetFilter::Typed(TypedFilter::new(type_filter).properties(properties))
+        })
+        .parse(input)
+}
+
+/// CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on them" —
+/// the source set of an ability-grant-by-reference static that reads exiled
+/// cards by the counter on them (Rex, Cyber-Hound's brain counters). The set
+/// is pinned to `Zone::Exile` and to at least one counter of that kind; it is
+/// not linked to the host, so a card another effect exiled with that counter
+/// counts too, as the printed text says.
+fn grant_exile_counter_source(input: &str) -> OracleResult<'_, TargetFilter> {
+    (
+        tag("all cards in exile with "),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counters on them"),
+    )
+        .map(|(_, counter, _)| {
+            TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(counter),
+                    comparator: Comparator::GE,
+                    count: QuantityExpr::Fixed { value: 1 },
+                },
+            ]))
         })
         .parse(input)
 }

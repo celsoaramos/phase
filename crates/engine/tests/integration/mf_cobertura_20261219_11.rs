@@ -369,3 +369,91 @@ fn prowl_exiles_a_tapped_creature() {
 fn prowl_ignores_an_untapped_creature() {
     assert_eq!(prowl_attack(false).0, Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Rex, Cyber-Hound — "~ has all activated abilities of all cards in exile with
+// brain counters on them"
+// ---------------------------------------------------------------------------
+
+const REX_CYBER_HOUND: &str = "Whenever Rex deals combat damage to a player, they mill two cards and you get {E}{E} (two energy counters).\nPay {E}{E}: Choose target creature card in a graveyard. Exile it with a brain counter on it. Activate only as a sorcery.\nRex has all activated abilities of all cards in exile with brain counters on them.";
+
+const LIFE_BEAST: &str = "{T}: You gain 3 life.";
+
+#[test]
+fn rex_cyber_hound_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Rex, Cyber-Hound",
+        &[],
+        &["Artifact", "Creature"],
+        &["Robot", "Dog"],
+        REX_CYBER_HOUND,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+fn gain_life_index(runner: &GameRunner, id: ObjectId) -> Option<usize> {
+    runner.state().objects[&id].abilities.iter().position(|a| {
+        a.kind == engine::types::ability::AbilityKind::Activated
+            && matches!(
+                *a.effect,
+                engine::types::ability::Effect::GainLife { .. }
+            )
+    })
+}
+
+/// Rex pays {E}{E} and exiles P1's creature card from the graveyard with a
+/// brain counter; Rex then taps for that card's "{T}: You gain 3 life."
+#[test]
+fn rex_exiles_with_a_brain_counter_and_gains_the_ability() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let rex = scenario
+        .add_creature_from_oracle(P0, "Rex, Cyber-Hound", 2, 2, REX_CYBER_HOUND)
+        .id();
+    let beast = scenario
+        .add_creature_to_graveyard(P1, "Life Beast", 2, 2)
+        .from_oracle_text(LIFE_BEAST)
+        .id();
+    let mut runner = scenario.build();
+    runner.state_mut().players[0].energy = 2;
+    assert_eq!(gain_life_index(&runner, rex), None, "no ability before");
+    let index = runner.state().objects[&rex]
+        .abilities
+        .iter()
+        .position(|a| a.kind == engine::types::ability::AbilityKind::Activated)
+        .expect("Rex's exile ability");
+    assert!(activate(&mut runner, rex, index), "activate Rex");
+    answer_prompts(&mut runner);
+    assert_eq!(runner.state().objects[&beast].zone, Zone::Exile);
+    assert_eq!(
+        runner.state().objects[&beast]
+            .counters
+            .get(&CounterType::Generic("brain".to_string()))
+            .copied()
+            .unwrap_or(0),
+        1,
+        "exiled with a brain counter: {:?}",
+        runner.state().objects[&beast].counters
+    );
+    assert_eq!(runner.state().players[0].energy, 0, "paid {{E}}{{E}}");
+    let granted = gain_life_index(&runner, rex).expect("Rex has the exiled card's ability");
+    let life = runner.state().players[0].life;
+    assert!(activate(&mut runner, rex, granted), "activate the granted ability");
+    answer_prompts(&mut runner);
+    assert_eq!(runner.state().players[0].life, life + 3);
+}
+
+/// Control: a card in exile WITHOUT a brain counter gives Rex nothing.
+#[test]
+fn rex_ignores_an_exiled_card_without_a_brain_counter() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let rex = scenario
+        .add_creature_from_oracle(P0, "Rex, Cyber-Hound", 2, 2, REX_CYBER_HOUND)
+        .id();
+    scenario
+        .add_creature_to_exile(P1, "Life Beast", 2, 2)
+        .from_oracle_text(LIFE_BEAST);
+    let runner = scenario.build();
+    assert_eq!(gain_life_index(&runner, rex), None);
+}
