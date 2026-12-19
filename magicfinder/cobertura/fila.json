@@ -159,8 +159,10 @@
   },
   {
    "carta": "Muse Vortex",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "corrigida",
+   "grupo": 1,
+   "motivo": "\"put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom\": as instantâneas e feitiços não conjurados voltam à mão e o resto vai para o fundo (CR 400.7)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Assimilation Assessor",
@@ -422,13 +424,17 @@
   },
   {
    "carta": "Sanctuary Blade",
-   "estado": "aberta",
-   "grupo": 13
+   "estado": "bloqueada",
+   "grupo": 13,
+   "motivo": "\"protection from the last chosen color\" precisa da cor escolhida mais recente; a escolha de cor acumula a cada novo equipar e a proteção lê a mais antiga",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Spectra Ward",
-   "estado": "aberta",
-   "grupo": 13
+   "estado": "corrigida",
+   "grupo": 13,
+   "motivo": "\"has protection from each color. This effect doesn't remove Auras.\": a proteção de cada cor é lida antes da frase seguinte e a aura fica presa (CR 702.16n)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Emrakul, the Aeons Torn",
@@ -442,8 +448,10 @@
   },
   {
    "carta": "Ashiok, Nightmare Muse",
-   "estado": "aberta",
-   "grupo": 14
+   "estado": "corrigida",
+   "grupo": 14,
+   "motivo": "−7 \"cast up to three spells from among face-up cards your opponents own from exile\": conjura de graça só cartas viradas para cima que os oponentes possuem no exílio",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Rex, Cyber-Hound",
@@ -492,8 +500,10 @@
   },
   {
    "carta": "Karmic Justice",
-   "estado": "aberta",
-   "grupo": 25
+   "estado": "corrigida",
+   "grupo": 25,
+   "motivo": "\"Whenever a spell or ability an opponent controls destroys a noncreature permanent you control\": o gatilho lê quem controla a fonte da destruição e \"that opponent\" aponta esse jogador (CR 603.2)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Cait, Cage Brawler",
@@ -826,8 +836,10 @@
   },
   {
    "carta": "Runner's Bane",
-   "estado": "aberta",
-   "grupo": 87
+   "estado": "corrigida",
+   "grupo": 87,
+   "motivo": "\"Enchant creature with power 3 or less\": o encantar lê força, resistência ou valor de mana, e a aura cai quando a criatura cresce (CR 303.4a + CR 704.5m)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Library of Lat-Nam",
@@ -847,8 +859,10 @@
   },
   {
    "carta": "Devious Cover-Up",
-   "estado": "aberta",
-   "grupo": 89
+   "estado": "corrigida",
+   "grupo": 89,
+   "motivo": "\"You may shuffle up to four target cards from your graveyard into your library\": os alvos do cemitério são anunciados ao conjurar e a frase roda depois do exílio da mágica contramandada (CR 601.2c + CR 608.2c)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Transcendent Dragon",
@@ -1041,8 +1055,10 @@
   },
   {
    "carta": "Geth's Summons",
-   "estado": "aberta",
-   "grupo": 130
+   "estado": "corrigida",
+   "grupo": 130,
+   "motivo": "Corrupted \"for each opponent who has three or more poison counters as you cast this spell, put up to one target creature card from that player's graveyard\": só os oponentes envenenados ganham assento de alvo, também como segunda habilidade da cadeia (CR 115.1 + CR 601.2c)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Pick the Brain",
@@ -1087,8 +1103,10 @@
   },
   {
    "carta": "Kasmina, Enigma Sage",
-   "estado": "aberta",
-   "grupo": 139
+   "estado": "corrigida",
+   "grupo": 139,
+   "motivo": "\"Each other planeswalker you control has the loyalty abilities of Kasmina\": os outros planeswalkers ganham e ativam as habilidades de lealdade dela (CR 613.1f + CR 606.2)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Stick Together",
@@ -1232,8 +1250,10 @@
   },
   {
    "carta": "Knights of the Black Rose",
-   "estado": "aberta",
-   "grupo": 168
+   "estado": "bloqueada",
+   "grupo": 168,
+   "motivo": "\"if that player was the monarch as the turn began\" precisa guardar quem era o monarca no começo do turno; o motor não tem esse estado",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Melira, the Living Cure",
@@ -1257,8 +1277,10 @@
   },
   {
    "carta": "Kaervek's Torch",
-   "estado": "aberta",
-   "grupo": 174
+   "estado": "bloqueada",
+   "grupo": 174,
+   "motivo": "aumento de custo de uma estática que funciona na pilha (\"As long as ~ is on the stack, spells that target it cost {2} more\"): os modificadores de custo só são lidos da própria mágica e do campo",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Armament of Nyx",
@@ -1630,13 +1652,17 @@
   },
   {
    "carta": "Curse of Fool's Wisdom",
-   "estado": "aberta",
-   "grupo": 251
+   "estado": "corrigida",
+   "grupo": 251,
+   "motivo": "o motor já jogava a carta (\"Whenever enchanted player draws a card, they lose 2 life and you gain 2 life\"); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Psychic Possession",
-   "estado": "aberta",
-   "grupo": 251
+   "estado": "corrigida",
+   "grupo": 251,
+   "motivo": "o motor já jogava a carta (\"Whenever enchanted opponent draws a card, you may draw a card\"); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Druid of the Emerald Grove",
@@ -2112,8 +2138,10 @@
   },
   {
    "carta": "Vault 12: The Necropolis",
-   "estado": "aberta",
-   "grupo": 343
+   "estado": "corrigida",
+   "grupo": 343,
+   "motivo": "capítulo II \"the total number of rad counters among players\": soma os marcadores rad de todos os jogadores (CR 122.1)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Hazezon Tamar",
@@ -2159,8 +2187,10 @@
   },
   {
    "carta": "Timeline Inquiry",
-   "estado": "aberta",
-   "grupo": 352
+   "estado": "corrigida",
+   "grupo": 352,
+   "motivo": "\"Then discard a card unless this spell was cast using teamwork\": sem teamwork descarta, com teamwork fica com as três (CR 702.194a)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Oblivious Bookworm",
@@ -2369,8 +2399,10 @@
   },
   {
    "carta": "Wurmquake",
-   "estado": "aberta",
-   "grupo": 393
+   "estado": "corrigida",
+   "grupo": 393,
+   "motivo": "\"Then for each opponent with three or more poison counters, you create another one of those tokens\": uma ficha a mais por oponente envenenado",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Unstable Glyphbridge",
@@ -2595,13 +2627,17 @@
   },
   {
    "carta": "Groom's Finery",
-   "estado": "aberta",
-   "grupo": 440
+   "estado": "corrigida",
+   "grupo": 440,
+   "motivo": "\"as long as an Equipment named Bride's Gown is attached to a creature you control\": a condição de equipamento nomeado preso a uma criatura sua (CR 301.5a)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Bride's Gown",
-   "estado": "aberta",
-   "grupo": 441
+   "estado": "corrigida",
+   "grupo": 441,
+   "motivo": "\"as long as an Equipment named Groom's Finery is attached to a creature you control\": a condição de equipamento nomeado preso a uma criatura sua (CR 301.5a)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Nightkin Ambusher",
@@ -2730,8 +2766,10 @@
   },
   {
    "carta": "Soul Diviner",
-   "estado": "aberta",
-   "grupo": 474
+   "estado": "corrigida",
+   "grupo": 474,
+   "motivo": "custo \"Remove a counter from an artifact, creature, land, or planeswalker you control\": a lista de tipos com vírgulas é um único componente de custo (CR 602.2b)",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Shaman's Trance",
@@ -2777,8 +2815,10 @@
   },
   {
    "carta": "Not Forgotten",
-   "estado": "aberta",
-   "grupo": 484
+   "estado": "corrigida",
+   "grupo": 484,
+   "motivo": "\"Put target card from a graveyard on your choice of the top or bottom of its owner's library\": o controlador escolhe topo ou fundo",
+   "branch": "card/mf-cobertura-20261219-cel3"
   },
   {
    "carta": "Brightflame",

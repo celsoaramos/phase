@@ -12,8 +12,7 @@
     "Slippery Bogbonder",
     "Frantic Scapegoat",
     "Jaya's Phoenix",
-    "Fear of Ridicule",
-    "Muse Vortex"
+    "Fear of Ridicule"
    ],
    "tambem_em": []
   },
@@ -120,19 +119,8 @@
    "exemplo": "Replacement:as_enters_projection",
    "cartas": [
     "Riders of Gavony",
-    "Sanctuary Blade",
-    "Spectra Ward",
     "Emrakul, the Aeons Torn",
     "Haktos the Unscarred"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 14,
-   "frase": "[−N]: you may cast up to N T from among face-up cards your opponents own from exile without paying their mana costs",
-   "exemplo": "[−7]: You may cast up to three spells from among face-up cards your opponents own from exile without paying their mana costs.",
-   "cartas": [
-    "Ashiok, Nightmare Muse"
    ],
    "tambem_em": []
   },
@@ -214,15 +202,6 @@
    "exemplo": "When you spend this mana to cast a Dragon creature spell, it enters with an additional +1/+1 counter on it and gains hexproof",
    "cartas": [
     "Jade Orb of Dragonkind"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 25,
-   "frase": "whenever a T or ability an opponent controls destroys a noncreature T you control, you may destroy target T that opponent controls",
-   "exemplo": "Whenever a spell or ability an opponent controls destroys a noncreature permanent you control, you may destroy target permanent that opponent controls.",
-   "cartas": [
-    "Karmic Justice"
    ],
    "tambem_em": []
   },
@@ -655,7 +634,6 @@
    "exemplo": "SilentDrop:2_of_3",
    "cartas": [
     "Hazezon, Shaper of Sand",
-    "Runner's Bane",
     "Library of Lat-Nam"
    ],
    "tambem_em": []
@@ -666,16 +644,6 @@
    "exemplo": "Each copy targets a different one of those permanents and players",
    "cartas": [
     "Radiate"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 89,
-   "frase": "lacuna: ResolverFeature:structural:counter_exile_rider_tail_dropped",
-   "sem_frase": true,
-   "exemplo": "ResolverFeature:structural:counter_exile_rider_tail_dropped",
-   "cartas": [
-    "Devious Cover-Up"
    ],
    "tambem_em": []
   },
@@ -983,15 +951,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 130,
-   "frase": "corrupted - for each opponent who has N or more poison counters as you cast ~, put up to N target T card from that player's graveyard onto the battlefield under your control",
-   "exemplo": "Corrupted — For each opponent who has three or more poison counters as you cast this spell, put up to one target creature card from that player's graveyard onto the battlefield under your control.",
-   "cartas": [
-    "Geth's Summons"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 131,
    "frase": "delirium - if there are N or more card types among cards in your graveyard, search that player's graveyard, hand, and library for any number of cards with the same name as the exiled card, exile those cards, then that player shuffles",
    "exemplo": "Delirium — If there are four or more card types among cards in your graveyard, search that player's graveyard, hand, and library for any number of cards with the same name as the exiled card, exile those cards, then that player shuffles.",
@@ -1051,15 +1010,6 @@
    "exemplo": "Each opponent must attack you or a planeswalker you control with at least one creature each combat if able.",
    "cartas": [
     "Trove of Temptation"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 139,
-   "frase": "each other T you control has the loyalty abilities of ~",
-   "exemplo": "Each other planeswalker you control has the loyalty abilities of ~.",
-   "cartas": [
-    "Kasmina, Enigma Sage"
    ],
    "tambem_em": []
   },
@@ -1244,15 +1194,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 168,
-   "frase": "if you were the monarch as the turn began, that player loses N life and you gain N life",
-   "exemplo": "if you were the monarch as the turn began, that player loses 2 life and you gain 2 life",
-   "cartas": [
-    "Knights of the Black Rose"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 169,
    "frase": "if you would get N or more poison counters, instead you get N poison counter and you can't get additional poison counters this turn",
    "exemplo": "If you would get one or more poison counters, instead you get one poison counter and you can't get additional poison counters this turn.",
@@ -1286,16 +1227,6 @@
    "exemplo": "Effect:empty",
    "cartas": [
     "Anrakyr the Traveller"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 174,
-   "frase": "lacuna: Static:Unrecognized(~ is on the stack)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(~ is on the stack)",
-   "cartas": [
-    "Kaervek's Torch"
    ],
    "tambem_em": []
   },
@@ -1896,17 +1827,6 @@
    "exemplo": "For each of those tokens, you may attach an Equipment you control to it",
    "cartas": [
     "Reckless Crew"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 251,
-   "frase": "lacuna: ParseWarning:trigger-subject",
-   "sem_frase": true,
-   "exemplo": "ParseWarning:trigger-subject",
-   "cartas": [
-    "Curse of Fool's Wisdom",
-    "Psychic Possession"
    ],
    "tambem_em": []
   },
@@ -2619,15 +2539,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 343,
-   "frase": "create N N/N black T tokens, where N is the total number of rad counters among players",
-   "exemplo": "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of rad counters among players",
-   "cartas": [
-    "Vault 12: The Necropolis"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 344,
    "frase": "create N N/N T tokens that are red, green, and white at the beginning of your next upkeep, where N is the number of T you control at that time",
    "exemplo": "create X 1/1 Sand Warrior creature tokens that are red, green, and white at the beginning of your next upkeep, where X is the number of lands you control at that time",
@@ -2687,15 +2598,6 @@
    "exemplo": "destroy target Equipment attached to it",
    "cartas": [
     "Shackles of Treachery"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 352,
-   "frase": "discard a card unless ~ was cast using teamwork",
-   "exemplo": "discard a card unless this spell was cast using teamwork (unless: this spell was cast using teamwork)",
-   "cartas": [
-    "Timeline Inquiry"
    ],
    "tambem_em": []
   },
@@ -2993,15 +2895,6 @@
    "exemplo": "For each of up to X target creatures, create a red Aura enchantment token named Smoke Blessing attached to that creature. Those tokens have enchant creature and \"When enchanted creature dies, it deals 1 damage to its controller and you create a Treasure token.\"",
    "cartas": [
     "Smoke Spirits' Aid"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 393,
-   "frase": "for each opponent with N or more poison counters, you create another N of those tokens",
-   "exemplo": "for each opponent with three or more poison counters, you create another one of those tokens",
-   "cartas": [
-    "Wurmquake"
    ],
    "tambem_em": []
   },
@@ -3393,26 +3286,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 440,
-   "frase": "lacuna: Static:Unrecognized(an Equipment named Bride's Gown is attached to a creature yo)",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(an Equipment named Bride's Gown is attached to a creature yo)",
-   "cartas": [
-    "Groom's Finery"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 441,
-   "frase": "lacuna: Static:Unrecognized(an Equipment named Groom's Finery is attached to a creature )",
-   "sem_frase": true,
-   "exemplo": "Static:Unrecognized(an Equipment named Groom's Finery is attached to a creature )",
-   "cartas": [
-    "Bride's Gown"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 442,
    "frase": "lacuna: Static:Unrecognized(as long as defending player has a rad counter)",
    "sem_frase": true,
@@ -3646,15 +3519,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 474,
-   "frase": "or T you control",
-   "exemplo": "land",
-   "cartas": [
-    "Soul Diviner"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 476,
    "frase": "play T",
    "exemplo": "play lands",
@@ -3714,15 +3578,6 @@
    "exemplo": "put onto the battlefield attached to it any number of Aura cards that could enchant it from your graveyard and/or hand",
    "cartas": [
     "Bruna, Light of Alabaster"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 484,
-   "frase": "put target card from a graveyard on your choice of the top or bottom of its owner's library. create a N/N white T token with flying",
-   "exemplo": "Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying.",
-   "cartas": [
-    "Not Forgotten"
    ],
    "tambem_em": []
   },
