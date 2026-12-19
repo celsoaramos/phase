@@ -17,8 +17,8 @@ use crate::types::ability::{
     EffectOutcomeSignal, RepeatContinuation, RuntimeHandler,
 };
 use nom::branch::alt;
-use nom::bytes::complete::tag;
-use nom::combinator::value;
+use nom::bytes::complete::{tag, take_until};
+use nom::combinator::{eof, opt, value};
 use nom::Parser;
 
 use super::lower::rewrite_those_tokens_from_antecedent;
@@ -116,13 +116,8 @@ fn absorb_parity_rows(def: &mut AbilityDefinition) {
     while let Some(mut sub) = def.sub_ability.take() {
         let row = sub.effect.unimplemented_description().and_then(|desc| {
             let lower = desc.to_ascii_lowercase();
-            let (rest, parity) = alt((
-                value(1u8, tag::<_, _, OracleError<'_>>("for each odd result, ")),
-                value(0u8, tag("for each even result, ")),
-            ))
-            .parse(lower.as_str())
-            .ok()?;
-            let body = desc.get(desc.len() - rest.len()..)?.trim().trim_end_matches('.');
+            let (parity, body) =
+                leading_parity_row(desc, &lower).or_else(|| trailing_parity_row(desc, &lower))?;
             let parsed = super::lower_ability_ir(&super::parse_ability_ir_standalone(
                 body,
                 AbilityKind::Spell,
@@ -156,6 +151,37 @@ fn absorb_parity_rows(def: &mut AbilityDefinition) {
             }
         }
     }
+}
+
+/// "For each odd result, <body>." — the parity first (Clown Car).
+fn leading_parity_row<'a>(desc: &'a str, lower: &str) -> Option<(u8, &'a str)> {
+    let (rest, parity) = alt((
+        value(1u8, tag::<_, _, OracleError<'_>>("for each odd result, ")),
+        value(0u8, tag("for each even result, ")),
+    ))
+    .parse(lower)
+    .ok()?;
+    let body = desc
+        .get(desc.len() - rest.len()..)?
+        .trim()
+        .trim_end_matches('.');
+    Some((parity, body))
+}
+
+/// "<body> for each even result." — the parity last (Luck Bobblehead: "Create
+/// a tapped Treasure token for each even result").
+fn trailing_parity_row<'a>(desc: &'a str, lower: &str) -> Option<(u8, &'a str)> {
+    let (_, (body, _, parity, _, _, _)) = (
+        take_until::<_, _, OracleError<'_>>(" for each "),
+        tag(" for each "),
+        alt((value(1u8, tag("odd")), value(0u8, tag("even")))),
+        tag(" result"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower)
+        .ok()?;
+    Some((parity, desc.get(..body.len())?.trim()))
 }
 
 fn chain_has_gap(def: &AbilityDefinition) -> bool {

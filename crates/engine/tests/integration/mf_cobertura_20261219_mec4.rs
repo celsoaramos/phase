@@ -167,3 +167,100 @@ fn circuits_act_creates_one_robot_per_different_result() {
         "controle: com resultado repetido saem menos de três robôs"
     );
 }
+
+const LUCK_BOBBLEHEAD: &str = "{T}: Add one mana of any color.\n{1}, {T}: Roll X six-sided dice, where X is the number of Bobbleheads you control. Create a tapped Treasure token for each even result. If you rolled 6 exactly seven times, you win the game.";
+
+/// Semente cujas sete primeiras rolagens de d6 dão 6.
+const SEVEN_SIXES_SEED: u64 = 312_598;
+
+struct BobbleheadResult {
+    rolls: Vec<u8>,
+    treasures: Vec<bool>,
+    winner: Option<Option<PlayerId>>,
+}
+
+/// Ativa a habilidade de rolar do Luck Bobblehead controlando `bobbleheads`
+/// Bobbleheads no total.
+fn luck_bobblehead(seed: u64, bobbleheads: usize) -> BobbleheadResult {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let luck = s
+        .add_artifact_from_oracle(P0, "Luck Bobblehead", LUCK_BOBBLEHEAD)
+        .with_subtypes(vec!["Bobblehead"])
+        .id();
+    for i in 1..bobbleheads {
+        s.add_artifact_from_oracle(P0, &format!("Bobblehead {i}"), "")
+            .with_subtypes(vec!["Bobblehead"]);
+    }
+    let mut runner = s.build();
+    let index = runner.state().objects[&luck]
+        .abilities
+        .iter()
+        .position(|a| matches!(*a.effect, Effect::RollDie { .. }))
+        .expect("a habilidade de rolar foi lida");
+    give_mana(&mut runner, P0, &[ManaType::Colorless]);
+    runner.state_mut().rng = GameRng::seed_from_u64(seed);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: luck,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a rolagem");
+    let events = drive(&mut runner, |_, _| None);
+    let treasures = battlefield_named(&runner, P0, "Treasure")
+        .iter()
+        .map(|id| runner.state().objects[id].tapped)
+        .collect();
+    let winner = match runner.state().waiting_for {
+        WaitingFor::GameOver { winner } => Some(winner),
+        _ => None,
+    };
+    BobbleheadResult {
+        rolls: d6_results(&events),
+        treasures,
+        winner,
+    }
+}
+
+/// CR 706.4 + CR 111.1: rola um dado por Bobblehead e cria um Tesouro virado
+/// por resultado par; sem sete 6, o jogo continua.
+#[test]
+fn luck_bobblehead_makes_a_tapped_treasure_for_each_even_result() {
+    let mut seen = Vec::new();
+    for seed in 0..12 {
+        let r = luck_bobblehead(seed + 1, 3);
+        assert_eq!(r.rolls.len(), 3, "semente {seed}: um dado por Bobblehead");
+        let evens = r.rolls.iter().filter(|&&x| x % 2 == 0).count();
+        assert_eq!(
+            r.treasures.len(),
+            evens,
+            "semente {seed}: um Tesouro por par em {:?}",
+            r.rolls
+        );
+        assert!(r.treasures.iter().all(|&t| t), "os Tesouros entram virados");
+        assert_eq!(r.winner, None, "três dados nunca dão sete 6");
+        seen.push(evens);
+    }
+    assert!(seen.iter().any(|&e| e > 0) && seen.iter().any(|&e| e < 3));
+}
+
+/// CR 104.2b: com sete Bobbleheads e sete 6, o controlador vence o jogo.
+#[test]
+fn luck_bobblehead_wins_when_it_rolls_six_exactly_seven_times() {
+    let r = luck_bobblehead(SEVEN_SIXES_SEED, 7);
+    assert_eq!(r.rolls, vec![6; 7], "a semente rola sete 6");
+    assert_eq!(r.treasures.len(), 7, "sete pares: sete Tesouros");
+    assert_eq!(r.winner, Some(Some(P0)), "sete 6: você vence o jogo");
+}
+
+/// Controle: sete dados sem sete 6 não vencem.
+#[test]
+fn luck_bobblehead_does_not_win_without_seven_sixes() {
+    let r = luck_bobblehead(1, 7);
+    assert_eq!(r.rolls.len(), 7);
+    assert_ne!(r.rolls, vec![6; 7], "a semente de controle não rola sete 6");
+    assert_eq!(r.winner, None, "sem sete 6 o jogo continua");
+}

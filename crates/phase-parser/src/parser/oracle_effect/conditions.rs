@@ -48,8 +48,8 @@ use crate::types::ability::{
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
     AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoinFlipResult,
-    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DigSource, Duration,
-    Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
+    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DigSource,
+    Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
     ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
     SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
     TypedFilter,
@@ -12575,6 +12575,58 @@ fn parse_objects_share_quality_reference<'a>(
     Some((filter, rest))
 }
 
+/// CR 706.4 + CR 706.5: conditions over the surviving results of the roll this
+/// resolution just completed — "if you rolled doubles" (CR 706.5: each of the
+/// rolls equals the other; Celebr-8000) and "if you rolled N exactly M times"
+/// (Luck Bobblehead).
+fn parse_rolled_results_condition(lower: &str) -> Option<AbilityCondition> {
+    let results = |count| QuantityExpr::Ref {
+        qty: QuantityRef::DieRollResults { count },
+    };
+    let (_, condition) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("you rolled "),
+        alt((
+            value(
+                AbilityCondition::And {
+                    conditions: vec![
+                        AbilityCondition::QuantityCheck {
+                            lhs: results(DieResultCount::All),
+                            comparator: Comparator::GE,
+                            rhs: QuantityExpr::Fixed { value: 2 },
+                        },
+                        AbilityCondition::QuantityCheck {
+                            lhs: results(DieResultCount::Distinct),
+                            comparator: Comparator::EQ,
+                            rhs: QuantityExpr::Fixed { value: 1 },
+                        },
+                    ],
+                },
+                tag("doubles"),
+            ),
+            map(
+                (
+                    nom_primitives::parse_number,
+                    tag(" exactly "),
+                    nom_primitives::parse_number,
+                    alt((tag(" times"), tag(" time"))),
+                ),
+                |(face, _, times, _)| AbilityCondition::QuantityCheck {
+                    lhs: results(DieResultCount::Equal {
+                        value: u8::try_from(face).unwrap_or(u8::MAX),
+                    }),
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed {
+                        value: i32::try_from(times).unwrap_or(i32::MAX),
+                    },
+                },
+            ),
+        )),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(condition)
+}
+
 fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
     // CR 706.2 + CR 608.2c: "the roll" a die-roll ability's body names is the
     // roll it is resolving for — the triggering DieRolled event's result, which
@@ -12598,6 +12650,9 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: n as i32 },
         });
+    }
+    if let Some(condition) = parse_rolled_results_condition(lower) {
+        return Some(condition);
     }
     let rest = tag::<_, _, OracleError<'_>>("the result is ")
         .parse(lower)
