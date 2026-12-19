@@ -1799,6 +1799,31 @@ enum PopulationWalkStep {
     Stop,
 }
 
+/// CR 603.2c + CR 707.2: "for each of them, create a token that's a copy of
+/// it" as the FIRST instruction of a trigger body (Kambal, Profiteering
+/// Mayor: "Whenever one or more tokens your opponents control enter, for each
+/// of them, …"). No earlier instruction declared targets, so "them" is the
+/// trigger's event batch, not chosen targets (Twinflame's distributor always
+/// follows a "choose any number of target …" clause). The copy source becomes
+/// the non-targeting `source_filter: TriggeringSource`, which the resolver
+/// reads as every object of the current trigger batch — one copy each.
+fn bind_trigger_batch_copy_distributor(clause: &mut ParsedEffectClause, ctx: &ParseContext) {
+    if !ctx.in_trigger || !matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent) {
+        return;
+    }
+    if let Effect::CopyTokenOf {
+        target,
+        source_filter: source_filter @ None,
+        ..
+    } = &mut clause.effect
+    {
+        if matches!(target, TargetFilter::ParentTarget | TargetFilter::TriggeringSource) {
+            *target = TargetFilter::TriggeringSource;
+            *source_filter = Some(TargetFilter::TriggeringSource);
+        }
+    }
+}
+
 /// CR 608.2c + CR 701.20a + CR 701.24a: the producer-admission authority for
 /// a leading "for each of those <noun>, …" / "for each of them, …" clause.
 /// Walks back over the chain's earlier clauses (latest first) to the
@@ -7019,8 +7044,15 @@ fn cast_this_way_rider_duration(duration: Duration) -> Option<Duration> {
 /// semantics. A quality phrase that is not a recognized type phrase declines
 /// the whole rider rather than dropping the printed condition.
 fn parse_cast_this_way_gains_rider_prefix(text: &str) -> Option<(&str, Option<TargetFilter>)> {
+    // "When you cast <quality> spell this way, it gains …" (Galea, Kindler of
+    // Hope) is the same rider worded as a cast trigger: the grant reaches the
+    // spell cast through the permission and the permanent it becomes
+    // (CR 611.3d + CR 400.7b), exactly as the "if" wording does.
     let (rest, cast_filter) = preceded(
-        tag::<_, _, OracleError<'_>>("if you cast "),
+        alt((
+            tag::<_, _, OracleError<'_>>("if you cast "),
+            tag("when you cast "),
+        )),
         alt((
             value(None, tag::<_, _, OracleError<'_>>("it this way, ")),
             nom::combinator::map(
@@ -15590,7 +15622,9 @@ fn parse_effect_clause_inner_with_damage_context(
         )
         .parse(input)
     }) {
-        return parse_effect_clause_with_damage_context(rest, ctx, damage_context);
+        let mut clause = parse_effect_clause_with_damage_context(rest, ctx, damage_context);
+        bind_trigger_batch_copy_distributor(&mut clause, ctx);
+        return clause;
     }
 
     // CR 109.5 + CR 608.2c + CR 800.4g: "you and that player each <body>" —

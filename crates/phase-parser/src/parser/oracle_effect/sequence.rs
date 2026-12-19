@@ -493,9 +493,29 @@ fn parse_choose_count_from_text(lower: &str) -> u32 {
         .unwrap_or(1)
 }
 
-fn parse_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
-    parse_put_choice_partition_destinations(lower)
-        .or_else(|| parse_shuffle_choice_partition_destinations(lower))
+/// `(chosen destination, rest destination, rest enters tapped)`.
+fn parse_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
+    parse_put_choice_partition_destinations(lower).or_else(|| {
+        parse_shuffle_choice_partition_destinations(lower).map(|(chosen, rest)| (chosen, rest, false))
+    })
+}
+
+/// CR 110.2 + CR 608.2c: the rest leg of a choice partition may also put the
+/// unchosen cards onto the battlefield, tapped or not (Elemental Teachings:
+/// "Put the chosen cards into your graveyard and the rest onto the battlefield
+/// tapped").
+fn parse_rest_partition_destination(
+    input: &str,
+) -> Result<(&str, (Zone, bool)), nom::Err<OracleError<'_>>> {
+    alt((
+        value(
+            (Zone::Battlefield, true),
+            tag::<_, _, OracleError<'_>>(" onto the battlefield tapped"),
+        ),
+        value((Zone::Battlefield, false), tag(" onto the battlefield")),
+        map(parse_choice_partition_destination, |zone| (zone, false)),
+    ))
+    .parse(input)
 }
 
 fn starts_have_base_power_toughness(input: &str) -> bool {
@@ -542,15 +562,15 @@ fn parse_put_chosen_cards_at_library_position(lower: &str) -> Option<LibraryPosi
     .ok()
 }
 
-fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
+fn parse_put_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
     let (rest, _) = tag::<_, _, OracleError<'_>>("put ").parse(lower).ok()?;
     let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
     let (rest, chosen_destination) = parse_choice_partition_destination(rest).ok()?;
     let (rest, _) = tag::<_, _, OracleError<'_>>(" and ").parse(rest).ok()?;
     let (rest, _) = opt(tag::<_, _, OracleError<'_>>("put ")).parse(rest).ok()?;
     let (rest, _) = parse_rest_cards_reference(rest).ok()?;
-    let (_, rest_destination) = parse_choice_partition_destination(rest).ok()?;
-    Some((chosen_destination, rest_destination))
+    let (_, (rest_destination, rest_tapped)) = parse_rest_partition_destination(rest).ok()?;
+    Some((chosen_destination, rest_destination, rest_tapped))
 }
 
 fn parse_shuffle_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone)> {
@@ -8211,6 +8231,7 @@ pub(super) fn apply_clause_continuation(
         ContinuationAst::ChoicePartitionDestinations {
             chosen_destination,
             rest_destination,
+            rest_enter_tapped,
         } => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -8248,7 +8269,7 @@ pub(super) fn apply_clause_continuation(
                         owner_library: false,
                         enter_transformed: false,
                         enters_under: None,
-                        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+                        enter_tapped: crate::types::zones::EtbTapState::from_legacy_bool(rest_enter_tapped),
                         enters_attacking: false,
                         up_to: false,
                         enter_with_counters: vec![],
@@ -12193,10 +12214,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             Some(ContinuationAst::PutChoiceRemainderOnBottom)
         }
         Effect::ChooseFromZone { .. } => parse_choice_partition_destinations(&lower)
-            .map(|(chosen_destination, rest_destination)| {
+            .map(|(chosen_destination, rest_destination, rest_enter_tapped)| {
                 ContinuationAst::ChoicePartitionDestinations {
                     chosen_destination,
                     rest_destination,
+                    rest_enter_tapped,
                 }
             })
             .or_else(|| {
@@ -19696,6 +19718,7 @@ mod tests {
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Zone::Graveyard,
                 rest_destination: Zone::Hand,
+                rest_enter_tapped: false,
             })
         );
     }
@@ -19726,6 +19749,7 @@ mod tests {
             Some(ContinuationAst::ChoicePartitionDestinations {
                 chosen_destination: Zone::Library,
                 rest_destination: Zone::Hand,
+                rest_enter_tapped: false,
             })
         );
     }

@@ -605,6 +605,8 @@ pub(crate) enum ContinuationAst {
     ChoicePartitionDestinations {
         chosen_destination: Zone,
         rest_destination: Zone,
+        /// "the rest onto the battlefield tapped" (Elemental Teachings).
+        rest_enter_tapped: bool,
     },
     /// "Put those cards/the chosen cards on top ..." after a search/dig/choice
     /// producer.
