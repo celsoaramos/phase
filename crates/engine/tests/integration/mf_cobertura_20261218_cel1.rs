@@ -353,3 +353,88 @@ fn pias_revolution_returns_the_artifact_when_the_opponent_declines() {
 fn pias_revolution_opponent_takes_three_to_keep_it_in_the_graveyard() {
     assert_eq!(pias_revolution(true), (false, 17));
 }
+
+// ---------------------------------------------------------------------------
+// Shadow Kin — "At the beginning of your upkeep, each player mills three cards.
+// You may exile a creature card from among the cards milled this way. If you
+// do, this creature becomes a copy of that card, except it has this ability."
+// ---------------------------------------------------------------------------
+
+const SHADOW_KIN: &str = "Flash\nAt the beginning of your upkeep, each player mills three cards. You may exile a creature card from among the cards milled this way. If you do, this creature becomes a copy of that card, except it has this ability.";
+
+/// Responde aos prompts preferindo a ação que nomeia `wanted` e aceitando os
+/// "you may"; nos demais, a primeira ação legal.
+fn drive_preferring(runner: &mut GameRunner, wanted: ObjectId) {
+    let needle = format!("{wanted:?}");
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| {
+                        actions.iter().find(|a| {
+                            matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+/// O topo do grimório de P1 tem "Dragão" (criatura 5/5) quando `creature_milled`.
+/// Devolve (nome do Shadow Kin, poder, Dragão no exílio, ainda tem o gatilho).
+fn shadow_kin(creature_milled: bool) -> (String, i32, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let dragon = if creature_milled {
+        s.add_creature_to_library_top(P1, "Dragão", 5, 5).id()
+    } else {
+        s.add_card_to_library_top(P1, "B0")
+    };
+    let kin = s
+        .add_creature_from_oracle(P0, "Shadow Kin", 3, 3, SHADOW_KIN)
+        .id();
+    let mut runner = s.build();
+    runner.pass_both_players();
+    drive_preferring(&mut runner, dragon);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let k = &runner.state().objects[&kin];
+    let keeps_trigger = k
+        .trigger_definitions
+        .iter_all()
+        .any(|e| e.definition.mode == engine::types::triggers::TriggerMode::Phase);
+    (
+        k.name.clone(),
+        k.power.unwrap_or_default(),
+        runner.state().objects[&dragon].zone == Zone::Exile,
+        keeps_trigger,
+    )
+}
+
+/// CR 701.17c + CR 707.9b: a criatura moída é exilada e o Shadow Kin vira cópia
+/// dela, mantendo o gatilho de manutenção.
+#[test]
+fn shadow_kin_becomes_a_copy_of_the_exiled_milled_creature() {
+    assert_eq!(shadow_kin(true), ("Dragão".to_string(), 5, true, true));
+}
+
+/// Controle: sem criatura entre as moídas, nada é exilado e ele segue igual.
+#[test]
+fn shadow_kin_without_a_milled_creature_stays_itself() {
+    assert_eq!(
+        shadow_kin(false),
+        ("Shadow Kin".to_string(), 3, false, true)
+    );
+}

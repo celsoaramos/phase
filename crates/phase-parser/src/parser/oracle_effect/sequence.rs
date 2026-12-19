@@ -9786,25 +9786,23 @@ pub(super) fn parse_dig_from_among(
         let before_milled = before_milled.trim();
         // CR 701.20a vs 701.20e: capture whether the stripped verb is "reveal"
         // (public) so the patch arm promotes the Dig to `reveal: true`.
-        let (after_put, prefix_optional, reveal_verb) = if let Ok((rest, is_reveal)) = alt((
-            value(false, tag::<_, _, OracleError<'_>>("you may put ")),
-            value(true, tag("you may reveal ")),
-            value(false, tag("you may return ")),
+        // CR 406.1 + CR 701.17c: "[you may] exile a creature card from among the
+        // cards milled this way" (Shadow Kin) keeps the chosen card in exile.
+        let (after_put, prefix_optional, verb) = if let Ok((rest, (may, verb))) = alt((
+            parse_dig_keep_lead,
+            value((None, DigKeepVerb::Put), tag("puts ")),
         ))
         .parse(before_milled)
         {
-            (rest, true, is_reveal)
-        } else if let Ok((rest, is_reveal)) = alt((
-            value(false, tag::<_, _, OracleError<'_>>("put ")),
-            value(false, tag("puts ")),
-            value(true, tag("reveal ")),
-            value(false, tag("return ")),
-        ))
-        .parse(before_milled)
-        {
-            (rest, false, is_reveal)
+            (rest, may.is_some(), Some(verb))
         } else {
-            (before_milled, false, false)
+            (before_milled, false, None)
+        };
+        let reveal_verb = verb == Some(DigKeepVerb::Reveal);
+        let destination = if verb == Some(DigKeepVerb::Exile) {
+            Some(Zone::Exile)
+        } else {
+            destination
         };
 
         // CR 701.17c: A mass quantifier ("put all/each creature cards milled this
@@ -12375,6 +12373,18 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             if nom_primitives::scan_contains(&lower, "from among the milled cards")
                 && (nom_primitives::scan_contains(&lower, "on top of your library")
                     || nom_primitives::scan_contains(&lower, "on top of their library")) =>
+        {
+            parse_dig_from_among(&lower, text, ctx)
+        }
+        // CR 701.17c + CR 406.1: "[you may] exile a <filter> card from among the
+        // cards milled this way" (Shadow Kin) — the same milled-set
+        // continuation, routed to exile.
+        Effect::Mill { .. }
+            if nom_primitives::scan_contains(&lower, "milled this way")
+                && matches!(
+                    parse_dig_keep_lead(lower.trim_start()),
+                    Ok((_, (_, DigKeepVerb::Exile)))
+                ) =>
         {
             parse_dig_from_among(&lower, text, ctx)
         }
