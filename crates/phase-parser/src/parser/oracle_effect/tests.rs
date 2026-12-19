@@ -107996,14 +107996,23 @@ fn counted_hand_reveal_shapes() {
         "{single:?}"
     );
 
+    // CR 701.20a + CR 608.2c: "… and you choose one of them" is a second
+    // instruction (Blackmail): the counted reveal, then a choice among exactly
+    // the revealed cards.
     let chooser = count_slot_effects(
         "Target player reveals three cards from their hand and you choose one of them.",
     );
-    assert!(is_gap(&chooser[0]), "{chooser:?}");
     assert!(
-        !chooser
-            .iter()
-            .any(|e| matches!(e, Effect::RevealHand { .. })),
+        matches!(
+            chooser.as_slice(),
+            [
+                Effect::RevealHand {
+                    count: Some(QuantityExpr::Fixed { value: 3 }),
+                    ..
+                },
+                Effect::ChooseFromZone { count: 1, .. },
+            ]
+        ),
         "{chooser:?}"
     );
 }

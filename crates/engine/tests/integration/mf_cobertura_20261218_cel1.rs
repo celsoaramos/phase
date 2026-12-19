@@ -6830,3 +6830,75 @@ fn hollow_specter_paying_x_discards_the_chosen_card() {
 fn hollow_specter_declined_payment_discards_nothing() {
     assert_eq!(hollow_specter(None), (vec![], 3));
 }
+
+const MIND_SPIKE: &str = "Target opponent reveals each noncreature, nonland card in their hand. You choose a card revealed this way. That player discards that card. You lose 2 life. If they didn't reveal a card this way, you draw a card.";
+
+/// P0 conjura Mind Spike mirando P1. A mão de P1 tem uma criatura, um terreno
+/// e, se `with_spells`, duas mágicas ("Raio" e "Feitiço"); P0 prefere o
+/// "Feitiço". Devolve (cemitério de P1 sem o próprio Mind Spike, mão de P1,
+/// vida de P0, mão de P0).
+fn mind_spike(with_spells: bool) -> (Vec<String>, usize, i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_to_hand(P1, "Urso", 2, 2);
+    s.add_land_to_hand(P1, "Pântano");
+    let mut wanted = None;
+    if with_spells {
+        s.add_spell_to_hand(P1, "Raio", true);
+        wanted = Some(s.add_spell_to_hand(P1, "Feitiço", false).id());
+    }
+    s.add_card_to_library_top(P0, "Topo");
+    let spell = s
+        .add_spell_to_hand(P0, "Mind Spike", false)
+        .with_mana_cost(free())
+        .from_oracle_text(MIND_SPIKE)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Mind Spike");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = wanted.map(|id| format!("{id:?}")).unwrap_or_default();
+                actions
+                    .iter()
+                    .find(|a| !needle.is_empty() && format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (
+        graveyard,
+        st.players[1].hand.len(),
+        life(&runner, P0),
+        hand_size(&runner, P0),
+    )
+}
+
+/// CR 701.20a + CR 701.9a: P1 revela só as duas mágicas, P0 escolhe o
+/// "Feitiço" e P1 o descarta; P0 perde 2 de vida e não compra.
+#[test]
+fn mind_spike_discards_the_chosen_noncreature_nonland_card() {
+    assert_eq!(mind_spike(true), (vec!["Feitiço".to_string()], 3, 18, 0));
+}
+
+/// Controle: sem mágica na mão, nada é revelado nem descartado e P0 compra
+/// uma carta (CR 608.2c).
+#[test]
+fn mind_spike_with_nothing_revealed_draws_a_card() {
+    assert_eq!(mind_spike(false), (vec![], 2, 18, 1));
+}

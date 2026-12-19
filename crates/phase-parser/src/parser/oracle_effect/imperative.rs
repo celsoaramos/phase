@@ -7526,6 +7526,26 @@ fn try_parse_choose_exiled_anaphor(
     //   (oracle_target.rs). Lower to the same `FromZone { Exile, AllOwners,
     //   And { Typed, ExiledBySource } }` shape as the Koh arm so the runtime
     //   scans the shared exile zone (CR 400.1) and linkage does all scoping.
+    // CR 701.20a + CR 608.2c: the untyped "a card [they|that player] revealed
+    // this way" (Mind Spike) names exactly the cards the preceding reveal
+    // published — the chain's tracked set, the same referent as "one of those
+    // cards". A typed object keeps the reveal-choice binder's path.
+    if card_type.is_none()
+        && selection == CardSelectionMode::Chosen
+        && all_consuming((
+            opt(alt((tag::<_, _, E>(" they"), tag(" that player")))),
+            tag(" revealed this way"),
+        ))
+        .parse(rest_after)
+        .is_ok()
+    {
+        return Some(ChooseImperativeAst::FromTrackedSet {
+            count: 1,
+            chooser,
+            selection,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        });
+    }
     if let Ok((tail, _)) = tag::<_, _, E>(" exiled this way").parse(rest_after) {
         match card_type {
             None if tail.is_empty() => {

@@ -11477,6 +11477,26 @@ pub(super) fn parse_revealed_this_way_card_filter(lower: &str) -> Option<TargetF
     matches!(filter, TargetFilter::Typed(_)).then_some(filter)
 }
 
+/// CR 701.20a + CR 608.2c: "you [may] choose a card [they|that player] revealed
+/// this way" (Mind Spike) is a bare choice among exactly the cards the previous
+/// instruction revealed — the "a card" names no narrowing filter of its own, so
+/// it is the same instruction as "you choose one of those cards". A typed
+/// object ("a noncreature, nonland card revealed this way") or a consumer verb
+/// keeps the `RevealedThisWay` path.
+fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
+    all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("you ")),
+        opt(tag("may ")),
+        tag("choose "),
+        alt((tag("a card"), tag("one card"))),
+        opt(alt((tag(" they"), tag(" that player")))),
+        tag(" revealed this way"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -11547,9 +11567,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             if nom_primitives::scan_contains(&lower, "card from it")
                 || nom_primitives::scan_contains(&lower, "card from among")
                 || nom_primitives::scan_contains(&lower, "one of them")
-                || nom_primitives::scan_contains(&lower, "one of those") =>
+                || nom_primitives::scan_contains(&lower, "one of those")
+                || is_bare_revealed_this_way_choice(&lower) =>
         {
-            let card_filter = if nom_primitives::scan_at_word_boundaries(&lower, |input| {
+            let card_filter = if is_bare_revealed_this_way_choice(&lower)
+                || nom_primitives::scan_at_word_boundaries(&lower, |input| {
                 alt((
                     tag::<_, _, OracleError<'_>>("one of them"),
                     tag("one of those"),
