@@ -130,9 +130,12 @@ fn drive(
             WaitingFor::DeclareBlockers { .. } => runner.act(GameAction::DeclareBlockers {
                 assignments: vec![],
             }),
-            WaitingFor::DiscardChoice { count, cards, .. } => runner.act(GameAction::SelectCards {
-                cards: cards.into_iter().take(count).collect(),
-            }),
+            WaitingFor::DiscardChoice { count, cards, .. }
+            | WaitingFor::ChooseFromZoneChoice { count, cards, .. } => {
+                runner.act(GameAction::SelectCards {
+                    cards: cards.into_iter().take(count).collect(),
+                })
+            }
             // Until the optional action is offered, an empty stack only means
             // the trigger has not happened yet (combat damage, a death).
             WaitingFor::Priority { .. } if offered && runner.state().stack.is_empty() => {
@@ -1017,22 +1020,20 @@ fn hollow_specter_declined_reveals_and_discards_nothing() {
     assert_eq!(runner.state().players[1].hand.len(), 2);
 }
 
-/// J-6 (b2) at X = 1, paid. CR 701.20a: "reveals X cards from their hand and
-/// you choose one of them" is a counted reveal whose chooser rider the reveal
-/// verb does not read, so the clause is an honest gap instead of a whole-hand
-/// reveal (the count-position migration; base resolved `[Reveal, DiscardCard]`
-/// with both cards revealed). The discard after the gap still resolves and
-/// discards nothing: no card was chosen.
+/// J-6 (b2) at X = 1, paid. CR 701.20a + CR 608.2c: "reveals X cards from
+/// their hand and you choose one of them" is the counted reveal followed by the
+/// controller's choice among the revealed cards, and the chosen card is
+/// discarded (CR 701.9a).
 #[test]
-fn hollow_specter_paid_x1_reaches_the_honest_reveal_gap() {
+fn hollow_specter_paid_x1_discards_the_chosen_revealed_card() {
     let (runner, events) = hollow_specter(true);
     let kinds = resolved(&events);
     // Reach guard: the declined row resolves nothing, so a non-empty list is
     // the paid branch running.
     assert!(!kinds.is_empty());
-    assert_eq!(kinds, vec![EffectKind::DiscardCard]);
-    assert_eq!(runner.state().players[1].hand.len(), 2);
-    assert!(runner.state().players[1].graveyard.is_empty());
+    assert!(kinds.contains(&EffectKind::DiscardCard), "got {kinds:?}");
+    assert_eq!(runner.state().players[1].hand.len(), 1);
+    assert_eq!(runner.state().players[1].graveyard.len(), 1);
 }
 
 /// J-6 (b3): Ardent Dustspeaker declined: nothing is exiled and no play
