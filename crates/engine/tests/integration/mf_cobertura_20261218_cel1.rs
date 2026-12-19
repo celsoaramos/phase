@@ -1265,3 +1265,44 @@ fn muse_vortex_sends_non_instant_sorcery_cards_to_the_bottom() {
         ([Zone::Library, Zone::Library, Zone::Library], true)
     );
 }
+
+const WURMQUAKE: &str = "Corrupted — Create an X/X green Phyrexian Wurm creature token with trample and toxic 1, where X is the amount of mana spent to cast this spell. Then for each opponent with three or more poison counters, you create another one of those tokens.";
+
+/// P0 conjura Wurmquake pagando {2}; P1 tem `poison` marcadores de veneno.
+/// Devolve as fichas Wurm de P0 como (poder, resistência).
+fn wurmquake(poison: u32) -> Vec<(i32, i32)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Wurmquake", false, WURMQUAKE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 2,
+        })
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    assert!(try_cast(&mut runner, spell), "conjura Wurmquake");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Wurm"))
+        .map(|o| (o.power.unwrap_or(0), o.toughness.unwrap_or(0)))
+        .collect()
+}
+
+/// CR 122.1 + CR 111.1: com um oponente envenenado (3+), P0 cria outra ficha
+/// igual — duas Wurms 2/2.
+#[test]
+fn wurmquake_creates_another_token_per_poisoned_opponent() {
+    assert_eq!(wurmquake(3), vec![(2, 2), (2, 2)]);
+}
+
+/// Controle: com 2 venenos, só a primeira ficha.
+#[test]
+fn wurmquake_creates_one_token_without_a_poisoned_opponent() {
+    assert_eq!(wurmquake(2), vec![(2, 2)]);
+}

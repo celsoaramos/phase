@@ -5057,9 +5057,20 @@ pub(super) fn match_create_of_those_tokens(effect: &Effect) -> Option<QuantityEx
     // refused the clause and is not a stable key for this rewrite.
     let text = effect.unimplemented_description()?;
     let lower = text.to_lowercase();
-    let (_, rest) = nom_on_lower(text, &lower, |i| value((), tag("create ")).parse(i))?;
+    // CR 608.2c: an explicit "you" subject ("… you create another one of those
+    // tokens" — Wurmquake) names the controller, the creator either way.
+    let (_, rest) = nom_on_lower(text, &lower, |i| {
+        value((), (opt(tag("you ")), tag("create "))).parse(i)
+    })?;
     let rest_lower = rest.to_lowercase();
-    let (count, after) = if let Some((_, after)) =
+    // CR 111.1: "another one of those tokens" creates one more token of the
+    // antecedent's definition.
+    let another_one = nom_on_lower(rest, &rest_lower, |i| {
+        value((), tag("another one ")).parse(i)
+    });
+    let (count, after) = if let Some((_, after)) = another_one {
+        (QuantityExpr::Fixed { value: 1 }, after)
+    } else if let Some((_, after)) =
         nom_on_lower(rest, &rest_lower, |i| value((), tag("x ")).parse(i))
     {
         (
