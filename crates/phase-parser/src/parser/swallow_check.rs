@@ -4009,6 +4009,20 @@ fn detect_dynamic_qty(
     if evidence.any::<PlayerFilter>(|p| matches!(p, PlayerFilter::VotedFor { .. })) {
         return;
     }
+    //   CR 115.1 + CR 105.1  "For each color, <verb> up to one target … of that color"
+    //              (Rogues' Gallery) is one target slot per color: the iteration is
+    //              the `DistinctCategoryMembers { Color }` target-set constraint, not
+    //              a `QuantityExpr`. The variant name is unique to that enum.
+    if evidence.any::<crate::types::game_state_kinds::TargetSelectionConstraint>(|c| {
+        matches!(
+            c,
+            crate::types::game_state_kinds::TargetSelectionConstraint::DistinctCategoryMembers {
+                category: crate::types::ability::IterationCategory::Color,
+            }
+        )
+    }) {
+        return;
+    }
     // CR 702.41  There is deliberately NO whole-unit Affinity exemption
     //              here. Affinity's scaling text is REMINDER text ("This spell costs
     //              {1} less to cast for each artifact you control"), which

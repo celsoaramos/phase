@@ -2012,7 +2012,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
-        | TargetSelectionConstraint::DistinctCardTypes => false,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => false,
     }
 }
 
@@ -5214,7 +5214,7 @@ fn rw_target_constraint(c: &TargetSelectionConstraint) -> RwProfile {
         TargetSelectionConstraint::DifferentTargetPlayers => RwProfile::empty(),
         TargetSelectionConstraint::ObjectControllers { relation: _ } => RwProfile::empty(),
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
-        | TargetSelectionConstraint::DistinctCardTypes => RwProfile::empty(),
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => RwProfile::empty(),
         TargetSelectionConstraint::Total {
             property,
             value,

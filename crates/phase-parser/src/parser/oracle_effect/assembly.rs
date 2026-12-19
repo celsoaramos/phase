@@ -67,7 +67,7 @@ use super::lower::{
     normalize_exile_until_hit_bottom_cleanup, normalize_linked_exile_cast_bottom_cleanup,
     order_source_damage_prevention_disabled_before_its_damage,
     parse_controlled_by_different_players_target_constraint,
-    parse_controlled_by_same_player_target_constraint, parse_distinct_card_types_target_constraint,
+    parse_controlled_by_same_player_target_constraint, parse_distinct_category_target_constraint,
     parse_same_zone_owner_target_constraint, parse_total_target_constraint,
     patch_choose_from_zone_counter_continuation_target, patch_population_head_tap_anaphor,
     patch_self_ref_head_tap_anaphor, rebind_revealed_card_type_pronoun_to_moved_object,
@@ -4615,16 +4615,21 @@ pub(crate) fn assemble_effect_chain_with_provenance(
         {
             def = def.target_constraint(constraint);
         }
-        if let Some(constraint) = parse_distinct_card_types_target_constraint(
+        if let Some(constraint) = parse_distinct_category_target_constraint(
             clause_ir.source.fragment().unwrap_or_default(),
         ) {
-            // CR 115.1 + CR 205.2a: "up to one … of each card type" announces up to
-            // one target per card type; the constraint keeps the set honest.
+            // CR 115.1 + CR 205.2a / CR 105.1: "up to one … of each card type" /
+            // "for each color, up to one … of that color" announces up to one
+            // target per member; the constraint keeps the set honest.
             if def.multi_target.is_some() {
+                let ceiling = match &constraint {
+                    TargetSelectionConstraint::DistinctCategoryMembers {
+                        category: crate::types::ability::IterationCategory::Color,
+                    } => super::lower::EACH_COLOR_TARGET_CEILING,
+                    _ => super::lower::EACH_CARD_TYPE_TARGET_CEILING,
+                };
                 def.multi_target = Some(crate::types::ability::MultiTargetSpec::up_to(
-                    QuantityExpr::Fixed {
-                        value: super::lower::EACH_CARD_TYPE_TARGET_CEILING,
-                    },
+                    QuantityExpr::Fixed { value: ceiling },
                 ));
             }
             def = def.target_constraint(constraint);

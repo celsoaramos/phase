@@ -12812,13 +12812,23 @@ fn parse_effect_clause_with_damage_context_inner(
     // and its zone, so it is lifted out here: the clause parses as the plain
     // "up to one target <filter> from <zone>", its announced count widens to one
     // per possible card type, and assembly attaches the
-    // `TargetSelectionConstraint::DistinctCardTypes` the qualifier names
-    // (`parse_distinct_card_types_target_constraint`).
-    if let Some(stripped) = lower::strip_each_card_type_target_qualifier(text) {
+    // `TargetSelectionConstraint::DistinctCategoryMembers` the qualifier names
+    // (`parse_distinct_category_target_constraint`).
+    // CR 115.1 + CR 105.1: "for each color, return up to one target creature card
+    // of that color …" (Rogues' Gallery) is the same one-target-per-member frame
+    // over the five colors: the clause parses without the frame, announces up to
+    // one target per color, and assembly attaches the color constraint.
+    let per_member = lower::strip_each_card_type_target_qualifier(text)
+        .map(|stripped| (stripped, lower::EACH_CARD_TYPE_TARGET_CEILING))
+        .or_else(|| {
+            lower::strip_each_color_target_frame(text)
+                .map(|stripped| (stripped, lower::EACH_COLOR_TARGET_CEILING))
+        });
+    if let Some((stripped, ceiling)) = per_member {
         let mut clause = parse_effect_clause_with_damage_context(&stripped, ctx, damage_context);
         if clause.multi_target.is_some() {
             clause.multi_target = Some(MultiTargetSpec::up_to(QuantityExpr::Fixed {
-                value: lower::EACH_CARD_TYPE_TARGET_CEILING,
+                value: ceiling,
             }));
         }
         return clause;

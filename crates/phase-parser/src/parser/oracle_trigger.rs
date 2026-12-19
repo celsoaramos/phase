@@ -902,7 +902,7 @@ fn cost_x_sibling_slot_still_unbound(def: &crate::types::ability::AbilityDefinit
             TargetSelectionConstraint::DifferentTargetPlayers
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { .. }
-            | TargetSelectionConstraint::DistinctCardTypes => {}
+            | TargetSelectionConstraint::DistinctCategoryMembers { .. } => {}
         }
     }
     def.sub_ability

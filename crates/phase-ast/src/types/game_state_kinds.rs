@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::ability::{Comparator, ObjectProperty, QuantityExpr, SharedQualityRelation, TargetRef};
+use super::ability::{
+    Comparator, IterationCategory, ObjectProperty, QuantityExpr, SharedQualityRelation, TargetRef,
+};
 use super::identifiers::ObjectId;
 use super::keywords::{Keyword, KeywordKind};
 use super::player::PlayerId;
@@ -65,11 +67,13 @@ pub enum TargetSelectionConstraint {
         comparator: Comparator,
         value: QuantityExpr,
     },
-    /// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type"
-    /// (Uldaros Theorix) — the chosen object targets must admit an injective
-    /// assignment to distinct card types (a multi-type card may stand for any one
-    /// of its types).
-    DistinctCardTypes,
+    /// CR 115.1 + CR 601.2c: one target per member of a category — "up to one
+    /// target … of each card type" (Uldaros Theorix, CR 205.2a) or "for each
+    /// color, up to one target … of that color" (Rogues' Gallery, CR 105.1).
+    /// The chosen object targets must admit an injective assignment to distinct
+    /// members (a multi-type or multicolored card may stand for any one of its
+    /// types or colors; a card with none stands for no member).
+    DistinctCategoryMembers { category: IterationCategory },
 }
 
 #[derive(Deserialize)]
@@ -96,8 +100,11 @@ enum TargetSelectionConstraintWire {
     /// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type"
     /// (Uldaros Theorix) — the chosen object targets must admit an injective
     /// assignment to distinct card types (a multi-type card may stand for any one
-    /// of its types).
+    /// of its types). Legacy tag of `DistinctCategoryMembers { CardType }`.
     DistinctCardTypes,
+    DistinctCategoryMembers {
+        category: IterationCategory,
+    },
 }
 
 impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
@@ -108,7 +115,12 @@ impl From<TargetSelectionConstraintWire> for TargetSelectionConstraint {
                 Self::ObjectControllers { relation }
             }
             TargetSelectionConstraintWire::SameZoneOwner { zone } => Self::SameZoneOwner { zone },
-            TargetSelectionConstraintWire::DistinctCardTypes => Self::DistinctCardTypes,
+            TargetSelectionConstraintWire::DistinctCardTypes => Self::DistinctCategoryMembers {
+                category: IterationCategory::CardType,
+            },
+            TargetSelectionConstraintWire::DistinctCategoryMembers { category } => {
+                Self::DistinctCategoryMembers { category }
+            }
             TargetSelectionConstraintWire::Total {
                 property,
                 comparator,

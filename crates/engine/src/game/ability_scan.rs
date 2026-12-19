@@ -659,7 +659,7 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::DifferentTargetPlayers => Axes::NONE,
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
-        | TargetSelectionConstraint::DistinctCardTypes => Axes::NONE,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
             property,
             value,

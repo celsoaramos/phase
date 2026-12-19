@@ -671,3 +671,79 @@ fn muse_vortex_without_casting_returns_both_spells_to_hand() {
     assert_eq!((small, big), (Zone::Hand, Zone::Hand));
     assert_eq!((bear, from_bottom), (Zone::Library, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Rogues' Gallery
+// ---------------------------------------------------------------------------
+
+const ROGUES_GALLERY: &str =
+    "For each color, return up to one target creature card of that color from your graveyard to your hand.";
+
+/// P0 conjura Rogues' Gallery com dois Goblins vermelhos, um Urso verde e um
+/// Golem incolor no cemitério e tenta anunciar `pick` como alvos (pelos índices
+/// 0 = Goblin, 1 = Outro Goblin, 2 = Urso, 3 = Golem). Devolve se os alvos
+/// foram aceitos e as zonas dos quatro cards ao fim.
+fn rogues_gallery(pick: &[usize]) -> (bool, Vec<Zone>) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let gallery = s
+        .add_spell_to_hand_from_oracle(P0, "Rogues' Gallery", false, ROGUES_GALLERY)
+        .with_mana_cost(free())
+        .id();
+    let mut cards = Vec::new();
+    for (name, color) in [
+        ("Goblin", Some(ManaColor::Red)),
+        ("Outro Goblin", Some(ManaColor::Red)),
+        ("Urso", Some(ManaColor::Green)),
+        ("Golem", None),
+    ] {
+        let mut b = s.add_creature_to_graveyard(P0, name, 2, 2);
+        b.with_color(color.into_iter().collect());
+        cards.push(b.id());
+    }
+    let mut runner = s.build();
+    cast(&mut runner, gallery).expect("conjura Rogues' Gallery");
+    let chosen: Vec<TargetRef> = pick.iter().map(|&i| TargetRef::Object(cards[i])).collect();
+    let accepted = runner
+        .act(GameAction::SelectTargets { targets: chosen })
+        .is_ok();
+    if accepted {
+        drive(&mut runner, |_, _| None);
+    }
+    (
+        accepted,
+        cards.iter().map(|&id| zone(&runner, id)).collect(),
+    )
+}
+
+/// CR 115.1 + CR 105.1: um alvo vermelho e um verde voltam para a mão; os
+/// outros ficam no cemitério.
+#[test]
+fn rogues_gallery_returns_one_creature_per_color() {
+    let (accepted, zones) = rogues_gallery(&[0, 2]);
+    assert!(
+        accepted,
+        "um Goblin vermelho e um Urso verde são alvos legais"
+    );
+    assert_eq!(
+        zones,
+        vec![Zone::Hand, Zone::Graveyard, Zone::Hand, Zone::Graveyard]
+    );
+}
+
+/// Controle: dois alvos da mesma cor única, ou um card incolor, não podem ser
+/// anunciados.
+#[test]
+fn rogues_gallery_refuses_two_targets_of_one_color_or_a_colorless_one() {
+    let (two_reds, _) = rogues_gallery(&[0, 1]);
+    assert!(
+        !two_reds,
+        "dois Goblins só vermelhos não ocupam cores distintas"
+    );
+    let (colorless, _) = rogues_gallery(&[3]);
+    assert!(!colorless, "um card incolor não tem cor para ocupar");
+}

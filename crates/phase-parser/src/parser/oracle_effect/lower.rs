@@ -11129,17 +11129,58 @@ pub(super) fn strip_each_card_type_target_qualifier(text: &str) -> Option<String
     .filter(|_| after.len() >= EACH_CARD_TYPE_QUALIFIER.len())
 }
 
-/// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type" —
-/// the chosen targets must admit one distinct card type each.
-pub(super) fn parse_distinct_card_types_target_constraint(
+const FOR_EACH_COLOR_PREFIX: &str = "for each color, ";
+const OF_THAT_COLOR_QUALIFIER: &str = " of that color";
+
+/// CR 105.1: the five colors. "For each color, up to one target … of that
+/// color" can announce at most one target per color.
+pub(super) const EACH_COLOR_TARGET_CEILING: i32 = 5;
+
+/// CR 115.1 + CR 105.1: "for each color, <verb> up to one target <filter> of
+/// that color <rest>" (Rogues' Gallery) with the per-color frame removed, or
+/// `None` when the clause has no such targeted frame.
+pub(super) fn strip_each_color_target_frame(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>(FOR_EACH_COLOR_PREFIX)
+        .parse(lower.as_str())
+        .ok()?;
+    let (_, before) = take_until::<_, _, OracleError<'_>>(OF_THAT_COLOR_QUALIFIER)
+        .parse(rest)
+        .ok()?;
+    if !nom_primitives::scan_contains(before, "up to one target") {
+        return None;
+    }
+    let start = FOR_EACH_COLOR_PREFIX.len();
+    let cut = start + before.len();
+    Some(format!(
+        "{}{}",
+        &text[start..cut],
+        &text[cut + OF_THAT_COLOR_QUALIFIER.len()..]
+    ))
+}
+
+/// CR 115.1 + CR 601.2c: one target per category member — "up to one target …
+/// of each card type" (CR 205.2a) or "for each color, up to one target … of
+/// that color" (CR 105.1): the chosen targets must admit one distinct member
+/// each.
+pub(super) fn parse_distinct_category_target_constraint(
     text: &str,
 ) -> Option<TargetSelectionConstraint> {
+    use crate::types::ability::IterationCategory;
+    if strip_each_color_target_frame(text).is_some() {
+        return Some(TargetSelectionConstraint::DistinctCategoryMembers {
+            category: IterationCategory::Color,
+        });
+    }
     let lower = text.to_lowercase();
     let (_, before) = take_until::<_, _, OracleError<'_>>(EACH_CARD_TYPE_QUALIFIER)
         .parse(lower.as_str())
         .ok()?;
-    nom_primitives::scan_contains(before, "up to one target")
-        .then_some(TargetSelectionConstraint::DistinctCardTypes)
+    nom_primitives::scan_contains(before, "up to one target").then_some(
+        TargetSelectionConstraint::DistinctCategoryMembers {
+            category: IterationCategory::CardType,
+        },
+    )
 }
 
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {
