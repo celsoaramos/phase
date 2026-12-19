@@ -679,3 +679,65 @@ fn chandra_ablaze_ultimate_ignores_non_red_cards() {
     assert_eq!(chandra_ablaze_ultimate(false), (0, Zone::Graveyard));
 }
 
+// ---------------------------------------------------------------------------
+// Intellect Devourer — Body Thief: play lands and cast spells from among cards
+// exiled with it, spending mana as though it were mana of any color.
+// ---------------------------------------------------------------------------
+
+const INTELLECT_DEVOURER: &str = "Devour Intellect — When this creature enters, each opponent exiles a card from their hand until this creature leaves the battlefield.\nBody Thief — You may play lands and cast spells from among cards exiled with this creature. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it.";
+
+/// P0 conjura o Devourer; P1 exila da mão um feitiço vermelho de {R}. Com só
+/// {U} na reserva, P0 tenta conjurar `stolen` (a carta exilada pelo Devourer)
+/// ou, se `false`, um feitiço vermelho que já estava no exílio por outro meio.
+/// Devolve se a conjuração foi aceita e quantas cartas P0 ganhou na mão.
+fn intellect_devourer(stolen: bool) -> (bool, usize) {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let red = || ManaCost::Cost {
+        shards: vec![ManaCostShard::Red],
+        generic: 0,
+    };
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let devourer = s
+        .add_creature_to_hand_from_oracle(P0, "Intellect Devourer", 2, 2, INTELLECT_DEVOURER)
+        .with_mana_cost(free())
+        .id();
+    let from_hand = s
+        .add_spell_to_hand(P1, "Faísca Roubada", false)
+        .with_mana_cost(red())
+        .with_color(vec![ManaColor::Red])
+        .from_oracle_text("Draw a card.")
+        .id();
+    let elsewhere = s
+        .add_spell_to_exile(P1, "Faísca Alheia", false)
+        .with_mana_cost(red())
+        .with_color(vec![ManaColor::Red])
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, devourer), "conjura o Devourer");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&from_hand].zone, Zone::Exile);
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    let before = hand_size(&runner, P0);
+    let cast = try_cast(&mut runner, if stolen { from_hand } else { elsewhere });
+    resolve_stack(&mut runner);
+    (cast, hand_size(&runner, P0) - before)
+}
+
+/// CR 609.4b + CR 406.6: a carta exilada pelo Devourer é conjurada por P0
+/// pagando {R} com {U}.
+#[test]
+fn intellect_devourer_casts_the_stolen_card_with_any_color() {
+    assert_eq!(intellect_devourer(true), (true, 1));
+}
+
+/// Controle: uma carta exilada por outro meio não entra na permissão.
+#[test]
+fn intellect_devourer_ignores_cards_exiled_otherwise() {
+    assert_eq!(intellect_devourer(false), (false, 0));
+}

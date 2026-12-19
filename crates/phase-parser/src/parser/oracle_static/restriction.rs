@@ -4484,9 +4484,17 @@ fn strip_exile_cast_concession_riders(
     // with ~, and you may spend mana as though it were mana of any color to
     // cast those spells"; Azula: "Mana of any type can be spent to cast those
     // spells"). A single-kind rider has no `ManaSpendPermission` shape, so the
-    // whole permission declines rather than widen to every mana.
+    // whole permission declines rather than widen to every mana. The rider may
+    // also be its own sentence (Intellect Devourer: "…exiled with this
+    // creature. If you cast a spell this way, you may spend mana as though it
+    // were mana of any color to cast it."); its "this way" gate already scopes
+    // it to casts made through this permission.
     match preceded(
-        opt(alt((tag::<_, _, OracleError<'_>>(", and "), tag("and ")))),
+        opt(alt((
+            tag::<_, _, OracleError<'_>>(", and "),
+            tag("and "),
+            tag(". "),
+        ))),
         super::oracle_effect::parse_mana_spend_rider,
     )
     .parse(rest)
