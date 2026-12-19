@@ -6441,6 +6441,79 @@ fn try_parse_choose_controlled_permanent_at_random(
 /// exiles from their OWN permanents (CR 109.5). The verb axis is a single
 /// `alt()`, covering the edict class (exile / sacrifice / destroy) without
 /// proliferating recognizers.
+/// CR 115.1 + CR 601.2c + CR 608.2c: "choose <targets> and <instruction> {it |
+/// them | each of them}" — Liege of the Tangle: "choose any number of target
+/// lands you control and put an awakening counter on each of them". The choose
+/// head only announces the targets the conjoined instruction acts on, so the
+/// clause is the same instruction with its anaphor replaced by the target
+/// phrase ("put an awakening counter on each of any number of target lands you
+/// control"). Declines a second announced target ("… and target …", owned by
+/// `try_parse_two_targets`) and any instruction the effect parser rejects.
+fn try_parse_choose_targets_and_act_on_them(
+    rest: &str,
+    rest_lower: &str,
+) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    #[derive(Clone, Copy)]
+    enum Anaphor {
+        EachOfThem,
+        Them,
+        It,
+    }
+    let anaphor_end = || {
+        (
+            tag::<_, _, E>(" "),
+            alt((
+                value(Anaphor::EachOfThem, tag::<_, _, E>("each of them")),
+                value(Anaphor::Them, tag("them")),
+                value(Anaphor::It, tag("it")),
+            )),
+            opt(tag::<_, _, E>(".")),
+            eof,
+        )
+    };
+    let (_, (target_lower, _, instruction_lower, (_, anaphor, _, _))) = (
+        recognize(many_till(anychar, peek(tag::<_, _, E>(" and ")))),
+        tag::<_, _, E>(" and "),
+        recognize(many_till(anychar, peek(anaphor_end()))),
+        anaphor_end(),
+    )
+        .parse(rest_lower)
+        .ok()?;
+    // The head must be a complete announced-target phrase: an optional count
+    // ("any number of", "up to two", "one or two") then "target …".
+    nom_primitives::scan_at_word_boundaries(target_lower, |i| tag::<_, _, E>("target ").parse(i))?;
+    if tag::<_, _, E>("target ").parse(instruction_lower).is_ok() {
+        return None;
+    }
+    let target_text = &rest[..target_lower.len()];
+    let instruction_start = target_lower.len() + " and ".len();
+    let instruction_text = &rest[instruction_start..instruction_start + instruction_lower.len()];
+    let (filter, target_rem) = parse_target(target_text);
+    if !target_rem.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    // A count already peeled into the clause's `multi_target` ("any number of")
+    // leaves a bare "target <plural>" head, which the instruction names directly;
+    // a count still in the head keeps the distributive "each of <count> target …".
+    let bare_target_head = tag::<_, _, E>("target ").parse(target_lower).is_ok();
+    let rewritten = match anaphor {
+        Anaphor::EachOfThem if !bare_target_head => {
+            format!("{instruction_text} each of {target_text}")
+        }
+        Anaphor::EachOfThem | Anaphor::Them | Anaphor::It => {
+            format!("{instruction_text} {target_text}")
+        }
+    };
+    if matches!(
+        super::parse_effect(&rewritten),
+        Effect::Unimplemented { .. }
+    ) {
+        return None;
+    }
+    Some(ChooseImperativeAst::Reparse { text: rewritten })
+}
+
 fn try_parse_choose_and_verb_it_edict(rest_lower: &str) -> Option<ChooseImperativeAst> {
     let they_control = || {
         (
@@ -6872,6 +6945,10 @@ pub(super) fn parse_choose_ast(
         }
 
         if let Some(ast) = try_parse_choose_object_and_player(rest, rest_lower, ctx) {
+            return Some(ast);
+        }
+
+        if let Some(ast) = try_parse_choose_targets_and_act_on_them(rest, rest_lower) {
             return Some(ast);
         }
 

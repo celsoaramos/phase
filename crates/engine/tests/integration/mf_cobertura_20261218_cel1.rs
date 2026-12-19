@@ -7266,3 +7266,97 @@ fn ecstatic_beauty_without_suspend_cards_puts_no_counters() {
         vec![(Zone::Exile, 0), (Zone::Exile, 0), (Zone::Exile, 0)]
     );
 }
+
+const LIEGE_OF_THE_TANGLE: &str = "Trample\nWhenever this creature deals combat damage to a player, you may choose any number of target lands you control and put an awakening counter on each of them. Each of those lands is an 8/8 green Elemental creature for as long as it has an awakening counter on it. They're still lands.";
+
+/// P0 ataca P1 com Liege of the Tangle (8/8, atropelar). P0 controla três
+/// Florestas; se `accept`, aceita o gatilho e escolhe as duas primeiras. Devolve,
+/// para cada Floresta, (é criatura, é terreno, ainda é Floresta, é Elemental,
+/// poder, resistência, marcadores de despertar).
+fn liege_of_the_tangle(accept: bool) -> Vec<(bool, bool, bool, bool, i32, i32, u32)> {
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let liege = s
+        .add_creature_from_oracle(P0, "Liege of the Tangle", 8, 8, LIEGE_OF_THE_TANGLE)
+        .id();
+    let forests: Vec<ObjectId> = ["Floresta A", "Floresta B", "Floresta C"]
+        .iter()
+        .map(|name| s.add_land(P0, name).with_subtypes(vec!["Forest"]).id())
+        .collect();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(liege, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    let mut picks = forests[..2].to_vec().into_iter();
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: picks
+                        .next()
+                        .filter(|_| accept)
+                        .map(engine::types::ability::TargetRef::Object),
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.players[1].life, 12, "P1 sofre 8 de combate");
+    forests
+        .iter()
+        .map(|id| {
+            let obj = &st.objects[id];
+            let has_sub = |name: &str| obj.card_types.subtypes.iter().any(|s| s == name);
+            (
+                obj.card_types.core_types.contains(&CoreType::Creature),
+                obj.card_types.core_types.contains(&CoreType::Land),
+                has_sub("Forest"),
+                has_sub("Elemental"),
+                obj.power.unwrap_or(0),
+                obj.toughness.unwrap_or(0),
+                obj.counters
+                    .get(&CounterType::Generic("awakening".to_string()))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+/// CR 205.1b + CR 611.2b: as duas Florestas escolhidas recebem um marcador de
+/// despertar e viram criaturas Elementais 8/8 que continuam terrenos (e
+/// Florestas); a terceira, não escolhida, segue só terreno.
+#[test]
+fn liege_of_the_tangle_awakens_the_chosen_lands_into_8_8_creatures() {
+    let animated = (true, true, true, true, 8, 8, 1);
+    assert_eq!(
+        liege_of_the_tangle(true),
+        vec![animated, animated, (false, true, true, false, 0, 0, 0)]
+    );
+}
+
+/// Controle: recusando o gatilho, nenhuma Floresta recebe marcador nem vira
+/// criatura.
+#[test]
+fn liege_of_the_tangle_declined_awakens_nothing() {
+    let plain = (false, true, true, false, 0, 0, 0);
+    assert_eq!(liege_of_the_tangle(false), vec![plain, plain, plain]);
+}

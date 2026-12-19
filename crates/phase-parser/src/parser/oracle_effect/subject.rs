@@ -627,7 +627,9 @@ fn try_parse_subject_additive_type_clause(text: &str, ctx: &mut ParseContext) ->
     }
     let predicate = &text[text.len() - predicate_lower.len()..];
     let application = additive_type_subject_application(subject_text, ctx)?;
-    let clause = build_additive_type_continuous_clause(&application, predicate)?;
+    let Some(clause) = build_additive_type_continuous_clause(&application, predicate) else {
+        return try_parse_anaphoric_copula_animation_clause(subject_text, predicate, ctx);
+    };
 
     Some(ClauseAst::SubjectPredicate {
         subject: Box::new(SubjectPhraseAst {
@@ -644,6 +646,50 @@ fn try_parse_subject_additive_type_clause(text: &str, ctx: &mut ParseContext) ->
             sub_ability: clause.sub_ability,
             // CR 611.2e: the copula "is/are … in addition" applies with the entry.
             onset: predicate_onset(predicate_lower),
+        }),
+    })
+}
+
+/// CR 205.1a + CR 613.1d + CR 611.2e: a non-additive animation stated with the
+/// copula — "Each of those lands is an 8/8 green Elemental creature for as long
+/// as it has an awakening counter on it" (Liege of the Tangle) — sets the same
+/// characteristics as the verb "becomes", and as an "is" statement it applies
+/// with the entry. Mirrors the contracted "it's a …" arm: the subject must be an
+/// anaphor to the objects an earlier clause acted on (`ParentTarget` or a tracked
+/// set), so a subject naming the source or an untargeted class declines instead
+/// of animating the wrong permanents.
+fn try_parse_anaphoric_copula_animation_clause(
+    subject: &str,
+    predicate: &str,
+    ctx: &mut ParseContext,
+) -> Option<ClauseAst> {
+    let predicate_lower = predicate.to_lowercase();
+    let (_, descriptor) = nom_on_lower(predicate, &predicate_lower, |input| {
+        value((), pair(tag("is "), peek(alt((tag("an "), tag("a ")))))).parse(input)
+    })?;
+    // Same subject resolution as the verb form ("each of those lands becomes …").
+    let application = parse_subject_application_for(subject, ctx, AnaphorConsumer::AffectedObject)?;
+    if !matches!(
+        static_affected_for_application(&application),
+        TargetFilter::ParentTarget
+            | TargetFilter::TrackedSet { .. }
+            | TargetFilter::TrackedSetFiltered { .. }
+    ) {
+        return None;
+    }
+    let become_predicate = format!("becomes {descriptor}");
+    let clause = build_become_clause(application.clone(), &become_predicate, ctx)?;
+    if !matches!(clause.effect, Effect::GenericEffect { .. }) {
+        return None;
+    }
+    Some(ClauseAst::SubjectPredicate {
+        subject: Box::new(subject_phrase_ast(Some(application))),
+        predicate: Box::new(PredicateAst::Become {
+            effect: clause.effect,
+            duration: clause.duration,
+            sub_ability: clause.sub_ability,
+            // CR 611.2e: "is a …" is an "is" statement, so it applies with the entry.
+            onset: ContinuousEffectOnset::WithEntry,
         }),
     })
 }
