@@ -7056,3 +7056,67 @@ fn realm_razer_keeps_the_lands_exiled_while_it_stays() {
     let state = realm_razer(false);
     assert!(state.iter().all(|(zone, _, _)| *zone == Zone::Exile));
 }
+
+const RADIANT_SCROLLWIELDER: &str = "Instant and sorcery spells you control have lifelink.\nAt the beginning of your upkeep, exile an instant or sorcery card at random from your graveyard. You may cast it this turn. If a spell cast this way would be put into your graveyard, exile it instead.";
+
+/// Na manutenção de P0, o Radiant Scrollwielder exila o "Raio" do cemitério.
+/// P0 conjura o Raio exilado (`from_exile`) ou um "Choque" igual da mão, mirando
+/// P1. Devolve (zona da mágica conjurada, vida de P0, vida de P1).
+fn radiant_scrollwielder(from_exile: bool) -> (Zone, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.add_creature_from_oracle(P0, "Radiant Scrollwielder", 2, 4, RADIANT_SCROLLWIELDER);
+    let bolt = s
+        .add_spell_to_graveyard(P0, "Raio", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Raio deals 2 damage to target player.")
+        .id();
+    let shock = s
+        .add_spell_to_hand(P0, "Choque", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Choque deals 2 damage to target player.")
+        .id();
+    let mut runner = s.build();
+    runner.pass_both_players();
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&bolt].zone,
+        Zone::Exile,
+        "o Raio foi exilado"
+    );
+    let spell = if from_exile { bolt } else { shock };
+    assert!(try_cast(&mut runner, spell), "conjura a mágica");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        runner.state().objects[&spell].zone,
+        life(&runner, P0),
+        life(&runner, P1),
+    )
+}
+
+/// CR 614.1a + CR 702.15b: conjurado do exílio, o Raio causa 2 com vínculo
+/// vital e volta para o exílio em vez do cemitério.
+#[test]
+fn radiant_scrollwielder_recast_spell_has_lifelink_and_is_exiled() {
+    assert_eq!(radiant_scrollwielder(true), (Zone::Exile, 22, 18));
+}
+
+/// Controle: uma mágica conjurada da mão também tem vínculo vital, mas não foi
+/// conjurada "this way" e vai para o cemitério.
+#[test]
+fn radiant_scrollwielder_hand_spell_goes_to_the_graveyard() {
+    assert_eq!(radiant_scrollwielder(false), (Zone::Graveyard, 22, 18));
+}
