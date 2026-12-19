@@ -26765,6 +26765,63 @@ fn try_parse_for_each_counter_kind_adjust_target(text: &str) -> Option<ParsedEff
     })
 }
 
+/// CR 122.1 + CR 608.2d + CR 115.1: "put a <kind> counter on target <object> or
+/// remove one from it" (Sigurd, Jarl of Ravensthorpe) — the targeted sibling of
+/// the self-source add-or-remove choice (Immard, the Stormcleaver). The
+/// add-or-remove choice announces no target slot of its own, so `TargetOnly`
+/// surfaces the declared target and the choice of the printed kind acts on it
+/// through `ParentTarget`.
+fn try_parse_put_counter_on_target_or_remove_one(
+    text: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    // CR 115.1: only a declared target ("on target …") opens a slot here; the
+    // self-source form stays with the imperative counter route.
+    let (after_on, _) = (
+        tag::<_, _, OracleError<'_>>("put "),
+        many_till(anychar, tag(" on ")),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    nom_target::parse_declared_target_prefix(after_on).ok()?;
+    let (
+        Effect::PutCounter {
+            counter_type,
+            count: QuantityExpr::Fixed { value: 1 },
+            target,
+        },
+        remainder,
+        None,
+    ) = counter::try_parse_put_counter(&lower, text, ctx)?
+    else {
+        return None;
+    };
+    if matches!(
+        target,
+        TargetFilter::SelfRef | TargetFilter::Any | TargetFilter::ParentTarget
+    ) || !imperative::is_remove_one_from_same_object(remainder)
+    {
+        return None;
+    }
+    let adjustment = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChooseCounterAdjustment {
+            adjustment: crate::types::ability::CounterAdjustment::AddOrRemove,
+            count: QuantityExpr::Fixed { value: 1 },
+            counter_type: Some(counter_type),
+            target: TargetFilter::ParentTarget,
+        },
+    );
+    Some(ParsedEffectClause {
+        effect: Effect::TargetOnly { target },
+        sub_ability: Some(Box::new(adjustment)),
+        ..parsed_clause(Effect::TargetOnly {
+            target: TargetFilter::Any,
+        })
+    })
+}
+
 fn lower_imperative_clause(
     text: &str,
     ctx: &mut ParseContext,
@@ -26784,6 +26841,10 @@ fn lower_imperative_clause(
 
     if let Some(effect) = try_parse_drawn_this_turn_choice(text) {
         return parsed_clause(effect);
+    }
+
+    if let Some(clause) = try_parse_put_counter_on_target_or_remove_one(text, ctx) {
+        return clause;
     }
 
     if let Some(clause) = try_parse_return_opponent_choice_from_graveyard(text) {
@@ -48033,8 +48094,8 @@ pub(crate) fn parse_named_choice_object_with_text(
     } else if tag::<_, _, E>("a card type").parse(rest).is_ok() {
         Some(ChoiceType::card_type())
     } else if tag::<_, _, E>("a permanent type").parse(rest).is_ok() {
-        // CR 110.4: "choose a permanent type" (Creeping Renaissance) is the
-        // card-type choice restricted to the six permanent types.
+        // CR 110.4 + CR 205.2a: the permanent types are the card-type domain
+        // of the choice (Creeping Renaissance).
         Some(ChoiceType::card_type_from(
             CoreType::PERMANENT_TYPES.to_vec(),
         ))
@@ -65671,7 +65732,12 @@ fn try_parse_put_zone_change_parts(
             } else {
                 (false, target_text)
             };
-            let up_to = parse_up_to_one_target_prefix(before.lower) || choice_count.is_some();
+            // An exact count ("two cards") must move that many; only the
+            // open-ended quantifiers ("up to N", "any number of") may move none.
+            let up_to = parse_up_to_one_target_prefix(before.lower)
+                || choice_count
+                    .as_ref()
+                    .is_some_and(MultiTargetSpec::min_is_fixed_zero);
             // CR 608.2c + CR 608.2k + CR 406.6 + CR 607.2a: a bare plural
             // anaphor whose antecedent is the trigger's linked-exile pool
             // ("if there are cards exiled with ~, put THEM into their owner's
@@ -66047,6 +66113,30 @@ fn strip_put_resolution_choice_quantifier(target_text: &str) -> (&str, Option<Mu
             if !target_starts_with_target(&stripped.to_ascii_lowercase()) {
                 return (stripped, Some(MultiTargetSpec::up_to(max)));
             }
+        }
+    }
+
+    // CR 608.2c: an exact count of two or more non-targeted cards
+    // ("put two cards your opponents own from exile into their owners'
+    // graveyards" — the processor class) chooses exactly that many during
+    // resolution. A single card ("a card", "one card") already is the default
+    // one-object choice, and "<n> of them" / "<n> target …" belong to other
+    // readers.
+    if let Ok((rest, count)) = verify(
+        terminated(nom_primitives::parse_number, tag(" ")),
+        |count: &u32| *count >= 2,
+    )
+    .parse(lower.as_str())
+    {
+        let is_other_reader = target_starts_with_target(rest)
+            || tag::<_, _, OracleError<'_>>("of ").parse(rest).is_ok();
+        if !is_other_reader {
+            let consumed = lower.len() - rest.len();
+            let count = count as usize;
+            return (
+                target_text[consumed..].trim_start(),
+                Some(MultiTargetSpec::fixed(count, count)),
+            );
         }
     }
 

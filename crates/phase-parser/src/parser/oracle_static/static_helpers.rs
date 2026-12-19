@@ -552,6 +552,43 @@ pub(crate) fn try_parse_impose_additional_cost(
     )
 }
 
+/// CR 903.8 + CR 601.2f: A commander that replaces its own commander tax
+/// (Liesa, Shroud of Dusk): "Rather than pay {2} for each previous time you've
+/// cast this spell from the command zone this game, pay N life that many times."
+/// The {2}-per-previous-cast tax is replaced by an N-life payment per previous
+/// cast; the engine scales the per-cast cost by the command-zone cast count.
+#[inline(never)]
+pub(crate) fn try_parse_commander_tax_life_replacement(
+    text: &str,
+    lower: &str,
+) -> Option<StaticDefinition> {
+    type VE<'a> = OracleError<'a>;
+    let (_, (_, _, _, _, _, life, _, _, _)) = (
+        tag::<_, _, VE>("rather than pay {2} for each previous time you"),
+        alt((tag("'ve"), tag(" have"))),
+        tag(" cast "),
+        alt((tag("this spell"), tag("~"), tag("this card"))),
+        tag(" from the command zone this game, pay "),
+        nom_primitives::parse_number,
+        tag(" life that many times"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(lower.trim())
+        .ok()?;
+    Some(
+        StaticDefinition::new(StaticMode::ImposeAdditionalCost {
+            cost: AbilityCost::PayLife {
+                amount: QuantityExpr::Fixed { value: life as i32 },
+            },
+            spell_filter: None,
+            action: AdditionalCostTaxAction::CommanderTax,
+        })
+        .affected(TargetFilter::SelfRef)
+        .description(text.to_string()),
+    )
+}
+
 /// Dynamic "for each" counts are extracted when present.
 pub(crate) fn try_parse_cost_modification(
     text: &str,

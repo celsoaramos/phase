@@ -2923,6 +2923,7 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
     "destroy ",       // Destroy target
     "fight ",         // Fight target
     "attach ",        // Attach object ("attach <name> to …")
+    "unattach ",      // UnattachFrom cost ("unattach <name>": the granting attachment)
     "tap ",           // Tap cost ("tap <name>")
     "other than ",    // DistinctFrom exclusion ("an artifact other than <name>")
     "who cast ",      // Caster reference ("the player who cast <name>")
@@ -2930,7 +2931,6 @@ const GRANTER_SELF_REF_VERB_PREFIXES: &[&str] = &[
 // Refused positions, which stay `~`:
 // - `by `: a damage source ("dealt … by <name>").
 // - `named `: a name filter ("permanents named <name>").
-// - `unattach `: a nullary host cost; the word boundary keeps `attach ` off it.
 // - `control of `: a control change carrying an unless-rider.
 // - `exiled with `: a linked-exile reference.
 // - `'s controller`: a possessive player reference, not an object position.
@@ -3020,6 +3020,17 @@ fn mask_granting_self_reference_in_quotes(
                     refused_lines.insert(line);
                 }
                 masked = next;
+            }
+            // CR 201.5a: an effect that opens on "it" right after a cost naming the
+            // granter ("Unattach Razor Boomerang: It deals 1 damage …") refers to the
+            // granter, which no effect subject binds, so the line stays refused.
+            if !self_grant
+                && nom_primitives::scan_contains(
+                    &masked.to_ascii_lowercase(),
+                    &format!("{GRANTING_SELF_PLACEHOLDER}: it "),
+                )
+            {
+                refused_lines.insert(line);
             }
             result.push_str(&masked);
         } else {
@@ -4829,13 +4840,13 @@ mod tests {
     #[test]
     fn granter_lookbehind_is_word_bounded() {
         let normalized = normalize_card_name_refs(
-            "Equipped creature has \"{T}, Unattach Foo Bar: Attach Foo Bar to target creature.\"",
+            "Equipped creature has \"{T}, Reattach Foo Bar: Attach Foo Bar to target creature.\"",
             "Foo Bar",
         );
         assert_eq!(
             normalized,
             format!(
-                "Equipped creature has \"{{T}}, Unattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
+                "Equipped creature has \"{{T}}, Reattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
             )
         );
     }

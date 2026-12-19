@@ -1131,9 +1131,7 @@ pub(crate) fn parse_static_line_inner(
     let lower = text.to_lowercase();
     let tp = TextPair::new(&text, &lower);
 
-    if let Some(def) =
-        super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower)
-    {
+    if let Some(def) = super::same_is_true::parse_owned_off_battlefield_type_static(&text, &lower) {
         return Some(def);
     }
     if let Some(def) = parse_same_is_true_type_static(&text, &lower) {
@@ -1211,6 +1209,11 @@ pub(crate) fn parse_static_line_inner(
         if let Some(def) = try_parse_impose_additional_cost(&text, &lower) {
             return Some(def);
         }
+    }
+
+    // CR 903.8: a commander replacing its own commander tax with life.
+    if let Some(def) = try_parse_commander_tax_life_replacement(&text, &lower) {
+        return Some(def);
     }
 
     if let Some(mode) = parse_max_combat_creatures_static(&lower) {

@@ -3818,6 +3818,22 @@ fn detect_dynamic_qty(
     {
         return;
     }
+    // CR 903.8: the commander-tax replacement (Liesa, Shroud of Dusk) scales
+    // its per-cast payment by the command-zone cast count intrinsically, so
+    // its "for each previous time ... cast" is carried by the action itself.
+    if markers == ["for each "]
+        && evidence.any_static_mode(|m| {
+            matches!(
+                m,
+                StaticMode::ImposeAdditionalCost {
+                    action: crate::types::statics::AdditionalCostTaxAction::CommanderTax,
+                    ..
+                }
+            )
+        })
+    {
+        return;
+    }
     // Carriers that express a dynamic amount WITHOUT a `QuantityExpr` field — the
     // quantity is intrinsic to the variant, so the variant itself is the evidence.
     //   CR 120.1   EachDealsDamageEqualToPower — "each deals damage equal to its power"

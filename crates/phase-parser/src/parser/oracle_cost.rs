@@ -18,8 +18,8 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_nom::primitives::{scan_contains, split_once_on};
 use super::oracle_nom::quantity as nom_quantity;
 use super::oracle_nom::target::{
-    parse_cost_self_reference, parse_cost_self_reference_for, parse_self_reference,
-    split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
+    parse_cost_self_reference, parse_cost_self_reference_for, parse_granting_object_ref,
+    parse_self_reference, split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{
@@ -1832,6 +1832,19 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
     .is_some()
     {
         return AbilityCost::Unattach;
+    }
+
+    // CR 701.3d + CR 201.5a: "Unattach <granter>" inside a granted body
+    // (Heartseeker's equipped creature has "{T}, Unattach Heartseeker: …").
+    // The ability lives on the host creature, so the cost unattaches the
+    // granting Equipment from that host — an unattach-from cost whose filter is
+    // the granting object, bound by the layer-6 grant stamp.
+    if let Some((filter, rest)) = nom_on_lower(text, &lower, |i| {
+        preceded(tag("unattach "), parse_granting_object_ref).parse(i)
+    }) {
+        if rest.trim().is_empty() {
+            return AbilityCost::UnattachFrom { filter, count: 1 };
+        }
     }
 
     // CR 701.3d + CR 608.2k: "Unattach a[n] <type> from ~" — unattach a matching

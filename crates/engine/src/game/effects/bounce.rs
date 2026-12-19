@@ -87,6 +87,33 @@ fn untargeted_battlefield_pool(
         .collect()
 }
 
+/// CR 608.2d: an optional untargeted battlefield return ("you may return a
+/// nonland permanent you control to its owner's hand. If you do, …", Rescuer
+/// Sphinx) is an impossible option when no permanent is eligible: the player
+/// can't choose to do what can't be done, so its "if you do" never follows.
+/// Reads the same pool `resolve` chooses from.
+pub(crate) fn optional_untargeted_return_is_infeasible(
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    let Effect::Bounce {
+        target,
+        selection: BounceSelection::AtResolution,
+        ..
+    } = &ability.effect
+    else {
+        return false;
+    };
+    if !matches!(target, TargetFilter::Typed(_))
+        || filter_targets_zone(target, Zone::Graveyard)
+        || !ability.targets.is_empty()
+        || ability.optional_for.is_some()
+    {
+        return false;
+    }
+    untargeted_battlefield_pool(state, ability, target).is_empty()
+}
+
 /// Finds a spell's casting variant while it is on the stack or resolving.
 ///
 /// Resolving spells leave `GameState::stack` before their chained instructions

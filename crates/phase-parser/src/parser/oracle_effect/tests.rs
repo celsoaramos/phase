@@ -102266,46 +102266,57 @@ fn p7_declared_slot_destroy_authority_is_not_shadowed() {
     }
 }
 
-/// P8 (F5): Mark of Eviction / Flickerform stay out of class — the gap is
-/// retained and no `Host` is produced. Reach guard: the clause is reached and
-/// its primary effect still parses.
+/// CR 303.4 + CR 608.2c: Mark of Eviction — "return enchanted creature and
+/// all Auras attached to that creature" reads the described attachee head
+/// (the source's enchanted creature) as the population's head and hosts the
+/// Aura set on it: one mass bounce over `Or[head, Auras attached to Host(head)]`.
+#[test]
+fn p8_mark_of_eviction_bounces_the_attachee_and_its_auras() {
+    let parsed = parse_oracle_text(
+        "Enchant creature\nAt the beginning of your upkeep, return enchanted creature and all Auras attached to that creature to their owners' hands.",
+        "Mark of Eviction",
+        &[],
+        &[],
+        &attached_set_type_list("Enchantment"),
+    );
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(!json.contains("attached_to_qualifier"), "{json}");
+    assert!(json.contains("\"BounceAll\""), "{json}");
+    assert!(
+        json.contains("\"EnchantedBy\"") && json.contains("\"Host\""),
+        "{json}"
+    );
+}
+
+/// P8 (F5): Flickerform keeps an explicit gap — its exile head now reads the
+/// described attachee population (the same shape as Mark of Eviction), but the
+/// delayed "return the other cards exiled this way ... attached to that
+/// creature" stays `Unimplemented`, so the card remains uncovered.
 #[test]
 fn p8_enchanted_creature_boundary_keeps_the_gap() {
-    for (text, name, primary) in [
-        (
-            "Enchant creature\nAt the beginning of your upkeep, return enchanted creature and all Auras attached to that creature to their owners' hands.",
-            "Mark of Eviction",
-            "Bounce",
-        ),
-        (
-            "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
-            "Flickerform",
-            "ChangeZone",
-        ),
-    ] {
-        let parsed = parse_oracle_text(
-            text,
-            name,
-            &[],
-            &[],
-            &attached_set_type_list("Enchantment"),
-        );
-        let json = serde_json::to_string(&parsed).unwrap();
-        assert!(
-            json.contains("attached_to_qualifier"),
-            "{name}: the boundary gap stays: {json}"
-        );
-        assert!(!json.contains("\"Host\""), "{name}: no Host: {json}");
-        let reached = parsed
+    let parsed = parse_oracle_text(
+        "Enchant creature\n{2}{W}{W}: Exile enchanted creature and all Auras attached to it. At the beginning of the next end step, return that card to the battlefield under its owner's control. If you do, return the other cards exiled this way to the battlefield under their owners' control attached to that creature.",
+        "Flickerform",
+        &[],
+        &[],
+        &attached_set_type_list("Enchantment"),
+    );
+    let json = serde_json::to_string(&parsed).unwrap();
+    assert!(
+        json.contains("\"ChangeZoneAll\""),
+        "Flickerform: reach guard: {json}"
+    );
+    assert!(
+        json.contains("return the other cards exiled this way"),
+        "Flickerform: the return gap stays: {json}"
+    );
+    assert!(
+        parsed
             .abilities
             .iter()
-            .chain(parsed.triggers.iter().filter_map(|t| t.execute.as_deref()))
-            .any(|def| match primary {
-                "Bounce" => chain_any(def, &|d| matches!(&*d.effect, Effect::Bounce { .. })),
-                _ => chain_any(def, &|d| matches!(&*d.effect, Effect::ChangeZone { .. })),
-            });
-        assert!(reached, "{name}: reach guard, the clause was reached");
-    }
+            .any(crate::parser::oracle::has_unimplemented),
+        "Flickerform: the return gap stays unimplemented: {json}"
+    );
 }
 
 /// P9 (F8): Essence Reliquary's head keeps `FilterProp::Another` — the grammar

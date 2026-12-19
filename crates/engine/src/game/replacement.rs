@@ -13446,13 +13446,18 @@ impl EventModifiers {
                 scope: EffectScope::Single,
                 ..
             }
-            | Effect::ChangeZone { .. }
             // CR 401.4 + CR 614.6: a self "put on top/bottom of its owner's
             // library" is the library redirect with a position.
             | Effect::PutAtLibraryPosition {
                 target: TargetFilter::SelfRef,
                 ..
             } => true,
+            // CR 614.6: a ChangeZone that moves the event's own object is its
+            // destination redirect. One that selects OTHER objects by type
+            // (`Typed` — "put two cards your opponents own from exile into
+            // their owners' graveyards", Ulamog's Despoiler) is resolution
+            // work, not a modifier of the event.
+            Effect::ChangeZone { .. } => change_zone_moves_event_object(effect),
             // CR 400.7d + CR 608.2k: a self counter placement whose count reads the
             // cost paid to cast the spell ("where X is the discarded card's mana
             // value") needs the `ResolvedAbility` that carries that referent. The
@@ -13518,6 +13523,20 @@ impl EventModifiers {
     }
 }
 
+/// CR 614.6: whether a replacement's `ChangeZone` moves the replaced event's own
+/// object (its destination redirect) rather than selecting other objects by
+/// type during resolution (`Typed` — Ulamog's Despoiler moves opponents' exiled
+/// cards as the creature enters; the creature's own move is untouched).
+fn change_zone_moves_event_object(effect: &Effect) -> bool {
+    !matches!(
+        effect,
+        Effect::ChangeZone {
+            target: TargetFilter::Typed(_),
+            ..
+        }
+    )
+}
+
 /// CR 614.1c: Compute the ProposedEvent modifications an ability would introduce.
 /// Walks the sub_ability chain so composed replacements (e.g., Tap { SelfRef } →
 /// BecomeCopy for Vesuva's "enter tapped as a copy") accumulate all modifier
@@ -13554,7 +13573,11 @@ fn event_modifiers_for_ability(
         }
         if redirect.is_none() {
             match &*def.effect {
-                Effect::ChangeZone { destination, .. } => redirect = Some(*destination),
+                Effect::ChangeZone { destination, .. }
+                    if change_zone_moves_event_object(&def.effect) =>
+                {
+                    redirect = Some(*destination)
+                }
                 Effect::PutAtLibraryPosition {
                     target: TargetFilter::SelfRef,
                     position,

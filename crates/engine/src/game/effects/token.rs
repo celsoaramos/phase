@@ -12859,12 +12859,13 @@ mod tests {
         );
     }
 
-    /// CR 201.5a: a catalog body naming the token where the masker refuses the name would
-    /// read the equipped creature, so that line is unparsed while the rest still parses.
+    /// CR 201.5a: a catalog body naming the token where the masker refuses the name
+    /// ("Unattach Rock: It …" leaves "it" open between the Rock and the equipped
+    /// creature) is unparsed while the rest still parses.
     #[test]
     fn catalog_rules_text_refuses_a_granter_name_left_as_the_host() {
         let (static_definitions, modifications, unparsed_lines) = catalog_rules_text_abilities(
-            "Equipped creature has \"{T}, Unattach Rock: This creature deals 2 damage to any target.\"\nEquip {1}",
+            "Equipped creature has \"{T}, Unattach Rock: It deals 2 damage to any target.\"\nEquip {1}",
             "Rock",
         );
         assert!(
@@ -12873,7 +12874,7 @@ mod tests {
         );
         assert_eq!(
             unparsed_lines,
-            vec!["Equipped creature has \"{T}, Unattach ~: ~ deals 2 damage to any target.\""]
+            vec!["Equipped creature has \"{T}, Unattach Rock: It deals 2 damage to any target.\""]
         );
     }
 

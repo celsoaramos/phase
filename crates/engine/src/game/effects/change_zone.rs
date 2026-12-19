@@ -1485,9 +1485,10 @@ fn untargeted_zone_pool(
 /// CR 118.12 + CR 118.3 + CR 608.2d: an optional move whose objects the player
 /// picks at resolution from a zone ("Then you may exile an artifact or creature
 /// card from your hand", Nexus of Becoming) is an impossible option when the
-/// pick must take at least one object and the zone holds none that is eligible.
-/// Reads the pool `resolve` chooses from, and the pick's required minimum
-/// whatever the zone holds ("exile two cards" needs two). Bound and referent
+/// pick must take at least one object and the zone holds fewer eligible objects
+/// than that minimum. Reads the pool `resolve` chooses from, and the pick's
+/// required minimum whatever the zone holds ("exile two cards" needs two, so a
+/// zone with one eligible card can't supply it). Bound and referent
 /// subjects keep their own arms, an up-to or zero-count pick is always
 /// possible, and an `optional_for` fan-out is decided
 /// per accepting player (CR 101.4).
@@ -1566,8 +1567,10 @@ pub(crate) fn optional_zone_pick_is_infeasible(
         filter_controller,
         false,
     );
-    pool.eligible.is_empty()
-        && resolution_pick_required_min(state, ability).is_some_and(|min| min > 0)
+    // CR 608.2d: an optional exact pick that needs more objects than the pool
+    // holds can't be performed in full, so it can't be chosen ("put two cards
+    // ... into their owners' graveyards" with one exiled card is impossible).
+    resolution_pick_required_min(state, ability).is_some_and(|min| pool.eligible.len() < min)
 }
 
 /// CR 400.7 + CR 608.2c: the bound members a referent move ("exile it",
@@ -18848,7 +18851,7 @@ mod tests {
 
     /// CR 118.12 + CR 118.3 + CR 608.2d: an optional resolution-time zone pick
     /// that must take at least one object is impossible exactly when its pool
-    /// holds nothing eligible, and for a single pick that verdict is the
+    /// holds fewer eligible objects than that minimum, and for a single pick that verdict is the
     /// resolver's own empty-pool failure. Every other shape keeps its owner.
     ///
     /// Real cards: no printed optional resolution-time pick has the shapes of
@@ -19006,6 +19009,32 @@ mod tests {
                 &aegis_exile_pick(QuantityExpr::Fixed { value: 2 })
             ),
             "(j) two cards can't come from an empty graveyard"
+        );
+        // (j2) Exact N with a pool of N - 1: one graveyard card can't supply
+        // "exile two cards" either, while two can.
+        let mut one = GameState::new_two_player(42);
+        create_object(
+            &mut one,
+            CardId(7),
+            PlayerId(0),
+            "Card A".to_string(),
+            Zone::Graveyard,
+        );
+        let two_pick = aegis_exile_pick(QuantityExpr::Fixed { value: 2 });
+        assert!(
+            optional_zone_pick_is_infeasible(&one, &two_pick),
+            "(j2) one card can't satisfy an exact pick of two"
+        );
+        create_object(
+            &mut one,
+            CardId(8),
+            PlayerId(0),
+            "Card B".to_string(),
+            Zone::Graveyard,
+        );
+        assert!(
+            !optional_zone_pick_is_infeasible(&one, &two_pick),
+            "(j2) two cards satisfy an exact pick of two"
         );
         // (k) X = 0 takes nothing: the resolved minimum, not the presence of an
         // exact count, decides.

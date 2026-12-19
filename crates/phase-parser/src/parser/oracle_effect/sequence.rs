@@ -2367,6 +2367,26 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         )
                         .parse(remainder_trimmed)
                         .is_ok();
+                        // CR 701.9a + CR 107.1b: "choose X cards in your hand and
+                        // discard the rest" (Breakthrough) is one keeper
+                        // instruction — the discard count is the cards not chosen —
+                        // so its tail stays on the keeper head.
+                        let hand_keeper_discard_rest = (
+                            opt(tag::<_, _, OracleError<'_>>("then ")),
+                            super::imperative::parse_choose_hand_keepers,
+                            eof,
+                        )
+                            .parse(before_lower.trim())
+                            .is_ok()
+                            && preceded(
+                                opt(tag::<_, _, OracleError<'_>>("then ")),
+                                alt((
+                                    tag::<_, _, OracleError<'_>>("discards the rest"),
+                                    tag("discard the rest"),
+                                )),
+                            )
+                            .parse(remainder_trimmed)
+                            .is_ok();
                         // CR 109.5 + CR 608.2c + CR 800.4g: "you and that player each <body>"
                         // (and analogous "you and <player-noun> each <body>" compound
                         // subjects) is a SINGLE compound subject distributing the body
@@ -2585,6 +2605,7 @@ pub(super) fn split_clause_sequence(text: &str) -> Vec<ClauseChunk> {
                         || search_put_destination
                         || inside_except_clause
                         || choice_partition_remainder
+                        || hand_keeper_discard_rest
                         || compound_subject_each
                         || compound_subject_each_sticky // CR 109.5 + CR 115.1: keep the whole compound-subject body intact
                         || villainous_choice_sticky // CR 701.55a: keep the whole villainous-choice block intact

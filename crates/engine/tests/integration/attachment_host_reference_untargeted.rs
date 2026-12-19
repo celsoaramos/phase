@@ -1940,7 +1940,6 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
             SourceKind::Aura,
         ),
         ("Helm of the Host", HELM_OF_THE_HOST, SourceKind::Equipment),
-        ("Mark of Eviction", MARK_OF_EVICTION, SourceKind::Aura),
         (
             "Tamiyo's Compleation",
             TAMIYOS_COMPLEATION,
@@ -1966,12 +1965,17 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
         SourceKind::Aura,
     )];
     let cocoon = [("Cocoon", COCOON, SourceKind::Aura)];
+    // Mark of Eviction's "return enchanted creature and all Auras attached to
+    // that creature" is one mass bounce (BounceAll) over the host and its
+    // Auras: no instruction has a target slot to keep or drop (CR 115.10a).
+    let mass = [("Mark of Eviction", MARK_OF_EVICTION, SourceKind::Aura)];
     let mut sc = GameScenario::new();
     let lone = add_sources(&mut sc, &lone);
     let followed_by_host_anaphors = add_sources(&mut sc, &followed_by_host_anaphors);
     let cocoon = add_sources(&mut sc, &cocoon);
     let kept = add_sources(&mut sc, &kept);
     let base_untargeted = add_sources(&mut sc, &base_untargeted);
+    let mass = add_sources(&mut sc, &mass);
     let runner = sc.build();
     let expect = |cards: &[(&str, ObjectId)], timing: TargetChoiceTiming| {
         for (name, id) in cards {
@@ -1987,6 +1991,10 @@ fn host_instructions_with_parent_anaphor_followers_stop_targeting() {
     expect(&followed_by_host_anaphors, TargetChoiceTiming::Resolution);
     expect(&kept, TargetChoiceTiming::Stack);
     expect(&base_untargeted, TargetChoiceTiming::Resolution);
+    assert!(
+        host_reference_timings(&runner, mass[0].1).is_empty(),
+        "Mark of Eviction: the mass bounce has no host target slot"
+    );
     // Cocoon's upkeep rider is an honest gap in this PR, leaving only its enters target.
     assert_eq!(
         host_reference_timings(&runner, cocoon[0].1),
