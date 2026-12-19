@@ -4262,6 +4262,42 @@ pub(crate) fn parse_soulbond_paired_condition_nom(input: &str) -> OracleResult<'
     .parse(input)
 }
 
+/// CR 702.95b + CR 702.95e: "it's paired with a creature with soulbond"
+/// (Flowering Lumberknot). Pairing survives the partner losing soulbond
+/// (CR 702.95e lists every way a pair ends), so the gate is the presence of
+/// another creature in the source's pair that has soulbond now, not bare
+/// pairing.
+pub(crate) fn parse_paired_with_soulbond_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        alt((
+            tag("~ is"),
+            tag("this creature is"),
+            tag("it is"),
+            tag("it's"),
+        )),
+        tag(" paired with a creature with soulbond"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::IsPresent {
+            filter: Some(TargetFilter::And {
+                filters: vec![
+                    TargetFilter::SourceOrPaired,
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::Another,
+                        FilterProp::WithKeyword {
+                            value: Keyword::Soulbond,
+                        },
+                    ])),
+                ],
+            }),
+        },
+    ))
+}
+
 /// Parse a condition clause (the text between "As long as" and the comma).
 ///
 /// Returns a typed `StaticCondition` for known patterns, or `None` if the
@@ -4374,6 +4410,10 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 
     if matches_soulbond_paired_condition(tp.lower) {
         return Some(StaticCondition::SourceIsPaired);
+    }
+    if let Ok((_, condition)) = all_consuming(parse_paired_with_soulbond_condition).parse(tp.lower)
+    {
+        return Some(condition);
     }
 
     // Note: "you have at least N life more than your starting life total"

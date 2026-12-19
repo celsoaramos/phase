@@ -3638,3 +3638,52 @@ fn library_of_lat_nam_opponent_picks_the_delayed_draw() {
 fn library_of_lat_nam_opponent_picks_the_tutor() {
     assert_eq!(library_of_lat_nam(1), (P1, 1, 1, true));
 }
+
+// ---------------------------------------------------------------------------
+// Flowering Lumberknot — "This creature can't attack or block unless it's
+// paired with a creature with soulbond."
+// ---------------------------------------------------------------------------
+
+const FLOWERING_LUMBERKNOT: &str =
+    "This creature can't attack or block unless it's paired with a creature with soulbond.";
+
+const SOULBOND_PARTNER: &str = "Soulbond (You may pair this creature with another unpaired creature when either enters. They remain paired for as long as you control both of them.)\nAs long as this creature is paired with another creature, both creatures have flying.";
+
+/// P0 tem Lumberknot; se `pair`, conjura antes uma criatura com soulbond e a
+/// pareia com ele. Devolve (Lumberknot está pareado, o ataque foi aceito).
+fn flowering_lumberknot(pair: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let knot = s
+        .add_creature_from_oracle(P0, "Flowering Lumberknot", 5, 5, FLOWERING_LUMBERKNOT)
+        .id();
+    let partner = s
+        .add_creature_to_hand(P0, "Asa Parceira", 2, 2)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Soulbond"], SOULBOND_PARTNER)
+        .id();
+    let mut runner = s.build();
+    if pair {
+        assert!(try_cast(&mut runner, partner), "conjura a parceira");
+        drive_preferring(&mut runner, knot);
+    }
+    let paired = runner.state().objects[&knot].paired_with.is_some();
+    runner.advance_to_combat();
+    let attacked = runner
+        .declare_attackers(&[(knot, AttackTarget::Player(P1))])
+        .is_ok();
+    (paired, attacked)
+}
+
+/// CR 702.95b: pareado com uma criatura de soulbond, Lumberknot ataca.
+#[test]
+fn flowering_lumberknot_attacks_when_paired_with_a_soulbond_creature() {
+    assert_eq!(flowering_lumberknot(true), (true, true));
+}
+
+/// Controle: sem par, não pode atacar.
+#[test]
+fn flowering_lumberknot_cannot_attack_unpaired() {
+    assert_eq!(flowering_lumberknot(false), (false, false));
+}

@@ -47266,3 +47266,36 @@ fn mass_reanimation_riders_quoted_type_grant_preserves_original_case() {
         "{modifications:?}"
     );
 }
+
+// CR 702.95b + CR 702.95e: "unless it's paired with a creature with soulbond"
+// (Flowering Lumberknot class) gates the restriction on the pair partner
+// having soulbond — not on merely being paired.
+#[test]
+fn paired_with_a_soulbond_creature_condition_requires_a_soulbond_partner() {
+    use nom::combinator::all_consuming;
+    use nom::Parser;
+    let (_, condition) = all_consuming(super::shared::parse_paired_with_soulbond_condition)
+        .parse("it's paired with a creature with soulbond")
+        .expect("soulbond partner condition must parse");
+    let StaticCondition::IsPresent {
+        filter: Some(TargetFilter::And { filters }),
+    } = condition
+    else {
+        panic!("expected IsPresent(And[..]), got {condition:?}");
+    };
+    assert_eq!(filters[0], TargetFilter::SourceOrPaired);
+    let TargetFilter::Typed(partner) = &filters[1] else {
+        panic!("expected a typed partner filter: {filters:?}");
+    };
+    assert!(partner.properties.contains(&FilterProp::Another));
+    assert!(partner.properties.contains(&FilterProp::WithKeyword {
+        value: Keyword::Soulbond
+    }));
+    // Control: plain pairing ("paired with another creature") is not this
+    // condition — it stays `SourceIsPaired` through its own matcher.
+    assert!(
+        all_consuming(super::shared::parse_paired_with_soulbond_condition)
+            .parse("it's paired with another creature")
+            .is_err()
+    );
+}
