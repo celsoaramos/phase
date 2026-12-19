@@ -263,3 +263,86 @@ fn rescuer_sphinx_returns_a_permanent_and_enters_with_a_counter() {
 fn rescuer_sphinx_alone_cannot_return_itself() {
     assert_eq!(rescuer_sphinx(false), (0, None, Zone::Battlefield));
 }
+
+// ---------------------------------------------------------------------------
+// Liesa, Shroud of Dusk
+// ---------------------------------------------------------------------------
+
+const LIESA: &str = "Rather than pay {2} for each previous time you've cast this spell from the command zone this game, pay 2 life that many times.\nFlying, lifelink\nWhenever a player casts a spell, they lose 2 life.";
+
+/// P0 conjura do command zone um comandante {2}{W}{B} já conjurado `previous`
+/// vezes, com exatamente {W}{B}{C}{C} no pool. Devolve se a conjuração foi
+/// aceita, a zona final do comandante, a vida de P0 e o mana que sobrou.
+fn cast_commander_with_tax(oracle: &str, previous: u32) -> (bool, Zone, i32, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s =
+        GameScenario::new_with_format(engine::types::format::FormatConfig::commander(), 2, 647);
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let commander = {
+        let mut b = s.add_creature_to_hand_from_oracle(P0, "Liesa, Shroud of Dusk", 5, 5, oracle);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::White, ManaCostShard::Black],
+            generic: 2,
+        });
+        b.id()
+    };
+    s.with_commander(commander);
+    let mut runner = s.build();
+    if previous > 0 {
+        runner
+            .state_mut()
+            .commander_cast_count
+            .insert(commander, previous);
+    }
+    give_mana(
+        &mut runner,
+        P0,
+        &[
+            ManaType::White,
+            ManaType::Black,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let accepted = cast(&mut runner, commander).is_ok();
+    if accepted {
+        drive(&mut runner, |_, _| None);
+    }
+    let life = runner.state().players[0].life;
+    let left = runner.state().players[0].mana_pool.total();
+    (accepted, zone(&runner, commander), life, left)
+}
+
+/// CR 903.8 + CR 601.2f: conjurada pela terceira vez do command zone, Liesa
+/// não paga {4} de taxa de comandante: paga 2 vidas duas vezes (40 → 36) e só
+/// o custo impresso em mana.
+#[test]
+fn liesa_pays_life_instead_of_commander_tax() {
+    assert_eq!(
+        cast_commander_with_tax(LIESA, 2),
+        (true, Zone::Battlefield, 36, 0)
+    );
+}
+
+/// Controle: na primeira conjuração não há taxa, então nenhuma vida é paga.
+#[test]
+fn liesa_first_cast_pays_no_life() {
+    assert_eq!(
+        cast_commander_with_tax(LIESA, 0),
+        (true, Zone::Battlefield, 40, 0)
+    );
+}
+
+/// Controle: um comandante sem a linha de Liesa continua devendo {4} de taxa,
+/// e {W}{B}{C}{C} não paga a conjuração.
+#[test]
+fn ordinary_commander_still_owes_mana_tax() {
+    let (accepted, zone, life, _) = cast_commander_with_tax("Flying, lifelink", 2);
+    assert!(
+        !accepted || zone != Zone::Battlefield,
+        "sem mana para a taxa"
+    );
+    assert_eq!(life, 40);
+}

@@ -15099,6 +15099,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
                     effective_lower.contains("cost an additional")
                         && effective_lower.contains("life to cast")
                 }
+                crate::types::statics::AdditionalCostTaxAction::CommanderTax => {
+                    effective_lower.contains("rather than pay")
+                        && effective_lower.contains("from the command zone")
+                }
             },
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),

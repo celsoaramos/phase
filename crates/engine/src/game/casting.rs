@@ -14744,6 +14744,54 @@ pub(super) fn apply_cost_modifiers_to_base_for_variant(
     )
 }
 
+/// CR 903.8: the cost a spell pays for each previous cast from the command zone
+/// in place of {2}, when its own text says so (Liesa, Shroud of Dusk).
+fn commander_tax_replacement_cost(state: &GameState, object_id: ObjectId) -> Option<&AbilityCost> {
+    state
+        .objects
+        .get(&object_id)?
+        .static_definitions
+        .iter_all()
+        .find_map(|def| match &def.mode {
+            StaticMode::ImposeAdditionalCost {
+                cost,
+                action: AdditionalCostTaxAction::CommanderTax,
+                ..
+            } => Some(cost),
+            _ => None,
+        })
+}
+
+/// CR 903.8 + CR 119.4: the commander tax a spell pays with something other
+/// than mana — `cost` once for each previous time it was cast from the command
+/// zone this game. `None` when it isn't cast from the command zone, has no such
+/// text, or has never been cast from there.
+fn commander_tax_replacement_payment(state: &GameState, spell_id: ObjectId) -> Option<AbilityCost> {
+    let origin = pending_cast_origin_zone_for(state, spell_id)
+        .or_else(|| state.objects.get(&spell_id).map(|obj| obj.zone))?;
+    if origin != Zone::Command {
+        return None;
+    }
+    let casts = state
+        .commander_cast_count
+        .get(&spell_id)
+        .copied()
+        .unwrap_or(0);
+    if casts == 0 {
+        return None;
+    }
+    match commander_tax_replacement_cost(state, spell_id)? {
+        AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed { value },
+        } => Some(AbilityCost::PayLife {
+            amount: QuantityExpr::Fixed {
+                value: value * casts as i32,
+            },
+        }),
+        _ => None,
+    }
+}
+
 /// CR 903.8: include the tax when building a cost from its printed or alternative base.
 pub(super) fn add_commander_tax(
     state: &GameState,
@@ -14752,6 +14800,11 @@ pub(super) fn add_commander_tax(
     cost: &mut ManaCost,
 ) {
     if origin != Zone::Command {
+        return;
+    }
+    // CR 903.8: a spell whose text replaces the {2} tax pays it otherwise
+    // (`commander_tax_replacement_payment`), never in mana.
+    if commander_tax_replacement_cost(state, object_id).is_some() {
         return;
     }
     let tax = super::commander::commander_tax(state, object_id);
@@ -16349,6 +16402,9 @@ pub(super) fn collect_imposed_additional_cast_costs(
     ability: &ResolvedAbility,
 ) -> Vec<AbilityCost> {
     let mut costs = Vec::new();
+    // CR 903.8 + CR 119.4: a commander tax paid with life is part of this
+    // spell's total cost, read from the spell itself.
+    costs.extend(commander_tax_replacement_payment(state, spell_id));
     // CR 604.1: O(1) presence gate — no ImposeAdditionalCost static means no imposed costs.
     if !static_kind_present(state, StaticModeKind::ImposeAdditionalCost) {
         return costs;
