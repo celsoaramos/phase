@@ -2067,6 +2067,10 @@ pub(crate) fn is_text_based_cost_prefix(lower_prefix: &str) -> bool {
         value((), tag("remove ")),
         value((), tag("reveal ")),
         value((), tag("return ")),
+        // CR 701.3d: "Unattach <attachment>" alone is a granted ability's whole
+        // cost (Blinding Powder's equipped creature has "Unattach Blinding
+        // Powder: …").
+        value((), tag("unattach ")),
     ))
     .parse(lower_prefix)
     .is_ok()
