@@ -10,18 +10,21 @@
   },
   {
    "carta": "Quicksilver Elemental",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (\"{U}: This creature gains all activated abilities of target creature until end of turn\", pagando com mana azul); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Risky Move",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (troca de controle na manutenção e a moeda); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "The Horus Heresy",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (capítulo I, controle enquanto a Saga permanece); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Thunderwave",
@@ -31,8 +34,9 @@
   },
   {
    "carta": "Aetherflux Conduit",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (energia igual ao mana gasto em cada mágica e a compra com cinquenta energias); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Key to the Archive",
@@ -41,13 +45,15 @@
   },
   {
    "carta": "Sauron, the Necromancer",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (cópia atacante do Wraith exilada no fim do turno); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Tamiyo, Compleated Sage",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (o −X que exila do cemitério um card de permanente não terreno com valor de mana X e cria uma ficha cópia dele); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Dawnhand Dissident",
@@ -63,8 +69,9 @@
   },
   {
    "carta": "Vault 13: Dweller's Journey",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (capítulo I, exílio até a Saga sair); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Thieving Varmint",
@@ -92,8 +99,9 @@
   },
   {
    "carta": "Monoxa, Midway Manager",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (palavras-chave conforme o resultado do dado); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Jeweled Lotus",
@@ -103,13 +111,15 @@
   },
   {
    "carta": "Dino DNA",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "bloqueada",
+   "motivo": "o alvo 'target creature card exiled with this artifact' é tratado como referência de contexto (sem assento de alvo), então a segunda habilidade não escolhe alvo e não cria a ficha",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Mr. House, President and CEO",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (Robot e Treasure conforme o resultado do dado); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "The Legend of Yangchen",
@@ -118,8 +128,9 @@
   },
   {
    "carta": "The Caretaker",
-   "estado": "ja_joga",
-   "motivo": "o motor publicado já joga a carta sem lacuna; falta o teste que a joga"
+   "estado": "corrigida",
+   "motivo": "o motor já jogava a carta (conjurar de graça no fim do turno depois de um dilema); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Riftmarked Knight",
@@ -198,8 +209,10 @@
   },
   {
    "carta": "Suspend Aggression",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "motivo": "o motor já jogava a carta (\"For each of those cards, its owner may play it until the end of their next turn\": cada dono joga o seu card exilado e a permissão expira); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Hulking Metamorph",
@@ -347,8 +360,10 @@
   },
   {
    "carta": "Jhoira's Timebug",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "corrigida",
+   "grupo": 4,
+   "motivo": "\"If that permanent or card has a time counter on it\": a condição de marcador se liga ao alvo permanente-ou-card suspenso (CR 115.1 + CR 608.2c)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Nalfeshnee",
@@ -810,18 +825,24 @@
   },
   {
    "carta": "Herald of Leshrac",
-   "estado": "aberta",
-   "grupo": 81
+   "estado": "bloqueada",
+   "grupo": 81,
+   "motivo": "O custo de cumulative upkeep \"Gain control of a land you don't control\" (EffectCost GainControl com escolha de terreno) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Jötun Grunt",
-   "estado": "aberta",
-   "grupo": 81
+   "estado": "bloqueada",
+   "grupo": 81,
+   "motivo": "O custo de cumulative upkeep \"Put two cards from a single graveyard on the bottom of their owner's library\" (EffectCost PutAtLibraryPosition com escolha de cards) não é pagável pela autoridade de pagamento de cumulative upkeep, então o gatilho de manutenção não é sintetizado.",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Karplusan Minotaur",
-   "estado": "aberta",
-   "grupo": 81
+   "estado": "bloqueada",
+   "grupo": 81,
+   "motivo": "O custo de cumulative upkeep \"Flip a coin\" (EffectCost FlipCoins) não é aceito pela autoridade de pagamento (supports_effect_cost_payment só cobre marcadores, mana fixa e compra), então o gatilho de manutenção não é sintetizado e nenhuma moeda é lançada.",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Varchild's War-Riders",
@@ -853,8 +874,10 @@
   },
   {
    "carta": "Hazezon, Shaper of Sand",
-   "estado": "aberta",
-   "grupo": 87
+   "estado": "corrigida",
+   "grupo": 87,
+   "motivo": "\"Desertwalk\" e as demais [subtipo de terreno]walk viram Landwalk do subtipo, e o deserto do cemitério pode ser jogado (CR 702.14a)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Runner's Bane",
@@ -865,8 +888,10 @@
   },
   {
    "carta": "Library of Lat-Nam",
-   "estado": "aberta",
-   "grupo": 87
+   "estado": "corrigida",
+   "grupo": 87,
+   "motivo": "o motor já jogava a carta (o oponente escolhe o modo); ganhou teste de motor que a joga e caso de controle",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Radiant Performer",
@@ -1192,8 +1217,10 @@
   },
   {
    "carta": "Feast of the Victorious Dead",
-   "estado": "aberta",
-   "grupo": 151
+   "estado": "corrigida",
+   "grupo": 151,
+   "motivo": "\"you gain that much life and distribute that many +1/+1 counters\": ganha vida e distribui marcadores entre as suas criaturas, conforme quantas criaturas morreram no turno (CR 601.2d)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Octomancer",
@@ -1314,8 +1341,10 @@
   },
   {
    "carta": "Armament of Nyx",
-   "estado": "aberta",
-   "grupo": 175
+   "estado": "corrigida",
+   "grupo": 175,
+   "motivo": "\"has double strike as long as it's an enchantment. Otherwise, prevent all damage that would be dealt by enchanted creature\": golpe duplo enquanto for encantamento e prevenção só no caso contrário (CR 611.3a + CR 615.1a)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Protection Racket",
@@ -1574,8 +1603,10 @@
   },
   {
    "carta": "Scythe of the Wretched",
-   "estado": "aberta",
-   "grupo": 231
+   "estado": "corrigida",
+   "grupo": 231,
+   "motivo": "\"Whenever a creature dealt damage by equipped creature this turn dies, return that card to the battlefield under your control. Attach this Equipment to that creature\": devolve a criatura e prende o equipamento nela (CR 301.5c)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Reyhan, Last of the Abzan",
@@ -1702,8 +1733,10 @@
   },
   {
    "carta": "Druid of the Emerald Grove",
-   "estado": "aberta",
-   "grupo": 252
+   "estado": "bloqueada",
+   "grupo": 252,
+   "motivo": "O ramo 10—19 da tabela de d20 (\"Put one of those cards onto the battlefield tapped and the other into your hand\") perde a segunda metade: vira um ChangeZone de ParentTarget e o outro card fica no grimório.",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Seluma, Light of Aysen",
@@ -1825,8 +1858,10 @@
   },
   {
    "carta": "Discerning Financier",
-   "estado": "aberta",
-   "grupo": 274
+   "estado": "corrigida",
+   "grupo": 274,
+   "motivo": "\"{2}{W}: Choose another player. That player gains control of target Treasure you control. You draw a card.\": a escolha de jogador exclui quem escolhe (CR 102.1 + CR 608.2d)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Helm of Kaldra",
@@ -1896,18 +1931,24 @@
   },
   {
    "carta": "Apocalypse Hydra",
-   "estado": "aberta",
-   "grupo": 288
+   "estado": "corrigida",
+   "grupo": 288,
+   "motivo": "\"If X is 5 or more, it enters with an additional X +1/+1 counters\": com X ≥ 5 entra com o dobro de marcadores (CR 614.1c)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Phyrexian Ingester",
-   "estado": "aberta",
-   "grupo": 289
+   "estado": "corrigida",
+   "grupo": 289,
+   "motivo": "\"gets +X/+Y, where X is the exiled creature card's power and Y is its toughness\": o bônus lê força e resistência do card exilado por ele (CR 607.2a)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Escape Velocity",
-   "estado": "aberta",
-   "grupo": 290
+   "estado": "corrigida",
+   "grupo": 290,
+   "motivo": "linha \"Escape—{1}{R}, Exile two other cards from your graveyard\" começando com a palavra-chave não é mais lida como nome curto da carta",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Explosion of Riches",
@@ -2249,8 +2290,10 @@
   },
   {
    "carta": "Soldevi Sage",
-   "estado": "aberta",
-   "grupo": 356
+   "estado": "corrigida",
+   "grupo": 356,
+   "motivo": "\"draw three cards, then discard one of them\": o descarte escolhe só entre os cards recém-comprados (CR 608.2c)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Game of Chaos",
@@ -2682,8 +2725,10 @@
   },
   {
    "carta": "Nightkin Ambusher",
-   "estado": "aberta",
-   "grupo": 442
+   "estado": "bloqueada",
+   "grupo": 442,
+   "motivo": "a condição 'as long as defending player has a rad counter' não é reconhecida (só 'poisoned' existe para o jogador defensor); a criatura fica imbloqueável mesmo sem radiação",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "War Historian",
@@ -2692,18 +2737,24 @@
   },
   {
    "carta": "Favorable Destiny",
-   "estado": "aberta",
-   "grupo": 444
+   "estado": "bloqueada",
+   "grupo": 444,
+   "motivo": "a condição 'its controller controls another creature' fica sem referente no caminho de estáticos (lacuna explícita do parser), então a concessão de shroud vale sempre",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Vantress Gargoyle",
-   "estado": "aberta",
-   "grupo": 445
+   "estado": "bloqueada",
+   "grupo": 445,
+   "motivo": "A restrição \"can't attack unless defending player has seven or more cards in their graveyard\" fica Unrecognized: a contagem de cemitério do jogador defensor não é avaliada contra o defensor proposto na declaração de ataque (só DefendingPlayerControls/IsMonarch têm essa âncora).",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Flowering Lumberknot",
-   "estado": "aberta",
-   "grupo": 446
+   "estado": "corrigida",
+   "grupo": 446,
+   "motivo": "\"can't attack or block unless it's paired with a creature with soulbond\": a restrição só some quando o par tem soulbond (CR 702.95b + CR 702.95e)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Arboria",
@@ -2712,13 +2763,17 @@
   },
   {
    "carta": "Goblin Goon",
-   "estado": "aberta",
-   "grupo": 448
+   "estado": "bloqueada",
+   "grupo": 448,
+   "motivo": "a comparação 'you control more creatures than defending/attacking player' não é reconhecida; a restrição fica sem efeito e a criatura ataca e bloqueia sempre",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Leviathan",
-   "estado": "aberta",
-   "grupo": 450
+   "estado": "bloqueada",
+   "grupo": 450,
+   "motivo": "O custo de ataque não-mana \"can't attack unless you sacrifice two Islands\" fica Unrecognized: o custo de declarar ataque (UnlessPay) só cobre mana.",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Deliver Unto Evil",
@@ -2781,8 +2836,10 @@
   },
   {
    "carta": "Elite Arcanist",
-   "estado": "aberta",
-   "grupo": 465
+   "estado": "corrigida",
+   "grupo": 465,
+   "motivo": "o X da ativação definido pelo texto (\"X is the mana value of the exiled card\") vira o custo {X} impresso (CR 107.3f)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Lantern Flare",
@@ -2872,8 +2929,10 @@
   },
   {
    "carta": "Ion Storm",
-   "estado": "aberta",
-   "grupo": 486
+   "estado": "bloqueada",
+   "grupo": 486,
+   "motivo": "o custo 'Remove a +1/+1 counter or a charge counter from a permanent you control' (dois tipos de marcador alternativos) não é reconhecido e a ativação falha",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
@@ -3169,8 +3228,10 @@
   },
   {
    "carta": "Graceful Reprieve",
-   "estado": "aberta",
-   "grupo": 553
+   "estado": "bloqueada",
+   "grupo": 553,
+   "motivo": "a linha de mágica 'When target creature dies this turn, …' é lida como gatilho da própria carta (modo desconhecido), sem alvo nem gatilho atrasado, então a criatura não volta",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Uvilda, Dean of Perfection",
@@ -3228,8 +3289,10 @@
   },
   {
    "carta": "Donna Noble",
-   "estado": "aberta",
-   "grupo": 564
+   "estado": "corrigida",
+   "grupo": 564,
+   "motivo": "\"Whenever Donna Noble or a creature it's paired with is dealt damage\": o gatilho cobre ela e, quando pareada, o par (CR 702.95b + CR 603.2)",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Savior of Ollenbock",
@@ -3243,8 +3306,10 @@
   },
   {
    "carta": "Overburden",
-   "estado": "aberta",
-   "grupo": 567
+   "estado": "bloqueada",
+   "grupo": 567,
+   "motivo": "o motor não registra qual jogador colocou o permanente no campo; o gatilho 'Whenever a player puts a nontoken creature onto the battlefield' fica em modo desconhecido e não dispara",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Archfiend of Spite",
@@ -3273,8 +3338,10 @@
   },
   {
    "carta": "Curse of Shaken Faith",
-   "estado": "aberta",
-   "grupo": 574
+   "estado": "bloqueada",
+   "grupo": 574,
+   "motivo": "o gatilho 'casts a spell other than the first spell they cast each turn or copies a spell' fica em modo desconhecido; o segundo feitiço do turno não causa dano",
+   "branch": "card/mf-cobertura-20261219-cel4"
   },
   {
    "carta": "Neerdiv, Devious Diver",
