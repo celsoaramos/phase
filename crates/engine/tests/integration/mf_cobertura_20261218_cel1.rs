@@ -3073,3 +3073,92 @@ fn mr_house_makes_robots_and_treasure_by_the_die_result() {
     }
     assert!(seen.contains(&6) && seen.iter().any(|r| *r < 4), "{seen:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Sauron, the Necromancer — "Whenever Sauron attacks, exile target creature
+// card from your graveyard. Create a tapped and attacking token that's a copy
+// of that card, except it's a 3/3 black Wraith with menace. At the beginning
+// of the next end step, exile that token unless Sauron is your Ring-bearer."
+// ---------------------------------------------------------------------------
+
+const SAURON_THE_NECROMANCER: &str = "Menace\nWhenever Sauron attacks, exile target creature card from your graveyard. Create a tapped and attacking token that's a copy of that card, except it's a 3/3 black Wraith with menace. At the beginning of the next end step, exile that token unless Sauron is your Ring-bearer.";
+
+/// Sauron ataca; o cemitério de P0 tem um "Gigante" 6/6 se `with_card`.
+/// Devolve (ficha atacando 3/3 Wraith ao fim do combate, ficha ainda existe
+/// depois da etapa final, zona do Gigante).
+fn sauron(with_card: bool) -> (bool, bool, Option<Zone>) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sauron = s
+        .add_creature_from_oracle(P0, "Sauron, the Necromancer", 4, 4, SAURON_THE_NECROMANCER)
+        .id();
+    let giant = with_card.then(|| s.add_creature_to_graveyard(P0, "Gigante", 6, 6).id());
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(sauron, AttackTarget::Player(P1))])
+        .expect("ataca");
+    if let Some(g) = giant {
+        drive_preferring(&mut runner, g);
+    } else {
+        resolve_stack(&mut runner);
+    }
+    let token_now = {
+        let st = runner.state();
+        st.battlefield.iter().any(|id| {
+            let o = &st.objects[id];
+            o.is_token
+                && o.name == "Gigante"
+                && o.tapped
+                && (o.power, o.toughness) == (Some(3), Some(3))
+                && o.card_types.subtypes.iter().any(|t| t == "Wraith")
+                && st
+                    .combat
+                    .as_ref()
+                    .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == *id))
+        })
+    };
+    // Passa o combate (sem bloqueios) até a etapa final e resolve o gatilho
+    // atrasado.
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::End && st.stack.is_empty() && st.delayed_triggers.is_empty() {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueios");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let a = engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação");
+                runner.act(a).expect("ação aceita");
+            }
+        }
+    }
+    let st = runner.state();
+    let token_after = st
+        .battlefield
+        .iter()
+        .any(|id| st.objects[id].is_token && st.objects[id].name == "Gigante");
+    (token_now, token_after, giant.map(|g| st.objects[&g].zone))
+}
+
+/// CR 508.4 + CR 707.9b + CR 603.7a: a cópia entra virada e atacando como
+/// Espectro 3/3; sem Sauron ser o Portador do Anel, é exilada na etapa final.
+#[test]
+fn sauron_raises_an_attacking_wraith_that_leaves_at_end_step() {
+    assert_eq!(sauron(true), (true, false, Some(Zone::Exile)));
+}
+
+/// Controle: sem card de criatura no cemitério, nenhuma ficha.
+#[test]
+fn sauron_without_a_creature_card_raises_nothing() {
+    assert_eq!(sauron(false), (false, false, None));
+}
