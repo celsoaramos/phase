@@ -42101,14 +42101,26 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         // belongs to the announced target, not the source's controller (the
         // self-or-others scheme class; mirrors the FlipCoin `flipper` arm).
         // The bare lowering leaves `chooser = You`; only a genuine TARGETED
-        // player subject overrides it. Untargeted choosers ("an opponent
-        // chooses", "that player chooses") keep the default — separate
-        // pre-existing gaps, deliberately out of scope here.
+        // player subject overrides it here.
         Effect::Choose { chooser, .. }
             if *chooser == ControllerRef::You && subject.target.is_some() =>
         {
             if let Some(mapped) = targeted_chooser_for_subject(subject) {
                 *chooser = mapped;
+            }
+        }
+        // CR 608.2d + CR 608.2c: an untargeted "that player chooses …" names a
+        // player the ability already knows — the trigger event's player ("deals
+        // combat damage to a player, … that player chooses a card name", Sphinx
+        // Ambassador) or a player the chain declared — so the choice is theirs.
+        // "an opponent chooses" (no fixed player) keeps the default.
+        Effect::Choose { chooser, .. } if *chooser == ControllerRef::You => {
+            match &subject_filter {
+                TargetFilter::TriggeringPlayer => *chooser = ControllerRef::TriggeringPlayer,
+                TargetFilter::DeclaredPlayer { group } => {
+                    *chooser = ControllerRef::DeclaredPlayer { group: *group }
+                }
+                _ => {}
             }
         }
         // CR 122.1: "target player gets a poison counter" — inject subject target
@@ -57021,6 +57033,70 @@ fn search_result_reveal_guard(
     is_search_result_delivery(&delivery).then_some((condition, body))
 }
 
+/// CR 608.2c + CR 701.23a: "If you searched for <card description>, <deliver the
+/// found card>" after a search that delivers nothing itself (Sphinx Ambassador:
+/// "search that player's library for a card, then that player chooses a card
+/// name. If you searched for a creature card that doesn't have that name, you
+/// may put it onto the battlefield under your control"). The guard reads the
+/// delivery's own found-card target.
+///
+/// Between the search and the guard only choices may stand: they name no
+/// object, so the found card stays the chain's referent. Declines a search with
+/// an intrinsic or follow-up delivery, a conditional or scoped search, and any
+/// body that is not a delivery of exactly the found card.
+/// CR 608.2c + CR 701.23a: the search-outcome guards of the chunk loop — the
+/// reveal-outcome guard of a revealing search, else the found-card guard of a
+/// deliveryless one. Kept out of line so the hot chunk loop holds one call.
+#[inline(never)]
+fn search_result_outcome_guard(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<(AbilityCondition, String)> {
+    search_result_reveal_guard(text, clauses, ctx)
+        .or_else(|| search_result_searched_for_guard(text, clauses, ctx))
+}
+
+fn search_result_searched_for_guard(
+    text: &str,
+    clauses: &[ClauseIr],
+    ctx: &ParseContext,
+) -> Option<(AbilityCondition, String)> {
+    let search = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.parsed.effect, Effect::Choose { .. }))?;
+    let intervening_are_plain_choices = clauses
+        .iter()
+        .rev()
+        .take_while(|clause| !std::ptr::eq(*clause, search))
+        .all(|clause| clause.condition.is_none() && clause.parsed.condition.is_none());
+    if !intervening_are_plain_choices
+        || !matches!(search.parsed.effect, Effect::SearchLibrary { .. })
+        || !matches!(
+            search.disposition,
+            ClauseDisposition::Emit {
+                intrinsic: None,
+                followup: None
+            }
+        )
+        || search.condition.is_some()
+        || search.parsed.condition.is_some()
+        || search.parsed.sub_ability.is_some()
+        || search.parsed.multi_target.is_some()
+        || search.multi_target.is_some()
+        || search.player_scope.is_some()
+        || search.repeat_for.is_some()
+    {
+        return None;
+    }
+    let (guard, body) = conditions::split_leading_conditional(text)?;
+    let condition = conditions::parse_you_searched_for_condition(&guard)?;
+    let mut trial = ctx.clone_throwaway();
+    let delivery = lower_clause_ast(parse_clause_ast(&body, &mut trial), &mut trial, &body);
+    is_search_result_delivery(&delivery).then_some((condition, body))
+}
+
 /// Parse an effect chain into its IR. A thin wrapper around
 /// [`parse_effect_chain_ir_body`] so every one of its return paths passes
 /// through the per-opponent choice tail rule
@@ -59665,9 +59741,10 @@ fn parse_effect_chain_ir_body(
         } else {
             (condition, text)
         };
-        // CR 608.2c + CR 701.23a + CR 701.20a: a revealing search's reveal-outcome guard.
+        // CR 608.2c + CR 701.23a + CR 701.20a: a revealing search's reveal-outcome
+        // guard, or a deliveryless search's found-card guard.
         let (condition, text) = if condition.is_none() {
-            match search_result_reveal_guard(&text, builder.clauses(), ctx) {
+            match search_result_outcome_guard(&text, builder.clauses(), ctx) {
                 Some((cond, body)) => (Some(cond), body),
                 None => (None, text),
             }

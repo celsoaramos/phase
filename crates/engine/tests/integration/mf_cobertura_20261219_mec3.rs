@@ -256,3 +256,111 @@ fn twist_allegiance_with_empty_own_board_only_takes() {
         vec![(P0, true, true), (P0, true, true)]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Sphinx Ambassador
+// ---------------------------------------------------------------------------
+
+const SPHINX_AMBASSADOR: &str = "Flying\nWhenever this creature deals combat damage to a player, search that player's library for a card, then that player chooses a card name. If you searched for a creature card that doesn't have that name, you may put it onto the battlefield under your control. Then that player shuffles.";
+
+/// O Sphinx Ambassador de P0 ataca P1 e causa dano. P0 busca na biblioteca de
+/// P1 o card `wanted` (entre "Grizzly Bears", criatura, e "Island", terreno),
+/// P1 nomeia `named` e P0 aceita colocar o card. Devolve (zona, controlador)
+/// do card buscado e quem fez a escolha de nome.
+fn sphinx_ambassador(wanted: &str, named: &str) -> (Zone, PlayerId, Option<PlayerId>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    let sphinx = s
+        .add_creature_from_oracle(P0, "Sphinx Ambassador", 5, 5, SPHINX_AMBASSADOR)
+        .id();
+    let bears = s
+        .add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+        .id();
+    let island = s.add_land_to_library_top(P1, "Island").id();
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let target = if wanted == "Grizzly Bears" {
+        bears
+    } else {
+        island
+    };
+    let mut runner = s.build();
+    runner.state_mut().all_card_names = ["Grizzly Bears", "Island", "Lightning Bolt"]
+        .map(String::from)
+        .into();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(sphinx, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("declara o ataque");
+    let mut namer = None;
+    for _ in 0..80 {
+        let waiting = runner.state().waiting_for.clone();
+        if std::env::var("MF_DEBUG").is_ok() {
+            println!("WAIT {waiting:?}");
+        }
+        let action = match &waiting {
+            WaitingFor::GameOver { .. } => break,
+            WaitingFor::Priority { .. } if runner.state().phase == Phase::End => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: Vec::new(),
+            },
+            WaitingFor::NamedChoice { player, .. } => {
+                namer = Some(*player);
+                GameAction::ChooseOption {
+                    choice: named.to_string(),
+                }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                if std::env::var("MF_DEBUG").is_ok() {
+                    println!("ACTIONS {actions:?}");
+                }
+                // A busca escolhe o card pedido; a ação opcional é aceita.
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("ObjectId({})", target.0)))
+                    .or_else(|| {
+                        actions.iter().find(|a| {
+                            matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("uma ação legal")
+            }
+        };
+        runner.act(action).expect("a ação é aceita");
+    }
+    let obj = &runner.state().objects[&target];
+    (obj.zone, obj.controller, namer)
+}
+
+/// CR 608.2c + CR 201.2: P1 nomeia outra carta — a criatura buscada entra sob
+/// o controle de P0, e quem nomeou foi P1.
+#[test]
+fn sphinx_ambassador_steals_a_creature_with_another_name() {
+    assert_eq!(
+        sphinx_ambassador("Grizzly Bears", "Lightning Bolt"),
+        (Zone::Battlefield, P0, Some(P1))
+    );
+}
+
+/// Controle: P1 nomeia exatamente a criatura buscada — ela fica na
+/// biblioteca de P1.
+#[test]
+fn sphinx_ambassador_named_creature_stays_in_library() {
+    assert_eq!(
+        sphinx_ambassador("Grizzly Bears", "Grizzly Bears"),
+        (Zone::Library, P1, Some(P1))
+    );
+}
+
+/// Controle: um card que não é criatura nunca entra, mesmo com outro nome.
+#[test]
+fn sphinx_ambassador_noncreature_stays_in_library() {
+    assert_eq!(
+        sphinx_ambassador("Island", "Lightning Bolt"),
+        (Zone::Library, P1, Some(P1))
+    );
+}

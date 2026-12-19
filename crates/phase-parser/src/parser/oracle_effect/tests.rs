@@ -104087,6 +104087,104 @@ fn coordinated_exchange_with_that_opponent_reads_the_mass_clause_target() {
     );
 }
 
+/// CR 608.2c + CR 701.23a + CR 201.2: "If you searched for <card description>"
+/// tests the found card; the optional name relation composes `HasChosenName`
+/// (negated for "that doesn't have that name").
+#[test]
+fn searched_for_guard_tests_the_found_card() {
+    let creature = || {
+        TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Creature],
+            ..Default::default()
+        })
+    };
+    let cases = [
+        ("If you searched for a creature card", creature()),
+        (
+            "If you searched for a creature card that doesn't have that name",
+            TargetFilter::And {
+                filters: vec![
+                    creature(),
+                    TargetFilter::Not {
+                        filter: Box::new(TargetFilter::HasChosenName),
+                    },
+                ],
+            },
+        ),
+        (
+            "If you searched for a creature card with that name",
+            TargetFilter::And {
+                filters: vec![creature(), TargetFilter::HasChosenName],
+            },
+        ),
+    ];
+    for (guard, expected) in cases {
+        let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) =
+            conditions::parse_you_searched_for_condition(guard)
+        else {
+            panic!("{guard}: expected a found-card predicate");
+        };
+        assert_eq!(filter, expected, "{guard}");
+    }
+    // Reach guard: another verb, or a description with unparsed text, declines.
+    assert!(
+        conditions::parse_you_searched_for_condition("If you revealed a creature card").is_none()
+    );
+    assert!(conditions::parse_you_searched_for_condition(
+        "If you searched for a creature card and it's your turn"
+    )
+    .is_none());
+}
+
+/// CR 608.2d + CR 608.2c: an untargeted "that player chooses …" in a damage
+/// trigger hands the choice to the damaged player; a deliveryless search
+/// followed by a found-card guard keeps no unconditional delivery (Sphinx
+/// Ambassador).
+#[test]
+fn sphinx_ambassador_search_choose_and_guarded_delivery() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever this creature deals combat damage to a player, search that player's library for a card, then that player chooses a card name. If you searched for a creature card that doesn't have that name, you may put it onto the battlefield under your control. Then that player shuffles.",
+        "Sphinx Ambassador",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Sphinx".to_string()],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(matches!(&*execute.effect, Effect::SearchLibrary { .. }));
+    let choose = execute.sub_ability.as_deref().expect("the name choice");
+    assert!(
+        matches!(
+            &*choose.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::CardName { .. },
+                chooser: ControllerRef::TriggeringPlayer,
+                ..
+            }
+        ),
+        "got {:#?}",
+        choose.effect
+    );
+    let put = choose.sub_ability.as_deref().expect("the guarded delivery");
+    assert!(matches!(
+        &*put.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert!(put.optional);
+    assert!(matches!(
+        put.condition,
+        Some(AbilityCondition::TargetMatchesFilter { .. })
+    ));
+    let shuffle = put.sub_ability.as_deref().expect("the shuffle");
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
+}
+
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name
 /// over the whole clause — the subject is bound, the verb is the gap (Malik, Grim
 /// Manipulator's ETB).

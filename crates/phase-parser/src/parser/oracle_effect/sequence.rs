@@ -452,12 +452,28 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         .parse(input)
     }
 
+    // CR 608.2c + CR 701.23a: a leading found-card guard ("If you searched for
+    // a creature card …, you may put it onto the battlefield") owns the delivery.
+    fn parse_searched_for_guarded_put(
+        input: &str,
+    ) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+        let (input, _) = (
+            tag("if you searched for "),
+            is_not(",."),
+            tag(", "),
+            opt(tag("you may ")),
+        )
+            .parse(input)?;
+        value((), parse_search_result_put_onto_battlefield_restatement).parse(input)
+    }
+
     let bare = strip_search_result_subject(lower.trim().trim_end_matches('.'));
     parse_clause(bare).is_ok()
         || nom_primitives::scan_at_word_boundaries(lower, |input| {
             parse_clause(strip_search_result_subject(input))
         })
         .is_some()
+        || nom_primitives::scan_at_word_boundaries(lower, parse_searched_for_guarded_put).is_some()
 }
 
 /// CR 608.2c: a later "put/shuffle the chosen … and the rest …" instruction owns where the found cards go.
