@@ -472,3 +472,99 @@ fn rex_ignores_an_exiled_card_without_a_brain_counter() {
     let runner = scenario.build();
     assert_eq!(gain_life_index(&runner, rex), None);
 }
+
+// ---------------------------------------------------------------------------
+// Primeval Spawn — "If this creature would enter and it wasn't cast or no mana
+// was spent to cast it, exile it instead."
+// ---------------------------------------------------------------------------
+
+const PRIMEVAL_SPAWN_ENTRY: &str =
+    "If this creature would enter and it wasn't cast or no mana was spent to cast it, exile it instead.";
+
+#[test]
+fn primeval_spawn_entry_line_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Primeval Spawn",
+        &[],
+        &["Creature"],
+        &["Avatar"],
+        PRIMEVAL_SPAWN_ENTRY,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// Casts the Spawn from hand with mana cost `generic` (paid with that much
+/// colorless). Returns the Spawn's zone afterwards.
+fn primeval_spawn_cast(generic: u32) -> Zone {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spawn = scenario
+        .add_creature_to_hand_from_oracle(P0, "Primeval Spawn", 10, 10, PRIMEVAL_SPAWN_ENTRY)
+        .with_mana_cost(engine::types::mana::ManaCost::generic(generic))
+        .id();
+    let mut runner = scenario.build();
+    give_mana(&mut runner, &vec![ManaType::Colorless; generic as usize]);
+    let card_id = runner.state().objects[&spawn].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spawn,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast the Spawn");
+    answer_prompts(&mut runner);
+    runner.state().objects[&spawn].zone
+}
+
+/// Control: cast with mana spent, it stays on the battlefield.
+#[test]
+fn primeval_spawn_cast_with_mana_stays() {
+    assert_eq!(primeval_spawn_cast(3), Zone::Battlefield);
+}
+
+/// Cast with no mana spent (it costs nothing here): exiled instead.
+#[test]
+fn primeval_spawn_cast_without_mana_is_exiled() {
+    assert_eq!(primeval_spawn_cast(0), Zone::Exile);
+}
+
+/// Put onto the battlefield without being cast (reanimated): exiled instead.
+#[test]
+fn primeval_spawn_reanimated_is_exiled() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spawn = scenario
+        .add_creature_to_graveyard(P0, "Primeval Spawn", 10, 10)
+        .from_oracle_text(PRIMEVAL_SPAWN_ENTRY)
+        .id();
+    let zombify = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Zombify",
+            false,
+            "Return target creature card from your graveyard to the battlefield.",
+        )
+        .with_mana_cost(engine::types::mana::ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&zombify].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: zombify,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast Zombify");
+    answer_prompts(&mut runner);
+    assert_eq!(runner.state().objects[&zombify].zone, Zone::Graveyard, "Zombify resolved");
+    assert_eq!(runner.state().objects[&spawn].zone, Zone::Exile);
+}
+
+#[test]
+fn primeval_spawn_full_card_has_no_coverage_gaps() {
+    let full = "If this creature would enter and it wasn't cast or no mana was spent to cast it, exile it instead.\nVigilance, trample, lifelink\nWhen this creature leaves the battlefield, exile the top ten cards of your library. You may cast any number of spells with total mana value 10 or less from among them without paying their mana costs.";
+    let gaps = gaps_with_subtypes("Primeval Spawn", &["Vigilance", "Trample", "Lifelink"], &["Creature"], &["Avatar"], full);
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
