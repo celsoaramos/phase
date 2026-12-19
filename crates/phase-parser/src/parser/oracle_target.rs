@@ -9826,6 +9826,26 @@ fn parse_mana_value_suffix_with_referent(
                 .filter(|(after, _)| after.trim().is_empty())
                 .map(|(_, qty)| QuantityExpr::Ref { qty })
                 .or_else(|| {
+                    // CR 608.2c + CR 202.3: "equal to that number" / "equal to
+                    // the number" names the number chosen by an earlier
+                    // instruction of this resolution ("Choose a number. Destroy
+                    // all ... with mana value equal to that number"), recorded
+                    // as `ChosenAttribute::Number` and read by `ChosenNumber`.
+                    // The bare anaphor must be the whole phrase, so "the number
+                    // of ..." still reaches the count grammar below.
+                    value(
+                        QuantityRef::ChosenNumber,
+                        alt((
+                            tag::<_, _, OracleError<'_>>("that number"),
+                            tag("the number"),
+                        )),
+                    )
+                    .parse(phrase)
+                    .ok()
+                    .filter(|(after, _)| after.is_empty())
+                    .map(|(_, qty)| QuantityExpr::Ref { qty })
+                })
+                .or_else(|| {
                     crate::parser::oracle_quantity::parse_cda_quantity_with_context(
                         phrase,
                         &mut ctx.clone_player_antecedents(),

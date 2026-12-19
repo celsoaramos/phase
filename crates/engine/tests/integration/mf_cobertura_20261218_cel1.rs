@@ -4219,3 +4219,107 @@ fn primeval_spawn_leaving_exiles_ten_and_casts_from_them() {
     );
     assert_eq!(life(&runner, P0), 25);
 }
+
+// ---------------------------------------------------------------------------
+// Void — "Choose a number. Destroy all artifacts and creatures with mana value
+// equal to that number. Then target player reveals their hand and discards all
+// nonland cards with mana value equal to the number." (CR 608.2c + CR 202.3)
+// ---------------------------------------------------------------------------
+
+const VOID: &str = "Choose a number. Destroy all artifacts and creatures with mana value equal to that number. Then target player reveals their hand and discards all nonland cards with mana value equal to the number.";
+
+fn generic(n: u32) -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: n,
+    }
+}
+
+/// P1 tem em jogo criaturas de valor 2 e 3 e um artefato de valor 2; na mão,
+/// mágicas de valor 2 e 3 e um terreno. P0 conjura `text` mirando P1 e escolhe
+/// `number`. Devolve (zonas: criatura 2, criatura 3, artefato 2, mágica 2,
+/// mágica 3, terreno).
+fn void_resolves(text: &str, number: &str) -> [Zone; 6] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let void = s
+        .add_spell_to_hand_from_oracle(P0, "Void", false, text)
+        .with_mana_cost(free())
+        .id();
+    let bear = s
+        .add_creature_from_oracle(P1, "Urso", 2, 2, "")
+        .with_mana_cost(generic(2))
+        .id();
+    let ogre = s
+        .add_creature_from_oracle(P1, "Ogro", 3, 3, "")
+        .with_mana_cost(generic(3))
+        .id();
+    let relic = s
+        .add_artifact_from_oracle(P1, "Relíquia", "")
+        .with_mana_cost(generic(2))
+        .id();
+    let two = s
+        .add_spell_to_hand(P1, "Dois", true)
+        .with_mana_cost(generic(2))
+        .id();
+    let three = s
+        .add_spell_to_hand(P1, "Três", true)
+        .with_mana_cost(generic(3))
+        .id();
+    let land = s.add_land_to_hand(P1, "Pântano").id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, void), "conjura a Void");
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::ChooseOption { choice } if choice == number))
+                    .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("Player(PlayerId(1))")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    [zone(bear), zone(ogre), zone(relic), zone(two), zone(three), zone(land)]
+}
+
+/// CR 608.2c: o número escolhido vale para as duas instruções seguintes.
+#[test]
+fn void_destroys_and_discards_only_the_chosen_mana_value() {
+    assert_eq!(
+        void_resolves(VOID, "2"),
+        [
+            Zone::Graveyard,
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Zone::Hand,
+            Zone::Hand,
+        ]
+    );
+}
+
+/// Controle: escolher 3 troca o que sai, e o terreno nunca é descartado.
+#[test]
+fn void_with_another_number_hits_the_other_cards() {
+    assert_eq!(
+        void_resolves(VOID, "3"),
+        [
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Battlefield,
+            Zone::Hand,
+            Zone::Graveyard,
+            Zone::Hand,
+        ]
+    );
+}
