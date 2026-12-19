@@ -58,7 +58,6 @@
    "cartas": [
     "Akroma, Vision of Ixidor",
     "Chief Montgomery Scott",
-    "Illusionist's Gambit",
     "Signal the Clans",
     "Spelltwine",
     "C.A.M.P.",
@@ -83,9 +82,7 @@
    "sem_frase": true,
    "exemplo": "Effect:fan_out_control_boundary",
    "cartas": [
-    "Seize the Spotlight",
-    "Scrambleverse",
-    "Inniaz, the Gale Force"
+    "Scrambleverse"
    ],
    "tambem_em": []
   },
@@ -95,15 +92,6 @@
    "exemplo": "As ~ enters, note your life total.",
    "cartas": [
     "Sigarda's Splendor"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 8,
-   "frase": "otherwise",
-   "exemplo": "Otherwise",
-   "cartas": [
-    "Scriv, the Obligator"
    ],
    "tambem_em": []
   },
@@ -554,15 +542,6 @@
    "exemplo": "Spell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.",
    "cartas": [
     "Talent of the Telepath"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 64,
-   "frase": "T' loyalty abilities you activate cost an additional [+N] to activate",
-   "exemplo": "Planeswalkers' loyalty abilities you activate cost an additional [+1] to activate.",
-   "cartas": [
-    "Carth the Lion"
    ],
    "tambem_em": []
   },
@@ -1149,15 +1128,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 140,
-   "frase": "each player chooses a party from among T they control, then sacrifices the rest",
-   "exemplo": "Each player chooses a party from among creatures they control, then sacrifices the rest.",
-   "cartas": [
-    "Stick Together"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 141,
    "frase": "each T you cast has emerge. the emerge cost is equal to its mana cost",
    "exemplo": "Each creature spell you cast has emerge. The emerge cost is equal to its mana cost.",
@@ -1307,15 +1277,6 @@
    "exemplo": "if it isn't being declared as an attacker, you may draw a card",
    "cartas": [
     "Verity Circle"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 161,
-   "frase": "if N is N or more, do all of the above",
-   "exemplo": "If X is 4 or more, do all of the above.",
-   "cartas": [
-    "Multiple Choice"
    ],
    "tambem_em": []
   },
@@ -1563,15 +1524,6 @@
    "exemplo": "repeat this process for instant cards with mana values 2 and 1",
    "cartas": [
     "Firemind's Foresight"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 196,
-   "frase": "return that card to your hand unless target opponent has ~ deal N damage to them",
-   "exemplo": "return that card to your hand unless target opponent has ~ deal 3 damage to them (unless: target opponent has ~ deal 3 damage to them)",
-   "cartas": [
-    "Pia's Revolution"
    ],
    "tambem_em": []
   },
@@ -2103,15 +2055,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 260,
-   "frase": "[−N]: exchange your hand and library, then shuffle. you get an emblem with \"you have no maximum hand size.\"",
-   "exemplo": "[−10]: Exchange your hand and library, then shuffle. You get an emblem with \"You have no maximum hand size.\"",
-   "cartas": [
-    "Mordenkainen"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 262,
    "frase": "[−N]: you get an emblem with \"{M}, sacrifice a T: you gain N life and draw N cards, where N is the sacrificed T's power.\"",
    "exemplo": "[−8]: You get an emblem with \"{1}{B}, Sacrifice a creature: You gain X life and draw X cards, where X is the sacrificed creature's power.\"",
@@ -2607,15 +2550,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 320,
-   "frase": "choose a noncreature, nonland card from among them and copy it",
-   "exemplo": "Choose a noncreature, nonland card from among them and copy it",
-   "cartas": [
-    "Capricious Hellraiser"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 321,
    "frase": "choose a nonlegendary T that saddled it this turn",
    "exemplo": "choose a nonlegendary creature that saddled it this turn",
@@ -2760,24 +2694,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 337,
-   "frase": "craft with a T, a T, a T, and a T {M}",
-   "exemplo": "Craft with a Dinosaur, a Merfolk, a Pirate, and a Vampire {4}",
-   "cartas": [
-    "Throne of the Grim Captain"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 338,
-   "frase": "craft with N or more nonlands with activated abilities {M}",
-   "exemplo": "Craft with four or more nonlands with activated abilities {8}{U}",
-   "cartas": [
-    "The Enigma Jewel"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 339,
    "frase": "create a black T token with power equal to that card's power and toughness equal to that card's toughness",
    "exemplo": "Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness",
@@ -2877,15 +2793,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 350,
-   "frase": "destroy N of them chosen at random",
-   "exemplo": "Destroy one of them chosen at random",
-   "cartas": [
-    "Chaos Defiler"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 351,
    "frase": "destroy target T attached to it",
    "exemplo": "destroy target Equipment attached to it",
@@ -2909,15 +2816,6 @@
    "exemplo": "discard a card unless a permanent entered the battlefield face down under your control this turn or you turned a permanent face up this turn (unless: a permanent entered the battlefield face down under your control this turn or you turned a permanent face up this turn)",
    "cartas": [
     "Oblivious Bookworm"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 354,
-   "frase": "discard all cards from their hand",
-   "exemplo": "discard all cards from their hand",
-   "cartas": [
-    "Khorvath's Fury"
    ],
    "tambem_em": []
   },
@@ -2981,15 +2879,6 @@
    "exemplo": "draw cards equal to its total toxic value",
    "cartas": [
     "Goliath Hatchery"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 362,
-   "frase": "draw N cards for each flip",
-   "exemplo": "draw two cards for each flip",
-   "cartas": [
-    "Squee's Revenge"
    ],
    "tambem_em": []
   },
@@ -4476,15 +4365,6 @@
    "exemplo": "When ~ leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.",
    "cartas": [
     "Realm Razer"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 551,
-   "frase": "when a player doesn't pay ~'s cumulative upkeep, that player exiles all cards from their library",
-   "exemplo": "When a player doesn't pay ~'s cumulative upkeep, that player exiles all cards from their library.",
-   "cartas": [
-    "Thought Lash"
    ],
    "tambem_em": []
   },
