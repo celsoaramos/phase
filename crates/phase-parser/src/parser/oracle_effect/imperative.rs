@@ -20181,8 +20181,10 @@ fn try_parse_roll_dice_and_ignore(lower: &str) -> Option<ImperativeFamilyAst> {
         .parse(tail)
         .ok()?;
     let (count, sides) = match try_parse_roll_die_sides_with_rest(head) {
-        // "roll a d20" / "roll a d20 for each <quantity>": one die per counted unit.
-        Some((sides, rest)) if rest.trim().is_empty() => (QuantityExpr::Fixed { value: 1 }, sides),
+        // CR 706.6: a single die leaves nothing to ignore, so "roll a d20 and
+        // ignore the lower roll" is not this instruction.
+        Some((_, rest)) if rest.trim().is_empty() => return None,
+        // "roll a d20 for each <quantity>": one die per counted unit.
         Some((sides, rest)) => {
             let (clause, _) = tag::<_, _, OracleError<'_>>(" for each ")
                 .parse(rest)

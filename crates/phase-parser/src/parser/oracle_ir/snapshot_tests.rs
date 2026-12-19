@@ -749,15 +749,14 @@ fn trigger_die_table_scanner_preserves_non_table_and_unsupported_rows() {
     let OracleNodeIr::Trigger(TriggerNodeIr::Parsed(mastiff)) = &mastiff_ir.items[0].node else {
         panic!("expected a native parsed Iron Mastiff trigger");
     };
+    // CR 706.6: one d20 per attacked player keeping only the highest is a
+    // supported roll, so it consumes its result table.
     assert!(
-        !mastiff.has_terminal_roll_die(),
-        "unsupported multi-player roll must not consume a result table"
+        mastiff.has_terminal_roll_die(),
+        "the per-player roll keeping the highest consumes its result table"
     );
-    assert_eq!(mastiff_ir.items.len(), 4);
-    assert!(mastiff_ir.items[1..]
-        .iter()
-        .all(|item| matches!(item.node, OracleNodeIr::Unsupported { .. })));
-    assert_eq!(mastiff_lowered.abilities.len(), 3);
+    assert_eq!(mastiff_ir.items.len(), 1);
+    assert!(mastiff_lowered.abilities.is_empty());
 }
 
 /// ISSUES #17: the swallow audit's findings must live in the doc IR's diagnostics
