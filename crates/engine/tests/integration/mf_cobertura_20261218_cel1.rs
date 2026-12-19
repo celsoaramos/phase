@@ -3016,3 +3016,60 @@ fn vault_13_chapter_one_exiles_until_the_saga_leaves() {
 fn vault_13_exiled_card_returns_when_the_saga_leaves() {
     assert_eq!(vault_13(true), Zone::Battlefield);
 }
+
+// ---------------------------------------------------------------------------
+// Mr. House, President and CEO — "Whenever you roll a 4 or higher, create a
+// 3/3 colorless Robot artifact creature token. If you rolled 6 or higher,
+// instead create that token and a Treasure token. / {4}, {T}: Roll a six-sided
+// die plus an additional six-sided die for each mana from Treasures spent to
+// activate this ability."
+// ---------------------------------------------------------------------------
+
+const MR_HOUSE: &str = "Whenever you roll a 4 or higher, create a 3/3 colorless Robot artifact creature token. If you rolled 6 or higher, instead create that token and a Treasure token.\n{4}, {T}: Roll a six-sided die plus an additional six-sided die for each mana from Treasures spent to activate this ability.";
+
+/// CR 706.2 + CR 603.2: pagando sem Tesouros rola um dado; com 4+ cria um Robô
+/// 3/3, e com 6 cria também um Tesouro. Testa várias partidas.
+#[test]
+fn mr_house_makes_robots_and_treasure_by_the_die_result() {
+    use engine::types::events::GameEvent;
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..30u64 {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        let house = s
+            .add_creature_from_oracle(P0, "Mr. House, President and CEO", 0, 4, MR_HOUSE)
+            .id();
+        let mut runner = s.build();
+        {
+            use rand::SeedableRng;
+            runner.state_mut().rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+        }
+        give_mana(&mut runner, 0, &[ManaType::Colorless; 4]);
+        let outcome = runner.activate(house, 0).resolve();
+        let rolls: Vec<u8> = outcome
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                GameEvent::DieRolled { result, .. } => *result,
+                _ => None,
+            })
+            .collect();
+        resolve_stack(&mut runner);
+        assert_eq!(rolls.len(), 1, "sem Tesouros, um dado só");
+        let r = rolls[0];
+        seen.insert(r);
+        let st = runner.state();
+        let tokens = |name: &str| {
+            st.battlefield
+                .iter()
+                .filter(|id| st.objects[*id].is_token && st.objects[*id].name.contains(name))
+                .count()
+        };
+        assert_eq!(
+            (tokens("Robot"), tokens("Treasure")),
+            (usize::from(r >= 4), usize::from(r >= 6)),
+            "resultado {r}"
+        );
+    }
+    assert!(seen.contains(&6) && seen.iter().any(|r| *r < 4), "{seen:?}");
+}
