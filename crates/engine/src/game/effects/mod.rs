@@ -23556,6 +23556,18 @@ fn optional_instruction_is_infeasible(
                 target,
             )
         }
+        // CR 608.2d: "you may return a nonland permanent you control to its
+        // owner's hand" (Rescuer Sphinx) is impossible with no eligible
+        // permanent. Hydrate event-context targets first, exactly as
+        // resolution does.
+        Effect::Bounce {
+            target: TargetFilter::Typed(_),
+            selection: crate::types::ability::BounceSelection::AtResolution,
+            ..
+        } => {
+            let effective = hydrate_event_context_targets(state, ability);
+            bounce::optional_untargeted_return_is_infeasible(state, effective.as_ref())
+        }
         // CR 608.2d + CR 400.7: "you may return this card from your graveyard to
         // the battlefield" is impossible once the source can no longer move.
         // Hydrate event-context targets first, exactly as resolution does.
