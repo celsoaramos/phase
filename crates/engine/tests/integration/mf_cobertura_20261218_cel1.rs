@@ -1306,3 +1306,41 @@ fn wurmquake_creates_another_token_per_poisoned_opponent() {
 fn wurmquake_creates_one_token_without_a_poisoned_opponent() {
     assert_eq!(wurmquake(2), vec![(2, 2)]);
 }
+
+/// Capítulo II de Vault 12: The Necropolis, como mágica.
+const VAULT_12_CHAPTER_II: &str = "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of rad counters among players.";
+
+/// P0 tem `mine` marcadores de radiação e P1 tem `theirs`; devolve quantas
+/// fichas Zombie Mutant P0 cria.
+fn vault_12_chapter_ii(mine: u32, theirs: u32) -> usize {
+    use engine::types::player::PlayerCounterKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vault 12: The Necropolis", false, VAULT_12_CHAPTER_II)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[0].add_player_counters(&PlayerCounterKind::Rad, mine);
+    runner.state_mut().players[1].add_player_counters(&PlayerCounterKind::Rad, theirs);
+    assert!(try_cast(&mut runner, spell), "conjura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Zombie"))
+        .count()
+}
+
+/// CR 122.1: X soma os marcadores de radiação de todos os jogadores (1 + 2).
+#[test]
+fn vault_12_counts_rad_counters_among_all_players() {
+    assert_eq!(vault_12_chapter_ii(1, 2), 3);
+}
+
+/// Controle: sem radiação, nenhuma ficha.
+#[test]
+fn vault_12_creates_nothing_without_rad_counters() {
+    assert_eq!(vault_12_chapter_ii(0, 0), 0);
+}
