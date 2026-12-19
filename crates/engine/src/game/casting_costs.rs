@@ -19286,6 +19286,17 @@ fn finalize_cast_with_phyrexian_choices_inner(
             ));
         }
     }
+    // CR 702.35a + CR 608.2c: same for madness — a resolving instant or
+    // sorcery reads "if this spell's madness cost was paid" off the spell
+    // (From Under the Floorboards). A permanent is re-stamped in `stack.rs`.
+    if casting_variant == CastingVariant::Madness {
+        if let Some(obj) = state.objects.get_mut(&object_id) {
+            obj.cast_variant_paid = Some((
+                crate::types::ability::CastVariantPaid::Madness,
+                state.turn_number,
+            ));
+        }
+    }
     // CR 702.102b + CR 709.4d: A fused split spell on the stack has the combined
     // characteristics of its two halves. The front face supplies the left half;
     // union in the right (Split back face) half's card types (CR 709.4c) and

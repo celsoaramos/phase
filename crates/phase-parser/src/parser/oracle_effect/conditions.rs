@@ -8585,7 +8585,35 @@ fn build_instead_def(
     {
         super::rewrite_cost_paid_object_quantities_in_definition(&mut result);
     }
+    // CR 702.35a + CR 608.2c: the madness override is only owned in its plain
+    // form ("instead create X of those tokens and you gain X life"). With its
+    // own guard (Welcome to the Fold: the root's "if its toughness is 2 or less"
+    // would still gate the madness branch) or a divided amount (Avacyn's
+    // Judgment: the targets are announced for the base split, not for X) the
+    // branch would run wrong, so the clause stays an honest gap.
+    if matches!(
+        &condition_inner_variant(&result),
+        Some(CastVariantPaid::Madness)
+    ) && (result.distribute.is_some()
+        || result
+            .sub_ability
+            .as_ref()
+            .is_some_and(|sub| sub.condition.is_some()))
+    {
+        return InsteadLowering::ConditionUnlowerable;
+    }
     InsteadLowering::Branch(Box::new(result))
+}
+
+/// The cast variant a `ConditionInstead { CastVariantPaid }` override reads.
+fn condition_inner_variant(def: &AbilityDefinition) -> Option<CastVariantPaid> {
+    match def.condition.as_ref()? {
+        AbilityCondition::ConditionInstead { inner } => match inner.as_ref() {
+            AbilityCondition::CastVariantPaid { variant, .. } => Some(*variant),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 614.15: an "instead" marker replaces "part or all" of the ability's effect,
@@ -10341,7 +10369,13 @@ fn parse_cast_variant_cost_paid_condition(lower: &str) -> Option<AbilityConditio
     CAST_VARIANT_COST_PAID_PHRASES
         .iter()
         .filter(|&&(_, variant)| {
-            matches!(variant, CastVariantPaid::Emerge | CastVariantPaid::Mayhem)
+            // CR 702.35a: madness joins the same generic route ("If this
+            // spell's madness cost was paid, instead …" — From Under the
+            // Floorboards); the stamp is written on the spell at cast time.
+            matches!(
+                variant,
+                CastVariantPaid::Emerge | CastVariantPaid::Mayhem | CastVariantPaid::Madness
+            )
         })
         .find_map(|&(phrase, variant)| {
             let (rest, _) = tag::<_, _, OracleError<'_>>(phrase).parse(input).ok()?;
