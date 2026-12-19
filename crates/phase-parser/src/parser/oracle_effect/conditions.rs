@@ -5155,10 +5155,18 @@ fn strip_target_counter_threshold_gate(
     antecedent_is_target: bool,
 ) -> ComparativePtGate {
     type E<'a> = OracleError<'a>;
+    // CR 115.1 + CR 608.2c: the demonstrative may name the target's noun
+    // disjunctively when the target spans two kinds of object ("that permanent
+    // or card" for a target that is a permanent or a suspended card — Jhoira's
+    // Timebug); either way it is the one declared target.
     let Ok((rest, _)) = (
-        tag::<_, _, E>("if "),
-        alt((tag::<_, _, E>("that creature "), tag("that permanent "))),
-        tag::<_, _, E>("has "),
+        tag::<_, _, E>("if that "),
+        alt((tag::<_, _, E>("creature"), tag("permanent"))),
+        opt(preceded(
+            tag::<_, _, E>(" or "),
+            alt((tag::<_, _, E>("card"), tag("permanent"), tag("creature"))),
+        )),
+        tag::<_, _, E>(" has "),
     )
         .parse(lower)
     else {

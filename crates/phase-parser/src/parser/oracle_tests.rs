@@ -43814,3 +43814,36 @@ fn gated_static_otherwise_prevention_tail_is_a_complement_gated_shield() {
         infusion.replacements
     );
 }
+
+/// CR 115.1 + CR 608.2c: a disjunctive demonstrative ("that permanent or
+/// card") names a declared target that spans two kinds of object, so the
+/// counter gate binds to it.
+#[test]
+fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
+    let parse_artifact =
+        |oracle: &str| parse_oracle_text(oracle, "Probe", &[], &["Artifact".to_string()], &[]);
+    let gate = |parsed: &ParsedAbilities| {
+        parsed.abilities[0]
+            .sub_ability
+            .as_ref()
+            .and_then(|sub| sub.condition.clone())
+    };
+    let timebug = parse_artifact(
+        "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a time counter from it or put another time counter on it.",
+    );
+    assert!(
+        matches!(gate(&timebug), Some(AbilityCondition::QuantityCheck { .. })),
+        "{:?}",
+        timebug.abilities[0]
+    );
+
+    // Control: a player target is no object antecedent of the demonstrative.
+    let player = parse_artifact(
+        "{T}: Choose target player. If that permanent or card has a time counter on it, you may remove a time counter from it.",
+    );
+    assert!(
+        !matches!(gate(&player), Some(AbilityCondition::QuantityCheck { .. })),
+        "{:?}",
+        player.abilities[0]
+    );
+}

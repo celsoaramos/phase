@@ -3292,3 +3292,97 @@ fn armament_of_nyx_gives_double_strike_to_an_enchantment_creature() {
 fn armament_of_nyx_prevents_the_damage_of_a_non_enchantment() {
     assert_eq!(armament_of_nyx(false), 20);
 }
+
+// ---------------------------------------------------------------------------
+// Jhoira's Timebug — "{T}: Choose target permanent you control or suspended
+// card you own. If that permanent or card has a time counter on it, you may
+// remove a time counter from it or put another time counter on it."
+// ---------------------------------------------------------------------------
+
+const JHOIRAS_TIMEBUG: &str = "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a time counter from it or put another time counter on it.";
+
+const SUSPENDED_KNIGHT: &str = "Suspend 3—{1}{W}{W}";
+
+/// P0 ativa o Timebug mirando uma carta suspensa com 3 marcadores de tempo
+/// (ou, se `suspended` for falso, um artefato sem marcador). Escolhe o ramo
+/// `branch` (0 = remover, 1 = pôr outro). Devolve os marcadores de tempo do
+/// alvo e se algum ramo foi oferecido.
+fn jhoiras_timebug(suspended: bool, branch: usize) -> (u32, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bug = s
+        .add_creature_from_oracle(P0, "Jhoira's Timebug", 1, 2, JHOIRAS_TIMEBUG)
+        .id();
+    let target = if suspended {
+        let knight = s
+            .add_creature_to_exile(P0, "Cavaleiro Suspenso", 2, 2)
+            .from_oracle_text_with_keywords(&["Suspend"], SUSPENDED_KNIGHT)
+            .id();
+        s.with_counter(knight, CounterType::Time, 3);
+        knight
+    } else {
+        s.add_artifact_from_oracle(P0, "Relíquia", "").id()
+    };
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bug,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o Timebug");
+    let mut offered = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(target)),
+                    })
+                    .expect("alvo legal");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::ChooseOneOfBranch { .. } => {
+                offered = true;
+                runner
+                    .act(GameAction::ChooseBranch { index: branch })
+                    .expect("escolhe o ramo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("espera inesperada: {other:?}"),
+        }
+    }
+    let time = runner.state().objects[&target]
+        .counters
+        .get(&CounterType::Time)
+        .copied()
+        .unwrap_or(0);
+    (time, offered)
+}
+
+/// CR 702.62a + CR 122.1: a carta suspensa perde um marcador de tempo.
+#[test]
+fn jhoiras_timebug_removes_a_time_counter_from_a_suspended_card() {
+    assert_eq!(jhoiras_timebug(true, 0), (2, true));
+}
+
+/// CR 122.1: ou ganha outro marcador de tempo.
+#[test]
+fn jhoiras_timebug_adds_a_time_counter_to_a_suspended_card() {
+    assert_eq!(jhoiras_timebug(true, 1), (4, true));
+}
+
+/// Controle (CR 608.2c): sem marcador de tempo no alvo, nada é oferecido.
+#[test]
+fn jhoiras_timebug_without_a_time_counter_does_nothing() {
+    assert_eq!(jhoiras_timebug(false, 0), (0, false));
+}

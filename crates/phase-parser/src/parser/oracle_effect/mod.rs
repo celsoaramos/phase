@@ -37656,6 +37656,16 @@ fn chain_declared_object_target_clause(clauses: &[ClauseIr]) -> Option<(usize, &
     walk_declared_object_target_clauses(clauses, |_| false)
 }
 
+/// CR 115.1: a disjunctive target whose every branch is an object filter
+/// ("target permanent you control or suspended card you own") declares one
+/// object target, never a player.
+fn is_object_target_disjunction(filter: &TargetFilter) -> bool {
+    matches!(filter, TargetFilter::Or { filters }
+        if filters
+            .iter()
+            .all(|branch| matches!(branch, TargetFilter::Typed(_)) && !branch.is_player_scope()))
+}
+
 fn walk_declared_object_target_clauses(
     clauses: &[ClauseIr],
     accepts_disjunction: impl Fn(&TargetFilter) -> bool,
@@ -59855,16 +59865,21 @@ fn parse_effect_chain_ir_body(
             // resolution-chosen, private-zone or player producer; no intervening
             // conditional) — with a single announced object and no compound
             // remainder, so the lowered gated clause's runtime parent IS the
-            // announcing node.
-            let producer = chain_declared_object_target_clause(builder.clauses())
-                .map(|(index, _)| index)
-                .filter(|&index| {
-                    let clause = &builder.clauses()[index];
-                    index + 1 == builder.clauses().len()
-                        && clause.multi_target.is_none()
-                        && clause.parsed.multi_target.is_none()
-                        && clause.parsed.sub_ability.is_none()
-                });
+            // announcing node. A target spanning several kinds of object
+            // ("target permanent you control or suspended card you own") is
+            // still one declared object target (CR 115.1).
+            let producer = walk_declared_object_target_clauses(
+                builder.clauses(),
+                is_object_target_disjunction,
+            )
+            .map(|(index, _)| index)
+            .filter(|&index| {
+                let clause = &builder.clauses()[index];
+                index + 1 == builder.clauses().len()
+                    && clause.multi_target.is_none()
+                    && clause.parsed.multi_target.is_none()
+                    && clause.parsed.sub_ability.is_none()
+            });
             match strip_target_comparative_pt_conditional(&text, producer.is_some()) {
                 ComparativePtGate::Parsed { condition, body } => {
                     comparative_gate_producer = producer;
