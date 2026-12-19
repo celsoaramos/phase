@@ -104,7 +104,10 @@ fn probe_ast_from_env() {
     println!("{:#?}", parsed.triggers);
     let kwr: Vec<&str> = kw.iter().map(String::as_str).collect();
     let tyr: Vec<&str> = types.iter().map(String::as_str).collect();
-    println!("GAPS {:?}", gaps_with_subtypes(&name, &kwr, &tyr, &[], &oracle));
+    println!(
+        "GAPS {:?}",
+        gaps_with_subtypes(&name, &kwr, &tyr, &[], &oracle)
+    );
 }
 
 fn fund(runner: &mut GameRunner, mana: ManaType, n: usize) {
@@ -313,13 +316,19 @@ fn creeping_renaissance_returns_only_the_chosen_permanent_type() {
     let (offered, bear, land, bolt) = creeping_renaissance("Creature");
     assert!(offered.iter().any(|o| o == "Battle"), "{offered:?}");
     assert!(!offered.iter().any(|o| o == "Instant"), "{offered:?}");
-    assert_eq!((bear, land, bolt), (Zone::Hand, Zone::Graveyard, Zone::Graveyard));
+    assert_eq!(
+        (bear, land, bolt),
+        (Zone::Hand, Zone::Graveyard, Zone::Graveyard)
+    );
 }
 
 #[test]
 fn creeping_renaissance_choosing_land_leaves_the_creature() {
     let (_, bear, land, bolt) = creeping_renaissance("Land");
-    assert_eq!((bear, land, bolt), (Zone::Graveyard, Zone::Hand, Zone::Graveyard));
+    assert_eq!(
+        (bear, land, bolt),
+        (Zone::Graveyard, Zone::Hand, Zone::Graveyard)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -370,7 +379,10 @@ fn kor_chant_then_fight(pick_giant: bool) -> (Zone, u32, u32) {
             cast.final_waiting_for()
         );
     };
-    assert!(options.contains(&giant) && options.contains(&ogre), "{options:?}");
+    assert!(
+        options.contains(&giant) && options.contains(&ogre),
+        "{options:?}"
+    );
     let source = if pick_giant { giant } else { ogre };
     runner
         .act(GameAction::ChooseDamageSource { source })
@@ -462,8 +474,7 @@ fn monastery_raid_exiled(freerunning: bool) -> usize {
         })
         .expect("cast");
     for _ in 0..40 {
-        if runner.state().objects[&raid].zone == Zone::Graveyard
-            && runner.state().stack.is_empty()
+        if runner.state().objects[&raid].zone == Zone::Graveyard && runner.state().stack.is_empty()
         {
             break;
         }
