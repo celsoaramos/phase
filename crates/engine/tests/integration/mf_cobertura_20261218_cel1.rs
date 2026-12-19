@@ -2321,3 +2321,81 @@ fn apocalypse_hydra_below_five_enters_with_just_x_counters() {
 // more creatures died this turn, you gain that much life and distribute that
 // many +1/+1 counters among any number of creatures you control."
 // ---------------------------------------------------------------------------
+
+const FEAST_OF_THE_VICTORIOUS_DEAD: &str = "At the beginning of your end step, if one or more creatures died this turn, you gain that much life and distribute that many +1/+1 counters among any number of creatures you control.";
+
+/// Mata `deaths` criaturas do oponente, vai à etapa final e resolve o gatilho.
+/// Devolve (vida ganha, total de marcadores +1/+1 nas criaturas de P0).
+fn feast_after_deaths(deaths: usize) -> (i32, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(
+        P0,
+        "Feast of the Victorious Dead",
+        FEAST_OF_THE_VICTORIOUS_DEAD,
+    );
+    let a = s.add_creature(P0, "Bear A", 2, 2).id();
+    let b = s.add_creature(P0, "Bear B", 2, 2).id();
+    let victims: Vec<_> = (0..deaths)
+        .map(|i| s.add_creature(P1, &format!("Victim {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        for v in &victims {
+            engine::game::zones::move_to_zone(st, *v, Zone::Graveyard, &mut events);
+        }
+    }
+    let life_before = runner.state().players[0].life;
+    runner.advance_to_end_step();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+            && st.phase == Phase::End
+        {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        if runner.act(action).is_err() {
+            break;
+        }
+    }
+    let st = runner.state();
+    let counters: u32 = [a, b]
+        .iter()
+        .map(|id| {
+            st.objects[id]
+                .counters
+                .get(&CounterType::Plus1Plus1)
+                .copied()
+                .unwrap_or(0)
+        })
+        .sum();
+    (st.players[0].life - life_before, counters)
+}
+
+#[test]
+fn feast_of_the_victorious_dead_gains_and_distributes_per_creature_died() {
+    assert_eq!(feast_after_deaths(2), (2, 2));
+    assert_eq!(feast_after_deaths(3), (3, 3));
+}
+
+/// Controle: sem nenhuma criatura morta no turno, o gatilho não faz nada.
+#[test]
+fn feast_of_the_victorious_dead_without_deaths_does_nothing() {
+    assert_eq!(feast_after_deaths(0), (0, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Escape Velocity — "Enchant creature / Enchanted creature gets +1/+0 and has
+// haste. / Escape—{1}{R}, Exile two other cards from your graveyard."
+// ---------------------------------------------------------------------------

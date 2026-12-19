@@ -3965,6 +3965,19 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
         }
+    } else if def.mode == TriggerMode::Phase {
+        // CR 603.4 + CR 608.2c: a phase trigger has no event amount, so the
+        // body's "that much" / "that many" after an intervening "if one or more
+        // <objects> <did something> this turn" is the count the gate measured
+        // (Feast of the Victorious Dead: "if one or more creatures died this
+        // turn, you gain that much life and distribute that many +1/+1
+        // counters …").
+        if let Some(gate_qty) = def.condition.as_ref().and_then(one_or_more_count_gate_qty) {
+            if let Some(execute) = def.execute.as_deref_mut() {
+                rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
+                rebind_event_context_amount_target_counts(execute, &gate_qty);
+            }
+        }
     }
 
     // CR 121.1 + CR 603.4: "draw cards equal to the difference" inside a
@@ -4860,6 +4873,36 @@ fn condition_contains_source_counter(condition: &TriggerCondition) -> bool {
 /// card): on an event trigger that also carries an event amount, a positive gate still binds
 /// the anaphor, as `HadCounters` does. That includes a "that much" placeholder, which lowers
 /// to the same `EventContextAmount`.
+/// CR 603.4: the quantity an intervening "if one or more …" gate counts — a
+/// `QuantityComparison` of a quantity reference against "one or more". `None`
+/// for any other shape, so only a gate that measures a count names an
+/// antecedent.
+fn one_or_more_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
+    match condition {
+        TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref { qty },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        } => Some(qty.clone()),
+        _ => None,
+    }
+}
+
+/// CR 601.2d + CR 608.2c: a distribution's recipient count ("distribute that
+/// many counters among any number of creatures") is bounded by the same amount
+/// as the counters, so its target-count bounds take the bound antecedent too.
+fn rebind_event_context_amount_target_counts(def: &mut AbilityDefinition, gate_qty: &QuantityRef) {
+    if let Some(spec) = def.multi_target.as_mut() {
+        spec.min.rebind_event_context_amount(gate_qty);
+        if let Some(max) = spec.max.as_mut() {
+            max.rebind_event_context_amount(gate_qty);
+        }
+    }
+    if let Some(sub) = def.sub_ability.as_deref_mut() {
+        rebind_event_context_amount_target_counts(sub, gate_qty);
+    }
+}
+
 fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
     match condition {
         TriggerCondition::HadCounters { counter_type } => Some(QuantityRef::CountersOn {

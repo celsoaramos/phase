@@ -4734,6 +4734,11 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // Trailing space mirrors other transitive keyword actions (`create `,
     // `sacrifice `): amass always takes a subtype + count.
     .or(value((), tag("amass ")))
+    // CR 601.2d + CR 608.2c: "you gain that much life and distribute that many
+    // +1/+1 counters among any number of creatures you control" (Feast of the
+    // Victorious Dead) is two instructions; the distribution has its own
+    // amount and recipients.
+    .or(value((), tag("distribute ")))
     // CR 701.66a (blight): "draw a card and blight 1" (Sinister Gnarlbark) is
     // two independent instructions; blight always takes a count.
     .or(value((), tag("blight ")))
