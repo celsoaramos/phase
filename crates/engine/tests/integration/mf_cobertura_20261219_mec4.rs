@@ -264,3 +264,62 @@ fn luck_bobblehead_does_not_win_without_seven_sixes() {
     assert_ne!(r.rolls, vec![6; 7], "a semente de controle não rola sete 6");
     assert_eq!(r.winner, None, "sem sete 6 o jogo continua");
 }
+
+const CELEBR_8000: &str = "At the beginning of combat on your turn, roll two six-sided dice. For each result of 1, this creature gets +1/+1 until end of turn. For each other result, it gains the indicated ability until end of turn. If you rolled doubles, it also gains double strike until end of turn.\n• 2 — menace\n• 3 — vigilance\n• 4 — lifelink\n• 5 — flying\n• 6 — indestructible";
+
+/// CR 706.4 + CR 706.5: no início do combate, Celebr-8000 ganha +1/+1 por 1,
+/// a habilidade indicada por cada outro resultado e golpe duplo só com
+/// dobrado.
+#[test]
+fn celebr_8000_gets_the_indicated_bonus_for_each_result() {
+    let faces = [
+        (2, Keyword::Menace),
+        (3, Keyword::Vigilance),
+        (4, Keyword::Lifelink),
+        (5, Keyword::Flying),
+        (6, Keyword::Indestructible),
+    ];
+    let (mut doubles, mut singles, mut ones) = (false, false, false);
+    for seed in 0..40 {
+        let mut s = GameScenario::new();
+        s.at_phase(Phase::PreCombatMain);
+        s.with_library_top(P0, &["Island", "Island"]);
+        s.with_library_top(P1, &["Forest", "Forest"]);
+        let robot = s
+            .add_creature_from_oracle(P0, "Celebr-8000", 3, 3, CELEBR_8000)
+            .id();
+        let mut runner = s.build();
+        runner.state_mut().rng = GameRng::seed_from_u64(seed);
+        let mut events = runner.advance_to_phase_collecting_events(Phase::BeginCombat);
+        events.extend(drive(&mut runner, |_, _| None));
+        let rolls = d6_results(&events);
+        assert_eq!(rolls.len(), 2, "semente {seed}: dois dados");
+        let obj = &runner.state().objects[&robot];
+        let count_ones = rolls.iter().filter(|&&r| r == 1).count() as i32;
+        assert_eq!(
+            (obj.power, obj.toughness),
+            (Some(3 + count_ones), Some(3 + count_ones)),
+            "semente {seed}: +1/+1 por 1 em {rolls:?}"
+        );
+        for (face, kw) in &faces {
+            assert_eq!(
+                obj.has_keyword(kw),
+                rolls.contains(face),
+                "semente {seed}: {kw:?} só se rolou {face} em {rolls:?}"
+            );
+        }
+        let is_double = rolls[0] == rolls[1];
+        assert_eq!(
+            obj.has_keyword(&Keyword::DoubleStrike),
+            is_double,
+            "semente {seed}: golpe duplo só com dobrado em {rolls:?}"
+        );
+        doubles |= is_double;
+        singles |= !is_double;
+        ones |= count_ones > 0;
+    }
+    assert!(
+        doubles && singles && ones,
+        "a varredura cobre dobrado, não dobrado e 1"
+    );
+}

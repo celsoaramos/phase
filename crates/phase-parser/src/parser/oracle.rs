@@ -12531,6 +12531,8 @@ fn parse_oracle_pipeline(
     crate::parser::oracle_effect::mf_dice::fix_die_tables(
         &mut parsed.abilities,
         &mut parsed.triggers,
+        oracle_text,
+        &mut parsed.extracted_keywords,
     );
     // MagicFinder: "They may play it this turn" after a draw replacement's exile.
     crate::parser::oracle_effect::mf_draw_grant::fold_draw_replacement_play_grants(
