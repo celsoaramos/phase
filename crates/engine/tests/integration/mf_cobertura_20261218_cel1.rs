@@ -3560,3 +3560,81 @@ fn hazezon_plays_a_desert_from_the_graveyard_and_makes_two_warriors() {
 fn hazezon_does_not_play_other_lands_from_the_graveyard() {
     assert_eq!(hazezon_plays_from_graveyard(false), (false, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Library of Lat-Nam — "An opponent chooses one — • You draw three cards at
+// the beginning of the next turn's upkeep. • You search your library for a
+// card, put that card into your hand, then shuffle."
+// ---------------------------------------------------------------------------
+
+const LIBRARY_OF_LAT_NAM: &str = "An opponent chooses one —\n• You draw three cards at the beginning of the next turn's upkeep.\n• You search your library for a card, put that card into your hand, then shuffle.";
+
+/// P0 conjura Library of Lat-Nam e P1 escolhe o modo `mode`. Devolve (quem
+/// escolheu, mão de P0 logo após a resolução, mão de P0 na manutenção do
+/// turno seguinte, o Grimório Alvo está na mão de P0).
+fn library_of_lat_nam(mode: usize) -> (PlayerId, usize, usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let wanted = s.add_card_to_library_top(P0, "Grimório Alvo");
+    let library = s
+        .add_spell_to_hand(P0, "Library of Lat-Nam", false)
+        .with_mana_cost(free())
+        .from_oracle_text(LIBRARY_OF_LAT_NAM)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, library), "conjura");
+    let mut chooser = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ModeChoice { player, .. } => {
+                chooser = Some(player);
+                runner
+                    .act(GameAction::SelectModes {
+                        indices: vec![mode],
+                    })
+                    .expect("escolhe o modo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = format!("{wanted:?}");
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    let after = hand_size(&runner, P0);
+    let has_wanted = runner.state().players[0].hand.contains(&wanted);
+    runner.advance_to_upkeep();
+    resolve_stack(&mut runner);
+    let upkeep = hand_size(&runner, P0);
+    (
+        chooser.expect("houve escolha de modo"),
+        after,
+        upkeep,
+        has_wanted,
+    )
+}
+
+/// CR 700.2 + CR 603.7: o oponente escolhe o primeiro modo; P0 compra três na
+/// manutenção do turno seguinte.
+#[test]
+fn library_of_lat_nam_opponent_picks_the_delayed_draw() {
+    assert_eq!(library_of_lat_nam(0), (P1, 0, 3, false));
+}
+
+/// CR 701.23a: com o segundo modo, P0 busca o card na hora e não compra depois.
+#[test]
+fn library_of_lat_nam_opponent_picks_the_tutor() {
+    assert_eq!(library_of_lat_nam(1), (P1, 1, 1, true));
+}
