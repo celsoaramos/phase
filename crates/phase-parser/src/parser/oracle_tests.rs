@@ -43706,3 +43706,60 @@ fn player_scoped_combat_caps_preserve_printed_controls() {
         ability.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "unparsed_quantity"
     )), "{:?}", sivitri.abilities);
 }
+
+/// CR 107.3c: a trailing "X is <quantity>." prices the activation's printed {X};
+/// the definition sentence is consumed, never left as an unrecognized clause.
+#[test]
+fn activated_cost_x_defined_by_trailing_sentence_binds_the_printed_x() {
+    let parse_card = |oracle: &str, name: &str| {
+        parse_oracle_text(oracle, name, &[], &["Artifact".to_string()], &[])
+    };
+    // {X}{X}: both printed X symbols stay on the bound cost.
+    let doll = parse_card(
+        "{X}{X}, {T}: This artifact deals damage equal to the number of pin counters on it to any target. X is the number of pin counters on this artifact.",
+        "Voodoo Doll",
+    );
+    let ability = &doll.abilities[0];
+    assert!(ability.sub_ability.is_none(), "{ability:?}");
+    let AbilityCost::Composite { costs } = ability.cost.as_ref().expect("cost") else {
+        panic!("expected {{X}}, {{T}}: {:?}", ability.cost);
+    };
+    assert!(
+        matches!(
+            &costs[0],
+            AbilityCost::ManaDynamic {
+                printed: Some(printed),
+                quantity: QuantityExpr::Ref { .. },
+            } if printed.has_x()
+        ),
+        "{costs:?}"
+    );
+
+    // Control: an instruction the parser cannot read keeps the plain {X}, so
+    // a half-understood ability is never priced.
+    let unread = parse_card(
+        "{X}, {T}: Frobnicate the exiled card. X is the number of pin counters on this artifact.",
+        "Probe",
+    );
+    assert!(
+        matches!(
+            unread.abilities[0].cost.as_ref(),
+            Some(AbilityCost::Composite { costs })
+                if matches!(&costs[0], AbilityCost::Mana { cost } if cost.has_x())
+        ),
+        "{:?}",
+        unread.abilities[0].cost
+    );
+
+    // Control: an X the controller chooses stays a plain {X}.
+    let free_x = parse_card("{X}, {T}: Draw X cards.", "Mind Spring Engine");
+    assert!(
+        matches!(
+            free_x.abilities[0].cost.as_ref(),
+            Some(AbilityCost::Composite { costs })
+                if matches!(&costs[0], AbilityCost::Mana { cost } if cost.has_x())
+        ),
+        "{:?}",
+        free_x.abilities[0].cost
+    );
+}

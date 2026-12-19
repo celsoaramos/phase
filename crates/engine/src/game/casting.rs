@@ -32514,12 +32514,18 @@ fn prepare_activation_cost(
     let mut defined_x = None;
     substitute_defined_activation_x(&mut base, &mut |quantity| {
         let source = state.objects.get(&source_id)?;
-        let reader = activation_linked_exile_reader(
-            source,
-            ability_index,
-            ability.linked_exile_role.as_ref()?,
-        )?;
-        let value = super::quantity::linked_activation_x(state, reader, quantity)?;
+        let value = match ability.linked_exile_role.as_ref() {
+            Some(role) => {
+                let reader = activation_linked_exile_reader(source, ability_index, role)?;
+                super::quantity::linked_activation_x(state, reader, quantity)?
+            }
+            // CR 107.3c: a text-defined X with no linked supplier ("X is the
+            // number of pin counters on this artifact") is read from the
+            // current game state as the activation is announced.
+            None => {
+                super::quantity::resolve_quantity(state, quantity, player, source_id).max(0) as u32
+            }
+        };
         defined_x = Some(value);
         Some(value)
     })

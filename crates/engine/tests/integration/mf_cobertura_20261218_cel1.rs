@@ -2463,3 +2463,78 @@ fn escape_velocity_cannot_escape_without_two_other_cards() {
 // from your hand. / {X}, {T}: Copy the exiled card. You may cast the copy
 // without paying its mana cost. X is the mana value of the exiled card."
 // ---------------------------------------------------------------------------
+
+const ELITE_ARCANIST: &str = "When this creature enters, you may exile an instant card from your hand.\n{X}, {T}: Copy the exiled card. You may cast the copy without paying its mana cost. X is the mana value of the exiled card.";
+
+/// P0 conjura Elite Arcanist, exila "Visão" (instantânea {1}{U}: compre dois
+/// cards) e ativa a habilidade com `mana` manas incolores. Devolve (ativação
+/// aceita, cards comprados pela cópia).
+fn elite_arcanist(mana: usize) -> (bool, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let arcanist = s
+        .add_creature_to_hand_from_oracle(P0, "Elite Arcanist", 1, 1, ELITE_ARCANIST)
+        .with_mana_cost(free())
+        .id();
+    let vision = s
+        .add_spell_to_hand_from_oracle(P0, "Visão", true, "Draw two cards.")
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 1,
+        })
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, arcanist), "conjura o Arcanist");
+    drive_preferring(&mut runner, vision);
+    assert_eq!(
+        runner.state().objects[&vision].zone,
+        Zone::Exile,
+        "Visão exilada"
+    );
+    // CR 302.6: a criatura entrou neste turno; libera o {T} para o teste.
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&arcanist)
+        .unwrap()
+        .summoning_sick = false;
+    give_mana(&mut runner, 0, &vec![ManaType::Colorless; mana]);
+    let before = hand_size(&runner, P0);
+    let ok = runner
+        .act(GameAction::ActivateAbility {
+            source_id: arcanist,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if ok {
+        drive_preferring(&mut runner, vision);
+    }
+    (ok, hand_size(&runner, P0).saturating_sub(before))
+}
+
+/// CR 107.3c: X é o valor de mana do card exilado (2); pagando {2} a cópia é
+/// conjurada e compra dois cards.
+#[test]
+fn elite_arcanist_x_is_the_exiled_cards_mana_value() {
+    assert_eq!(elite_arcanist(2), (true, 2));
+}
+
+/// Controle: com só uma mana o custo definido ({2}) não pode ser pago.
+#[test]
+fn elite_arcanist_cannot_pay_less_than_the_defined_x() {
+    let (ok, drawn) = elite_arcanist(1);
+    assert!(!ok || drawn == 0);
+    assert_eq!(drawn, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Scythe of the Wretched — "Equipped creature gets +2/+2. / Whenever a creature
+// dealt damage by equipped creature this turn dies, return that card to the
+// battlefield under your control. Attach this Equipment to that creature. /
+// Equip {4}"
+// ---------------------------------------------------------------------------

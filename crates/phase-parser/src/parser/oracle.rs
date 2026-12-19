@@ -5651,6 +5651,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // the swallow audit, to preserve the pre-relocation order in which the two
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
+    bind_defined_x_activation_costs(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -6279,6 +6280,85 @@ fn apply_linked_exile(
                 }
             }
         }
+    }
+}
+
+/// CR 107.3c: an activated ability whose own text defines the X in its cost
+/// ("{X}, {T}: Draw a card. X is the number of cards in an opponent's hand.")
+/// is priced by that definition; its controller never chooses X. The definition
+/// is the chain's terminal sentence, which the effect parser leaves as an
+/// unrecognized clause: bind it into the printed {X} and drop that sentence.
+/// Runs after `apply_linked_exile`, so a linked-exile copy that already consumed
+/// its own price marker is left alone.
+fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Activated)
+    {
+        // An instruction the parser could not read leaves the ability
+        // unsupported; pricing its X would only dress up a half-read ability.
+        if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
+            continue;
+        }
+        let Some(quantity) = trailing_x_definition(ability.sub_ability.as_deref()) else {
+            continue;
+        };
+        if ability
+            .cost
+            .as_mut()
+            .is_some_and(|cost| bind_printed_x_cost(cost, &quantity))
+        {
+            drop_trailing_sub_ability(&mut ability.sub_ability);
+        }
+    }
+}
+
+/// The quantity a chain's terminal "X is <quantity>." sentence defines, when
+/// that sentence is a lone unrecognized sibling (never a branch or a target
+/// bearer, so no instruction is consumed).
+fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExpr> {
+    let node = node?;
+    if let Some(next) = node.sub_ability.as_deref() {
+        if matches!(node.effect.as_ref(), Effect::Unimplemented { .. }) {
+            return None;
+        }
+        return trailing_x_definition(Some(next));
+    }
+    let Effect::Unimplemented {
+        description: Some(description),
+        ..
+    } = node.effect.as_ref()
+    else {
+        return None;
+    };
+    if node.sub_link != SubAbilityLink::SequentialSibling
+        || node.else_ability.is_some()
+        || node.multi_target.is_some()
+    {
+        return None;
+    }
+    let lower = description.trim().trim_end_matches('.').to_lowercase();
+    let (_, qty) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("x is "),
+        super::oracle_nom::quantity::parse_quantity_ref_complete,
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(QuantityExpr::Ref { qty })
+}
+
+/// Remove the last node of a sub-ability chain.
+fn drop_trailing_sub_ability(slot: &mut Option<Box<AbilityDefinition>>) {
+    if slot
+        .as_deref()
+        .is_some_and(|node| node.sub_ability.is_some())
+    {
+        if let Some(node) = slot.as_deref_mut() {
+            drop_trailing_sub_ability(&mut node.sub_ability);
+        }
+    } else {
+        *slot = None;
     }
 }
 
