@@ -7120,3 +7120,85 @@ fn radiant_scrollwielder_recast_spell_has_lifelink_and_is_exiled() {
 fn radiant_scrollwielder_hand_spell_goes_to_the_graveyard() {
     assert_eq!(radiant_scrollwielder(false), (Zone::Graveyard, 22, 18));
 }
+
+const BLIM: &str = "Flying\nWhenever Blim, Comedic Genius deals combat damage to a player, that player gains control of target permanent you control. Then each player loses life and discards cards equal to the number of permanents they control but don't own.";
+
+/// P0 ataca P1 com Blim (1/1, voar) e escolhe a "Pedra" como alvo do gatilho.
+/// Cada jogador começa com duas cartas na mão. Se `borrowed`, P0 já controla
+/// um terreno de P1. Devolve (vida de P0, mão de P0, vida de P1, mão de P1).
+fn blim(borrowed: bool) -> (i32, usize, i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.add_card_to_hand(p, "Carta A");
+        s.add_card_to_hand(p, "Carta B");
+    }
+    let blim = s
+        .add_creature_from_oracle(P0, "Blim, Comedic Genius", 1, 1, BLIM)
+        .id();
+    let rock = s.add_land(P0, "Pedra").id();
+    let foreign = s.add_land(P1, "Emprestado").id();
+    let mut runner = s.build();
+    if borrowed {
+        let obj = runner
+            .state_mut()
+            .objects
+            .get_mut(&foreign)
+            .expect("terreno");
+        obj.base_controller = Some(P0);
+        obj.controller = P0;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(blim, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(rock)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&rock].controller, P1,
+        "P1 ganha o controle da Pedra"
+    );
+    (
+        st.players[0].life,
+        st.players[0].hand.len(),
+        st.players[1].life,
+        st.players[1].hand.len(),
+    )
+}
+
+/// CR 510.2 + CR 701.9a: P1 sofre 1 de combate, ganha a Pedra e então perde 1
+/// vida e descarta 1 carta (controla uma permanente que não é dela); P0 não
+/// controla nada alheio e fica intacto.
+#[test]
+fn blim_damaged_player_loses_and_discards_per_foreign_permanent() {
+    assert_eq!(blim(false), (20, 2, 18, 1));
+}
+
+/// Controle: "they" é cada jogador — P0, controlando um terreno de P1, também
+/// perde 1 vida e descarta 1 carta.
+#[test]
+fn blim_each_player_counts_their_own_foreign_permanents() {
+    assert_eq!(blim(true), (19, 1, 18, 1));
+}

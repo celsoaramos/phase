@@ -19695,6 +19695,7 @@ fn try_parse_skip_next_turn(tp: TextPair) -> Option<ParsedEffectClause> {
 enum EqualToQtyVerb {
     Mill,
     Draw,
+    Discard,
     GainLife,
     LoseLife,
 }
@@ -19705,8 +19706,8 @@ impl EqualToQtyVerb {
     /// through `lower_numeric_imperative_effect` so the recipient defaults
     /// (Controller draws / gains / mills; `LoseLife { target: None }`) stay
     /// single-sourced with the numeric imperative path.
-    fn into_numeric_ast(self, qty: QuantityExpr) -> NumericImperativeAst {
-        match self {
+    fn lower_effect(self, qty: QuantityExpr) -> Effect {
+        let numeric = match self {
             Self::Mill => NumericImperativeAst::Mill { count: qty },
             Self::Draw => NumericImperativeAst::Draw {
                 count: qty,
@@ -19714,7 +19715,20 @@ impl EqualToQtyVerb {
             },
             Self::GainLife => NumericImperativeAst::GainLife { amount: qty },
             Self::LoseLife => NumericImperativeAst::LoseLife { amount: qty },
-        }
+            // CR 701.9a + CR 701.9b: "discard cards equal to <qty>" — the
+            // discarding player chooses which cards; the recipient defaults to
+            // the controller exactly as the targeted imperative lowering does.
+            Self::Discard => {
+                return Effect::Discard {
+                    count: qty,
+                    target: TargetFilter::Controller,
+                    selection: crate::types::ability::CardSelectionMode::Chosen,
+                    unless_filter: None,
+                    filter: None,
+                };
+            }
+        };
+        imperative::lower_numeric_imperative_effect(numeric)
     }
 
     /// Lower one conjunct of a shared-tail compound. An explicit subject
@@ -19730,7 +19744,7 @@ impl EqualToQtyVerb {
         subject: Option<&SubjectPhraseAst>,
         original_clause: &str,
     ) -> Effect {
-        let mut effect = imperative::lower_numeric_imperative_effect(self.into_numeric_ast(qty));
+        let mut effect = self.lower_effect(qty);
         if let Some(subject) = subject {
             inject_subject_target(&mut effect, subject, original_clause);
         }
@@ -19738,24 +19752,27 @@ impl EqualToQtyVerb {
     }
 }
 
-/// "mill cards" / "draw cards" / "gain life" / "lose life" — the amount-elided
-/// verb head whose count is supplied by a trailing "equal to <quantity>".
-/// Verb axis × resource axis are composed, not enumerated.
+/// "mill cards" / "draw cards" / "discard cards" / "gain life" / "lose life" —
+/// the amount-elided verb head whose count is supplied by a trailing "equal to
+/// <quantity>". Verb axis × resource axis are composed, not enumerated; the
+/// optional third-person "-s" ("each player loses life and discards cards
+/// equal to …", Blim) is its own agreement axis.
 fn parse_equal_to_qty_verb_head(input: &str) -> OracleResult<'_, EqualToQtyVerb> {
     alt((
         terminated(
             alt((
                 value(EqualToQtyVerb::Mill, tag("mill")),
                 value(EqualToQtyVerb::Draw, tag("draw")),
+                value(EqualToQtyVerb::Discard, tag("discard")),
             )),
-            tag(" cards"),
+            (opt(tag("s")), tag(" cards")),
         ),
         terminated(
             alt((
                 value(EqualToQtyVerb::GainLife, tag("gain")),
                 value(EqualToQtyVerb::LoseLife, tag("lose")),
             )),
-            tag(" life"),
+            (opt(tag("s")), tag(" life")),
         ),
     ))
     .parse(input)
@@ -19807,8 +19824,8 @@ fn parse_equal_to_qty_verb_run(input: &str) -> OracleResult<'_, Vec<EqualToQtyVe
 ///   this way" would grow between conjuncts.
 ///
 /// Every other reference reads live game state, a turn journal, a cast-time
-/// record, or a fixed antecedent that the four shared-tail verbs
-/// (mill / draw / gain life / lose life) cannot re-stamp; each conjunct
+/// record, or a fixed antecedent that the shared-tail verbs
+/// (mill / draw / discard / gain life / lose life) cannot re-stamp; each conjunct
 /// determines those when it is applied (CR 608.2h).
 fn quantity_reads_chain_local_result(qty: &QuantityExpr) -> bool {
     qty.any_ref(&mut quantity_ref_reads_chain_local_result)
@@ -31979,11 +31996,17 @@ fn try_parse_shared_equal_to_quantity_compound(
     let (head, tail) = verbs.split_first()?;
     // CR 608.2c: instructions resolve in the order written — right-fold the
     // trailing conjuncts into a `sub_ability` chain under the head.
+    // CR 608.2c: a peeled "each <player>" subject ("each player loses life and
+    // discards cards equal to …", Blim) governs every conjunct. The chunk loop
+    // stamps it on the head only, so each trailing link carries its own copy of
+    // the scope and fans out over the same players.
+    let tail_player_scope = ctx.clause_player_scope.clone();
     let sub_ability = tail.iter().rev().fold(None, |next, verb| {
-        let link = AbilityDefinition::new(
+        let mut link = AbilityDefinition::new(
             AbilityKind::Spell,
             verb.lower_conjunct(qty.clone(), subject.as_ref(), tp.original),
         );
+        link.player_scope = tail_player_scope.clone();
         Some(match next {
             Some(next) => link.sub_ability(next),
             None => link,
@@ -60899,6 +60922,10 @@ fn parse_effect_chain_ir_body(
         // CR 608.2d: When the optional prefix ("each opponent may") carries an
         // implicit per-player iteration, propagate it to the ability so the
         // OptionalEffectChoice is emitted once per matching player.
+        // A player subject this chunk's own text names ("each player loses …")
+        // is the nearest antecedent of the body's "they" — nearer than the
+        // trigger condition's player (read below for `relative_player_scope`).
+        let own_subject_player_scope = player_scope.is_some();
         let mut player_scope = player_scope
             .or(implicit_player_scope)
             .or(carried_player_scope)
@@ -61487,6 +61514,15 @@ fn parse_effect_chain_ir_body(
                 // condition's TriggeringPlayer scope).
                 .or_else(|| chain_parent_target_controller_scope.clone())
                 .or_else(|| declared_object_target_controller_antecedent(builder.clauses()))
+                // CR 608.2c: this chunk's own "each <player>" subject
+                // outranks the trigger event's player (Blim: "Whenever ~ deals
+                // combat damage to a player, … each player loses life … equal to
+                // the number of permanents they control").
+                .or_else(|| {
+                    (own_subject_player_scope
+                        && ctx.relative_player_scope == Some(ControllerRef::TriggeringPlayer))
+                    .then_some(ControllerRef::ScopedPlayer)
+                })
                 .or_else(|| ctx.relative_player_scope.clone())
                 .or_else(|| {
                     player_scope
