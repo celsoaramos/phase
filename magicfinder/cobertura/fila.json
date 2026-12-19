@@ -203,7 +203,9 @@
   },
   {
    "carta": "Hulking Metamorph",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "P/T iguais aos do próprio Metamorph (possivelmente protótipo) congelados no momento da cópia; BecomeCopy mantém SetPowerDynamic em camada e Power{Source} leria a própria cópia (circular).",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 3
   },
   {
@@ -281,7 +283,8 @@
   },
   {
    "carta": "Spelltwine",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 4
   },
   {
@@ -307,7 +310,9 @@
   },
   {
    "carta": "Sphinx Ambassador",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "o nome de card escolhido pelo oponente depois da busca e a condição \"creature card that doesn't have that name\" não são representados (o \"If you searched…\" é engolido).",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 4
   },
   {
@@ -414,7 +419,9 @@
   },
   {
    "carta": "Liesa, Shroud of Dusk",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "trocar o imposto de comandante ({2} por conjuração anterior da zona de comando, CR 903.8) por 2 de vida por vez exige custo alternativo do imposto, que o motor não tem.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 12
   },
   {
@@ -460,7 +467,8 @@
   },
   {
    "carta": "Soul Partition",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 16
   },
   {
@@ -495,7 +503,9 @@
   },
   {
    "carta": "Jade Orb of Dragonkind",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "motivo": "O gatilho de gasto é modelado como concessão da mana (marcador e resistência a magia aplicados na conjuração), sem ir para a pilha.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 24
   },
   {
@@ -545,7 +555,9 @@
   },
   {
    "carta": "Luck Bobblehead",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"Roll X six-sided dice\" com X dinâmico não é lido; \"for each even result\" e \"rolled 6 exactly seven times\" precisam do resultado de cada dado, e o motor guarda só um resultado agregado por resolução.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 33
   },
   {
@@ -555,7 +567,9 @@
   },
   {
    "carta": "Dynaheir, Invoker Adept",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"When you next activate an ability … by spending four or more mana to activate it, copy that ability\" exige gatilho atrasado de ativação medindo a mana gasta na ativação, que não existe.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 36
   },
   {
@@ -653,7 +667,9 @@
   },
   {
    "carta": "Berserker's Frenzy",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "mesmo bloqueio do ignore impresso (\"ignore the lower roll\") e o resultado 15–20 \"you choose which creatures block and how\" exige um jogador controlar a declaração de bloqueio de outro (não modelado).",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 55
   },
   {
@@ -670,7 +686,9 @@
   },
   {
    "carta": "Stalking Leonin",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"secretly choose an opponent\" (escolha secreta) e o custo \"Reveal the player you chose\" não existem no motor.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 59
   },
   {
@@ -685,7 +703,9 @@
   },
   {
    "carta": "Talent of the Telepath",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"Target opponent reveals the top seven cards\" não cria alvo: RevealTop só abre alvo de jogador para \"target player\" (adiamento D8 documentado em ability.rs por causa do vínculo ParentTarget de Cerebral Eruption), então nada é revelado e a janela de conjuração fica vazia; o Spell mastery (\"up to two … instead of one\") ainda precisaria trocar o limite da janela por condição.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 63
   },
   {
@@ -769,7 +789,9 @@
   },
   {
    "carta": "Reins of Power",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "troca de controle de todas as criaturas entre você e o oponente até o fim do turno; o sujeito \"You and that opponent each\" não é vinculado e não há troca de controle de grupos.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 79
   },
   {
@@ -1004,7 +1026,9 @@
   },
   {
    "carta": "Ulamog's Despoiler",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "custo de processador \"put two cards your opponents own from exile into their owners' graveyards\" perde a contagem (EffectCost/ChangeZone não carrega quantidade 2); a substituição As-enters MayCost precisaria desse custo com contagem exata.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 118
   },
   {
@@ -1156,7 +1180,9 @@
   },
   {
    "carta": "Celebr-8000",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"if you rolled doubles\" (CR 706.5) precisa comparar os resultados de cada dado após a rolagem, que o motor não guarda; e \"for each other result, it gains the indicated ability\" é uma tabela por dado com lista de palavras-chave que o parser não lê.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 149
   },
   {
@@ -1181,7 +1207,9 @@
   },
   {
    "carta": "Fiery Gambit",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "CoinFlipRun só tem Exactly/UntilLoss — falta \"or choose to stop flipping\" (escolha de parar entre os lances); \"if you win N or more flips\" precisa da contagem de lances ganhos (só há EventOutcomeWon booleano); e \"if you lose a flip, ~ has no effect\" precisa anular a mágica inteira.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 154
   },
   {
@@ -1203,7 +1231,9 @@
   },
   {
    "carta": "War's Toll",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"If a creature an opponent controls attacks, all creatures that opponent controls attack if able\" é exigência de ataque condicionada a outra criatura atacar na mesma declaração; o motor só tem exigências fixas (attacks each combat if able).",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 158
   },
   {
@@ -1310,7 +1340,9 @@
   },
   {
    "carta": "Iron Mastiff",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"ignore all but the highest roll\" é um ignore impresso na própria instrução; o motor só tem ignore vindo de substituição (DieRollIgnoreRule via ReplacementDefinition), Effect::RollDie não carrega regra de ignore.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 180
   },
   {
@@ -1442,7 +1474,9 @@
   },
   {
    "carta": "Hall of Gemstone",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"lands tapped for mana produce mana of the chosen color instead of any other color\" (cor escolhida por jogador no upkeep) não tem substituição de cor da mana de terrenos no motor.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 211
   },
   {
@@ -1488,7 +1522,8 @@
   },
   {
    "carta": "Urabrask, Heretic Praetor",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 221
   },
   {
@@ -1533,7 +1568,8 @@
   },
   {
    "carta": "Divine Intervention",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 230
   },
   {
@@ -1985,7 +2021,9 @@
   },
   {
    "carta": "Fumble",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"Gain control of all Auras and Equipment that were attached to it, then attach them to another creature\" precisa dos anexos da criatura devolvida (última informação) e reanexar cada um; o \"them\" plural de anexos não é lido.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 314
   },
   {
@@ -2353,7 +2391,8 @@
   },
   {
    "carta": "Rogues' Gallery",
-   "estado": "aberta",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 384
   },
   {
@@ -2363,7 +2402,9 @@
   },
   {
    "carta": "Circuits Act",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "rolagem de vários dados sem tabela publica só um resultado agregado (die_result_this_resolution é um único i32); \"for each different result\" precisa guardar o resultado de cada dado na resolução e uma quantidade de resultados distintos.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 386
   },
   {
@@ -2681,7 +2722,9 @@
   },
   {
    "carta": "Deliver Unto Evil",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"an opponent chooses two of them. Leave the chosen cards in your graveyard and put the rest into your hand\": a escolha do oponente entre os alvos e a partição \"deixe os escolhidos / o resto para a mão\" não são lidas (cabeça \"Leave\" não reconhecida).",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 452
   },
   {
@@ -2716,7 +2759,9 @@
   },
   {
    "carta": "Thran Portal",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "mana intrínseca do tipo básico (CR 305.6) é sintetizada com custo fixo {T}; \"mana abilities cost an additional 1 life\" exige custo extra de vida na ativação de habilidade de mana, auto-pagamento e checagem de prontidão. ImposeAdditionalCost só cobre vida para conjurar.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 461
   },
   {
@@ -2867,7 +2912,9 @@
   },
   {
    "carta": "Consuming Tide",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"Return all nonland permanents not chosen this way\" não é lido (a escolha por jogador que guarda um permanente só existe para sacrifício); \"draw a card for each opponent who has more cards in their hand than you\" precisa de contagem de oponentes por comparação de tamanho de mão, que o parser não lê.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 495
   },
   {
@@ -3008,7 +3055,9 @@
   },
   {
    "carta": "Fatespinner",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "\"that player chooses draw step, main phase, or combat phase\" e \"skips each instance of the chosen step or phase this turn\": não há escolha de etapa/fase pelo jogador nem pulo de todas as instâncias da etapa/fase escolhida; o sujeito \"The player\" fica sem vínculo.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 531
   },
   {
@@ -3160,7 +3209,9 @@
   },
   {
    "carta": "Sunken Palace",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "o gatilho de gasto \"copy that spell or ability\" não existe: o grant de mana com gatilho não copia a mágica nem a habilidade ativada paga com essa mana.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 561
   },
   {
@@ -3170,7 +3221,9 @@
   },
   {
    "carta": "Agrus Kos, Eternal Soldier",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "não há gatilho \"becomes the target of an ability that targets only it\" nem cópia da habilidade para cada outra criatura que ela poderia mirar, cada cópia com um alvo diferente.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 563
   },
   {
@@ -3313,7 +3366,9 @@
   },
   {
    "carta": "Draugr Necromancer",
-   "estado": "aberta",
+   "estado": "bloqueada",
+   "motivo": "a linha \"You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color\" falha inteira: não há permissão de conjurar do exílio filtrada por marcador de gelo e dono oponente, nem gasto de mana de fonte nevada como qualquer cor restrito a essas mágicas.",
+   "branch": "card/mf-cobertura-20261219-mec1",
    "grupo": 594
   },
   {
