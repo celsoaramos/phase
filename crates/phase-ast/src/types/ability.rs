@@ -227,6 +227,12 @@ pub enum ZoneChoiceChooser {
     /// CR 101.4: each instructed player makes a resolution-time choice.
     /// The zone owner independently specifies the pool they may choose from.
     Each(DistributedZoneChoice),
+    /// CR 508.5 + CR 608.2d: the defending player makes the choice ("defending
+    /// player chooses a nonlegendary creature card in your graveyard" — Drana,
+    /// the Last Bloodchief), resolved through the shared attack-relation
+    /// authority (`ControllerRef::DefendingPlayer`). The pool is still the zone
+    /// owner's.
+    DefendingPlayer { reading: AttackRelationReading },
 }
 
 impl From<Chooser> for ZoneChoiceChooser {

@@ -39135,6 +39135,16 @@ fn lower_subject_predicate_ast_body(
                         _ => {}
                     }
                 }
+                // CR 508.5 + CR 608.2d: "defending player chooses a nonlegendary
+                // creature card in your graveyard" (Drana, the Last Bloodchief) —
+                // the defending player makes the choice from the zone the clause
+                // names.
+                if let (None, TargetFilter::DefendingPlayer { reading }) =
+                    (&subject.target, &affected)
+                {
+                    *chooser = ZoneChoiceChooser::DefendingPlayer { reading: *reading };
+                    return clause;
+                }
                 if subject.target.is_none()
                     && matches!(
                         &affected,

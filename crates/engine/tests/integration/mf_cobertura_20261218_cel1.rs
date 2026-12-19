@@ -506,3 +506,85 @@ fn the_three_seasons_shuffles_three_cards_from_each_graveyard() {
 fn the_three_seasons_moves_only_the_chosen_cards() {
     assert_eq!(three_seasons_chapter_three(4, 0), (2, 6, 0, 4));
 }
+
+// ---------------------------------------------------------------------------
+// Drana, the Last Bloodchief — "Whenever Drana attacks, defending player
+// chooses a nonlegendary creature card in your graveyard. You return that card
+// to the battlefield with an additional +1/+1 counter on it. The creature is a
+// Vampire in addition to its other types."
+// ---------------------------------------------------------------------------
+
+const DRANA: &str = "Flying\nWhenever Drana attacks, defending player chooses a nonlegendary creature card in your graveyard. You return that card to the battlefield with an additional +1/+1 counter on it. The creature is a Vampire in addition to its other types.";
+
+/// Drana ataca P1. O cemitério de P0 tem uma lenda e, se `with_candidate`, um
+/// "Zumbi" comum. Devolve (zona do Zumbi ou da lenda, marcadores +1/+1, é
+/// Vampiro, quem escolheu).
+fn drana(with_candidate: bool) -> (Zone, u32, bool, Vec<PlayerId>) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let legend = s
+        .add_creature_to_graveyard(P0, "Lenda", 4, 4)
+        .as_legendary()
+        .id();
+    let zombie = with_candidate.then(|| s.add_creature_to_graveyard(P0, "Zumbi", 2, 2).id());
+    let drana = s
+        .add_creature_from_oracle(P0, "Drana, the Last Bloodchief", 4, 2, DRANA)
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&drana).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(drana, AttackTarget::Player(P1))])
+        .expect("Drana ataca");
+    let mut choosers = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            wf => {
+                choosers.extend(wf.acting_player());
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions.first().cloned().expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let watched = zombie.unwrap_or(legend);
+    let obj = &runner.state().objects[&watched];
+    (
+        obj.zone,
+        obj.counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.card_types.subtypes.iter().any(|t| t == "Vampire"),
+        choosers,
+    )
+}
+
+/// CR 508.5 + CR 608.2d: o jogador defensor escolhe a carta; ela volta com um
+/// marcador +1/+1 e vira Vampiro.
+#[test]
+fn drana_returns_the_defenders_pick_as_a_vampire_with_a_counter() {
+    let (zone, counters, vampire, choosers) = drana(true);
+    assert_eq!((zone, counters, vampire), (Zone::Battlefield, 1, true));
+    assert_eq!(choosers, vec![P1]);
+}
+
+/// Controle: uma criatura lendária não é escolhível, então nada volta.
+#[test]
+fn drana_never_returns_a_legendary_creature() {
+    let (zone, counters, vampire, _) = drana(false);
+    assert_eq!((zone, counters, vampire), (Zone::Graveyard, 0, false));
+}
