@@ -6030,3 +6030,50 @@ fn zariel_emblem_untaps_and_adds_a_combat_phase() {
 fn zariel_without_the_emblem_has_one_combat() {
     assert_eq!(zariel(false), (false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Evolving Adaptive — This creature enters with an oil counter on it. This
+// creature gets +1/+1 for each oil counter on it. Whenever another creature you
+// control enters, if that creature has greater power or toughness than this
+// creature, put an oil counter on this creature.
+// ---------------------------------------------------------------------------
+
+const EVOLVING_ADAPTIVE: &str = "This creature enters with an oil counter on it.\nThis creature gets +1/+1 for each oil counter on it.\nWhenever another creature you control enters, if that creature has greater power or toughness than this creature, put an oil counter on this creature.";
+
+/// Evolving Adaptive (1/1, sem marcadores) está no campo de P0; P0 conjura uma
+/// criatura `power`/`toughness`. Devolve os marcadores de óleo na Adaptive.
+fn evolving_adaptive(power: i32, toughness: i32) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let adaptive = s
+        .add_creature_from_oracle(P0, "Evolving Adaptive", 1, 1, EVOLVING_ADAPTIVE)
+        .with_subtypes(vec!["Phyrexian", "Warrior"])
+        .id();
+    let newcomer = s
+        .add_creature_to_hand_from_oracle(P0, "Recém-chegado", power, toughness, "")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, newcomer), "conjura a criatura");
+    resolve_stack(&mut runner);
+    runner.state().objects[&adaptive]
+        .counters
+        .get(&CounterType::Generic("oil".to_string()))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 603.4 + CR 208.1: uma criatura com mais força (ou mais resistência) que
+/// a Adaptive dá um marcador de óleo.
+#[test]
+fn evolving_adaptive_grows_when_a_bigger_creature_enters() {
+    assert_eq!(evolving_adaptive(2, 1), 1);
+    assert_eq!(evolving_adaptive(1, 3), 1);
+}
+
+/// Controle: uma criatura do mesmo tamanho não dá marcador.
+#[test]
+fn evolving_adaptive_ignores_a_creature_no_bigger() {
+    assert_eq!(evolving_adaptive(1, 1), 0);
+}

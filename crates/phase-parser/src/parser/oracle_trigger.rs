@@ -11591,7 +11591,14 @@ fn parse_event_object_has_alt_cost_keyword_intervening_if(
 /// the single-stat form emits one `PtComparison`. Mirrors the per-stat
 /// slice-map in `nom_filter::parse_pt_comparison` and `parse_combat_alone_props`.
 fn parse_entering_pt_vs_source_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
-    let (rest, _) = tag("if it has greater ").parse(input)?;
+    // CR 603.4 + CR 608.2c: "that creature" is the trigger's subject, the same
+    // entering object as "it" (Evolving Adaptive: "if that creature has greater
+    // power or toughness than this creature").
+    let (rest, _) = (
+        alt((tag("if it "), tag("if that creature "))),
+        tag("has greater "),
+    )
+        .parse(input)?;
     let (rest, stats): (_, &[PtStat]) = alt((
         value(
             &[PtStat::Power, PtStat::Toughness][..],
