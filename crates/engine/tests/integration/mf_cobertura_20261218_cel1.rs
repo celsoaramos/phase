@@ -1344,3 +1344,87 @@ fn vault_12_counts_rad_counters_among_all_players() {
 fn vault_12_creates_nothing_without_rad_counters() {
     assert_eq!(vault_12_chapter_ii(0, 0), 0);
 }
+
+const NOT_FORGOTTEN: &str = "Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying.";
+
+/// P0 conjura Not Forgotten mirando uma carta no cemitério de P1 e escolhe o
+/// topo (`top`) ou o fundo. Devolve (zona da carta, posição no grimório de P1
+/// — 0 = topo —, tamanho do grimório de P1, fichas Spirit de P0).
+fn not_forgotten(top: bool) -> (Zone, Option<usize>, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_card_to_library_top(P1, &format!("Grimório P1 {i}"));
+    }
+    let buried = s.add_creature_to_graveyard(P1, "Lembrado", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Not Forgotten", false, NOT_FORGOTTEN)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    let cast = runner.act(GameAction::CastSpell {
+        object_id: spell,
+        card_id,
+        targets: vec![buried],
+        payment_mode: Default::default(),
+    });
+    if cast.is_err() {
+        assert!(try_cast(&mut runner, spell), "conjura Not Forgotten");
+    }
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TopOrBottomChoice { .. } => {
+                let actions = engine::ai_support::legal_actions(st);
+                let want = if top { "top: true" } else { "top: false" };
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(want))
+                    .cloned()
+                    .expect("escolha topo/fundo")
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{buried:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let library = &st.players[1].library;
+    let spirits = st
+        .battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Spirit"))
+        .count();
+    (
+        st.objects[&buried].zone,
+        library.iter().position(|&id| id == buried),
+        library.len(),
+        spirits,
+    )
+}
+
+/// CR 401.1 + CR 608.2d: a carta vai para o topo do grimório do dono e P0
+/// ganha o Spirit.
+#[test]
+fn not_forgotten_puts_the_card_on_top_when_chosen() {
+    assert_eq!(not_forgotten(true), (Zone::Library, Some(0), 4, 1));
+}
+
+/// Controle: escolhendo o fundo, a carta fica embaixo de todas.
+#[test]
+fn not_forgotten_puts_the_card_on_the_bottom_when_chosen() {
+    assert_eq!(not_forgotten(false), (Zone::Library, Some(3), 4, 1));
+}

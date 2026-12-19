@@ -16412,6 +16412,12 @@ fn parse_effect_clause_fallback(
         return clause;
     }
 
+    // Declared-target sibling: "put target <filter> on your choice of the top
+    // or bottom of its owner's library" (Not Forgotten).
+    if let Some(clause) = try_parse_target_put_on_top_or_bottom(tp, ctx) {
+        return clause;
+    }
+
     // CR 701.24a + CR 400.3: "the owner of target [filter] shuffles it into their library"
     if let Some(clause) = try_parse_owner_of_target_shuffle(tp, ctx) {
         return clause;
@@ -20054,6 +20060,44 @@ fn try_parse_self_put_on_top_or_bottom(
 
     Some(parsed_clause(Effect::PutOnTopOrBottom {
         target,
+        chooser: TargetFilter::Controller,
+        top_position: LibraryPosition::Top,
+    }))
+}
+
+/// CR 401.1 + CR 608.2d: "put target <filter> on your choice of the top or
+/// bottom of its owner's library" (Not Forgotten) — the declared-target form of
+/// the self sibling above. "Your choice" makes the controller the chooser; the
+/// card still goes to its owner's library (CR 400.3).
+fn try_parse_target_put_on_top_or_bottom(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let tp = tp.trim_end_matches('.');
+    let (_, object) = super::oracle_nom::bridge::nom_on_lower(tp.original, tp.lower, |i| {
+        let (i, _) = tag("put ").parse(i)?;
+        peek(nom_target::parse_declared_target_prefix).parse(i)?;
+        Ok((i, ()))
+    })?;
+    let object_lower = object.to_lowercase();
+    let (_, object_text) = super::oracle_nom::bridge::nom_on_lower(object, &object_lower, |i| {
+        let (i, before) = take_until(" on your choice of the top or bottom of ").parse(i)?;
+        let (i, _) = (
+            tag(" on your choice of the top or bottom of "),
+            alt((tag("its owner's library"), tag("their owner's library"))),
+            eof,
+        )
+            .parse(i)?;
+        Ok((i, before.len()))
+    })
+    .map(|(len, _)| ((), &object[..len]))?;
+    let (filter, remainder) =
+        ctx.with_player_antecedents(|scoped| parse_target_with_ctx(object_text, scoped));
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(parsed_clause(Effect::PutOnTopOrBottom {
+        target: filter,
         chooser: TargetFilter::Controller,
         top_position: LibraryPosition::Top,
     }))
