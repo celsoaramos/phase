@@ -2636,8 +2636,10 @@
   },
   {
    "carta": "Ecstatic Beauty",
-   "estado": "aberta",
-   "grupo": 368
+   "estado": "corrigida",
+   "grupo": 368,
+   "branch": "card/mf-cobertura-20261219-21",
+   "motivo": "'Put four time counters on each of those cards that has suspend' ficava sem efeito; agora o conjunto exilado é filtrado pela palavra-chave e só a carta com suspend recebe os quatro marcadores de tempo, no exílio."
   },
   {
    "carta": "Timecrafting",
