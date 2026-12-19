@@ -4423,3 +4423,75 @@ fn gate_to_the_aether_puts_a_revealed_creature_onto_the_battlefield() {
 fn gate_to_the_aether_leaves_a_revealed_instant_on_top() {
     assert_eq!(gate_to_the_aether(false), (Zone::Library, P0));
 }
+
+// ---------------------------------------------------------------------------
+// Reyhan, Last of the Abzan — "Whenever a creature you control dies or is put
+// into the command zone, if it had one or more +1/+1 counters on it, you may
+// put that many +1/+1 counters on target creature."
+// ---------------------------------------------------------------------------
+
+const REYHAN: &str = "Reyhan enters with three +1/+1 counters on it.\nWhenever a creature you control dies or is put into the command zone, if it had one or more +1/+1 counters on it, you may put that many +1/+1 counters on target creature.\nPartner (You can have two commanders if both have partner.)";
+
+/// Partida Commander: o comandante de P0 (2/2 com dois marcadores +1/+1) é
+/// devolvido à mão por uma mágica de P1, e P0 escolhe mandá-lo para a zona de
+/// comando (`to_command`) ou para a mão. Devolve (zona do comandante,
+/// marcadores +1/+1 no Urso).
+fn reyhan(to_command: bool) -> (Zone, u32) {
+    use engine::types::counter::CounterType;
+    use engine::types::format::FormatConfig;
+    let mut s = GameScenario::new_with_format(FormatConfig::commander(), 2, 0x5eed);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Reyhan, Last of the Abzan", 0, 0, REYHAN);
+    let commander = s
+        .add_creature(P0, "Comandante", 2, 2)
+        .with_plus_counters(2)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let bounce = s
+        .add_spell_to_hand_from_oracle(P0, "Devolver", true, "Return target creature to its owner's hand.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&commander)
+        .unwrap()
+        .is_commander = true;
+    let mut cast = runner.cast(bounce).target_object(commander).commit();
+    cast.act(GameAction::PassPriority).expect("P0 passa");
+    cast.act(GameAction::PassPriority).expect("P1 passa");
+    let WaitingFor::ReplacementChoice { candidates, .. } = cast.state().waiting_for.clone() else {
+        panic!("esperava a escolha do CR 903.9b: {:?}", cast.state().waiting_for);
+    };
+    let wanted = if to_command { "Move to command zone" } else { "Put into hand" };
+    let index = candidates
+        .iter()
+        .position(|c| c.description == wanted)
+        .expect("a opção existe");
+    cast.act(GameAction::ChooseReplacement { index }).expect("escolhe");
+    drop(cast);
+    drive_preferring(&mut runner, bear);
+    let st = runner.state();
+    (
+        st.objects[&commander].zone,
+        st.objects[&bear]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    )
+}
+
+/// CR 603.6c + CR 903.9b: o comandante que sai do campo para a zona de comando
+/// leva dois marcadores; o Reyhan põe dois marcadores no Urso.
+#[test]
+fn reyhan_moves_counters_when_a_commander_goes_to_the_command_zone() {
+    assert_eq!(reyhan(true), (Zone::Command, 2));
+}
+
+/// Controle: devolvido para a mão, o comandante não dispara o gatilho.
+#[test]
+fn reyhan_ignores_a_commander_returned_to_hand() {
+    assert_eq!(reyhan(false), (Zone::Hand, 0));
+}
