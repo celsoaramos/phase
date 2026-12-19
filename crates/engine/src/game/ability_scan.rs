@@ -10615,6 +10615,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
