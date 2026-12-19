@@ -259,15 +259,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 35,
-   "frase": "if ~'s madness cost was paid, instead create N of those tokens",
-   "exemplo": "If this spell's madness cost was paid, instead create X of those tokens",
-   "cartas": [
-    "From Under the Floorboards"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 36,
    "frase": "N during each of your turns, you may play a T card you own from outside the game or from your graveyard",
    "exemplo": "Once during each of your turns, you may play a permanent card you own from outside the game or from your graveyard.",
@@ -1896,15 +1887,6 @@
    "exemplo": "If ~ is your commander, choose a color before the game begins. ~ is the chosen color.",
    "cartas": [
     "Faceless One"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 303,
-   "frase": "if ~'s freerunning cost was paid, exile the top N cards of your library instead",
-   "exemplo": "If this spell's freerunning cost was paid, exile the top X cards of your library instead",
-   "cartas": [
-    "Monastery Raid"
    ],
    "tambem_em": []
   },
