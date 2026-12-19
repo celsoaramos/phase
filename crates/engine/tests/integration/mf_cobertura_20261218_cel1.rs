@@ -228,3 +228,56 @@ fn chaos_defiler_random_pick_varies_between_opponents() {
     }
     assert_eq!(lost.len(), 2, "{lost:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Capricious Hellraiser — "When this creature enters, exile three cards at random
+// from your graveyard. Choose a noncreature, nonland card from among them and
+// copy it. You may cast the copy without paying its mana cost."
+// ---------------------------------------------------------------------------
+
+const CAPRICIOUS_HELLRAISER: &str = "This spell costs {3} less to cast if you have nine or more cards in your graveyard.\nFlying\nWhen this creature enters, exile three cards at random from your graveyard. Choose a noncreature, nonland card from among them and copy it. You may cast the copy without paying its mana cost.";
+
+/// O cemitério de P0 tem exatamente três cartas (as três são exiladas): uma
+/// criatura, um terreno e, com `with_sorcery`, uma mágica "Draw two cards." (no
+/// lugar de outra criatura). Devolve (mão de P0, cartas de P0 no exílio).
+fn capricious_hellraiser(with_sorcery: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    s.add_creature_to_graveyard(P0, "Criatura no cemitério", 2, 2);
+    s.add_land_to_graveyard(P0, "Terreno no cemitério");
+    if with_sorcery {
+        s.add_spell_to_graveyard(P0, "Divinação", false)
+            .from_oracle_text("Draw two cards.");
+    } else {
+        s.add_creature_to_graveyard(P0, "Outra criatura", 1, 1);
+    }
+    let hellraiser = s
+        .add_creature_to_hand_from_oracle(P0, "Capricious Hellraiser", 4, 4, CAPRICIOUS_HELLRAISER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hellraiser), "conjura");
+    resolve_stack(&mut runner);
+    let exiled = runner
+        .state()
+        .exile
+        .iter()
+        .filter(|id| runner.state().objects[id].owner == P0)
+        .count();
+    (hand_size(&runner, P0), exiled)
+}
+
+/// CR 707.12: a única carta que não é criatura nem terreno entre as exiladas é
+/// copiada e a cópia é conjurada de graça: P0 compra duas.
+#[test]
+fn capricious_hellraiser_casts_a_copy_of_the_exiled_spell() {
+    assert_eq!(capricious_hellraiser(true), (2, 3));
+}
+
+/// Controle: sem mágica entre as exiladas, nada é copiado nem comprado.
+#[test]
+fn capricious_hellraiser_without_a_spell_copies_nothing() {
+    assert_eq!(capricious_hellraiser(false), (0, 3));
+}

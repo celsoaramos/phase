@@ -51401,14 +51401,24 @@ fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
 /// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
 /// copy of the chosen card, whose "N times" belongs to the copy. Split the
 /// conjunction into two sentences so each reaches its own reader.
+/// "Choose a noncreature, nonland card from among them and copy it" (Capricious
+/// Hellraiser) is the same pair over the cards the previous instruction moved.
 fn split_choose_exiled_and_copy(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let (_, (head, _)) =
-        nom_primitives::split_once_on(lower.as_str(), " exiled this way and copy it").ok()?;
+    let (anchor, head) = [
+        (" exiled this way", " exiled this way and copy it"),
+        (" from among them", " from among them and copy it"),
+    ]
+    .into_iter()
+    .find_map(|(anchor, needle)| {
+        nom_primitives::split_once_on(lower.as_str(), needle)
+            .ok()
+            .map(|(_, (head, _))| (anchor, head))
+    })?;
     let (_, _) = take_until::<_, _, OracleError<'_>>("choose ")
         .parse(head)
         .ok()?;
-    let at = head.len() + " exiled this way".len();
+    let at = head.len() + anchor.len();
     Some(format!(
         "{}. Copy{}",
         &text[..at],
@@ -57203,9 +57213,12 @@ fn parse_effect_chain_ir_body(
     // into their owners' libraries" is one instruction. The clause splitter
     // would cut it at the population's own "or" ("blocking or blocked by it"),
     // so it is lowered whole here.
-    if let Some(chain) =
-        self_and_each_to_owners_libraries_chain(text, shuffled_self_and_target.as_deref(), kind, ctx)
-    {
+    if let Some(chain) = self_and_each_to_owners_libraries_chain(
+        text,
+        shuffled_self_and_target.as_deref(),
+        kind,
+        ctx,
+    ) {
         return *chain;
     }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
