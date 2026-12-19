@@ -2595,3 +2595,105 @@ fn scythe_of_the_wretched_unequipped_does_nothing() {
     assert_eq!(zone, Zone::Graveyard);
     assert!(!attached);
 }
+
+/// Anuncia a ativação sem conduzir o resto; `false` quando o motor a recusa
+/// já no anúncio (custo impagável, habilidade inexistente, nenhum alvo legal).
+fn activation_announced(runner: &mut GameRunner, source: ObjectId, ability_index: usize) -> bool {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index,
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+// ---------------------------------------------------------------------------
+// Aetherflux Conduit — "Whenever you cast a spell, you get an amount of {E}
+// equal to the amount of mana spent to cast that spell. / {T}, Pay fifty {E}:
+// Draw seven cards. You may cast any number of spells from your hand without
+// paying their mana costs."
+// ---------------------------------------------------------------------------
+
+const AETHERFLUX_CONDUIT: &str = "Whenever you cast a spell, you get an amount of {E} (energy counters) equal to the amount of mana spent to cast that spell.\n{T}, Pay fifty {E}: Draw seven cards. You may cast any number of spells from your hand without paying their mana costs.";
+
+/// P0 conjura uma mágica de {2}{R} (ou grátis, se `free_spell`); devolve a
+/// energia ganha.
+fn aetherflux_energy(free_spell: bool) -> u32 {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Aetherflux Conduit", AETHERFLUX_CONDUIT);
+    let cost = if free_spell {
+        free()
+    } else {
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 2,
+        }
+    };
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Alento", true, "You gain 1 life.")
+        .with_mana_cost(cost)
+        .id();
+    let mut runner = s.build();
+    if !free_spell {
+        give_mana(
+            &mut runner,
+            0,
+            &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+        );
+    }
+    assert!(try_cast(&mut runner, spell));
+    resolve_stack(&mut runner);
+    runner.state().players[0].energy
+}
+
+/// CR 107.14 + CR 601.2h: três manas gastos na mágica viram três {E}.
+#[test]
+fn aetherflux_conduit_gives_energy_equal_to_the_mana_spent() {
+    assert_eq!(aetherflux_energy(false), 3);
+}
+
+/// Controle: uma mágica conjurada sem gastar mana não dá energia.
+#[test]
+fn aetherflux_conduit_free_spell_gives_no_energy() {
+    assert_eq!(aetherflux_energy(true), 0);
+}
+
+/// Com `energy` {E}, P0 ativa a segunda habilidade; devolve (aceita, cartas
+/// compradas, energia restante).
+fn aetherflux_activation(energy: u32) -> (bool, usize, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let conduit = s
+        .add_artifact_from_oracle(P0, "Aetherflux Conduit", AETHERFLUX_CONDUIT)
+        .id();
+    for i in 0..10 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    runner.state_mut().players[0].energy = energy;
+    let before = hand_size(&runner, P0);
+    let accepted = activation_announced(&mut runner, conduit, 0);
+    resolve_stack(&mut runner);
+    (
+        accepted,
+        hand_size(&runner, P0) - before,
+        runner.state().players[0].energy,
+    )
+}
+
+/// CR 107.14: pagando cinquenta {E}, compra sete cartas.
+#[test]
+fn aetherflux_conduit_pays_fifty_energy_to_draw_seven() {
+    assert_eq!(aetherflux_activation(52), (true, 7, 2));
+}
+
+/// Controle: com 49 {E} o custo não pode ser pago.
+#[test]
+fn aetherflux_conduit_cannot_pay_with_forty_nine_energy() {
+    let (accepted, drawn, energy) = aetherflux_activation(49);
+    assert!(!accepted);
+    assert_eq!((drawn, energy), (0, 49));
+}
