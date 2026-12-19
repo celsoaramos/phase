@@ -5952,3 +5952,81 @@ fn dementia_sliver_keeps_a_card_with_another_name() {
     assert_eq!(dementia_sliver("Grizzly Bears"), (1, 0));
 }
 
+// ---------------------------------------------------------------------------
+// Zariel, Archduke of Avernus — [−6]: You get an emblem with "At the end of the
+// first combat phase on your turn, untap target creature you control. After
+// this phase, there is an additional combat phase."
+// ---------------------------------------------------------------------------
+
+const ZARIEL: &str = "[+1]: Creatures you control get +1/+0 and gain haste until end of turn.\n[0]: Create a 1/1 red Devil creature token with \"When this token dies, it deals 1 damage to any target.\"\n[−6]: You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"";
+
+/// Se `ultimate`, P0 ativa o −6 de Zariel; depois o Urso ataca P1. Devolve
+/// (houve uma segunda fase de combate, Urso desvirado no início dela).
+fn zariel(ultimate: bool) -> (bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let zariel = s
+        .add_planeswalker_from_oracle(P0, "Zariel, Archduke of Avernus", "Zariel", 7, ZARIEL)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    if ultimate {
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: zariel,
+                ability_index: 2,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa o −6");
+        resolve_stack(&mut runner);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("Urso ataca");
+    let mut saw_end_combat = false;
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat {
+            saw_end_combat = true;
+        }
+        if saw_end_combat
+            && (st.phase == Phase::BeginCombat
+                || matches!(st.waiting_for, WaitingFor::DeclareAttackers { .. }))
+        {
+            return (true, !st.objects[&bear].tapped);
+        }
+        if st.phase == Phase::PostCombatMain {
+            return (false, !st.objects[&bear].tapped);
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{bear:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("responde");
+    }
+    panic!("o combate não terminou");
+}
+
+/// CR 114.4 + CR 500.8 + CR 511.2: com o emblema, no fim do primeiro combate o
+/// Urso desvira e há uma fase de combate adicional.
+#[test]
+fn zariel_emblem_untaps_and_adds_a_combat_phase() {
+    assert_eq!(zariel(true), (true, true));
+}
+
+/// Controle: sem o emblema, o turno segue para a segunda fase principal com o
+/// Urso virado.
+#[test]
+fn zariel_without_the_emblem_has_one_combat() {
+    assert_eq!(zariel(false), (false, false));
+}

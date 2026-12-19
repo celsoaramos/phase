@@ -70854,8 +70854,11 @@ mod additional_phase_recipient_subject_tests {
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
 
+    /// CR 500.8 + CR 511.2 + CR 114.4: the emblem's "at the end of the first
+    /// combat phase on your turn" reads as an end-of-combat phase trigger gated
+    /// to the turn's first combat phase and its controller's turn.
     #[test]
-    fn zariel_full_oracle_keeps_unsupported_timing_inside_emblem() {
+    fn zariel_full_oracle_emblem_reads_the_first_combat_end() {
         let text = "+1: Creatures you control get +1/+0 and gain haste until end of turn.\n0: Create a 1/1 red Devil creature token with \"When this token dies, it deals 1 damage to any target.\"\n−6: You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"";
         let parsed = parse_oracle_text(
             text,
@@ -70870,13 +70873,21 @@ mod additional_phase_recipient_subject_tests {
             .iter()
             .find(|def| def.cost == Some(AbilityCost::Loyalty { amount: -6 }))
             .expect("the full Oracle text reaches the −6 loyalty activation");
+        let Effect::CreateEmblem { statics, triggers } = &*ultimate.effect else {
+            panic!("the −6 creates an emblem, got {:?}", ultimate.effect);
+        };
+        assert!(statics.is_empty());
+        let [trigger] = triggers.as_slice() else {
+            panic!("one emblem trigger, got {triggers:?}");
+        };
+        assert_eq!(trigger.mode, TriggerMode::Phase);
+        assert_eq!(trigger.phase, Some(Phase::EndCombat));
+        assert_eq!(trigger.trigger_zones, vec![Zone::Command]);
         assert_eq!(
-            *ultimate.effect,
-            Effect::unimplemented(
-                "emblem_creation",
-                "You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"",
-            ),
+            trigger.condition,
+            Some(crate::types::ability::TriggerCondition::FirstCombatPhaseOfTurn)
         );
+        assert!(trigger.constraint.is_some(), "on your turn");
         assert!(ultimate.sub_ability.is_none() && ultimate.else_ability.is_none());
         assert!(parsed.triggers.is_empty());
     }

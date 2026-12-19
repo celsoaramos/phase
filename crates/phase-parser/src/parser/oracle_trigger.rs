@@ -24299,15 +24299,22 @@ fn parse_enchanted_controller_phrase(input: &str) -> OracleResult<'_, ()> {
 /// Parse phase triggers: "At the beginning of your upkeep/end step/combat/draw step"
 fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
     // CR 511.2: "at end of combat" triggers as the end of combat step begins.
-    if let Ok((rest, ())) = alt((
-        value((), tag::<_, _, OracleError<'_>>("at end of combat")),
-        value((), tag("at the end of combat")),
+    // CR 500.8 + CR 511.2: "at the end of the first combat phase" (Zariel's
+    // emblem) is the end of combat step of the turn's first combat phase only;
+    // an additional combat phase does not trigger it again.
+    if let Ok((rest, first_combat_only)) = alt((
+        value(false, tag::<_, _, OracleError<'_>>("at end of combat")),
+        value(false, tag("at the end of combat")),
+        value(true, tag("at the end of the first combat phase")),
     ))
     .parse(lower)
     {
         let mut def = make_base();
         def.mode = TriggerMode::Phase;
         def.phase = Some(Phase::EndCombat);
+        if first_combat_only {
+            def.condition = Some(TriggerCondition::FirstCombatPhaseOfTurn);
+        }
         // CR 511.2: "on your turn" restricts to active player's combat.
         let rest = rest.trim();
         if alt((
