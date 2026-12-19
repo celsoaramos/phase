@@ -4731,6 +4731,38 @@ pub(super) fn inherit_this_way_cause_from_antecedent(defs: &mut [AbilityDefiniti
     }
 }
 
+/// CR 406.3a + CR 608.2c: "turn face up all cards … exiled with ~, then put
+/// all <type> cards among them onto the battlefield" (Pyxis of Pandemonium) —
+/// the "among them" anaphor names the cards just turned face up, so the mass
+/// move reads the source's linked exile narrowed by the type. The type is read
+/// only after the cards are turned face up: a face-down exiled card has no
+/// characteristics (CR 406.3a).
+pub(super) fn bind_among_them_to_turned_face_up_exile(defs: &mut [AbilityDefinition]) {
+    for i in 1..defs.len() {
+        if !matches!(
+            &*defs[i - 1].effect,
+            Effect::TurnFaceUp {
+                target: TargetFilter::ExiledBySource
+            }
+        ) {
+            continue;
+        }
+        if let Effect::ChangeZoneAll { origin, target, .. } = &mut *defs[i].effect {
+            if let TargetFilter::TrackedSetFiltered {
+                id: crate::types::identifiers::TrackedSetId(0),
+                filter,
+                caused_by: None,
+            } = target
+            {
+                *target = TargetFilter::And {
+                    filters: vec![(**filter).clone(), TargetFilter::ExiledBySource],
+                };
+                *origin = Some(Zone::Exile);
+            }
+        }
+    }
+}
+
 /// The chain-set operand an instruction acts on or from, when it is restricted
 /// to one "this way" action.
 fn this_way_operand(

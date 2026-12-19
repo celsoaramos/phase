@@ -18300,6 +18300,26 @@ pub(super) fn parse_imperative_family_ast(
                 });
             }
 
+            // CR 406.3a + CR 406.6: "each player turns face up all cards they
+            // own exiled with ~" (Pyxis of Pandemonium). Every card exiled with
+            // the source is owned by some player, so across the "each player"
+            // scope the turned set is the source's whole linked exile.
+            let each_owner_linked = all_consuming(terminated(
+                (
+                    alt((tag::<_, _, OracleError<'_>>("turns"), tag("turn"))),
+                    tag(" face up all cards they own exiled with ~"),
+                ),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok();
+            if each_owner_linked && ctx.relative_player_scope == Some(ControllerRef::ScopedPlayer)
+            {
+                return Some(ImperativeFamilyAst::TurnFaceUp {
+                    target: TargetFilter::ExiledBySource,
+                });
+            }
+
             // CR 708.7 + CR 708.8: General "turn <target> face up" resolving
             // effect — the rules that allow a permanent to be face down may also
             // allow turning it face up (708.7), and as it is turned face up its

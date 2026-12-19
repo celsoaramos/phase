@@ -741,3 +741,87 @@ fn intellect_devourer_casts_the_stolen_card_with_any_color() {
 fn intellect_devourer_ignores_cards_exiled_otherwise() {
     assert_eq!(intellect_devourer(false), (false, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Pyxis of Pandemonium — each player exiles their top card face down; later
+// each player turns those cards face up and puts the permanent cards among
+// them onto the battlefield.
+// ---------------------------------------------------------------------------
+
+const PYXIS: &str = "{T}: Each player exiles the top card of their library face down.\n{7}, {T}, Sacrifice this artifact: Each player turns face up all cards they own exiled with this artifact, then puts all permanent cards among them onto the battlefield.";
+
+/// Topo de P0: uma criatura. Topo de P1: uma criatura ou, se `false`, um
+/// feitiço. Usa o {T} e depois o {7}, {T}, sacrifique. Devolve, para a carta
+/// de P0 e a de P1: (zona, controlador, virada para baixo).
+fn pyxis(p1_creature: bool) -> [(Zone, PlayerId, bool); 2] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pyxis = s
+        .add_artifact_from_oracle(P0, "Pyxis of Pandemonium", PYXIS)
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mine = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let theirs = if p1_creature {
+        s.add_creature_to_library_top(P1, "Lobo", 3, 3).id()
+    } else {
+        s.add_spell_to_library_top(P1, "Feitiço", false).id()
+    };
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyxis,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o {T}");
+    resolve_stack(&mut runner);
+    for id in [mine, theirs] {
+        let obj = &runner.state().objects[&id];
+        assert_eq!(
+            (obj.zone, obj.face_down),
+            (Zone::Exile, true),
+            "{}",
+            obj.name
+        );
+    }
+    runner.state_mut().objects.get_mut(&pyxis).unwrap().tapped = false;
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 7]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyxis,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o {7}");
+    resolve_stack(&mut runner);
+    [mine, theirs].map(|id| {
+        let obj = &runner.state().objects[&id];
+        (obj.zone, obj.controller, obj.face_down)
+    })
+}
+
+/// CR 406.3a + CR 110.2a: cada criatura exilada vira para cima e entra sob o
+/// controle do seu dono.
+#[test]
+fn pyxis_puts_each_players_permanent_cards_onto_the_battlefield() {
+    assert_eq!(
+        pyxis(true),
+        [
+            (Zone::Battlefield, P0, false),
+            (Zone::Battlefield, P1, false)
+        ]
+    );
+}
+
+/// Controle: o feitiço vira para cima mas fica no exílio.
+#[test]
+fn pyxis_leaves_nonpermanent_cards_in_exile_face_up() {
+    assert_eq!(
+        pyxis(false),
+        [(Zone::Battlefield, P0, false), (Zone::Exile, P1, false)]
+    );
+}
+

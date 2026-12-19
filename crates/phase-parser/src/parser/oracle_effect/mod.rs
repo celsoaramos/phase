@@ -33928,8 +33928,15 @@ fn replace_target_with_parent(effect: &mut Effect) {
             .iter()
             .any(|p| matches!(p, FilterProp::SameNameAsParentTarget)) => {}
         // CR 607.2a: an already bound linked exile pile is the antecedent, not the parent's target.
+        // CR 608.2c: so is a typed "[from] among them" set — collapsing it to
+        // the parent's target would drop its type filter.
         Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. }
-            if !matches!(target, TargetFilter::SelfRef | TargetFilter::ExiledBySource)
+            if !matches!(
+                target,
+                TargetFilter::SelfRef
+                    | TargetFilter::ExiledBySource
+                    | TargetFilter::TrackedSetFiltered { caused_by: None, .. }
+            )
                 && !target_filter_has_explicit_object_constraints(target) =>
         {
             *target = TargetFilter::ParentTarget;
@@ -65341,9 +65348,12 @@ fn try_parse_put_zone_change_parts(
             // the milled/those-cards noun must NOT be fed to `parse_target`.
             // The selection set is bound at resolution via the sentinel
             // `TrackedSetId(0)`.
+            // The bare " among them" ("put all permanent cards among them onto
+            // the battlefield" — Pyxis of Pandemonium) is the same anaphor; it
+            // is tried last so a "from among …" phrase keeps its own cut.
             let from_among_anaphor = ["from among those cards", "from among them"]
                 .iter()
-                .chain(["from among the milled cards"].iter())
+                .chain(["from among the milled cards", " among them"].iter())
                 .find_map(|phrase| {
                     take_until::<_, _, OracleError<'_>>(*phrase)
                         .parse(before.lower)

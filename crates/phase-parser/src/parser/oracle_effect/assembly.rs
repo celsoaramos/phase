@@ -50,13 +50,13 @@ use super::lower::{
     attach_graveyard_redirect_rider_to_prior_cast_from_zone,
     attach_graveyard_redirect_rider_to_prior_free_cast_from_zones,
     attach_graveyard_redirect_rider_to_prior_graveyard_cast_grant,
-    attach_land_enters_tapped_to_previous_play_from_exile, bind_cast_of_created_card_copy,
-    cast_cost_modifier_rider, chain_references_chosen_card, clone_would_transplant_gated_referent,
-    consolidate_die_and_coin_defs, definition_targets_self_source,
-    effect_publishes_revealed_subject, ensure_remember_card_after_object_choice,
-    exclude_this_way_cards_from_other_linked_pile, extract_bounded_target_multi_target,
-    extract_exact_target_multi_target, extract_verb_up_to_multi_target,
-    fold_copy_spell_gains_haste_and_quoted_grant,
+    attach_land_enters_tapped_to_previous_play_from_exile, bind_among_them_to_turned_face_up_exile,
+    bind_cast_of_created_card_copy, cast_cost_modifier_rider, chain_references_chosen_card,
+    clone_would_transplant_gated_referent, consolidate_die_and_coin_defs,
+    definition_targets_self_source, effect_publishes_revealed_subject,
+    ensure_remember_card_after_object_choice, exclude_this_way_cards_from_other_linked_pile,
+    extract_bounded_target_multi_target, extract_exact_target_multi_target,
+    extract_verb_up_to_multi_target, fold_copy_spell_gains_haste_and_quoted_grant,
     fold_deal_damage_then_prevent_into_computed_amount, fold_enters_this_way_counter_rider,
     fold_exile_resolving_rider, fold_search_choose_type_conditional_destination,
     fold_token_it_has_grants_into_token_statics, gate_other_revealed_card_on_multiplayer_reveal,
@@ -5492,6 +5492,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     resolve_those_tokens_anaphors(&mut defs);
     resolve_populated_unsuspect_anaphors(&mut defs);
     inherit_this_way_cause_from_antecedent(&mut defs);
+    bind_among_them_to_turned_face_up_exile(&mut defs);
 
     // CR 701.36a + CR 603.7c: Resolve "the token created this way …" and the
     // "sacrifice it" anaphors that follow a token-creating effect (Populate,
