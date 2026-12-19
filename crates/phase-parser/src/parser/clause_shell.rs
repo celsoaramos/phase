@@ -624,7 +624,11 @@ fn parse_additional_land_head(input: &str) -> nom::IResult<&str, (), OracleError
             (
                 tag("play "),
                 opt(tag("up to ")),
-                crate::parser::oracle_nom::primitives::parse_number,
+                alt((
+                    value((), crate::parser::oracle_nom::primitives::parse_number),
+                    // CR 107.3a: "play X additional lands" (Nahiri's Lithoforming).
+                    value((), tag("x")),
+                )),
                 tag(" additional lands"),
             ),
         ),

@@ -73,9 +73,11 @@ fn uldaros_parses_cast_gate_per_type_targets_and_bounded_copies() {
         format!("{target:?}").contains("Graveyard"),
         "\"from your graveyard\" survives the per-type qualifier: {target:?}"
     );
-    assert!(exile
-        .target_constraints
-        .contains(&TargetSelectionConstraint::DistinctCardTypes));
+    assert!(exile.target_constraints.contains(
+        &TargetSelectionConstraint::DistinctCategoryMembers {
+            category: engine::types::ability::IterationCategory::CardType,
+        }
+    ));
     assert!(nodes.iter().any(|d| matches!(
         &*d.effect,
         Effect::CastCopyOfCard {

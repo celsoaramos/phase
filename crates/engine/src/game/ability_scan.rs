@@ -659,7 +659,7 @@ fn scan_target_selection_constraint(c: &TargetSelectionConstraint, mode: ScanMod
         TargetSelectionConstraint::DifferentTargetPlayers => Axes::NONE,
         TargetSelectionConstraint::ObjectControllers { relation: _ } => Axes::NONE,
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
-        | TargetSelectionConstraint::DistinctCardTypes => Axes::NONE,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => Axes::NONE,
         TargetSelectionConstraint::Total {
             property,
             value,
@@ -2336,9 +2336,9 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }),
             |acc, f| acc.or(scan_target_filter(f, target_ctx, mode)),
         ),
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            ability_definition_axes(replacement_effect, mode)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => ability_definition_axes(replacement_effect, mode),
         Effect::LoseTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {
@@ -2346,6 +2346,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
+        // CR 104.4c: the draw reads nothing.
+        Effect::GameIsDraw => Axes::NONE,
         Effect::WinTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {
@@ -7691,6 +7693,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -10181,6 +10184,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -10614,6 +10618,7 @@ fn effect_census_role(e: &Effect) -> CensusRole {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }

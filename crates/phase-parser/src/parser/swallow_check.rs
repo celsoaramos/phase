@@ -51,10 +51,10 @@ use super::swallow_evidence::UnitEvidence;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, ActivationRestriction, CastManaObjectScope,
     CastManaSpentMetric, CastingPermission, ChooseFromZoneConstraint, CoinFlipRun,
-    CombatRelationSubject, Comparator, ContinuousModification, CopyManaValueLimit,
-    CopyRetargetPermission, DamageModification, DelayedTriggerCondition, Duration, Effect,
-    FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope, ParsedCondition,
-    PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
+    CombatRelationSubject, Comparator, ContinuousModification, CopyCastObligation,
+    CopyManaValueLimit, CopyRetargetPermission, DamageModification, DelayedTriggerCondition,
+    Duration, Effect, FilterProp, ManaProduction, ModalSelectionConstraint, OpponentMayScope,
+    ParsedCondition, PerPlayerScope, PlayerFilter, QuantityExpr, QuantityRef, ReplacementCondition,
     ReplacementDefinition, ReplacementMode, RestrictionExpiry, SpellStackToGraveyardReplacement,
     StaticCondition, StaticDefinition, TargetFilter, TargetReadOrigin, ThisWayCause, TieResolution,
     TriggerCondition, TriggerConstraint, TriggerDefinition, TypeFilter, UnlessPayScaling,
@@ -622,6 +622,13 @@ fn mana_entry_counter_grant_residual_sentences(cleaned: &str) -> Option<Vec<&str
             sentence.trim_start(),
         )
         .is_some()
+            // Jade Orb of Dragonkind: "When you spend this mana to cast …, it
+            // enters with an additional +1/+1 counter on it and gains …".
+            || crate::parser::oracle_effect::mana::parse_mana_spend_entry_grants(
+                sentence.trim_start(),
+                None,
+            )
+            .is_some()
     };
     let matching_rider_count = sentences
         .iter()
@@ -3194,6 +3201,7 @@ fn copy_cast_exile_quantifier<'a>(cleaned: &'a str, parsed: &ParsedAbilities) ->
         cost,
         count: None,
         constraint: None,
+        ..
     } = &*consumer.effect
     else {
         return None;
@@ -3999,6 +4007,20 @@ fn detect_dynamic_qty(
     //   CR 608.2c + CR 701.38  "For each player who chose <choice>" vote bodies resolve
     //              against the ballot ledger via `PlayerFilter::VotedFor`.
     if evidence.any::<PlayerFilter>(|p| matches!(p, PlayerFilter::VotedFor { .. })) {
+        return;
+    }
+    //   CR 115.1 + CR 105.1  "For each color, <verb> up to one target … of that color"
+    //              (Rogues' Gallery) is one target slot per color: the iteration is
+    //              the `DistinctCategoryMembers { Color }` target-set constraint, not
+    //              a `QuantityExpr`. The variant name is unique to that enum.
+    if evidence.any::<crate::types::game_state_kinds::TargetSelectionConstraint>(|c| {
+        matches!(
+            c,
+            crate::types::game_state_kinds::TargetSelectionConstraint::DistinctCategoryMembers {
+                category: crate::types::ability::IterationCategory::Color,
+            }
+        )
+    }) {
         return;
     }
     // CR 702.41  There is deliberately NO whole-unit Affinity exemption
@@ -4962,8 +4984,14 @@ fn dig_if_you_do_is_only_if_marker(stripped: &str) -> bool {
 fn any_optional_ability_has_reveal_until(parsed: &ParsedAbilities) -> bool {
     fn optional_reveal_until(def: &AbilityDefinition) -> bool {
         (def.optional && matches!(&*def.effect, Effect::RevealUntil { .. }))
-            || def.sub_ability.as_deref().is_some_and(optional_reveal_until)
-            || def.else_ability.as_deref().is_some_and(optional_reveal_until)
+            || def
+                .sub_ability
+                .as_deref()
+                .is_some_and(optional_reveal_until)
+            || def
+                .else_ability
+                .as_deref()
+                .is_some_and(optional_reveal_until)
     }
     parsed.abilities.iter().any(optional_reveal_until)
         || parsed
@@ -6039,7 +6067,8 @@ fn detect_condition_if(
     {
         return;
     }
-    if any_copy_spell_carries_rider(parsed) && permanent_spell_copy_gate_is_only_if_marker(&stripped)
+    if any_copy_spell_carries_rider(parsed)
+        && permanent_spell_copy_gate_is_only_if_marker(&stripped)
     {
         return;
     }
@@ -6268,6 +6297,12 @@ fn detect_condition_if(
                 | Effect::RollDie { .. }
                 | Effect::ForceBlock { .. }
                 | Effect::ForceAttack { .. }
+                // CR 608.2d: "cast the copies if able" is the mandatory-cast
+                // obligation carried on the copy cast itself.
+                | Effect::CastCopyOfCard {
+                    obligation: CopyCastObligation::IfAble,
+                    ..
+                }
         )
     }) {
         return;
@@ -16438,6 +16473,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     #[test]
     fn effect_has_internal_optionality_cast_copy_of_card() {
         let effect = Effect::CastCopyOfCard {
+            obligation: crate::types::ability::CopyCastObligation::May,
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),
             },
@@ -20516,6 +20552,7 @@ mod detect_condition_if_replacement_exemption_tests {
         parsed_with_host_and_gains_rider(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::CastCopyOfCard {
+                obligation: CopyCastObligation::May,
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
                 },

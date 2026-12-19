@@ -446,8 +446,8 @@ pub enum OracleDiagnostic {
         ///
         /// Spelltwine is a worked counterexample to the obvious proxy, and it is not alone —
         /// Furygale Flocking, Illusionist's Gambit and Rotted Ones, Lay Siege share the shape,
-        /// and that list is an illustration rather than a census. Spelltwine's report is
-        /// `Condition_If` with no gap. Its only bare `if` is the `if able` in "Cast the copies
+        /// and that list is an illustration rather than a census. Spelltwine's report was
+        /// `Condition_If` with no gap (until `CopyCastObligation::IfAble` came to carry it). Its only bare `if` is the `if able` in "Cast the copies
         /// if able without paying their mana costs", and `trailing_guard` tries `if able`
         /// BEFORE `if `, so the scan takes a `Skip` and never mints a `Guard(If)` — no
         /// candidate was judged, which is case 3. A proxy that asks whether `if ` occurs at a

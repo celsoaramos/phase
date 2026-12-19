@@ -106,6 +106,7 @@ fn state_with_draw_replacement() -> (GameState, ObjectId, ObjectId, AbilityDefin
             vec![worship_definition()],
         );
     let effect = Effect::CreateDrawReplacement {
+        drawer: None,
         replacement_effect: Box::new(definition.clone()),
     };
     let object = state.objects.get_mut(&source).unwrap();
@@ -150,7 +151,10 @@ fn assert_draw_replacement_carriers(
     assert_eq!(object.abilities[0].kind, AbilityKind::Activated);
     assert_eq!(object.incarnation, 3);
     assert_eq!(state.objects[&target].incarnation, 7);
-    let Effect::CreateDrawReplacement { replacement_effect } = &*object.abilities[0].effect else {
+    let Effect::CreateDrawReplacement {
+        replacement_effect, ..
+    } = &*object.abilities[0].effect
+    else {
         panic!("object must carry the replacement")
     };
     assert_eq!(&**replacement_effect, expected);
@@ -179,7 +183,10 @@ fn assert_draw_replacement_carriers(
             ability.target_pins,
             vec![Some(ObjectIncarnationRef::of(target, 7)), None]
         );
-        let Effect::CreateDrawReplacement { replacement_effect } = &ability.effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = &ability.effect
+        else {
             panic!("resolved carrier must reach the replacement")
         };
         assert_eq!(&**replacement_effect, expected);

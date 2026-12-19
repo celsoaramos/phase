@@ -2486,7 +2486,7 @@ fn constraint_can_prune_prefix(constraint: &TargetSelectionConstraint) -> bool {
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { .. }
         | TargetSelectionConstraint::SameZoneOwner { .. }
-        | TargetSelectionConstraint::DistinctCardTypes => true,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => true,
     }
 }
 
@@ -11001,9 +11001,9 @@ fn effect_slot_denotes_damage_any_target(effect: &Effect, slot: AbilityTargetSlo
         Effect::DealDamage { target, .. } => is_any_target_filter(target),
         // CR 115.1c: a draw replacement's slot is its substitute head's slot
         // (Words of War) — see `extract_target_filter_from_effect`.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            effect_slot_denotes_damage_any_target(&replacement_effect.effect, slot)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => effect_slot_denotes_damage_any_target(&replacement_effect.effect, slot),
         // CR 115.4 + CR 615.7: a single, declared recipient for a finite
         // "next N damage" shield uses the same creature/player/planeswalker/
         // battle domain as any other damage target. Broadcast and source-scoped
@@ -14147,30 +14147,30 @@ fn pinned_occurrences_satisfy_constraints<'a>(
 /// those when a stateful validation path is available.
 /// CR 205.2a: can each set be assigned a distinct card type from its own types
 /// (a bipartite matching; the sets are small — one per announced target)?
-pub(crate) fn admits_distinct_card_type_assignment(
-    type_sets: &[Vec<crate::types::card_type::CoreType>],
+pub(crate) fn admits_distinct_member_assignment<T: PartialEq + Copy>(
+    member_sets: &[Vec<T>],
 ) -> bool {
-    fn assign(
+    fn assign<T: PartialEq + Copy>(
         index: usize,
-        type_sets: &[Vec<crate::types::card_type::CoreType>],
-        used: &mut Vec<crate::types::card_type::CoreType>,
+        member_sets: &[Vec<T>],
+        used: &mut Vec<T>,
     ) -> bool {
-        let Some(types) = type_sets.get(index) else {
+        let Some(members) = member_sets.get(index) else {
             return true;
         };
-        for core_type in types {
-            if used.contains(core_type) {
+        for member in members {
+            if used.contains(member) {
                 continue;
             }
-            used.push(*core_type);
-            if assign(index + 1, type_sets, used) {
+            used.push(*member);
+            if assign(index + 1, member_sets, used) {
                 return true;
             }
             used.pop();
         }
         false
     }
-    assign(0, type_sets, &mut Vec::new())
+    assign(0, member_sets, &mut Vec::new())
 }
 
 fn validate_target_constraints(
@@ -14234,28 +14234,36 @@ fn validate_occurrence_constraints(
                     SharedQualityRelation::DoesNotShare | SharedQualityRelation::Shares => {}
                 }
             }
-            // CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card
-            // type" (Uldaros Theorix) — the chosen objects need an injective
-            // assignment to distinct card types. Checked on every prefix, so a third
-            // creature-only card is refused as soon as it is picked.
-            TargetSelectionConstraint::DistinctCardTypes => {
+            // CR 115.1 + CR 601.2c: one target per category member — "up to one
+            // target … of each card type" (Uldaros Theorix, CR 205.2a) and "for
+            // each color, up to one target … of that color" (Rogues' Gallery,
+            // CR 105.1). The chosen objects need an injective assignment to
+            // distinct members. Checked on every prefix, so a target that no
+            // free member can stand for is refused as soon as it is picked.
+            TargetSelectionConstraint::DistinctCategoryMembers { category } => {
                 let Some(state) = state else {
                     continue;
                 };
-                let type_sets: Vec<Vec<crate::types::card_type::CoreType>> = occurrences
-                    .iter()
-                    .filter_map(|(target, _)| match target {
-                        TargetRef::Object(id) => state
-                            .objects
-                            .get(id)
-                            .map(|obj| obj.card_types.core_types.clone()),
-                        TargetRef::Player(_) => None,
-                    })
-                    .collect();
-                if !admits_distinct_card_type_assignment(&type_sets) {
-                    return Err(EngineError::InvalidAction(
-                        "Selected targets must each have a different card type".to_string(),
-                    ));
+                let objects = occurrences.iter().filter_map(|(target, _)| match target {
+                    TargetRef::Object(id) => state.objects.get(id),
+                    TargetRef::Player(_) => None,
+                });
+                let admits = match category {
+                    crate::types::ability::IterationCategory::CardType => {
+                        let sets: Vec<_> = objects
+                            .map(|obj| obj.card_types.core_types.clone())
+                            .collect();
+                        admits_distinct_member_assignment(&sets)
+                    }
+                    crate::types::ability::IterationCategory::Color => {
+                        let sets: Vec<_> = objects.map(|obj| obj.color.clone()).collect();
+                        admits_distinct_member_assignment(&sets)
+                    }
+                };
+                if !admits {
+                    return Err(EngineError::InvalidAction(format!(
+                        "Selected targets must each stand for a different {category:?}"
+                    )));
                 }
             }
             TargetSelectionConstraint::SameZoneOwner { zone } => {

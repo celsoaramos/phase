@@ -934,26 +934,26 @@ fn opening_hand_reveal_trailing_upkeep<'a>(
     const PREFIX: &str = "you may reveal this card from your opening hand. if you do, ";
     let body = lower.strip_prefix(PREFIX)?;
     let body = body.strip_suffix('.').unwrap_or(body);
-    let (cut, condition) = if let Some(head) = body.strip_suffix(" at the beginning of your first upkeep")
-    {
-        (
-            head.len(),
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::Upkeep,
-                player: PlayerId(0),
-                gate: crate::types::ability::TurnGate::None,
-                binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-            },
-        )
-    } else {
-        let head = body.strip_suffix(" at the beginning of the first upkeep")?;
-        (
-            head.len(),
-            DelayedTriggerCondition::AtNextPhase {
-                phase: Phase::Upkeep,
-            },
-        )
-    };
+    let (cut, condition) =
+        if let Some(head) = body.strip_suffix(" at the beginning of your first upkeep") {
+            (
+                head.len(),
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase: Phase::Upkeep,
+                    player: PlayerId(0),
+                    gate: crate::types::ability::TurnGate::None,
+                    binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+                },
+            )
+        } else {
+            let head = body.strip_suffix(" at the beginning of the first upkeep")?;
+            (
+                head.len(),
+                DelayedTriggerCondition::AtNextPhase {
+                    phase: Phase::Upkeep,
+                },
+            )
+        };
     if cut == 0 || !line.is_ascii() {
         return None;
     }
@@ -1564,15 +1564,21 @@ fn parse_gated_prevention_and_keyword(
     card_name: &str,
 ) -> Option<(Vec<StaticDefinition>, Vec<ReplacementIr>)> {
     let lower = lower.strip_suffix('.').unwrap_or(lower);
-    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ").parse(lower).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ")
+        .parse(lower)
+        .ok()?;
     let (body, gate) = terminated(take_until::<_, _, OracleError<'_>>(", "), tag(", "))
         .parse(rest)
         .ok()?;
-    let (keyword, prevention) =
-        terminated(take_until::<_, _, OracleError<'_>>(" and it has "), tag(" and it has "))
-            .parse(body)
-            .ok()?;
-    tag::<_, _, OracleError<'_>>("prevent ").parse(prevention).ok()?;
+    let (keyword, prevention) = terminated(
+        take_until::<_, _, OracleError<'_>>(" and it has "),
+        tag(" and it has "),
+    )
+    .parse(body)
+    .ok()?;
+    tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(prevention)
+        .ok()?;
     // Original-case slices: the gate and both halves sit at the same offsets.
     let at = |part: &str| part.as_ptr() as usize - lower.as_ptr() as usize;
     let gate = &line[at(gate)..at(gate) + gate.len()];
@@ -11970,9 +11976,9 @@ fn resolve_guards_in_ability(def: &mut AbilityDefinition, parent: Option<&Effect
 fn resolve_guards_in_effect(effect: &mut Effect) {
     match effect {
         // CR 614.11: a one-shot draw replacement nests a substitute definition.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            resolve_guards_in_ability(replacement_effect, None)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => resolve_guards_in_ability(replacement_effect, None),
         // CR 614.1a: a one-shot planeswalk replacement nests a substitute
         // `Effect`, which may itself be a definition carrier.
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {
@@ -12275,6 +12281,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::PreventDamage { .. }
         | Effect::CreateDamageReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon
@@ -12646,6 +12653,11 @@ fn parse_oracle_pipeline(
     demote_crew_history_population_counts(&mut parsed);
     // MagicFinder: die-roll result-table rows ("two of those tokens", "roll again").
     crate::parser::oracle_effect::mf_dice::fix_die_tables(
+        &mut parsed.abilities,
+        &mut parsed.triggers,
+    );
+    // MagicFinder: "They may play it this turn" after a draw replacement's exile.
+    crate::parser::oracle_effect::mf_draw_grant::fold_draw_replacement_play_grants(
         &mut parsed.abilities,
         &mut parsed.triggers,
     );
@@ -13201,7 +13213,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
             demote_lifetimes_in_effect(replacement_effect)
         }
         // --- nested ability definition ---
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement { replacement_effect, .. } => {
             demote_lifetimes_in_ability(replacement_effect)
         }
         // --- nested ability definitions ---
@@ -13463,6 +13475,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::PreventDamage { .. }
         | Effect::CreateDamageReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon
@@ -14136,9 +14149,9 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
         Effect::AddTargetReplacement { replacement, .. } => {
             render_replacement_descriptions(replacement, card_name)
         }
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            render_ability_descriptions(replacement_effect, card_name)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => render_ability_descriptions(replacement_effect, card_name),
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {
             render_effect_descriptions(replacement_effect, card_name)
         }
@@ -14856,6 +14869,15 @@ pub(crate) fn extract_mana_spend_trigger_from_chain(def: &mut AbilityDefinition)
     if !matches!(&*def.effect, Effect::Mana { .. }) {
         return;
     }
+    // CR 106.6a + CR 614.1c: "When you spend this mana to cast a Dragon creature
+    // spell, it enters with an additional +1/+1 counter on it and gains hexproof
+    // until your next turn" (Jade Orb of Dragonkind) — two spend grants.
+    if let Some(entry_grants) = strip_mana_spend_entry_grant_node(&mut def.sub_ability) {
+        if let Effect::Mana { grants, .. } = &mut *def.effect {
+            grants.extend(entry_grants);
+        }
+        return;
+    }
     if let Some(mut grant) = strip_mana_spend_trigger_node(&mut def.sub_ability) {
         // CR 707.10c: "… copy that spell AND you may choose new targets for the copy"
         // (Pyromancer's Goggles, Primal Wellspring). The retarget sentence could not
@@ -14916,6 +14938,24 @@ fn strip_mana_spend_trigger_node(
         }
     }
     strip_mana_spend_trigger_node(&mut sub.sub_ability)
+}
+
+/// Sibling of [`strip_mana_spend_trigger_node`] for the entry-grant form
+/// (`parse_mana_spend_entry_grants`): removes the gap node and returns its grants.
+fn strip_mana_spend_entry_grant_node(
+    slot: &mut Option<Box<AbilityDefinition>>,
+) -> Option<Vec<crate::types::mana::ManaSpellGrant>> {
+    let sub = slot.as_mut()?;
+    if let Some(desc) = sub.effect.unimplemented_description() {
+        if let Some(grants) = super::oracle_effect::mana::parse_mana_spend_entry_grants(
+            &desc.to_lowercase(),
+            sub.duration.as_ref(),
+        ) {
+            *slot = sub.sub_ability.take();
+            return Some(grants);
+        }
+    }
+    strip_mana_spend_entry_grant_node(&mut sub.sub_ability)
 }
 
 /// Find the position of ":" that indicates an activated ability cost/effect split.
@@ -16784,6 +16824,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 uses_tracked_set: false,
             },
             Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: payload("draw_replacement"),
             },
             Effect::RollDie {

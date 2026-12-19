@@ -1217,6 +1217,26 @@ pub struct KeeperCounterMark {
     pub count: QuantityExpr,
 }
 
+/// CR 707.12a + CR 608.2d: whether an effect that has its controller cast
+/// copies of cards leaves each cast to the player's choice ("you may cast the
+/// copies") or requires every castable copy to be cast ("cast the copies if
+/// able", Spelltwine).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CopyCastObligation {
+    /// CR 707.12a: the player chooses individually whether to cast each copy.
+    #[default]
+    May,
+    /// CR 608.2d: the instruction is mandatory; only a copy that can't be cast
+    /// is left uncast.
+    IfAble,
+}
+
+impl CopyCastObligation {
+    pub fn is_may(&self) -> bool {
+        matches!(self, Self::May)
+    }
+}
+
 /// Additional selection constraints for tracked-set card picks during resolution.
 ///
 /// Internally tagged (`{ "type": "DistinctCardTypes", "categories": [...] }`) to
@@ -5578,6 +5598,18 @@ pub enum CastCostModifierError {
 pub struct CastCostModifier {
     mode: CostModifyMode,
     amount: ManaCost,
+    /// CR 601.2f + CR 102.2: which casters the rider prices, relative to the
+    /// granting ability's controller. `All` prices every spell cast through
+    /// the grant; `Opponent` only those an opponent casts ("A spell cast by an
+    /// opponent this way costs {2} more to cast." — Soul Partition). The grant
+    /// settles it per grantee when it is created, so a stored permission never
+    /// carries a scope. A one-byte relation (not an `Option<ControllerRef>`)
+    /// keeps the rider inside the struct's padding, so `Effect` does not grow.
+    #[serde(
+        default = "player_relation_all",
+        skip_serializing_if = "is_player_relation_all"
+    )]
+    caster: PlayerRelation,
 }
 
 impl CastCostModifier {
@@ -5585,7 +5617,11 @@ impl CastCostModifier {
     /// [`CostModifyMode::Minimum`] (see [`CastCostModifierError`]).
     pub fn new(mode: CostModifyMode, amount: ManaCost) -> Result<Self, CastCostModifierError> {
         match mode {
-            CostModifyMode::Raise | CostModifyMode::Reduce => Ok(Self { mode, amount }),
+            CostModifyMode::Raise | CostModifyMode::Reduce => Ok(Self {
+                mode,
+                amount,
+                caster: PlayerRelation::All,
+            }),
             CostModifyMode::Minimum => Err(CastCostModifierError::MinimumUnsupported),
         }
     }
@@ -5595,6 +5631,7 @@ impl CastCostModifier {
         Self {
             mode: CostModifyMode::Raise,
             amount,
+            caster: PlayerRelation::All,
         }
     }
 
@@ -5603,6 +5640,7 @@ impl CastCostModifier {
         Self {
             mode: CostModifyMode::Reduce,
             amount,
+            caster: PlayerRelation::All,
         }
     }
 
@@ -5614,6 +5652,25 @@ impl CastCostModifier {
     /// The printed amount the total cost moves by.
     pub fn amount(&self) -> &ManaCost {
         &self.amount
+    }
+
+    /// CR 601.2f + CR 102.2: restrict the rider to spells cast by `caster`.
+    pub fn with_caster(mut self, caster: PlayerRelation) -> Self {
+        self.caster = caster;
+        self
+    }
+
+    /// Which casters the rider prices, relative to the granting controller.
+    pub fn caster(&self) -> PlayerRelation {
+        self.caster
+    }
+
+    /// The same rider once its caster scope has been settled for a grantee.
+    pub fn without_caster(&self) -> Self {
+        Self {
+            caster: PlayerRelation::All,
+            ..self.clone()
+        }
     }
 }
 
@@ -5630,6 +5687,8 @@ enum CastCostModifierRepr {
     Modern {
         mode: CostModifyMode,
         amount: ManaCost,
+        #[serde(default = "player_relation_all")]
+        caster: PlayerRelation,
     },
     LegacyRaise(ManaCost),
 }
@@ -5639,13 +5698,21 @@ impl<'de> Deserialize<'de> for CastCostModifier {
     where
         D: Deserializer<'de>,
     {
-        let (mode, amount) = match CastCostModifierRepr::deserialize(deserializer)? {
-            CastCostModifierRepr::Modern { mode, amount } => (mode, amount),
-            CastCostModifierRepr::LegacyRaise(amount) => (CostModifyMode::Raise, amount),
+        let (mode, amount, caster) = match CastCostModifierRepr::deserialize(deserializer)? {
+            CastCostModifierRepr::Modern {
+                mode,
+                amount,
+                caster,
+            } => (mode, amount, caster),
+            CastCostModifierRepr::LegacyRaise(amount) => {
+                (CostModifyMode::Raise, amount, PlayerRelation::All)
+            }
         };
         // CR 601.2f: the same refusal `new` applies, so a deserialized grant can
         // never carry a mode the runtime has no step for.
-        Self::new(mode, amount).map_err(de::Error::custom)
+        Ok(Self::new(mode, amount)
+            .map_err(de::Error::custom)?
+            .with_caster(caster))
     }
 }
 
@@ -12944,6 +13011,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -18077,6 +18145,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -18393,6 +18462,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -26701,6 +26771,10 @@ pub enum Effect {
         /// `WaitingFor::ChooseFromZoneChoice` that offers the copies.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         constraint: Option<ChooseFromZoneConstraint>,
+        /// CR 707.12a + CR 608.2d: "you may cast" (the default) versus "cast
+        /// the copies if able".
+        #[serde(default, skip_serializing_if = "CopyCastObligation::is_may")]
+        obligation: CopyCastObligation,
     },
     /// CR 707.2 / CR 707.5: Create a token that's a copy of a permanent.
     /// Copies copiable characteristics (name, mana cost, color, types, P/T, abilities, keywords)
@@ -28320,6 +28394,13 @@ pub enum Effect {
     CreateDrawReplacement {
         #[serde(deserialize_with = "deserialize_draw_replacement_effect_compat")]
         replacement_effect: Box<AbilityDefinition>,
+        /// CR 614.1a + CR 121.1: whose draw the shield watches. `None` is the
+        /// creating ability's controller ("the next time you would draw" — the
+        /// Words cycle); `Some(ScopedPlayer)` is the player the creating
+        /// trigger bound ("At the beginning of each opponent's upkeep, the
+        /// next time they would draw" — Urabrask, Heretic Praetor).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drawer: Option<ControllerRef>,
     },
     /// CR 614.1a + CR 611.2 + CR 901.9c: Install a floating "if a player would
     /// planeswalk as a result of rolling the planar die, [replacement_effect]
@@ -28353,6 +28434,12 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<TargetFilter>,
     },
+    /// CR 104.4c: An effect may state that the game is a draw (Divine
+    /// Intervention). Every remaining player leaves the game with no winner.
+    /// CR 104.4e (limited range of influence) cannot apply:
+    /// `FormatConfig::reject_unimplemented_range_of_influence` refuses that
+    /// option, so the draw is always the whole game's.
+    GameIsDraw,
     /// CR 706: Roll a die with the given number of sides.
     /// If `results` is non-empty, execute the matching branch.
     /// CR 706.1: `count` is how many dice of this kind to roll ("roll two
@@ -30190,7 +30277,10 @@ pub fn extract_target_filter_from_effect(effect: &Effect) -> Option<&TargetFilte
     // activated and carried into the shield — so its slot is the substitute
     // head's slot. Unlike `CreateDelayedTrigger`, no later stack object exists
     // to choose it: a replacement effect never uses the stack (CR 614.1).
-    if let Effect::CreateDrawReplacement { replacement_effect } = effect {
+    if let Effect::CreateDrawReplacement {
+        replacement_effect, ..
+    } = effect
+    {
         return extract_target_filter_from_effect(&replacement_effect.effect);
     }
     // CR 701.21a: Sacrifice does not target — the controller chooses permanents
@@ -35287,6 +35377,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -35544,6 +35635,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -35927,6 +36019,8 @@ impl Effect {
             | Effect::LoseLife { target, .. }
             | Effect::LoseTheGame { target, .. }
             | Effect::WinTheGame { target, .. } => target.as_ref(),
+            // CR 104.4c: the draw names no player.
+            Effect::GameIsDraw => None,
 
             // CR 601.2c + CR 115.1: A mana sentence declares its recipient and
             // count-source player targets as independent role slots
@@ -36542,6 +36636,7 @@ impl Effect {
             | Effect::LoseLife { target, .. }
             | Effect::LoseTheGame { target, .. }
             | Effect::WinTheGame { target, .. } => target.as_mut(),
+            Effect::GameIsDraw => None,
 
             Effect::Mana { target, .. } => target.as_mut().map(|role| match role {
                 ManaTargetRole::Recipient { recipient }
@@ -37496,6 +37591,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
             | Effect::ReproduceEventCounters { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
         }
     }
@@ -37791,6 +37887,7 @@ impl Effect {
             | Effect::Unsuspect { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             // Turtle Team-Up: plays cards; this node publishes no created referent
             // (a played card's own token creation is that node's answer).
@@ -38463,6 +38560,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::CreateDamageReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RingTemptsYou
             | Effect::VentureIntoDungeon
@@ -38628,7 +38726,7 @@ macro_rules! define_nested_definition_walk {
             }
             // CR 614.6: the substitute a one-shot draw replacement performs
             // in place of the replaced draw.
-            Effect::CreateDrawReplacement { replacement_effect } => f(
+            Effect::CreateDrawReplacement { replacement_effect, .. } => f(
                 NestedDefinitionEdge::CreateDrawReplacementEffect,
                 replacement_effect,
             ),
@@ -38802,6 +38900,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::CreateDamageReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RingTemptsYou
             | Effect::VentureIntoDungeon
@@ -39197,6 +39296,7 @@ impl Effect {
             // not a `QuantityExpr`.
             | Effect::ReproduceEventCounters { .. }
             | Effect::HordePlayCard { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => None,
         }
     }
@@ -39475,6 +39575,7 @@ impl Effect {
             // not a `QuantityExpr`.
             | Effect::ReproduceEventCounters { .. }
             | Effect::HordePlayCard { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => None,
         }
     }
@@ -39633,6 +39734,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::CreatePlaneswalkReplacement { .. } => "CreatePlaneswalkReplacement",
         Effect::LoseTheGame { .. } => "LoseTheGame",
         Effect::WinTheGame { .. } => "WinTheGame",
+        Effect::GameIsDraw => "GameIsDraw",
         Effect::RollDie { .. } => "RollDie",
         // The card-data label keeps the three pre-merge run names (SetTapState
         // precedent), reconstructed from `flips`.
@@ -39901,6 +40003,7 @@ pub enum EffectKind {
     RemoveAllDamage,
     LoseTheGame,
     WinTheGame,
+    GameIsDraw,
     RollDie,
     // CR 705.1 / CR 705.2: one label for every coin-flip run (single, counted,
     // until-loss). The older labels are read back from persisted state.
@@ -40189,6 +40292,7 @@ impl From<&Effect> for EffectKind {
             Effect::CreatePlaneswalkReplacement { .. } => EffectKind::CreatePlaneswalkReplacement,
             Effect::LoseTheGame { .. } => EffectKind::LoseTheGame,
             Effect::WinTheGame { .. } => EffectKind::WinTheGame,
+            Effect::GameIsDraw => EffectKind::GameIsDraw,
             Effect::RollDie { .. } => EffectKind::RollDie,
             Effect::FlipCoins { .. } => EffectKind::FlipCoins,
             Effect::RingTemptsYou => EffectKind::RingTemptsYou,
@@ -50586,7 +50690,10 @@ mod tests {
     fn draw_replacement_reads_legacy_effect_and_emits_full_definition() {
         let effect: Effect = serde_json::from_value(legacy_worship_draw_replacement())
             .expect("legacy Worship payload must decode at the Effect boundary");
-        let Effect::CreateDrawReplacement { replacement_effect } = &effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = &effect
+        else {
             panic!("expected a draw replacement");
         };
         assert_eq!(**replacement_effect, worship_replacement_definition());
@@ -50624,11 +50731,15 @@ mod tests {
                     vec![worship_replacement_definition().description("mode".to_string())],
                 );
             let effect = Effect::CreateDrawReplacement {
+                drawer: None,
                 replacement_effect: Box::new(definition),
             };
             let decoded: Effect =
                 serde_json::from_value(serde_json::to_value(&effect).unwrap()).unwrap();
-            let Effect::CreateDrawReplacement { replacement_effect } = &decoded else {
+            let Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            } = &decoded
+            else {
                 panic!("expected a draw replacement");
             };
             assert_eq!(replacement_effect.player_scope, Some(scope));
@@ -50700,7 +50811,10 @@ mod tests {
             decoded.else_ability.as_deref().unwrap(),
             &decoded.mode_abilities[0],
         ] {
-            let Effect::CreateDrawReplacement { replacement_effect } = &*child.effect else {
+            let Effect::CreateDrawReplacement {
+                replacement_effect, ..
+            } = &*child.effect
+            else {
                 panic!("nested definition must reach the draw replacement");
             };
             assert_eq!(**replacement_effect, worship_replacement_definition());
@@ -50714,7 +50828,10 @@ mod tests {
             "effect": { "kind": "Spell", "effect": legacy_worship_draw_replacement() }
         });
         let effect: Effect = serde_json::from_value(delayed).unwrap();
-        let Effect::CreateDrawReplacement { replacement_effect } = effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = effect
+        else {
             panic!("expected outer replacement")
         };
         assert_eq!(replacement_effect.kind, AbilityKind::Spell);
@@ -50722,7 +50839,10 @@ mod tests {
         let Effect::CreateDelayedTrigger { effect: child, .. } = *replacement_effect.effect else {
             panic!("legacy tagged effect must select Effect decoding")
         };
-        let Effect::CreateDrawReplacement { replacement_effect } = *child.effect else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = *child.effect
+        else {
             panic!("expected inner replacement")
         };
         assert_eq!(*replacement_effect, worship_replacement_definition());
@@ -50734,7 +50854,10 @@ mod tests {
         defaulted["replacement_effect"] = serde_json::json!({ "type": "GainLife" });
         let decoded: Effect = serde_json::from_value(defaulted)
             .expect("the established missing amount default remains valid");
-        let Effect::CreateDrawReplacement { replacement_effect } = decoded else {
+        let Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } = decoded
+        else {
             panic!("expected draw replacement")
         };
         assert!(matches!(

@@ -1398,6 +1398,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -11042,6 +11043,7 @@ fn prevent_recipient_phrase(lower: &str) -> Option<(&str, &str)> {
 /// the same effect chain selected a target that a trailing anaphor ("that
 /// creature" / "the creature" / "it") can bind to via `ParentTarget`. When
 /// false the anaphor recognizer is a no-op and the target falls back to `Any`.
+
 #[cfg(test)]
 fn parse_prevent_effect(text: &str, parent_target_available: bool) -> Effect {
     parse_prevent_effect_with_context(text, parent_target_available, None)
@@ -17946,6 +17948,19 @@ pub(super) fn parse_imperative_family_ast(
     .is_ok()
     {
         return Some(ImperativeFamilyAst::Recruit);
+    }
+
+    // CR 104.4c: "the game is a draw" — an effect that states the game is a
+    // draw (Divine Intervention). Subject-led, so it is an anchored whole-clause
+    // production rather than a `match first_word` arm.
+    if all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("the game is a draw"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return Some(ImperativeFamilyAst::GainKeyword(Effect::GameIsDraw));
     }
 
     // CR 205.1a + CR 205.1b + CR 613.1d: `assimilate <target phrase>` is a

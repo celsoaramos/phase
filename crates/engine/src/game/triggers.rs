@@ -15459,6 +15459,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::CreateDrawReplacement { .. }
                 | Effect::CreatePlaneswalkReplacement { .. }
                 | Effect::LoseTheGame { .. }
+                | Effect::GameIsDraw
                 | Effect::WinTheGame { .. }
                 | Effect::RollDie { .. }
                 | Effect::FlipCoins { .. }
@@ -25257,9 +25258,9 @@ fn evaluate_trigger_condition_with_source(
                 target: TargetRef::Player(pid),
                 ..
             })
-            | Some(GameEvent::CombatDamageDealtToPlayer {
-                player_id: pid, ..
-            }) => state.player_attacked_player_last_turn(*pid, controller),
+            | Some(GameEvent::CombatDamageDealtToPlayer { player_id: pid, .. }) => {
+                state.player_attacked_player_last_turn(*pid, controller)
+            }
             _ => false,
         },
         TriggerCondition::DamagedPlayerIsEventSourceOwner => match trigger_event {

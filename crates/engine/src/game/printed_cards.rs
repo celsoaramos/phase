@@ -6156,6 +6156,7 @@ mod tests {
         // CR 614.11: CreateDrawReplacement nests its substitute definition;
         // the walker must descend into it (Words cycle).
         let draw_repl = Effect::CreateDrawReplacement {
+            drawer: None,
             replacement_effect: Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::Conjure {

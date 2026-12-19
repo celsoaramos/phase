@@ -2012,7 +2012,7 @@ fn legacy_target_constraint(c: &TargetSelectionConstraint) -> bool {
         TargetSelectionConstraint::DifferentTargetPlayers
         | TargetSelectionConstraint::ObjectControllers { relation: _ }
         | TargetSelectionConstraint::SameZoneOwner { .. }
-        | TargetSelectionConstraint::DistinctCardTypes => false,
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => false,
     }
 }
 
@@ -3836,6 +3836,7 @@ fn legacy_effect(x: &Effect) -> bool {
             .as_ref()
             .is_some_and(|role| role.declared_filters().any(|(_, f)| legacy_target_filter(f))),
         Effect::LoseTheGame { target } | Effect::WinTheGame { target } => otf(target),
+        Effect::GameIsDraw => false,
         Effect::ChooseFromZone { filter, .. } => otf(filter),
         Effect::ReduceNextSpellCost { amount, spell_filter } => {
             legacy_quantity_expr(amount) || otf(spell_filter)
@@ -4042,7 +4043,7 @@ fn legacy_effect(x: &Effect) -> bool {
         // batch prompt this flag feeds is never consulted for it.
         Effect::EpicCopy { .. } => false,
         Effect::CreateDelayedTrigger { effect, .. } => legacy_definition(effect),
-        Effect::CreateDrawReplacement { replacement_effect } => legacy_definition(replacement_effect),
+        Effect::CreateDrawReplacement { replacement_effect, .. } => legacy_definition(replacement_effect),
         Effect::RollDie { count, results, .. } => {
             legacy_quantity_expr(count) || results.iter().any(|r| legacy_definition(&r.effect))
         }
@@ -5213,7 +5214,7 @@ fn rw_target_constraint(c: &TargetSelectionConstraint) -> RwProfile {
         TargetSelectionConstraint::DifferentTargetPlayers => RwProfile::empty(),
         TargetSelectionConstraint::ObjectControllers { relation: _ } => RwProfile::empty(),
         TargetSelectionConstraint::SameZoneOwner { zone: _ }
-        | TargetSelectionConstraint::DistinctCardTypes => RwProfile::empty(),
+        | TargetSelectionConstraint::DistinctCategoryMembers { .. } => RwProfile::empty(),
         TargetSelectionConstraint::Total {
             property,
             value,
@@ -6776,7 +6777,7 @@ fn rw_effect(
                 .unwrap_or_else(RwProfile::empty),
             None,
         ),
-        Effect::CreateDrawReplacement { replacement_effect } => (deferred(replacement_effect), None),
+        Effect::CreateDrawReplacement { replacement_effect, .. } => (deferred(replacement_effect), None),
         Effect::PreventDamage {
             amount_dynamic,
             target: _,
@@ -7135,6 +7136,7 @@ fn rw_effect(
         }
         | Effect::TargetOnly { target: _ }
         | Effect::LoseTheGame { target: _ }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { target: _ }
         | Effect::RemoveAllDamage { target: _ }
         | Effect::Unimplemented {

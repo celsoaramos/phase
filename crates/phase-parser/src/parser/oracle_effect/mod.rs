@@ -9,6 +9,7 @@ pub(super) mod lower;
 pub mod mana;
 pub(crate) mod meld;
 pub(crate) mod mf_dice;
+pub(crate) mod mf_draw_grant;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
@@ -138,26 +139,26 @@ use crate::types::ability::{
     CastPermissionConstraint, CastingPermission, ChoiceType, ChooseFromZoneConstraint,
     ChooseOneOfKind, Chooser, ChosenGroupId, CoinFlipResult, CoinFlipRun, CombatDamageScope,
     CombatHistoryScope, Comparator, ConjureCard, ConjureSource, ContinuousEffectOnset,
-    ContinuousModification, ControlWindow, ControllerRef, CopyChooseScope, CopyRetargetPermission,
-    CopyScale, DamageModification, DamageSource, DelayedTriggerCondition, DelayedTriggerLifetime,
-    DelayedTriggerPlayerBinding, DieResultBranch, DigRestOrder, Duration, EachDamageRecipient,
-    Effect, EffectOutcomeSignal, EffectScope, ExtraPhaseRecipient, FilterProp, GameRestriction,
-    GuardReading, GuessSubject, InstructionJoin, IntensityScope, IterationKindBinding,
-    KeeperConstraint, KeeperCounterMark, LibraryPosition, LibraryShuffleMode, LingeringCastBudget,
-    ManaProduction, ManaSpendPermission, ManaTargetRole, MultiTargetSpec, NameStickerSet,
-    NumberDistinctness, ObjectProperty, ObjectScope, ObjectSelectionCardinality, OriginConstraint,
-    PerPlayerScope, PerpetualModification, PlayFromExileProvenance, PlayPermissionInvalidation,
-    PlayerChoiceDistinctness, PlayerFilter, PlayerRelation, PlayerScope, PreventionAmount,
-    PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue, QuantityExpr, QuantityRef,
-    ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition, ReplacementDefinition,
-    ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope, RevealUntilDisposition,
-    RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition, SkipScope,
-    SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition, StaticDefinition,
-    StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter, TargetReadOrigin,
-    TargetSelectionMode, ThisWayCause, TokenAttackDestination, TrackedAnaphorSource,
-    TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter, UnlessPayModifier,
-    UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry, ZoneChoiceCandidateSource,
-    ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
+    ContinuousModification, ControlWindow, ControllerRef, CopyCastObligation, CopyChooseScope,
+    CopyRetargetPermission, CopyScale, DamageModification, DamageSource, DelayedTriggerCondition,
+    DelayedTriggerLifetime, DelayedTriggerPlayerBinding, DieResultBranch, DigRestOrder, Duration,
+    EachDamageRecipient, Effect, EffectOutcomeSignal, EffectScope, ExtraPhaseRecipient, FilterProp,
+    GameRestriction, GuardReading, GuessSubject, InstructionJoin, IntensityScope,
+    IterationKindBinding, KeeperConstraint, KeeperCounterMark, LibraryPosition, LibraryShuffleMode,
+    LingeringCastBudget, ManaProduction, ManaSpendPermission, ManaTargetRole, MultiTargetSpec,
+    NameStickerSet, NumberDistinctness, ObjectProperty, ObjectScope, ObjectSelectionCardinality,
+    OriginConstraint, PerPlayerScope, PerpetualModification, PlayFromExileProvenance,
+    PlayPermissionInvalidation, PlayerChoiceDistinctness, PlayerFilter, PlayerRelation,
+    PlayerScope, PreventionAmount, PreventionScope, ProhibitedActivity, PropertyAggregate, PtValue,
+    QuantityExpr, QuantityRef, ReciprocalZoneChoiceRole, RepeatForTiming, ReplacementCondition,
+    ReplacementDefinition, ResolutionCastWindow, RestrictionExpiry, RestrictionPlayerScope,
+    RevealUntilDisposition, RoundingMode, SharedQuality, SharedQualityRelation, SiblingCondition,
+    SkipScope, SpellStackToGraveyardReplacement, SpellbookSelection, StaticCondition,
+    StaticDefinition, StepSkipTarget, SubAbilityLink, TapStateChange, TargetFilter,
+    TargetReadOrigin, TargetSelectionMode, ThisWayCause, TokenAttackDestination,
+    TrackedAnaphorSource, TriggerCondition, TriggerDefinition, TurnGate, TypeFilter, TypedFilter,
+    UnlessPayModifier, UnloweredGuard, UntilCondition, VoteSubject, WheneverEventExpiry,
+    ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneChoiceGatherRole, ZoneOwner,
 };
 use crate::types::ability::{TurnOrderAnchor, TurnWindow};
 // Imported on its own line rather than folded into the block above: that block
@@ -12811,13 +12812,19 @@ fn parse_effect_clause_with_damage_context_inner(
     // and its zone, so it is lifted out here: the clause parses as the plain
     // "up to one target <filter> from <zone>", its announced count widens to one
     // per possible card type, and assembly attaches the
-    // `TargetSelectionConstraint::DistinctCardTypes` the qualifier names
-    // (`parse_distinct_card_types_target_constraint`).
-    if let Some(stripped) = lower::strip_each_card_type_target_qualifier(text) {
+    // `TargetSelectionConstraint::DistinctCategoryMembers` the qualifier names
+    // (`parse_distinct_category_target_constraint`).
+    // CR 115.1 + CR 105.1: "for each color, return up to one target creature card
+    // of that color …" (Rogues' Gallery) is the same one-target-per-member frame
+    // over the five colors: the clause parses without the frame, announces up to
+    // one target per color, and assembly attaches the color constraint.
+    // Kept to one `ParsedEffectClause` slot: this frame sits on every clause
+    // parse's recursion path, so a second slot costs stack on every card.
+    if let Some((stripped, ceiling)) = lower::strip_per_member_target_frame(text) {
         let mut clause = parse_effect_clause_with_damage_context(&stripped, ctx, damage_context);
         if clause.multi_target.is_some() {
             clause.multi_target = Some(MultiTargetSpec::up_to(QuantityExpr::Fixed {
-                value: lower::EACH_CARD_TYPE_TARGET_CEILING,
+                value: ceiling,
             }));
         }
         return clause;
@@ -13041,7 +13048,7 @@ fn parse_effect_clause_with_damage_context_inner(
             return attach_unless_slots(clause, None, unless_pay_deferred);
         }
         if let Some(mut clause) =
-            try_parse_additional_land_this_turn(TextPair::new(text, &original_lower))
+            try_parse_additional_land_this_turn(TextPair::new(text, &original_lower), ctx)
         {
             if clause.condition.is_none() {
                 clause.condition = peel_ctx.condition().cloned().or(unless_condition.clone());
@@ -16305,7 +16312,7 @@ fn parse_effect_clause_fallback(
     // turn-scoped extra-land-drop grant (Escape to the Wilds). Must win before
     // the generic CastFromZone parser, which would otherwise misread "play …"
     // as a card pick.
-    if let Some(clause) = try_parse_additional_land_this_turn(tp) {
+    if let Some(clause) = try_parse_additional_land_this_turn(tp, ctx) {
         return clause;
     }
 
@@ -21485,6 +21492,12 @@ fn try_parse_per_grantee_play_grant(
         tag("may cast those cards"),
         tag("may play it"),
         tag("may cast it"),
+        // CR 611.2a + CR 108.3: "instead they exile the top card of their
+        // library. They may play it this turn." (Urabrask, Heretic Praetor) —
+        // the singular "it" is the card the player exiled from their OWN
+        // library, so the grant binds to that card's owner.
+        tag("they may play it"),
+        tag("they may cast it"),
     ))
     .parse(lower)
     .is_ok()
@@ -21521,6 +21534,7 @@ fn try_parse_per_grantee_play_grant(
             tag("they may cast them"),
             tag("they may cast that card"),
             tag("they may cast that spell"),
+            tag("they may cast it"),
             tag("that creature's controller may cast "),
         ))
         .parse(lower)
@@ -22297,7 +22311,32 @@ fn try_parse_play_the_exiled_card_grant(tp: TextPair) -> Option<ParsedEffectClau
 /// applied to the controller for the rest of the turn via a transient
 /// continuous effect (`Duration::UntilEndOfTurn`), summed at land-drop time by
 /// `static_abilities::additional_land_drops`.
-fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
+fn try_parse_additional_land_this_turn(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    // CR 305.2 + CR 107.3a: "play X additional lands this turn" (Nahiri's
+    // Lithoforming) — the count is the spell's announced X, unknown at parse
+    // time. Each granted land play is its own +1 transient effect, and
+    // `transient_additional_land_drops` sums every one of them, so the grant is
+    // lowered as the single-land grant repeated X times.
+    if let Some(((), _)) = nom_on_lower(tp.original, tp.lower, |input| {
+        let (input, _) = opt(alt((tag("you may "), tag("may ")))).parse(input)?;
+        let (input, _) = tag("play ").parse(input)?;
+        let (input, _) = opt(tag("up to ")).parse(input)?;
+        let (input, _) = tag("x additional lands this turn").parse(input)?;
+        let (input, _) = opt(tag(".")).parse(input)?;
+        let (input, _) = eof.parse(input)?;
+        Ok((input, ()))
+    }) {
+        let clause = additional_land_clause(1);
+        ctx.pending_repeat_for = Some(QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string(),
+            },
+        });
+        return Some(clause);
+    }
     let (count, rest_orig) = nom_on_lower(tp.original, tp.lower, |input| {
         let (input, _) = opt(alt((tag("you may "), tag("may ")))).parse(input)?;
         let (input, _) = tag("play ").parse(input)?;
@@ -22323,7 +22362,13 @@ fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClaus
         Ok((input, count))
     })?;
     let _ = rest_orig;
+    Some(additional_land_clause(count))
+}
 
+/// CR 305.2 + CR 611.2c: the turn-scoped grant of `count` additional land plays
+/// to the controller, shared by the fixed-count and the X-count forms of
+/// [`try_parse_additional_land_this_turn`].
+fn additional_land_clause(count: u8) -> ParsedEffectClause {
     let mode = if count == 1 {
         StaticMode::MayPlayAdditionalLand
     } else {
@@ -22346,7 +22391,7 @@ fn try_parse_additional_land_this_turn(tp: TextPair) -> Option<ParsedEffectClaus
     // CR 305.2: The printed "may" grants permission to play the extra land
     // later; it is not an optional choice to apply this continuous effect now.
     clause.optional = false;
-    Some(clause)
+    clause
 }
 
 /// CR 614.1d + CR 514.2 + CR 611.2a: Lift a turn-duration "enter tapped this
@@ -44438,6 +44483,17 @@ fn try_parse_cast_copies_with_count(lower: &str) -> Option<Effect> {
     ))
     .parse(rest)
     .ok()?;
+    // CR 608.2d: "cast the copies if able" (Spelltwine) makes every castable
+    // copy a mandatory cast instead of the CR 707.12a per-copy choice.
+    let (rest, obligation) = alt((
+        value(
+            CopyCastObligation::IfAble,
+            tag::<_, _, OracleError<'_>>(" if able"),
+        ),
+        success(CopyCastObligation::May),
+    ))
+    .parse(rest)
+    .ok()?;
     // CR 118.9: require the free-cast rider so this only matches the copy-cast
     // idiom and never a paid cast.
     if !scan_contains_phrase(rest, "without paying") {
@@ -44448,6 +44504,7 @@ fn try_parse_cast_copies_with_count(lower: &str) -> Option<Effect> {
         cost: ManaCost::zero(),
         count,
         constraint,
+        obligation,
     })
 }
 
@@ -47243,7 +47300,7 @@ fn parse_imperative_effect_inner(tp: TextPair, ctx: &mut ParseContext) -> Parsed
     // turn-scoped extra-land-drop grant (Escape to the Wilds). Must win before
     // the generic CastFromZone parser, which would otherwise misread "play …"
     // as a card pick.
-    if let Some(clause) = try_parse_additional_land_this_turn(tp) {
+    if let Some(clause) = try_parse_additional_land_this_turn(tp, ctx) {
         return clause;
     }
 
@@ -50140,6 +50197,7 @@ fn fold_cast_copy_of_card_defs(defs: &mut Vec<AbilityDefinition>) {
         );
         if copies_parent_target && casts_the_copy_without_paying {
             *defs[index].effect = Effect::CastCopyOfCard {
+                obligation: CopyCastObligation::May,
                 target: tracked_set_filter(),
                 cost: ManaCost::zero(),
                 count: None,
@@ -51820,6 +51878,7 @@ fn resolve_difference_anaphor_in_effect(effect: &mut Effect, bound: Option<&Quan
     match effect {
         Effect::CreateDrawReplacement {
             replacement_effect: inner,
+            ..
         } => resolve_difference_anaphor_in_ability(inner, bound),
         // CR 603.7a: a delayed trigger carries a complete ability definition;
         // walk that definition so a comparison-derived binding reaches a
@@ -51964,7 +52023,9 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         // CR 614.11 / CR 614.1a: a one-shot draw or planeswalk replacement
         // nests its substitute — bake the gate's count into it now, matching
         // `resolve_difference_anaphor_in_effect`'s sibling rewrite.
-        Effect::CreateDrawReplacement { replacement_effect } => {
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => {
             rebind_event_context_amount_counts_in_ability(replacement_effect, gate_qty);
         }
         Effect::CreatePlaneswalkReplacement { replacement_effect } => {
@@ -52195,6 +52256,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
         | Effect::PreventDamage { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon

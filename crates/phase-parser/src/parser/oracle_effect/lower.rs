@@ -1260,17 +1260,27 @@ pub(super) fn attach_graveyard_redirect_rider_to_prior_free_cast_from_zones(
 /// the printed sentence scopes to. Every printed form of this class names the
 /// same set (the spells cast via the immediately-preceding grant); only the
 /// noun phrase and its verb agreement differ.
-fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, ()> {
-    let (input, _) = alt((
-        tag("each spell cast this way"),
-        tag("a spell cast this way"),
-        tag("spells you cast this way"),
+fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, PlayerRelation> {
+    let (input, caster) = alt((
+        value(PlayerRelation::All, tag("each spell cast this way")),
+        value(PlayerRelation::All, tag("a spell cast this way")),
+        value(PlayerRelation::All, tag("spells you cast this way")),
+        // CR 601.2f + CR 102.2: "A spell cast by an opponent this way costs {2}
+        // more to cast." (Soul Partition) — the grant reaches a player who may
+        // not be an opponent, so the rider carries its caster scope.
+        value(
+            PlayerRelation::Opponent,
+            alt((
+                tag("a spell cast by an opponent this way"),
+                tag("spells cast by an opponent this way"),
+            )),
+        ),
     ))
     .parse(input)?;
     // Verb agreement is an independent axis from the noun phrase — factored out
     // rather than multiplied into the subject alternatives above.
     let (input, _) = alt((tag(" costs "), tag(" cost "))).parse(input)?;
-    Ok((input, ()))
+    Ok((input, caster))
 }
 
 /// CR 601.2f: the DIRECTION axis — which way the printed rider moves the total
@@ -1314,7 +1324,7 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
         clause.source.fragment().unwrap_or_default().trim(),
         lower.trim(),
         |i| {
-            let (i, _) = parse_cast_this_way_subject(i)?;
+            let (i, caster) = parse_cast_this_way_subject(i)?;
             let (i, amount) = nom_primitives::parse_mana_cost(i)?;
             let (i, mode) = parse_cast_this_way_direction(i)?;
             let (i, _) = opt(tag(".")).parse(i)?;
@@ -1323,7 +1333,7 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier))
+            Ok((i, modifier.with_caster(caster)))
         },
     )
     .map(|(modifier, _)| modifier)
@@ -1490,6 +1500,11 @@ pub(super) fn attach_cast_cost_modifier_to_prior_cast_from_zone(
     defs: &mut [AbilityDefinition],
     modifier: CastCostModifier,
 ) -> bool {
+    // CR 601.2f: a caster-scoped rider is settled per grantee by the
+    // `PlayFromExile` grant; a `CastFromZone` host has no such step.
+    if modifier.caster() != PlayerRelation::All {
+        return false;
+    }
     let Some(slot) = find_prev_cast_from_zone_cost_modifier_mut(defs) else {
         return false;
     };
@@ -4229,6 +4244,7 @@ impl ReflexiveGateParent {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -8996,6 +9012,32 @@ pub(crate) fn parse_controls_permanent_predicate<'a>(
     ctx: &mut ParseContext,
 ) -> Option<(Comparator, QuantityExpr, TargetFilter, &'a str)> {
     let lower = rest.to_lowercase();
+    // CR 109.4 + CR 109.5: "controls at least N more <type> than you"
+    // (Surveyor's Scope: "the number of players who control at least two more
+    // lands than you") — the per-candidate count must be >= your own count
+    // plus N. Tried before the strict "controls more" arm and the bare
+    // presence arm, which would otherwise read "at least two" as a threshold
+    // and leave "more lands than you" unconsumed.
+    if let Some((n, after_verb)) = nom_on_lower(rest, &lower, |i| {
+        let (i, _) = alt((tag("controls at least "), tag("control at least "))).parse(i)?;
+        let (i, n) = nom_primitives::parse_number(i)?;
+        let (i, _) = tag(" more ").parse(i)?;
+        Ok((i, n))
+    }) {
+        if let Some(found) = parse_than_you_comparison(after_verb, Comparator::GE, ctx) {
+            return found.map(|(comparator, you_count, filter, remainder)| {
+                (
+                    comparator,
+                    QuantityExpr::Offset {
+                        inner: Box::new(you_count),
+                        offset: n as i32,
+                    },
+                    filter,
+                    remainder,
+                )
+            });
+        }
+    }
     // Comparative form tried FIRST: "who controls more <type> than you".
     // Mirrors `oracle_nom::condition::parse_that_player_controls_more_comparison`:
     // consume the verb prefix, then split the original-case remainder on
@@ -11163,17 +11205,71 @@ pub(super) fn strip_each_card_type_target_qualifier(text: &str) -> Option<String
     .filter(|_| after.len() >= EACH_CARD_TYPE_QUALIFIER.len())
 }
 
-/// CR 115.1 + CR 205.2a + CR 601.2c: "up to one target … of each card type" —
-/// the chosen targets must admit one distinct card type each.
-pub(super) fn parse_distinct_card_types_target_constraint(
+const FOR_EACH_COLOR_PREFIX: &str = "for each color, ";
+const OF_THAT_COLOR_QUALIFIER: &str = " of that color";
+
+/// CR 105.1: the five colors. "For each color, up to one target … of that
+/// color" can announce at most one target per color.
+pub(super) const EACH_COLOR_TARGET_CEILING: i32 = 5;
+
+/// CR 115.1 + CR 105.1: "for each color, <verb> up to one target <filter> of
+/// that color <rest>" (Rogues' Gallery) with the per-color frame removed, or
+/// `None` when the clause has no such targeted frame.
+pub(super) fn strip_each_color_target_frame(text: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>(FOR_EACH_COLOR_PREFIX)
+        .parse(lower.as_str())
+        .ok()?;
+    let (_, before) = take_until::<_, _, OracleError<'_>>(OF_THAT_COLOR_QUALIFIER)
+        .parse(rest)
+        .ok()?;
+    if !nom_primitives::scan_contains(before, "up to one target") {
+        return None;
+    }
+    let start = FOR_EACH_COLOR_PREFIX.len();
+    let cut = start + before.len();
+    Some(format!(
+        "{}{}",
+        &text[start..cut],
+        &text[cut + OF_THAT_COLOR_QUALIFIER.len()..]
+    ))
+}
+
+/// CR 115.1 + CR 205.2a / CR 105.1: the one-target-per-member frames ("… of
+/// each card type", "for each color, … of that color") — the clause text with
+/// the frame removed and the most targets it can announce, or `None`.
+#[inline(never)]
+pub(super) fn strip_per_member_target_frame(text: &str) -> Option<(String, i32)> {
+    strip_each_card_type_target_qualifier(text)
+        .map(|stripped| (stripped, EACH_CARD_TYPE_TARGET_CEILING))
+        .or_else(|| {
+            strip_each_color_target_frame(text)
+                .map(|stripped| (stripped, EACH_COLOR_TARGET_CEILING))
+        })
+}
+
+/// CR 115.1 + CR 601.2c: one target per category member — "up to one target …
+/// of each card type" (CR 205.2a) or "for each color, up to one target … of
+/// that color" (CR 105.1): the chosen targets must admit one distinct member
+/// each.
+pub(super) fn parse_distinct_category_target_constraint(
     text: &str,
 ) -> Option<TargetSelectionConstraint> {
+    use crate::types::ability::IterationCategory;
+    if strip_each_color_target_frame(text).is_some() {
+        return Some(TargetSelectionConstraint::DistinctCategoryMembers {
+            category: IterationCategory::Color,
+        });
+    }
     let lower = text.to_lowercase();
     let (_, before) = take_until::<_, _, OracleError<'_>>(EACH_CARD_TYPE_QUALIFIER)
         .parse(lower.as_str())
         .ok()?;
-    nom_primitives::scan_contains(before, "up to one target")
-        .then_some(TargetSelectionConstraint::DistinctCardTypes)
+    nom_primitives::scan_contains(before, "up to one target").then_some(
+        TargetSelectionConstraint::DistinctCategoryMembers {
+            category: IterationCategory::CardType,
+        },
+    )
 }
 
 pub(super) fn parse_controlled_by_same_player_target_constraint(text: &str) -> bool {

@@ -902,7 +902,7 @@ fn cost_x_sibling_slot_still_unbound(def: &crate::types::ability::AbilityDefinit
             TargetSelectionConstraint::DifferentTargetPlayers
             | TargetSelectionConstraint::ObjectControllers { relation: _ }
             | TargetSelectionConstraint::SameZoneOwner { .. }
-            | TargetSelectionConstraint::DistinctCardTypes => {}
+            | TargetSelectionConstraint::DistinctCategoryMembers { .. } => {}
         }
     }
     def.sub_ability
@@ -6576,7 +6576,10 @@ fn parse_unless_generic_cost_reduced_for_each(
     let (_, (step, count)) = all_consuming((
         preceded(
             (opt(tag::<_, _, OracleError<'_>>(".")), multispace0),
-            preceded(tag("this cost is reduced by {"), nom_primitives::parse_number),
+            preceded(
+                tag("this cost is reduced by {"),
+                nom_primitives::parse_number,
+            ),
         ),
         preceded(
             tag("} for each "),
@@ -27207,6 +27210,27 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
                 )),
                 tag("counters"),
             ),
+            // CR 122.1: "you remove the last [type] counter from <subject>"
+            // (Divine Intervention) — the active-voice twin of the passive
+            // "the last [type] counter is removed" threshold below; the type is
+            // required for the same reason. The noun "counter" right after the
+            // type anchors it, so the open counter-type parser is safe here
+            // (CR 122.1b: "intervention" is a card-named kind): an untyped
+            // "the last counter" leaves no noun after the token and declines.
+            (
+                value(
+                    CounterRemovalQuantity::Last,
+                    tag::<_, _, OracleError<'_>>("the last "),
+                ),
+                map(
+                    terminated(
+                        nom_primitives::parse_counter_type_typed,
+                        tag::<_, _, OracleError<'_>>(" "),
+                    ),
+                    Some,
+                ),
+                tag("counter"),
+            ),
         )),
     )
     .map(|(quantity, counter_type, _)| (quantity, counter_type))
@@ -27241,9 +27265,15 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
         }
         if let Some(counter_type) = counter_type {
             def.description = Some(format!("{} counter", counter_type.as_str()));
+            // "The last" fires only on the removal that leaves none of that
+            // kind, as in the passive arm.
+            let threshold = match quantity {
+                CounterRemovalQuantity::Last => Some(0),
+                CounterRemovalQuantity::Singular | CounterRemovalQuantity::OneOrMore => None,
+            };
             def.counter_filter = Some(CounterTriggerFilter {
                 counter_type,
-                threshold: None,
+                threshold,
             });
         }
         // CR 603.2c: "you remove one or more ... counters" is one occurrence
@@ -27356,9 +27386,9 @@ fn try_parse_counter_removed(lower: &str) -> Option<(TriggerMode, TriggerDefinit
 /// "a [type] counter is removed" / "you remove a [type] counter" (one
 /// occurrence per removal event; per-counter multiplicity is #10901), "one or more [type] counters are removed" /
 /// "you remove one or more [type] counters" (one occurrence per recipient per
-/// simultaneous batch), and the passive-only "the last [type] counter is
-/// removed" (one occurrence, only on the removal that leaves none of that
-/// kind).
+/// simultaneous batch), and "the last [type] counter is removed" / "you
+/// remove the last [type] counter" (one occurrence, only on the removal that
+/// leaves none of that kind).
 #[derive(Clone, Copy)]
 enum CounterRemovalQuantity {
     Singular,

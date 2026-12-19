@@ -1126,6 +1126,7 @@ fn effect_projection(effect: &Effect) -> Projection {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -1558,9 +1559,9 @@ fn collect_effects_in_effect<'a>(
         } => collect_effects(d, out),
         Effect::CreateDelayedTrigger { effect, .. } => collect_effects(effect, out),
         // CR 614.6: a draw replacement's substitute is a nested definition.
-        Effect::CreateDrawReplacement { replacement_effect } => {
-            collect_effects(replacement_effect, out)
-        }
+        Effect::CreateDrawReplacement {
+            replacement_effect, ..
+        } => collect_effects(replacement_effect, out),
         Effect::CreateBoon { trigger, .. } => {
             if let Some(execute) = trigger.execute.as_deref() {
                 collect_effects(execute, out)

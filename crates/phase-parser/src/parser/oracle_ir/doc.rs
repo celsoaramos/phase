@@ -1440,7 +1440,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::CreateDrawReplacement { .. } => {}
         Effect::CreatePlaneswalkReplacement { .. } => {}
         Effect::LoseTheGame { .. } => {}
-        Effect::WinTheGame { .. } => {}
+        Effect::GameIsDraw | Effect::WinTheGame { .. } => {}
         Effect::RingTemptsYou => {}
         Effect::VentureIntoDungeon => {}
         Effect::VentureInto { .. } => {}
