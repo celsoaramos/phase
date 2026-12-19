@@ -380,8 +380,10 @@
   },
   {
    "carta": "Sigarda's Splendor",
-   "estado": "aberta",
-   "grupo": 6
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "\"note your life total\" por fonte e a comparação com o total anotado não existem; só há o número anotado do jogador",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Scriv, the Obligator",
@@ -398,8 +400,10 @@
   },
   {
    "carta": "Aluren",
-   "estado": "aberta",
-   "grupo": 10
+   "estado": "corrigida",
+   "grupo": 10,
+   "motivo": "\"Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash\": qualquer jogador conjura de graça e com lampejo",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Spry and Mighty",
@@ -509,8 +513,10 @@
   },
   {
    "carta": "Custodi Squire",
-   "estado": "aberta",
-   "grupo": 29
+   "estado": "corrigida",
+   "grupo": 29,
+   "motivo": "votação em \"artifact, creature, or enchantment card in your graveyard\": os candidatos vêm do cemitério e cada carta mais votada volta à mão (CR 701.38b)",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Savage Punch",
@@ -549,8 +555,10 @@
   },
   {
    "carta": "Intellect Devourer",
-   "estado": "aberta",
-   "grupo": 38
+   "estado": "corrigida",
+   "grupo": 38,
+   "motivo": "a frase \"and you may spend mana as though it were mana of any color\" como frase própria: o exilado pode ser conjurado pagando com mana de qualquer cor",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Eye of Doom",
@@ -640,8 +648,10 @@
   },
   {
    "carta": "Leonin Arbiter",
-   "estado": "aberta",
-   "grupo": 57
+   "estado": "bloqueada",
+   "grupo": 57,
+   "motivo": "a ação especial \"any player may pay {2}: ignore this effect until end of turn\" não está modelada",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Capricopian",
@@ -754,13 +764,17 @@
   },
   {
    "carta": "Enhanced Surveillance",
-   "estado": "aberta",
-   "grupo": 80
+   "estado": "bloqueada",
+   "grupo": 80,
+   "motivo": "não existe estática \"you may look at an additional two cards each time you surveil\"",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Sheltering Ancient",
-   "estado": "aberta",
-   "grupo": 81
+   "estado": "bloqueada",
+   "grupo": 81,
+   "motivo": "o custo de cumulative upkeep \"put a +1/+1 counter on a creature an opponent controls\" (escolha de criatura do oponente como custo) não é suportado",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Herald of Leshrac",
@@ -784,8 +798,10 @@
   },
   {
    "carta": "Drana, the Last Bloodchief",
-   "estado": "aberta",
-   "grupo": 83
+   "estado": "corrigida",
+   "grupo": 83,
+   "motivo": "\"defending player chooses a nonlegendary creature card in your graveyard\": o jogador defensor escolhe a criatura devolvida, que volta com o marcador +1/+1 adicional e o tipo Vampire (CR 508.5)",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Hollow Marauder",
@@ -1103,8 +1119,10 @@
   },
   {
    "carta": "Selective Obliteration",
-   "estado": "aberta",
-   "grupo": 145
+   "estado": "bloqueada",
+   "grupo": 145,
+   "motivo": "\"each player chooses a color\" com destruição por escolha de cada jogador não tem representação",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Starving Revenant",
@@ -1155,8 +1173,10 @@
   },
   {
    "carta": "Death Spark",
-   "estado": "aberta",
-   "grupo": 156
+   "estado": "bloqueada",
+   "grupo": 156,
+   "motivo": "\"a creature card directly above it\" no cemitério precisa de uma noção de posição relativa no cemitério que o motor não tem",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Zabaz, the Glimmerwasp",
@@ -1576,8 +1596,10 @@
   },
   {
    "carta": "Hurkyl, Master Wizard",
-   "estado": "aberta",
-   "grupo": 248
+   "estado": "bloqueada",
+   "grupo": 248,
+   "motivo": "falta iteração por tipo de carta com vínculo ao tipo escolhido, a parte opcional e a origem das cartas reveladas",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Oura, the Imitator",
@@ -1596,8 +1618,10 @@
   },
   {
    "carta": "Goldwardens' Gambit",
-   "estado": "aberta",
-   "grupo": 250
+   "estado": "bloqueada",
+   "grupo": 250,
+   "motivo": "\"for each of those tokens, attach an Equipment ... to it\" precisa de laço com vínculo por objeto criado; o repeat só conta",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Reckless Crew",
@@ -1656,8 +1680,10 @@
   },
   {
    "carta": "Chandra Ablaze",
-   "estado": "aberta",
-   "grupo": 257
+   "estado": "corrigida",
+   "grupo": 257,
+   "motivo": "−7 \"cast any number of red instant and/or sorcery cards from your graveyard\": a cor restringe as cartas conjuráveis de graça (CR 105.2 + CR 118.9)",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Arzakon",
@@ -1690,8 +1716,10 @@
   },
   {
    "carta": "Pyxis of Pandemonium",
-   "estado": "aberta",
-   "grupo": 264
+   "estado": "corrigida",
+   "grupo": 264,
+   "motivo": "\"each player turns face up all cards they own exiled with ~, then puts all permanent cards among them onto the battlefield\": vira as cartas exiladas e põe as permanentes no campo",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Tarmogoyf Nest",
@@ -2003,8 +2031,10 @@
   },
   {
    "carta": "The Three Seasons",
-   "estado": "aberta",
-   "grupo": 328
+   "estado": "corrigida",
+   "grupo": 328,
+   "motivo": "capítulo III \"Choose three cards in each graveyard. Their owners shuffle those cards into their libraries\": escolhe três cartas por cemitério e cada dono as embaralha no grimório (CR 701.24c)",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Breakthrough",
@@ -2249,8 +2279,10 @@
   },
   {
    "carta": "Lost in Thought",
-   "estado": "aberta",
-   "grupo": 375
+   "estado": "bloqueada",
+   "grupo": 375,
+   "motivo": "a ação especial \"exile three cards from your graveyard: ignore this effect until end of turn\" não está modelada",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Heartseeker",
@@ -2274,8 +2306,10 @@
   },
   {
    "carta": "Shadow Kin",
-   "estado": "aberta",
-   "grupo": 381
+   "estado": "corrigida",
+   "grupo": 381,
+   "motivo": "\"You may exile a creature card from among the cards milled this way. If you do, this creature becomes a copy of that card\": escolhe a criatura entre as cartas moídas e vira cópia dela (CR 608.2c)",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Stitcher Geralf",
@@ -2721,8 +2755,10 @@
   },
   {
    "carta": "Exotic Pets",
-   "estado": "aberta",
-   "grupo": 480
+   "estado": "bloqueada",
+   "grupo": 480,
+   "motivo": "\"put a counter of that kind on either of those tokens\" pede escolher, a cada tipo de marcador, um dos dois tokens criados; o laço por tipo existe mas não há escolha entre os tokens criados",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Ecstatic Beauty",
@@ -3242,8 +3278,10 @@
   },
   {
    "carta": "Ninja Teen",
-   "estado": "aberta",
-   "grupo": 595
+   "estado": "bloqueada",
+   "grupo": 595,
+   "motivo": "Sneak só é conjurável da mão; a permissão de conjurar do cemitério com Sneak é recusada",
+   "branch": "card/mf-cobertura-20261219-cel2"
   },
   {
    "carta": "Predatory Focus",

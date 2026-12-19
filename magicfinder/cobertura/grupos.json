@@ -87,29 +87,11 @@
    "tambem_em": []
   },
   {
-   "grupo": 6,
-   "frase": "as ~ enters, note your life total",
-   "exemplo": "As ~ enters, note your life total.",
-   "cartas": [
-    "Sigarda's Splendor"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 9,
    "frase": "any number of them phase out",
    "exemplo": "any number of them phase out",
    "cartas": [
     "Change of Plans"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 10,
-   "frase": "any player may cast T with mana value N or less without paying their mana costs and as though they had flash",
-   "exemplo": "Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash.",
-   "cartas": [
-    "Aluren"
    ],
    "tambem_em": []
   },
@@ -264,15 +246,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 29,
-   "frase": "vote for an T, T, or T card in your graveyard",
-   "exemplo": "vote for an artifact, creature, or enchantment card in your graveyard",
-   "cartas": [
-    "Custodi Squire"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 30,
    "frase": "lacuna: Swallow:Duration_UntilEndOfTurn",
    "sem_frase": true,
@@ -335,15 +308,6 @@
    "exemplo": "~ is attacking that player or planeswalker",
    "cartas": [
     "Tahngarth, First Mate"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 38,
-   "frase": "body thief - you may play T and cast T from among cards exiled with ~. if you cast a T this way, you may spend mana as though it were mana of any color to cast it",
-   "exemplo": "Body Thief — You may play lands and cast spells from among cards exiled with ~. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it.",
-   "cartas": [
-    "Intellect Devourer"
    ],
    "tambem_em": []
   },
@@ -488,15 +452,6 @@
    "exemplo": "1—14 | Choose any number of creatures. They block this turn if able.",
    "cartas": [
     "Berserker's Frenzy"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 57,
-   "frase": "players can't search libraries. any player may pay {M} for that player to ignore this effect until end of turn",
-   "exemplo": "Players can't search libraries. Any player may pay {2} for that player to ignore this effect until end of turn.",
-   "cartas": [
-    "Leonin Arbiter"
    ],
    "tambem_em": []
   },
@@ -663,34 +618,15 @@
    "tambem_em": []
   },
   {
-   "grupo": 80,
-   "frase": "you may look at an additional N cards each time you surveil",
-   "exemplo": "You may look at an additional two cards each time you surveil.",
-   "cartas": [
-    "Enhanced Surveillance"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 81,
    "frase": "lacuna: Keyword:CumulativeUpkeep",
    "sem_frase": true,
    "exemplo": "Keyword:CumulativeUpkeep",
    "cartas": [
-    "Sheltering Ancient",
     "Herald of Leshrac",
     "Jötun Grunt",
     "Karplusan Minotaur",
     "Varchild's War-Riders"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 83,
-   "frase": "choose a nonlegendary T card in your graveyard",
-   "exemplo": "choose a nonlegendary creature card in your graveyard",
-   "cartas": [
-    "Drana, the Last Bloodchief"
    ],
    "tambem_em": []
   },
@@ -1164,15 +1100,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 145,
-   "frase": "exile each T unless it's colorless or it's only the color its controller chose",
-   "exemplo": "exile each permanent unless it's colorless or it's only the color its controller chose (unless: it's colorless or it's only the color its controller chose)",
-   "cartas": [
-    "Selective Obliteration"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 149,
    "frase": "for each other result, it gains the indicated ability",
    "exemplo": "For each other result, it gains the indicated ability",
@@ -1232,15 +1159,6 @@
    "exemplo": "have that creature become a copy of another target creature you control",
    "cartas": [
     "Blade of Shared Souls"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 156,
-   "frase": "if ~ is in your graveyard with a T card directly above it, you may pay {M}. if you do, return ~ to your hand",
-   "exemplo": "if this card is in your graveyard with a creature card directly above it, you may pay {1}. If you do, return this card to your hand",
-   "cartas": [
-    "Death Spark"
    ],
    "tambem_em": []
   },
@@ -1956,7 +1874,6 @@
    "sem_frase": true,
    "exemplo": "SilentDrop:1_of_2",
    "cartas": [
-    "Hurkyl, Master Wizard",
     "Oura, the Imitator"
    ],
    "tambem_em": [
@@ -1978,7 +1895,6 @@
    "frase": "for each of those tokens, you may attach an T you control to it",
    "exemplo": "For each of those tokens, you may attach an Equipment you control to it",
    "cartas": [
-    "Goldwardens' Gambit",
     "Reckless Crew"
    ],
    "tambem_em": []
@@ -2046,15 +1962,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 257,
-   "frase": "[−N]: cast any number of red T and/or T cards from your graveyard without paying their mana costs",
-   "exemplo": "[−7]: Cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs.",
-   "cartas": [
-    "Chandra Ablaze"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 262,
    "frase": "[−N]: you get an emblem with \"{M}, sacrifice a T: you gain N life and draw N cards, where N is the sacrificed T's power.\"",
    "exemplo": "[−8]: You get an emblem with \"{1}{B}, Sacrifice a creature: You gain X life and draw X cards, where X is the sacrificed creature's power.\"",
@@ -2069,15 +1976,6 @@
    "exemplo": "[−6]: You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"",
    "cartas": [
     "Zariel, Archduke of Avernus"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 264,
-   "frase": "{M}, {M}, sacrifice ~: each player turns face up all cards they own exiled with ~, then puts all T cards among them onto the battlefield",
-   "exemplo": "{7}, {T}, Sacrifice ~: Each player turns face up all cards they own exiled with ~, then puts all permanent cards among them onto the battlefield.",
-   "cartas": [
-    "Pyxis of Pandemonium"
    ],
    "tambem_em": []
   },
@@ -2613,15 +2511,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 328,
-   "frase": "choose N cards in each graveyard",
-   "exemplo": "Choose three cards in each graveyard",
-   "cartas": [
-    "The Three Seasons"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 329,
    "frase": "choose N cards in your hand",
    "exemplo": "choose X cards in your hand",
@@ -2982,15 +2871,6 @@
    "tambem_em": []
   },
   {
-   "grupo": 375,
-   "frase": "enchanted T can't attack or block, and its activated abilities can't be activated. its controller may exile N cards from their graveyard for that player to ignore this effect until end of turn",
-   "exemplo": "Enchanted creature can't attack or block, and its activated abilities can't be activated. Its controller may exile three cards from their graveyard for that player to ignore this effect until end of turn.",
-   "cartas": [
-    "Lost in Thought"
-   ],
-   "tambem_em": []
-  },
-  {
    "grupo": 377,
    "frase": "equipped T gets N/N and has \"{M}, unattach ~: destroy target T.\"",
    "exemplo": "Equipped creature gets +2/+1 and has \"{T}, Unattach ~: Destroy target creature.\"",
@@ -3023,15 +2903,6 @@
    "exemplo": "exchange the text boxes of those creatures",
    "cartas": [
     "Exchange of Words"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 381,
-   "frase": "exile a T card from among the cards milled this way",
-   "exemplo": "exile a creature card from among the cards milled this way",
-   "cartas": [
-    "Shadow Kin"
    ],
    "tambem_em": []
   },
@@ -3816,15 +3687,6 @@
    "exemplo": "Prevent all damage one or two target creatures would deal",
    "cartas": [
     "Soul Parry"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 480,
-   "frase": "put a counter of that kind on either of those tokens",
-   "exemplo": "put a counter of that kind on either of those tokens",
-   "cartas": [
-    "Exotic Pets"
    ],
    "tambem_em": []
   },
@@ -4698,15 +4560,6 @@
    "exemplo": "You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color to cast those spells.",
    "cartas": [
     "Draugr Necromancer"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 595,
-   "frase": "you may cast T from your graveyard using their sneak abilities",
-   "exemplo": "You may cast creature spells from your graveyard using their sneak abilities.",
-   "cartas": [
-    "Ninja Teen"
    ],
    "tambem_em": []
   },
