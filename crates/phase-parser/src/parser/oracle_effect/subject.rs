@@ -10547,8 +10547,23 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             // an earlier instruction named — "You return that card to the
             // battlefield … The creature is a Vampire in addition to its other
             // types" (Drana, the Last Bloodchief). `parse_target` binds it to
-            // the parent target, like "that creature".
-            value((), tag("the creature ")),
+            // the parent target, like "that creature". Only the bare noun
+            // followed by its verb: a qualified "the creature you control"
+            // names one of several declared targets, not the parent.
+            value(
+                (),
+                (
+                    tag("the creature "),
+                    peek(alt((
+                        tag("is "),
+                        tag("gets "),
+                        tag("gains "),
+                        tag("has "),
+                        tag("becomes "),
+                        tag("can"),
+                    ))),
+                ),
+            ),
         )),
         alt((
             value((), tag::<_, _, OracleError<'_>>("its owner ")),
