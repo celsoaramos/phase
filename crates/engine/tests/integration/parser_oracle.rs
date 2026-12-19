@@ -804,7 +804,10 @@ fn render_net_effect_carrier_census() {
     // neither of which reaches a `description`, so no RENDER_DESCEND arm).
     // 245: + `Effect::GameIsDraw` (CR 104.4c; Divine Intervention). Fieldless, reaches no
     // `description`, so no RENDER_DESCEND arm.
-    const EFFECT_VARIANT_PIN: usize = 245;
+    // 246: + `Effect::MutualGainControlAll` (CR 613.1b; Reins of Power, Twist Allegiance). A
+    // `TargetFilter` and a `ControllerRef`, neither of which reaches a `description`, so no
+    // RENDER_DESCEND arm.
+    const EFFECT_VARIANT_PIN: usize = 246;
     /// `(enum header, pinned variant count, the ONE variant the net destructures)`.
     const PAYLOAD_ENUM_PINS: &[(&str, usize, &str)] = &[
         ("pub enum CastingPermission {", 7, "ExileWithAltCost"),
