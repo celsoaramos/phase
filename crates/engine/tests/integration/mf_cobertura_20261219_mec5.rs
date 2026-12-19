@@ -184,3 +184,137 @@ fn iron_mastiff_rolls_a_single_d20_against_one_player() {
     }
     assert!(bands[0] && bands[1], "as duas faixas da tabela aparecem");
 }
+
+// ---------------------------------------------------------------------------
+// Stalking Leonin: "secretly choose an opponent" ao entrar (CR 607.2d: a
+// escolha fica no Leonin) e "Reveal the player you chose: Exile target
+// creature that's attacking you if it's controlled by the chosen player.
+// Activate only once." (CR 602.1: o custo é só revelar; CR 608.2c: o exílio
+// só acontece se o atacante for do jogador escolhido).
+// ---------------------------------------------------------------------------
+
+const STALKING_LEONIN: &str = "When this creature enters, secretly choose an opponent.\nReveal the player you chose: Exile target creature that's attacking you if it's controlled by the chosen player. Activate only once.";
+
+fn free() -> engine::types::mana::ManaCost {
+    engine::types::mana::ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+struct LeoninBoard {
+    runner: GameRunner,
+    leonin: ObjectId,
+    chosen: PlayerId,
+    attackers: [ObjectId; 2],
+}
+
+/// Três jogadores: P0 lança o Leonin e escolhe um oponente; P1 e P2 têm um
+/// atacante cada.
+fn leonin_board() -> LeoninBoard {
+    let mut s = GameScenario::new_n_player(3, 11);
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    s.with_library_top(P2, &["Swamp", "Swamp"]);
+    let leonin = s
+        .add_creature_to_hand_from_oracle(P0, "Stalking Leonin", 3, 3, STALKING_LEONIN)
+        .with_mana_cost(free())
+        .id();
+    let a1 = s.add_creature(P1, "Grizzly Bears", 2, 2).id();
+    let a2 = s.add_creature(P2, "Hill Giant", 3, 3).id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&leonin].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: leonin,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("lança Stalking Leonin");
+    drive(&mut runner);
+    let chosen = runner.state().objects[&leonin]
+        .chosen_player()
+        .expect("o oponente escolhido fica guardado no Leonin");
+    assert_ne!(chosen, P0, "escolhe um oponente");
+    for id in [a1, a2] {
+        clear_sickness(&mut runner, id);
+    }
+    LeoninBoard {
+        runner,
+        leonin,
+        chosen,
+        attackers: [a1, a2],
+    }
+}
+
+/// Passa o turno para `attacker_owner`, que ataca P0 com sua criatura; P0
+/// ativa o Leonin mirando o atacante. Devolve se o atacante foi exilado.
+fn leonin_answers_attack(board: &mut LeoninBoard, attacker_owner: PlayerId) -> bool {
+    let attacker = board.attackers[attacker_owner.0 as usize - 1];
+    let runner = &mut board.runner;
+    {
+        let state = runner.state_mut();
+        state.active_player = attacker_owner;
+        state.priority_player = attacker_owner;
+        state.turn_number += 1;
+        state.phase = Phase::PreCombatMain;
+        state.waiting_for = WaitingFor::Priority {
+            player: attacker_owner,
+        };
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P0))])
+        .expect("declara o ataque contra P0");
+    // Depois dos ataques, a prioridade passa até P0 poder responder.
+    for _ in 0..6 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P0) {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("passa a prioridade");
+    }
+    runner
+        .activate(board.leonin, 0)
+        .target_object(attacker)
+        .resolve();
+    !runner.state().battlefield.contains(&attacker)
+}
+
+/// CR 608.2c: o atacante do jogador escolhido é exilado.
+#[test]
+fn stalking_leonin_exiles_an_attacker_controlled_by_the_chosen_player() {
+    let mut board = leonin_board();
+    let chosen = board.chosen;
+    assert!(
+        leonin_answers_attack(&mut board, chosen),
+        "o atacante do jogador escolhido vai para o exílio"
+    );
+    let attacker = board.attackers[chosen.0 as usize - 1];
+    assert_eq!(
+        board.runner.state().objects[&attacker].zone,
+        engine::types::zones::Zone::Exile
+    );
+}
+
+/// Controle: mirando o atacante do outro oponente, nada acontece, e a
+/// habilidade não pode ser ativada de novo (CR 602.1b, "Activate only once").
+#[test]
+fn stalking_leonin_spares_an_attacker_of_the_other_opponent_and_is_spent() {
+    let mut board = leonin_board();
+    let other = if board.chosen == P1 { P2 } else { P1 };
+    assert!(
+        !leonin_answers_attack(&mut board, other),
+        "o atacante de quem não foi escolhido continua no campo"
+    );
+    let leonin = board.leonin;
+    let again = board.runner.act(GameAction::ActivateAbility {
+        source_id: leonin,
+        ability_index: 0,
+        payment_mode: Default::default(),
+    });
+    assert!(again.is_err(), "a habilidade só pode ser ativada uma vez");
+}

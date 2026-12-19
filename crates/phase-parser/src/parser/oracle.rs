@@ -4186,9 +4186,29 @@ fn trigger_references_source_chosen_player(trigger: &TriggerDefinition) -> bool 
 fn ability_references_source_chosen_player(def: &AbilityDefinition) -> bool {
     effect_targets_source_chosen_player(&def.effect)
         || def
+            .condition
+            .as_ref()
+            .is_some_and(condition_references_source_chosen_player)
+        || def
             .sub_ability
             .as_deref()
             .is_some_and(ability_references_source_chosen_player)
+}
+
+/// CR 607.2d: a gate such as "if it's controlled by the chosen player"
+/// (Stalking Leonin) reads the persisted chosen player through its filter.
+fn condition_references_source_chosen_player(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::TargetMatchesFilter { filter, .. }
+        | AbilityCondition::SourceMatchesFilter { filter } => {
+            filter_references_source_chosen_player(filter)
+        }
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => conditions
+            .iter()
+            .any(condition_references_source_chosen_player),
+        AbilityCondition::Not { condition } => condition_references_source_chosen_player(condition),
+        _ => false,
+    }
 }
 
 /// Whether any target filter carried by `effect` reads the source's persisted
@@ -14917,6 +14937,11 @@ fn cost_prefix_is_activated(prefix: &str) -> bool {
     })
     .is_some();
     if starts_with_cost_verb {
+        return true;
+    }
+    // CR 602.1 + CR 607.2d: "Reveal the player you chose" is an activation cost
+    // even though it pays nothing (the reveal is the cost's whole action).
+    if super::oracle_cost::is_reveal_chosen_attribute_noop(trimmed) {
         return true;
     }
     !matches!(

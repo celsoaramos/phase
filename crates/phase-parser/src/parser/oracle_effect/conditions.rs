@@ -3352,6 +3352,37 @@ fn parse_its_a_type_condition(
     }
 }
 
+/// CR 608.2c: "if it's controlled by the chosen player" (Stalking
+/// Leonin) gates the instruction on its target's controller as it resolves.
+/// The target stays legal whoever controls it; only the instruction is skipped
+/// when the controller differs. "The chosen player" / "the player you chose" is
+/// the player persisted on the source (CR 607.2d).
+#[inline(never)]
+fn parse_its_controlled_by_player_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let (_, controller) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("it's "), tag("it is "))),
+            tag("controlled by "),
+        ),
+        alt((
+            value(
+                ControllerRef::SourceChosenPlayer,
+                alt((tag("the chosen player"), tag("the player you chose"))),
+            ),
+            value(ControllerRef::You, tag("you")),
+        )),
+        (opt(char('.')), multispace0),
+    ))
+    .parse(condition_text.trim())
+    .ok()?;
+    Some(referent_condition(
+        TargetFilter::Typed(TypedFilter::default().controller(controller)),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
 /// CR 614.1a + CR 608.2c: Parse a target-anaphoric color check used as the
 /// gating condition of an "instead" override. Composes three orthogonal axes:
 ///
@@ -6789,6 +6820,10 @@ pub(super) fn strip_routed_suffix_conditional(
     }
 
     if let Some(cond) = parse_its_a_type_condition(condition_core, ctx) {
+        return (general(cond), effect_text);
+    }
+
+    if let Some(cond) = parse_its_controlled_by_player_condition(condition_core) {
         return (general(cond), effect_text);
     }
 

@@ -43709,3 +43709,52 @@ fn player_scoped_combat_caps_preserve_printed_controls() {
         ability.effect.as_ref(), Effect::Unimplemented { name, .. } if name == "unparsed_quantity"
     )), "{:?}", sivitri.abilities);
 }
+
+/// CR 602.1 + CR 607.2d + CR 608.2c: Stalking Leonin. The cost is only the
+/// linked reveal (an already-satisfied empty composite), the exile is gated on
+/// the target's controller being the persisted chosen player, and that reader
+/// makes the enters-trigger's opponent choice persist on the source.
+#[test]
+fn stalking_leonin_reveal_cost_gate_and_persisted_choice() {
+    let parsed = parse(
+        "When this creature enters, secretly choose an opponent.\nReveal the player you chose: Exile target creature that's attacking you if it's controlled by the chosen player. Activate only once.",
+        "Stalking Leonin",
+        &[],
+        &["Creature"],
+        &["Cat"],
+    );
+    let [ability] = parsed.abilities.as_slice() else {
+        panic!("one activated ability: {:?}", parsed.abilities);
+    };
+    assert_eq!(
+        ability.cost,
+        Some(AbilityCost::Composite { costs: Vec::new() })
+    );
+    let Effect::ChangeZone {
+        target: TargetFilter::Typed(target),
+        ..
+    } = &*ability.effect
+    else {
+        panic!("exile of a typed target: {:?}", ability.effect);
+    };
+    assert!(target.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::Attacking {
+            defender: Some(ControllerRef::You),
+            ..
+        }
+    )));
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(gate),
+        ..
+    }) = &ability.condition
+    else {
+        panic!("controller gate: {:?}", ability.condition);
+    };
+    assert_eq!(gate.controller, Some(ControllerRef::SourceChosenPlayer));
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::Choose { persist: true, .. }
+    ));
+}
