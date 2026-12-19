@@ -33,13 +33,17 @@
   },
   {
    "carta": "Slippery Bogbonder",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "bloqueada",
+   "grupo": 1,
+   "motivo": "\"mova quaisquer marcadores de entre criaturas que você controla para aquela criatura\" pede várias origens para um destino; a distribuição de marcadores do motor só move de uma origem e o filtro de origem se perde",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Frantic Scapegoat",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "bloqueada",
+   "grupo": 1,
+   "motivo": "\"suspect one of the other creatures\" vira alvo Any: não há seletor de um objeto do lote de criaturas que entraram, e a condição \"se esta criatura está suspeita\" não é checada no disparo",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Jaya's Phoenix",
@@ -48,8 +52,10 @@
   },
   {
    "carta": "Fear of Ridicule",
-   "estado": "aberta",
-   "grupo": 1
+   "estado": "bloqueada",
+   "grupo": 1,
+   "motivo": "\"Exile a random creature card from that player's library\" vira ChangeZone com alvo Any: falta escolher ao acaso, filtrar criatura e ler o grimório do jogador atingido.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Assimilation Assessor",
@@ -93,8 +99,10 @@
   },
   {
    "carta": "Verdant Mastery",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "bloqueada",
+   "grupo": 3,
+   "motivo": "a condição final \"if the {3}{G} cost was paid\" é engolida e as terras vão para o campo sob o controle errado; a divisão em três destinos não é modelada",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Wheel of Potential",
@@ -108,13 +116,17 @@
   },
   {
    "carta": "Chorus of the Conclave",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "bloqueada",
+   "grupo": 3,
+   "motivo": "o custo adicional opcional de qualquer quantia de mana em mágicas de criatura e os marcadores correspondentes não são modelados",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Guinan, Ancient Advisor",
-   "estado": "aberta",
-   "grupo": 3
+   "estado": "corrigida",
+   "grupo": 3,
+   "motivo": "\"If you put two or more +1/+1 counters on creatures this way\": a condição lê quantos marcadores o efeito anterior pôs de fato (CR 122.1 + CR 122.6 + CR 608.2c); teste em jogo com duas criaturas que entraram (compra) e com uma (não compra)",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Sex Appeal",
@@ -133,8 +145,10 @@
   },
   {
    "carta": "Widespread Brutality",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "A cláusula \"the Army you amassed deals damage equal to its power\" some depois do Amass: DamageSource não tem a variante \"Exército amassado\" como fonte do dano.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Earthshape",
@@ -143,8 +157,10 @@
   },
   {
    "carta": "Mythweaver Poq",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "\"para cada um deles, conjure uma cópia\" sobre o lote de terrenos do gatilho vira uma única cópia; o motor não itera os objetos de um gatilho em lote",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Overencumbered",
@@ -167,8 +183,10 @@
   },
   {
    "carta": "Ellywick Tumblestrum",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "corrigida",
+   "grupo": 4,
+   "motivo": "\"+2/+2 for each differently named dungeon you've completed\": o emblema lê as masmorras completadas (CR 309.7); teste em jogo do −7 com duas masmorras e com nenhuma (CR 114.4)",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Hama, the Bloodbender",
@@ -192,8 +210,10 @@
   },
   {
    "carta": "Soulfire Eruption",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "o \"para cada um deles, exile o topo e cause dano igual ao valor de mana daquela carta\" exige uma iteração por alvo ligada a cada carta exilada, que o motor não modela",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Spry and Mighty",
@@ -204,18 +224,24 @@
   },
   {
    "carta": "Riders of Gavony",
-   "estado": "aberta",
-   "grupo": 6
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "a proteção \"from creatures of the chosen type\" concedida fica como qualidade textual inerte; não há proteção ligada ao tipo de criatura escolhido",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Emrakul, the Aeons Torn",
-   "estado": "aberta",
-   "grupo": 6
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "a proteção \"from spells that are one or more colors\" fica como qualidade textual inerte: o motor não tem qualidade de proteção restrita a mágicas (zona da pilha) com predicado de cor",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Haktos the Unscarred",
-   "estado": "aberta",
-   "grupo": 6
+   "estado": "bloqueada",
+   "grupo": 6,
+   "motivo": "a proteção \"from each mana value other than the chosen number\" fica como qualidade textual inerte; não há variante de proteção ligada ao número escolhido",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Rex, Cyber-Hound",
@@ -255,8 +281,10 @@
   },
   {
    "carta": "Three Dog, Galaxy News DJ",
-   "estado": "aberta",
-   "grupo": 14
+   "estado": "bloqueada",
+   "grupo": 14,
+   "motivo": "\"quando sacrificar uma Aura assim, crie para cada outra criatura atacante uma cópia daquela Aura anexada a ela\": falta a referência à Aura sacrificada no gatilho reflexivo",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Back for Seconds",
@@ -265,13 +293,17 @@
   },
   {
    "carta": "Sen Triplets",
-   "estado": "aberta",
-   "grupo": 16
+   "estado": "bloqueada",
+   "grupo": 16,
+   "motivo": "o oponente não pode conjurar nem ativar, joga com a mão revelada e você joga da mão dele: falta jogar cards da mão de outro jogador",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Savage Punch",
-   "estado": "aberta",
-   "grupo": 17
+   "estado": "bloqueada",
+   "grupo": 17,
+   "motivo": "a linha Ferocious (\"recebe +2/+2 até o fim do turno antes de lutar\") vira uma bomba separada, sem duração, num alvo qualquer e depois da luta; o motor não tem como ordenar a bomba antes da luta na mesma criatura",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ajani Steadfast",
@@ -287,8 +319,10 @@
   },
   {
    "carta": "Gauntlets of Chaos",
-   "estado": "aberta",
-   "grupo": 20
+   "estado": "bloqueada",
+   "grupo": 20,
+   "motivo": "trocar o controle de uma permanente sua por uma do oponente que compartilhe um tipo, depois destruir as Auras delas: falta a troca com tipo compartilhado e a condição de troca efetuada",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Tahngarth, First Mate",
@@ -334,8 +368,10 @@
   },
   {
    "carta": "Aminatou's Augury",
-   "estado": "aberta",
-   "grupo": 30
+   "estado": "bloqueada",
+   "grupo": 30,
+   "motivo": "\"para cada tipo de card não terreno, conjure uma mágica daquele tipo\" pede um limite de uma conjuração por tipo de card; o motor não tem esse limite por categoria",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Vaevictis Asmadi, the Dire",
@@ -380,8 +416,10 @@
   },
   {
    "carta": "Capricopian",
-   "estado": "aberta",
-   "grupo": 38
+   "estado": "bloqueada",
+   "grupo": 38,
+   "motivo": "\"reescolha qual jogador esta criatura está atacando\" e a ativação só pelo jogador atacado: o motor não reatribui o alvo de ataque nem permite ativação por outro jogador",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Keranos, God of Storms",
@@ -410,8 +448,10 @@
   },
   {
    "carta": "Scion of Halaster",
-   "estado": "aberta",
-   "grupo": 44
+   "estado": "bloqueada",
+   "grupo": 44,
+   "motivo": "\"a primeira vez que compraria um card a cada turno, em vez disso olha dois e põe um no cemitério\" concedido a comandantes: falta a reposição de primeira compra por turno",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ria Ivor, Bane of Bladehold",
@@ -430,8 +470,10 @@
   },
   {
    "carta": "Havengul Lich",
-   "estado": "aberta",
-   "grupo": 48
+   "estado": "bloqueada",
+   "grupo": 48,
+   "motivo": "\"quando conjurá-la neste turno, esta criatura ganha todas as habilidades ativadas daquele card\": falta o gatilho atrelado à conjuração concedida e a cópia de habilidades ativadas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Firesong and Sunspeaker",
@@ -462,8 +504,10 @@
   },
   {
    "carta": "Juxtapose",
-   "estado": "aberta",
-   "grupo": 54
+   "estado": "bloqueada",
+   "grupo": 54,
+   "motivo": "trocar o controle da criatura de maior valor de mana de cada um, depois de artefatos, com escolha em empate: o motor não tem essa troca por maior valor",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "God-Eternal Kefnet",
@@ -497,13 +541,17 @@
   },
   {
    "carta": "Volo, Itinerant Scholar",
-   "estado": "aberta",
-   "grupo": 61
+   "estado": "bloqueada",
+   "grupo": 61,
+   "motivo": "anotar tipos de criatura no Diário e comprar por tipo anotado: o motor não guarda anotações",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Helm of Obedience",
-   "estado": "aberta",
-   "grupo": 62
+   "estado": "bloqueada",
+   "grupo": 62,
+   "motivo": "moer um por vez até sair um card de criatura ou X cards: o motor não tem esse laço de moer com parada dupla",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Bamboozling Beeble",
@@ -517,18 +565,24 @@
   },
   {
    "carta": "Cryptic Spires",
-   "estado": "aberta",
-   "grupo": 65
+   "estado": "bloqueada",
+   "grupo": 65,
+   "motivo": "\"ao montar o deck, circule duas cores\": escolha na construção do deck não existe no motor",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Magar of the Magic Strings",
-   "estado": "aberta",
-   "grupo": 66
+   "estado": "bloqueada",
+   "grupo": 66,
+   "motivo": "anotar o nome de um card e pô-lo virado para baixo como 3/3 com habilidades: o motor não guarda nome anotado nem cria permanente virada para baixo a partir de mágica",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Fractured Powerstone",
-   "estado": "aberta",
-   "grupo": 67
+   "estado": "bloqueada",
+   "grupo": 67,
+   "motivo": "rolar o dado planar: o motor não tem Planechase",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Brutal Hordechief",
@@ -537,8 +591,10 @@
   },
   {
    "carta": "Ward of Piety",
-   "estado": "aberta",
-   "grupo": 69
+   "estado": "corrigida",
+   "grupo": 69,
+   "motivo": "\"The next 1 damage that would be dealt to enchanted creature this turn is dealt to any target instead\": o recebedor original é a criatura encantada (CR 614.9 + CR 303.4m); teste em jogo redireciona 1 dos 2 de dano do bloqueio, e controle sem ativar",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Soulfire Grand Master",
@@ -609,23 +665,31 @@
   },
   {
    "carta": "Dance with Calamity",
-   "estado": "aberta",
-   "grupo": 86
+   "estado": "bloqueada",
+   "grupo": 86,
+   "motivo": "\"quantas vezes quiser, exile o card do topo\" (laço controlado pelo jogador até parar) e conjurar se o total for 13 ou menos: o motor não tem esse laço",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Fortunate Few",
-   "estado": "aberta",
-   "grupo": 88
+   "estado": "bloqueada",
+   "grupo": 88,
+   "motivo": "cada jogador escolhe uma permanente não terreno que não controla e que ainda não foi escolhida; o motor não tem escolha em sequência por jogador com exclusão do já escolhido",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Creeping Renaissance",
-   "estado": "aberta",
-   "grupo": 89
+   "estado": "corrigida",
+   "grupo": 89,
+   "motivo": "\"Choose a permanent type\": a escolha oferece os tipos de permanente e a devolução lê o tipo escolhido (CR 110.4 + CR 205.2a); teste em jogo devolve só o tipo escolhido do cemitério",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Close Encounter",
-   "estado": "aberta",
-   "grupo": 90
+   "estado": "bloqueada",
+   "grupo": 90,
+   "motivo": "o custo adicional \"escolha uma criatura que você controla ou um card de criatura com warp seu no exílio\" não existe no motor (não há custo de escolher um objeto entre campo e exílio para referência posterior)",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Distended Mindbender",
@@ -651,8 +715,10 @@
   },
   {
    "carta": "Galvanic Relay",
-   "estado": "aberta",
-   "grupo": 95
+   "estado": "bloqueada",
+   "grupo": 95,
+   "motivo": "\"Durante o seu próximo turno, você pode jogar aquele card\" pede uma permissão que só começa no próximo turno; o motor só tem janelas que valem desde já (até o fim do próximo turno)",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Undiscovered Paradise",
@@ -666,8 +732,10 @@
   },
   {
    "carta": "Trove of Temptation",
-   "estado": "aberta",
-   "grupo": 98
+   "estado": "bloqueada",
+   "grupo": 98,
+   "motivo": "\"Each opponent must attack you or a planeswalker you control with at least one creature each combat if able\": falta a exigência de ataque por jogador (pelo menos uma criatura) na declaração de atacantes.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Herigast, Erupting Nullkite",
@@ -676,13 +744,17 @@
   },
   {
    "carta": "Overwhelming Splendor",
-   "estado": "aberta",
-   "grupo": 100
+   "estado": "bloqueada",
+   "grupo": 100,
+   "motivo": "\"Enchanted player can't activate abilities that aren't mana abilities or loyalty abilities\": a proibição de ativar só isenta habilidades de mana (falta a isenção de lealdade) e não tem o escopo \"jogador encantado\".",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Blinding Powder",
-   "estado": "aberta",
-   "grupo": 101
+   "estado": "corrigida",
+   "grupo": 101,
+   "motivo": "\"Unattach Blinding Powder: Prevent all combat damage that would be dealt to this creature this turn\": o custo desanexa o Equipamento que concede a habilidade (CR 701.3d + CR 201.5a); teste em jogo o portador sobrevive ao bloqueio, e morre sem ativar",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Sculpted Sunburst",
@@ -691,8 +763,10 @@
   },
   {
    "carta": "Kaya, Spirits' Justice",
-   "estado": "aberta",
-   "grupo": 103
+   "estado": "bloqueada",
+   "grupo": 103,
+   "motivo": "O −2 \"For each other player, exile up to one target creature that player controls\" não é reconhecido: o leque de alvos por jogador só aceita \"for each opponent\".",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Drain Life",
@@ -731,8 +805,10 @@
   },
   {
    "carta": "Verity Circle",
-   "estado": "aberta",
-   "grupo": 111
+   "estado": "bloqueada",
+   "grupo": 111,
+   "motivo": "a condição \"if it isn't being declared as an attacker\" precisa de uma marca de declaração de ataque no evento de virar, que o motor não tem",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ashnod the Uncaring",
@@ -746,8 +822,10 @@
   },
   {
    "carta": "Ingenious Mastery",
-   "estado": "aberta",
-   "grupo": 114
+   "estado": "bloqueada",
+   "grupo": 114,
+   "motivo": "\"draw three cards, then an opponent creates two Treasure tokens and they scry 2\" não é reconhecido, e a variante isolada perde o \"and they scry 2\" sem aviso",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Visions of Phyrexia",
@@ -758,8 +836,10 @@
   },
   {
    "carta": "Ephara, God of the Polis",
-   "estado": "aberta",
-   "grupo": 116
+   "estado": "bloqueada",
+   "grupo": 116,
+   "motivo": "\"if you had another creature enter the battlefield under your control last turn\": a contagem de permanentes que entraram só lê o turno atual; falta guardar o histórico do turno anterior.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Melira, the Living Cure",
@@ -778,8 +858,10 @@
   },
   {
    "carta": "Anrakyr the Traveller",
-   "estado": "aberta",
-   "grupo": 121
+   "estado": "bloqueada",
+   "grupo": 121,
+   "motivo": "conjurar um artefato \"da mão ou do cemitério\" pagando vida: o parser lê só a mão e engole a frase como modificador de custo; o motor não oferece escolha de card em duas zonas durante a resolução",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Protection Racket",
@@ -788,13 +870,17 @@
   },
   {
    "carta": "Hostile Negotiations",
-   "estado": "aberta",
-   "grupo": 123
+   "estado": "bloqueada",
+   "grupo": 123,
+   "motivo": "duas pilhas viradas para baixo, você vira uma, o oponente escolhe: o motor não tem pilhas de exílio separadas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Abstract Performance",
-   "estado": "aberta",
-   "grupo": 124
+   "estado": "bloqueada",
+   "grupo": 124,
+   "motivo": "pilha virada para baixo e pilha virada para cima, escolha de pilha pelo oponente e conjurar da outra pilha: o motor não tem pilhas de exílio separadas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Monitor Monitor",
@@ -813,13 +899,17 @@
   },
   {
    "carta": "Aurelia's Fury",
-   "estado": "aberta",
-   "grupo": 130
+   "estado": "bloqueada",
+   "grupo": 130,
+   "motivo": "\"Tap each creature dealt damage this way\" vira virar todas as criaturas (sem filtro de quem sofreu o dano) e \"Players dealt damage this way can't cast noncreature spells\" não é reconhecido.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Terrifying Presence",
-   "estado": "aberta",
-   "grupo": 131
+   "estado": "bloqueada",
+   "grupo": 131,
+   "motivo": "\"prevent all combat damage that would be dealt by creatures other than target creature\" pede filtro de fonte negado ligado ao alvo, que a rota de prevenção não vincula",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Primal Adversary",
@@ -853,8 +943,10 @@
   },
   {
    "carta": "Warp World",
-   "estado": "aberta",
-   "grupo": 138
+   "estado": "bloqueada",
+   "grupo": 138,
+   "motivo": "cada jogador embaralha suas permanentes e revela essa quantidade, pondo artefatos, criaturas e terrenos e depois encantamentos: falta a contagem por jogador e a entrada em duas levas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Guardian Archon",
@@ -1027,8 +1119,10 @@
   },
   {
    "carta": "Priority Boarding",
-   "estado": "aberta",
-   "grupo": 175
+   "estado": "bloqueada",
+   "grupo": 175,
+   "motivo": "\"Whenever you reveal a card with mana value less than the result this way\" vira gatilho de modo desconhecido; não há comparação entre a carta revelada e o resultado do dado",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Myra the Magnificent",
@@ -1037,13 +1131,17 @@
   },
   {
    "carta": "Kor Chant",
-   "estado": "aberta",
-   "grupo": 177
+   "estado": "bloqueada",
+   "grupo": 177,
+   "motivo": "\"all damage … by a source of your choice is dealt to another target creature instead\" pede escolher uma fonte na resolução combinado a redirecionamento contínuo; a cláusula não é reconhecida",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Kor Dirge",
-   "estado": "aberta",
-   "grupo": 177
+   "estado": "bloqueada",
+   "grupo": 177,
+   "motivo": "\"all damage … by a source of your choice is dealt to another target creature instead\" pede escolher uma fonte na resolução combinado a redirecionamento contínuo; a cláusula não é reconhecida",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Oura, the Imitator",
@@ -1072,18 +1170,24 @@
   },
   {
    "carta": "Coalition Flag",
-   "estado": "aberta",
-   "grupo": 181
+   "estado": "bloqueada",
+   "grupo": 181,
+   "motivo": "porta-bandeira (\"o oponente deve escolher ao menos um Flagbearer como alvo se puder\"): o motor não tem restrição de escolha de alvos",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Coalition Honor Guard",
-   "estado": "aberta",
-   "grupo": 181
+   "estado": "bloqueada",
+   "grupo": 181,
+   "motivo": "porta-bandeira (\"o oponente deve escolher ao menos um Flagbearer como alvo se puder\"): o motor não tem restrição de escolha de alvos",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Space Beleren",
-   "estado": "aberta",
-   "grupo": 182
+   "estado": "bloqueada",
+   "grupo": 182,
+   "motivo": "setores do campo (space sculptor): o motor não tem setores",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ob Nixilis of the Black Oath",
@@ -1109,8 +1213,10 @@
   },
   {
    "carta": "Marshland Bloodcaster",
-   "estado": "aberta",
-   "grupo": 188
+   "estado": "bloqueada",
+   "grupo": 188,
+   "motivo": "\"em vez de pagar o custo de mana da próxima mágica deste turno, você pode pagar vida\" pede um custo alternativo opcional para a próxima mágica; o motor só tem \"próxima mágica sem pagar o custo\" (obrigatório)",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Urza's Fun House",
@@ -1146,8 +1252,10 @@
   },
   {
    "carta": "Soldevi Digger",
-   "estado": "aberta",
-   "grupo": 196
+   "estado": "bloqueada",
+   "grupo": 196,
+   "motivo": "não há seletor para \"a carta do topo do cemitério\"",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "The Beamtown Bullies",
@@ -1166,8 +1274,10 @@
   },
   {
    "carta": "Wall of Shadows",
-   "estado": "aberta",
-   "grupo": 200
+   "estado": "bloqueada",
+   "grupo": 200,
+   "motivo": "a linha estática cai no modo Other sem efeito; a imunidade a mágicas que só podem mirar Muralhas não é modelada",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Lumbering Megasloth",
@@ -1196,13 +1306,17 @@
   },
   {
    "carta": "Mana Clash",
-   "estado": "aberta",
-   "grupo": 206
+   "estado": "bloqueada",
+   "grupo": 206,
+   "motivo": "cada um joga moeda, dano em quem tirar coroa, repetir até os dois tirarem cara juntos: o motor não tem moeda por jogador com repetição condicional",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Explosion of Riches",
-   "estado": "aberta",
-   "grupo": 207
+   "estado": "bloqueada",
+   "grupo": 207,
+   "motivo": "o gatilho atrasado \"a card is drawn this way\" vira modo desconhecido; a compra opcional por cada oponente não tem gancho ligado à compra feita por este efeito",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Perilous Predicament",
@@ -1231,13 +1345,17 @@
   },
   {
    "carta": "Night Shift of the Living Dead",
-   "estado": "aberta",
-   "grupo": 213
+   "estado": "bloqueada",
+   "grupo": 213,
+   "motivo": "depois de rolar um dado, pagar 1 de vida para somar ou subtrair 1: o motor não tem reposição do resultado do dado",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Mark of Eviction",
-   "estado": "aberta",
-   "grupo": 214
+   "estado": "corrigida",
+   "grupo": 214,
+   "motivo": "\"return enchanted creature and all Auras attached to that creature\": devolve a criatura encantada e todas as Auras nela, a própria Mark incluída (CR 303.4 + CR 301.5 + CR 608.2c); teste em jogo na manutenção, com Aura em outra criatura que fica",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Naktamun Shines Again",
@@ -1246,8 +1364,10 @@
   },
   {
    "carta": "Seeker of Slaanesh",
-   "estado": "aberta",
-   "grupo": 216
+   "estado": "bloqueada",
+   "grupo": 216,
+   "motivo": "\"Each opponent must attack with at least one creature each combat if able\": o motor não tem exigência de ataque por jogador (pelo menos uma criatura) na declaração de atacantes.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Turtle Tracks",
@@ -1266,8 +1386,10 @@
   },
   {
    "carta": "Vesuvan Shapeshifter",
-   "estado": "aberta",
-   "grupo": 220
+   "estado": "bloqueada",
+   "grupo": 220,
+   "motivo": "virar cópia ao entrar ou ao ser virada para cima, até ser virada para baixo de novo: o motor não tem cópia com duração ligada à face",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Council of the Absolute",
@@ -1296,8 +1418,10 @@
   },
   {
    "carta": "Gift of Doom",
-   "estado": "aberta",
-   "grupo": 227
+   "estado": "bloqueada",
+   "grupo": 227,
+   "motivo": "\"ao ser virada para cima, você pode anexá-la a uma criatura\": o motor não anexa uma Aura ao virar a face",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Averna, the Chaos Bloom",
@@ -1306,18 +1430,24 @@
   },
   {
    "carta": "Vision Charm",
-   "estado": "aberta",
-   "grupo": 229
+   "estado": "bloqueada",
+   "grupo": 229,
+   "motivo": "o modo \"tipo de terreno escolhido vira o segundo tipo escolhido\" pede escolher dois tipos de terreno quaisquer (não só básicos) em ordem, e o motor não guarda um primeiro/segundo tipo de terreno escolhido",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Sigurd, Jarl of Ravensthorpe",
-   "estado": "aberta",
-   "grupo": 230
+   "estado": "corrigida",
+   "grupo": 230,
+   "motivo": "\"Put a lore counter on target Saga you control or remove one from it\": a Saga é alvo e quem controla escolhe pôr ou tirar o marcador na resolução (CR 122.1 + CR 608.2d + CR 115.1); teste em jogo põe e tira, com controle sem ataque no turno",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Chiss-Goria, Forge Tyrant",
-   "estado": "aberta",
-   "grupo": 231
+   "estado": "bloqueada",
+   "grupo": 231,
+   "motivo": "a mágica de artefato conjurada do exílio ganha afinidade por artefatos: o motor não carrega uma palavra-chave concedida numa permissão de conjurar que dura o turno",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Captured by the Consulate",
@@ -1331,8 +1461,10 @@
   },
   {
    "carta": "Calamity, Galloping Inferno",
-   "estado": "aberta",
-   "grupo": 234
+   "estado": "bloqueada",
+   "grupo": 234,
+   "motivo": "escolher uma criatura que a selou neste turno, criar cópia atacando e \"repita este processo uma vez\": a repetição de bloco com várias frases não existe no motor",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Last One Standing",
@@ -1366,13 +1498,17 @@
   },
   {
    "carta": "Breakthrough",
-   "estado": "aberta",
-   "grupo": 241
+   "estado": "corrigida",
+   "grupo": 241,
+   "motivo": "\"choose X cards in your hand and discard the rest\": guarda X cartas e descarta as outras (CR 701.9a + CR 107.1b); teste em jogo com X=1, X=0 e X maior que a mão",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Thieves' Auction",
-   "estado": "aberta",
-   "grupo": 242
+   "estado": "bloqueada",
+   "grupo": 242,
+   "motivo": "exilar todas as permanentes e escolher em turnos até acabar: o motor não tem essa distribuição em rodadas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Goblin Festival",
@@ -1393,8 +1529,10 @@
   },
   {
    "carta": "Fateful Tempest",
-   "estado": "aberta",
-   "grupo": 246
+   "estado": "bloqueada",
+   "grupo": 246,
+   "motivo": "votação (council's dilemma) entre passado e presente: o motor não tem votação",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Rumbling Ruin",
@@ -1403,8 +1541,10 @@
   },
   {
    "carta": "Grip of Amnesia",
-   "estado": "aberta",
-   "grupo": 248
+   "estado": "bloqueada",
+   "grupo": 248,
+   "motivo": "o custo \"unless its controller exiles all cards from their graveyard\" não existe como pagamento de unless",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Soul Separator",
@@ -1460,13 +1600,17 @@
   },
   {
    "carta": "Shackles of Treachery",
-   "estado": "aberta",
-   "grupo": 259
+   "estado": "bloqueada",
+   "grupo": 259,
+   "motivo": "\"destroy target Equipment attached to it\" pede alvo restrito ao objeto específico do gatilho, que a rota de destruição com alvo não vincula",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Oblivious Bookworm",
-   "estado": "aberta",
-   "grupo": 260
+   "estado": "bloqueada",
+   "grupo": 260,
+   "motivo": "o motor não registra se um permanente foi virado para cima neste turno, condição da habilidade",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Minamo's Meddling",
@@ -1485,8 +1629,10 @@
   },
   {
    "carta": "Biomantic Mastery",
-   "estado": "aberta",
-   "grupo": 264
+   "estado": "bloqueada",
+   "grupo": 264,
+   "motivo": "\"draw a card for each creature another target player controls\" precisa de um segundo alvo de jogador distinto do primeiro, que o parser não abre",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Mindstorm Crown",
@@ -1497,8 +1643,10 @@
   },
   {
    "carta": "Laboratory Drudge",
-   "estado": "aberta",
-   "grupo": 266
+   "estado": "bloqueada",
+   "grupo": 266,
+   "motivo": "o motor não registra habilidades ativadas de cartas no cemitério neste turno, metade da condição",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Goliath Hatchery",
@@ -1517,8 +1665,10 @@
   },
   {
    "carta": "Share the Spoils",
-   "estado": "aberta",
-   "grupo": 270
+   "estado": "bloqueada",
+   "grupo": 270,
+   "motivo": "em cada turno, cada jogador pode jogar um card exilado por esta encantamento (uma vez por turno, mana de qualquer cor): falta a permissão por jogador sobre o exílio ligado",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Elvish Refueler",
@@ -1537,8 +1687,10 @@
   },
   {
    "carta": "Prisoner's Dilemma",
-   "estado": "aberta",
-   "grupo": 274
+   "estado": "bloqueada",
+   "grupo": 274,
+   "motivo": "escolha secreta entre silêncio e delação, revelada depois: o motor não tem escolhas secretas simultâneas",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Goblin Game",
@@ -1547,8 +1699,10 @@
   },
   {
    "carta": "Shared Fate",
-   "estado": "aberta",
-   "grupo": 276
+   "estado": "bloqueada",
+   "grupo": 276,
+   "motivo": "comprar vira exilar o topo do grimório de um oponente, e cada jogador joga o que exilou: falta a reposição de compra com exílio por jogador e a permissão ligada",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Battlefield Thaumaturge",
@@ -1562,13 +1716,17 @@
   },
   {
    "carta": "Heartseeker",
-   "estado": "aberta",
-   "grupo": 279
+   "estado": "corrigida",
+   "grupo": 279,
+   "motivo": "\"{T}, Unattach Heartseeker: Destroy target creature\": o custo desanexa o próprio Equipamento que concede a habilidade (CR 701.3d + CR 201.5a); teste em jogo equipa e destrói uma criatura, com controle sem equipar",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Blazing Torch",
-   "estado": "aberta",
-   "grupo": 280
+   "estado": "bloqueada",
+   "grupo": 280,
+   "motivo": "a habilidade concedida \"Blazing Torch deals 2 damage\" usa o equipamento (já sacrificado) como fonte do dano, e não há fonte de dano ligada ao objeto concedente",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Confusion in the Ranks",
@@ -1577,8 +1735,10 @@
   },
   {
    "carta": "Exchange of Words",
-   "estado": "aberta",
-   "grupo": 282
+   "estado": "bloqueada",
+   "grupo": 282,
+   "motivo": "trocar as caixas de texto de duas criaturas: o motor não tem troca de texto",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Stitcher Geralf",
@@ -1602,8 +1762,10 @@
   },
   {
    "carta": "Heirloom Epic",
-   "estado": "aberta",
-   "grupo": 287
+   "estado": "bloqueada",
+   "grupo": 287,
+   "motivo": "\"para cada mana do custo, você pode virar uma criatura em vez de pagar\" (convoke só nesta habilidade): o motor não tem convoke em custo de ativação",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Arna Kennerüd, Skycaptain",
@@ -1632,8 +1794,10 @@
   },
   {
    "carta": "Guff Rewrites History",
-   "estado": "aberta",
-   "grupo": 293
+   "estado": "bloqueada",
+   "grupo": 293,
+   "motivo": "para cada jogador, escolher alvo daquele jogador, embaralhar e cada um exila até um card não terreno e o conjura: falta alvo por jogador com efeito por jogador",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Equipoise",
@@ -1647,8 +1811,10 @@
   },
   {
    "carta": "Cosmos Charger",
-   "estado": "aberta",
-   "grupo": 296
+   "estado": "bloqueada",
+   "grupo": 296,
+   "motivo": "\"pressagiar cards da mão custa {1} a menos e pode ser feito no turno de qualquer jogador\": o motor não tem estática que altere custo ou tempo do pressagiar",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Soulgorger Orgg",
@@ -1727,8 +1893,10 @@
   },
   {
    "carta": "Artificer's Hex",
-   "estado": "aberta",
-   "grupo": 313
+   "estado": "bloqueada",
+   "grupo": 313,
+   "motivo": "\"destrua aquela criatura\" é a criatura em que o Equipamento encantado está anexado (anexo do anexo); o motor não tem referência para o hospedeiro do hospedeiro e a condição fica sem parser",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "The Eleventh Doctor",
@@ -1747,8 +1915,10 @@
   },
   {
    "carta": "Rhoda, Geist Avenger",
-   "estado": "aberta",
-   "grupo": 317
+   "estado": "bloqueada",
+   "grupo": 317,
+   "motivo": "\"if it isn't being declared as an attacker\": o evento de virar permanente não registra se o virar veio da declaração de ataque, então a condição não tem o que ler.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Mighty Servant of Leuk-o",
@@ -1796,8 +1966,10 @@
   },
   {
    "carta": "Island Sanctuary",
-   "estado": "aberta",
-   "grupo": 326
+   "estado": "bloqueada",
+   "grupo": 326,
+   "motivo": "\"você pode pular a compra da etapa de compra; se pular, só pode ser atacado por criaturas com voar e/ou travessia de ilha\": falta a reposição opcional de compra com efeito ligado",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ichor Elixir",
@@ -1929,8 +2101,10 @@
   },
   {
    "carta": "Outmaneuver",
-   "estado": "aberta",
-   "grupo": 357
+   "estado": "bloqueada",
+   "grupo": 357,
+   "motivo": "O motor só tem a versão opcional (escolha de quem controla, na hora do dano) de atribuir dano como se a criatura não estivesse bloqueada; a carta obriga essa atribuição e falta a modificação obrigatória.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Revivify",
@@ -1949,8 +2123,10 @@
   },
   {
    "carta": "Serene Sunset",
-   "estado": "aberta",
-   "grupo": 365
+   "estado": "bloqueada",
+   "grupo": 365,
+   "motivo": "\"prevent all combat damage X target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Encircling Fissure",
@@ -1959,8 +2135,10 @@
   },
   {
    "carta": "Soul Parry",
-   "estado": "aberta",
-   "grupo": 367
+   "estado": "bloqueada",
+   "grupo": 367,
+   "motivo": "\"prevent all damage one or two target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Ecstatic Beauty",
@@ -1974,8 +2152,10 @@
   },
   {
    "carta": "Bruna, Light of Alabaster",
-   "estado": "aberta",
-   "grupo": 370
+   "estado": "bloqueada",
+   "grupo": 370,
+   "motivo": "pôr no campo anexadas a ela quaisquer Auras do cemitério e/ou da mão que possam encantá-la: falta a escolha de várias Auras em duas zonas com o anexo na entrada",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Brightflame",
@@ -1984,8 +2164,10 @@
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
-   "estado": "aberta",
-   "grupo": 373
+   "estado": "bloqueada",
+   "grupo": 373,
+   "motivo": "\"remove all but one\" dos marcadores não tem representação; ficaria removendo todos",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Galloping Lizrog",
@@ -1999,8 +2181,10 @@
   },
   {
    "carta": "Plague of Vermin",
-   "estado": "aberta",
-   "grupo": 376
+   "estado": "bloqueada",
+   "grupo": 376,
+   "motivo": "cada jogador paga qualquer quantia de vida, repetindo até ninguém pagar: o motor não tem esse laço de pagamentos",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Hypergenesis",
@@ -2014,8 +2198,10 @@
   },
   {
    "carta": "Danse Macabre",
-   "estado": "aberta",
-   "grupo": 379
+   "estado": "bloqueada",
+   "grupo": 379,
+   "motivo": "cada jogador sacrifica, rolagem d20 somada à resistência do sacrificado e devolver cards \"postos no cemitério desta forma\": o motor não liga os cards sacrificados por todos à rolagem",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Rarity",
@@ -2029,8 +2215,10 @@
   },
   {
    "carta": "Guided Passage",
-   "estado": "aberta",
-   "grupo": 383
+   "estado": "bloqueada",
+   "grupo": 383,
+   "motivo": "revelar o grimório e o oponente escolhe um card de criatura, um de terreno e um que não seja nenhum dos dois: o motor não tem escolha do oponente por categorias",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "The Everforger",
@@ -2056,8 +2244,10 @@
   },
   {
    "carta": "Mob Verdict",
-   "estado": "aberta",
-   "grupo": 389
+   "estado": "bloqueada",
+   "grupo": 389,
+   "motivo": "votação secreta (secret council): o motor não tem votação",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Speedbrood Stalker",
@@ -2091,8 +2281,10 @@
   },
   {
    "carta": "Whims of the Fates",
-   "estado": "aberta",
-   "grupo": 397
+   "estado": "bloqueada",
+   "grupo": 397,
+   "motivo": "cada jogador separa suas permanentes em três pilhas e sacrifica uma aleatória: o motor não tem pilhas de permanentes",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Bramblearmor Brawler",
@@ -2231,13 +2423,17 @@
   },
   {
    "carta": "Chronomantic Escape",
-   "estado": "aberta",
-   "grupo": 427
+   "estado": "bloqueada",
+   "grupo": 427,
+   "motivo": "\"Until your next turn, creatures can't attack you\": o sujeito amplo tem de alcançar criaturas que entrem depois (CR 611.2c), mas a proibição de ataque como efeito de mágica só congela o conjunto; falta o efeito transitório com filtro vivo.",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "March of Reckless Joy",
-   "estado": "aberta",
-   "grupo": 428
+   "estado": "bloqueada",
+   "grupo": 428,
+   "motivo": "\"pode jogar até dois daqueles cards\" com limite de dois: o motor não limita a quantidade numa permissão de jogar do exílio",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Split Decision",
@@ -2291,13 +2487,17 @@
   },
   {
    "carta": "Foul Emissary",
-   "estado": "aberta",
-   "grupo": 439
+   "estado": "bloqueada",
+   "grupo": 439,
+   "motivo": "o gatilho \"when you sacrifice this creature while casting a spell with emerge\" vira modo desconhecido",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Forger's Foundry",
-   "estado": "aberta",
-   "grupo": 440
+   "estado": "bloqueada",
+   "grupo": 440,
+   "motivo": "\"quando gastar esta mana numa mágica instantânea ou feitiço de valor 3 ou menos, pode exilá-la ao resolver\": falta o gatilho de gasto de mana que muda o destino da mágica",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Savior of Ollenbock",
@@ -2306,8 +2506,10 @@
   },
   {
    "carta": "Psychic Battle",
-   "estado": "aberta",
-   "grupo": 442
+   "estado": "bloqueada",
+   "grupo": 442,
+   "motivo": "sempre que um jogador escolhe alvos, revelar e quem tiver o maior pode mudar os alvos: o motor não tem gatilho na escolha de alvos nem troca de alvos",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Archfiend of Spite",
@@ -2323,8 +2525,10 @@
   },
   {
    "carta": "Kaust, Eyes of the Glade",
-   "estado": "aberta",
-   "grupo": 446
+   "estado": "bloqueada",
+   "grupo": 446,
+   "motivo": "o motor não registra se uma criatura foi virada para cima neste turno, filtro da habilidade",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Kassandra, Eagle Bearer",
@@ -2389,8 +2593,10 @@
   },
   {
    "carta": "Mages' Contest",
-   "estado": "aberta",
-   "grupo": 459
+   "estado": "bloqueada",
+   "grupo": 459,
+   "motivo": "leilão de vida entre os jogadores: o motor não tem lances",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Enthralling Hold",
@@ -2399,8 +2605,10 @@
   },
   {
    "carta": "Master Warcraft",
-   "estado": "aberta",
-   "grupo": 461
+   "estado": "bloqueada",
+   "grupo": 461,
+   "motivo": "você escolhe quem ataca e quem bloqueia e como: o motor não transfere as declarações de ataque e bloqueio",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Simulacrum",
@@ -2419,8 +2627,10 @@
   },
   {
    "carta": "Predatory Focus",
-   "estado": "aberta",
-   "grupo": 467
+   "estado": "corrigida",
+   "grupo": 467,
+   "motivo": "\"You may have creatures you control assign their combat damage this turn as though they weren't blocked\": até o fim do turno cada criatura pode atribuir o dano como se não bloqueada, escolha feita na hora do dano (CR 510.1c + CR 609.4); teste em jogo com criatura bloqueada que acerta o jogador, e controle sem a mágica",
+   "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
    "carta": "Chancellor of the Tangle",
