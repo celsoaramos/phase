@@ -6346,3 +6346,56 @@ fn oura_the_imitator_casts_an_instant_from_the_top_of_the_library() {
 fn oura_the_imitator_cannot_cast_a_non_faerie_creature_from_the_top() {
     assert_eq!(oura_the_imitator(false), (false, 20, Zone::Library));
 }
+
+const CHIEF_MONTGOMERY_SCOTT: &str = "Strange new worlds — {6}, {T}: You may put a creature or Spacecraft card from your hand onto the battlefield. It enters with X additional +1/+1 counters on it if it's a creature and X additional charge counters on it if it's a Spacecraft, where X is the number of differently named lands you control.";
+
+/// P0 controla Chief Montgomery Scott, três terrenos com os nomes `lands` e
+/// um "Urso" 2/2 na mão. Ativa a habilidade e põe o Urso no campo.
+/// Devolve (zona do Urso, marcadores +1/+1 nele).
+fn chief_montgomery_scott(lands: [&str; 3]) -> (Zone, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let scott = s
+        .add_creature_from_oracle(P0, "Chief Montgomery Scott", 3, 3, CHIEF_MONTGOMERY_SCOTT)
+        .id();
+    for land in lands {
+        s.add_land(P0, land);
+    }
+    let bear = s.add_creature_to_hand(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 6]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: scott,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade");
+    drive_preferring(&mut runner, bear);
+    let obj = &runner.state().objects[&bear];
+    let counters = obj
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (obj.zone, counters)
+}
+
+/// CR 122.6 + CR 614.1c: a criatura entra com um marcador +1/+1 por terreno
+/// de nome diferente (Floresta, Ilha, Pântano = 3).
+#[test]
+fn chief_montgomery_scott_counts_differently_named_lands() {
+    assert_eq!(
+        chief_montgomery_scott(["Floresta", "Ilha", "Pântano"]),
+        (Zone::Battlefield, 3)
+    );
+}
+
+/// Controle: três Florestas contam como um nome só.
+#[test]
+fn chief_montgomery_scott_same_named_lands_count_once() {
+    assert_eq!(
+        chief_montgomery_scott(["Floresta", "Floresta", "Floresta"]),
+        (Zone::Battlefield, 1)
+    );
+}
