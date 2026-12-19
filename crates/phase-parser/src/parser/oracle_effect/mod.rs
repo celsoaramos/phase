@@ -57036,6 +57036,42 @@ pub(crate) fn pending_tracked_set_before_roll(
         .and_then(pending_tracked_set_from_clause)
 }
 
+/// CR 705.2 + CR 608.2c: parse one coin-flip outcome's instructions as a nested
+/// chain. The enclosing chosen-player scope travels into the nested parse and is
+/// restored when it returns; the count travels with it, because a player chosen
+/// inside the outcome is appended after the enclosing choices at runtime, so its
+/// `ChosenPlayer` index must start after them. Kept out of line so the chain
+/// parser's own frame stays small: nested chains run on bounded stacks.
+#[inline(never)]
+fn parse_coin_flip_outcome(
+    text: &str,
+    kind: AbilityKind,
+    ctx: &mut ParseContext,
+    scope: Option<&ControllerRef>,
+    already_chosen: u8,
+    damage_context: DamageTargetContext,
+) -> AbilityDefinition {
+    let ir = match scope {
+        Some(scope) => ctx.with_player_scope(scope.clone(), |ctx| {
+            parse_effect_chain_ir_with_damage_context(
+                text,
+                kind,
+                ctx,
+                already_chosen,
+                Some(damage_context),
+            )
+        }),
+        None => parse_effect_chain_ir_with_damage_context(
+            text,
+            kind,
+            ctx,
+            already_chosen,
+            Some(damage_context),
+        ),
+    };
+    lower_effect_chain_ir(&ir)
+}
+
 fn parse_effect_chain_ir_with_damage_context(
     text: &str,
     kind: AbilityKind,
@@ -59245,28 +59281,14 @@ fn parse_effect_chain_ir_body(
             // The count travels with the scope: a player chosen inside the
             // branch is appended after the enclosing choices at runtime, so
             // its `ChosenPlayer` index must start after them.
-            let parse_branch = |text: &str, ctx: &mut ParseContext| {
-                let ir = match chain_chosen_player_scope.as_ref() {
-                    Some(scope) => ctx.with_player_scope(scope.clone(), |ctx| {
-                        parse_effect_chain_ir_with_damage_context(
-                            text,
-                            kind,
-                            ctx,
-                            chain_chosen_player_count,
-                            Some(damage_context),
-                        )
-                    }),
-                    None => parse_effect_chain_ir_with_damage_context(
-                        text,
-                        kind,
-                        ctx,
-                        chain_chosen_player_count,
-                        Some(damage_context),
-                    ),
-                };
-                lower_effect_chain_ir(&ir)
-            };
-            let mut branch_def = parse_branch(effect_text, ctx);
+            let mut branch_def = parse_coin_flip_outcome(
+                effect_text,
+                kind,
+                ctx,
+                chain_chosen_player_scope.as_ref(),
+                chain_chosen_player_count,
+                damage_context,
+            );
             // CR 608.2c + CR 705.2: a player the outcome chooses exists only when
             // that outcome happened, so the next sentence's "that player" (Goblin
             // Festival: "If you lose the flip, choose one of your opponents. That
@@ -59287,7 +59309,14 @@ fn parse_effect_chain_ir_body(
                     effect_text.trim_end().trim_end_matches('.'),
                     next.text.trim()
                 );
-                branch_def = parse_branch(&joined, ctx);
+                branch_def = parse_coin_flip_outcome(
+                    &joined,
+                    kind,
+                    ctx,
+                    chain_chosen_player_scope.as_ref(),
+                    chain_chosen_player_count,
+                    damage_context,
+                );
                 swallowed_chunk_indices.push(chunk_idx + 1);
             }
             // CR 608.2c + CR 705.2: the outcomes of one flip are mutually exclusive
