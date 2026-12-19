@@ -16260,6 +16260,29 @@ fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
 /// builder (`parse_as_enters_pay`, which requires the unscaled any-amount-life
 /// shape). `rest` is the lowercased remainder, `rest_orig` the original-case
 /// remainder for case-sensitive mana parsing.
+/// CR 118.1 + CR 608.2c: "<mana cost> for each <population>" after "pay " —
+/// the mana cost scaled by a counted population ("pay {1} for each artifact
+/// they control"). The whole remainder must be consumed (an optional final
+/// period aside): a population the "for each" grammar cannot read declines,
+/// so the clause is never paid as a bare single "{1}".
+fn parse_pay_mana_for_each(
+    rest_orig: &str,
+    ctx: &ParseContext,
+) -> Option<(AbilityCost, QuantityExpr)> {
+    let (cost, after_cost) = parse_mana_symbols(rest_orig.trim())?;
+    if cost.has_x() {
+        return None;
+    }
+    let after_lower = after_cost.to_lowercase();
+    let (population, _) = tag::<_, _, OracleError<'_>>(" for each ")
+        .parse(after_lower.as_str())
+        .ok()?;
+    let population = population.trim_end().trim_end_matches('.');
+    let scale =
+        crate::parser::oracle_quantity::parse_for_each_clause_expr_with_context(population, ctx)?;
+    Some((AbilityCost::Mana { cost }, scale))
+}
+
 pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayResidueCost> {
     if let Some(cost) = parse_mana_and_life_payment(rest_orig) {
         return Some(PayResidueCost { cost, scale: None });
@@ -16392,6 +16415,17 @@ pub(super) fn parse_cost_resource_ast(
         nom_on_lower(text, lower, |input| value((), tag("pay ")).parse(input))
     {
         let rest = &lower[lower.len() - rest_orig.len()..];
+        // CR 118.1 + CR 608.2c: "pay {1} for each artifact they control"
+        // (Overencumbered) — the printed mana cost is paid once per counted
+        // object. The count goes through the shared context-aware "for each"
+        // grammar, so "they control" binds the paying player. Tried before the
+        // plain-mana residue, which would otherwise read only "{1}".
+        if let Some((cost, scale)) = parse_pay_mana_for_each(rest_orig, ctx) {
+            return Some(CostResourceImperativeAst::Pay {
+                cost,
+                scale: Some(scale),
+            });
+        }
         if let Some(PayResidueCost { cost, scale }) = parse_pay_residue_cost(rest, rest_orig) {
             return Some(CostResourceImperativeAst::Pay { cost, scale });
         }

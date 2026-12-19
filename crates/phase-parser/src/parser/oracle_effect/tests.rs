@@ -122376,3 +122376,35 @@ fn parse_duration_scoped_activate_as_instant_hostiles() {
         comet.effect
     );
 }
+
+/// CR 118.1 + CR 608.2c: "pay <mana> for each <population>" scales the printed
+/// mana cost by the counted population (Overencumbered). Before the building
+/// block the population was dropped and the clause paid a single "{1}".
+/// Paired control: a bare "pay {2}" carries no scale.
+#[test]
+fn pay_mana_for_each_population_scales_the_cost() {
+    let pay_of = |text: &str| {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+            .find_map(|node| match &*node.effect {
+                Effect::PayCost { cost, scale, .. } => Some((cost.clone(), scale.clone())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{text}: expected a PayCost, got {def:#?}"))
+    };
+    let (cost, scale) = pay_of("You may pay {1} for each creature you control.");
+    assert!(matches!(cost, AbilityCost::Mana { .. }), "{cost:?}");
+    let Some(QuantityExpr::Ref {
+        qty: QuantityRef::ObjectCount { filter },
+    }) = scale
+    else {
+        panic!("expected an ObjectCount scale, got {scale:?}");
+    };
+    let TargetFilter::Typed(typed) = filter else {
+        panic!("expected a typed population, got {filter:?}");
+    };
+    assert!(typed.type_filters.contains(&TypeFilter::Creature));
+
+    let (_, scale) = pay_of("You may pay {2}.");
+    assert_eq!(scale, None, "a bare mana payment is not scaled");
+}

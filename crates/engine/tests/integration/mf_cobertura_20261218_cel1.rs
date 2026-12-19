@@ -4621,3 +4621,64 @@ fn cephalid_illusionist_on_another_creature_leaves_the_trade_alone() {
         (Zone::Graveyard, Zone::Graveyard)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Overencumbered — "At the beginning of combat on enchanted opponent's turn,
+// that player may pay {1} for each artifact they control. If they don't,
+// creatures can't attack this combat."
+// ---------------------------------------------------------------------------
+
+const OVERENCUMBERED: &str = "Enchant opponent\nWhen this Aura enters, enchanted opponent creates a Clue token, a Food token, and a Junk token.\nAt the beginning of combat on enchanted opponent's turn, that player may pay {1} for each artifact they control. If they don't, creatures can't attack this combat.";
+
+/// A Aura é de P1 e encanta P0, que controla três artefatos, um Urso e
+/// `lands` Planícies desviradas. No início do combate de P0 ele aceita pagar o
+/// que puder. Devolve (o ataque do Urso foi aceito, Planícies viradas).
+fn overencumbered(lands: usize) -> (bool, usize) {
+    use engine::game::combat::AttackTarget;
+    use engine::game::effects::attach::attach_to_player;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P1, "Overencumbered", OVERENCUMBERED)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    for name in ["Pista", "Comida", "Sucata"] {
+        s.add_artifact_from_oracle(P0, name, "");
+    }
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let plains: Vec<ObjectId> = (0..lands)
+        .map(|_| s.add_basic_land(P0, ManaColor::White))
+        .collect();
+    let mut runner = s.build();
+    attach_to_player(runner.state_mut(), aura, P0);
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    runner.act(GameAction::PassPriority).expect("P1 passa");
+    drive_preferring(&mut runner, aura);
+    let attacked = runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .is_ok()
+        && runner
+            .state()
+            .combat
+            .as_ref()
+            .is_some_and(|c| c.attackers.iter().any(|a| a.object_id == bear));
+    let tapped = plains
+        .iter()
+        .filter(|id| runner.state().objects[id].tapped)
+        .count();
+    (attacked, tapped)
+}
+
+/// CR 118.1 + CR 608.2c: com três artefatos o custo é {3}; com três terrenos
+/// P0 paga tudo e o Urso ataca.
+#[test]
+fn overencumbered_scales_the_payment_by_the_enchanted_players_artifacts() {
+    assert_eq!(overencumbered(3), (true, 3));
+}
+
+/// Controle: com só dois terrenos P0 não cobre {3}, e nenhuma criatura ataca.
+#[test]
+fn overencumbered_short_of_mana_forbids_attacks() {
+    assert!(!overencumbered(2).0);
+}
