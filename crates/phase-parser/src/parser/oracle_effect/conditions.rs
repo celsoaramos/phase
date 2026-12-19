@@ -288,6 +288,23 @@ fn comma_inside_if_creature_subtype_list(lower: &str, comma_idx: usize) -> bool 
                 return true;
             }
         }
+        // CR 205.2a + CR 608.2c: "if it's an artifact, creature, enchantment,
+        // or land card" (Gate to the Aether) — the commas of a closed card-type
+        // disjunction separate its legs, not the condition from the effect body.
+        // Only a list of two or more types closed by "or" and anchored by
+        // " card" counts, so "if it's a creature, ..." still splits.
+        if let Ok((after_type, types)) = terminated(
+            nom_primitives::parse_core_type_disjunction,
+            tag::<_, _, OracleError<'_>>(" card"),
+        )
+        .parse(after_intro)
+        {
+            let type_start = lower.len() - after_intro.len();
+            let type_end = lower.len() - after_type.len();
+            if types.len() > 1 && (type_start..type_end).contains(&comma_idx) {
+                return true;
+            }
+        }
     }
     // CR 205.3m + CR 608.2c: target-anaphoric "that creature is a Mutant, Ninja,
     // or Turtle" (Turtle Van). The subtype-list commas separate disjuncts, not

@@ -4381,3 +4381,45 @@ fn visions_of_phyrexia_makes_a_powerstone_when_nothing_was_played_from_exile() {
 fn visions_of_phyrexia_playing_the_exiled_land_skips_the_powerstone() {
     assert_eq!(visions_of_phyrexia(true), (Zone::Battlefield, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Gate to the Aether — "At the beginning of each player's upkeep, that player
+// reveals the top card of their library. If it's an artifact, creature,
+// enchantment, or land card, the player may put it onto the battlefield."
+// ---------------------------------------------------------------------------
+
+const GATE_TO_THE_AETHER: &str = "At the beginning of each player's upkeep, that player reveals the top card of their library. If it's an artifact, creature, enchantment, or land card, the player may put it onto the battlefield.";
+
+/// O Gate é de P1; na manutenção de P0, P0 revela o topo do próprio grimório
+/// (uma criatura, ou uma mágica instantânea quando `!creature_on_top`). Devolve
+/// (zona da carta do topo, controlador dela).
+fn gate_to_the_aether(creature_on_top: bool) -> (Zone, PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_artifact_from_oracle(P1, "Gate to the Aether", GATE_TO_THE_AETHER);
+    let top = if creature_on_top {
+        s.add_creature_to_library_top(P0, "Dragão", 5, 5).id()
+    } else {
+        s.add_spell_to_library_top(P0, "Raio", true).id()
+    };
+    let mut runner = s.build();
+    runner.pass_both_players();
+    drive_preferring(&mut runner, top);
+    let o = &runner.state().objects[&top];
+    (o.zone, o.controller)
+}
+
+/// CR 205.2a + CR 608.2c: a criatura revelada satisfaz a lista "artifact,
+/// creature, enchantment, or land" e entra sob o controle de quem a revelou.
+#[test]
+fn gate_to_the_aether_puts_a_revealed_creature_onto_the_battlefield() {
+    assert_eq!(gate_to_the_aether(true), (Zone::Battlefield, P0));
+}
+
+/// Controle: uma mágica instantânea revelada não está na lista e fica no topo.
+#[test]
+fn gate_to_the_aether_leaves_a_revealed_instant_on_top() {
+    assert_eq!(gate_to_the_aether(false), (Zone::Library, P0));
+}
