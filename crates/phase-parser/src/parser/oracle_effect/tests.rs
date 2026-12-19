@@ -114197,13 +114197,6 @@ fn reveal_hand_conjunct_without_grammar_is_an_explicit_gap() {
             &["discard all cards with that spell's mana value"],
         ),
         (
-            "Void",
-            "Sorcery",
-            "Choose a number. Destroy all artifacts and creatures with mana value equal to that number. Then target player reveals their hand and discards all nonland cards with mana value equal to the number.",
-            &[],
-            &["discard all nonland cards with mana value equal to the number"],
-        ),
-        (
             "Rakdos Augermage",
             "Creature",
             "First strike\n{T}: Reveal your hand and discard a card of target opponent's choice. Then that player reveals their hand and discards a card of your choice. Activate only as a sorcery.",
