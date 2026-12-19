@@ -6746,3 +6746,87 @@ fn blackmail_with_a_short_hand_discards_only_the_chosen_card() {
         (vec!["Pedra".to_string()], 1)
     );
 }
+
+const HOLLOW_SPECTER: &str = "Flying\nWhenever Hollow Specter deals combat damage to a player, you may pay {X}. If you do, that player reveals X cards from their hand and you choose one of them. That player discards that card.";
+
+/// O Hollow Specter de P0 ataca P1 sem bloqueio; no gatilho P0 paga X = `x`
+/// (`None` recusa o pagamento). Devolve (cemitério de P1, mão de P1).
+fn hollow_specter(x: Option<u32>) -> (Vec<String>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ids: Vec<ObjectId> = ["Pedra", "Joia", "Folha"]
+        .iter()
+        .map(|n| s.add_card_to_hand(P1, n))
+        .collect();
+    let specter = s
+        .add_creature_from_oracle(P0, "Hollow Specter", 2, 2, HOLLOW_SPECTER)
+        .id();
+    // Terrenos, não mana flutuante: a reserva esvazia entre passos (CR 500.5).
+    for _ in 0..3 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Black);
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(specter, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    // P1 não tem criaturas: o passo de bloqueio pode nem pedir declaração.
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: x.unwrap_or(0),
+            },
+            WaitingFor::PayAmountChoice { .. } => GameAction::SubmitPayAmount {
+                amount: x.unwrap_or(0),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ if actions
+                .iter()
+                .any(|a| matches!(a, GameAction::DecideOptionalEffect { .. })) =>
+            {
+                GameAction::DecideOptionalEffect {
+                    accept: x.is_some(),
+                }
+            }
+            _ => {
+                let needle = format!("{:?}", ids[1]);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for))
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (graveyard, st.players[1].hand.len())
+}
+
+/// CR 701.20a + CR 701.9a: pagando X = 2, P1 revela duas cartas, P0 escolhe a
+/// "Joia" e P1 a descarta.
+#[test]
+fn hollow_specter_paying_x_discards_the_chosen_card() {
+    assert_eq!(hollow_specter(Some(2)), (vec!["Joia".to_string()], 2));
+}
+
+/// Controle: recusando o pagamento, P1 não revela nem descarta nada.
+#[test]
+fn hollow_specter_declined_payment_discards_nothing() {
+    assert_eq!(hollow_specter(None), (vec![], 3));
+}
