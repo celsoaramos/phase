@@ -21057,11 +21057,18 @@ fn collect_sorted_auto_tap_source_options(
             } else {
                 0
             };
+        // CR 605.3b + CR 601.2g: among otherwise-equal rows, a row whose mana
+        // ability costs no mana comes before one that needs mana to activate
+        // (Cascading Cataracts' "{5}, {T}" row behind the "{T}: Add one mana of
+        // any color" a Chromatic Lantern grants it). Choosing the costed row
+        // first left its sub-cost unfundable and the whole payment failed.
+        let costs_mana = u8::from(mana_source_has_mana_sub_cost(state, option));
         (
             option.penalty.tier_byte() as u32,
             card_tier,
             option.penalty.priority_amount(),
             colored_land_row_priority,
+            costs_mana,
         )
     };
     available.sort_by_key(source_sort_key);
