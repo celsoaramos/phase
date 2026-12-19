@@ -5980,6 +5980,7 @@ mod tests {
                 effect: Box::new(conjure_ability("roll", Zone::Hand)),
             }],
             modifier: None,
+            ignore: None,
         };
         walk_effect(&roll, &mut names);
 

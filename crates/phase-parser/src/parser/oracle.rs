@@ -16427,6 +16427,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                     },
                 ],
                 modifier: None,
+                ignore: None,
             },
         );
         assert!(
@@ -16722,6 +16723,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                     },
                 ],
                 modifier: None,
+                ignore: None,
             },
             Effect::FlipCoins {
                 flips: CoinFlipRun::single(),

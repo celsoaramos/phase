@@ -515,6 +515,7 @@ mod tests {
                 effect: Box::new(AbilityDefinition::new(AbilityKind::Spell, token())),
             }],
             modifier: None,
+            ignore: None,
         }
     }
 

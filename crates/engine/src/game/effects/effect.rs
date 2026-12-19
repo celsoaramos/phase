@@ -6349,6 +6349,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             creature,

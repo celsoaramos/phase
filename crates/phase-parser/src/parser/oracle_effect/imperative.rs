@@ -19079,6 +19079,8 @@ pub(super) fn parse_imperative_family_ast(
                 Some(ImperativeFamilyAst::RollToVisitAttractions)
             } else if let Some(ast) = try_parse_roll_die_plus_additional(lower) {
                 Some(ast)
+            } else if let Some(ast) = try_parse_roll_dice_and_ignore(lower) {
+                Some(ast)
             } else if let Some(ast) = try_parse_roll_n_dice(lower) {
                 // CR 706.1: "roll two six-sided dice" / "roll X d12" — the
                 // multi-dice form. Tried before the single-die path; returns
@@ -19091,6 +19093,7 @@ pub(super) fn parse_imperative_family_ast(
                         count: QuantityExpr::Fixed { value: 1 },
                         sides,
                         modifier,
+                        ignore: None,
                     }
                 })
             }
@@ -20126,6 +20129,7 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
             count: bound,
             sides,
             modifier: None,
+            ignore: None,
         });
     }
     // CR 706.1: The remainder must be only the plural/singular die noun
@@ -20146,6 +20150,62 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
         // vanishingly rare and parsed via the table path; the bare form has
         // no modifier.
         modifier: None,
+        ignore: None,
+    })
+}
+
+/// CR 706.1 + CR 706.6: a roll whose instruction also names the rolls to
+/// ignore — "roll two d20 and ignore the lower roll" (Berserker's Frenzy),
+/// "roll a d20 for each player being attacked and ignore all but the highest
+/// roll" (Iron Mastiff).
+fn try_parse_roll_dice_and_ignore(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::DieRollIgnore;
+    let (tail, head) = take_until::<_, _, OracleError<'_>>(" and ignore ")
+        .parse(lower)
+        .ok()?;
+    let (_, (_, ignore, _, _)) = (
+        tag::<_, _, OracleError<'_>>(" and ignore "),
+        alt((
+            value(
+                DieRollIgnore::AllButHighest,
+                tag("all but the highest roll"),
+            ),
+            value(
+                DieRollIgnore::Lowest,
+                alt((tag("the lower roll"), tag("the lowest roll"))),
+            ),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(tail)
+        .ok()?;
+    let (count, sides) = match try_parse_roll_die_sides_with_rest(head) {
+        // "roll a d20" / "roll a d20 for each <quantity>": one die per counted unit.
+        Some((sides, rest)) if rest.trim().is_empty() => (QuantityExpr::Fixed { value: 1 }, sides),
+        Some((sides, rest)) => {
+            let (clause, _) = tag::<_, _, OracleError<'_>>(" for each ")
+                .parse(rest)
+                .ok()?;
+            let per_each = crate::parser::oracle_quantity::parse_for_each_clause(clause)?;
+            (QuantityExpr::Ref { qty: per_each }, sides)
+        }
+        // "roll two d20": the multi-dice form.
+        None => match try_parse_roll_n_dice(head)? {
+            ImperativeFamilyAst::RollDie {
+                count,
+                sides,
+                modifier: None,
+                ignore: None,
+            } => (count, sides),
+            _ => return None,
+        },
+    };
+    Some(ImperativeFamilyAst::RollDie {
+        count,
+        sides,
+        modifier: None,
+        ignore: Some(ignore),
     })
 }
 
@@ -20175,6 +20235,7 @@ fn try_parse_roll_die_plus_additional(lower: &str) -> Option<ImperativeFamilyAst
         },
         sides,
         modifier: None,
+        ignore: None,
     })
 }
 
@@ -22111,11 +22172,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             count,
             sides,
             modifier,
+            ignore,
         } => Effect::RollDie {
             count,
             sides,
             results: vec![],
             modifier,
+            ignore,
         },
         // CR 705.2: the bare imperative lowers with `flipper = Controller`; a
         // player subject ("that player flips a coin") is stamped onto `flipper`
@@ -34143,6 +34206,7 @@ mod tests {
                 sides,
                 modifier,
                 results,
+                ignore: _,
             } => {
                 assert_eq!(*sides, 20);
                 assert_eq!(
@@ -34318,6 +34382,47 @@ mod tests {
             }
             other => panic!("expected RollDie, got {other:?}"),
         }
+    }
+
+    /// CR 706.6: "and ignore all but the highest roll" / "and ignore the lower
+    /// roll" ride the roll instruction itself, for both the per-unit single-die
+    /// form and the multi-dice form.
+    #[test]
+    fn roll_dice_and_ignore_carries_the_printed_ignore() {
+        use crate::types::ability::DieRollIgnore;
+        for (text, sides, ignore) in [
+            (
+                "Roll a d20 for each player being attacked and ignore all but the highest roll.",
+                20,
+                DieRollIgnore::AllButHighest,
+            ),
+            (
+                "Roll two d20 and ignore the lower roll.",
+                20,
+                DieRollIgnore::Lowest,
+            ),
+            (
+                "Roll two six-sided dice and ignore the lowest roll.",
+                6,
+                DieRollIgnore::Lowest,
+            ),
+        ] {
+            let def = super::super::parse_effect_chain(text, AbilityKind::Spell);
+            match &*def.effect {
+                Effect::RollDie {
+                    sides: parsed_sides,
+                    ignore: parsed_ignore,
+                    ..
+                } => {
+                    assert_eq!(*parsed_sides, sides, "{text}");
+                    assert_eq!(*parsed_ignore, Some(ignore), "{text}");
+                }
+                other => panic!("{text}: expected RollDie, got {other:?}"),
+            }
+        }
+        assert_eq!(DieRollIgnore::AllButHighest.ignored_count(3), 2);
+        assert_eq!(DieRollIgnore::AllButHighest.ignored_count(1), 0);
+        assert_eq!(DieRollIgnore::Lowest.ignored_count(2), 1);
     }
 
     /// CR 706.1: The `dN` shorthand also supports a leading count: "Roll two

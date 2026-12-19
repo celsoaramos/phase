@@ -1820,6 +1820,7 @@ mod tests {
                 sides: 4,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             purse,

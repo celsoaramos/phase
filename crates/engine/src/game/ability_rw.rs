@@ -6863,6 +6863,7 @@ fn rw_effect(
             sides: _,
             results,
             modifier: _,
+            ignore: _,
         } => {
             let mut p = rw_quantity_expr(count);
             for r in results {

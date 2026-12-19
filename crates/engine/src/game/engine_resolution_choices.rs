@@ -19400,6 +19400,7 @@ mod random_result_resolution_context_tests {
                     max: 1,
                     effect: Box::new(branch),
                 }],
+                ignore: None,
             },
             Boundary::DieDrain => Effect::RollDie {
                 count: QuantityExpr::Fixed { value: 2 },
@@ -19425,6 +19426,7 @@ mod random_result_resolution_context_tests {
                         effect: Box::new(branch),
                     },
                 ],
+                ignore: None,
             },
         };
         if matches!(boundary, Boundary::DieDrain) {
@@ -19733,6 +19735,7 @@ mod random_result_resolution_context_tests {
                         },
                     )),
                 }],
+                ignore: None,
             },
         );
         let (mut state, _, _, ambient) = fixture(Boundary::Coin, branch);
@@ -19772,6 +19775,7 @@ mod random_result_resolution_context_tests {
                     max: 1,
                     effect: Box::new(gain(1)),
                 }],
+                ignore: None,
             },
             vec![],
             source,
@@ -19814,6 +19818,7 @@ mod random_result_resolution_context_tests {
                 sides: 0,
                 modifier: None,
                 results: vec![],
+                ignore: None,
             },
             EffectKind::RollDie,
         );
@@ -19978,6 +19983,7 @@ mod random_result_resolution_context_tests {
                                 sides: 1,
                                 modifier: None,
                                 results: vec![DieResultBranch { min: 1, max: 1, effect: Box::new(branch) }],
+                                ignore: None,
                             });
                         }
                         let (mut state, source, owned, ambient) = fixture(boundary, branch);

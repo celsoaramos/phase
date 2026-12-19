@@ -1279,6 +1279,9 @@ pub(crate) enum ImperativeFamilyAst {
         count: crate::types::ability::QuantityExpr,
         sides: u8,
         modifier: Option<crate::types::ability::DieRollModifier>,
+        /// CR 706.6: "and ignore the lower roll" / "and ignore all but the
+        /// highest roll" printed in the instruction.
+        ignore: Option<crate::types::ability::DieRollIgnore>,
     },
     /// CR 705.1 + CR 705.2: Flip coins. `flips` carries the run: "flip a coin" is
     /// `Exactly { Fixed 1 }`, "flip N coins" / "flip X coins" (N > 1) is `Exactly { count }`,

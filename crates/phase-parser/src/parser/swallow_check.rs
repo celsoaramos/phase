@@ -13980,6 +13980,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
                         effect: Box::new(branch),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             )
         }

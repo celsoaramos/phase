@@ -2652,6 +2652,34 @@ impl DieRollModifier {
 /// indicated on the top face of the die before any modifiers") before any
 /// modifier is applied, because CR 706.6 forbids ANY effect applying to an
 /// ignored roll.
+/// CR 706.6: an ignore instruction printed in the roll itself ("roll two d20
+/// and ignore the lower roll"; "roll a d20 for each player being attacked and
+/// ignore all but the highest roll"), as opposed to one a replacement adds.
+///
+/// Both forms ignore the LOWEST rolls, so each lowers to that many
+/// [`DieRollIgnoreRule::Lowest`] rules on the proposed roll: keeping only the
+/// highest of N rolls is ignoring the N−1 lowest. A replacement that rolls one
+/// more die and ignores the lowest (Barbarian Class) then adds one die and one
+/// more rule, and the highest roll is still the one kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum DieRollIgnore {
+    /// "and ignore the lower roll" / "and ignore the lowest roll": one roll.
+    Lowest,
+    /// "and ignore all but the highest roll": every roll but the highest.
+    AllButHighest,
+}
+
+impl DieRollIgnore {
+    /// CR 706.6: how many of the `rolled` dice this instruction ignores.
+    pub fn ignored_count(self, rolled: u32) -> u32 {
+        match self {
+            DieRollIgnore::Lowest => rolled.min(1),
+            DieRollIgnore::AllButHighest => rolled.saturating_sub(1),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DieRollIgnoreRule {
@@ -28477,6 +28505,9 @@ pub enum Effect {
         results: Vec<DieResultBranch>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         modifier: Option<DieRollModifier>,
+        /// CR 706.6: rolls the instruction itself tells the roller to ignore.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore: Option<DieRollIgnore>,
     },
     /// CR 705.1 + CR 705.2: flip coins. `flips` says how many and when the run stops.
     /// `Exactly`: each flip's `win_effect` / `lose_effect` runs as that flip settles.

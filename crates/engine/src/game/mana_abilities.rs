@@ -8708,6 +8708,7 @@ mod tests {
                         effect: Box::new(link(wrapped.clone())),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -8765,6 +8766,7 @@ mod tests {
                         effect: Box::new(link(draw_one())),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -9833,6 +9835,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         )));
         assert!(is_mana_ability(&def));
@@ -9860,6 +9863,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         )));
         let mut events = Vec::new();

@@ -2360,6 +2360,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             sides: _,
             results,
             modifier,
+            ignore: _,
         } => {
             let modifier = match modifier {
                 Some(DieRollModifier::Add { value } | DieRollModifier::Subtract { value }) => {

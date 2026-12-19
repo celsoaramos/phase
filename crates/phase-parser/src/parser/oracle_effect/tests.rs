@@ -88008,6 +88008,7 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
             )),
         }],
         modifier: None,
+        ignore: None,
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::RollDie { results, .. } = &effect else {
@@ -120959,6 +120960,7 @@ fn terminal_roll_die_chain_and_spell_following_table_forward_pending_tracked_set
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             }),
             None,
             None,

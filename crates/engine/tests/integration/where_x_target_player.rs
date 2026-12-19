@@ -417,6 +417,7 @@ fn parked_aggregate_reads_the_second_declaration_after_die_keep() {
                     qty: QuantityRef::PropertyAggregate(aggregate),
                 },
             }),
+            ignore: None,
         },
     );
     roll.sub_link = SubAbilityLink::SequentialSibling;

@@ -4317,6 +4317,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             sides,
             results,
             modifier,
+            ignore: _,
         } => {
             if !matches!(count, QuantityExpr::Fixed { value: 1 }) {
                 d.push(("count".into(), fmt_quantity(count)));
@@ -25032,6 +25033,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         },
                     ],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             AbilityDefinition::new(

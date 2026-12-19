@@ -2136,6 +2136,7 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
                 sides: 0,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         ))
         .description(text.to_string());
@@ -3143,6 +3144,7 @@ fn parse_as_enters_roll_dice_counters(
         sides: _,
         results,
         modifier: None,
+        ignore: _,
     } = &mut *roll.effect
     else {
         return None;
@@ -38126,6 +38128,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                     sides: 6,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 "{name}"
             );

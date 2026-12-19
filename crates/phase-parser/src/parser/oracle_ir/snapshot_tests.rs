@@ -3595,6 +3595,7 @@ fn header_with_unrecognized_tail_refuses_instead_of_dropping_it() {
         sides,
         modifier,
         results,
+        ignore: _,
     } = lowered.abilities[0].effect.as_ref()
     else {
         panic!(
@@ -3729,6 +3730,7 @@ fn word_form_header_does_not_swallow_its_trailing_instruction() {
             sides,
             modifier,
             results,
+            ignore: _,
         } = lowered.abilities[0].effect.as_ref()
         else {
             panic!(

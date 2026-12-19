@@ -40528,6 +40528,7 @@ mod tests {
                     },
                 )),
             }],
+            ignore: None,
         });
         let before = state.players[0].life;
         let mut events = vec![];
@@ -40576,6 +40577,7 @@ mod tests {
                             max: 1,
                             effect: Box::new(branch),
                         }],
+                        ignore: None,
                     };
                     if links == 22 {
                         // The drain intentionally swallows its resolver error. Prove
@@ -40793,6 +40795,7 @@ mod tests {
             sides: 1,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         state
             .active_ability_continuation_frame_mut()
@@ -40829,6 +40832,7 @@ mod tests {
                     sides,
                     modifier: None,
                     results: vec![],
+                    ignore: None,
                 },
                 None => Effect::GainLife {
                     amount: QuantityExpr::Fixed { value: 5 },
@@ -40842,6 +40846,7 @@ mod tests {
                     value: QuantityExpr::Fixed { value: 6 },
                 }),
                 results: vec![],
+                ignore: None,
             });
             state
                 .active_ability_continuation_frame_mut()
@@ -40906,6 +40911,7 @@ mod tests {
                     sides,
                     modifier: None,
                     results: vec![],
+                    ignore: None,
                 },
                 None => Effect::GainLife {
                     amount: QuantityExpr::Fixed { value: 5 },
@@ -40959,6 +40965,7 @@ mod tests {
                         value: QuantityExpr::Fixed { value: 6 },
                     }),
                     results: vec![],
+                    ignore: None,
                 },
                 vec![],
                 source,
@@ -41067,6 +41074,7 @@ mod tests {
             sides: 0,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         let mut events = vec![];
         drain_pending_continuation(&mut state, &mut events);
@@ -41103,6 +41111,7 @@ mod tests {
             sides: 6,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         let mut events = vec![];
         drain_pending_continuation(&mut state, &mut events);
@@ -58715,6 +58724,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(100),
@@ -66206,6 +66216,7 @@ mod tests {
                 effect: Box::new(def(put_counter(TargetFilter::LastCreated))),
             }],
             modifier: None,
+            ignore: None,
         })));
 
         // (xiv) U-N1-d: the inline branch's own creation is its placement's
@@ -66604,6 +66615,7 @@ mod tests {
                         effect: payload(),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -82585,6 +82597,7 @@ mod resolution_progress_contract_tests {
                     } else {
                         vec![]
                     },
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(100),
@@ -87084,6 +87097,7 @@ mod cycling_candidate_scalar_tests {
                 effect: Box::new(row),
             }],
             modifier: None,
+            ignore: None,
         };
         let node = |effect: Effect| ResolvedAbility::new(effect, vec![], ObjectId(1), PlayerId(0));
 

@@ -1725,6 +1725,7 @@ mod tests {
                         effect: Box::new(fight_def()),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
         ));

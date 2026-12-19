@@ -36804,6 +36804,7 @@ fn render_net_reaches_every_nested_description_carrier() {
             effect: Box::new(ability("roll_die")),
         }],
         modifier: None,
+        ignore: None,
     }));
     tags.push("roll_die");
 
@@ -39856,6 +39857,7 @@ fn as_enters_roll_lines_compose_one_counter_replacement() {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             "{name}"
         );
