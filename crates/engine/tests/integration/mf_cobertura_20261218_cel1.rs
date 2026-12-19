@@ -2967,3 +2967,52 @@ fn horus_heresy_control_ends_when_the_saga_leaves() {
 fn horus_heresy_cannot_take_a_legendary_creature() {
     assert_eq!(horus_heresy(true, false), P1);
 }
+
+// ---------------------------------------------------------------------------
+// Vault 13: Dweller's Journey — capítulo I: "For each player, exile up to one
+// other target enchantment or creature that player controls until this Saga
+// leaves the battlefield."
+// ---------------------------------------------------------------------------
+
+const VAULT_13: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — For each player, exile up to one other target enchantment or creature that player controls until this Saga leaves the battlefield.\nII — You gain 2 life and scry 2.\nIII — Return two cards exiled with this Saga to the battlefield under their owners' control and put the rest on the bottom of their owners' libraries.";
+
+/// P0 conjura a saga mirando a criatura de P1; se `saga_leaves`, a saga sai do
+/// campo depois. Devolve a zona da criatura de P1.
+fn vault_13(saga_leaves: bool) -> Zone {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_spell_to_hand(P0, "Vault 13: Dweller's Journey", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(free())
+        .from_oracle_text(VAULT_13)
+        .id();
+    let breaker = s
+        .add_spell_to_hand_from_oracle(P0, "Rompe", true, "Destroy target enchantment.")
+        .with_mana_cost(free())
+        .id();
+    let theirs = s.add_creature(P1, "Saqueador", 3, 3).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, saga));
+    drive_preferring(&mut runner, theirs);
+    assert_eq!(runner.state().objects[&theirs].zone, Zone::Exile);
+    if saga_leaves {
+        runner.cast(breaker).target_object(saga).resolve();
+        resolve_stack(&mut runner);
+    }
+    runner.state().objects[&theirs].zone
+}
+
+/// CR 714.2b + CR 610.3a: o capítulo I exila a criatura de P1 enquanto a saga
+/// estiver no campo.
+#[test]
+fn vault_13_chapter_one_exiles_until_the_saga_leaves() {
+    assert_eq!(vault_13(false), Zone::Exile);
+}
+
+/// CR 610.3a: quando a saga sai do campo, o card exilado volta.
+#[test]
+fn vault_13_exiled_card_returns_when_the_saga_leaves() {
+    assert_eq!(vault_13(true), Zone::Battlefield);
+}
