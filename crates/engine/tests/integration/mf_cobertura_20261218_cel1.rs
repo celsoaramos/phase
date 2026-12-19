@@ -6682,3 +6682,67 @@ fn q_stacking_the_deck_copies_the_exiled_card_and_casts_the_copy() {
 fn q_stacking_the_deck_needs_a_card_in_hand_to_activate() {
     assert_eq!(q_stacking_the_deck(false), (true, false, 20, None));
 }
+
+const BLACKMAIL: &str = "Target player reveals three cards from their hand and you choose one of them. That player discards that card.";
+
+/// P0 conjura Blackmail mirando P1, cuja mão tem os cards `hand`. Respostas
+/// preferem o card de índice `wanted`. Devolve (nomes no cemitério de P1,
+/// tamanho da mão de P1).
+fn blackmail(hand: &[&str], wanted: usize) -> (Vec<String>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ids: Vec<ObjectId> = hand.iter().map(|n| s.add_card_to_hand(P1, n)).collect();
+    let spell = s
+        .add_spell_to_hand(P0, "Blackmail", false)
+        .with_mana_cost(free())
+        .from_oracle_text(BLACKMAIL)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Blackmail");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = format!("{:?}", ids[wanted]);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (graveyard, st.players[1].hand.len())
+}
+
+/// CR 701.20a + CR 701.9a: P1 revela três cards, P0 escolhe a "Joia" e P1 a
+/// descarta; os outros ficam na mão.
+#[test]
+fn blackmail_discards_the_revealed_card_you_choose() {
+    assert_eq!(
+        blackmail(&["Pedra", "Joia", "Folha", "Galho"], 1),
+        (vec!["Joia".to_string()], 3)
+    );
+}
+
+/// Controle: com dois cards na mão, ambos são revelados e só o escolhido sai.
+#[test]
+fn blackmail_with_a_short_hand_discards_only_the_chosen_card() {
+    assert_eq!(
+        blackmail(&["Pedra", "Joia"], 0),
+        (vec!["Pedra".to_string()], 1)
+    );
+}

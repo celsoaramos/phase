@@ -5001,6 +5001,14 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         value((), alt((tag("it's "), tag("it’s ")))),
         value((), tag("this creature gets ")),
         value((), tag("~ gets ")),
+        // CR 701.20a + CR 608.2c: "target player reveals <N> cards from their hand
+        // and you choose one of them" (Blackmail, Hollow Specter, Cabal
+        // Interrogator, Pulse of the Dross) is two instructions — the counted
+        // reveal, then the controller's choice among the revealed cards — exactly
+        // the two sentences of "… reveals X cards from their hand. You choose one
+        // of those cards." (Thieving Sprite). The whole-hand "reveals their hand
+        // and you choose a <filter> card from it" keeps its single-clause path.
+        value((), tag("you choose one of them")),
     )))
     // CR 104.2b + CR 104.3e + CR 119.7 + CR 119.8: Plural-player subject +
     // restriction predicate. Everybody Lives! prints "Players can't lose life
