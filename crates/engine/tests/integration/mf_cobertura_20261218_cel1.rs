@@ -4900,7 +4900,10 @@ fn sigurd_boast(attacked: bool, branch: usize) -> (bool, u32, i32) {
     s.with_counter(saga, CounterType::Lore, 1);
     let mut runner = s.build();
     if attacked {
-        runner.state_mut().creatures_attacked_this_turn.insert(sigurd);
+        runner
+            .state_mut()
+            .creatures_attacked_this_turn
+            .insert(sigurd);
     }
     give_mana(&mut runner, 0, &[ManaType::Colorless]);
     let start = life(&runner, P0);
@@ -4913,7 +4916,9 @@ fn sigurd_boast(attacked: bool, branch: usize) -> (bool, u32, i32) {
     };
     let Some(activation) = engine::ai_support::legal_actions(runner.state())
         .into_iter()
-        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == sigurd))
+        .find(
+            |a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == sigurd),
+        )
     else {
         return (false, lore(&runner), 0);
     };
@@ -4990,7 +4995,11 @@ fn heartseeker_unattach() -> (bool, bool, bool, bool, bool) {
     give_mana(
         &mut runner,
         0,
-        &[ManaType::Colorless, ManaType::Colorless, ManaType::Colorless],
+        &[
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
     );
     equip(&mut runner, hs, bearer);
     engine::game::layers::evaluate_layers(runner.state_mut());
@@ -5004,9 +5013,8 @@ fn heartseeker_unattach() -> (bool, bool, bool, bool, bool) {
         .expect("ativa a habilidade concedida");
     drive_preferring(&mut runner, victim);
     let st = runner.state();
-    let attached = |id: ObjectId| {
-        st.objects[&id].attached_to.and_then(|t| t.as_object()) == Some(bearer)
-    };
+    let attached =
+        |id: ObjectId| st.objects[&id].attached_to.and_then(|t| t.as_object()) == Some(bearer);
     (
         st.objects[&victim].zone == Zone::Battlefield,
         attached(hs),
@@ -5036,7 +5044,6 @@ fn heartseeker_unequipped_grants_nothing() {
     assert!(runner.state().objects[&bearer].abilities.is_empty());
 }
 
-
 /// O Portador (2/2, Blinding Powder equipado) ataca e a Muralha 3/3 de P1
 /// bloqueia; se `activate`, P0 ativa a habilidade concedida após os bloqueios.
 /// Devolve (Portador no campo, dano no Portador, Powder ainda anexado, Powder
@@ -5064,7 +5071,10 @@ fn blinding_powder(activate: bool) -> (bool, u32, bool, bool, u32) {
         .declare_attackers(&[(bearer, AttackTarget::Player(P1))])
         .expect("Portador ataca");
     for _ in 0..10 {
-        if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareBlockers { .. }
+        ) {
             break;
         }
         runner.act(GameAction::PassPriority).expect("passa");
@@ -5106,7 +5116,10 @@ fn blinding_powder_unattaches_to_prevent_combat_damage() {
 #[test]
 fn blinding_powder_unused_leaves_the_bearer_to_die() {
     let (alive, _, attached, on_field, wall_damage) = blinding_powder(false);
-    assert_eq!((alive, attached, on_field, wall_damage), (false, false, true, 2));
+    assert_eq!(
+        (alive, attached, on_field, wall_damage),
+        (false, false, true, 2)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -5233,7 +5246,10 @@ fn ellywick_emblem(completed: &[engine::game::dungeon::DungeonId]) -> (i32, i32,
 fn ellywick_emblem_counts_completed_dungeons() {
     use engine::game::dungeon::DungeonId;
     assert_eq!(
-        ellywick_emblem(&[DungeonId::LostMineOfPhandelver, DungeonId::TombOfAnnihilation]),
+        ellywick_emblem(&[
+            DungeonId::LostMineOfPhandelver,
+            DungeonId::TombOfAnnihilation
+        ]),
         (6, 6, true, true, 2)
     );
 }
@@ -5276,7 +5292,12 @@ fn guinan(fresh: usize) -> (isize, u32, u32) {
         obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
     }
     for id in &newcomers {
-        runner.state_mut().objects.get_mut(id).unwrap().entered_battlefield_turn = Some(turn);
+        runner
+            .state_mut()
+            .objects
+            .get_mut(id)
+            .unwrap()
+            .entered_battlefield_turn = Some(turn);
     }
     give_mana(&mut runner, 0, &[ManaType::Colorless]);
     let before = hand_size(&runner, P0) as isize;
@@ -5363,24 +5384,23 @@ fn predatory_focus(cast: bool) -> (bool, i32, u32) {
                 assignment_modes,
                 ..
             } => {
-                let action = if assignment_modes
-                    .contains(&CombatDamageAssignmentMode::AsThoughUnblocked)
-                {
-                    offered = true;
-                    GameAction::AssignCombatDamage {
-                        mode: CombatDamageAssignmentMode::AsThoughUnblocked,
-                        assignments: vec![],
-                        trample_damage: 0,
-                        controller_damage: 0,
-                    }
-                } else {
-                    GameAction::AssignCombatDamage {
-                        mode: CombatDamageAssignmentMode::Normal,
-                        assignments: vec![(blockers[0].blocker_id, total_damage)],
-                        trample_damage: 0,
-                        controller_damage: 0,
-                    }
-                };
+                let action =
+                    if assignment_modes.contains(&CombatDamageAssignmentMode::AsThoughUnblocked) {
+                        offered = true;
+                        GameAction::AssignCombatDamage {
+                            mode: CombatDamageAssignmentMode::AsThoughUnblocked,
+                            assignments: vec![],
+                            trample_damage: 0,
+                            controller_damage: 0,
+                        }
+                    } else {
+                        GameAction::AssignCombatDamage {
+                            mode: CombatDamageAssignmentMode::Normal,
+                            assignments: vec![(blockers[0].blocker_id, total_damage)],
+                            trample_damage: 0,
+                            controller_damage: 0,
+                        }
+                    };
                 runner.act(action).expect("atribui o dano");
             }
             WaitingFor::Priority { .. }
@@ -5463,7 +5483,10 @@ fn ward_of_piety(activate: bool) -> (u32, u32) {
     }
     runner.combat_damage();
     let st = runner.state();
-    (st.objects[&bear].damage_marked, st.objects[&victim].damage_marked)
+    (
+        st.objects[&bear].damage_marked,
+        st.objects[&victim].damage_marked,
+    )
 }
 
 /// CR 614.9 + CR 303.4m: 1 dos 2 de dano do Bloqueador no Urso encantado vai

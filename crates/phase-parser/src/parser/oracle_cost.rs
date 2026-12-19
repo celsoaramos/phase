@@ -19,8 +19,7 @@ use super::oracle_nom::primitives::{scan_contains, split_once_on};
 use super::oracle_nom::quantity as nom_quantity;
 use super::oracle_nom::target::{
     parse_cost_self_reference, parse_cost_self_reference_for, parse_granting_object_ref,
-    parse_self_reference,
-    split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
+    parse_self_reference, split_counted_return_to_hand_object, CostChannel, CountedReturnObject,
 };
 use super::oracle_static::parse_dynamic_x_clause;
 use super::oracle_target::{

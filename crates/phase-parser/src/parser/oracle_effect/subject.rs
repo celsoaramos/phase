@@ -47,10 +47,10 @@ use super::super::oracle_quantity;
 use super::super::oracle_static::{
     cant_block_object_mode, classify_block_exception, parse_additive_type_clause_modifications,
     parse_assign_damage_unblocked_duration_predicate, parse_block_object_filter,
-    parse_cant_attack_defended_scope_nom, parse_cant_be_activated_exemption_in_text, parse_chosen_qualifier_subject,
-    parse_continuous_modifications, parse_continuous_subject_filter,
-    parse_replacement_type_with_quoted_ability, parse_static_line, parse_static_line_multi,
-    parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
+    parse_cant_attack_defended_scope_nom, parse_cant_be_activated_exemption_in_text,
+    parse_chosen_qualifier_subject, parse_continuous_modifications,
+    parse_continuous_subject_filter, parse_replacement_type_with_quoted_ability, parse_static_line,
+    parse_static_line_multi, parse_targeting_bypass_tail, peel_compound_all_quantified_conjuncts,
 };
 use super::super::oracle_target::{
     bare_pronoun_names_ability_source, parse_block_filter_phrase, parse_target,
@@ -3022,11 +3022,9 @@ fn try_parse_subject_restriction_clause(
     if let Some((head, duration, _)) =
         nom_primitives::scan_preceded(&lower, parse_assign_damage_unblocked_duration_predicate)
     {
-        if let Ok((subject_lower, _)) = alt((
-            tag::<_, _, OracleError<'_>>("you may have "),
-            tag("have "),
-        ))
-        .parse(head.trim_end())
+        if let Ok((subject_lower, _)) =
+            alt((tag::<_, _, OracleError<'_>>("you may have "), tag("have ")))
+                .parse(head.trim_end())
         {
             let subject_start = head.trim_end().len() - subject_lower.len();
             let subject = text[subject_start..head.trim_end().len()].trim();

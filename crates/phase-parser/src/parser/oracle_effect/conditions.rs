@@ -12192,11 +12192,8 @@ fn parse_counters_removed_this_way_condition(lower: &str) -> Option<AbilityCondi
 fn parse_counters_put_this_way_condition(lower: &str) -> Option<AbilityCondition> {
     let threshold = alt((
         value(1, tag::<_, _, OracleError<'_>>("one or more ")),
-        terminated(
-            nom_primitives::parse_number,
-            tag(" or more "),
-        )
-        .map(|n| i32::try_from(n).unwrap_or(i32::MAX)),
+        terminated(nom_primitives::parse_number, tag(" or more "))
+            .map(|n| i32::try_from(n).unwrap_or(i32::MAX)),
     ));
     let counters = alt((tag("counters"), tag("counter")));
     let objects = alt((
@@ -12209,7 +12206,10 @@ fn parse_counters_put_this_way_condition(lower: &str) -> Option<AbilityCondition
     let (_, (_, rhs, _, _, _, _, _)) = all_consuming((
         tag::<_, _, OracleError<'_>>("you put "),
         threshold,
-        opt(terminated(nom_primitives::parse_counter_type_typed, tag(" "))),
+        opt(terminated(
+            nom_primitives::parse_counter_type_typed,
+            tag(" "),
+        )),
         counters,
         tag(" on "),
         objects,
