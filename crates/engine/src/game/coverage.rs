@@ -11717,8 +11717,9 @@ enum StructuralFeature {
     /// A counter's graveyard-exile rider (CR 608.2c + CR 614.1a) carries a tail
     /// the resolver drops (`effects::counter_exile_rider_runs_tail`). The card
     /// parses, every node is a real variant, and the printed instruction after
-    /// the rider never happens (a tail family the resolver has no evidence for,
-    /// such as a constructed "You gain 3 life." after the rider).
+    /// the rider never happens: Devious Cover-Up's "You may shuffle up to four
+    /// target cards from your graveyard into your library", Transcendent
+    /// Dragon's ", then you may cast it without paying its mana cost".
     CounterExileRiderTailDropped,
     /// CR 615.7: several sources of one simultaneous damage instruction can deal damage to one
     /// recipient (Allies at Last: "each deal damage equal to their power to target creature";
@@ -18043,23 +18044,15 @@ mod tests {
 
     /// CR 608.2c + CR 614.1a: coverage reports a counter's exile-rider tail as a
     /// resolver gap exactly when the resolver drops it
-    /// (`effects::counter_exile_rider_runs_tail`). A constructed counter whose
-    /// tail is an unadmitted `GainLife` carries the tag (no printed card has one
-    /// since Devious Cover-Up's `ChangeZone` tail was admitted); the admitted
-    /// tails (Transcendent Dragon's continuation cast, Devious Cover-Up,
-    /// Spelljack, No Escape, Delay, Thranduil's Decree, Kheru Spellsnatcher) and
-    /// the tail-less riders (Force of Negation, Dissipate) do not.
+    /// (`effects::counter_exile_rider_runs_tail`). Devious Cover-Up's unadmitted
+    /// `ChangeZone` carries the tag; the admitted tails (Transcendent Dragon's
+    /// continuation cast, Spelljack, No Escape, Delay, Thranduil's Decree, Kheru
+    /// Spellsnatcher) and the tail-less riders (Force of Negation, Dissipate) do
+    /// not.
     #[test]
     fn counter_exile_rider_tail_the_resolver_drops_is_a_coverage_gap() {
         const TAG: &str = "structural:counter_exile_rider_tail_dropped";
-        let cards: [CounterRiderTailCase; 10] = [
-            (
-                "Constructed Rider Tail",
-                "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You gain 3 life.",
-                &[],
-                &["Instant"],
-                true,
-            ),
+        let cards: [CounterRiderTailCase; 9] = [
             (
                 "Transcendent Dragon",
                 TRANSCENDENT_DRAGON_ORACLE,
@@ -18072,7 +18065,7 @@ mod tests {
                 "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may shuffle up to four target cards from your graveyard into your library.",
                 &[],
                 &["Instant"],
-                false,
+                true,
             ),
             (
                 "Spelljack",

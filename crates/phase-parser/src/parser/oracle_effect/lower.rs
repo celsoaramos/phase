@@ -1909,11 +1909,9 @@ mod linked_exile_cleanup_tests {
     }
 
     /// H3 (SHAPE): Muse Vortex's partition tail ("… into your hand and the rest
-    /// on the bottom") is the exile-origin tracked-set partition: the typed pile
-    /// still in exile goes to the hand, and the complement goes to the bottom of
-    /// the library in a random order.
+    /// on the bottom") names no pile, so the gate leaves it alone.
     #[test]
-    fn muse_vortex_partition_tail_is_the_exile_partition() {
+    fn muse_vortex_partition_tail_is_not_rewritten() {
         let vortex = parse(MUSE_VORTEX, "Muse Vortex", &["Sorcery"]);
         let def = &vortex.abilities[0];
         let cast = chain_nodes(def)
@@ -1928,35 +1926,19 @@ mod linked_exile_cleanup_tests {
             Some(ResolutionCastPool::CurrentResolution)
         );
         assert!(target.references_exiled_by_source(), "{target:?}");
-        let nodes = chain_nodes(def);
         assert!(
-            nodes.iter().any(|node| matches!(
+            chain_nodes(def).into_iter().any(|node| matches!(
                 &*node.effect,
-                Effect::ChangeZoneAll {
-                    origin: Some(Zone::Exile),
-                    destination: Zone::Hand,
-                    target: TargetFilter::TrackedSetFiltered { .. },
+                Effect::PutAtLibraryPosition {
+                    target: TargetFilter::Any,
                     ..
                 }
             )),
-            "the uncast instant and sorcery cards go to the hand: {def:?}"
+            "Muse Vortex's tail stays PutAtLibraryPosition {{ Any }}: {def:?}"
         );
-        assert!(
-            nodes.iter().any(|node| matches!(
-                &*node.effect,
-                Effect::ChangeZoneAll {
-                    destination: Zone::Library,
-                    library_position: Some(LibraryPosition::Bottom),
-                    random_order: true,
-                    target: TargetFilter::TrackedSetFiltered { .. },
-                    ..
-                }
-            )),
-            "the rest goes to the bottom in a random order: {def:?}"
-        );
-        assert!(!nodes
-            .iter()
-            .any(|node| matches!(&*node.effect, Effect::PutAtLibraryPosition { .. })));
+        assert!(!chain_nodes(def)
+            .into_iter()
+            .any(|node| node.effect.is_random_bottom_from_exile()));
     }
 }
 

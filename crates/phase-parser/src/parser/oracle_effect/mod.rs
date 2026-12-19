@@ -26012,64 +26012,6 @@ fn placement_noun_phrase_is_targeted(input: &str) -> bool {
     }
 }
 
-/// CR 608.2c + CR 401.4: the exile-origin partition "put the exiled <type>
-/// cards that weren't cast this way into your hand and the rest on the bottom
-/// of your library [in a random order]" (Muse Vortex). The primary pile is the
-/// cards this resolution exiled that match the printed type phrase and are
-/// still in exile (a card cast from exile has left it — CR 400.7); the rest
-/// pile is the remaining exiled cards. Returns the primary pile's filter, its
-/// destination and whether the rest pile is randomized.
-pub(super) struct ExiledNotCastPartition {
-    pub(super) target: TargetFilter,
-    pub(super) destination: Zone,
-    pub(super) random_order: bool,
-}
-
-#[inline(never)]
-pub(super) fn parse_exiled_not_cast_partition(lower: &str) -> Option<ExiledNotCastPartition> {
-    let not_cast = || {
-        alt((
-            tag::<_, _, OracleError<'_>>(" that weren't cast this way"),
-            tag(" not cast this way"),
-        ))
-    };
-    let (rest, _) = tag::<_, _, OracleError<'_>>("put the exiled ")
-        .parse(lower)
-        .ok()?;
-    let (rest, type_phrase) = recognize(many_till(anychar, peek(not_cast())))
-        .parse(rest)
-        .ok()?;
-    let (filter, unparsed) = parse_type_phrase_folding(type_phrase);
-    if !unparsed.trim().is_empty() || matches!(filter, TargetFilter::Any) {
-        return None;
-    }
-    let (rest, _) = not_cast().parse(rest).ok()?;
-    let (rest, destination) = alt((
-        value(Zone::Hand, tag::<_, _, OracleError<'_>>(" into your hand")),
-        value(Zone::Graveyard, tag(" into your graveyard")),
-    ))
-    .parse(rest)
-    .ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" and the rest on the bottom of your library")
-        .parse(rest)
-        .ok()?;
-    let (rest, random) = opt(tag::<_, _, OracleError<'_>>(" in a random order"))
-        .parse(rest)
-        .ok()?;
-    terminated(opt(tag::<_, _, OracleError<'_>>(".")), eof)
-        .parse(rest)
-        .ok()?;
-    Some(ExiledNotCastPartition {
-        target: TargetFilter::TrackedSetFiltered {
-            id: TrackedSetId(0),
-            filter: Box::new(filter),
-            caused_by: Some(ThisWayCause::Exiled),
-        },
-        destination,
-        random_order: random.is_some(),
-    })
-}
-
 fn parse_exiled_cards_not_cast_cleanup(input: &str) -> Option<bool> {
     let (input, _) = tag::<_, _, OracleError<'_>>("put the exiled cards")
         .parse(input)

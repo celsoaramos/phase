@@ -11007,24 +11007,6 @@ fn prevent_recipient_phrase(lower: &str) -> Option<(&str, &str)> {
     .map(|(before, _, recipient)| (before, recipient))
 }
 
-/// CR 608.2c + CR 401.4: the exile-origin partition (Muse Vortex) as the
-/// tracked-set partition AST. Kept out of line from the put dispatcher.
-#[inline(never)]
-fn exiled_not_cast_partition_ast(lower: &str) -> Option<PutImperativeAst> {
-    let partition = super::parse_exiled_not_cast_partition(lower)?;
-    Some(PutImperativeAst::ZoneChangeAll {
-        origin: Some(Zone::Exile),
-        destination: partition.destination,
-        target: partition.target,
-        enters_under: EntersUnderSpec::Default,
-        enter_tapped: false,
-        library_position: None,
-        random_order: partition.random_order,
-        rest_destination: Some(Zone::Library),
-        rest_library_position: Some(LibraryPosition::Bottom),
-    })
-}
-
 /// CR 615: Parse "prevent" damage effects into `Effect::PreventDamage`.
 ///
 /// Handles patterns like:
@@ -12049,16 +12031,6 @@ pub(super) fn parse_put_ast(
         if let Some(position) = parse_hand_to_library_position(rest) {
             return Some(PutImperativeAst::HandToLibraryPosition { position });
         }
-    }
-
-    // CR 608.2c + CR 401.4: the exile-origin partition "put the exiled <type>
-    // cards that weren't cast this way into your hand and the rest on the
-    // bottom of your library in a random order" (Muse Vortex) is the same
-    // tracked-set partition as the reveal form below: the typed pile leaves
-    // exile for the named zone and the lowering emits the complement move for
-    // the rest.
-    if let Some(ast) = exiled_not_cast_partition_ast(lower) {
-        return Some(ast);
     }
 
     let has_mass_zone_origin = (nom_primitives::scan_contains(lower, "all")

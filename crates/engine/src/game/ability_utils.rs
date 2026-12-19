@@ -11130,17 +11130,6 @@ fn announcement_child_disposition(
         ChainStep::SubAbility => {
             if defers_sub_ability_target_selection(&parent.effect) {
                 after_deferred_disposition(child)
-            } else if counter_exile_rider_link(parent, child) {
-                // CR 601.2c + CR 608.2c: a counter's "If that spell is countered
-                // this way, exile it instead" rider (CR 614.1a) names no target of
-                // its own — it reads the countered spell — so it declares nothing.
-                // The instructions printed after it are independent sentences of
-                // the same spell, and their targets are chosen as it is cast:
-                // Devious Cover-Up's "You may shuffle up to four target cards from
-                // your graveyard into your library." Deferring the rider here
-                // (its timing is `Resolution`) used to drop that whole tail from
-                // the announcement, so its targets were never chosen.
-                Some(AnnouncementDisposition::Inherited)
             } else if unpaid_origin_cost_gate(child) {
                 // CR 601.2b + CR 601.2c + CR 702.174a: a rider gated on a specific
                 // additional cost ("if the gift was promised, target creature you
@@ -11157,17 +11146,6 @@ fn announcement_child_disposition(
         }
         ChainStep::ElseAbility => None,
     }
-}
-
-/// CR 614.1a: `child` is the graveyard-exile rider hung directly under a
-/// counter (`Effect::Counter`), the same shape the resolver's counter rider
-/// branch reads (`effects::counter_exile_rider_runs_tail`).
-fn counter_exile_rider_link(parent: &ResolvedAbility, child: &ResolvedAbility) -> bool {
-    matches!(parent.effect, Effect::Counter { .. })
-        && crate::types::ability::is_graveyard_exile_rider_subability(
-            &child.effect,
-            child.condition.as_ref(),
-        )
 }
 
 fn announced_child_links(

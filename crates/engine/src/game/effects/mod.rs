@@ -30470,13 +30470,18 @@ fn tail_family_has_runtime_evidence(effect: &Effect) -> bool {
 ///   keywords of the raw object, which cannot see a granted keyword on a card
 ///   in exile — the tail was never inert, the probe was blind.
 ///
+/// NOT admitted, MEASURED under a probe that ran the tail with the allowlist
+/// open AND the parent context supplied — with `should_propagate_parent_targets`
+/// and `apply_parent_chain_context`, the way the `CastFromZone` fanout above
+/// runs its tail — so the null result below is about the tail, not about
+/// withheld context:
 /// - `ChangeZone` — Devious Cover-Up ("You may shuffle up to four target cards
 ///   from your graveyard into your library", a two-link tail `ChangeZone` →
-///   `Shuffle`). Its own "up to four target cards" are announced at cast since
-///   the announcement walk descends through the rider
-///   (`ability_utils::counter_exile_rider_link`); driven by
-///   `mf_cobertura_20261219_mec1`, which asserts the chosen graveyard cards go
-///   to the library and the unchosen one stays.
+///   `Shuffle`). Its own "up to four target cards" slots are never announced:
+///   casting it with graveyard cards offered as targets records a
+///   `BecomesTarget` for the countered spell only, so the tail has no targets of
+///   its own and moves nothing — a target-collection gap for a third-link sub,
+///   outside this branch. No evidence either way.
 ///
 /// Deliberately a separate list from the `CastFromZone` branch's
 /// `tail_family_has_runtime_evidence` above (#8721): each names the families
@@ -30485,10 +30490,7 @@ fn tail_family_has_runtime_evidence(effect: &Effect) -> bool {
 fn counter_tail_family_has_runtime_evidence(effect: &Effect) -> bool {
     matches!(
         effect,
-        Effect::CastFromZone { .. }
-            | Effect::Scry { .. }
-            | Effect::GenericEffect { .. }
-            | Effect::ChangeZone { .. }
+        Effect::CastFromZone { .. } | Effect::Scry { .. } | Effect::GenericEffect { .. }
     )
 }
 
@@ -30497,7 +30499,7 @@ fn counter_tail_family_has_runtime_evidence(effect: &Effect) -> bool {
 /// counter's graveyard-exile rider? It runs a `SequentialSibling` tail whose
 /// family [`counter_tail_family_has_runtime_evidence`] admits, and a
 /// `ContinuationStep` cast of the exiled card (Transcendent Dragon's ", then you
-/// may cast it"); it drops every other tail.
+/// may cast it"); it drops every other tail (Devious Cover-Up's `ChangeZone`).
 /// Coverage reads the same answer (`coverage::counter_exile_rider_drops_its_tail`),
 /// so a tail this drops is reported as a resolver gap. Asked of the link's
 /// fields because the resolver holds a `ResolvedAbility` and coverage an
@@ -48126,9 +48128,8 @@ mod tests {
     }
 
     /// Issue #8762: the counter rider branch's tail allowlist is a POLICY pin —
-    /// it admits only the families `counter_rider_tail_8762`,
-    /// `counter_rider_time_counters_8795` and `mf_cobertura_20261219_mec1`
-    /// (Devious Cover-Up) drive end to end and goes red when
+    /// it admits only the families `counter_rider_tail_8762` and
+    /// `counter_rider_time_counters_8795` drive end to end and goes red when
     /// one is added without evidence. One lowered tail per family from
     /// `client/public/card-data.json`, ABRIDGED to the fields that identify the
     /// variant (the predicate reads the discriminant only).
@@ -48155,17 +48156,13 @@ mod tests {
             r#"{"type":"ChangeZone","origin":"Graveyard","destination":"Library","target":{"type":"Typed","type_filters":["Card"],"controller":"You","properties":[{"type":"InZone","zone":"Graveyard"}]}}"#,
         );
 
-        // A family no counter rider prints (constructed "You gain 3 life.").
-        let gain_life = effect(r#"{"type":"GainLife","amount":{"type":"Fixed","value":3}}"#);
-
         assert!(counter_tail_family_has_runtime_evidence(&spelljack));
         assert!(counter_tail_family_has_runtime_evidence(&no_escape));
         assert!(counter_tail_family_has_runtime_evidence(&delay));
-        // Driven by `mf_cobertura_20261219_mec1` (graveyard targets shuffled in).
-        assert!(counter_tail_family_has_runtime_evidence(&devious_cover_up));
         assert!(
-            !counter_tail_family_has_runtime_evidence(&gain_life),
-            "GainLife has no test that drives it through the counter rider branch"
+            !counter_tail_family_has_runtime_evidence(&devious_cover_up),
+            "ChangeZone has no test that fails when the branch is reverted — admitting it \
+             would change Devious Cover-Up on an unmeasured path"
         );
     }
 
@@ -48200,7 +48197,6 @@ mod tests {
             ("CastFromZone", &cast),
             ("Scry", &scry),
             ("GenericEffect", &generic),
-            ("ChangeZone", &change_zone),
         ] {
             assert!(
                 counter_exile_rider_runs_tail(SubAbilityLink::SequentialSibling, admitted),
@@ -48218,15 +48214,14 @@ mod tests {
                 "a continuation-step {family} tail is dropped"
             );
         }
+        assert!(
+            !counter_exile_rider_runs_tail(SubAbilityLink::SequentialSibling, &change_zone),
+            "an unadmitted family is dropped even as a sequential sibling"
+        );
         assert!(!counter_exile_rider_runs_tail(
             SubAbilityLink::ContinuationStep,
             &change_zone
         ));
-        let gain_life = effect(r#"{"type":"GainLife","amount":{"type":"Fixed","value":3}}"#);
-        assert!(
-            !counter_exile_rider_runs_tail(SubAbilityLink::SequentialSibling, &gain_life),
-            "an unadmitted family is dropped even as a sequential sibling"
-        );
     }
 
     /// Issue #8762: a counter that carries the exile rider stamps its countered
