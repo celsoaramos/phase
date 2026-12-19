@@ -1,7 +1,182 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-19T11:23:14.904Z",
+ "gerada_em": "2026-12-19T21:08:29.523Z",
  "cartas": [
+  {
+   "carta": "Dark Sphere",
+   "estado": "aberta",
+   "grupo": 1
+  },
+  {
+   "carta": "Sivriss, Nightmare Speaker",
+   "estado": "aberta",
+   "grupo": 2
+  },
+  {
+   "carta": "The Beamtown Bullies",
+   "estado": "aberta",
+   "grupo": 3
+  },
+  {
+   "carta": "Soulgorger Orgg",
+   "estado": "aberta",
+   "grupo": 4
+  },
+  {
+   "carta": "Tablet of the Guilds",
+   "estado": "aberta",
+   "grupo": 5
+  },
+  {
+   "carta": "Liege of the Tangle",
+   "estado": "aberta",
+   "grupo": 6
+  },
+  {
+   "carta": "Radiant Scrollwielder",
+   "estado": "aberta",
+   "grupo": 7
+  },
+  {
+   "carta": "Silver Surfer, Cosmic Voyager",
+   "estado": "aberta",
+   "grupo": 8
+  },
+  {
+   "carta": "Unexplained Absence",
+   "estado": "aberta",
+   "grupo": 9
+  },
+  {
+   "carta": "Ethereal Valkyrie",
+   "estado": "aberta",
+   "grupo": 10
+  },
+  {
+   "carta": "Scrambleverse",
+   "estado": "aberta",
+   "grupo": 11
+  },
+  {
+   "carta": "Q, Stacking the Deck",
+   "estado": "aberta",
+   "grupo": 12
+  },
+  {
+   "carta": "Balthier and Fran",
+   "estado": "aberta",
+   "grupo": 13
+  },
+  {
+   "carta": "Arvinox, the Mind Flail",
+   "estado": "aberta",
+   "grupo": 14
+  },
+  {
+   "carta": "Monument to Perfection",
+   "estado": "aberta",
+   "grupo": 15
+  },
+  {
+   "carta": "Blim, Comedic Genius",
+   "estado": "aberta",
+   "grupo": 17
+  },
+  {
+   "carta": "Lantern Flare",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-21"
+  },
+  {
+   "carta": "Revivify",
+   "estado": "aberta",
+   "grupo": 19
+  },
+  {
+   "carta": "Wild Shape",
+   "estado": "aberta",
+   "grupo": 20
+  },
+  {
+   "carta": "Shaman's Trance",
+   "estado": "aberta",
+   "grupo": 24
+  },
+  {
+   "carta": "Ecstatic Beauty",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-21"
+  },
+  {
+   "carta": "Timecrafting",
+   "estado": "aberta",
+   "grupo": 26
+  },
+  {
+   "carta": "Hollow Specter",
+   "estado": "bloqueada",
+   "motivo": "Mesma peça do Blackmail: 'that player reveals X cards from their hand' precisa que o jogador que revela escolha as X cartas; o motor pega as primeiras X da mão. Sem essa escolha a carta jogaria errado."
+  },
+  {
+   "carta": "Blackmail",
+   "estado": "bloqueada",
+   "motivo": "'Target player reveals three cards from their hand': quem revela escolhe QUAIS cartas mostra, e o RevealHand com contagem do motor pega as primeiras N da mão, sem perguntar ao jogador. Falta a escolha do revelador antes do 'you choose one of them'; ligar a frase sem ela jogaria errado."
+  },
+  {
+   "carta": "Chef's Kiss",
+   "estado": "aberta",
+   "grupo": 30
+  },
+  {
+   "carta": "Rescue from the Underworld",
+   "estado": "aberta",
+   "grupo": 31
+  },
+  {
+   "carta": "Sudden Substitution",
+   "estado": "aberta",
+   "grupo": 32
+  },
+  {
+   "carta": "Endless Whispers",
+   "estado": "aberta",
+   "grupo": 33
+  },
+  {
+   "carta": "Brazen Cannonade",
+   "estado": "bloqueada",
+   "motivo": "'Until end of combat on your next turn, you may play that card' pede uma duração que o motor não tem (fim do combate do SEU próximo turno); as durações existentes (UntilEndOfCombat, UntilEndOfNextTurnOf) mudariam a janela."
+  },
+  {
+   "carta": "Casey & Raph, Hotheads",
+   "estado": "aberta",
+   "grupo": 35
+  },
+  {
+   "carta": "Realm Razer",
+   "estado": "bloqueada",
+   "motivo": "O retorno 'return the exiled cards to the battlefield tapped' tem lacuna de propósito do upstream (modifier_bearing_linked_return, teste mass_exile_ltb_return_with_entry_modifier_is_not_paired): retorno ligado com modificador de entrada ainda não é pareado."
+  },
+  {
+   "carta": "Matopi Golem",
+   "estado": "aberta",
+   "grupo": 37
+  },
+  {
+   "carta": "Mind Spike",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-21"
+  },
+  {
+   "carta": "Simulacrum",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-21"
+  },
+  {
+   "carta": "Apple of Eden, Isu Relic",
+   "estado": "aberta",
+   "grupo": 40
+  },
   {
    "carta": "Key to the Archive",
    "estado": "corrigida",
@@ -628,16 +803,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Q, Stacking the Deck",
-   "estado": "aberta",
-   "grupo": 58
-  },
-  {
-   "carta": "Balthier and Fran",
-   "estado": "aberta",
-   "grupo": 59
-  },
-  {
    "carta": "Karn, Living Legacy",
    "estado": "bloqueada",
    "grupo": 60,
@@ -1240,11 +1405,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Rescue from the Underworld",
-   "estado": "aberta",
-   "grupo": 156
-  },
-  {
    "carta": "Wayta, Trainer Prodigy",
    "estado": "bloqueada",
    "grupo": 157,
@@ -1327,11 +1487,6 @@
    "grupo": 168,
    "motivo": "o trecho \"where X is the number of different color pairs among permanents you control that are…\" não é reconhecido pelo parser (fica sem efeito).",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Mind Spike",
-   "estado": "aberta",
-   "grupo": 169
   },
   {
    "carta": "Missy",
@@ -1493,16 +1648,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Dark Sphere",
-   "estado": "aberta",
-   "grupo": 190
-  },
-  {
-   "carta": "Sivriss, Nightmare Speaker",
-   "estado": "aberta",
-   "grupo": 191
-  },
-  {
    "carta": "Baba Lysaga, Night Witch",
    "estado": "bloqueada",
    "grupo": 192,
@@ -1529,11 +1674,6 @@
    "grupo": 196,
    "motivo": "não há seletor para \"a carta do topo do cemitério\"",
    "branch": "card/mf-cobertura-20261219-cel6"
-  },
-  {
-   "carta": "The Beamtown Bullies",
-   "estado": "aberta",
-   "grupo": 197
   },
   {
    "carta": "Obeka, Brute Chronologist",
@@ -2222,16 +2362,6 @@
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
-   "carta": "Soulgorger Orgg",
-   "estado": "aberta",
-   "grupo": 297
-  },
-  {
-   "carta": "Tablet of the Guilds",
-   "estado": "aberta",
-   "grupo": 298
-  },
-  {
    "carta": "Acornelia, Fashionable Filcher",
    "estado": "bloqueada",
    "grupo": 299,
@@ -2244,11 +2374,6 @@
    "grupo": 300,
    "motivo": "\"must be blocked by two or more creatures if able\": a exigência de bloqueio não tem contagem mínima de bloqueadores",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Liege of the Tangle",
-   "estado": "aberta",
-   "grupo": 301
   },
   {
    "carta": "Faceless One",
@@ -2283,11 +2408,6 @@
    "grupo": 306,
    "motivo": "o trecho \"If a card would be put into enchanted player's graveyard from anywhere, instead that card is revealed and put on the…\" não é reconhecido pelo parser (fica sem efeito).",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Radiant Scrollwielder",
-   "estado": "aberta",
-   "grupo": 307
   },
   {
    "carta": "Exterminator Magmarch",
@@ -2444,11 +2564,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Silver Surfer, Cosmic Voyager",
-   "estado": "aberta",
-   "grupo": 332
-  },
-  {
    "carta": "The First Tyrannic War",
    "estado": "bloqueada",
    "grupo": 333,
@@ -2461,21 +2576,6 @@
    "grupo": 334,
    "motivo": "\"it perpetually gains unearth {5}\" é mecânica digital (perpetual) sem suporte; o sujeito fica sem vínculo",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Unexplained Absence",
-   "estado": "aberta",
-   "grupo": 335
-  },
-  {
-   "carta": "Ethereal Valkyrie",
-   "estado": "aberta",
-   "grupo": 336
-  },
-  {
-   "carta": "Scrambleverse",
-   "estado": "aberta",
-   "grupo": 337
   },
   {
    "carta": "Varchild's War-Riders",
@@ -2513,21 +2613,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Arvinox, the Mind Flail",
-   "estado": "aberta",
-   "grupo": 346
-  },
-  {
-   "carta": "Monument to Perfection",
-   "estado": "aberta",
-   "grupo": 347
-  },
-  {
-   "carta": "Blim, Comedic Genius",
-   "estado": "aberta",
-   "grupo": 349
-  },
-  {
    "carta": "Polluted Cistern",
    "estado": "bloqueada",
    "grupo": 351,
@@ -2556,11 +2641,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Lantern Flare",
-   "estado": "aberta",
-   "grupo": 355
-  },
-  {
    "carta": "Say Its Name",
    "estado": "corrigida",
    "grupo": 356,
@@ -2573,21 +2653,6 @@
    "grupo": 357,
    "motivo": "O motor só tem a versão opcional (escolha de quem controla, na hora do dano) de atribuir dano como se a criatura não estivesse bloqueada; a carta obriga essa atribuição e falta a modificação obrigatória.",
    "branch": "card/mf-cobertura-20261219-cel6"
-  },
-  {
-   "carta": "Revivify",
-   "estado": "aberta",
-   "grupo": 358
-  },
-  {
-   "carta": "Wild Shape",
-   "estado": "aberta",
-   "grupo": 359
-  },
-  {
-   "carta": "Shaman's Trance",
-   "estado": "aberta",
-   "grupo": 364
   },
   {
    "carta": "Serene Sunset",
@@ -2609,16 +2674,6 @@
    "grupo": 367,
    "motivo": "\"prevent all damage one or two target creatures would deal\": o formato com alvo de criatura simples como fonte colide com o escudo de uma oportunidade (\"the next time\"), e a cláusula fica sem suporte",
    "branch": "card/mf-cobertura-20261219-cel6"
-  },
-  {
-   "carta": "Ecstatic Beauty",
-   "estado": "aberta",
-   "grupo": 368
-  },
-  {
-   "carta": "Timecrafting",
-   "estado": "aberta",
-   "grupo": 369
   },
   {
    "carta": "Bruna, Light of Alabaster",
@@ -2689,11 +2744,6 @@
    "grupo": 381,
    "motivo": "o custo 'Reveal a My Little Pony® toy you own' depende de um objeto fora do jogo e não é representável.",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Hollow Specter",
-   "estado": "aberta",
-   "grupo": 382
   },
   {
    "carta": "Guided Passage",
@@ -2829,11 +2879,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Blackmail",
-   "estado": "aberta",
-   "grupo": 405
-  },
-  {
    "carta": "Invasion Plans",
    "estado": "bloqueada",
    "grupo": 406,
@@ -2869,11 +2914,6 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Chef's Kiss",
-   "estado": "aberta",
-   "grupo": 411
-  },
-  {
    "carta": "Cairn Wanderer",
    "estado": "bloqueada",
    "grupo": 413,
@@ -2886,11 +2926,6 @@
    "grupo": 414,
    "motivo": "Falta rastrear por criatura se ela alistou outra neste combate (CR 702.154); 'the creature that attacked' fica sem sujeito.",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Sudden Substitution",
-   "estado": "aberta",
-   "grupo": 415
   },
   {
    "carta": "Happily Ever After",
@@ -2935,26 +2970,11 @@
    "branch": "card/mf-cobertura-20261219-cel7"
   },
   {
-   "carta": "Endless Whispers",
-   "estado": "aberta",
-   "grupo": 422
-  },
-  {
-   "carta": "Brazen Cannonade",
-   "estado": "aberta",
-   "grupo": 423
-  },
-  {
    "carta": "Blood of the Martyr",
    "estado": "bloqueada",
    "grupo": 424,
    "motivo": "o trecho \"if damage would be dealt to any creature, you may have that damage dealt to you\" não é reconhecido pelo parser (fica sem efeito).",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Casey & Raph, Hotheads",
-   "estado": "aberta",
-   "grupo": 425
   },
   {
    "carta": "Nuka-Nuke Launcher",
@@ -2990,16 +3010,6 @@
    "grupo": 430,
    "motivo": "o motor não tem votação (CR 701.38): \"each player votes for strength or numbers\" cai em Unimplemented",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Realm Razer",
-   "estado": "aberta",
-   "grupo": 431
-  },
-  {
-   "carta": "Matopi Golem",
-   "estado": "aberta",
-   "grupo": 432
   },
   {
    "carta": "Uvilda, Dean of Perfection",
@@ -3191,11 +3201,6 @@
    "branch": "card/mf-cobertura-20261219-cel6"
   },
   {
-   "carta": "Simulacrum",
-   "estado": "aberta",
-   "grupo": 464
-  },
-  {
    "carta": "Strong, the Brutish Thespian",
    "estado": "bloqueada",
    "grupo": 465,
@@ -3236,11 +3241,6 @@
    "grupo": 470,
    "motivo": "revelar cartas \"from outside the game\" (CR 400.11) não existe no motor; cai em Unimplemented",
    "branch": "card/mf-cobertura-20261219-cel7"
-  },
-  {
-   "carta": "Apple of Eden, Isu Relic",
-   "estado": "aberta",
-   "grupo": 471
   },
   {
    "carta": "Kaya, Bane of the Dead",

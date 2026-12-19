@@ -1,132 +1,9 @@
 {
  "sobre": "Grupos da fila de cobertura: cartas cuja frase não lida tem o mesmo molde (nome → ~, número → N, custo → {M}, tipo → T). Ordem = prioridade. Gerado por scripts/coverage-queue.mjs (magic).",
- "gerada_em": "2026-12-19T11:23:14.904Z",
+ "gerada_em": "2026-12-19T21:08:29.523Z",
  "grupos": [
   {
-   "grupo": 5,
-   "frase": "draw N cards and the chosen T get +N/+N and gain trample",
-   "exemplo": "draw X cards and the chosen creatures get +X/+X and gain trample",
-   "cartas": [
-    "Spry and Mighty"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 7,
-   "frase": "~ has all activated abilities of all cards in exile with brain counters on them",
-   "exemplo": "~ has all activated abilities of all cards in exile with brain counters on them.",
-   "cartas": [
-    "Rex, Cyber-Hound"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 11,
-   "frase": "for each of those T, its controller reveals cards from the top of their library until they reveal a T card, puts that card onto the battlefield, then shuffles the rest into their library",
-   "exemplo": "For each of those creatures, its controller reveals cards from the top of their library until they reveal a creature card, puts that card onto the battlefield, then shuffles the rest into their library",
-   "cartas": [
-    "Divergent Transformations"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 13,
-   "frase": "remove any number of counters from among T on the battlefield. you draw cards and lose life equal to the number of counters removed this way",
-   "exemplo": "Remove any number of counters from among permanents on the battlefield. You draw cards and lose life equal to the number of counters removed this way.",
-   "cartas": [
-    "Eventide's Shadow"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 18,
-   "frase": "[−N]: you get an emblem with \"if a source would deal damage to you or a T you control, prevent all but N of that damage.\"",
-   "exemplo": "[−7]: You get an emblem with \"If a source would deal damage to you or a planeswalker you control, prevent all but 1 of that damage.\"",
-   "cartas": [
-    "Ajani Steadfast"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 24,
-   "frase": "choose an attacking T",
-   "exemplo": "choose an attacking creature",
-   "cartas": [
-    "Mirkwood Trapper"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 32,
-   "frase": "get N {M}, where N is that excess damage",
-   "exemplo": "get X {E}, where X is that excess damage",
-   "cartas": [
-    "Overclocked Electromancer"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 34,
-   "frase": "if ~ would enter and it wasn't cast or no mana was spent to cast it, exile it instead",
-   "exemplo": "If ~ would enter and it wasn't cast or no mana was spent to cast it, exile it instead",
-   "cartas": [
-    "Primeval Spawn"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 37,
-   "frase": "recover-pay half your life, rounded up",
-   "exemplo": "Recover—Pay half your life, rounded up.",
-   "cartas": [
-    "Garza's Assassin"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 58,
-   "frase": "lacuna: Swallow:ActivateOnlyDuring",
-   "sem_frase": true,
-   "exemplo": "Swallow:ActivateOnlyDuring",
-   "cartas": [
-    "Q, Stacking the Deck"
-   ],
-   "tambem_em": [
-    "Dementia Sliver"
-   ]
-  },
-  {
-   "grupo": 59,
-   "frase": "lacuna: Swallow:Duration_ThisTurn",
-   "sem_frase": true,
-   "exemplo": "ParseWarning:target-fallback",
-   "cartas": [
-    "Balthier and Fran"
-   ],
-   "tambem_em": [
-    "Jaya's Phoenix"
-   ]
-  },
-  {
-   "grupo": 156,
-   "frase": "the sacrificed card",
-   "exemplo": "the sacrificed card",
-   "cartas": [
-    "Rescue from the Underworld"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 169,
-   "frase": "you choose a card revealed this way",
-   "exemplo": "You choose a card revealed this way",
-   "cartas": [
-    "Mind Spike"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 190,
+   "grupo": 1,
    "frase": "{M}, sacrifice ~: the next time a source of your choice would deal damage to you this turn, prevent half that damage, rounded down",
    "exemplo": "{T}, Sacrifice ~: The next time a source of your choice would deal damage to you this turn, prevent half that damage, rounded down.",
    "cartas": [
@@ -135,7 +12,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 191,
+   "grupo": 2,
    "frase": "{M}, sacrifice another T or an T: for each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays N life",
    "exemplo": "{T}, Sacrifice another creature or an artifact: For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life.",
    "cartas": [
@@ -144,7 +21,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 197,
+   "grupo": 3,
    "frase": "{M}: target opponent whose turn it is puts target nonlegendary T card from your graveyard onto the battlefield under their control. it gains haste. goad it. at the beginning of the next end step, exile it",
    "exemplo": "{T}: Target opponent whose turn it is puts target nonlegendary creature card from your graveyard onto the battlefield under their control. It gains haste. Goad it. At the beginning of the next end step, exile it.",
    "cartas": [
@@ -153,7 +30,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 297,
+   "grupo": 4,
    "frase": "gain life equal to the life you lost when it entered",
    "exemplo": "gain life equal to the life you lost when it entered",
    "cartas": [
@@ -162,7 +39,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 298,
+   "grupo": 5,
    "frase": "gain N life for each of the chosen colors it is",
    "exemplo": "gain 1 life for each of the chosen colors it is",
    "cartas": [
@@ -171,7 +48,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 301,
+   "grupo": 6,
    "frase": "have an awakening counter on it",
    "exemplo": "have an awakening counter on it",
    "cartas": [
@@ -180,7 +57,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 307,
+   "grupo": 7,
    "frase": "if a T cast this way would be put into your graveyard, exile it instead",
    "exemplo": "If a spell cast this way would be put into your graveyard, exile it instead",
    "cartas": [
@@ -189,7 +66,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 332,
+   "grupo": 8,
    "frase": "it enters tapped",
    "exemplo": "it enters tapped",
    "cartas": [
@@ -198,7 +75,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 335,
+   "grupo": 9,
    "frase": "its controller cloaks the top card of their library",
    "exemplo": "its controller cloaks the top card of their library",
    "cartas": [
@@ -207,7 +84,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 336,
+   "grupo": 10,
    "frase": "its foretell cost is its mana cost reduced by {M}",
    "exemplo": "Its foretell cost is its mana cost reduced by {2}",
    "cartas": [
@@ -216,7 +93,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 337,
+   "grupo": 11,
    "frase": "lacuna: Effect:fan_out_control_boundary",
    "sem_frase": true,
    "exemplo": "Effect:fan_out_control_boundary",
@@ -226,7 +103,27 @@
    "tambem_em": []
   },
   {
-   "grupo": 346,
+   "grupo": 12,
+   "frase": "lacuna: Swallow:ActivateOnlyDuring",
+   "sem_frase": true,
+   "exemplo": "Swallow:ActivateOnlyDuring",
+   "cartas": [
+    "Q, Stacking the Deck"
+   ],
+   "tambem_em": []
+  },
+  {
+   "grupo": 13,
+   "frase": "lacuna: Swallow:Duration_ThisTurn",
+   "sem_frase": true,
+   "exemplo": "Swallow:Duration_ThisTurn",
+   "cartas": [
+    "Balthier and Fran"
+   ],
+   "tambem_em": []
+  },
+  {
+   "grupo": 14,
    "frase": "look at them, you may cast T from among them",
    "exemplo": "look at them, you may cast permanent spells from among them",
    "cartas": [
@@ -235,7 +132,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 347,
+   "grupo": 15,
    "frase": "lose all abilities",
    "exemplo": "lose all abilities",
    "cartas": [
@@ -244,7 +141,16 @@
    "tambem_em": []
   },
   {
-   "grupo": 349,
+   "grupo": 16,
+   "frase": "lose all but N life",
+   "exemplo": "lose all but 1 life",
+   "cartas": [],
+   "tambem_em": [
+    "Soulgorger Orgg"
+   ]
+  },
+  {
+   "grupo": 17,
    "frase": "lose life and discards cards equal to the number of T they control but don't own",
    "exemplo": "lose life and discards cards equal to the number of permanents they control but don't own",
    "cartas": [
@@ -253,16 +159,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 355,
-   "frase": "N is the number of T you control",
-   "exemplo": "X is the number of creatures you control",
-   "cartas": [
-    "Lantern Flare"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 358,
+   "grupo": 19,
    "frase": "N-N | return all T cards in your graveyard that were put there from the battlefield this turn to your hand",
    "exemplo": "1—14 | Return all creature cards in your graveyard that were put there from the battlefield this turn to your hand.",
    "cartas": [
@@ -271,7 +168,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 359,
+   "grupo": 20,
    "frase": "N/N T with hexproof",
    "exemplo": "1/3 Turtle with hexproof",
    "cartas": [
@@ -280,7 +177,34 @@
    "tambem_em": []
   },
   {
-   "grupo": 364,
+   "grupo": 21,
+   "frase": "N/N T with reach",
+   "exemplo": "1/5 Spider with reach",
+   "cartas": [],
+   "tambem_em": [
+    "Wild Shape"
+   ]
+  },
+  {
+   "grupo": 22,
+   "frase": "N/N T with trample",
+   "exemplo": "3/3 Elephant with trample",
+   "cartas": [],
+   "tambem_em": [
+    "Wild Shape"
+   ]
+  },
+  {
+   "grupo": 23,
+   "frase": "N+ | return those cards from your graveyard to the battlefield",
+   "exemplo": "15+ | Return those cards from your graveyard to the battlefield.",
+   "cartas": [],
+   "tambem_em": [
+    "Revivify"
+   ]
+  },
+  {
+   "grupo": 24,
    "frase": "play T",
    "exemplo": "play lands",
    "cartas": [
@@ -289,16 +213,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 368,
-   "frase": "put N time counters on each of those cards that has suspend",
-   "exemplo": "Put four time counters on each of those cards that has suspend",
-   "cartas": [
-    "Ecstatic Beauty"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 369,
+   "grupo": 26,
    "frase": "put N time counters on target T with a time counter on it or suspended card",
    "exemplo": "Put X time counters on target permanent with a time counter on it or suspended card",
    "cartas": [
@@ -307,25 +222,16 @@
    "tambem_em": []
   },
   {
-   "grupo": 382,
-   "frase": "reveal N cards from their hand and you choose N of them",
-   "exemplo": "reveal X cards from their hand and you choose one of them",
-   "cartas": [
-    "Hollow Specter"
-   ],
-   "tambem_em": []
+   "grupo": 28,
+   "frase": "roll a d20 and add the number of T cards in your graveyard that were put there from the battlefield this turn",
+   "exemplo": "Roll a d20 and add the number of creature cards in your graveyard that were put there from the battlefield this turn.",
+   "cartas": [],
+   "tambem_em": [
+    "Revivify"
+   ]
   },
   {
-   "grupo": 405,
-   "frase": "target player reveals N cards from their hand and you choose N of them. that player discards that card",
-   "exemplo": "Target player reveals three cards from their hand and you choose one of them. That player discards that card.",
-   "cartas": [
-    "Blackmail"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 411,
+   "grupo": 30,
    "frase": "the new targets can't be you or a T you control",
    "exemplo": "The new targets can't be you or a permanent you control",
    "cartas": [
@@ -334,7 +240,16 @@
    "tambem_em": []
   },
   {
-   "grupo": 415,
+   "grupo": 31,
+   "frase": "the sacrificed card",
+   "exemplo": "the sacrificed card",
+   "cartas": [
+    "Rescue from the Underworld"
+   ],
+   "tambem_em": []
+  },
+  {
+   "grupo": 32,
    "frase": "the T's controller may choose new targets for it",
    "exemplo": "the spell's controller may choose new targets for it",
    "cartas": [
@@ -343,7 +258,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 422,
+   "grupo": 33,
    "frase": "under their control",
    "exemplo": "under their control",
    "cartas": [
@@ -352,16 +267,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 423,
-   "frase": "until end of combat on your next turn, you may play that card",
-   "exemplo": "Until end of combat on your next turn, you may play that card",
-   "cartas": [
-    "Brazen Cannonade"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 425,
+   "grupo": 35,
    "frase": "until that player's next end step, they may play that card without paying its mana cost",
    "exemplo": "Until that player's next end step, they may play that card without paying its mana cost",
    "cartas": [
@@ -370,16 +276,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 431,
-   "frase": "when ~ leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control",
-   "exemplo": "When ~ leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.",
-   "cartas": [
-    "Realm Razer"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 432,
+   "grupo": 37,
    "frase": "when it regenerates this way, put a N/N counter on it",
    "exemplo": "When it regenerates this way, put a -1/-1 counter on it",
    "cartas": [
@@ -388,16 +285,7 @@
    "tambem_em": []
   },
   {
-   "grupo": 464,
-   "frase": "you gain life equal to the damage dealt to you this turn. ~ deals damage to target T you control equal to the damage dealt to you this turn",
-   "exemplo": "You gain life equal to the damage dealt to you this turn. ~ deals damage to target creature you control equal to the damage dealt to you this turn.",
-   "cartas": [
-    "Simulacrum"
-   ],
-   "tambem_em": []
-  },
-  {
-   "grupo": 471,
+   "grupo": 40,
    "frase": "you play a T or cast a T this way",
    "exemplo": "you play a land or cast a spell this way",
    "cartas": [
