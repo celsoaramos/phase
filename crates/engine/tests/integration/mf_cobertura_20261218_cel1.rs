@@ -825,3 +825,64 @@ fn pyxis_leaves_nonpermanent_cards_in_exile_face_up() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Custodi Squire — Will of the council: each player votes for an artifact,
+// creature, or enchantment card in your graveyard; the winners return to hand.
+// ---------------------------------------------------------------------------
+
+const CUSTODI_SQUIRE: &str = "Flying\nWill of the council — When this creature enters, starting with you, each player votes for an artifact, creature, or enchantment card in your graveyard. Return each card with the most votes or tied for most votes to your hand.";
+
+/// P0 conjura o Custodi Squire com um instantâneo no cemitério e, se
+/// `with_creature`, também uma criatura. Devolve a zona final de cada carta
+/// do cemitério (criatura, se houver; instantâneo) e quantos votos foram
+/// pedidos.
+fn custodi_squire(with_creature: bool) -> (Option<Zone>, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let squire = s
+        .add_creature_to_hand_from_oracle(P0, "Custodi Squire", 3, 3, CUSTODI_SQUIRE)
+        .with_mana_cost(free())
+        .id();
+    let creature = with_creature.then(|| s.add_creature_to_graveyard(P0, "Urso", 2, 2).id());
+    let instant = s.add_spell_to_graveyard(P0, "Raio", true).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, squire), "conjura o Squire");
+    let mut votes = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            wf => {
+                if format!("{wf:?}").starts_with("Vote") {
+                    votes += 1;
+                }
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (creature.map(zone), zone(instant), votes)
+}
+
+/// CR 701.38b: os dois jogadores votam na criatura do cemitério, e ela volta
+/// para a mão.
+#[test]
+fn custodi_squire_returns_the_voted_creature_card() {
+    assert_eq!(custodi_squire(true), (Some(Zone::Hand), Zone::Graveyard, 2));
+}
+
+/// Controle: um instantâneo não é candidato, então não há votação.
+#[test]
+fn custodi_squire_never_offers_an_instant() {
+    assert_eq!(custodi_squire(false), (None, Zone::Graveyard, 0));
+}

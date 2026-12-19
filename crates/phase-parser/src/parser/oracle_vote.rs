@@ -601,30 +601,27 @@ fn parse_object_vote_block(
         return None;
     }
 
-    // Outcome sentence: "Exile each <noun> with the most votes [or tied…]".
+    // Outcome sentence: "Exile each <noun> with the most votes [or tied…]" or
+    // "Return each card with the most votes [or tied…] to your hand"
+    // (Custodi Squire).
     let (sentence, _rest) = read_sentence(input);
     let (head, (), tail) = scan_preceded(sentence, parse_most_votes_suffix)?;
-    if !tail.trim().is_empty() {
-        return None;
-    }
-    // Today every object council vote in this class exiles the winner(s). The
-    // parser is the detector: require the "exile " verb via a combinator. A
-    // non-exile outcome is a strict failure rather than a silent mis-parse.
-    let exile_verb: nom::IResult<&str, &str, OracleError<'_>> =
-        tag_no_case("exile ").parse(head.trim());
-    if exile_verb.is_err() {
-        return None;
-    }
+    let destination = parse_object_vote_outcome_destination(head.trim(), tail.trim())?;
 
-    // CR 701.38b + CR 608.2c: single-target exile. The specific winning object
+    // CR 701.38b + CR 608.2c: single-target move. The specific winning object
     // is injected as `chain.targets[0]` by `resolve_top_votes_tally`, so the
     // template target is `Any` ("exile it") — the enumeration already applied
-    // `candidate_filter`, and a top tie exiles exactly the tied winners.
+    // `candidate_filter`, and a top tie moves exactly the tied winners. The
+    // candidates live in the zone their filter names (the battlefield unless
+    // it says otherwise — "a card in your graveyard").
+    let origin = candidate_filter
+        .extract_in_zone()
+        .unwrap_or(Zone::Battlefield);
     let exile = Effect::ChangeZone {
         actor: crate::types::ability::LibraryInstructionActor::Controller,
         library_shuffle: Default::default(),
-        origin: Some(Zone::Battlefield),
-        destination: Zone::Exile,
+        origin: Some(origin),
+        destination,
         target: TargetFilter::Any,
         owner_library: false,
         enter_transformed: false,
@@ -781,6 +778,33 @@ fn bind_vote_count_aggregate(parsed: &mut AbilityDefinition, idx: usize) -> Opti
 /// is tied" form is recognized by the distinct "If X gets more votes" threshold
 /// shape, not this suffix). Returns `()` — the caller already knows it is
 /// resolving an all-tied vote.
+/// CR 701.38b: the move an object vote's outcome sentence names for the winning
+/// object(s) — "exile each <noun>" with nothing after the tally phrase, or
+/// "return each <noun> … to your hand". Any other verb or tail is a strict
+/// failure rather than a silent mis-parse.
+fn parse_object_vote_outcome_destination(head: &str, tail: &str) -> Option<Zone> {
+    let tail_is = |want: &str| {
+        (tag_no_case::<_, _, OracleError<'_>>(want), opt(tag(".")))
+            .parse(tail)
+            .is_ok_and(|(rest, _)| rest.is_empty())
+    };
+    if tag_no_case::<_, _, OracleError<'_>>("exile ")
+        .parse(head)
+        .is_ok()
+        && (tail.is_empty() || tail == ".")
+    {
+        return Some(Zone::Exile);
+    }
+    if tag_no_case::<_, _, OracleError<'_>>("return ")
+        .parse(head)
+        .is_ok()
+        && tail_is("to your hand")
+    {
+        return Some(Zone::Hand);
+    }
+    None
+}
+
 fn parse_most_votes_suffix(i: &str) -> nom::IResult<&str, (), OracleError<'_>> {
     let (i, _) = tag_no_case("with the most votes").parse(i)?;
     let (i, _) = opt(tag_no_case(" or tied for most votes")).parse(i)?;

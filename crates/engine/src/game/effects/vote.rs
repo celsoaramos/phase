@@ -114,19 +114,25 @@ pub fn resolve(
                     ability.source_id,
                     controller,
                 );
-                let candidates: Vec<ObjectId> = state
-                    .battlefield
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        crate::game::filter::matches_target_filter(
-                            state,
-                            *id,
-                            candidate_filter,
-                            &ctx,
-                        )
-                    })
-                    .collect();
+                // CR 701.38b: the candidates are the objects in the zone the
+                // filter names — the battlefield unless it says otherwise
+                // ("an artifact, creature, or enchantment card in your
+                // graveyard" — Custodi Squire).
+                let zone = candidate_filter
+                    .extract_in_zone()
+                    .unwrap_or(crate::types::zones::Zone::Battlefield);
+                let candidates: Vec<ObjectId> =
+                    crate::game::targeting::zone_object_ids(state, zone)
+                        .into_iter()
+                        .filter(|id| {
+                            crate::game::filter::matches_target_filter(
+                                state,
+                                *id,
+                                candidate_filter,
+                                &ctx,
+                            )
+                        })
+                        .collect();
                 if candidates.is_empty() {
                     events.push(GameEvent::EffectResolved {
                         kind: EffectKind::Vote,
