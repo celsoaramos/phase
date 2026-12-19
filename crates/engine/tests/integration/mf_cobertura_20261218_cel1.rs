@@ -1555,3 +1555,108 @@ fn spectra_ward_protects_from_red_and_stays_attached() {
 fn spectra_ward_control_bolt_targets_unprotected_creature() {
     assert_eq!(spectra_ward(false), (Zone::Hand, 2, true));
 }
+
+// ---------------------------------------------------------------------------
+// Karmic Justice — Whenever a spell or ability an opponent controls destroys a
+// noncreature permanent you control, you may destroy target permanent that
+// opponent controls.
+// ---------------------------------------------------------------------------
+
+const KARMIC_JUSTICE: &str = "Whenever a spell or ability an opponent controls destroys a noncreature permanent you control, you may destroy target permanent that opponent controls.";
+
+/// P0 tem Karmic Justice, um artefato e uma criatura; P1 tem uma criatura.
+/// `caster` conjura "Destroy target <victim>." mirando a permanente de P0
+/// (`artifact` escolhe o artefato ou a criatura). Devolve a zona da criatura
+/// de P1 e a zona da vítima.
+fn karmic_justice(caster: PlayerId, artifact: bool) -> (Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Karmic Justice", KARMIC_JUSTICE);
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", "Sacrifice this artifact: You gain 1 life.")
+        .id();
+    let guard = s.add_creature(P0, "Sentinela", 2, 2).id();
+    let theirs = s.add_creature(P1, "Invasor", 3, 3).id();
+    let victim = if artifact { relic } else { guard };
+    let spell = s
+        .add_spell_to_hand(caster, "Ruína", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target permanent.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if caster == P1 {
+        runner.act(GameAction::PassPriority).expect("P0 passa");
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Ruína");
+    let mut spell_target_chosen = false;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Primeiro alvo: a vítima da Ruína; depois, a criatura de P1.
+                let want = if spell_target_chosen { theirs } else { victim };
+                let found = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{want:?}")))
+                    .cloned();
+                if found.is_some() {
+                    spell_target_chosen = true;
+                }
+                found
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("true"))
+                            .cloned()
+                    })
+                    .or_else(|| actions.first().cloned())
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (st.objects[&theirs].zone, st.objects[&victim].zone)
+}
+
+/// CR 701.8a + CR 603.2: P1 destrói o artefato de P0 e Karmic Justice destrói
+/// a criatura de P1.
+#[test]
+fn karmic_justice_retaliates_when_an_opponent_destroys_a_noncreature_permanent() {
+    assert_eq!(karmic_justice(P1, true), (Zone::Graveyard, Zone::Graveyard));
+}
+
+/// Controle: P0 destruindo o próprio artefato não dispara.
+#[test]
+fn karmic_justice_ignores_your_own_destroy_spell() {
+    assert_eq!(
+        karmic_justice(P0, true),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Controle: criatura destruída não é "noncreature permanent".
+#[test]
+fn karmic_justice_ignores_a_destroyed_creature() {
+    assert_eq!(
+        karmic_justice(P1, false),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}

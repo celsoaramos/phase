@@ -4464,6 +4464,18 @@ pub fn extract_player_from_event(
         // carried on the event.
         GameEvent::AbilityActivated { player_id, .. } => Some(*player_id),
         GameEvent::PermanentSacrificed { player_id, .. } => Some(*player_id),
+        // CR 701.8a + CR 608.2c: for "a spell or ability an opponent controls
+        // destroys …" (Karmic Justice), "that opponent" is the controller of the
+        // destroying spell or ability's source. A state-based destruction has no
+        // source and names no player.
+        GameEvent::CreatureDestroyed {
+            source_id: Some(source_id),
+            ..
+        } => state
+            .objects
+            .get(source_id)
+            .map(|object| object.controller)
+            .or_else(|| state.lki_cache.get(source_id).map(|lki| lki.controller)),
         GameEvent::Attached {
             target: TargetRef::Player(player_id),
             ..

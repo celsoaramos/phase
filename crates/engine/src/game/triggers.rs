@@ -23682,14 +23682,20 @@ fn check_trigger_constraint_with_ref(
             super::players::is_turn_player(state, controller)
                 && matches!(state.phase, Phase::PreCombatMain | Phase::PostCombatMain)
         }
-        // CR 109.5 + CR 603.2: Fires only when the triggering discard was caused
-        // by a spell/ability controlled by `ctrl_ref` relative to the trigger's
+        // CR 109.5 + CR 603.2: Fires only when the triggering discard or
+        // destruction was caused by a spell/ability controlled by `ctrl_ref` relative to the trigger's
         // controller (mirrors the replacement-side `EventSourceControlledBy`).
         TriggerConstraint::EventSourceControlledBy {
             controller: ctrl_ref,
         } => {
+            // CR 701.8a: a destroy event carries the destroying spell or
+            // ability's source the same way (Karmic Justice).
             let event_source = match event {
                 Some(GameEvent::Discarded {
+                    source_id: Some(source_id),
+                    ..
+                })
+                | Some(GameEvent::CreatureDestroyed {
                     source_id: Some(source_id),
                     ..
                 }) => *source_id,
