@@ -305,3 +305,92 @@ fn urabrask_absent_the_opponent_draws_normally() {
     assert!(!playable);
     assert_eq!(drawn, 1);
 }
+
+// ---------------------------------------------------------------------------
+// Soul Partition
+// ---------------------------------------------------------------------------
+
+const SOUL_PARTITION: &str = "Exile target nonland permanent. For as long as that card remains exiled, its owner may play it. A spell cast by an opponent this way costs {2} more to cast.";
+
+/// P0 conjura Soul Partition num permanente com lampejo de `owner` (custo {1}).
+/// Depois o dono tenta conjurá-lo do exílio com `mana` manas incolores.
+/// Devolve se o card ficou no exílio, se a conjuração entrou na pilha e o
+/// modificador de custo guardado na permissão.
+fn soul_partition(owner: PlayerId, mana: usize) -> (bool, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let partition = s
+        .add_spell_to_hand_from_oracle(P0, "Soul Partition", true, SOUL_PARTITION)
+        .with_mana_cost(free())
+        .id();
+    let flier = {
+        let mut b = s.add_creature(owner, "Corvo Veloz", 1, 1);
+        b.with_keyword(Keyword::Flash);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 1,
+        });
+        b.id()
+    };
+    let mut runner = s.build();
+    cast(&mut runner, partition).expect("conjura Soul Partition");
+    let chosen = engine::types::ability::TargetRef::Object(flier);
+    drive(&mut runner, |_, actions| {
+        actions
+            .iter()
+            .find(|a| match a {
+                GameAction::ChooseTarget { target: Some(t) } => *t == chosen,
+                GameAction::SelectTargets { targets } => targets == &vec![chosen.clone()],
+                _ => false,
+            })
+            .cloned()
+    });
+    let exiled = zone(&runner, flier) == Zone::Exile;
+    let surcharge = runner.state().objects[&flier]
+        .casting_permissions
+        .iter()
+        .any(|p| {
+            matches!(
+                p,
+                engine::types::ability::CastingPermission::PlayFromExile {
+                    cast_cost_modifier: Some(_),
+                    ..
+                }
+            )
+        });
+    // O dono recebe a prioridade e tenta conjurar o card do exílio.
+    if owner == P1 {
+        runner.act(GameAction::PassPriority).expect("P0 passa");
+    }
+    give_mana(&mut runner, owner, &vec![ManaType::Colorless; mana]);
+    let cast_ok = cast(&mut runner, flier).is_ok() && {
+        drive(&mut runner, |_, _| None);
+        zone(&runner, flier) == Zone::Battlefield
+    };
+    (exiled && cast_ok, surcharge, exiled)
+}
+
+/// CR 601.2f: o oponente dono do card paga {1} + {2} para conjurá-lo.
+#[test]
+fn soul_partition_opponent_pays_two_more_to_cast_the_exiled_card() {
+    let (cast_with_three, surcharge, exiled) = soul_partition(P1, 3);
+    assert!(exiled, "o permanente foi exilado");
+    assert!(surcharge, "a permissão de P1 carrega o aumento de custo");
+    assert!(cast_with_three, "com {{3}} P1 conjura o card do exílio");
+    let (cast_with_one, _, _) = soul_partition(P1, 1);
+    assert!(
+        !cast_with_one,
+        "com {{1}} P1 não consegue: custa {{2}} a mais"
+    );
+}
+
+/// Controle: o próprio conjurador, dono do card, joga-o sem aumento.
+#[test]
+fn soul_partition_owner_who_is_not_an_opponent_pays_no_surcharge() {
+    let (cast_with_one, surcharge, exiled) = soul_partition(P0, 1);
+    assert!(exiled);
+    assert!(!surcharge, "sem aumento para quem não é oponente");
+    assert!(cast_with_one, "com {{1}} P0 conjura o card do exílio");
+}

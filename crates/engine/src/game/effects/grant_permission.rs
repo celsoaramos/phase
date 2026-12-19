@@ -234,9 +234,17 @@ pub fn resolve(
             exiled_by_ability_controller,
             single_use,
             single_use_group,
+            cast_cost_modifier,
             ..
         } = &mut granted
         {
+            // CR 601.2f + CR 102.2: a caster-scoped rider ("A spell cast by an
+            // opponent this way costs {2} more" — Soul Partition) prices this
+            // grant only when its grantee is in scope.
+            if let Some(modifier) = cast_cost_modifier.take() {
+                *cast_cost_modifier =
+                    settle_cast_cost_caster_scope(state, ability, granted_to_pid, modifier);
+            }
             *granted_to = granted_to_pid;
             *source_id = Some(ability.source_id);
             source_name.clone_from(&granting_name);
@@ -365,6 +373,32 @@ pub fn resolve(
     });
 
     Ok(())
+}
+
+/// CR 601.2f + CR 102.2: the rider a grantee's permission keeps — the rider
+/// itself, unscoped, when the grantee is a caster it prices; nothing otherwise.
+fn settle_cast_cost_caster_scope(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    grantee: PlayerId,
+    modifier: crate::types::ability::CastCostModifier,
+) -> Option<crate::types::ability::CastCostModifier> {
+    let in_scope = match modifier.caster() {
+        None => return Some(modifier),
+        Some(crate::types::ability::ControllerRef::Opponent) => {
+            crate::game::players::is_opponent(state, ability.controller, grantee)
+        }
+        Some(reference) => {
+            crate::game::filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                reference,
+            ) == Some(grantee)
+        }
+    };
+    in_scope.then(|| modifier.without_caster())
 }
 
 fn prune_replaced_play_from_exile_permissions(

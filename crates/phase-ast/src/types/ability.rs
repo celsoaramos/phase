@@ -5518,6 +5518,14 @@ pub enum CastCostModifierError {
 pub struct CastCostModifier {
     mode: CostModifyMode,
     amount: ManaCost,
+    /// CR 601.2f + CR 102.2: which casters the rider prices, relative to the
+    /// granting ability's controller. `None` prices every spell cast through
+    /// the grant; `Some(Opponent)` only those an opponent casts ("A spell cast
+    /// by an opponent this way costs {2} more to cast." — Soul Partition). The
+    /// grant settles it per grantee when it is created, so a stored permission
+    /// never carries a scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caster: Option<ControllerRef>,
 }
 
 impl CastCostModifier {
@@ -5525,7 +5533,11 @@ impl CastCostModifier {
     /// [`CostModifyMode::Minimum`] (see [`CastCostModifierError`]).
     pub fn new(mode: CostModifyMode, amount: ManaCost) -> Result<Self, CastCostModifierError> {
         match mode {
-            CostModifyMode::Raise | CostModifyMode::Reduce => Ok(Self { mode, amount }),
+            CostModifyMode::Raise | CostModifyMode::Reduce => Ok(Self {
+                mode,
+                amount,
+                caster: None,
+            }),
             CostModifyMode::Minimum => Err(CastCostModifierError::MinimumUnsupported),
         }
     }
@@ -5535,6 +5547,7 @@ impl CastCostModifier {
         Self {
             mode: CostModifyMode::Raise,
             amount,
+            caster: None,
         }
     }
 
@@ -5543,6 +5556,7 @@ impl CastCostModifier {
         Self {
             mode: CostModifyMode::Reduce,
             amount,
+            caster: None,
         }
     }
 
@@ -5554,6 +5568,25 @@ impl CastCostModifier {
     /// The printed amount the total cost moves by.
     pub fn amount(&self) -> &ManaCost {
         &self.amount
+    }
+
+    /// CR 601.2f + CR 102.2: restrict the rider to spells cast by `caster`.
+    pub fn with_caster(mut self, caster: ControllerRef) -> Self {
+        self.caster = Some(caster);
+        self
+    }
+
+    /// Which casters the rider prices (`None`: all of them).
+    pub fn caster(&self) -> Option<&ControllerRef> {
+        self.caster.as_ref()
+    }
+
+    /// The same rider once its caster scope has been settled for a grantee.
+    pub fn without_caster(&self) -> Self {
+        Self {
+            caster: None,
+            ..self.clone()
+        }
     }
 }
 
@@ -5570,6 +5603,8 @@ enum CastCostModifierRepr {
     Modern {
         mode: CostModifyMode,
         amount: ManaCost,
+        #[serde(default)]
+        caster: Option<ControllerRef>,
     },
     LegacyRaise(ManaCost),
 }
@@ -5579,13 +5614,21 @@ impl<'de> Deserialize<'de> for CastCostModifier {
     where
         D: Deserializer<'de>,
     {
-        let (mode, amount) = match CastCostModifierRepr::deserialize(deserializer)? {
-            CastCostModifierRepr::Modern { mode, amount } => (mode, amount),
-            CastCostModifierRepr::LegacyRaise(amount) => (CostModifyMode::Raise, amount),
+        let (mode, amount, caster) = match CastCostModifierRepr::deserialize(deserializer)? {
+            CastCostModifierRepr::Modern {
+                mode,
+                amount,
+                caster,
+            } => (mode, amount, caster),
+            CastCostModifierRepr::LegacyRaise(amount) => (CostModifyMode::Raise, amount, None),
         };
         // CR 601.2f: the same refusal `new` applies, so a deserialized grant can
         // never carry a mode the runtime has no step for.
-        Self::new(mode, amount).map_err(de::Error::custom)
+        let modifier = Self::new(mode, amount).map_err(de::Error::custom)?;
+        Ok(match caster {
+            Some(caster) => modifier.with_caster(caster),
+            None => modifier,
+        })
     }
 }
 

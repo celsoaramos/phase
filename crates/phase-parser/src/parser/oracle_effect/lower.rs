@@ -1260,17 +1260,27 @@ pub(super) fn attach_graveyard_redirect_rider_to_prior_free_cast_from_zones(
 /// the printed sentence scopes to. Every printed form of this class names the
 /// same set (the spells cast via the immediately-preceding grant); only the
 /// noun phrase and its verb agreement differ.
-fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, ()> {
-    let (input, _) = alt((
-        tag("each spell cast this way"),
-        tag("a spell cast this way"),
-        tag("spells you cast this way"),
+fn parse_cast_this_way_subject(input: &str) -> OracleResult<'_, Option<ControllerRef>> {
+    let (input, caster) = alt((
+        value(None, tag("each spell cast this way")),
+        value(None, tag("a spell cast this way")),
+        value(None, tag("spells you cast this way")),
+        // CR 601.2f + CR 102.2: "A spell cast by an opponent this way costs {2}
+        // more to cast." (Soul Partition) — the grant reaches a player who may
+        // not be an opponent, so the rider carries its caster scope.
+        value(
+            Some(ControllerRef::Opponent),
+            alt((
+                tag("a spell cast by an opponent this way"),
+                tag("spells cast by an opponent this way"),
+            )),
+        ),
     ))
     .parse(input)?;
     // Verb agreement is an independent axis from the noun phrase — factored out
     // rather than multiplied into the subject alternatives above.
     let (input, _) = alt((tag(" costs "), tag(" cost "))).parse(input)?;
-    Ok((input, ()))
+    Ok((input, caster))
 }
 
 /// CR 601.2f: the DIRECTION axis — which way the printed rider moves the total
@@ -1314,7 +1324,7 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
         clause.source.fragment().unwrap_or_default().trim(),
         lower.trim(),
         |i| {
-            let (i, _) = parse_cast_this_way_subject(i)?;
+            let (i, caster) = parse_cast_this_way_subject(i)?;
             let (i, amount) = nom_primitives::parse_mana_cost(i)?;
             let (i, mode) = parse_cast_this_way_direction(i)?;
             let (i, _) = opt(tag(".")).parse(i)?;
@@ -1323,7 +1333,13 @@ pub(super) fn cast_cost_modifier_rider(clause: &ClauseIr) -> Option<CastCostModi
             // produces `Raise`/`Reduce` — but the fallible constructor is still
             // the one way this type is built, so a future axis cannot bypass it.
             let modifier = CastCostModifier::new(mode, amount).map_err(|_| oracle_err(i))?;
-            Ok((i, modifier))
+            Ok((
+                i,
+                match caster {
+                    Some(caster) => modifier.with_caster(caster),
+                    None => modifier,
+                },
+            ))
         },
     )
     .map(|(modifier, _)| modifier)
@@ -1490,6 +1506,11 @@ pub(super) fn attach_cast_cost_modifier_to_prior_cast_from_zone(
     defs: &mut [AbilityDefinition],
     modifier: CastCostModifier,
 ) -> bool {
+    // CR 601.2f: a caster-scoped rider is settled per grantee by the
+    // `PlayFromExile` grant; a `CastFromZone` host has no such step.
+    if modifier.caster().is_some() {
+        return false;
+    }
     let Some(slot) = find_prev_cast_from_zone_cost_modifier_mut(defs) else {
         return false;
     };
