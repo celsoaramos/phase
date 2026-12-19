@@ -5791,3 +5791,86 @@ fn prairie_dog_needs_activation_and_only_helps_your_creatures() {
     assert_eq!(prairie_dog(true, false), 1);
 }
 
+// ---------------------------------------------------------------------------
+// Meticulous Excavation — {2}{W}: Return target permanent you control to its
+// owner's hand. If it has unearth, instead exile it, then return that card to
+// its owner's hand. Activate only during your turn.
+// ---------------------------------------------------------------------------
+
+const METICULOUS_EXCAVATION: &str = "{2}{W}: Return target permanent you control to its owner's hand. If it has unearth, instead exile it, then return that card to its owner's hand. Activate only during your turn.";
+
+/// P0 ativa a Excavation no "Ressurgido" (com Unearth se `unearth`). Devolve
+/// (zona final do nome "Ressurgido", se ele passou pelo exílio).
+fn meticulous_excavation(unearth: bool) -> (bool, bool) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let excavation = s
+        .add_enchantment_from_oracle(P0, "Meticulous Excavation", METICULOUS_EXCAVATION)
+        .id();
+    let text = if unearth { "Unearth {B}" } else { "" };
+    let target = s
+        .add_creature_from_oracle(P0, "Ressurgido", 2, 2, text)
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::White, ManaType::Colorless, ManaType::Colorless],
+    );
+    let mut events: Vec<GameEvent> = Vec::new();
+    let r = runner
+        .act(GameAction::ActivateAbility {
+            source_id: excavation,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Excavation");
+    events.extend(r.events);
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{target:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        events.extend(runner.act(action).expect("responde").events);
+    }
+    let st = runner.state();
+    let in_hand = st.players[0]
+        .hand
+        .iter()
+        .any(|id| st.objects[id].name == "Ressurgido");
+    let exiled = events.iter().any(|e| {
+        matches!(
+            e,
+            GameEvent::ZoneChanged {
+                to: Zone::Exile,
+                from: Some(Zone::Battlefield),
+                ..
+            }
+        )
+    });
+    (in_hand, exiled)
+}
+
+/// CR 702.84a + CR 614.6: com unearth, a permanente é exilada e a carta volta
+/// à mão do dono.
+#[test]
+fn meticulous_excavation_exiles_an_unearth_card_then_returns_it() {
+    assert_eq!(meticulous_excavation(true), (true, true));
+}
+
+/// Controle: sem unearth, só volta para a mão, sem passar pelo exílio.
+#[test]
+fn meticulous_excavation_bounces_a_permanent_without_unearth() {
+    assert_eq!(meticulous_excavation(false), (true, false));
+}
+

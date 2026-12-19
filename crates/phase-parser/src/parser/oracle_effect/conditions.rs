@@ -10510,6 +10510,34 @@ fn keyword_presence_kind(keyword: &Keyword) -> Option<crate::types::keywords::Ke
     keyword.kind_identifies_ability().then(|| keyword.kind())
 }
 
+/// CR 702.1 + CR 702.84a: the keyword kind a pronoun keyword check names ("it
+/// has flying", "it has unearth"). A parameterized keyword named without its
+/// cost ("unearth") does not parse as a concrete `Keyword`, so the kind-level
+/// keyword vocabulary (`parse_leading_keyword_match`) is the fallback; the
+/// whole phrase must be the keyword.
+fn pronoun_keyword_presence_kind(
+    keyword_text: &str,
+) -> Option<crate::types::keywords::KeywordKind> {
+    let text = keyword_text.trim();
+    let Ok(keyword) = text.parse::<Keyword>();
+    // A keyword that parses concretely answers on its own; only a
+    // parameterized keyword named without its parameter ("unearth") falls back
+    // to the kind-level vocabulary.
+    if !matches!(keyword, Keyword::Unknown(_)) {
+        return keyword_presence_kind(&keyword);
+    }
+    let (matched, len) = crate::types::text_grammar::parse_leading_keyword_match(text)?;
+    if len != text.len() {
+        return None;
+    }
+    match matched {
+        crate::types::text_grammar::KeywordMatch::Kind(kind) => Some(kind),
+        crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+            keyword_presence_kind(&keyword)
+        }
+    }
+}
+
 pub(super) fn try_nom_condition_as_ability_condition(
     text: &str,
     ctx: &mut ParseContext,
@@ -10802,11 +10830,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     ))
     .parse(lower.as_str())
     {
-        let keyword: Keyword = keyword_text
-            .trim()
-            .parse()
-            .unwrap_or(Keyword::Unknown(String::new()));
-        if let Some(value) = keyword_presence_kind(&keyword) {
+        if let Some(value) = pronoun_keyword_presence_kind(keyword_text) {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
                     properties: vec![FilterProp::WithoutKeywordKind { value }],
@@ -11398,11 +11422,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     // Disjoint prefix from the negative arm, so ordering between them is
     // irrelevant.
     if let Ok((keyword_text, _)) = tag::<_, _, OracleError<'_>>("it has ").parse(lower.as_str()) {
-        let keyword: Keyword = keyword_text
-            .trim()
-            .parse()
-            .unwrap_or(Keyword::Unknown(String::new()));
-        if let Some(value) = keyword_presence_kind(&keyword) {
+        if let Some(value) = pronoun_keyword_presence_kind(keyword_text) {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
                     properties: vec![FilterProp::HasKeywordKind { value }],
@@ -12679,8 +12699,7 @@ fn parse_zone_change_object_matches_filter_condition(lower: &str) -> Option<Abil
 /// `try_unrouted_nom_condition_tail`, with the same referent binding.
 fn parse_trailing_pronoun_has_keyword_condition(lower: &str) -> Option<AbilityCondition> {
     let (keyword_text, _) = tag::<_, _, OracleError<'_>>("it has ").parse(lower).ok()?;
-    let keyword: Keyword = keyword_text.trim().parse().ok()?;
-    let value = keyword_presence_kind(&keyword)?;
+    let value = pronoun_keyword_presence_kind(keyword_text)?;
     Some(referent_condition(
         TargetFilter::Typed(TypedFilter {
             properties: vec![FilterProp::HasKeywordKind { value }],
