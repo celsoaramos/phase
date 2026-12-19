@@ -70463,25 +70463,19 @@ fn attach_host_timing_stonehewer_giant_is_resolution() {
     );
 }
 
-/// CR 608.2c (rules of English — number agreement) + CR 400.7 (maintainer
-/// finding on #9166, honest-coverage option): Fumble's "then attach them to
-/// another creature" names a SET ("them" = the Auras/Equipment the previous
-/// instruction gained control of). The AST has no set-valued attachment
-/// operand and `GainControlAll` publishes no typed provenance, so the clause is
-/// REFUSED outright — `Effect::unimplemented("plural_attachment_anaphor")`
-/// instead of a `ParentTarget` attach bound to the bounced creature, which
-/// CR 400.7 makes a new object.
+/// CR 608.2c + CR 611.2c + CR 701.3a: Fumble's "then attach them to another
+/// creature" names a SET ("them" = the Auras/Equipment the previous
+/// instruction gained control of). `GainControlAll` publishes the permanents
+/// it applies to, so the plural anaphor lowers to a determined-set `Attach`
+/// over the chain tracked set — never a `ParentTarget` attach bound to the
+/// bounced creature, which CR 400.7 makes a new object. The host ("another
+/// creature") is described, so it is chosen on resolution.
 ///
-/// The gain-control clause itself is now modelled: its "that were attached to
-/// it" relation binds the bounced creature's numbered declared slot (CR 601.2c
-/// and CR 608.2c), so it lowers to `GainControlAll{…AttachedTo{DeclaredTarget{0}}}`
-/// — never `Host`, and never the fail-closed `attached_to_qualifier` gap.
-///
-/// Reach-guards: the bounce in front of it still parses, the gain-control clause
-/// lowers, and the chain reaches the attach clause behind it, so the refusal is
-/// not a whole-line collapse.
+/// The gain-control clause's "that were attached to it" relation binds the
+/// bounced creature's numbered declared slot (CR 601.2c and CR 608.2c), so it
+/// lowers to `GainControlAll{…AttachedTo{DeclaredTarget{0}}}` — never `Host`.
 #[test]
-fn plural_anaphor_attachment_clause_is_unsupported() {
+fn plural_anaphor_attachment_after_mass_control_attaches_the_tracked_set() {
     let def = parse_effect_chain(
         "Return target creature to its owner's hand. Gain control of all Auras and Equipment that were attached to it, then attach them to another creature.",
         AbilityKind::Spell,
@@ -70495,9 +70489,6 @@ fn plural_anaphor_attachment_clause_is_unsupported() {
         .sub_ability
         .as_deref()
         .expect("the gain-control clause must follow the bounce");
-    // CR 601.2c + CR 608.2c + CR 701.3a: the attachment relation binds the
-    // bounced creature's unique numbered declared slot, so the gain-control
-    // instruction lowers with a `DeclaredTarget` prop (the D2 family).
     let Effect::GainControlAll { target } = &*gain.effect else {
         panic!(
             "the gain-control clause must lower to GainControlAll with its declared-slot \
@@ -70518,24 +70509,50 @@ fn plural_anaphor_attachment_clause_is_unsupported() {
         .sub_ability
         .as_deref()
         .expect("the attach clause must follow the gain-control clause");
-    match &*attach_clause.effect {
-        Effect::Unimplemented { name, description } => {
-            assert_eq!(
-                name, "plural_attachment_anaphor",
-                "the gap key must be the stable pattern class"
-            );
-            assert!(
-                description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("attach them")),
-                "the gap description must carry the refused clause, got {description:?}"
-            );
+    let Effect::Attach {
+        attachment,
+        selection,
+        ..
+    } = &*attach_clause.effect
+    else {
+        panic!(
+            "the plural anaphor must lower to an Attach over the chain set, got {:?}",
+            attach_clause.effect
+        );
+    };
+    assert_eq!(
+        attachment,
+        &TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
         }
-        other => panic!(
-            "a plural-anaphor attachment operand has no typed antecedent and must be \
-             honestly unsupported, got {other:?}"
-        ),
+    );
+    assert_eq!(
+        selection,
+        &AttachSelection::AtResolution {
+            count: AttachCardinality::All
+        }
+    );
+    assert_eq!(
+        attach_clause.target_choice_timing,
+        TargetChoiceTiming::Resolution,
+        "\"another creature\" is described, not targeted"
+    );
+}
+
+/// Control: with no set-publishing antecedent the plural anaphor is still
+/// refused (CR 608.2c) — "them" after a bounce names only the bounced
+/// creature, which CR 400.7 makes a new object.
+#[test]
+fn plural_anaphor_attachment_without_a_published_set_is_unsupported() {
+    let def = parse_effect_chain(
+        "Tap target creature, then attach them to another creature.",
+        AbilityKind::Spell,
+    );
+    fn chain_has_gap(def: &AbilityDefinition) -> bool {
+        matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "plural_attachment_anaphor")
+            || def.sub_ability.as_deref().is_some_and(chain_has_gap)
     }
+    assert!(chain_has_gap(&def), "got {def:?}");
 }
 
 /// Same refusal for the `those <noun>` half of the recognizer (CR 608.2c):

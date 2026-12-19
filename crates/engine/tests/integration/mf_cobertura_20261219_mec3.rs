@@ -364,3 +364,133 @@ fn sphinx_ambassador_noncreature_stays_in_library() {
         (Zone::Library, P1, Some(P1))
     );
 }
+
+// ---------------------------------------------------------------------------
+// Fumble
+// ---------------------------------------------------------------------------
+
+const FUMBLE: &str = "Return target creature to its owner's hand. Gain control of all Auras and Equipment that were attached to it, then attach them to another creature.";
+
+struct FumbleBoard {
+    victim: ObjectId,
+    aura: ObjectId,
+    their_sword: ObjectId,
+    my_sword: ObjectId,
+    hosts: Vec<ObjectId>,
+}
+
+/// P1 tem uma criatura com uma Aura e um Equipamento de P1 e um Equipamento de
+/// P0. `hosts` são as outras criaturas (de P0 primeiro, depois de P1). P0
+/// conjura Fumble nela e, na resolução, escolhe `pick_host` (índice em
+/// `hosts`) como a outra criatura.
+fn fumble(
+    my_hosts: usize,
+    their_hosts: usize,
+    pick_host: Option<usize>,
+) -> (GameRunner, FumbleBoard) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let victim = s.add_creature(P1, "Alvo", 2, 2).id();
+    let mut hosts: Vec<ObjectId> = (0..my_hosts)
+        .map(|i| s.add_creature(P0, &format!("Minha {i}"), 2, 2).id())
+        .collect();
+    hosts.extend((0..their_hosts).map(|i| s.add_creature(P1, &format!("Dele {i}"), 3, 3).id()));
+    let aura = s
+        .add_enchantment_from_oracle(
+            P1,
+            "Aura Teste",
+            "Enchant creature\nEnchanted creature gets +1/+1.",
+        )
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let their_sword = s
+        .add_artifact_from_oracle(P1, "Espada Dele", "Equipped creature gets +2/+0.")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let my_sword = s
+        .add_artifact_from_oracle(P0, "Espada Minha", "Equipped creature gets +1/+0.")
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Fumble", false, FUMBLE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    for att in [aura, their_sword, my_sword] {
+        engine::game::effects::attach::attach_to(runner.state_mut(), att, victim);
+    }
+    let _ = runner.cast(spell).target_objects(&[victim]).commit();
+    let wanted = pick_host.map(|i| hosts[i]);
+    drive(&mut runner, |_, actions| {
+        let wanted = wanted?;
+        actions
+            .iter()
+            .find(|a| format!("{a:?}").contains(&format!("ObjectId({})", wanted.0)))
+            .cloned()
+    });
+    (
+        runner,
+        FumbleBoard {
+            victim,
+            aura,
+            their_sword,
+            my_sword,
+            hosts,
+        },
+    )
+}
+
+fn attached_host(runner: &GameRunner, id: ObjectId) -> Option<ObjectId> {
+    runner.state().objects[&id]
+        .attached_to
+        .and_then(|t| t.as_object())
+}
+
+#[test]
+fn fumble_moves_every_attachment_to_the_other_creature_under_your_control() {
+    let (runner, b) = fumble(1, 0, None);
+    let host = b.hosts[0];
+    assert_eq!(runner.state().objects[&b.victim].zone, Zone::Hand);
+    for att in [b.aura, b.their_sword, b.my_sword] {
+        let obj = &runner.state().objects[&att];
+        assert_eq!(obj.zone, Zone::Battlefield, "{} continua em jogo", obj.name);
+        assert_eq!(obj.controller, P0, "{} passa a ser de P0", obj.name);
+        assert_eq!(
+            attached_host(&runner, att),
+            Some(host),
+            "{} vai para a outra criatura",
+            obj.name
+        );
+    }
+}
+
+#[test]
+fn fumble_attaches_to_the_creature_chosen_on_resolution() {
+    let (runner, b) = fumble(1, 1, Some(1));
+    let chosen = b.hosts[1];
+    for att in [b.aura, b.their_sword, b.my_sword] {
+        assert_eq!(attached_host(&runner, att), Some(chosen));
+        assert_eq!(runner.state().objects[&att].controller, P0);
+    }
+    assert_eq!(attached_host(&runner, b.my_sword), Some(chosen));
+}
+
+/// Controle: sem outra criatura, nada é anexado; a Aura sem hospedeiro vai
+/// para o cemitério (CR 704.5m) e os Equipamentos ficam soltos sob controle
+/// de P0 (CR 704.5n).
+#[test]
+fn fumble_without_another_creature_leaves_equipment_unattached() {
+    let (runner, b) = fumble(0, 0, None);
+    assert_eq!(runner.state().objects[&b.victim].zone, Zone::Hand);
+    assert_eq!(runner.state().objects[&b.aura].zone, Zone::Graveyard);
+    for sword in [b.their_sword, b.my_sword] {
+        assert_eq!(runner.state().objects[&sword].zone, Zone::Battlefield);
+        assert_eq!(runner.state().objects[&sword].controller, P0);
+        assert_eq!(attached_host(&runner, sword), None);
+    }
+}

@@ -19247,6 +19247,16 @@ fn effect_references_tracked_set(effect: &Effect) -> bool {
             return true;
         }
     }
+    // CR 701.3a + CR 608.2c: an Attach's ATTACHMENT operand sits outside
+    // `target_filter()` (which exposes the host), so a plural "attach them"
+    // over the chain set (Fumble: "Gain control of all Auras and Equipment
+    // that were attached to it, then attach them to another creature") must
+    // be read here or the producer never publishes the set.
+    if let Effect::Attach { attachment, .. } = effect {
+        if filter_references_tracked_set(attachment) {
+            return true;
+        }
+    }
     // CR 608.2g: `FreeCastFromZones` carries its candidate filter in `filter`,
     // which `Effect::target_filter()` does not expose (the window offers casts
     // rather than selecting spell targets). Plargg and Nassari's "the other
@@ -20306,7 +20316,26 @@ fn affected_objects_from_events(
                 TargetRef::Player(_) => None,
             })
             .collect(),
-        Effect::GainControlAll { .. } | Effect::MutualGainControlAll { .. } => events
+        // CR 611.2c + CR 608.2c: a one-sided mass control change affects its
+        // whole population, including members its controller already
+        // controlled (those emit no `ControllerChanged`), so publish the
+        // resolver's own population after the changed members.
+        Effect::GainControlAll { target } => {
+            let mut members: Vec<ObjectId> = events
+                .iter()
+                .filter_map(|event| match event {
+                    GameEvent::ControllerChanged { object_id, .. } => Some(*object_id),
+                    _ => None,
+                })
+                .collect();
+            for id in gain_control::gain_control_all_population(state, ability, target) {
+                if !members.contains(&id) {
+                    members.push(id);
+                }
+            }
+            members
+        }
+        Effect::MutualGainControlAll { .. } => events
             .iter()
             .filter_map(|event| match event {
                 GameEvent::ControllerChanged { object_id, .. } => Some(*object_id),

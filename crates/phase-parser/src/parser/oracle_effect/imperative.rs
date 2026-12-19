@@ -10226,8 +10226,32 @@ pub(super) fn parse_utility_imperative_ast(
             // consumes it into an attachment OPERAND — `parse_attachment_anaphor`
             // ignores it and would still bind the singular `ParentTarget`, which is
             // exactly the wrong-operand shape this guard exists to prevent. The
-            // refusal therefore stands until a set-valued attachment operand exists.
+            // refusal therefore stands unless the previous instruction published
+            // the set "them" names (below).
             if parse_plural_attachment_anaphor(&attachment_text).is_ok() {
+                // CR 608.2c + CR 701.3a: when the previous instruction published
+                // the set it affected ("Gain control of all Auras and Equipment
+                // that were attached to it, then attach them to another
+                // creature", Fumble), "them" is that whole set — a determined
+                // attachment operand with no choice among it.
+                let host_is_targeted =
+                    nom_primitives::scan_contains(&target_text.to_ascii_lowercase(), "target ");
+                if ctx.prior_clause_publishes_tracked_set && !host_is_targeted {
+                    let (target, _target_rem) = parse_attach_recipient(&target_text, ctx);
+                    #[cfg(debug_assertions)]
+                    assert_no_compound_remainder(_target_rem, text);
+                    return Some(UtilityImperativeAst::Attach {
+                        attachment: TargetFilter::TrackedSet {
+                            id: crate::types::identifiers::TrackedSetId(0),
+                        },
+                        target,
+                        multi_target: None,
+                        selection: AttachSelection::AtResolution {
+                            count: AttachCardinality::All,
+                        },
+                        host_target: None,
+                    });
+                }
                 return Some(UtilityImperativeAst::AttachPluralAnaphor {
                     fragment: text.to_string(),
                 });

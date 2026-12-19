@@ -1292,6 +1292,11 @@ pub struct ParseContext {
     /// `chain_prior_controller_target(builder.clauses())`; `None` on every
     /// standalone parse.
     pub chain_prior_controller_target: Option<ControllerRef>,
+    /// CR 608.2c + CR 400.7: the nearest earlier clause of this chain
+    /// publishes the set of objects it affected (`GainControlAll`, a mass
+    /// move, …), so a plural attachment anaphor ("then attach them to another
+    /// creature", Fumble) names that set. `false` on every standalone parse.
+    pub prior_clause_publishes_tracked_set: bool,
     /// CR 601.2c + CR 608.2c: the object-target FILTER declared by the nearest
     /// EARLIER clause of this same effect chain — the antecedent a later
     /// clause's demonstrative anaphor ("that token", "that artifact") can name.

@@ -1278,7 +1278,11 @@ fn prompt_described_host_choice(
     match hosts.len() {
         0 => Ok(AttachPromptOutcome::Completed),
         1 => {
-            let mut bound = ability.clone();
+            // CR 107.1c + CR 608.2d: a determined attachment set ("attach them",
+            // Fumble) binds its live battlefield members exactly as the
+            // `Execute` path does, so a set member that has left the
+            // battlefield is never attached.
+            let mut bound = bind_determined_attachment_set(state, ability, attachment_filter);
             let host = state
                 .objects
                 .get(&hosts[0])

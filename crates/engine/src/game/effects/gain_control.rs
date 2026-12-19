@@ -362,16 +362,7 @@ pub fn resolve_all(
     // `resolved_object_filter` binds anaphoric scopes (e.g. `controller:
     // TargetPlayer`) from the ability before matching.
     let (boundary, matching) = instruction_boundary(state, ability, |state| {
-        let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
-        let ctx = crate::game::filter::FilterContext::from_ability(ability);
-        state
-            .battlefield
-            .iter()
-            .filter(|id| {
-                crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
-            })
-            .copied()
-            .collect()
+        gain_control_all_population(state, ability, target)
     });
 
     for obj_id in matching {
@@ -403,6 +394,31 @@ pub fn resolve_all(
     });
 
     Ok(())
+}
+
+/// CR 613.1b + CR 611.2c: the permanents a "gain control of all <filter>"
+/// instruction applies to — the single authority shared by the resolver and
+/// the tracked-set publisher. The published set is this population, not only
+/// the `ControllerChanged` events: a member the controller already controlled
+/// is still affected by the control effect and emits no event, yet it is one
+/// of the objects a following "them" names (Fumble: "Gain control of all Auras
+/// and Equipment that were attached to it, then attach them to another
+/// creature").
+pub(crate) fn gain_control_all_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
+        })
+        .copied()
+        .collect()
 }
 
 /// CR 613.1b + CR 608.2e: "You and <other> each gain control of all <filter>

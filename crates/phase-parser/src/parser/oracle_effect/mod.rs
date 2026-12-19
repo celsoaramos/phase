@@ -61659,6 +61659,10 @@ fn parse_effect_chain_ir_body(
             chain_prior_chosen_target: chain_prior_chosen_target_filter,
             chain_prior_targeted_player,
             chain_prior_controller_target: chain_prior_controller_target(builder.clauses()),
+            prior_clause_publishes_tracked_set: builder
+                .clauses()
+                .last()
+                .is_some_and(|clause| clause_publishes_tracked_set_from_resolution(&clause.parsed)),
             // CR 608.2c + CR 400.7: seed the zone published by an earlier
             // "choose card(s) in <zone>" producer so this chunk's "put those
             // cards onto the battlefield" anaphor binds its `TrackedSet` move to

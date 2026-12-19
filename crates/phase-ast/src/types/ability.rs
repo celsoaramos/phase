@@ -34887,6 +34887,11 @@ impl Effect {
         // permanents that changed hands, the antecedent of "those creatures"
         // (Reins of Power: "Those creatures gain haste until end of turn").
         || matches!(self, Effect::MutualGainControlAll { .. })
+        // CR 613.1b + CR 611.2c: a one-sided mass control change publishes the
+        // permanents it applies to (Fumble: "Gain control of all Auras and
+        // Equipment that were attached to it, then attach them to another
+        // creature").
+        || matches!(self, Effect::GainControlAll { .. })
         || matches!(
             self,
             Effect::PutCounter { .. }
