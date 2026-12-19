@@ -5203,16 +5203,30 @@ fn parse_subject_application_for(
         }
     }
 
-    // CR 608.2c: the definite "the creature" names the object the preceding
-    // instruction acted on — "You return that card to the battlefield … The
-    // creature is a Vampire in addition to its other types" (Drana, the Last
-    // Bloodchief) — the same parent-target binding `parse_target` gives it.
-    // Unlike "that creature" it never reaches back to a trigger's subject: the
-    // returned card, not the attacking source, is the creature meant.
-    if all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+    // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
+    // previously mentioned object in the same effect sequence. Strip "that " and parse
+    // the remainder as a type phrase. Covers all "that [type]" patterns generically.
+    // CR 608.2k: inside a trigger effect with no earlier object referent
+    // (no parent target, declared or chosen), the definite "the creature"
+    // names the object the trigger
+    // condition referred to, exactly like "that creature" (Pact Weapon:
+    // "Whenever equipped creature attacks, draw a card and reveal it. The
+    // creature gets +X/+X …"). With an earlier target in the chain it keeps
+    // the parent-target reading below.
+    let is_definite_creature = all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
         .parse(lower.as_str())
-        .is_ok()
-    {
+        .is_ok();
+    let definite_trigger_creature = is_definite_creature
+        && ctx.subject.is_some()
+        && !ctx.parent_target_available
+        && ctx.chain_declared_object_target.is_none()
+        && ctx.chain_prior_chosen_target.is_none();
+    // CR 608.2c: otherwise the definite "the creature" names the object the
+    // preceding instruction acted on — "You return that card to the
+    // battlefield … The creature is a Vampire in addition to its other types"
+    // (Drana, the Last Bloodchief) — the same parent-target binding
+    // `parse_target` gives it, never the trigger's subject.
+    if is_definite_creature && !definite_trigger_creature {
         return Some(SubjectApplication {
             affected: TargetFilter::ParentTarget,
             target: None,
@@ -5222,21 +5236,6 @@ fn parse_subject_application_for(
             player_anaphor: None,
         });
     }
-    // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
-    // previously mentioned object in the same effect sequence. Strip "that " and parse
-    // the remainder as a type phrase. Covers all "that [type]" patterns generically.
-    // CR 608.2k: inside a trigger effect with no earlier declared or chosen
-    // object, the definite "the creature" names the object the trigger
-    // condition referred to, exactly like "that creature" (Pact Weapon:
-    // "Whenever equipped creature attacks, draw a card and reveal it. The
-    // creature gets +X/+X …"). With an earlier target in the chain it keeps
-    // the parent-target reading below.
-    let definite_trigger_creature = ctx.subject.is_some()
-        && ctx.chain_declared_object_target.is_none()
-        && ctx.chain_prior_chosen_target.is_none()
-        && all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
-            .parse(lower.as_str())
-            .is_ok();
     let that_determiner = if definite_trigger_creature {
         Ok(("creature", ()))
     } else {
