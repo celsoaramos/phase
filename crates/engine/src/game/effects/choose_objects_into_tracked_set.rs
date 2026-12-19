@@ -68,6 +68,36 @@ pub fn resolve(
     let ctx = FilterContext::from_ability_with_controller(ability, chooser);
     let eligible = eligible_targets(state, &filter, &ctx, eligibility.as_ref());
 
+    // "<count> of them chosen at random" (Chaos Defiler; analogous to CR 701.9b's
+    // random discard): the game picks, so there is no prompt. The pick becomes
+    // the chain's fresh tracked set, exactly as a submitted selection does.
+    if let Some(ObjectSelectionCardinality::AtRandom { count }) = cardinality {
+        use rand::seq::IndexedRandom; // rand 0.9: `choose_multiple` on `[T]`.
+        let ids: Vec<crate::types::identifiers::ObjectId> = eligible
+            .iter()
+            .filter_map(|target| match target {
+                TargetRef::Object(id) => Some(*id),
+                TargetRef::Player(_) => None,
+            })
+            .collect();
+        let picked: Vec<_> = ids
+            .choose_multiple(
+                state
+                    .rng
+                    .draw(crate::types::game_state::RandomDraw::Outcome),
+                count as usize,
+            )
+            .copied()
+            .collect();
+        super::publish_fresh_tracked_set(state, picked);
+        events.push(GameEvent::EffectResolved {
+            kind: EffectKind::from(&ability.effect),
+            source_id: ability.source_id,
+            subject: None,
+        });
+        return Ok(());
+    }
+
     // CR 609.3: If a resolving effect asks for more objects than are
     // available, the player chooses all that are available. Publish an
     // achievable runtime range at this trust seam so every consumer (engine,
@@ -88,6 +118,10 @@ pub fn resolve(
         // objects, or zero.
         Some(ObjectSelectionCardinality::AnyNumber) => {
             (0, Some(u32::try_from(eligible.len()).unwrap_or(u32::MAX)))
+        }
+        // Handled above, before any prompt.
+        Some(ObjectSelectionCardinality::AtRandom { .. }) => {
+            unreachable!("a random pick never prompts")
         }
         None => {
             let available = u32::try_from(eligible.len()).unwrap_or(u32::MAX);

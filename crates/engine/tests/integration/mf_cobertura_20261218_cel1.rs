@@ -1,0 +1,939 @@
+//! Cobertura do motor, sessão manual de 18/12/2026 (bloco cel1). Cada correção
+//! tem um teste que joga a carta e um caso de controle.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+fn free() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+fn give_mana(runner: &mut GameRunner, player: usize, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[player].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+fn hand_size(runner: &GameRunner, player: PlayerId) -> usize {
+    runner.state().players[player.0 as usize].hand.len()
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+/// Passa a prioridade até a pilha esvaziar, respondendo às perguntas com a
+/// primeira ação legal.
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Khorvath's Fury — "For each player, choose friend or foe. Each friend discards
+// all cards from their hand, then draws that many cards plus one. Khorvath's Fury
+// deals damage to each foe equal to the number of cards in their hand."
+// ---------------------------------------------------------------------------
+
+const KHORVATHS_FURY: &str = "For each player, choose friend or foe. Each friend discards all cards from their hand, then draws that many cards plus one. Khorvath's Fury deals damage to each foe equal to the number of cards in their hand.";
+
+/// P0 (2 cartas na mão além da magia) e P1 (3 cartas). `p0_friend` diz quem é
+/// o amigo; o outro é o inimigo. Devolve (mão P0, vida P0, mão P1, vida P1).
+fn khorvaths_fury(p0_friend: bool) -> (usize, i32, usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4", "B5", "B6"]);
+    s.add_card_to_hand(P0, "Mão P0 1");
+    s.add_card_to_hand(P0, "Mão P0 2");
+    s.add_card_to_hand(P1, "Mão P1 1");
+    s.add_card_to_hand(P1, "Mão P1 2");
+    s.add_card_to_hand(P1, "Mão P1 3");
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Khorvath's Fury", false, KHORVATHS_FURY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { player, .. } => {
+                let friend = (player == P0) == p0_friend;
+                let choice = if friend { "friend" } else { "foe" };
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("rotula o jogador");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    (
+        hand_size(&runner, P0),
+        life(&runner, P0),
+        hand_size(&runner, P1),
+        life(&runner, P1),
+    )
+}
+
+/// Battlebond (amigo ou inimigo): o amigo descarta a mão (2) e compra 3; o
+/// inimigo leva dano igual às cartas na própria mão (3).
+#[test]
+fn khorvaths_fury_friend_refills_and_foe_takes_hand_size_damage() {
+    assert_eq!(khorvaths_fury(true), (3, 20, 3, 17));
+}
+
+/// Controle: trocando os rótulos, o oponente descarta 3 e compra 4, e quem
+/// conjurou leva 2 (a própria mão).
+#[test]
+fn khorvaths_fury_swapped_labels_swap_the_outcome() {
+    assert_eq!(khorvaths_fury(false), (2, 18, 4, 20));
+}
+
+// ---------------------------------------------------------------------------
+// Chaos Defiler — "Battle Cannon — When this creature enters or dies, for each
+// opponent, choose a nonland permanent that player controls. Destroy one of them
+// chosen at random."
+// ---------------------------------------------------------------------------
+
+const CHAOS_DEFILER: &str = "Trample\nBattle Cannon — When this creature enters or dies, for each opponent, choose a nonland permanent that player controls. Destroy one of them chosen at random.";
+
+/// Três jogadores. P1 e P2 têm um "Alvo" e um "Resto" cada. Ao entrar, P0
+/// escolhe o Alvo de cada oponente. Devolve (alvos destruídos, restos destruídos).
+fn chaos_defiler_enters(seed: u64) -> (usize, usize) {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let alvos = [
+        s.add_creature(P1, "Alvo de P1", 1, 1).id(),
+        s.add_creature(P2, "Alvo de P2", 1, 1).id(),
+    ];
+    let restos = [
+        s.add_creature(P1, "Resto de P1", 1, 1).id(),
+        s.add_creature(P2, "Resto de P2", 1, 1).id(),
+    ];
+    let defiler = s
+        .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, defiler), "conjura");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| alvos.contains(id))
+                    .expect("o Alvo do oponente é escolhível");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe o Alvo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            // A ordem em que os oponentes são percorridos não importa aqui.
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let gone = |ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| !runner.state().battlefield.contains(id))
+            .count()
+    };
+    (gone(&alvos), gone(&restos))
+}
+
+/// CR 701.8a: das duas permanentes escolhidas, exatamente uma é destruída, ao
+/// acaso; as não escolhidas ficam. Várias sementes cobrem os dois sorteios.
+#[test]
+fn chaos_defiler_destroys_exactly_one_chosen_permanent() {
+    for seed in 0..6 {
+        assert_eq!(chaos_defiler_enters(seed), (1, 0), "semente {seed}");
+    }
+}
+
+/// Controle: o sorteio não é fixo — entre as sementes, cada oponente perde o
+/// seu Alvo pelo menos uma vez.
+#[test]
+fn chaos_defiler_random_pick_varies_between_opponents() {
+    const P2: PlayerId = PlayerId(2);
+    let mut lost = std::collections::HashSet::new();
+    for seed in 0..12 {
+        let mut s = GameScenario::new_n_player(3, seed);
+        s.at_phase(Phase::PreCombatMain);
+        let a1 = s.add_creature(P1, "Alvo de P1", 1, 1).id();
+        let a2 = s.add_creature(P2, "Alvo de P2", 1, 1).id();
+        let defiler = s
+            .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        assert!(try_cast(&mut runner, defiler), "conjura");
+        resolve_stack(&mut runner);
+        for (who, id) in [(P1, a1), (P2, a2)] {
+            if !runner.state().battlefield.contains(&id) {
+                lost.insert(who);
+            }
+        }
+    }
+    assert_eq!(lost.len(), 2, "{lost:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Capricious Hellraiser — "When this creature enters, exile three cards at random
+// from your graveyard. Choose a noncreature, nonland card from among them and
+// copy it. You may cast the copy without paying its mana cost."
+// ---------------------------------------------------------------------------
+
+const CAPRICIOUS_HELLRAISER: &str = "This spell costs {3} less to cast if you have nine or more cards in your graveyard.\nFlying\nWhen this creature enters, exile three cards at random from your graveyard. Choose a noncreature, nonland card from among them and copy it. You may cast the copy without paying its mana cost.";
+
+/// O cemitério de P0 tem exatamente três cartas (as três são exiladas): uma
+/// criatura, um terreno e, com `with_sorcery`, uma mágica "Draw two cards." (no
+/// lugar de outra criatura). Devolve (mão de P0, cartas de P0 no exílio).
+fn capricious_hellraiser(with_sorcery: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    s.add_creature_to_graveyard(P0, "Criatura no cemitério", 2, 2);
+    s.add_land_to_graveyard(P0, "Terreno no cemitério");
+    if with_sorcery {
+        s.add_spell_to_graveyard(P0, "Divinação", false)
+            .from_oracle_text("Draw two cards.");
+    } else {
+        s.add_creature_to_graveyard(P0, "Outra criatura", 1, 1);
+    }
+    let hellraiser = s
+        .add_creature_to_hand_from_oracle(P0, "Capricious Hellraiser", 4, 4, CAPRICIOUS_HELLRAISER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hellraiser), "conjura");
+    resolve_stack(&mut runner);
+    let exiled = runner
+        .state()
+        .exile
+        .iter()
+        .filter(|id| runner.state().objects[id].owner == P0)
+        .count();
+    (hand_size(&runner, P0), exiled)
+}
+
+/// CR 707.12: a única carta que não é criatura nem terreno entre as exiladas é
+/// copiada e a cópia é conjurada de graça: P0 compra duas.
+#[test]
+fn capricious_hellraiser_casts_a_copy_of_the_exiled_spell() {
+    assert_eq!(capricious_hellraiser(true), (2, 3));
+}
+
+/// Controle: sem mágica entre as exiladas, nada é copiado nem comprado.
+#[test]
+fn capricious_hellraiser_without_a_spell_copies_nothing() {
+    assert_eq!(capricious_hellraiser(false), (0, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Pia's Revolution — "Whenever a nontoken artifact is put into your graveyard
+// from the battlefield, return that card to your hand unless target opponent has
+// this enchantment deal 3 damage to them."
+// ---------------------------------------------------------------------------
+
+const PIAS_REVOLUTION: &str = "Whenever a nontoken artifact is put into your graveyard from the battlefield, return that card to your hand unless target opponent has this enchantment deal 3 damage to them.";
+
+/// P0 sacrifica um artefato com Pia's Revolution em jogo; o oponente alvo
+/// (P1) aceita ou não levar 3 de dano. Devolve (artefato na mão de P0, vida de
+/// P1).
+fn pias_revolution(opponent_takes_damage: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Pia's Revolution", PIAS_REVOLUTION);
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", "Sacrifice this artifact: You gain 1 life.")
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: relic,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("sacrifica a Relíquia");
+    let mut asked = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                asked = true;
+                runner
+                    .act(GameAction::PayUnlessCost {
+                        pay: opponent_takes_damage,
+                    })
+                    .expect("responde ao unless");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert!(asked, "o oponente alvo é perguntado");
+    let in_hand = runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Relíquia");
+    (in_hand, life(&runner, P1))
+}
+
+/// CR 118.12a: o oponente recusa o dano, então a carta volta para a mão.
+#[test]
+fn pias_revolution_returns_the_artifact_when_the_opponent_declines() {
+    assert_eq!(pias_revolution(false), (true, 20));
+}
+
+/// Controle: o oponente aceita os 3 de dano e o artefato fica no cemitério.
+#[test]
+fn pias_revolution_opponent_takes_three_to_keep_it_in_the_graveyard() {
+    assert_eq!(pias_revolution(true), (false, 17));
+}
+
+// ---------------------------------------------------------------------------
+// Shadow Kin — "At the beginning of your upkeep, each player mills three cards.
+// You may exile a creature card from among the cards milled this way. If you
+// do, this creature becomes a copy of that card, except it has this ability."
+// ---------------------------------------------------------------------------
+
+const SHADOW_KIN: &str = "Flash\nAt the beginning of your upkeep, each player mills three cards. You may exile a creature card from among the cards milled this way. If you do, this creature becomes a copy of that card, except it has this ability.";
+
+/// Responde aos prompts preferindo a ação que nomeia `wanted` e aceitando os
+/// "you may"; nos demais, a primeira ação legal.
+fn drive_preferring(runner: &mut GameRunner, wanted: ObjectId) {
+    let needle = format!("{wanted:?}");
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| {
+                        actions.iter().find(|a| {
+                            matches!(a, GameAction::DecideOptionalEffect { accept: true })
+                        })
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+/// O topo do grimório de P1 tem "Dragão" (criatura 5/5) quando `creature_milled`.
+/// Devolve (nome do Shadow Kin, poder, Dragão no exílio, ainda tem o gatilho).
+fn shadow_kin(creature_milled: bool) -> (String, i32, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    let dragon = if creature_milled {
+        s.add_creature_to_library_top(P1, "Dragão", 5, 5).id()
+    } else {
+        s.add_card_to_library_top(P1, "B0")
+    };
+    let kin = s
+        .add_creature_from_oracle(P0, "Shadow Kin", 3, 3, SHADOW_KIN)
+        .id();
+    let mut runner = s.build();
+    runner.pass_both_players();
+    drive_preferring(&mut runner, dragon);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let k = &runner.state().objects[&kin];
+    let keeps_trigger = k
+        .trigger_definitions
+        .iter_all()
+        .any(|e| e.definition.mode == engine::types::triggers::TriggerMode::Phase);
+    (
+        k.name.clone(),
+        k.power.unwrap_or_default(),
+        runner.state().objects[&dragon].zone == Zone::Exile,
+        keeps_trigger,
+    )
+}
+
+/// CR 701.17c + CR 707.9b: a criatura moída é exilada e o Shadow Kin vira cópia
+/// dela, mantendo o gatilho de manutenção.
+#[test]
+fn shadow_kin_becomes_a_copy_of_the_exiled_milled_creature() {
+    assert_eq!(shadow_kin(true), ("Dragão".to_string(), 5, true, true));
+}
+
+/// Controle: sem criatura entre as moídas, nada é exilado e ele segue igual.
+#[test]
+fn shadow_kin_without_a_milled_creature_stays_itself() {
+    assert_eq!(
+        shadow_kin(false),
+        ("Shadow Kin".to_string(), 3, false, true)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The Three Seasons — "III — Choose three cards in each graveyard. Their owners
+// shuffle those cards into their libraries."
+// ---------------------------------------------------------------------------
+
+const THE_THREE_SEASONS: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI \u{2014} Mill three cards.\nII \u{2014} Return up to two target snow permanent cards from your graveyard to your hand.\nIII \u{2014} Choose three cards in each graveyard. Their owners shuffle those cards into their libraries.";
+
+/// Dispara o capítulo III com `mine`/`theirs` cartas nos cemitérios de P0/P1.
+/// Devolve (cemitério P0, grimório P0, cemitério P1, grimório P1) ao final.
+fn three_seasons_chapter_three(mine: usize, theirs: usize) -> (usize, usize, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    for i in 0..mine {
+        s.add_land_to_graveyard(P0, &format!("Terreno P0 {i}"));
+    }
+    for i in 0..theirs {
+        s.add_land_to_graveyard(P1, &format!("Terreno P1 {i}"));
+    }
+    let saga = s
+        .add_creature(P0, "The Three Seasons", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(THE_THREE_SEASONS)
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .unwrap()
+            .counters
+            .insert(engine::types::counter::CounterType::Lore, 2);
+        state.turn_number = 2;
+        state.active_player = P0;
+        state.phase = Phase::Upkeep;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    runner.advance_to_phase_collecting_events(Phase::PreCombatMain);
+    drive_preferring(&mut runner, saga);
+    let st = runner.state();
+    (
+        st.players[0].graveyard.len(),
+        st.players[0].library.len(),
+        st.players[1].graveyard.len(),
+        st.players[1].library.len(),
+    )
+}
+
+/// CR 101.4 + CR 701.24c: três cartas de cada cemitério voltam ao grimório do
+/// dono; um cemitério com menos de três entrega todas.
+#[test]
+fn the_three_seasons_shuffles_three_cards_from_each_graveyard() {
+    // O cemitério de P0 também recebe a saga sacrificada depois do III, e o
+    // grimório de P0 perde a carta da etapa de compra (4 - 1 + 3).
+    assert_eq!(three_seasons_chapter_three(5, 2), (3, 6, 0, 6));
+}
+
+/// Controle: cemitérios vazios do oponente não impedem a escolha nos demais, e
+/// nada além das três escolhidas sai do cemitério de P0.
+#[test]
+fn the_three_seasons_moves_only_the_chosen_cards() {
+    assert_eq!(three_seasons_chapter_three(4, 0), (2, 6, 0, 4));
+}
+
+// ---------------------------------------------------------------------------
+// Drana, the Last Bloodchief — "Whenever Drana attacks, defending player
+// chooses a nonlegendary creature card in your graveyard. You return that card
+// to the battlefield with an additional +1/+1 counter on it. The creature is a
+// Vampire in addition to its other types."
+// ---------------------------------------------------------------------------
+
+const DRANA: &str = "Flying\nWhenever Drana attacks, defending player chooses a nonlegendary creature card in your graveyard. You return that card to the battlefield with an additional +1/+1 counter on it. The creature is a Vampire in addition to its other types.";
+
+/// Drana ataca P1. O cemitério de P0 tem uma lenda e, se `with_candidate`, um
+/// "Zumbi" comum. Devolve (zona do Zumbi ou da lenda, marcadores +1/+1, é
+/// Vampiro, quem escolheu).
+fn drana(with_candidate: bool) -> (Zone, u32, bool, Vec<PlayerId>) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let legend = s
+        .add_creature_to_graveyard(P0, "Lenda", 4, 4)
+        .as_legendary()
+        .id();
+    let zombie = with_candidate.then(|| s.add_creature_to_graveyard(P0, "Zumbi", 2, 2).id());
+    let drana = s
+        .add_creature_from_oracle(P0, "Drana, the Last Bloodchief", 4, 2, DRANA)
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&drana).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(drana, AttackTarget::Player(P1))])
+        .expect("Drana ataca");
+    let mut choosers = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            wf => {
+                choosers.extend(wf.acting_player());
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions.first().cloned().expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let watched = zombie.unwrap_or(legend);
+    let obj = &runner.state().objects[&watched];
+    (
+        obj.zone,
+        obj.counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.card_types.subtypes.iter().any(|t| t == "Vampire"),
+        choosers,
+    )
+}
+
+/// CR 508.5 + CR 608.2d: o jogador defensor escolhe a carta; ela volta com um
+/// marcador +1/+1 e vira Vampiro.
+#[test]
+fn drana_returns_the_defenders_pick_as_a_vampire_with_a_counter() {
+    let (zone, counters, vampire, choosers) = drana(true);
+    assert_eq!((zone, counters, vampire), (Zone::Battlefield, 1, true));
+    assert_eq!(choosers, vec![P1]);
+}
+
+/// Controle: uma criatura lendária não é escolhível, então nada volta.
+#[test]
+fn drana_never_returns_a_legendary_creature() {
+    let (zone, counters, vampire, _) = drana(false);
+    assert_eq!((zone, counters, vampire), (Zone::Graveyard, 0, false));
+}
+
+// ---------------------------------------------------------------------------
+// Chandra Ablaze — [−7]: Cast any number of red instant and/or sorcery cards
+// from your graveyard without paying their mana costs.
+// ---------------------------------------------------------------------------
+
+const CHANDRA_ABLAZE: &str = "[+1]: Discard a card. If a red card is discarded this way, Chandra deals 4 damage to any target.\n[−2]: Each player discards their hand, then draws three cards.\n[−7]: Cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs.";
+
+/// Ativa o −7 com uma mágica azul no cemitério e, se `with_red`, também um
+/// instantâneo vermelho. Cada mágica compra uma carta; devolve quantas cartas
+/// P0 ganhou na mão e a zona final da mágica azul.
+fn chandra_ablaze_ultimate(with_red: bool) -> (usize, Zone) {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let costly = |shard| ManaCost::Cost {
+        shards: vec![shard, shard],
+        generic: 2,
+    };
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let chandra = s
+        .add_planeswalker_from_oracle(P0, "Chandra Ablaze", "Chandra", 7, CHANDRA_ABLAZE)
+        .id();
+    if with_red {
+        s.add_spell_to_graveyard(P0, "Faísca", true)
+            .with_mana_cost(costly(ManaCostShard::Red))
+            .with_color(vec![ManaColor::Red])
+            .from_oracle_text("Draw a card.");
+    }
+    let blue = s
+        .add_spell_to_graveyard(P0, "Estudo Azul", false)
+        .with_mana_cost(costly(ManaCostShard::Blue))
+        .with_color(vec![ManaColor::Blue])
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: chandra,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Prefere conjurar tudo o que for oferecido, inclusive a azul.
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{blue:?}")))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("selection: Some("))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) - before,
+        runner.state().objects[&blue].zone,
+    )
+}
+
+/// CR 105.2 + CR 118.9: o −7 conjura de graça o instantâneo vermelho do
+/// cemitério (compra 1); a mágica azul não é elegível.
+#[test]
+fn chandra_ablaze_ultimate_casts_only_red_spells_for_free() {
+    assert_eq!(chandra_ablaze_ultimate(true), (1, Zone::Graveyard));
+}
+
+/// Controle: só com a mágica azul no cemitério, nada é conjurado.
+#[test]
+fn chandra_ablaze_ultimate_ignores_non_red_cards() {
+    assert_eq!(chandra_ablaze_ultimate(false), (0, Zone::Graveyard));
+}
+
+// ---------------------------------------------------------------------------
+// Intellect Devourer — Body Thief: play lands and cast spells from among cards
+// exiled with it, spending mana as though it were mana of any color.
+// ---------------------------------------------------------------------------
+
+const INTELLECT_DEVOURER: &str = "Devour Intellect — When this creature enters, each opponent exiles a card from their hand until this creature leaves the battlefield.\nBody Thief — You may play lands and cast spells from among cards exiled with this creature. If you cast a spell this way, you may spend mana as though it were mana of any color to cast it.";
+
+/// P0 conjura o Devourer; P1 exila da mão um feitiço vermelho de {R}. Com só
+/// {U} na reserva, P0 tenta conjurar `stolen` (a carta exilada pelo Devourer)
+/// ou, se `false`, um feitiço vermelho que já estava no exílio por outro meio.
+/// Devolve se a conjuração foi aceita e quantas cartas P0 ganhou na mão.
+fn intellect_devourer(stolen: bool) -> (bool, usize) {
+    use engine::types::mana::{ManaColor, ManaCostShard};
+    let red = || ManaCost::Cost {
+        shards: vec![ManaCostShard::Red],
+        generic: 0,
+    };
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let devourer = s
+        .add_creature_to_hand_from_oracle(P0, "Intellect Devourer", 2, 2, INTELLECT_DEVOURER)
+        .with_mana_cost(free())
+        .id();
+    let from_hand = s
+        .add_spell_to_hand(P1, "Faísca Roubada", false)
+        .with_mana_cost(red())
+        .with_color(vec![ManaColor::Red])
+        .from_oracle_text("Draw a card.")
+        .id();
+    let elsewhere = s
+        .add_spell_to_exile(P1, "Faísca Alheia", false)
+        .with_mana_cost(red())
+        .with_color(vec![ManaColor::Red])
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, devourer), "conjura o Devourer");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&from_hand].zone, Zone::Exile);
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    let before = hand_size(&runner, P0);
+    let cast = try_cast(&mut runner, if stolen { from_hand } else { elsewhere });
+    resolve_stack(&mut runner);
+    (cast, hand_size(&runner, P0) - before)
+}
+
+/// CR 609.4b + CR 406.6: a carta exilada pelo Devourer é conjurada por P0
+/// pagando {R} com {U}.
+#[test]
+fn intellect_devourer_casts_the_stolen_card_with_any_color() {
+    assert_eq!(intellect_devourer(true), (true, 1));
+}
+
+/// Controle: uma carta exilada por outro meio não entra na permissão.
+#[test]
+fn intellect_devourer_ignores_cards_exiled_otherwise() {
+    assert_eq!(intellect_devourer(false), (false, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Pyxis of Pandemonium — each player exiles their top card face down; later
+// each player turns those cards face up and puts the permanent cards among
+// them onto the battlefield.
+// ---------------------------------------------------------------------------
+
+const PYXIS: &str = "{T}: Each player exiles the top card of their library face down.\n{7}, {T}, Sacrifice this artifact: Each player turns face up all cards they own exiled with this artifact, then puts all permanent cards among them onto the battlefield.";
+
+/// Topo de P0: uma criatura. Topo de P1: uma criatura ou, se `false`, um
+/// feitiço. Usa o {T} e depois o {7}, {T}, sacrifique. Devolve, para a carta
+/// de P0 e a de P1: (zona, controlador, virada para baixo).
+fn pyxis(p1_creature: bool) -> [(Zone, PlayerId, bool); 2] {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let pyxis = s
+        .add_artifact_from_oracle(P0, "Pyxis of Pandemonium", PYXIS)
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mine = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let theirs = if p1_creature {
+        s.add_creature_to_library_top(P1, "Lobo", 3, 3).id()
+    } else {
+        s.add_spell_to_library_top(P1, "Feitiço", false).id()
+    };
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyxis,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o {T}");
+    resolve_stack(&mut runner);
+    for id in [mine, theirs] {
+        let obj = &runner.state().objects[&id];
+        assert_eq!(
+            (obj.zone, obj.face_down),
+            (Zone::Exile, true),
+            "{}",
+            obj.name
+        );
+    }
+    runner.state_mut().objects.get_mut(&pyxis).unwrap().tapped = false;
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 7]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pyxis,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o {7}");
+    resolve_stack(&mut runner);
+    [mine, theirs].map(|id| {
+        let obj = &runner.state().objects[&id];
+        (obj.zone, obj.controller, obj.face_down)
+    })
+}
+
+/// CR 406.3a + CR 110.2a: cada criatura exilada vira para cima e entra sob o
+/// controle do seu dono.
+#[test]
+fn pyxis_puts_each_players_permanent_cards_onto_the_battlefield() {
+    assert_eq!(
+        pyxis(true),
+        [
+            (Zone::Battlefield, P0, false),
+            (Zone::Battlefield, P1, false)
+        ]
+    );
+}
+
+/// Controle: o feitiço vira para cima mas fica no exílio.
+#[test]
+fn pyxis_leaves_nonpermanent_cards_in_exile_face_up() {
+    assert_eq!(
+        pyxis(false),
+        [(Zone::Battlefield, P0, false), (Zone::Exile, P1, false)]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Custodi Squire — Will of the council: each player votes for an artifact,
+// creature, or enchantment card in your graveyard; the winners return to hand.
+// ---------------------------------------------------------------------------
+
+const CUSTODI_SQUIRE: &str = "Flying\nWill of the council — When this creature enters, starting with you, each player votes for an artifact, creature, or enchantment card in your graveyard. Return each card with the most votes or tied for most votes to your hand.";
+
+/// P0 conjura o Custodi Squire com um instantâneo no cemitério e, se
+/// `with_creature`, também uma criatura. Devolve a zona final de cada carta
+/// do cemitério (criatura, se houver; instantâneo) e quantos votos foram
+/// pedidos.
+fn custodi_squire(with_creature: bool) -> (Option<Zone>, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let squire = s
+        .add_creature_to_hand_from_oracle(P0, "Custodi Squire", 3, 3, CUSTODI_SQUIRE)
+        .with_mana_cost(free())
+        .id();
+    let creature = with_creature.then(|| s.add_creature_to_graveyard(P0, "Urso", 2, 2).id());
+    let instant = s.add_spell_to_graveyard(P0, "Raio", true).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, squire), "conjura o Squire");
+    let mut votes = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            wf => {
+                if format!("{wf:?}").starts_with("Vote") {
+                    votes += 1;
+                }
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let zone = |id: ObjectId| runner.state().objects[&id].zone;
+    (creature.map(zone), zone(instant), votes)
+}
+
+/// CR 701.38b: os dois jogadores votam na criatura do cemitério, e ela volta
+/// para a mão.
+#[test]
+fn custodi_squire_returns_the_voted_creature_card() {
+    assert_eq!(custodi_squire(true), (Some(Zone::Hand), Zone::Graveyard, 2));
+}
+
+/// Controle: um instantâneo não é candidato, então não há votação.
+#[test]
+fn custodi_squire_never_offers_an_instant() {
+    assert_eq!(custodi_squire(false), (None, Zone::Graveyard, 0));
+}
+
+// ---------------------------------------------------------------------------
+// Aluren — Any player may cast creature spells with mana value 3 or less
+// without paying their mana costs and as though they had flash.
+// ---------------------------------------------------------------------------
+
+const ALUREN: &str = "Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash.";
+
+/// Aluren está com P0. Na fase principal de P0, P1 (sem mana) recebe a
+/// prioridade e tenta conjurar da mão uma criatura de valor de mana `mv`.
+/// Devolve se a conjuração foi aceita e a zona final da criatura.
+fn aluren(mv: u32) -> (bool, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Aluren", ALUREN);
+    let creature = s
+        .add_creature_to_hand(P1, "Fera", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: mv - 1,
+        })
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "P1 recebe a prioridade: {:?}",
+        runner.state().waiting_for
+    );
+    let cast = try_cast(&mut runner, creature);
+    resolve_stack(&mut runner);
+    (cast, runner.state().objects[&creature].zone)
+}
+
+/// CR 601.2b + CR 601.3b + CR 109.5: o oponente conjura de graça, no turno
+/// de P0, uma criatura de valor de mana 3.
+#[test]
+fn aluren_lets_any_player_cast_a_small_creature_free_at_instant_speed() {
+    assert_eq!(aluren(3), (true, Zone::Battlefield));
+}
+
+/// Controle: valor de mana 4 fica de fora (e P1 não tem mana).
+#[test]
+fn aluren_does_not_cover_mana_value_four() {
+    assert_eq!(aluren(4), (false, Zone::Hand));
+}

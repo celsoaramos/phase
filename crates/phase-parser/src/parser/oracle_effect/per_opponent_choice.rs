@@ -23,10 +23,10 @@ use crate::parser::oracle_ir::context::ParseContext;
 use crate::parser::oracle_ir::effect_chain::{ClauseDisposition, ClausePlacement, EffectChainIr};
 use crate::parser::oracle_nom::error::OracleError;
 use crate::types::ability::{
-    ChoiceRepetition, ChoiceResultSide, ContinuousModification, ControllerRef, CopyChooseScope,
-    Effect, InstructionResultRead, PerPlayerScope, PlayerFilter, RelativeTurnOrderAnchor,
-    TargetFilter, TurnOrderAnchor, TypeFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
-    ZoneOwner,
+    AbilityDefinition, AbilityKind, ChoiceRepetition, ChoiceResultSide, ContinuousModification,
+    ControllerRef, CopyChooseScope, Effect, InstructionResultRead, ObjectSelectionCardinality,
+    PerPlayerScope, PlayerFilter, RelativeTurnOrderAnchor, TargetFilter, TurnOrderAnchor,
+    TypeFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneOwner,
 };
 use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
@@ -168,6 +168,20 @@ fn destroy_chosen_set(lower: &str) -> Option<(ChosenSetQuantity, ChosenSetNoun)>
     .map(|(_, reference)| reference)
 }
 
+/// "destroy one of them chosen at random" and nothing after it but terminal
+/// punctuation. "them" is the whole chosen set (every permanent chosen for every
+/// opponent).
+fn destroy_one_of_them_at_random(lower: &str) -> bool {
+    all_consuming((
+        tag::<_, _, E>("destroy one of them chosen at random"),
+        space0,
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
 /// "create a token that's a copy of one of those <plural noun>[, except
 /// <bodies>]" and nothing after it but terminal punctuation. The exception must
 /// read in full ([`become_copy_except::parse_except_clause_exact`]): a body the
@@ -205,6 +219,9 @@ enum ChosenSetContinuation {
     CopyOne {
         copy_modifications: Vec<ContinuousModification>,
     },
+    /// CR 701.8a: destroy one chosen permanent picked at random ("Destroy one
+    /// of them chosen at random", Chaos Defiler).
+    DestroyOneAtRandom,
 }
 
 /// Read a final clause's printed text as a supported continuation whose noun
@@ -217,6 +234,9 @@ fn supported_continuation(
     if let Some((quantity, noun)) = destroy_chosen_set(lower) {
         return (quantity == ChosenSetQuantity::Whole && implied(noun))
             .then_some(ChosenSetContinuation::DestroyAll);
+    }
+    if destroy_one_of_them_at_random(lower) {
+        return Some(ChosenSetContinuation::DestroyOneAtRandom);
     }
     let (noun, copy_modifications) = copy_one_of_chosen_set(lower)?;
     implied(noun).then_some(ChosenSetContinuation::CopyOne { copy_modifications })
@@ -860,6 +880,30 @@ pub(super) fn enforce_per_opponent_choice_tail(ir: &mut EffectChainIr) {
                 choose_scope: CopyChooseScope::Any,
             });
             clause.player_scope = Some(PlayerFilter::Controller);
+        }
+        Some(ChosenSetContinuation::DestroyOneAtRandom) => {
+            // CR 701.8a: the game picks one permanent of the chosen set at random
+            // (it becomes the chain's fresh tracked set) and destroys it.
+            let clause = &mut tail[0];
+            clause.reset_with_effect(Effect::ChooseObjectsIntoTrackedSet {
+                chooser: TargetFilter::Controller,
+                filter: TargetFilter::TrackedSet {
+                    id: TrackedSetId(0),
+                },
+                min: 1,
+                max: Some(1),
+                cardinality: Some(ObjectSelectionCardinality::AtRandom { count: 1 }),
+                eligibility: None,
+            });
+            clause.parsed.sub_ability = Some(Box::new(AbilityDefinition::new(
+                AbilityKind::Spell,
+                Effect::DestroyAll {
+                    target: TargetFilter::TrackedSet {
+                        id: TrackedSetId(0),
+                    },
+                    cant_regenerate: false,
+                },
+            )));
         }
         None => {
             for clause in tail.iter_mut() {

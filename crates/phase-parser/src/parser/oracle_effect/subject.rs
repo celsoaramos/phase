@@ -5203,6 +5203,25 @@ fn parse_subject_application_for(
         }
     }
 
+    // CR 608.2c: the definite "the creature" names the object the preceding
+    // instruction acted on — "You return that card to the battlefield … The
+    // creature is a Vampire in addition to its other types" (Drana, the Last
+    // Bloodchief) — the same parent-target binding `parse_target` gives it.
+    // Unlike "that creature" it never reaches back to a trigger's subject: the
+    // returned card, not the attacking source, is the creature meant.
+    if all_consuming(tag::<_, _, OracleError<'_>>("the creature"))
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(SubjectApplication {
+            affected: TargetFilter::ParentTarget,
+            target: None,
+            multi_target: None,
+            inherits_parent: true,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
     // CR 608.2c: "that creature/permanent/land" — anaphoric back-reference to a
     // previously mentioned object in the same effect sequence. Strip "that " and parse
     // the remainder as a type phrase. Covers all "that [type]" patterns generically.
@@ -10524,6 +10543,27 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             // subject (Dwarven Song et al.). Dispatched to the multi-target
             // branch in `parse_subject_application`.
             value((), tag("one or more ")),
+            // CR 608.2c: "the creature" is the definite anaphor for the object
+            // an earlier instruction named — "You return that card to the
+            // battlefield … The creature is a Vampire in addition to its other
+            // types" (Drana, the Last Bloodchief). `parse_target` binds it to
+            // the parent target, like "that creature". Only the bare noun
+            // followed by its verb: a qualified "the creature you control"
+            // names one of several declared targets, not the parent.
+            value(
+                (),
+                (
+                    tag("the creature "),
+                    peek(alt((
+                        tag("is "),
+                        tag("gets "),
+                        tag("gains "),
+                        tag("has "),
+                        tag("becomes "),
+                        tag("can"),
+                    ))),
+                ),
+            ),
         )),
         alt((
             value((), tag::<_, _, OracleError<'_>>("its owner ")),

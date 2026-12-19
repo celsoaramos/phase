@@ -1445,7 +1445,11 @@ fn is_blocked_by_cant_cast_spells_for(
             source,
             affected_players,
             expiry,
-            activity: ProhibitedActivity::CastOnlyMoreSpells { allowed, cast_before },
+            activity:
+                ProhibitedActivity::CastOnlyMoreSpells {
+                    allowed,
+                    cast_before,
+                },
         } = restriction
         else {
             return false;
@@ -9057,13 +9061,22 @@ fn cast_free_permission_from_source(
     source_id: ObjectId,
 ) -> Option<CastFrequency> {
     let src_obj = state.objects.get(&source_id)?;
-    if src_obj.controller != player {
-        return None;
-    }
     active_static_definitions(state, src_obj).find_map(|s| {
-        let StaticMode::CastFromHandFree { frequency, origin } = s.mode else {
+        let StaticMode::CastFromHandFree {
+            frequency,
+            origin,
+            ref grantee,
+        } = s.mode
+        else {
             return None;
         };
+        // CR 109.5 + CR 601.2b: "you may cast" is the source controller's
+        // permission; "any player may cast" (Aluren) is every player's.
+        if !crate::game::static_abilities::prohibition_scope_matches_player(
+            grantee, player, source_id, state,
+        ) {
+            return None;
+        }
         // CR 601.2b: Skip if this source's once-per-turn slot was already used.
         if frequency == CastFrequency::OncePerTurn
             && state.hand_cast_free_permissions_used.contains(&source_id)
@@ -9126,7 +9139,10 @@ fn transient_cast_free_permission(
         }
         for modification in &tce.modifications {
             let ContinuousModification::AddStaticMode {
-                mode: StaticMode::CastFromHandFree { frequency, origin },
+                mode:
+                    StaticMode::CastFromHandFree {
+                        frequency, origin, ..
+                    },
             } = modification
             else {
                 continue;
@@ -25698,11 +25714,18 @@ pub fn hand_cast_free_candidates_with_probe(
         iter_cast_free_permission_source_ids(state)
             .filter_map(|src_id| {
                 let src_obj = state.objects.get(&src_id)?;
-                if src_obj.controller != player {
-                    return None;
-                }
                 active_static_definitions(state, src_obj).find_map(|s| match s.mode {
-                    StaticMode::CastFromHandFree { frequency, origin } => {
+                    // CR 109.5 + CR 601.2b: only a player the permission names.
+                    StaticMode::CastFromHandFree { ref grantee, .. }
+                        if !crate::game::static_abilities::prohibition_scope_matches_player(
+                            grantee, player, src_id, state,
+                        ) =>
+                    {
+                        None
+                    }
+                    StaticMode::CastFromHandFree {
+                        frequency, origin, ..
+                    } => {
                         if frequency == CastFrequency::OncePerTurn
                             && state.hand_cast_free_permissions_used.contains(&src_id)
                         {

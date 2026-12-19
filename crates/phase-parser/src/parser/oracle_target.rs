@@ -5348,7 +5348,10 @@ fn parse_type_phrase_folding_unbound<'a>(
         // CR 608.2c: the negated relative clause "that aren't of a type chosen
         // this way" (Harsh Mercy) keeps every creature sharing NO answer.
         if let Ok((rest, negated)) = alt((
-            value(false, tag::<_, _, OracleError<'_>>("of a type chosen this way")),
+            value(
+                false,
+                tag::<_, _, OracleError<'_>>("of a type chosen this way"),
+            ),
             value(true, tag("that aren't of a type chosen this way")),
             value(true, tag("that are not of a type chosen this way")),
         ))
@@ -11162,7 +11165,10 @@ pub(crate) fn parse_shared_quality(
         value(SharedQuality::Name, tag("name")),
         value(SharedQuality::ManaValue, tag("mana values")),
         value(SharedQuality::ManaValue, tag("mana value")),
-        value(SharedQuality::ManaCost, alt((tag("mana costs"), tag("mana cost")))),
+        value(
+            SharedQuality::ManaCost,
+            alt((tag("mana costs"), tag("mana cost"))),
+        ),
         value(SharedQuality::Power, tag("powers")),
         value(SharedQuality::Power, tag("power")),
         value(SharedQuality::Toughness, tag("toughnesses")),
@@ -30152,6 +30158,7 @@ mod tests {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::OncePerTurn,
                 origin: CastFreeOrigin::Hand,
+                grantee: crate::types::statics::ProhibitionScope::Controller,
             }
         );
         assert_eq!(permission.affected, Some(expected("Robot")));
@@ -32158,4 +32165,3 @@ mod protection_quality_tests {
         );
     }
 }
-

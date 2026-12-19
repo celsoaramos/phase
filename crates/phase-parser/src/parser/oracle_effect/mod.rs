@@ -34003,8 +34003,15 @@ fn replace_target_with_parent(effect: &mut Effect) {
             .iter()
             .any(|p| matches!(p, FilterProp::SameNameAsParentTarget)) => {}
         // CR 607.2a: an already bound linked exile pile is the antecedent, not the parent's target.
+        // CR 608.2c: so is a typed "[from] among them" set — collapsing it to
+        // the parent's target would drop its type filter.
         Effect::ChangeZone { target, .. } | Effect::ChangeZoneAll { target, .. }
-            if !matches!(target, TargetFilter::SelfRef | TargetFilter::ExiledBySource)
+            if !matches!(
+                target,
+                TargetFilter::SelfRef
+                    | TargetFilter::ExiledBySource
+                    | TargetFilter::TrackedSetFiltered { caused_by: None, .. }
+            )
                 && !target_filter_has_explicit_object_constraints(target) =>
         {
             *target = TargetFilter::ParentTarget;
@@ -39210,6 +39217,16 @@ fn lower_subject_predicate_ast_body(
                         _ => {}
                     }
                 }
+                // CR 508.5 + CR 608.2d: "defending player chooses a nonlegendary
+                // creature card in your graveyard" (Drana, the Last Bloodchief) —
+                // the defending player makes the choice from the zone the clause
+                // names.
+                if let (None, TargetFilter::DefendingPlayer { reading }) =
+                    (&subject.target, &affected)
+                {
+                    *chooser = ZoneChoiceChooser::DefendingPlayer { reading: *reading };
+                    return clause;
+                }
                 if subject.target.is_none()
                     && matches!(
                         &affected,
@@ -44198,8 +44215,24 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
 /// class is not Invoke-Calamity-only.
 fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)> {
     type E<'a> = OracleError<'a>;
-    let instant = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant));
-    let sorcery = || TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery));
+    // CR 105.2 + CR 118.9: an optional color adjective narrows every candidate
+    // ("cast any number of red instant and/or sorcery cards from your
+    // graveyard" — Chandra Ablaze).
+    let (input, color) = opt(terminated(
+        crate::types::text_grammar::parse_color_property,
+        tag::<_, _, E>(" "),
+    ))
+    .parse(input)
+    .ok()?;
+    let typed = |type_filter: Option<TypeFilter>| {
+        let typed = type_filter.map_or_else(TypedFilter::default, TypedFilter::new);
+        TargetFilter::Typed(match &color {
+            Some(prop) => typed.properties(vec![prop.clone()]),
+            None => typed,
+        })
+    };
+    let instant = || typed(Some(TypeFilter::Instant));
+    let sorcery = || typed(Some(TypeFilter::Sorcery));
     let both = || TargetFilter::Or {
         filters: vec![instant(), sorcery()],
     };
@@ -44223,11 +44256,16 @@ fn parse_free_cast_candidate_filter(input: &str) -> Option<(&str, TargetFilter)>
     // than by this filter. Consumes the noun itself, plurals first; the zone
     // tail's leading-space tag is the word-boundary check, so anything else
     // fails closed back to the tail-branch refusal.
+    let any = if color.is_some() {
+        typed(None)
+    } else {
+        TargetFilter::Any
+    };
     alt((
-        value(TargetFilter::Any, tag::<_, _, E>("spells")),
-        value(TargetFilter::Any, tag("spell")),
-        value(TargetFilter::Any, tag("cards")),
-        value(TargetFilter::Any, tag("card")),
+        value(any.clone(), tag::<_, _, E>("spells")),
+        value(any.clone(), tag("spell")),
+        value(any.clone(), tag("cards")),
+        value(any, tag("card")),
     ))
     .parse(input)
     .ok()
@@ -50880,7 +50918,7 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     }
 }
 
-fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
+pub(crate) fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
     fn rewrite_condition(condition: &mut AbilityCondition) {
         match condition {
             AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
@@ -51489,14 +51527,24 @@ fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
 /// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
 /// copy of the chosen card, whose "N times" belongs to the copy. Split the
 /// conjunction into two sentences so each reaches its own reader.
+/// "Choose a noncreature, nonland card from among them and copy it" (Capricious
+/// Hellraiser) is the same pair over the cards the previous instruction moved.
 fn split_choose_exiled_and_copy(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let (_, (head, _)) =
-        nom_primitives::split_once_on(lower.as_str(), " exiled this way and copy it").ok()?;
+    let (anchor, head) = [
+        (" exiled this way", " exiled this way and copy it"),
+        (" from among them", " from among them and copy it"),
+    ]
+    .into_iter()
+    .find_map(|(anchor, needle)| {
+        nom_primitives::split_once_on(lower.as_str(), needle)
+            .ok()
+            .map(|(_, (head, _))| (anchor, head))
+    })?;
     let (_, _) = take_until::<_, _, OracleError<'_>>("choose ")
         .parse(head)
         .ok()?;
-    let at = head.len() + " exiled this way".len();
+    let at = head.len() + anchor.len();
     Some(format!(
         "{}. Copy{}",
         &text[..at],
@@ -53917,8 +53965,9 @@ fn rewrite_choose_tracked_set_exclusion(def: &mut AbilityDefinition) {
 /// `Not(InTrackedSet)`. This deliberately does NOT fire for other bare "choose
 /// N X" shapes — e.g. "Choose up to one creature. Destroy the rest." (a
 /// `TrackedSet`-anaphor complement the runtime models differently) or "Choose
-/// three cards in each graveyard" (a zone selection) — so those honest
-/// `Unimplemented` heads are left untouched rather than mis-converted.
+/// three cards in each graveyard" (a zone selection, lowered on its own to
+/// `ChooseFromZone`) — so those heads are left untouched rather than
+/// mis-converted.
 fn maybe_convert_choose_head_into_tracked_set(def: &mut AbilityDefinition) {
     // The discriminators are the gates below — `tag("choose ")`,
     // `parse_choose_object_selection_filter`, the lifted `multi_target` and the
@@ -62241,6 +62290,7 @@ fn parse_effect_chain_ir_body(
         ctx.stamped_delayed_chosen_player = saved_suffix_stamp;
         let mut clause = clause;
         bind_unless_pay_damage_event_context_amount(&clause.effect, unless_pay.as_mut());
+        bind_object_anaphor_past_declared_unless_payer(&mut clause, unless_pay.as_ref(), ctx);
         if inherited_compound_owner_seed.is_some() {
             // CR 608.2c: every inherited owner instruction needs an announced
             // object, including a shuffle after a conditionally skipped draw.
@@ -65390,9 +65440,12 @@ fn try_parse_put_zone_change_parts(
             // the milled/those-cards noun must NOT be fed to `parse_target`.
             // The selection set is bound at resolution via the sentinel
             // `TrackedSetId(0)`.
+            // The bare " among them" ("put all permanent cards among them onto
+            // the battlefield" — Pyxis of Pandemonium) is the same anaphor; it
+            // is tried last so a "from among …" phrase keeps its own cut.
             let from_among_anaphor = ["from among those cards", "from among them"]
                 .iter()
-                .chain(["from among the milled cards"].iter())
+                .chain(["from among the milled cards", " among them"].iter())
                 .find_map(|phrase| {
                     take_until::<_, _, OracleError<'_>>(*phrase)
                         .parse(before.lower)
@@ -66308,6 +66361,35 @@ fn parse_unless_discard_hand_cost(after_unless: &str) -> Option<AbilityCost> {
     })
 }
 
+/// CR 115.1 + CR 608.2c: an unless clause that declares its payer as a target
+/// ("unless target opponent has ~ deal 3 damage to them", Pia's Revolution)
+/// gives the ability a player target, but that player is never the antecedent
+/// of the instruction's own object anaphor ("return that card"). Inside a
+/// trigger, that anaphor names the object the trigger event moved, so it binds
+/// to the triggering object instead of the declared player.
+#[inline(never)]
+fn bind_object_anaphor_past_declared_unless_payer(
+    clause: &mut ParsedEffectClause,
+    unless_pay: Option<&UnlessPayModifier>,
+    ctx: &ParseContext,
+) {
+    let declared_player_payer = unless_pay.is_some_and(|modifier| {
+        matches!(
+            &modifier.payer,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.is_empty() && typed.properties.is_empty()
+        )
+    });
+    if !ctx.in_trigger || !declared_player_payer {
+        return;
+    }
+    if let Some(target) = clause.effect.target_filter_mut() {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::TriggeringSource;
+        }
+    }
+}
+
 /// CR 118.12a: Tail of "deal N damage to them" unless-cost alternatives.
 fn parse_deal_damage_to_them_tail(input: &str) -> Option<()> {
     all_consuming(terminated(
@@ -66350,6 +66432,18 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
         ),
         value(TargetFilter::Player, tag("that player has ")),
         value(TargetFilter::Player, tag("that opponent has ")),
+        // CR 115.1 + CR 118.12a: a payer declared as a target inside the
+        // unless clause (Pia's Revolution: "unless target opponent has this
+        // enchantment deal 3 damage to them"), same shape as the "target
+        // opponent pays" arm of `parse_resolution_unless_payer`.
+        value(
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+            tag("target opponent has "),
+        ),
+        value(
+            TargetFilter::Typed(TypedFilter::default()),
+            tag("target player has "),
+        ),
     ))
     .parse(after_unless)
     .ok()?;

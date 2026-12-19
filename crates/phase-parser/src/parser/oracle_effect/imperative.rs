@@ -1969,14 +1969,10 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
 
 /// CR 701.9a + CR 608.2c: whether an "all <noun>" discard can carry this parsed
 /// noun filter. Two parsed shapes are refused (fail closed):
-/// - a noun that names a zone ("all cards from their hand", Khorvath's Fury): a
+/// - a noun that names a zone ("all cards from their graveyard"): a
 ///   discard's pool is always the discarding player's hand (CR 701.9a), so the
-///   zone restates the whole-hand instruction rather than filtering the hand.
-///   Accepting it here would be wrong, not merely misplaced: the printed
-///   instruction sits under a per-player friend-or-foe fan-out, and this arm
-///   establishes neither which player discards under that fan-out nor how the
-///   following "draws that many cards" reads the discarded count, so a lowered
-///   discard would claim semantics nothing here backs;
+///   zone is not a filter of the hand (the whole-hand form "all cards from
+///   their hand" is read earlier, in the whole-hand arm);
 /// - a mana-value comparison over an `Anaphoric` / `Demonstrative` object
 ///   referent ("cards with that spell's mana value"): after a reveal of a
 ///   one-card hand the earlier-instruction referent (CR 608.2c) is the revealed
@@ -2970,9 +2966,13 @@ pub(super) fn parse_targeted_action_ast(
             };
         // Strip "all the cards in " / "all cards in " prefix compositionally for
         // patterns like "discard all the cards in your hand" / "discards all cards in their hand".
+        // CR 701.9a: "discards all cards from their hand" (Khorvath's Fury) is
+        // the same whole-hand instruction — a discard's pool is always the
+        // discarding player's hand.
         let after_discard = alt((
             tag::<_, _, OracleError<'_>>("all the cards in "),
             tag("all cards in "),
+            tag("all cards from "),
         ))
         .parse(after_discard)
         .map(|(rest, _)| rest)
@@ -6699,6 +6699,18 @@ pub(super) fn parse_choose_ast(
         return Some(ast);
     }
 
+    // CR 608.2c + CR 608.2d: "choose a noncreature, nonland card from among
+    // them" (Capricious Hellraiser) — pick from the chain's tracked set.
+    if let Some(ast) = try_parse_choose_typed_card_from_among_them(lower) {
+        return Some(ast);
+    }
+
+    // CR 101.4 + CR 608.2c: "choose three cards in each graveyard" (The Three
+    // Seasons) — N cards from every graveyard of the population.
+    if let Some(ast) = try_parse_choose_count_cards_in_each_zone(lower) {
+        return Some(ast);
+    }
+
     // CR 701.20a + CR 608.2c: "choose one of the revealed [<type>] cards" —
     // the reveal-pool choose anaphor (Dance, Pathetic Marionette). The pool is
     // the chain's tracked set (the cards a preceding reveal revealed this
@@ -7691,6 +7703,96 @@ fn try_parse_choose_exiled_card_with_counter(lower: &str) -> Option<ChooseImpera
 /// negated) type covers the attested class (Koh's "creature card", Plargg's
 /// "nonland card"); multi-type qualifiers ("artifact creature card") are not
 /// yet attested.
+/// CR 608.2c + CR 608.2d: "[you ]choose a[n] <type> card from among them" —
+/// a one-card choice from exactly the cards the preceding instruction moved
+/// (the chain's tracked set, `ZoneChoiceCandidateSource::Tracked`: no fallback
+/// to the zone at large when that instruction moved nothing). The qualifier is
+/// either the shared single-type form or a comma list of negated types
+/// ("a noncreature, nonland card" — CR 205.2b: neither type), as in Capricious
+/// Hellraiser: "exile three cards at random from your graveyard. Choose a
+/// noncreature, nonland card from among them and copy it."
+fn try_parse_choose_typed_card_from_among_them(lower: &str) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    fn negated_type(input: &str) -> OracleResult<'_, TypeFilter> {
+        map(
+            preceded(
+                tag::<_, _, E>("non"),
+                crate::parser::oracle_nom::target::parse_type_filter_word,
+            ),
+            |tf| TypeFilter::Non(Box::new(tf)),
+        )
+        .parse(input)
+    }
+    let negated_list = map(
+        terminated(
+            nom::multi::separated_list1(tag::<_, _, E>(", "), negated_type),
+            tag(" card"),
+        ),
+        Some,
+    );
+    let (_, card_type) = all_consuming(nom::sequence::delimited(
+        (
+            alt((tag::<_, _, E>("you choose "), tag("choose "))),
+            alt((tag("an "), tag("a "))),
+        ),
+        alt((
+            negated_list,
+            map(parse_choose_card_type_qualifier, |tf| tf.map(|tf| vec![tf])),
+        )),
+        (tag(" from among them"), opt(tag("."))),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(ChooseImperativeAst::FromZone {
+        count: 1,
+        zones: vec![Zone::Exile],
+        zone_owner: ZoneOwner::AllOwners,
+        filter: card_type.map_or(TargetFilter::Any, |types| {
+            TargetFilter::Typed(TypedFilter {
+                type_filters: types,
+                ..TypedFilter::default()
+            })
+        }),
+        chooser: Chooser::Controller,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+    })
+}
+
+/// CR 101.4 + CR 608.2c: "choose N cards in each [opponent's] <zone>" — the
+/// controller picks N cards from every zone of the population, one owner after
+/// another; a zone holding fewer than N cards gives up all of them (CR 609.3).
+/// The picks accumulate into the chain's tracked set, which the following
+/// instruction ("Their owners shuffle those cards into their libraries")
+/// consumes. Only the per-player `Each` owner is admitted: a single named zone
+/// is the one-card `try_parse_choose_from_zone` shape.
+fn try_parse_choose_count_cards_in_each_zone(lower: &str) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    let (_, (_, count, _, (zone_owner, zones), _)) = all_consuming((
+        alt((tag::<_, _, E>("you choose "), tag("choose "))),
+        nom_primitives::parse_number,
+        preceded(tag(" "), alt((tag("cards "), tag("card ")))),
+        parse_choose_zone_connector,
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .ok()?;
+    if !matches!(zone_owner, ZoneOwner::Each(_)) {
+        return None;
+    }
+    Some(ChooseImperativeAst::FromZone {
+        count,
+        zones,
+        zone_owner,
+        filter: TargetFilter::Any,
+        chooser: Chooser::Controller,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Direct,
+    })
+}
+
 fn parse_choose_card_type_qualifier(input: &str) -> OracleResult<'_, Option<TypeFilter>> {
     let card_type_word = || {
         alt((
@@ -8794,6 +8896,16 @@ fn parse_choose_zone_connector(
                 preceded(tag("an opponent's "), parse_choose_zone_list),
                 |zones| (ZoneOwner::Opponent, zones),
             ),
+            // CR 101.4 + CR 608.2c: "in each [opponent's] graveyard" — one
+            // selection from every graveyard of the population, made by the
+            // controller in turn (The Three Seasons).
+            map(
+                preceded(tag("each opponent's "), parse_choose_zone_list),
+                |zones| (ZoneOwner::Each(PerPlayerScope::Opponents), zones),
+            ),
+            map(preceded(tag("each "), parse_choose_zone_list), |zones| {
+                (ZoneOwner::Each(PerPlayerScope::AllPlayers), zones)
+            }),
         )),
     )
     .parse(input)
@@ -13127,6 +13239,27 @@ pub(super) fn parse_shuffle_ast(
         return Some(ShuffleImperativeAst::ChangeZoneToLibrary {
             target: TargetFilter::ParentTarget,
             owner_library: true,
+        });
+    }
+    // CR 400.3 + CR 701.24c: "their owners shuffle those cards into their
+    // libraries" after a per-graveyard selection (The Three Seasons) — every
+    // chosen card goes to its owner's library and each such owner shuffles.
+    // "those cards" names the chain's accumulated selection (the tracked set),
+    // not declared targets.
+    if all_consuming((
+        tag::<_, _, OracleError<'_>>("their owners shuffle those cards into their libraries"),
+        opt(tag(".")),
+    ))
+    .parse(lower)
+    .is_ok()
+    {
+        return Some(ShuffleImperativeAst::TargetedChangeZoneToLibrary {
+            target: TargetFilter::TrackedSet {
+                id: crate::types::identifiers::TrackedSetId(0),
+            },
+            origin: None,
+            all: true,
+            multi_target: None,
         });
     }
     // Precedes the "library" gate below: the plural owners' phrase reads
@@ -18196,6 +18329,26 @@ pub(super) fn parse_imperative_family_ast(
             .parse(lower.trim())
             .is_ok();
             if matched {
+                return Some(ImperativeFamilyAst::TurnFaceUp {
+                    target: TargetFilter::ExiledBySource,
+                });
+            }
+
+            // CR 406.3a + CR 406.6: "each player turns face up all cards they
+            // own exiled with ~" (Pyxis of Pandemonium). Every card exiled with
+            // the source is owned by some player, so across the "each player"
+            // scope the turned set is the source's whole linked exile.
+            let each_owner_linked = all_consuming(terminated(
+                (
+                    alt((tag::<_, _, OracleError<'_>>("turns"), tag("turn"))),
+                    tag(" face up all cards they own exiled with ~"),
+                ),
+                opt(tag(".")),
+            ))
+            .parse(lower.trim())
+            .is_ok();
+            if each_owner_linked && ctx.relative_player_scope == Some(ControllerRef::ScopedPlayer)
+            {
                 return Some(ImperativeFamilyAst::TurnFaceUp {
                     target: TargetFilter::ExiledBySource,
                 });

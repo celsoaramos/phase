@@ -12733,6 +12733,7 @@ mod tests {
                     StaticDefinition::new(engine::types::statics::StaticMode::CastFromHandFree {
                         frequency: engine::types::statics::CastFrequency::Unlimited,
                         origin: engine::types::statics::CastFreeOrigin::Hand,
+                        grantee: engine::types::statics::ProhibitionScope::Controller,
                     })
                     .affected(TargetFilter::Any),
                 );

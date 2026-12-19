@@ -8881,6 +8881,19 @@ pub(super) fn handle_resolution_choice(
                         .pending
                         .chain
                         .set_optional_effect_performed_recursive(!chosen.is_empty());
+                    // CR 608.2c: an untargeted "you may exile a creature card from
+                    // among them. If you do, ~ becomes a copy of that card" (Shadow
+                    // Kin) names the chosen card with "that card". The pick is a
+                    // resolution choice, not a declared target, so the parent walk
+                    // has nothing to propagate: bind the continuation's anaphor to
+                    // the selection, as the Dig keep does.
+                    if matches!(effect_kind, EffectKind::ChangeZone)
+                        && !chosen.is_empty()
+                        && frame.pending.chain.targets.is_empty()
+                        && effects::ability_refs_parent_target(&frame.pending.chain)
+                    {
+                        bind_dig_continuation_targets(&mut frame.pending.chain, &chosen);
+                    }
                 }
             }
 

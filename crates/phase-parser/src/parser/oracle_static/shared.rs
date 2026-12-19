@@ -3408,6 +3408,53 @@ fn parse_nth_spell_cost_and_flash(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(vec![cost, flash])
 }
 
+/// CR 601.2b + CR 601.3b: Split "<subject> may cast <filter> without paying
+/// their mana costs and as though they had flash" into the free-cast
+/// permission (parsed by its single authority,
+/// `try_parse_cast_free_permission`) and a `CastWithFlash` over the same
+/// spells. The flash grant follows the permission's grantee: every player's
+/// spells for "any player may cast" (Aluren), the controller's for "you may
+/// cast".
+fn parse_free_cast_with_flash_rider(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    let (rest, head) = take_until::<_, _, OracleError<'_>>(" and as though they had flash")
+        .parse(tp.lower)
+        .ok()?;
+    (
+        tag::<_, _, OracleError<'_>>(" and as though they had flash"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+    let (head_tp, _) = tp.split_at(head.len());
+    let free_text = format!("{}.", head_tp.original);
+    let free =
+        super::restriction::try_parse_cast_free_permission(&free_text, &free_text.to_lowercase())?;
+    let StaticMode::CastFromHandFree { grantee, .. } = &free.mode else {
+        return None;
+    };
+    let filter = free.affected.clone()?;
+    let flash_affected = match grantee {
+        ProhibitionScope::AllPlayers => filter,
+        ProhibitionScope::Controller => {
+            super::keyword_grant::apply_spell_keyword_subject_constraints(
+                filter,
+                None,
+                None,
+                Vec::new(),
+            )
+        }
+        ProhibitionScope::Opponents | ProhibitionScope::EnchantedCreatureController => {
+            return None;
+        }
+    };
+    let flash = StaticDefinition::new(StaticMode::CastWithFlash)
+        .affected(flash_affected)
+        .description(tp.original.to_string())
+        .active_zones(vec![Zone::Battlefield]);
+    Some(vec![free.description(tp.original.to_string()), flash])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -3432,6 +3479,13 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         ) {
             return vec![a, b];
         }
+    }
+
+    // CR 601.2b + CR 601.3b: "<subject> may cast <filter> without paying their
+    // mana costs and as though they had flash" (Aluren) — a free-cast
+    // permission and a flash timing permission over the same spells.
+    if let Some(defs) = parse_free_cast_with_flash_rider(&tp) {
+        return defs;
     }
 
     // CR 613.4c: "<subject> gets +A/+B. If it's a <subtype>, it gets +C/+D

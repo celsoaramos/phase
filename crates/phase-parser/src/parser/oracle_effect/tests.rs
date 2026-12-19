@@ -30214,6 +30214,7 @@ fn effect_emblem_tamiyo_field_researcher_hand_free_cast() {
                     StaticMode::CastFromHandFree {
                         frequency: CastFrequency::Unlimited,
                         origin: CastFreeOrigin::Hand,
+                        grantee: crate::types::statics::ProhibitionScope::Controller,
                     }
                 ),
                 "expected CastFromHandFree static, got {:?}",
@@ -66336,10 +66337,11 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
             "you may cast any number of target cards of the other type from your graveyard",
         ),
         // A quantified pool whose noun Branch 2 could not type: the bare `Any`
-        // fallback would grant a cast of every card in every zone.
+        // fallback would grant a cast of every card in every zone. (Synthetic:
+        // a supertype adjective the free-cast candidate grammar does not read.)
         (
-            "Chandra Ablaze",
-            "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
+            "legendary pool",
+            "cast any number of legendary instant and/or sorcery cards from your graveyard without paying their mana costs",
         ),
     ] {
         let effect = parse_effect(text);
@@ -66348,6 +66350,29 @@ fn an_untyped_cast_target_fails_closed_and_a_typed_one_lowers() {
         };
         assert_eq!(gap, CAST_TARGET_UNTYPED_GAP, "{name}");
     }
+
+    // CR 105.2 + CR 118.9: a color adjective narrows every candidate type of
+    // the free-cast window (Chandra Ablaze).
+    let effect = parse_effect(
+        "cast any number of red instant and/or sorcery cards from your graveyard without paying their mana costs",
+    );
+    let red = |type_filter| {
+        TargetFilter::Typed(
+            TypedFilter::new(type_filter).properties(vec![FilterProp::HasColor {
+                color: crate::types::mana::ManaColor::Red,
+            }]),
+        )
+    };
+    let Effect::FreeCastFromZones { filter, zones, .. } = &effect else {
+        panic!("Chandra Ablaze: expected a free-cast window, got {effect:?}");
+    };
+    assert_eq!(
+        *filter,
+        TargetFilter::Or {
+            filters: vec![red(TypeFilter::Instant), red(TypeFilter::Sorcery)]
+        }
+    );
+    assert_eq!(*zones, vec![Zone::Graveyard]);
 
     // CR 608.2g + CR 118.9: The Great Synthesis III — the free, uncapped
     // hand-cast window (`FreeCastFromZones { count: None }`), not the untyped
@@ -86255,6 +86280,7 @@ fn a_leading_duration_promotes_a_free_hand_cast_to_a_player_permission() {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: crate::types::statics::ProhibitionScope::Controller,
             }
         ),
         "CR 601.2b: \"you may cast spells\" prints no per-turn cap and names the hand \
@@ -114721,9 +114747,8 @@ fn card_name_characteristic_record_gates_the_all_discard() {
 /// cannot represent stay explicit gaps with their base description. Hint of
 /// Insanity's hand-relative pairing and Nebuchadnezzar's revealed subset fail in the
 /// noun grammar, and Noxious Vapors's "all other" fails the `not(tag("other "))`
-/// guard; Khorvath's Fury's "all cards from their hand" parses as a noun but names a
-/// zone, so the arm's representability check refuses it. Semantics remain
-/// unsupported.
+/// guard. Semantics remain unsupported. (Khorvath's Fury's "all cards from their
+/// hand" is the whole-hand discard, read before this arm.)
 #[test]
 fn discard_all_unrepresentable_nouns_stay_gaps() {
     type RevealGapCase<'a> = (&'a str, &'a str, &'a [&'a str], &'a str);
@@ -114773,7 +114798,9 @@ fn discard_all_unrepresentable_nouns_stay_gaps() {
         );
     }
 
-    // Khorvath's Fury (verbatim) reaches the arm through its friend-or-foe split.
+    // Khorvath's Fury (verbatim): "discards all cards from their hand" is the
+    // whole-hand instruction (CR 701.9a), read before the noun arm, so the friend
+    // branch discards the labeled player's hand.
     let fury = parse_oracle_text(
         "For each player, choose friend or foe. Each friend discards all cards from their hand, then draws that many cards plus one. Khorvath's Fury deals damage to each foe equal to the number of cards in their hand.",
         "Khorvath's Fury",
@@ -114793,24 +114820,21 @@ fn discard_all_unrepresentable_nouns_stay_gaps() {
             fury.abilities[0].effect
         );
     };
-    // REACH-GUARD: the friend branch exists, and its first node is the discard
-    // clause, so the clause reached the discard grammar.
     assert_eq!(choices, &["friend".to_string(), "foe".to_string()]);
-    assert_eq!(
-        per_choice_effect[0].effect.unimplemented_description(),
-        Some("discard all cards from their hand"),
+    assert!(
+        matches!(
+            &*per_choice_effect[0].effect,
+            Effect::Discard {
+                count: QuantityExpr::Ref {
+                    qty: QuantityRef::HandSize {
+                        player: PlayerScope::ScopedPlayer
+                    }
+                },
+                ..
+            }
+        ),
         "{:#?}",
         per_choice_effect[0]
-    );
-    let mut every = Vec::new();
-    for branch in per_choice_effect {
-        collect_defs(branch, &mut every);
-    }
-    assert!(
-        !every
-            .iter()
-            .any(|d| matches!(&*d.effect, Effect::Discard { .. })),
-        "{every:#?}"
     );
     // The noun itself parses — it is the zone refusal, not the noun grammar, that
     // keeps the clause a gap.

@@ -217,7 +217,8 @@ pub fn resolve(
             | ZoneChoiceChooser::Opponent
             | ZoneChoiceChooser::OwningPlayer
             | ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. }
-            | ZoneChoiceChooser::DeclaredPlayer { .. } => None,
+            | ZoneChoiceChooser::DeclaredPlayer { .. }
+            | ZoneChoiceChooser::DefendingPlayer { .. } => None,
         };
         let mut cursor = PerPlayerCursor {
             prior_choices: Default::default(),
@@ -1238,7 +1239,9 @@ fn per_player_order_chooser(
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => None,
         // No per-player producer announces a player for its choice.
-        ZoneChoiceChooser::DeclaredPlayer { .. } => None,
+        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
+            None
+        }
     }
 }
 
@@ -1611,7 +1614,9 @@ fn advance_per_player_iteration(
         ZoneChoiceChooser::Opponent => Some(base_maker),
         // A single-pool reciprocal consumer, never a per-player population.
         ZoneChoiceChooser::ImmediatePriorSelectedCardOwner { .. } => Some(base_maker),
-        ZoneChoiceChooser::DeclaredPlayer { .. } => Some(base_maker),
+        ZoneChoiceChooser::DeclaredPlayer { .. } | ZoneChoiceChooser::DefendingPlayer { .. } => {
+            Some(base_maker)
+        }
     };
     let cursor = PerPlayerCursor {
         prior_choices,
@@ -3003,6 +3008,23 @@ fn resolve_chooser(
                     )
                 },
             )
+        }
+        // CR 508.5 + CR 608.2d: the defending player, read through the single
+        // `ControllerRef` attack-relation authority. No defending player (the
+        // source left combat with no captured trigger context) offers no choice.
+        ZoneChoiceChooser::DefendingPlayer { reading } => {
+            crate::game::filter::controller_ref_player(
+                state,
+                ability.source_id,
+                Some(ability.controller),
+                Some(ability),
+                &crate::types::ability::ControllerRef::DefendingPlayer { reading },
+            )
+            .ok_or_else(|| {
+                EffectError::MissingParam(
+                    "ChooseFromZone defending-player chooser names no player".to_string(),
+                )
+            })
         }
     }
 }
