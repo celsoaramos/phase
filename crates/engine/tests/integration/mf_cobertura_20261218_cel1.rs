@@ -2908,3 +2908,62 @@ fn monoxa_gains_keywords_by_the_die_result() {
         "{seen:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The Horus Heresy — capítulo I: "For each opponent, gain control of up to one
+// target nonlegendary creature that player controls for as long as this Saga
+// remains on the battlefield."
+// ---------------------------------------------------------------------------
+
+const THE_HORUS_HERESY: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — For each opponent, gain control of up to one target nonlegendary creature that player controls for as long as this Saga remains on the battlefield.\nII — Draw a card for each creature you control but don't own.\nIII — Starting with you, each player chooses a creature. Destroy each creature chosen this way.";
+
+/// P0 conjura a saga mirando a criatura de P1 (lendária se `legendary`); se
+/// `saga_leaves`, a saga sai do campo depois. Devolve o controlador final.
+fn horus_heresy(legendary: bool, saga_leaves: bool) -> PlayerId {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_spell_to_hand(P0, "The Horus Heresy", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(free())
+        .from_oracle_text(THE_HORUS_HERESY)
+        .id();
+    let breaker = s
+        .add_spell_to_hand_from_oracle(P0, "Rompe", true, "Destroy target enchantment.")
+        .with_mana_cost(free())
+        .id();
+    let theirs = {
+        let mut b = s.add_creature(P1, "Capitão", 3, 3);
+        if legendary {
+            b.as_legendary();
+        }
+        b.id()
+    };
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, saga));
+    drive_preferring(&mut runner, theirs);
+    if saga_leaves {
+        runner.cast(breaker).target_object(saga).resolve();
+        resolve_stack(&mut runner);
+    }
+    runner.state().objects[&theirs].controller
+}
+
+/// CR 714.2b + CR 611.2b: o capítulo I toma a criatura não lendária do oponente.
+#[test]
+fn horus_heresy_chapter_one_takes_an_opponents_creature() {
+    assert_eq!(horus_heresy(false, false), P0);
+}
+
+/// CR 611.2b: o controle dura enquanto a saga estiver no campo.
+#[test]
+fn horus_heresy_control_ends_when_the_saga_leaves() {
+    assert_eq!(horus_heresy(false, true), P1);
+}
+
+/// Controle: uma criatura lendária não pode ser o alvo.
+#[test]
+fn horus_heresy_cannot_take_a_legendary_creature() {
+    assert_eq!(horus_heresy(true, false), P1);
+}
