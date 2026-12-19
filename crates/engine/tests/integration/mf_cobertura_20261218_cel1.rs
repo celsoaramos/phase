@@ -2179,3 +2179,86 @@ fn phyrexian_ingester_without_an_imprint_stays_three_three() {
 // of them." (também Krovikan Sorcerer e Casting of Bones: "draw N cards, then
 // discard one of them")
 // ---------------------------------------------------------------------------
+
+const SOLDEVI_SAGE: &str = "{T}, Sacrifice two lands: Draw three cards, then discard one of them.";
+
+/// P0 tem uma carta antiga na mão e três no topo do grimório. Ativa a carta e
+/// responde ao descarte com a primeira opção. Devolve (opções do descarte,
+/// cartas compradas, carta antiga, zona da carta antiga, mão final).
+fn draw_then_discard(text: &str) -> (Vec<ObjectId>, Vec<ObjectId>, ObjectId, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sage = s
+        .add_creature_from_oracle(P0, "Soldevi Sage", 1, 1, text)
+        .id();
+    for i in 0..2 {
+        s.add_land(P0, &format!("Terreno {i}"));
+    }
+    let old = s.add_card_to_hand(P0, "Velha");
+    let drawn: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_card_to_library_top(P0, &format!("Topo {i}")))
+        .collect();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: sage,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::DiscardChoice { cards, .. } => {
+                offered = cards.clone();
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("descarta");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let old_zone = runner.state().objects[&old].zone;
+    (offered, drawn, old, old_zone, hand_size(&runner, P0))
+}
+
+#[test]
+fn soldevi_sage_discards_one_of_the_three_drawn_cards() {
+    let (mut offered, mut drawn, old, old_zone, hand) = draw_then_discard(SOLDEVI_SAGE);
+    offered.sort_by_key(|id| id.0);
+    drawn.sort_by_key(|id| id.0);
+    assert_eq!(
+        offered, drawn,
+        "só as cartas compradas podem ser descartadas"
+    );
+    assert!(!offered.contains(&old));
+    assert_eq!(old_zone, Zone::Hand);
+    assert_eq!(hand, 3, "a antiga mais duas das compradas");
+}
+
+/// Controle: "discard a card" deixa qualquer carta da mão como opção.
+#[test]
+fn draw_then_discard_a_card_offers_the_whole_hand() {
+    let (offered, _drawn, old, _zone, hand) =
+        draw_then_discard("{T}, Sacrifice two lands: Draw three cards, then discard a card.");
+    assert!(offered.contains(&old), "a carta antiga também é opção");
+    assert_eq!(offered.len(), 4);
+    assert_eq!(hand, 3);
+}
+
+// ---------------------------------------------------------------------------
+// Apocalypse Hydra — "This creature enters with X +1/+1 counters on it. If X is
+// 5 or more, it enters with an additional X +1/+1 counters on it."
+// ---------------------------------------------------------------------------

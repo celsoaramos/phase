@@ -2956,6 +2956,30 @@ pub(super) fn parse_targeted_action_ast(
                 target: TargetFilter::ParentTarget,
             });
         }
+        // CR 701.9a + CR 608.2c: "discard one of them" after an instruction that
+        // put cards into the hand ("draw three cards, then discard one of them")
+        // names the cards that instruction moved: the discarding player chooses
+        // N of those cards still in their hand. The pool is the moved cards
+        // (`LastZoneChanged`), narrowed by the discard to the hand.
+        if let Ok((_, count)) = all_consuming(terminated(
+            nom_primitives::parse_number,
+            alt((
+                tag::<_, _, OracleError<'_>>(" of them"),
+                tag(" of those cards"),
+            )),
+        ))
+        .parse(after_discard.trim_end_matches(['.', ',']).trim_end())
+        {
+            return Some(TargetedImperativeAst::Discard {
+                count: QuantityExpr::Fixed {
+                    value: count as i32,
+                },
+                random: false,
+                up_to: false,
+                unless_filter: None,
+                filter: Some(TargetFilter::LastZoneChanged),
+            });
+        }
         let random = discard_is_random(after_discard);
         // CR 701.9b: Detect "up to" prefix for optional partial discard.
         let (after_discard, up_to) =
@@ -29573,6 +29597,47 @@ mod tests {
                 })
             ),
             "expected DiscardCard(ParentTarget) for 'discard it', got {result:?}"
+        );
+    }
+
+    /// CR 701.9a + CR 608.2c: "discard N of them" chooses among the cards the
+    /// preceding instruction moved, not any card in hand.
+    #[test]
+    fn parse_discard_n_of_them_reads_the_moved_cards() {
+        for (text, n) in [
+            ("discard one of them", 1),
+            ("discard two of them.", 2),
+            ("discard one of those cards", 1),
+        ] {
+            let lower = text.to_lowercase();
+            let result = parse_targeted_action_ast(text, &lower, &mut ParseContext::default());
+            assert!(
+                matches!(
+                    &result,
+                    Some(TargetedImperativeAst::Discard {
+                        count: QuantityExpr::Fixed { value },
+                        random: false,
+                        up_to: false,
+                        unless_filter: None,
+                        filter: Some(TargetFilter::LastZoneChanged),
+                    }) if *value == n
+                ),
+                "{text}: got {result:?}"
+            );
+        }
+        // Control: a plain count discard keeps the whole hand as its pool.
+        let text = "discard one card";
+        let lower = text.to_lowercase();
+        let result = parse_targeted_action_ast(text, &lower, &mut ParseContext::default());
+        assert!(
+            !matches!(
+                &result,
+                Some(TargetedImperativeAst::Discard {
+                    filter: Some(TargetFilter::LastZoneChanged),
+                    ..
+                })
+            ),
+            "got {result:?}"
         );
     }
 
