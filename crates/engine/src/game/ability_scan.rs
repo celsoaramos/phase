@@ -13817,9 +13817,8 @@ mod tests {
     /// Raw-iter MASS reads (`GainActivatedAbilitiesOfTarget`, `BecomeCopy`) are still
     /// census in the `effect_census_role` oracle, so soundness holds. Bounded raw-iter
     /// / O(1) reads are deliberately kept OUT of `CLASSIFIED` so the set-equality stays
-    /// over the idiom-matched files: `vote.rs` (`votes_per_session_for` is snapshotted
-    /// at session start) and `switch_pt.rs` (O(1) `state.battlefield.contains()` over
-    /// the effect's own `ids`). Their variants correctly RELAX in the oracle.
+    /// over the idiom-matched files: `switch_pt.rs` (O(1) `state.battlefield.contains()`
+    /// over the effect's own `ids`). Its variant correctly RELAXes in the oracle.
     ///
     /// NON-VACUITY: (i) deleting/adding any file in `CLASSIFIED` makes
     /// `matched != curated`; (ii) reverting a census-tag drops the variant from the
@@ -13952,6 +13951,13 @@ mod tests {
                 false,
                 "CopyTokenOf source_filter is scanned as a live census by its own scan_effect \
                  arm, not through the census tag",
+            ),
+            (
+                "vote.rs",
+                false,
+                "bounded candidate enumeration: one Vote's candidates are drawn from the \
+                 zone its filter names (CR 701.38b) and snapshotted for that vote; \
+                 votes_per_session_for is fixed at session start",
             ),
         ];
 
