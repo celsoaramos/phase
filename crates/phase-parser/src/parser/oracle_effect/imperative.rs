@@ -6289,31 +6289,39 @@ fn try_parse_choose_counter_on_target(rest: &str) -> Option<ChooseImperativeAst>
 /// to rewrite to the discarding player, exactly as the sibling "discard their
 /// hand" path does.
 fn parse_choose_discard_rest_of_hand(text: &str, lower: &str) -> Option<TargetedImperativeAst> {
-    let (hand_owner, _) = nom_on_lower(text, lower, |input| {
-        let (input, _) = tag("choose").parse(input)?;
-        let (input, _) = opt(tag("s")).parse(input)?;
-        let (input, _) = tag(" a card in ").parse(input)?;
-        let (input, hand_owner) = alt((
-            value(PlayerScope::Controller, tag("your hand")),
-            value(PlayerScope::Target, tag("their hand")),
-            value(PlayerScope::Target, tag("his or her hand")),
-        ))
-        .parse(input)?;
+    let ((kept, hand_owner), _) = nom_on_lower(text, lower, |input| {
+        let (input, keepers) = parse_choose_hand_keepers(input)?;
         let (input, _) = tag(" and discard").parse(input)?;
         let (input, _) = opt(tag("s")).parse(input)?;
         let (input, _) = tag(" the rest").parse(input)?;
         let (input, _) = opt(tag(".")).parse(input)?;
         let (input, _) = eof.parse(input)?;
-        Ok((input, hand_owner))
+        Ok((input, keepers))
     })?;
+    let hand_size = QuantityExpr::Ref {
+        qty: QuantityRef::HandSize { player: hand_owner },
+    };
+    // CR 107.1b: the cards not kept, floored at 0 — a printed count keeps the
+    // canonical `Offset` form; a variable count ("X cards") subtracts the
+    // resolved amount.
+    let discarded = match kept {
+        QuantityExpr::Fixed { value } => QuantityExpr::Offset {
+            inner: Box::new(hand_size),
+            offset: -value,
+        },
+        kept => QuantityExpr::Sum {
+            exprs: vec![
+                hand_size,
+                QuantityExpr::Multiply {
+                    factor: -1,
+                    inner: Box::new(kept),
+                },
+            ],
+        },
+    };
     Some(TargetedImperativeAst::Discard {
         count: QuantityExpr::ClampMin {
-            inner: Box::new(QuantityExpr::Offset {
-                inner: Box::new(QuantityExpr::Ref {
-                    qty: QuantityRef::HandSize { player: hand_owner },
-                }),
-                offset: -1,
-            }),
+            inner: Box::new(discarded),
             minimum: 0,
         },
         random: false,
@@ -6321,6 +6329,36 @@ fn parse_choose_discard_rest_of_hand(text: &str, lower: &str) -> Option<Targeted
         unless_filter: None,
         filter: None,
     })
+}
+
+/// CR 701.9a + CR 107.1b: the keeper head of a "choose … in <hand> and discard
+/// the rest" instruction — "choose[s] a card" (Monomania) or "choose[s] <N|X>
+/// cards" (Breakthrough) "in your|their hand". Returns the number of cards
+/// kept and whose hand it is. Shared with the clause splitter, which keeps the
+/// "and discard the rest" tail on this head so the instruction reaches
+/// [`parse_choose_discard_rest_of_hand`] whole.
+pub(super) fn parse_choose_hand_keepers(
+    input: &str,
+) -> OracleResult<'_, (QuantityExpr, PlayerScope)> {
+    let (input, _) = tag("choose").parse(input)?;
+    let (input, _) = opt(tag("s")).parse(input)?;
+    let (input, _) = tag(" ").parse(input)?;
+    let (input, kept) = alt((
+        value(
+            QuantityExpr::Fixed { value: 1 },
+            alt((tag("a card"), tag("one card"))),
+        ),
+        terminated(nom_quantity::parse_quantity_expr_number, tag(" cards")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" in ").parse(input)?;
+    let (input, hand_owner) = alt((
+        value(PlayerScope::Controller, tag("your hand")),
+        value(PlayerScope::Target, tag("their hand")),
+        value(PlayerScope::Target, tag("his or her hand")),
+    ))
+    .parse(input)?;
+    Ok((input, (kept, hand_owner)))
 }
 
 /// CR 608.2d (override): "a[n] <type> they control at random" — a random pick

@@ -4747,3 +4747,67 @@ fn say_its_name_three_copies_bring_altanak() {
 fn say_its_name_two_copies_cannot_pay() {
     assert_eq!(say_its_name_reunion(2), (false, Zone::Library, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Breakthrough — "Draw four cards, then choose X cards in your hand and discard
+// the rest."
+// ---------------------------------------------------------------------------
+
+const BREAKTHROUGH: &str =
+    "Draw four cards, then choose X cards in your hand and discard the rest.";
+
+/// P0 tem 2 cartas na mão além da mágica e 5 no grimório e conjura com X.
+/// Devolve (mão de P0, cartas no cemitério de P0 sem contar a mágica).
+fn breakthrough(x: u32) -> (usize, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_cards_in_hand(P0, &["M1", "M2"]);
+    s.with_library_top(P0, &["L1", "L2", "L3", "L4", "L5"]);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Breakthrough", false, BREAKTHROUGH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &vec![ManaType::Colorless; x as usize]);
+    assert!(try_cast(&mut runner, spell), "conjura Breakthrough");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    (
+        hand_size(&runner, P0),
+        runner.state().players[0].graveyard.len() - 1,
+    )
+}
+
+/// CR 701.9a + CR 107.1b: com X = 2, das seis cartas na mão (duas + quatro
+/// compradas) P0 fica com duas e descarta as outras quatro.
+#[test]
+fn breakthrough_keeps_x_cards_and_discards_the_rest() {
+    assert_eq!(breakthrough(2), (2, 4));
+}
+
+/// Controle: com X = 0 a mão inteira vai para o cemitério; com X maior que a
+/// mão nada é descartado (CR 107.1b: a quantidade não fica negativa).
+#[test]
+fn breakthrough_x_zero_discards_all_and_large_x_discards_nothing() {
+    assert_eq!(breakthrough(0), (0, 6));
+    assert_eq!(breakthrough(7), (6, 0));
+}
+
