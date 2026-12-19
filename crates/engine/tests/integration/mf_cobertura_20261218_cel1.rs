@@ -4287,6 +4287,15 @@ fn void_resolves(text: &str, number: &str) -> [Zone; 6] {
             WaitingFor::Priority { .. } => {
                 runner.act(GameAction::PassPriority).expect("passa");
             }
+            // CR 608.2d: an open number choice has no option list to enumerate;
+            // the chosen number is answered directly.
+            WaitingFor::NamedChoice { .. } => {
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: number.to_string(),
+                    })
+                    .expect("escolhe o número");
+            }
             _ => {
                 let actions = engine::ai_support::legal_actions(runner.state());
                 let pick = actions

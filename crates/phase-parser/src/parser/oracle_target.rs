@@ -9829,12 +9829,17 @@ fn parse_mana_value_suffix_with_referent(
                     // CR 608.2c + CR 202.3: "equal to that number" / "equal to
                     // the number" names the number chosen by an earlier
                     // instruction of this resolution ("Choose a number. Destroy
-                    // all ... with mana value equal to that number"), recorded
-                    // as `ChosenAttribute::Number` and read by `ChosenNumber`.
+                    // all ... with mana value equal to that number"). CR 608.2d:
+                    // the controller makes that choice while the spell resolves,
+                    // and the answer is recorded on the chooser for the rest of
+                    // the resolution, so the anaphor reads the controller's
+                    // chosen number rather than a number persisted on an object.
                     // The bare anaphor must be the whole phrase, so "the number
                     // of ..." still reaches the count grammar below.
                     value(
-                        QuantityRef::ChosenNumber,
+                        QuantityRef::PlayerChosenNumber {
+                            player: crate::types::ability::PlayerScope::Controller,
+                        },
                         alt((
                             tag::<_, _, OracleError<'_>>("that number"),
                             tag("the number"),
