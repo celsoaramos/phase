@@ -53093,6 +53093,7 @@ mod tests {
             expiry: None,
         };
         let die = Effect::RollDie {
+            ignore: None,
             count: fixed(61),
             sides: 20,
             modifier: Some(DieRollModifier::Subtract { value: fixed(62) }),
@@ -59904,6 +59905,7 @@ mod created_referent_classification_tests {
                 kind: ChooseOneOfKind::Ordinary,
             },
             Effect::RollDie {
+                ignore: None,
                 count: QuantityExpr::Fixed { value: 1 },
                 sides: 6,
                 results: vec![DieResultBranch {
