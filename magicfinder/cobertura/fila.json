@@ -629,13 +629,17 @@
   },
   {
    "carta": "Q, Stacking the Deck",
-   "estado": "aberta",
-   "grupo": 58
+   "estado": "corrigida",
+   "grupo": 58,
+   "motivo": "Já jogava: o card não terreno exilado ganha a habilidade; exilar um card da mão cria uma cópia que é conjurada (CR 707.12, CR 602.5b); sem card na mão não há ativação; teste adicionado.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Balthier and Fran",
-   "estado": "aberta",
-   "grupo": 59
+   "estado": "corrigida",
+   "grupo": 59,
+   "motivo": "Já jogava: o Veículo tripulado por Balthier and Fran que ataca no primeiro combate compra um combate extra pagando {1}{R}{G}, e um Veículo tripulado por outra criatura não dispara; coberto pelos testes de motor existentes em balthier_and_fran_crew_history (CR 702.122b, CR 500.8).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Karn, Living Legacy",
@@ -1330,8 +1334,10 @@
   },
   {
    "carta": "Mind Spike",
-   "estado": "aberta",
-   "grupo": 169
+   "estado": "corrigida",
+   "grupo": 169,
+   "motivo": "'You choose a card revealed this way' ficava sem efeito e 'If they didn't reveal a card this way' era ignorado (comprava sempre); agora o oponente revela as mágicas não criatura e não terreno, você escolhe uma e ele a descarta; sem nada revelado nada é descartado e você compra (CR 701.20a, CR 608.2c, CR 609.3).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Missy",
@@ -1494,8 +1500,10 @@
   },
   {
    "carta": "Dark Sphere",
-   "estado": "aberta",
-   "grupo": 190
+   "estado": "bloqueada",
+   "grupo": 190,
+   "motivo": "'prevent half that damage, rounded down' não existe como quantidade de escudo de prevenção (só 'Next N', 'All' e 'AllBut N'); exigiria um valor novo tratado em todo o motor de substituição de dano.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Sivriss, Nightmare Speaker",
@@ -1532,8 +1540,10 @@
   },
   {
    "carta": "The Beamtown Bullies",
-   "estado": "aberta",
-   "grupo": 197
+   "estado": "bloqueada",
+   "grupo": 197,
+   "motivo": "a cláusula de controle ligada a 'target opponent' é recusada de propósito: o filtro de controlador lê só o primeiro alvo jogador, então a criatura iria para o jogador errado.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Obeka, Brute Chronologist",
@@ -2223,13 +2233,17 @@
   },
   {
    "carta": "Soulgorger Orgg",
-   "estado": "aberta",
-   "grupo": 297
+   "estado": "bloqueada",
+   "grupo": 297,
+   "motivo": "'When this creature leaves the battlefield, you gain life equal to the life you lost when it entered' exige guardar no próprio objeto a vida perdida pela habilidade de entrada (habilidades ligadas, CR 607.2); o motor não tem essa memória por objeto, e 'you lose all but 1 life' também não é lido.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Tablet of the Guilds",
-   "estado": "aberta",
-   "grupo": 298
+   "estado": "bloqueada",
+   "grupo": 298,
+   "motivo": "'you gain 1 life for each of the chosen colors it is' não tem quantidade no motor (contar quantas das duas cores escolhidas a mágica conjurada tem), e a condição 'if it's at least one of the chosen colors' é descartada.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Acornelia, Fashionable Filcher",
@@ -2286,8 +2300,10 @@
   },
   {
    "carta": "Radiant Scrollwielder",
-   "estado": "aberta",
-   "grupo": 307
+   "estado": "corrigida",
+   "grupo": 307,
+   "motivo": "'If a spell cast this way would be put into your graveyard, exile it instead' ficava sem efeito; agora a mágica exilada na manutenção e conjurada pela permissão volta para o exílio, e mágicas instantâneas e feitiços têm vínculo vital (CR 614.1a, CR 702.15b).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Exterminator Magmarch",
@@ -2445,8 +2461,10 @@
   },
   {
    "carta": "Silver Surfer, Cosmic Voyager",
-   "estado": "aberta",
-   "grupo": 332
+   "estado": "bloqueada",
+   "grupo": 332,
+   "motivo": "'If a land enters this way, it enters tapped' teria de alterar o retorno dentro do gatilho atrasado criado no mesmo efeito; o motor não tem continuação 'entra virado' condicionada ao tipo do card devolvido.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "The First Tyrannic War",
@@ -2474,8 +2492,10 @@
   },
   {
    "carta": "Scrambleverse",
-   "estado": "aberta",
-   "grupo": 337
+   "estado": "bloqueada",
+   "grupo": 337,
+   "motivo": "o jogador sorteado não fica ligado a cada permanente: vira 'cada jogador ganha o controle de todas as permanentes' (terrenos inclusive), sem o sorteio por permanente.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Varchild's War-Riders",
@@ -2524,8 +2544,10 @@
   },
   {
    "carta": "Blim, Comedic Genius",
-   "estado": "aberta",
-   "grupo": 349
+   "estado": "corrigida",
+   "grupo": 349,
+   "motivo": "o 'discards cards' do composto 'loses life and discards cards equal to' era perdido e o 'they' apontava para o jogador atingido; agora cada jogador perde vida e descarta conforme as permanentes que controla mas não possui (CR 608.2c, CR 701.9a).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Polluted Cistern",
@@ -2557,8 +2579,10 @@
   },
   {
    "carta": "Lantern Flare",
-   "estado": "aberta",
-   "grupo": 355
+   "estado": "corrigida",
+   "grupo": 355,
+   "motivo": "A frase 'X is the number of creatures you control' ficava sem efeito e, pelo custo impresso, X valia 0; agora X é o número de criaturas que você controla (dano e ganho de vida), e pelo cleave vale o X pago (CR 107.3c, CR 702.148a).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Say Its Name",
@@ -2692,8 +2716,10 @@
   },
   {
    "carta": "Hollow Specter",
-   "estado": "aberta",
-   "grupo": 382
+   "estado": "corrigida",
+   "grupo": 382,
+   "motivo": "Mesma correção do Blackmail: pagando X no gatilho de dano de combate, o jogador revela X cards, você escolhe um e ele o descarta; recusando o pagamento nada acontece (CR 701.20a, CR 608.2c, CR 701.9a).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Guided Passage",
@@ -2830,8 +2856,10 @@
   },
   {
    "carta": "Blackmail",
-   "estado": "aberta",
-   "grupo": 405
+   "estado": "corrigida",
+   "grupo": 405,
+   "motivo": "'reveals three cards from their hand and you choose one of them' ficava num só bloco e o descarte não acontecia; agora a revelação e a escolha são instruções separadas e o jogador descarta o card escolhido entre os revelados (CR 701.20a, CR 608.2c, CR 701.9a).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Invasion Plans",
@@ -2936,13 +2964,17 @@
   },
   {
    "carta": "Endless Whispers",
-   "estado": "aberta",
-   "grupo": 422
+   "estado": "bloqueada",
+   "grupo": 422,
+   "motivo": "mesmo bloqueio de The Beamtown Bullies: o controle de 'target opponent' no gatilho atrasado não é ligado ao oponente escolhido por esse filtro.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Brazen Cannonade",
-   "estado": "aberta",
-   "grupo": 423
+   "estado": "bloqueada",
+   "grupo": 423,
+   "motivo": "'Until end of combat on your next turn, you may play that card' não tem ponto de expiração para permissões de jogar (só desvirar, manutenção, fim de turno e limpeza); a permissão não pode ser concedida com essa duração.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Blood of the Martyr",
@@ -2953,8 +2985,10 @@
   },
   {
    "carta": "Casey & Raph, Hotheads",
-   "estado": "aberta",
-   "grupo": 425
+   "estado": "bloqueada",
+   "grupo": 425,
+   "motivo": "No primeiro modo, 'Until that player's next end step, they may play that card without paying its mana cost' não é lido: nem o possessivo 'that player's' na duração, nem a permissão concedida ao jogador-alvo ('they may play').",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Nuka-Nuke Launcher",
@@ -2993,13 +3027,17 @@
   },
   {
    "carta": "Realm Razer",
-   "estado": "aberta",
-   "grupo": 431
+   "estado": "corrigida",
+   "grupo": 431,
+   "motivo": "A volta ao sair do campo era marcada sem suporte por causa do 'tapped'; agora os terrenos exilados ao entrar voltam virados, cada um sob o controle do dono, quando a criatura sai do campo (CR 607.2a, CR 110.5b).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Matopi Golem",
-   "estado": "aberta",
-   "grupo": 432
+   "estado": "bloqueada",
+   "grupo": 432,
+   "motivo": "não existe gatilho para 'when it regenerates this way': a regeneração não publica um evento que um efeito posterior possa ler para colocar o marcador -1/-1.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Uvilda, Dean of Perfection",
@@ -3192,8 +3230,10 @@
   },
   {
    "carta": "Simulacrum",
-   "estado": "aberta",
-   "grupo": 464
+   "estado": "corrigida",
+   "grupo": 464,
+   "motivo": "'the damage dealt to you this turn' não era reconhecido e as duas frases ficavam sem efeito; agora o ganho de vida e o dano à criatura leem o dano sofrido pelo controlador no turno (CR 120.1, CR 119.3).",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Strong, the Brutish Thespian",
@@ -3239,8 +3279,10 @@
   },
   {
    "carta": "Apple of Eden, Isu Relic",
-   "estado": "aberta",
-   "grupo": 471
+   "estado": "bloqueada",
+   "grupo": 471,
+   "motivo": "o 'look at target opponent's hand and exile those cards' não publica as cartas vistas e o exílio não acha nada; além disso o gatilho 'whenever you play a land or cast a spell this way, its owner draws a card' tem modo desconhecido.",
+   "branch": "card/mf-cobertura-20261219-cel8"
   },
   {
    "carta": "Kaya, Bane of the Dead",
