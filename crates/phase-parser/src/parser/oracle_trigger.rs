@@ -3875,6 +3875,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // trigger condition). Wrap it as `EventTime` so `stack_condition_for_trigger`
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
+    rebind_state_trigger_event_anaphors(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
             TriggerCondition::EventTime {
@@ -22607,8 +22608,69 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_keyword_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_source_controlled_by_non_owner_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// Fork (MagicFinder) — CR 603.8 + CR 108.3 + CR 108.4: "when a player other
+/// than ~'s owner controls it" (Bronze Bombshell) — a state trigger that holds
+/// while the source's controller is not its owner. The source filter is "not
+/// owned by its controller"; the effect is expected to be self-limiting (it
+/// removes the source), like the other source state triggers.
+fn try_parse_source_controlled_by_non_owner_state_trigger(
+    lower: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a player other than "),
+        alt((tag("~'s owner"), tag("its owner"))),
+        tag(" controls "),
+        alt((tag("it"), tag("~"))),
+    )
+        .parse(lower)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::SourceMatchesFilter {
+        filter: TargetFilter::Not {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![FilterProp::Owned {
+                    controller: ControllerRef::You,
+                }],
+            ))),
+        },
+    });
+    def.valid_card = Some(TargetFilter::SelfRef);
+    Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 603.8: a state trigger has no triggering event, so the event anaphors of
+/// its effect name the source itself ("it") and the player its condition
+/// names, who controls the source and so the ability (CR 603.3a; Bronze
+/// Bombshell's "that player sacrifices it … deals 7 damage to the player").
+fn rebind_state_trigger_event_anaphors(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::StateCondition {
+        return;
+    }
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let _ = crate::types::ability_visit::effects_mut::visit_ability_def(execute, &mut |effect| {
+        if let Some(target) = effect.target_filter_mut() {
+            match target {
+                TargetFilter::TriggeringSource => *target = TargetFilter::SelfRef,
+                TargetFilter::TriggeringPlayer => *target = TargetFilter::Controller,
+                _ => {}
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    });
 }
 
 /// Fork (MagicFinder) — CR 603.8: "when ~ has <keyword>" (Floodgate: "When this

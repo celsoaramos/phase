@@ -5568,3 +5568,53 @@ fn pirated_copy_ignores_creatures_with_another_name() {
     assert_eq!(pirated_copy(false), ("Lobo".to_string(), 0));
 }
 
+// ---------------------------------------------------------------------------
+// Bronze Bombshell — When a player other than this creature's owner controls
+// it, that player sacrifices it. If the player does, this creature deals 7
+// damage to the player.
+// ---------------------------------------------------------------------------
+
+const BRONZE_BOMBSHELL: &str = "When a player other than this creature's owner controls it, that player sacrifices it. If the player does, this creature deals 7 damage to the player.";
+
+/// A Bombshell é de P1; se `steal`, P0 conjura "Roubo" (ganhar o controle da
+/// criatura-alvo). Devolve (zona da Bombshell, dono do cemitério, vida de P0,
+/// vida de P1).
+fn bronze_bombshell(steal: bool) -> (Zone, bool, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bomb = s
+        .add_creature_from_oracle(P1, "Bronze Bombshell", 4, 1, BRONZE_BOMBSHELL)
+        .as_artifact_creature()
+        .id();
+    let theft = s
+        .add_spell_to_hand_from_oracle(P0, "Roubo", false, "Gain control of target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if steal {
+        assert!(try_cast(&mut runner, theft), "conjura Roubo");
+        drive_preferring(&mut runner, bomb);
+    }
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&bomb].zone,
+        st.players[1].graveyard.contains(&bomb),
+        life(&runner, P0),
+        life(&runner, P1),
+    )
+}
+
+/// CR 603.8 + CR 108.3: quando P0 passa a controlar a Bombshell de P1, P0 a
+/// sacrifica (ela vai ao cemitério do dono) e leva 7 de dano.
+#[test]
+fn bronze_bombshell_explodes_on_the_thief() {
+    assert_eq!(bronze_bombshell(true), (Zone::Graveyard, true, 13, 20));
+}
+
+/// Controle: controlada pelo dono, nada acontece.
+#[test]
+fn bronze_bombshell_stays_put_with_its_owner() {
+    assert_eq!(bronze_bombshell(false), (Zone::Battlefield, false, 20, 20));
+}
+
