@@ -5243,3 +5243,75 @@ fn ellywick_emblem_counts_completed_dungeons() {
 fn ellywick_emblem_without_dungeons_gives_only_keywords() {
     assert_eq!(ellywick_emblem(&[]), (2, 2, true, true, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Guinan, Ancient Advisor — {1}, {T}: Put a +1/+1 counter on each creature you
+// control that entered this turn. If you put two or more +1/+1 counters on
+// creatures this way, draw a card.
+// ---------------------------------------------------------------------------
+
+const GUINAN: &str = "{1}, {T}: Put a +1/+1 counter on each creature you control that entered this turn. If you put two or more +1/+1 counters on creatures this way, draw a card.";
+
+/// P0 controla Guinan (em campo desde o turno anterior), `fresh` criaturas que
+/// entraram neste turno e uma Veterana antiga; ativa a habilidade. Devolve
+/// (cartas compradas, marcadores na primeira recém-chegada, marcadores na
+/// Veterana).
+fn guinan(fresh: usize) -> (isize, u32, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let guinan = s
+        .add_creature_from_oracle(P0, "Guinan, Ancient Advisor", 1, 3, GUINAN)
+        .id();
+    let veteran = s.add_creature(P0, "Veterana", 2, 2).id();
+    let newcomers: Vec<ObjectId> = (0..fresh)
+        .map(|i| s.add_creature(P0, &format!("Recém-chegada {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    let turn = runner.state().turn_number;
+    for id in [guinan, veteran] {
+        let obj = runner.state_mut().objects.get_mut(&id).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    for id in &newcomers {
+        runner.state_mut().objects.get_mut(id).unwrap().entered_battlefield_turn = Some(turn);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    let before = hand_size(&runner, P0) as isize;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: guinan,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Guinan");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let p1p1 = |id: ObjectId| {
+        st.objects[&id]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0)
+    };
+    (
+        hand_size(&runner, P0) as isize - before,
+        newcomers.first().map_or(0, |id| p1p1(*id)),
+        p1p1(veteran),
+    )
+}
+
+/// CR 122.1 + CR 608.2c: dois marcadores colocados nas duas recém-chegadas
+/// (a Veterana fica sem) e P0 compra uma carta.
+#[test]
+fn guinan_draws_after_two_counters() {
+    assert_eq!(guinan(2), (1, 1, 0));
+}
+
+/// Controle: só um marcador colocado, sem compra.
+#[test]
+fn guinan_does_not_draw_after_one_counter() {
+    assert_eq!(guinan(1), (0, 1, 0));
+}

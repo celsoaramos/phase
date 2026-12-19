@@ -10740,6 +10740,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_counters_put_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     // CR 120.3 + CR 608.2c: "a Dragon is dealt damage this way" — the plain-damage
     // channel of the "this way" back-reference, tried immediately after its more
     // specific `excess` sibling above (the `excess` token stops this arm's verb
@@ -12171,6 +12175,50 @@ fn parse_counters_removed_this_way_condition(lower: &str) -> Option<AbilityCondi
     .1;
     Some(AbilityCondition::PreviousEffectAmount {
         comparator,
+        rhs: QuantityExpr::Fixed { value: rhs },
+        channel: DamageChannel::Total,
+    })
+}
+
+/// CR 608.2c + CR 122.1: "you put N or more [kind] counters on <objects> this
+/// way" gates the next instruction on how many counters the preceding
+/// counter-placing instruction actually put (Guinan, Ancient Advisor: "Put a
+/// +1/+1 counter on each creature you control that entered this turn. If you
+/// put two or more +1/+1 counters on creatures this way, draw a card."). The
+/// count is the placed total, replacement effects included, read from the same
+/// `PreviousEffectAmount` channel; the object phrase only names the preceding
+/// instruction's population. `all_consuming`, so it cannot partially consume
+/// another "this way" anaphor.
+fn parse_counters_put_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let threshold = alt((
+        value(1, tag::<_, _, OracleError<'_>>("one or more ")),
+        terminated(
+            nom_primitives::parse_number,
+            tag(" or more "),
+        )
+        .map(|n| i32::try_from(n).unwrap_or(i32::MAX)),
+    ));
+    let counters = alt((tag("counters"), tag("counter")));
+    let objects = alt((
+        tag("creatures you control"),
+        tag("creatures"),
+        tag("permanents you control"),
+        tag("permanents"),
+        tag("them"),
+    ));
+    let (_, (_, rhs, _, _, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("you put "),
+        threshold,
+        opt(terminated(nom_primitives::parse_counter_type_typed, tag(" "))),
+        counters,
+        tag(" on "),
+        objects,
+        tag(" this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator: Comparator::GE,
         rhs: QuantityExpr::Fixed { value: rhs },
         channel: DamageChannel::Total,
     })

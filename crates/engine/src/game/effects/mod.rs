@@ -25677,6 +25677,8 @@ enum AmountEvents {
     LifeGained,
     /// CR 122.1: `CounterRemoved.count`.
     CountersRemoved,
+    /// CR 122.1: `CounterAdded.count`.
+    CountersAdded,
 }
 
 /// What a ZERO total on that channel means for the effect that produced it.
@@ -25752,6 +25754,13 @@ fn amount_channel(effect: &Effect) -> Option<AmountChannel> {
         // counter removed this way" is zero.
         Effect::RemoveCounter { .. } => {
             (AmountEvents::CountersRemoved, ZeroSemantics::MeasuredResult)
+        }
+        // CR 122.1 + CR 122.6: the counters a placing instruction actually put,
+        // after any replacement effect modified the number — "if you put two or
+        // more counters this way" reads that total. Putting counters on no
+        // object puts zero counters.
+        Effect::PutCounter { .. } | Effect::PutCounterAll { .. } => {
+            (AmountEvents::CountersAdded, ZeroSemantics::MeasuredResult)
         }
         _ => return None,
     };
@@ -25882,6 +25891,13 @@ fn previous_effect_amount_from_events(
                 _ => None,
             });
             sum_saturating_i32(removed)
+        }
+        AmountEvents::CountersAdded => {
+            let added = events.iter().filter_map(|event| match event {
+                GameEvent::CounterAdded { count, .. } => Some(u32_to_i32_saturating(*count)),
+                _ => None,
+            });
+            sum_saturating_i32(added)
         }
     };
 
