@@ -2697,3 +2697,62 @@ fn aetherflux_conduit_cannot_pay_with_forty_nine_energy() {
     assert!(!accepted);
     assert_eq!((drawn, energy), (0, 49));
 }
+
+// ---------------------------------------------------------------------------
+// Quicksilver Elemental — "{U}: This creature gains all activated abilities of
+// target creature until end of turn. / You may spend blue mana as though it
+// were mana of any color to pay the activation costs of this creature's
+// abilities."
+// ---------------------------------------------------------------------------
+
+const QUICKSILVER_ELEMENTAL: &str = "{U}: This creature gains all activated abilities of target creature until end of turn. (If any of the abilities use that creature's name, use this creature's name instead.)\nYou may spend blue mana as though it were mana of any color to pay the activation costs of this creature's abilities.";
+
+/// P1 tem "Atirador" com "{R}: deals 1 damage to any target". Se `copy`, o
+/// Elemental ganha as habilidades dele pagando {U}; depois tenta a habilidade
+/// ganha pagando com {U}. Devolve (aceita, vida de P1).
+fn quicksilver_elemental(copy: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let elemental = s
+        .add_creature_from_oracle(P0, "Quicksilver Elemental", 3, 4, QUICKSILVER_ELEMENTAL)
+        .id();
+    let shooter = s
+        .add_creature_from_oracle(
+            P1,
+            "Atirador",
+            1,
+            1,
+            "{R}: This creature deals 1 damage to any target.",
+        )
+        .id();
+    let mut runner = s.build();
+    if copy {
+        give_mana(&mut runner, 0, &[ManaType::Blue]);
+        runner
+            .activate(elemental, 0)
+            .target_object(shooter)
+            .resolve();
+    }
+    give_mana(&mut runner, 0, &[ManaType::Blue]);
+    let accepted = if copy {
+        runner.activate(elemental, 1).target_player(P1).resolve();
+        true
+    } else {
+        activation_announced(&mut runner, elemental, 1)
+    };
+    resolve_stack(&mut runner);
+    (accepted, life(&runner, P1))
+}
+
+/// CR 613.1f + CR 609.4b: o Elemental ganha a habilidade do Atirador e a paga
+/// com mana azul como se fosse vermelha.
+#[test]
+fn quicksilver_elemental_borrows_an_ability_and_pays_it_with_blue() {
+    assert_eq!(quicksilver_elemental(true), (true, 19));
+}
+
+/// Controle: sem copiar, o Elemental não tem segunda habilidade.
+#[test]
+fn quicksilver_elemental_without_copying_has_no_second_ability() {
+    assert_eq!(quicksilver_elemental(false), (false, 20));
+}
