@@ -73460,9 +73460,14 @@ mod choose_different_player_tests {
             "Choose another player. That player gains control of target Treasure you control. You \
              draw a card.",
         );
+        // CR 102.1 + CR 608.2d: "another player" is an independent choice
+        // restricted to players other than the chooser — not a distinctness cue.
         assert!(
-            matches!(&*another[0].effect, Effect::Unimplemented { .. }),
-            "\"another player\" keeps its prior parse, got {:?}",
+            matches!(
+                &*another[0].effect,
+                Effect::Choose { choice_type, .. } if *choice_type == ChoiceType::another_player()
+            ),
+            "\"another player\" lowers to the chooser-excluding player choice, got {:?}",
             another[0].effect
         );
         assert!(!another.iter().any(|node| matches!(
