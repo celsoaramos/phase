@@ -7629,6 +7629,7 @@ mod tests {
                 mode: StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 },
                 affected: Some(TargetFilter::Any),
                 modifications: vec![],

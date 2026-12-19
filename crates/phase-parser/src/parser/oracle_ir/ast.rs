@@ -3489,6 +3489,7 @@ fn apply_duration_to_effect(effect: &mut Effect, duration: &Duration) {
         let mode = crate::types::statics::StaticMode::CastFromHandFree {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             origin: crate::types::statics::CastFreeOrigin::Hand,
+            grantee: crate::types::statics::ProhibitionScope::Controller,
         };
         *effect = Effect::GenericEffect {
             static_abilities: vec![crate::types::ability::StaticDefinition::new(mode.clone())

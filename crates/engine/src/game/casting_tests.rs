@@ -17267,6 +17267,7 @@ mod omniscience_alt_cost_2432 {
                 StaticDefinition::new(StaticMode::CastFromHandFree {
                     frequency: CastFrequency::OncePerTurn,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 })
                 .affected(TargetFilter::Any),
             );

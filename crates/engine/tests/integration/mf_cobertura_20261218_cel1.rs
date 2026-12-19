@@ -886,3 +886,54 @@ fn custodi_squire_returns_the_voted_creature_card() {
 fn custodi_squire_never_offers_an_instant() {
     assert_eq!(custodi_squire(false), (None, Zone::Graveyard, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Aluren — Any player may cast creature spells with mana value 3 or less
+// without paying their mana costs and as though they had flash.
+// ---------------------------------------------------------------------------
+
+const ALUREN: &str = "Any player may cast creature spells with mana value 3 or less without paying their mana costs and as though they had flash.";
+
+/// Aluren está com P0. Na fase principal de P0, P1 (sem mana) recebe a
+/// prioridade e tenta conjurar da mão uma criatura de valor de mana `mv`.
+/// Devolve se a conjuração foi aceita e a zona final da criatura.
+fn aluren(mv: u32) -> (bool, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Aluren", ALUREN);
+    let creature = s
+        .add_creature_to_hand(P1, "Fera", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: mv - 1,
+        })
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::Priority { player } if player == P1),
+        "P1 recebe a prioridade: {:?}",
+        runner.state().waiting_for
+    );
+    let cast = try_cast(&mut runner, creature);
+    resolve_stack(&mut runner);
+    (cast, runner.state().objects[&creature].zone)
+}
+
+/// CR 601.2b + CR 601.3b + CR 109.5: o oponente conjura de graça, no turno
+/// de P0, uma criatura de valor de mana 3.
+#[test]
+fn aluren_lets_any_player_cast_a_small_creature_free_at_instant_speed() {
+    assert_eq!(aluren(3), (true, Zone::Battlefield));
+}
+
+/// Controle: valor de mana 4 fica de fora (e P1 não tem mana).
+#[test]
+fn aluren_does_not_cover_mana_value_four() {
+    assert_eq!(aluren(4), (false, Zone::Hand));
+}

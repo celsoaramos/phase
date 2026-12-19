@@ -20007,6 +20007,7 @@ fn hand_cast_free_omniscience() {
         StaticMode::CastFromHandFree {
             frequency: CastFrequency::Unlimited,
             origin: CastFreeOrigin::Hand,
+            grantee: crate::types::statics::ProhibitionScope::Controller,
         }
     );
     assert_eq!(def.affected, Some(TargetFilter::Any));
@@ -20031,6 +20032,7 @@ fn hand_cast_free_zaffai_once_per_turn() {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::OncePerTurn,
                 origin: CastFreeOrigin::Hand,
+                grantee: crate::types::statics::ProhibitionScope::Controller,
             }
         ),
         "expected CastFromHandFree {{ OncePerTurn }}, got: {:?}",
@@ -20074,6 +20076,7 @@ fn cast_free_dracogenesis_no_zone_qualifier() {
         StaticMode::CastFromHandFree {
             frequency: CastFrequency::Unlimited,
             origin: CastFreeOrigin::DefaultCastPermission,
+            grantee: crate::types::statics::ProhibitionScope::Controller,
         }
     );
     // Dragon subtype filter must survive.

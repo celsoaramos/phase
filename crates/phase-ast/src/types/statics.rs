@@ -38,6 +38,14 @@ pub enum ProhibitionScope {
     EnchantedCreatureController,
 }
 
+fn default_cast_free_grantee() -> ProhibitionScope {
+    ProhibitionScope::Controller
+}
+
+fn is_controller_cast_free_grantee(scope: &ProhibitionScope) -> bool {
+    *scope == ProhibitionScope::Controller
+}
+
 /// CR 701.23 + CR 608.2c: Which participant the search prohibition scopes.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SearchProhibitionSubject {
@@ -1929,6 +1937,15 @@ pub enum StaticMode {
         /// or applies to built-in cast zones that already authorize the spell.
         #[serde(default)]
         origin: CastFreeOrigin,
+        /// CR 109.5 + CR 601.2b: Which players may use the permission — the
+        /// source's controller ("you may cast", Omniscience) or every player
+        /// ("any player may cast", Aluren). Each player casts from their own
+        /// hand (`CastFreeOrigin`).
+        #[serde(
+            default = "default_cast_free_grantee",
+            skip_serializing_if = "is_controller_cast_free_grantee"
+        )]
+        grantee: ProhibitionScope,
     },
     /// CR 601.2a + CR 113.6b + CR 118.9: Static ability granting permission to
     /// cast cards exiled with this source — restricted to cards exiled *this
@@ -3368,9 +3385,14 @@ impl Hash for StaticMode {
                 play_mode.hash(state);
                 frequency.hash(state);
             }
-            StaticMode::CastFromHandFree { frequency, origin } => {
+            StaticMode::CastFromHandFree {
+                frequency,
+                origin,
+                grantee,
+            } => {
                 frequency.hash(state);
                 origin.hash(state);
+                grantee.hash(state);
             }
             StaticMode::ExileCastPermission {
                 frequency,
@@ -3843,13 +3865,19 @@ impl fmt::Display for StaticMode {
             // the Display payload.
             StaticMode::TopOfLibraryHasPlot => write!(f, "TopOfLibraryHasPlot"),
             StaticMode::TopOfLibraryPlotPermission => write!(f, "TopOfLibraryPlotPermission"),
-            StaticMode::CastFromHandFree { frequency, origin } => {
-                if matches!(origin, CastFreeOrigin::Hand) {
+            StaticMode::CastFromHandFree {
+                frequency,
+                origin,
+                grantee,
+            } => match (origin, grantee) {
+                (CastFreeOrigin::Hand, ProhibitionScope::Controller) => {
                     write!(f, "CastFromHandFree({frequency})")
-                } else {
+                }
+                (_, ProhibitionScope::Controller) => {
                     write!(f, "CastFromHandFree({frequency},{origin})")
                 }
-            }
+                _ => write!(f, "CastFromHandFree({frequency},{origin},{grantee})"),
+            },
             StaticMode::ExileCastPermission {
                 frequency,
                 play_mode,
@@ -4460,6 +4488,7 @@ impl FromStr for StaticMode {
             "CastFromHandFree" => StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             s if s.starts_with("CastFromHandFree(") => {
                 let inner = s
@@ -4472,9 +4501,14 @@ impl FromStr for StaticMode {
                     .next()
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(CastFreeOrigin::Hand);
+                let grantee = parts
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(ProhibitionScope::Controller);
                 StaticMode::CastFromHandFree {
                     frequency: freq.parse().unwrap_or(CastFrequency::Unlimited),
                     origin,
+                    grantee,
                 }
             }
             "ExileCastPermission" => StaticMode::ExileCastPermission {
@@ -5574,14 +5608,22 @@ mod tests {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::OncePerTurn,
                 origin: CastFreeOrigin::Hand,
+                grantee: ProhibitionScope::Controller,
             },
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::Controller,
+            },
+            StaticMode::CastFromHandFree {
+                frequency: CastFrequency::Unlimited,
+                origin: CastFreeOrigin::DefaultCastPermission,
+                grantee: ProhibitionScope::AllPlayers,
             },
             // Exile-cast permission (Maralen, Fae Ascendant).
             StaticMode::ExileCastPermission {

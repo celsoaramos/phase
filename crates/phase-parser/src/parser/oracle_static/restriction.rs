@@ -5269,7 +5269,9 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
 pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<StaticDefinition> {
     // CR 601.2b: Prefix determines frequency. `OncePerTurn` (Zaffai) is the
     // explicit-choice path; `Unlimited` (Omniscience, Dracogenesis) runs silently.
-    let (rest, frequency, condition) = if let Some(r) = nom_tag_lower(
+    // CR 109.5: the subject names who may use the permission — "you" (the
+    // source's controller) or "any player" (Aluren).
+    let (rest, frequency, condition, grantee) = if let Some(r) = nom_tag_lower(
         lower,
         lower,
         "once during each of your turns, you may cast ",
@@ -5279,14 +5281,35 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
             r,
             CastFrequency::OncePerTurn,
             Some(StaticCondition::DuringYourTurn),
+            ProhibitionScope::Controller,
         )
     } else {
-        (
-            nom_tag_lower(lower, lower, "you may cast ")?,
-            CastFrequency::Unlimited,
-            None,
-        )
+        let (r, grantee) = alt((
+            value(
+                ProhibitionScope::Controller,
+                tag::<_, _, OracleError<'_>>("you may cast "),
+            ),
+            value(ProhibitionScope::AllPlayers, tag("any player may cast ")),
+        ))
+        .parse(lower)
+        .ok()?;
+        (r, CastFrequency::Unlimited, None, grantee)
     };
+
+    // CR 601.2b: the permission ends at its mana-cost clause; a further rider
+    // ("… and as though they had flash", Aluren) is its own static, split off
+    // by the multi-static dispatcher, and is never dropped here.
+    let (_, (_, cost_tail)) = nom_primitives::split_once_on(rest, " without paying").ok()?;
+    (
+        alt((
+            tag::<_, _, OracleError<'_>>(" their mana costs"),
+            tag(" its mana cost"),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(cost_tail)
+        .ok()?;
 
     // The zone qualifier "from your hand" is optional. When omitted, the static
     // only replaces the mana cost for spells in the controller's built-in cast
@@ -5314,8 +5337,12 @@ pub(crate) fn try_parse_cast_free_permission(text: &str, lower: &str) -> Option<
         (before, CastFreeOrigin::DefaultCastPermission)
     };
 
-    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree { frequency, origin })
-        .description(text.to_string());
+    let mut def = StaticDefinition::new(StaticMode::CastFromHandFree {
+        frequency,
+        origin,
+        grantee,
+    })
+    .description(text.to_string());
     if let Some(condition) = condition {
         def = def.condition(condition);
     }

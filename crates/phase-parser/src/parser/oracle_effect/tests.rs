@@ -30214,6 +30214,7 @@ fn effect_emblem_tamiyo_field_researcher_hand_free_cast() {
                     StaticMode::CastFromHandFree {
                         frequency: CastFrequency::Unlimited,
                         origin: CastFreeOrigin::Hand,
+                        grantee: crate::types::statics::ProhibitionScope::Controller,
                     }
                 ),
                 "expected CastFromHandFree static, got {:?}",
@@ -86278,6 +86279,7 @@ fn a_leading_duration_promotes_a_free_hand_cast_to_a_player_permission() {
             StaticMode::CastFromHandFree {
                 frequency: CastFrequency::Unlimited,
                 origin: CastFreeOrigin::Hand,
+                grantee: crate::types::statics::ProhibitionScope::Controller,
             }
         ),
         "CR 601.2b: \"you may cast spells\" prints no per-turn cap and names the hand \

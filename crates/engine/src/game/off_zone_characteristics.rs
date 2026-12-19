@@ -2749,6 +2749,7 @@ mod tests {
                 StaticMode::CastFromHandFree {
                     frequency: CastFrequency::Unlimited,
                     origin: CastFreeOrigin::Hand,
+                    grantee: crate::types::statics::ProhibitionScope::Controller,
                 },
             ]
             .into_iter()
