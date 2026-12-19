@@ -2399,3 +2399,67 @@ fn feast_of_the_victorious_dead_without_deaths_does_nothing() {
 // Escape Velocity — "Enchant creature / Enchanted creature gets +1/+0 and has
 // haste. / Escape—{1}{R}, Exile two other cards from your graveyard."
 // ---------------------------------------------------------------------------
+
+const ESCAPE_VELOCITY: &str = "Enchant creature\nEnchanted creature gets +1/+0 and has haste.\nEscape—{1}{R}, Exile two other cards from your graveyard. (You may cast this card from your graveyard for its escape cost.)";
+
+/// Escape Velocity no cemitério de P0 com `others` outros cards; P0 tem {1}{R}
+/// e um 2/2. Devolve (conjurou do cemitério, zona da aura, cards restantes no
+/// cemitério, força do 2/2).
+fn escape_velocity(others: usize) -> (bool, Zone, usize, i32) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_spell_to_hand(P0, "Escape Velocity", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text_with_keywords(&["Enchant", "Escape"], ESCAPE_VELOCITY)
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    for i in 0..others {
+        s.add_spell_to_graveyard(P0, &format!("Lixo {i}"), true);
+    }
+    let mut runner = s.build();
+    {
+        let st = runner.state_mut();
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(st, aura, Zone::Graveyard, &mut events);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Red, ManaType::Colorless]);
+    let cast = try_cast(&mut runner, aura);
+    if cast {
+        drive_preferring(&mut runner, bear);
+    }
+    let st = runner.state();
+    (
+        cast,
+        st.objects[&aura].zone,
+        st.players[0].graveyard.len(),
+        st.objects[&bear].power.unwrap_or(0),
+    )
+}
+
+/// CR 702.138a: com dois outros cards no cemitério, paga {1}{R} e exila os dois;
+/// a aura entra encantando o 2/2, que vira 3/2.
+#[test]
+fn escape_velocity_escapes_from_the_graveyard() {
+    assert_eq!(escape_velocity(2), (true, Zone::Battlefield, 0, 3));
+}
+
+/// Controle: com só um outro card no cemitério, o custo de escape não pode ser pago.
+#[test]
+fn escape_velocity_cannot_escape_without_two_other_cards() {
+    let (cast, zone, _, power) = escape_velocity(1);
+    assert!(!cast || zone != Zone::Battlefield);
+    assert_eq!(power, 2);
+}
+
+// ---------------------------------------------------------------------------
+// Elite Arcanist — "When this creature enters, you may exile an instant card
+// from your hand. / {X}, {T}: Copy the exiled card. You may cast the copy
+// without paying its mana cost. X is the mana value of the exiled card."
+// ---------------------------------------------------------------------------

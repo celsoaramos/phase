@@ -1922,6 +1922,15 @@ fn is_rules_vocabulary_word(candidate_lower: &str) -> bool {
             candidate_lower.parse::<crate::types::keywords::Keyword>(),
             Ok(crate::types::keywords::Keyword::Unknown(_))
         )
+        // CR 702.1 + CR 702.138a: a keyword that takes a parameter ("Escape
+        // [cost]", "Kicker [cost]") is still a keyword when its name stands
+        // bare at the head of its own line ("Escape—{1}{R}, Exile two other
+        // cards …" on Escape Velocity). The bare name parses as `Unknown`, so
+        // retry it in the registry's parameterized `name:` form.
+        || !matches!(
+            format!("{candidate_lower}:").parse::<crate::types::keywords::Keyword>(),
+            Ok(crate::types::keywords::Keyword::Unknown(_))
+        )
 }
 
 /// Replace all occurrences of `needle` in `haystack` with `replacement`,
@@ -3802,6 +3811,19 @@ mod tests {
     }
 
     // --- normalize_card_name_refs tests ---
+
+    #[test]
+    fn normalize_first_word_parameterized_keyword_is_not_a_short_name() {
+        // CR 201.5c + CR 702.138a: "Escape" heading Escape Velocity's escape
+        // line is the keyword, not a shortened card name.
+        let text = "Escape—{1}{R}, Exile two other cards from your graveyard.";
+        assert_eq!(normalize_card_name_refs(text, "Escape Velocity"), text);
+        // A proper-noun first word still shortens.
+        assert_eq!(
+            normalize_card_name_refs("When Sharuum enters, draw a card.", "Sharuum the Hegemon"),
+            "When ~ enters, draw a card."
+        );
+    }
 
     #[test]
     fn normalize_first_word_short_name() {
