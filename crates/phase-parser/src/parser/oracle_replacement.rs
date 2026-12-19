@@ -9291,7 +9291,8 @@ fn parse_self_enter_wasnt_cast_exile_replacement(
     norm_lower: &str,
     original_text: &str,
 ) -> Option<ReplacementDefinition> {
-    let apostrophe = |i| alt((tag::<_, _, OracleError<'_>>("wasn't"), tag("wasn\u{2019}t"))).parse(i);
+    let apostrophe =
+        |i| alt((tag::<_, _, OracleError<'_>>("wasn't"), tag("wasn\u{2019}t"))).parse(i);
     let (_, (_, _, _, _, _, no_mana, _, _, _)) = all_consuming((
         tag::<_, _, OracleError<'_>>("if "),
         alt((tag("this creature"), tag("this permanent"), tag("~"))),

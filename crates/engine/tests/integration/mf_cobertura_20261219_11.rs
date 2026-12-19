@@ -558,13 +558,23 @@ fn primeval_spawn_reanimated_is_exiled() {
         })
         .expect("cast Zombify");
     answer_prompts(&mut runner);
-    assert_eq!(runner.state().objects[&zombify].zone, Zone::Graveyard, "Zombify resolved");
+    assert_eq!(
+        runner.state().objects[&zombify].zone,
+        Zone::Graveyard,
+        "Zombify resolved"
+    );
     assert_eq!(runner.state().objects[&spawn].zone, Zone::Exile);
 }
 
 #[test]
 fn primeval_spawn_full_card_has_no_coverage_gaps() {
     let full = "If this creature would enter and it wasn't cast or no mana was spent to cast it, exile it instead.\nVigilance, trample, lifelink\nWhen this creature leaves the battlefield, exile the top ten cards of your library. You may cast any number of spells with total mana value 10 or less from among them without paying their mana costs.";
-    let gaps = gaps_with_subtypes("Primeval Spawn", &["Vigilance", "Trample", "Lifelink"], &["Creature"], &["Avatar"], full);
+    let gaps = gaps_with_subtypes(
+        "Primeval Spawn",
+        &["Vigilance", "Trample", "Lifelink"],
+        &["Creature"],
+        &["Avatar"],
+        full,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
