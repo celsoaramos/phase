@@ -3987,3 +3987,91 @@ fn choose_a_player_still_offers_the_controller() {
         (vec!["0".to_string(), "1".to_string()], 1)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Goblin Festival — "{2}: This enchantment deals 1 damage to any target. Flip
+// a coin. If you lose the flip, choose one of your opponents. That player
+// gains control of this enchantment."
+// ---------------------------------------------------------------------------
+
+const GOBLIN_FESTIVAL: &str = "{2}: This enchantment deals 1 damage to any target. Flip a coin. If you lose the flip, choose one of your opponents. That player gains control of this enchantment.";
+
+/// Activates the ability aimed at P1 with the RNG seeded by `seed`. Returns
+/// (coin results, the enchantment's controller, P1 life).
+fn goblin_festival(oracle: &str, seed: u64) -> (Vec<bool>, PlayerId, i32) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let festival = s
+        .add_enchantment_from_oracle(P0, "Goblin Festival", oracle)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().rng = engine::types::game_state::GameRng::seed_from_u64(seed);
+    give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    let mut flips = Vec::new();
+    let result = runner
+        .act(GameAction::ActivateAbility {
+            source_id: festival,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade");
+    let mut events = result.events;
+    for _ in 0..40 {
+        for e in &events {
+            if let GameEvent::CoinFlipped { won, .. } = e {
+                flips.push(*won);
+            }
+        }
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::NamedChoice { options, .. } => GameAction::ChooseOption {
+                choice: options.first().cloned().expect("há um oponente"),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        events = runner.act(action).expect("ação aceita").events;
+    }
+    (
+        flips,
+        runner.state().objects[&festival].controller,
+        life(&runner, P1),
+    )
+}
+
+/// CR 705.1 + CR 608.2d: on a lost flip the controller chooses one of their
+/// opponents, who gains control of the enchantment; on a won flip it stays.
+#[test]
+fn goblin_festival_lost_flip_hands_the_enchantment_to_an_opponent() {
+    let mut seen = (false, false);
+    for seed in 0..16u64 {
+        let (flips, controller, p1_life) = goblin_festival(GOBLIN_FESTIVAL, seed);
+        assert_eq!(flips.len(), 1, "seed {seed}");
+        assert_eq!(p1_life, 19, "seed {seed}: the 1 damage resolves first");
+        if flips[0] {
+            seen.0 = true;
+            assert_eq!(controller, P0, "seed {seed}: a won flip keeps it");
+        } else {
+            seen.1 = true;
+            assert_eq!(controller, P1, "seed {seed}: a lost flip hands it over");
+        }
+    }
+    assert_eq!(seen, (true, true), "the seeds cover both outcomes");
+}
+
+/// Control: without the hand-over sentence a lost flip changes nothing.
+#[test]
+fn goblin_festival_without_the_hand_over_keeps_control() {
+    let ping = "{2}: This enchantment deals 1 damage to any target. Flip a coin.";
+    for seed in 0..8u64 {
+        let (flips, controller, p1_life) = goblin_festival(ping, seed);
+        assert_eq!((flips.len(), controller, p1_life), (1, P0, 19), "seed {seed}");
+    }
+}

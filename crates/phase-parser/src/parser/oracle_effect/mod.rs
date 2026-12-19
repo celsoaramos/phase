@@ -14217,6 +14217,12 @@ pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> 
         different_arm,
         player_arm,
         value(ChoiceType::opponent(), tag("an opponent")),
+        // CR 102.2 + CR 608.2d: "one of your/their opponents" (Goblin
+        // Festival) ranges over the chooser's opponents, like "an opponent".
+        value(
+            ChoiceType::opponent(),
+            (tag("one of "), alt((tag("your"), tag("their"))), tag(" opponents")),
+        ),
         // CR 102.1 + CR 608.2d: "another player" excludes the chooser — not
         // the chooser's opponents, so a teammate stays eligible.
         value(ChoiceType::another_player(), tag("another player")),
