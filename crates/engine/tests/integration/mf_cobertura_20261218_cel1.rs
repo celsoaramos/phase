@@ -6579,3 +6579,49 @@ fn the_mimeoplasm_without_two_creature_cards_enters_as_itself() {
         )
     );
 }
+
+const SIMULACRUM: &str = "You gain life equal to the damage dealt to you this turn. Simulacrum deals damage to target creature you control equal to the damage dealt to you this turn.";
+
+/// P0 controla uma "Muralha" 0/5. Se `hurt`, P0 conjura antes um "Recuo"
+/// que lhe causa 3 de dano. Depois conjura Simulacrum mirando a Muralha.
+/// Devolve (vida de P0, dano marcado na Muralha).
+fn simulacrum(hurt: bool) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let wall = s.add_creature(P0, "Muralha", 0, 5).id();
+    let recoil = s
+        .add_spell_to_hand(P0, "Recuo", true)
+        .with_mana_cost(free())
+        .from_oracle_text("This spell deals 3 damage to you.")
+        .id();
+    let spell = s
+        .add_spell_to_hand(P0, "Simulacrum", true)
+        .with_mana_cost(free())
+        .from_oracle_text(SIMULACRUM)
+        .id();
+    let mut runner = s.build();
+    if hurt {
+        assert!(try_cast(&mut runner, recoil), "conjura o Recuo");
+        resolve_stack(&mut runner);
+        assert_eq!(life(&runner, P0), 17, "o Recuo causa 3 a P0");
+    }
+    assert!(try_cast(&mut runner, spell), "conjura Simulacrum");
+    drive_preferring(&mut runner, wall);
+    (
+        life(&runner, P0),
+        runner.state().objects[&wall].damage_marked,
+    )
+}
+
+/// CR 120.1 + CR 119.3: P0 ganha a vida igual ao dano que sofreu no turno e
+/// a Muralha leva o mesmo tanto.
+#[test]
+fn simulacrum_gains_and_redeals_the_damage_dealt_to_you_this_turn() {
+    assert_eq!(simulacrum(true), (20, 3));
+}
+
+/// Controle: sem dano sofrido no turno, nada muda.
+#[test]
+fn simulacrum_without_damage_taken_does_nothing() {
+    assert_eq!(simulacrum(false), (20, 0));
+}
