@@ -3434,9 +3434,8 @@
   },
   {
    "carta": "Sphinx Ambassador",
-   "estado": "bloqueada",
-   "motivo": "a busca sem destino ganha um ChangeZone incondicional para o campo; \"that player chooses a card name\" fica com quem conjura como escolhedor; e \"If you searched for a creature card that doesn't have that name\" é engolido (falta condição sobre o card buscado e o nome escolhido pelo oponente).",
-   "branch": "card/mf-cobertura-20261219-mec2",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 4
   },
   {
@@ -3603,9 +3602,8 @@
   },
   {
    "carta": "Talent of the Telepath",
-   "estado": "bloqueada",
-   "motivo": "\"Target opponent reveals the top seven cards\" não abre alvo (RevealTop só abre alvo para \"target player\"), então revela o grimório de quem conjura; e a janela de conjuração da resolução (CastFromZone ResolutionWindow) só aceita cards exilados ligados à fonte: conjurar um card revelado que ainda está no grimório do oponente e mandar o resto ao cemitério não existe.",
-   "branch": "card/mf-cobertura-20261219-mec2",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 63
   },
   {
@@ -3629,9 +3627,8 @@
   },
   {
    "carta": "Reins of Power",
-   "estado": "bloqueada",
-   "motivo": "\"You and that opponent each gain control of all creatures the other controls\" exige trocar dois grupos ao mesmo tempo: GainControlAll só dá controle a quem conjura e GiveControl é por objeto; aplicar um depois do outro faria o segundo grupo incluir as criaturas recém-roubadas. Falta um efeito de troca de controle em massa.",
-   "branch": "card/mf-cobertura-20261219-mec2",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 79
   },
   {
@@ -4011,9 +4008,8 @@
   },
   {
    "carta": "Fumble",
-   "estado": "bloqueada",
-   "motivo": "\"Gain control of all Auras and Equipment that were attached to it, then attach them to another creature\" precisa dos anexos da criatura devolvida (última informação) e reanexar cada um; o \"them\" plural de anexos não é lido.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 314
   },
   {
@@ -4196,16 +4192,15 @@
   },
   {
    "carta": "Deliver Unto Evil",
-   "estado": "bloqueada",
-   "motivo": "\"an opponent chooses two of them. Leave the chosen cards in your graveyard and put the rest into your hand\": a escolha do oponente entre os alvos e a partição \"deixe os escolhidos / o resto para a mão\" não são lidas (cabeça \"Leave\" não reconhecida).",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 452
   },
   {
    "carta": "Thran Portal",
    "estado": "bloqueada",
-   "motivo": "mana intrínseca do tipo básico (CR 305.6) é sintetizada com custo fixo {T}; \"mana abilities cost an additional 1 life\" exige custo extra de vida na ativação de habilidade de mana, auto-pagamento e checagem de prontidão. ImposeAdditionalCost só cobre vida para conjurar.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "\"Mana abilities of this land cost an additional 1 life to activate\": ImposeAdditionalCost só tem as ações Cast e CommanderTax; a ativação de habilidade de mana, a checagem de prontidão e o pagamento automático leem o custo impresso da habilidade, sem compor custo adicional imposto por estática. Falta uma ação de ativação de habilidade de mana consultada por esses três leitores (a entrada virada e a escolha do tipo básico já funcionam).",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 461
   },
   {
@@ -4246,8 +4241,8 @@
   {
    "carta": "Consuming Tide",
    "estado": "bloqueada",
-   "motivo": "\"Each player chooses a nonland permanent they control\" vira um alvo por jogador, e ChooseObjectsIntoTrackedSet cria um conjunto novo a cada escolha: não há conjunto compartilhado para \"Return all nonland permanents not chosen this way\"; \"draw a card for each opponent who has more cards in their hand than you\" não lê o \"their\" da comparação de mão.",
-   "branch": "card/mf-cobertura-20261219-mec2",
+   "motivo": "\"Each player chooses a nonland permanent they control\" vira um alvo por jogador sem conjunto compartilhado das escolhas; \"Return all nonland permanents not chosen this way\" precisaria do escolhe-e-sacrifica-o-resto (ChooseAndSacrificeRest) com destino \"mão do dono\" no lugar do sacrifício; e \"draw a card for each opponent who has more cards in their hand than you\" não é lido (contagem de oponentes por comparação de tamanho de mão).",
+   "branch": "card/mf-cobertura-20261219-mec3",
    "grupo": 495
   },
   {
