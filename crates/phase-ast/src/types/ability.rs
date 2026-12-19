@@ -338,6 +338,12 @@ pub enum ObjectSelectionCardinality {
     /// CR 107.1c: "any number" — the player may choose any positive number of
     /// the eligible objects, or zero.
     AnyNumber,
+    /// "<count> of them chosen at random" (Chaos Defiler): the game picks
+    /// `count` eligible objects uniformly at random; no player chooses
+    /// (analogous to CR 701.9b's random discard).
+    AtRandom {
+        count: u32,
+    },
 }
 
 impl ObjectSelectionCardinality {
@@ -360,7 +366,9 @@ impl ObjectSelectionCardinality {
     /// this cardinality.
     pub fn admits(&self, chosen: usize) -> bool {
         match self {
-            Self::Exactly { count } => usize::try_from(*count).is_ok_and(|count| chosen == count),
+            Self::Exactly { count } | Self::AtRandom { count } => {
+                usize::try_from(*count).is_ok_and(|count| chosen == count)
+            }
             Self::AnyNumber => true,
         }
     }
@@ -376,6 +384,8 @@ impl ObjectSelectionCardinality {
                 usize::try_from(*count).is_ok_and(|count| 0 < count && count < eligible)
             }
             Self::AnyNumber => eligible >= 1,
+            // The game picks: no player has a selection to make.
+            Self::AtRandom { .. } => false,
         }
     }
 
@@ -387,7 +397,7 @@ impl ObjectSelectionCardinality {
             Self::Exactly { count } => {
                 eligible > 0 && usize::try_from(*count).is_ok_and(|count| count == eligible)
             }
-            Self::AnyNumber => false,
+            Self::AnyNumber | Self::AtRandom { .. } => false,
         }
     }
 }

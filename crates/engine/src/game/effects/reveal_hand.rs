@@ -482,6 +482,9 @@ fn achievable_cardinality(
             count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
         },
         ObjectSelectionCardinality::AnyNumber => ObjectSelectionCardinality::AnyNumber,
+        ObjectSelectionCardinality::AtRandom { count } => ObjectSelectionCardinality::AtRandom {
+            count: count.min(u32::try_from(available).unwrap_or(u32::MAX)),
+        },
     }
 }
 

@@ -1,0 +1,355 @@
+//! Cobertura do motor, sessão manual de 18/12/2026 (bloco cel1). Cada correção
+//! tem um teste que joga a carta e um caso de controle.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+fn free() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+fn try_cast(runner: &mut GameRunner, spell: ObjectId) -> bool {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+fn give_mana(runner: &mut GameRunner, player: usize, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[player].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+fn hand_size(runner: &GameRunner, player: PlayerId) -> usize {
+    runner.state().players[player.0 as usize].hand.len()
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+/// Passa a prioridade até a pilha esvaziar, respondendo às perguntas com a
+/// primeira ação legal.
+fn resolve_stack(runner: &mut GameRunner) {
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Khorvath's Fury — "For each player, choose friend or foe. Each friend discards
+// all cards from their hand, then draws that many cards plus one. Khorvath's Fury
+// deals damage to each foe equal to the number of cards in their hand."
+// ---------------------------------------------------------------------------
+
+const KHORVATHS_FURY: &str = "For each player, choose friend or foe. Each friend discards all cards from their hand, then draws that many cards plus one. Khorvath's Fury deals damage to each foe equal to the number of cards in their hand.";
+
+/// P0 (2 cartas na mão além da magia) e P1 (3 cartas). `p0_friend` diz quem é
+/// o amigo; o outro é o inimigo. Devolve (mão P0, vida P0, mão P1, vida P1).
+fn khorvaths_fury(p0_friend: bool) -> (usize, i32, usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5", "A6"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4", "B5", "B6"]);
+    s.add_card_to_hand(P0, "Mão P0 1");
+    s.add_card_to_hand(P0, "Mão P0 2");
+    s.add_card_to_hand(P1, "Mão P1 1");
+    s.add_card_to_hand(P1, "Mão P1 2");
+    s.add_card_to_hand(P1, "Mão P1 3");
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Khorvath's Fury", false, KHORVATHS_FURY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura");
+    for _ in 0..30 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::VoteChoice { player, .. } => {
+                let friend = (player == P0) == p0_friend;
+                let choice = if friend { "friend" } else { "foe" };
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("rotula o jogador");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada: {other:?}"),
+        }
+    }
+    (
+        hand_size(&runner, P0),
+        life(&runner, P0),
+        hand_size(&runner, P1),
+        life(&runner, P1),
+    )
+}
+
+/// Battlebond (amigo ou inimigo): o amigo descarta a mão (2) e compra 3; o
+/// inimigo leva dano igual às cartas na própria mão (3).
+#[test]
+fn khorvaths_fury_friend_refills_and_foe_takes_hand_size_damage() {
+    assert_eq!(khorvaths_fury(true), (3, 20, 3, 17));
+}
+
+/// Controle: trocando os rótulos, o oponente descarta 3 e compra 4, e quem
+/// conjurou leva 2 (a própria mão).
+#[test]
+fn khorvaths_fury_swapped_labels_swap_the_outcome() {
+    assert_eq!(khorvaths_fury(false), (2, 18, 4, 20));
+}
+
+// ---------------------------------------------------------------------------
+// Chaos Defiler — "Battle Cannon — When this creature enters or dies, for each
+// opponent, choose a nonland permanent that player controls. Destroy one of them
+// chosen at random."
+// ---------------------------------------------------------------------------
+
+const CHAOS_DEFILER: &str = "Trample\nBattle Cannon — When this creature enters or dies, for each opponent, choose a nonland permanent that player controls. Destroy one of them chosen at random.";
+
+/// Três jogadores. P1 e P2 têm um "Alvo" e um "Resto" cada. Ao entrar, P0
+/// escolhe o Alvo de cada oponente. Devolve (alvos destruídos, restos destruídos).
+fn chaos_defiler_enters(seed: u64) -> (usize, usize) {
+    const P2: PlayerId = PlayerId(2);
+    let mut s = GameScenario::new_n_player(3, seed);
+    s.at_phase(Phase::PreCombatMain);
+    let alvos = [
+        s.add_creature(P1, "Alvo de P1", 1, 1).id(),
+        s.add_creature(P2, "Alvo de P2", 1, 1).id(),
+    ];
+    let restos = [
+        s.add_creature(P1, "Resto de P1", 1, 1).id(),
+        s.add_creature(P2, "Resto de P2", 1, 1).id(),
+    ];
+    let defiler = s
+        .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, defiler), "conjura");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::ChooseFromZoneChoice { cards, .. } => {
+                let pick = cards
+                    .iter()
+                    .copied()
+                    .find(|id| alvos.contains(id))
+                    .expect("o Alvo do oponente é escolhível");
+                runner
+                    .act(GameAction::SelectCards { cards: vec![pick] })
+                    .expect("escolhe o Alvo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            // A ordem em que os oponentes são percorridos não importa aqui.
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let gone = |ids: &[ObjectId]| {
+        ids.iter()
+            .filter(|id| !runner.state().battlefield.contains(id))
+            .count()
+    };
+    (gone(&alvos), gone(&restos))
+}
+
+/// CR 701.8a: das duas permanentes escolhidas, exatamente uma é destruída, ao
+/// acaso; as não escolhidas ficam. Várias sementes cobrem os dois sorteios.
+#[test]
+fn chaos_defiler_destroys_exactly_one_chosen_permanent() {
+    for seed in 0..6 {
+        assert_eq!(chaos_defiler_enters(seed), (1, 0), "semente {seed}");
+    }
+}
+
+/// Controle: o sorteio não é fixo — entre as sementes, cada oponente perde o
+/// seu Alvo pelo menos uma vez.
+#[test]
+fn chaos_defiler_random_pick_varies_between_opponents() {
+    const P2: PlayerId = PlayerId(2);
+    let mut lost = std::collections::HashSet::new();
+    for seed in 0..12 {
+        let mut s = GameScenario::new_n_player(3, seed);
+        s.at_phase(Phase::PreCombatMain);
+        let a1 = s.add_creature(P1, "Alvo de P1", 1, 1).id();
+        let a2 = s.add_creature(P2, "Alvo de P2", 1, 1).id();
+        let defiler = s
+            .add_creature_to_hand_from_oracle(P0, "Chaos Defiler", 4, 4, CHAOS_DEFILER)
+            .with_mana_cost(free())
+            .id();
+        let mut runner = s.build();
+        assert!(try_cast(&mut runner, defiler), "conjura");
+        resolve_stack(&mut runner);
+        for (who, id) in [(P1, a1), (P2, a2)] {
+            if !runner.state().battlefield.contains(&id) {
+                lost.insert(who);
+            }
+        }
+    }
+    assert_eq!(lost.len(), 2, "{lost:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Capricious Hellraiser — "When this creature enters, exile three cards at random
+// from your graveyard. Choose a noncreature, nonland card from among them and
+// copy it. You may cast the copy without paying its mana cost."
+// ---------------------------------------------------------------------------
+
+const CAPRICIOUS_HELLRAISER: &str = "This spell costs {3} less to cast if you have nine or more cards in your graveyard.\nFlying\nWhen this creature enters, exile three cards at random from your graveyard. Choose a noncreature, nonland card from among them and copy it. You may cast the copy without paying its mana cost.";
+
+/// O cemitério de P0 tem exatamente três cartas (as três são exiladas): uma
+/// criatura, um terreno e, com `with_sorcery`, uma mágica "Draw two cards." (no
+/// lugar de outra criatura). Devolve (mão de P0, cartas de P0 no exílio).
+fn capricious_hellraiser(with_sorcery: bool) -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4"]);
+    s.add_creature_to_graveyard(P0, "Criatura no cemitério", 2, 2);
+    s.add_land_to_graveyard(P0, "Terreno no cemitério");
+    if with_sorcery {
+        s.add_spell_to_graveyard(P0, "Divinação", false)
+            .from_oracle_text("Draw two cards.");
+    } else {
+        s.add_creature_to_graveyard(P0, "Outra criatura", 1, 1);
+    }
+    let hellraiser = s
+        .add_creature_to_hand_from_oracle(P0, "Capricious Hellraiser", 4, 4, CAPRICIOUS_HELLRAISER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, hellraiser), "conjura");
+    resolve_stack(&mut runner);
+    let exiled = runner
+        .state()
+        .exile
+        .iter()
+        .filter(|id| runner.state().objects[id].owner == P0)
+        .count();
+    (hand_size(&runner, P0), exiled)
+}
+
+/// CR 707.12: a única carta que não é criatura nem terreno entre as exiladas é
+/// copiada e a cópia é conjurada de graça: P0 compra duas.
+#[test]
+fn capricious_hellraiser_casts_a_copy_of_the_exiled_spell() {
+    assert_eq!(capricious_hellraiser(true), (2, 3));
+}
+
+/// Controle: sem mágica entre as exiladas, nada é copiado nem comprado.
+#[test]
+fn capricious_hellraiser_without_a_spell_copies_nothing() {
+    assert_eq!(capricious_hellraiser(false), (0, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Pia's Revolution — "Whenever a nontoken artifact is put into your graveyard
+// from the battlefield, return that card to your hand unless target opponent has
+// this enchantment deal 3 damage to them."
+// ---------------------------------------------------------------------------
+
+const PIAS_REVOLUTION: &str = "Whenever a nontoken artifact is put into your graveyard from the battlefield, return that card to your hand unless target opponent has this enchantment deal 3 damage to them.";
+
+/// P0 sacrifica um artefato com Pia's Revolution em jogo; o oponente alvo
+/// (P1) aceita ou não levar 3 de dano. Devolve (artefato na mão de P0, vida de
+/// P1).
+fn pias_revolution(opponent_takes_damage: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Pia's Revolution", PIAS_REVOLUTION);
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", "Sacrifice this artifact: You gain 1 life.")
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: relic,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("sacrifica a Relíquia");
+    let mut asked = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                asked = true;
+                runner
+                    .act(GameAction::PayUnlessCost {
+                        pay: opponent_takes_damage,
+                    })
+                    .expect("responde ao unless");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert!(asked, "o oponente alvo é perguntado");
+    let in_hand = runner.state().players[0]
+        .hand
+        .iter()
+        .any(|id| runner.state().objects[id].name == "Relíquia");
+    (in_hand, life(&runner, P1))
+}
+
+/// CR 118.12a: o oponente recusa o dano, então a carta volta para a mão.
+#[test]
+fn pias_revolution_returns_the_artifact_when_the_opponent_declines() {
+    assert_eq!(pias_revolution(false), (true, 20));
+}
+
+/// Controle: o oponente aceita os 3 de dano e o artefato fica no cemitério.
+#[test]
+fn pias_revolution_opponent_takes_three_to_keep_it_in_the_graveyard() {
+    assert_eq!(pias_revolution(true), (false, 17));
+}

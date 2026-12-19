@@ -1968,14 +1968,10 @@ pub(super) fn parse_discard_noun_filter(noun: &str) -> Option<Option<TargetFilte
 
 /// CR 701.9a + CR 608.2c: whether an "all <noun>" discard can carry this parsed
 /// noun filter. Two parsed shapes are refused (fail closed):
-/// - a noun that names a zone ("all cards from their hand", Khorvath's Fury): a
+/// - a noun that names a zone ("all cards from their graveyard"): a
 ///   discard's pool is always the discarding player's hand (CR 701.9a), so the
-///   zone restates the whole-hand instruction rather than filtering the hand.
-///   Accepting it here would be wrong, not merely misplaced: the printed
-///   instruction sits under a per-player friend-or-foe fan-out, and this arm
-///   establishes neither which player discards under that fan-out nor how the
-///   following "draws that many cards" reads the discarded count, so a lowered
-///   discard would claim semantics nothing here backs;
+///   zone is not a filter of the hand (the whole-hand form "all cards from
+///   their hand" is read earlier, in the whole-hand arm);
 /// - a mana-value comparison over an `Anaphoric` / `Demonstrative` object
 ///   referent ("cards with that spell's mana value"): after a reveal of a
 ///   one-card hand the earlier-instruction referent (CR 608.2c) is the revealed
@@ -2969,9 +2965,13 @@ pub(super) fn parse_targeted_action_ast(
             };
         // Strip "all the cards in " / "all cards in " prefix compositionally for
         // patterns like "discard all the cards in your hand" / "discards all cards in their hand".
+        // CR 701.9a: "discards all cards from their hand" (Khorvath's Fury) is
+        // the same whole-hand instruction — a discard's pool is always the
+        // discarding player's hand.
         let after_discard = alt((
             tag::<_, _, OracleError<'_>>("all the cards in "),
             tag("all cards in "),
+            tag("all cards from "),
         ))
         .parse(after_discard)
         .map(|(rest, _)| rest)
@@ -6698,6 +6698,12 @@ pub(super) fn parse_choose_ast(
         return Some(ast);
     }
 
+    // CR 608.2c + CR 608.2d: "choose a noncreature, nonland card from among
+    // them" (Capricious Hellraiser) — pick from the chain's tracked set.
+    if let Some(ast) = try_parse_choose_typed_card_from_among_them(lower) {
+        return Some(ast);
+    }
+
     // CR 701.20a + CR 608.2c: "choose one of the revealed [<type>] cards" —
     // the reveal-pool choose anaphor (Dance, Pathetic Marionette). The pool is
     // the chain's tracked set (the cards a preceding reveal revealed this
@@ -7690,6 +7696,63 @@ fn try_parse_choose_exiled_card_with_counter(lower: &str) -> Option<ChooseImpera
 /// negated) type covers the attested class (Koh's "creature card", Plargg's
 /// "nonland card"); multi-type qualifiers ("artifact creature card") are not
 /// yet attested.
+/// CR 608.2c + CR 608.2d: "[you ]choose a[n] <type> card from among them" —
+/// a one-card choice from exactly the cards the preceding instruction moved
+/// (the chain's tracked set, `ZoneChoiceCandidateSource::Tracked`: no fallback
+/// to the zone at large when that instruction moved nothing). The qualifier is
+/// either the shared single-type form or a comma list of negated types
+/// ("a noncreature, nonland card" — CR 205.2b: neither type), as in Capricious
+/// Hellraiser: "exile three cards at random from your graveyard. Choose a
+/// noncreature, nonland card from among them and copy it."
+fn try_parse_choose_typed_card_from_among_them(lower: &str) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    fn negated_type(input: &str) -> OracleResult<'_, TypeFilter> {
+        map(
+            preceded(
+                tag::<_, _, E>("non"),
+                crate::parser::oracle_nom::target::parse_type_filter_word,
+            ),
+            |tf| TypeFilter::Non(Box::new(tf)),
+        )
+        .parse(input)
+    }
+    let negated_list = map(
+        terminated(
+            nom::multi::separated_list1(tag::<_, _, E>(", "), negated_type),
+            tag(" card"),
+        ),
+        Some,
+    );
+    let (_, card_type) = all_consuming(nom::sequence::delimited(
+        (
+            alt((tag::<_, _, E>("you choose "), tag("choose "))),
+            alt((tag("an "), tag("a "))),
+        ),
+        alt((
+            negated_list,
+            map(parse_choose_card_type_qualifier, |tf| tf.map(|tf| vec![tf])),
+        )),
+        (tag(" from among them"), opt(tag("."))),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(ChooseImperativeAst::FromZone {
+        count: 1,
+        zones: vec![Zone::Exile],
+        zone_owner: ZoneOwner::AllOwners,
+        filter: card_type.map_or(TargetFilter::Any, |types| {
+            TargetFilter::Typed(TypedFilter {
+                type_filters: types,
+                ..TypedFilter::default()
+            })
+        }),
+        chooser: Chooser::Controller,
+        up_to: false,
+        selection: CardSelectionMode::Chosen,
+        candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Tracked,
+    })
+}
+
 fn parse_choose_card_type_qualifier(input: &str) -> OracleResult<'_, Option<TypeFilter>> {
     let card_type_word = || {
         alt((
@@ -12828,9 +12891,13 @@ fn parse_self_and_zones_to_library(lower: &str) -> Option<(Vec<Zone>, TargetFilt
 /// whole.
 pub(super) fn parse_self_and_each_to_owners_libraries(text: &str) -> Option<TargetFilter> {
     let lower = text.to_ascii_lowercase();
-    let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower.as_str()).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ")
+        .parse(lower.as_str())
+        .ok()?;
     let (rest, _) = nom_target::parse_self_reference(rest).ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" and each ").parse(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" and each ")
+        .parse(rest)
+        .ok()?;
     let (_, (population, tail)) =
         nom_primitives::split_once_on(rest, " into their owners' libraries").ok()?;
     if !tail.trim_end_matches('.').is_empty() {

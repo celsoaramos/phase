@@ -50823,7 +50823,7 @@ fn normalize_all_player_library_shuffle_chain(def: &mut AbilityDefinition) {
     }
 }
 
-fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
+pub(crate) fn rewrite_player_scope_refs(def: &mut AbilityDefinition) {
     fn rewrite_condition(condition: &mut AbilityCondition) {
         match condition {
             AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
@@ -51432,14 +51432,24 @@ fn rewrite_count_then_life_total_becomes(text: &str) -> Option<String> {
 /// [N times]" (Chandra, Pyromaster) is two instructions: the choice, then the
 /// copy of the chosen card, whose "N times" belongs to the copy. Split the
 /// conjunction into two sentences so each reaches its own reader.
+/// "Choose a noncreature, nonland card from among them and copy it" (Capricious
+/// Hellraiser) is the same pair over the cards the previous instruction moved.
 fn split_choose_exiled_and_copy(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    let (_, (head, _)) =
-        nom_primitives::split_once_on(lower.as_str(), " exiled this way and copy it").ok()?;
+    let (anchor, head) = [
+        (" exiled this way", " exiled this way and copy it"),
+        (" from among them", " from among them and copy it"),
+    ]
+    .into_iter()
+    .find_map(|(anchor, needle)| {
+        nom_primitives::split_once_on(lower.as_str(), needle)
+            .ok()
+            .map(|(_, (head, _))| (anchor, head))
+    })?;
     let (_, _) = take_until::<_, _, OracleError<'_>>("choose ")
         .parse(head)
         .ok()?;
-    let at = head.len() + " exiled this way".len();
+    let at = head.len() + anchor.len();
     Some(format!(
         "{}. Copy{}",
         &text[..at],
@@ -57234,9 +57244,12 @@ fn parse_effect_chain_ir_body(
     // into their owners' libraries" is one instruction. The clause splitter
     // would cut it at the population's own "or" ("blocking or blocked by it"),
     // so it is lowered whole here.
-    if let Some(chain) =
-        self_and_each_to_owners_libraries_chain(text, shuffled_self_and_target.as_deref(), kind, ctx)
-    {
+    if let Some(chain) = self_and_each_to_owners_libraries_chain(
+        text,
+        shuffled_self_and_target.as_deref(),
+        kind,
+        ctx,
+    ) {
         return *chain;
     }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);
@@ -62177,6 +62190,7 @@ fn parse_effect_chain_ir_body(
         ctx.stamped_delayed_chosen_player = saved_suffix_stamp;
         let mut clause = clause;
         bind_unless_pay_damage_event_context_amount(&clause.effect, unless_pay.as_mut());
+        bind_object_anaphor_past_declared_unless_payer(&mut clause, unless_pay.as_ref(), ctx);
         if inherited_compound_owner_seed.is_some() {
             // CR 608.2c: every inherited owner instruction needs an announced
             // object, including a shuffle after a conditionally skipped draw.
@@ -66244,6 +66258,35 @@ fn parse_unless_discard_hand_cost(after_unless: &str) -> Option<AbilityCost> {
     })
 }
 
+/// CR 115.1 + CR 608.2c: an unless clause that declares its payer as a target
+/// ("unless target opponent has ~ deal 3 damage to them", Pia's Revolution)
+/// gives the ability a player target, but that player is never the antecedent
+/// of the instruction's own object anaphor ("return that card"). Inside a
+/// trigger, that anaphor names the object the trigger event moved, so it binds
+/// to the triggering object instead of the declared player.
+#[inline(never)]
+fn bind_object_anaphor_past_declared_unless_payer(
+    clause: &mut ParsedEffectClause,
+    unless_pay: Option<&UnlessPayModifier>,
+    ctx: &ParseContext,
+) {
+    let declared_player_payer = unless_pay.is_some_and(|modifier| {
+        matches!(
+            &modifier.payer,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.is_empty() && typed.properties.is_empty()
+        )
+    });
+    if !ctx.in_trigger || !declared_player_payer {
+        return;
+    }
+    if let Some(target) = clause.effect.target_filter_mut() {
+        if matches!(target, TargetFilter::ParentTarget) {
+            *target = TargetFilter::TriggeringSource;
+        }
+    }
+}
+
 /// CR 118.12a: Tail of "deal N damage to them" unless-cost alternatives.
 fn parse_deal_damage_to_them_tail(input: &str) -> Option<()> {
     all_consuming(terminated(
@@ -66286,6 +66329,18 @@ fn parse_unless_have_deal_damage_cost(after_unless: &str) -> Option<(AbilityCost
         ),
         value(TargetFilter::Player, tag("that player has ")),
         value(TargetFilter::Player, tag("that opponent has ")),
+        // CR 115.1 + CR 118.12a: a payer declared as a target inside the
+        // unless clause (Pia's Revolution: "unless target opponent has this
+        // enchantment deal 3 damage to them"), same shape as the "target
+        // opponent pays" arm of `parse_resolution_unless_payer`.
+        value(
+            TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
+            tag("target opponent has "),
+        ),
+        value(
+            TargetFilter::Typed(TypedFilter::default()),
+            tag("target player has "),
+        ),
     ))
     .parse(after_unless)
     .ok()?;
