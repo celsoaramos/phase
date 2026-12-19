@@ -2027,3 +2027,80 @@ fn grooms_finery_and_brides_gown_complete_each_other() {
 fn grooms_finery_alone_gives_only_the_base_bonus() {
     assert_eq!(wedding(false), ((4, 2, false), (2, 2, false)));
 }
+
+// ---------------------------------------------------------------------------
+// Timeline Inquiry — Draw three cards. Then discard a card unless this spell was
+// cast using teamwork.
+// ---------------------------------------------------------------------------
+
+const TIMELINE_INQUIRY: &str = "Teamwork 2 (As an additional cost to cast this spell, you may tap any number of creatures you control with total power 2 or more.)\nDraw three cards. Then discard a card unless this spell was cast using teamwork.";
+
+/// P0 conjura Timeline Inquiry pagando (ou não) Teamwork com uma criatura de
+/// força 2. Devolve (variação da mão de P0, cartas no cemitério de P0 além da
+/// própria mágica).
+fn timeline_inquiry(teamwork: bool) -> (isize, usize) {
+    use engine::types::game_state::PayCostKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tapper = s.add_creature(P0, "Parceira", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Timeline Inquiry", false, TIMELINE_INQUIRY)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0) as isize;
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Timeline Inquiry");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if teamwork { 0 } else { 1 },
+            },
+            WaitingFor::PayCost {
+                kind: PayCostKind::TapCreatures { .. },
+                ..
+            } => GameAction::SelectCards {
+                cards: vec![tapper],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let discarded = st.players[0]
+        .graveyard
+        .iter()
+        .filter(|&&id| id != spell)
+        .count();
+    (hand_size(&runner, P0) as isize - before, discarded)
+}
+
+/// CR 702.194a + CR 608.2c: com Teamwork pago, compra três e não descarta.
+#[test]
+fn timeline_inquiry_with_teamwork_keeps_all_three_cards() {
+    assert_eq!(timeline_inquiry(true), (2, 0));
+}
+
+/// Controle: sem Teamwork, compra três e descarta uma.
+#[test]
+fn timeline_inquiry_without_teamwork_discards_one() {
+    assert_eq!(timeline_inquiry(false), (1, 1));
+}

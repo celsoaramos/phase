@@ -39488,6 +39488,26 @@ fn strip_unless_entered_suffix_no_match() {
     assert_eq!(text, "discard a card");
 }
 
+/// CR 702.194a + CR 608.2c: Timeline Inquiry — "discard a card unless this
+/// spell was cast using teamwork" gates the discard on Teamwork NOT being paid.
+#[test]
+fn strip_unless_cast_using_teamwork() {
+    let (strip, text) = strip_unless_entered_suffix(
+        "discard a card unless this spell was cast using teamwork",
+        &mut ParseContext::default(),
+    );
+    let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+        panic!("expected a negated teamwork gate, got {strip:?}");
+    };
+    assert_eq!(
+        *condition,
+        AbilityCondition::additional_cost_paid_origin(
+            crate::types::ability::AdditionalCostOrigin::Teamwork
+        )
+    );
+    assert_eq!(text, "discard a card");
+}
+
 #[test]
 fn strip_unless_general_your_turn() {
     // "unless it's your turn" → Not(DuringYourTurn) → IsYourTurn { negated: true }
