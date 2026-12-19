@@ -399,8 +399,9 @@
   },
   {
    "carta": "From Under the Floorboards",
-   "estado": "aberta",
-   "grupo": 35
+   "estado": "corrigida",
+   "motivo": "'if this spell's madness cost was paid, instead …': madness entra na rota genérica de instead e a mágica é marcada ao ser conjurada por madness; teste: madness com X=5 cria 5 Zombies e ganha 5, custo normal cria 3 e ganha 3",
+   "branch": "card/mf-cobertura-20261219-16"
   },
   {
    "carta": "The Holodeck",
@@ -1131,17 +1132,15 @@
   },
   {
    "carta": "Kor Chant",
-   "estado": "bloqueada",
-   "grupo": 177,
-   "motivo": "\"all damage … by a source of your choice is dealt to another target creature instead\" pede escolher uma fonte na resolução combinado a redirecionamento contínuo; a cláusula não é reconhecida",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "redirecionamento contínuo: dano de uma fonte escolhida à criatura alvo vai para a outra criatura alvo (alvos como no Razia, fonte escolhida como no Harm's Way); teste: com a fonte escolhida o dano vai para a outra criatura, com outra fonte fica no alvo",
+   "branch": "card/mf-cobertura-20261219-16"
   },
   {
    "carta": "Kor Dirge",
-   "estado": "bloqueada",
-   "grupo": 177,
-   "motivo": "\"all damage … by a source of your choice is dealt to another target creature instead\" pede escolher uma fonte na resolução combinado a redirecionamento contínuo; a cláusula não é reconhecida",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "estado": "corrigida",
+   "motivo": "mesmo texto da Kor Chant; mesma correção e teste",
+   "branch": "card/mf-cobertura-20261219-16"
   },
   {
    "carta": "Oura, the Imitator",
@@ -1848,8 +1847,9 @@
   },
   {
    "carta": "Monastery Raid",
-   "estado": "aberta",
-   "grupo": 303
+   "estado": "corrigida",
+   "motivo": "'if this spell's freerunning cost was paid, … instead': CastVariantPaid::Freerunning marcado ao conjurar; teste: freerunning com X=4 exila 4, custo normal exila 2",
+   "branch": "card/mf-cobertura-20261219-16"
   },
   {
    "carta": "Loot, the Anomaly",
