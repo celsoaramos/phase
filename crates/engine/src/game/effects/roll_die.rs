@@ -329,6 +329,8 @@ pub(crate) fn resolve_step(
     // continuation drain keeps it.
     if count == 0 {
         publish_die_result(state, Some(0));
+        // CR 706.4: no dice, so no results for a "for each … result" reader.
+        state.clear_die_results();
         events.push(GameEvent::EffectResolved {
             kind: EffectKind::RollDie,
             source_id: ability.source_id,
@@ -479,6 +481,7 @@ fn execute_roll(
             // CR 614.6: the roll never happened — no dice, no branches. Clear
             // any stale die result so "equal to the result" reads nothing.
             publish_die_result(state, None);
+            state.clear_die_results();
             events.push(GameEvent::EffectResolved {
                 kind: EffectKind::RollDie,
                 source_id: instruction.source_id,
@@ -848,6 +851,11 @@ pub(crate) fn resume_after_ignore(
 
     let mut total_actual = running_total;
     let mut rolled_any = already_rolled_any;
+    // CR 706.4: a fresh instruction starts a fresh result list; a resume after a
+    // paused branch keeps appending to the list the earlier dice built.
+    if next_index == 0 {
+        state.clear_die_results();
+    }
 
     // CR 614.1c + CR 614.12 + CR 113.6: this is the one seam that knows both which
     // roll this is and that its source has not entered: a card whose parked entry
@@ -929,6 +937,8 @@ pub(crate) fn resume_after_ignore(
         let actual_amount = i32::from(actual);
         total_actual = total_actual.saturating_add(actual_amount);
         rolled_any = true;
+        // CR 706.4 + CR 706.6: only a surviving roll joins the result list.
+        state.record_die_result(actual_amount);
 
         // CR 706.2 + CR 706.3a: The stored value is this die's actual result
         // while its results-table branch resolves.

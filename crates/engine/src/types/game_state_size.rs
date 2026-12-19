@@ -274,6 +274,11 @@
 //! inline form came back), so `FormatConfig.house_emblems` is now the boxed
 //! field (`Box<Vec<String>>`, 8 B inline), measured 16,928 B there.
 //!
+//! MagicFinder fork (2026-12-19): the per-resolution die-result list
+//! (`die_results_this_resolution`, `Option<Box<Vec<i32>>>`, 8 B inline) came
+//! with boxing `pending_draw_step_teams` (24 B → 8 B, filled only while a
+//! shared-team draw step orders its seats): 16,912 B on x86_64 Linux.
+//!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.
 //!

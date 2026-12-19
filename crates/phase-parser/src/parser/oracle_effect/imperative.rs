@@ -20116,6 +20116,25 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
     }
 
     let (sides, rest_after_sides) = parse_die_sides_with_rest(after)?;
+    // CR 107.3i: "roll X six-sided dice, where X is <quantity>" (Luck
+    // Bobblehead) binds the count; an unparsed binder leaves the roll declined.
+    let x_count = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    if expr == x_count
+        && tag::<_, _, OracleError<'_>>(", where x is ")
+            .parse(rest_after_sides)
+            .is_ok()
+    {
+        let bound = resolve_exile_top_where_x_binding(rest_after_sides, expr.clone());
+        return (bound != expr).then_some(ImperativeFamilyAst::RollDie {
+            count: bound,
+            sides,
+            modifier: None,
+        });
+    }
     // CR 706.1: The remainder must be only the plural/singular die noun
     // (possibly with trailing punctuation) — a wider clause means this isn't a
     // bare multi-dice roll, so fall through to higher-level chain parsing.
