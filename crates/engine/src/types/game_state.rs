@@ -3010,6 +3010,11 @@ pub(crate) fn exact_battlefield_departure_row(
     })
 }
 
+/// Serde skip predicate for the boxed `pending_draw_step_teams` queue.
+fn draw_step_teams_is_empty(teams: &[Vec<PlayerId>]) -> bool {
+    teams.is_empty()
+}
+
 impl GameState {
     /// CR 608.2c + CR 603.6a: which instruction recorded the ledger row at `ledger_index`: the
     /// number of instruction boundaries at or below it. Rows with the same value were recorded
@@ -36322,6 +36327,20 @@ declare_game_state! {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub die_result_this_resolution: Option<i32>,
 
+    /// CR 706.4 + CR 706.6: the surviving results, in roll order, of the
+    /// die-roll instruction this resolution most recently made — what "for each
+    /// different result", "for each result of N" and "if you rolled doubles"
+    /// read (`QuantityRef::DieRollResults`). `roll_die` starts a fresh list for
+    /// each instruction and appends each surviving die as it settles, so an
+    /// ignored roll (CR 706.6) is never in it. Unlike the scalar above it is not
+    /// a player-action transient: it spans a results-table branch that pauses
+    /// for a choice, and is cleared where a stack object finishes resolving.
+    /// Not compared in the hand-written `PartialEq`, like the scalar. Boxed
+    /// and optional (8 B inline): it is populated only between a die-roll
+    /// instruction and the end of its resolution (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub die_results_this_resolution: Option<Box<Vec<i32>>>,
+
     /// Synchronous handoff written only by the die-instruction result publisher.
     /// `None` means no write; `Some(None)` is an explicit clear; `Some(Some(n))`
     /// publishes `n`, even when it equals the replayed scalar. Continuation drains
@@ -36555,8 +36574,8 @@ declare_game_state! {
     /// two or more distinct living players opens
     /// `WaitingFor::ChooseDrawStepOrder` before its seats are expanded into
     /// `pending_team_draw_step`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_draw_step_teams: Vec<Vec<PlayerId>>,
+    #[serde(default, skip_serializing_if = "draw_step_teams_is_empty")]
+    pub pending_draw_step_teams: Box<Vec<Vec<PlayerId>>>,
 
     /// CR 502.3: Transient untap-step carry. When a `MaxUntapPerType` cap
     /// (Smoke / Stoic Angel / Damping Field) raises `WaitingFor::ChooseUntapSubset`,
@@ -46257,6 +46276,26 @@ impl GameState {
             .is_some_and(|defenders| defenders.contains(&defender))
     }
 
+    /// CR 706.4 + CR 706.6: the surviving results, in roll order, of the die
+    /// roll this resolution most recently made (empty when none).
+    pub fn die_results(&self) -> &[i32] {
+        self.die_results_this_resolution
+            .as_deref()
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// CR 706.4: record one surviving die result of the current roll.
+    pub(crate) fn record_die_result(&mut self, result: i32) {
+        self.die_results_this_resolution
+            .get_or_insert_with(Box::default)
+            .push(result);
+    }
+
+    /// Start a fresh result list (a new roll, or the end of a resolution).
+    pub(crate) fn clear_die_results(&mut self) {
+        self.die_results_this_resolution = None;
+    }
+
     /// CR 506.1 + CR 508.6: the per-creature attack ledger of `player`'s LAST
     /// combat. While one of `player`'s combats is in progress that is the
     /// combat before it; otherwise it is `player`'s most recent combat.
@@ -46946,6 +46985,7 @@ impl GameState {
             last_effect_amount: None,
             last_effect_excess_amount: None,
             die_result_this_resolution: None,
+            die_results_this_resolution: None,
             die_result_publication: None,
             last_effect_count: None,
             last_effect_counts_by_player: HashMap::new(),
@@ -46969,7 +47009,7 @@ impl GameState {
             deferred_step_trigger_resume: None,
             step_entry_resume: None,
             pending_team_draw_step: Vec::new(),
-            pending_draw_step_teams: Vec::new(),
+            pending_draw_step_teams: Box::default(),
             pending_untap_declines: Vec::new(),
             current_trigger_event: None,
             announced_source_x: None,
@@ -51236,6 +51276,7 @@ impl GameState {
             last_effect_amount: _,
             last_effect_excess_amount: _,
             die_result_this_resolution: _,
+            die_results_this_resolution: _,
             last_effect_count: _,
             resolving_head_payment_origin: _,
             last_effect_counts_by_player: _,
@@ -52924,6 +52965,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         last_effect_amount: _,
         last_effect_excess_amount: _,
         die_result_this_resolution: _,
+        die_results_this_resolution: _,
         die_result_publication: _,
         last_effect_count: _,
         last_effect_counts_by_player: _,

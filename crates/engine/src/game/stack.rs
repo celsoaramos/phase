@@ -2979,6 +2979,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         finish_resolving_stack_entry(
             state,
             super::lifecycle::DelayedTerminalDisposition::NoLegalChoice,
@@ -3094,6 +3095,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 state.current_trigger_match_count = None;
                 state.current_trigger_damage_total = None;
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 return 1;
             }
             None => {
@@ -3218,6 +3220,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
                 // CR 706.2 + CR 706.4: clear the carried die-roll result at the
                 // same cross-resolution boundary as the batched subject count.
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 if move_pending {
                     let dest = if casting_variant.replaces_stack_to_graveyard_with_exile() {
                         Zone::Exile
@@ -3263,6 +3266,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         return 1;
     }
 
@@ -3306,6 +3310,7 @@ pub fn resolve_top(state: &mut GameState, events: &mut Vec<GameEvent>) -> u32 {
         state.current_trigger_match_count = None;
         state.current_trigger_damage_total = None;
         state.die_result_this_resolution = None;
+        state.clear_die_results();
         return 1;
     }
 
@@ -3408,6 +3413,7 @@ fn finish_stack_resolution(
                 state.current_trigger_match_count = None;
                 state.current_trigger_damage_total = None;
                 state.die_result_this_resolution = None;
+                state.clear_die_results();
                 return;
             }
         }
@@ -3770,6 +3776,7 @@ fn finish_stack_resolution(
                                     state.current_trigger_match_count = None;
                                     state.current_trigger_damage_total = None;
                                     state.die_result_this_resolution = None;
+                                    state.clear_die_results();
                                     return;
                                 }
                             }
@@ -3904,6 +3911,7 @@ fn finish_stack_resolution(
                             state.current_trigger_match_count = None;
                             state.current_trigger_damage_total = None;
                             state.die_result_this_resolution = None;
+                            state.clear_die_results();
                             return;
                         }
                     }
@@ -3952,6 +3960,7 @@ fn finish_stack_resolution(
                     // the same cross-resolution boundary as the batched subject
                     // count.
                     state.die_result_this_resolution = None;
+                    state.clear_die_results();
                     return;
                 }
             }
@@ -3996,6 +4005,7 @@ fn finish_stack_resolution(
                         state.current_trigger_match_count = None;
                         state.current_trigger_damage_total = None;
                         state.die_result_this_resolution = None;
+                        state.clear_die_results();
                         return;
                     }
                 }
@@ -4412,6 +4422,7 @@ fn finish_stack_resolution(
     // CR 706.2 + CR 706.4: clear the carried die-roll result at the same
     // cross-resolution boundary as the batched subject count.
     state.die_result_this_resolution = None;
+    state.clear_die_results();
 
     if state.resolving_stack_outcome.is_some() {
         return;

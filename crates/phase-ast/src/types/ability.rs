@@ -2550,6 +2550,44 @@ pub enum ParitySource {
     SourceChosen,
 }
 
+/// CR 706.4 + CR 706.6: which surviving results of the die-roll instruction
+/// this resolution most recently completed a [`QuantityRef::DieRollResults`]
+/// counts. An ignored roll never happened (CR 706.6), so it is never counted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum DieResultCount {
+    /// Every surviving result.
+    All,
+    /// "for each different result": how many distinct values were rolled.
+    Distinct,
+    /// "for each result of N" / "if you rolled N exactly M times".
+    Equal { value: u8 },
+    /// "for each even result" / "for each odd result".
+    Parity { parity: Parity },
+}
+
+impl DieResultCount {
+    /// CR 706.4: the count over `results`, the surviving results in roll order.
+    pub fn count(self, results: &[i32]) -> i32 {
+        let matching = |pred: &dyn Fn(i32) -> bool| results.iter().filter(|&&r| pred(r)).count();
+        let n = match self {
+            DieResultCount::All => results.len(),
+            DieResultCount::Distinct => {
+                let mut seen: Vec<i32> = Vec::with_capacity(results.len());
+                for &r in results {
+                    if !seen.contains(&r) {
+                        seen.push(r);
+                    }
+                }
+                seen.len()
+            }
+            DieResultCount::Equal { value } => matching(&|r| r == i32::from(value)),
+            DieResultCount::Parity { parity } => matching(&|r| parity.matches(i64::from(r))),
+        };
+        i32::try_from(n).unwrap_or(i32::MAX)
+    }
+}
+
 /// A branch in a d20/d6/d4 result table (CR 706.2).
 /// Each branch covers a contiguous range of die results and maps to an effect.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -11192,6 +11230,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12077,6 +12116,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -14609,6 +14649,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -16029,6 +16070,12 @@ pub enum QuantityRef {
     /// CR 603.7c: Numeric value from the triggering event.
     /// Extracts amount/count from DamageDealt, LifeChanged, CardsDrawn, CounterAdded, etc.
     EventContextAmount,
+    /// CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of the
+    /// die-roll instruction this resolution most recently completed — "for each
+    /// different result" (Circuits Act), "for each even result" and "if you
+    /// rolled 6 exactly seven times" (Luck Bobblehead), and the CR 706.5
+    /// "rolled doubles" test (Celebr-8000).
+    DieRollResults { count: DieResultCount },
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -16623,6 +16670,7 @@ impl QuantityRef {
             | QuantityRef::ExiledFromHandThisResolution
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
+            | QuantityRef::DieRollResults { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -16789,7 +16837,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -16906,6 +16954,7 @@ impl QuantityRef {
             | QuantityRef::ExiledFromHandThisResolution
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
+            | QuantityRef::DieRollResults { .. }
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -17855,7 +17904,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -31970,7 +32019,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX
