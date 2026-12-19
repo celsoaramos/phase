@@ -267,8 +267,10 @@
   },
   {
    "carta": "Illusionist's Gambit",
-   "estado": "aberta",
-   "grupo": 4
+   "estado": "bloqueada",
+   "grupo": 4,
+   "motivo": "a linha de efeito inteira vira estática CantAttack; tirar os atacantes do combate, combate adicional e \"attacks that combat if able\"/\"can't attack you\" valendo só naquele combate não estão modelados juntos",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Signal the Clans",
@@ -359,8 +361,10 @@
   },
   {
    "carta": "Seize the Spotlight",
-   "estado": "aberta",
-   "grupo": 5
+   "estado": "bloqueada",
+   "grupo": 5,
+   "motivo": "ganho de controle distribuído por jogador conforme a escolha de cada um (lacuna fan_out_control_boundary) não tem representação",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Scrambleverse",
@@ -369,8 +373,10 @@
   },
   {
    "carta": "Inniaz, the Gale Force",
-   "estado": "aberta",
-   "grupo": 5
+   "estado": "bloqueada",
+   "grupo": 5,
+   "motivo": "\"each player gains control of a nonland permanent ... controlled by the player to their right\" é troca de controle distribuída por jogador (lacuna fan_out_control_boundary), sem representação",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Sigarda's Splendor",
@@ -379,8 +385,10 @@
   },
   {
    "carta": "Scriv, the Obligator",
-   "estado": "aberta",
-   "grupo": 8
+   "estado": "bloqueada",
+   "grupo": 8,
+   "motivo": "o token \"Contract\" casa com a predefinição do catálogo, que injeta o texto impresso como gatilho próprio, e o \"The token has ...\" concede o mesmo gatilho de novo: o gatilho dispara duas vezes. Também falta a condição \"if it's attacking one of your opponents\"",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Change of Plans",
@@ -662,8 +670,10 @@
   },
   {
    "carta": "Carth the Lion",
-   "estado": "aberta",
-   "grupo": 64
+   "estado": "bloqueada",
+   "grupo": 64,
+   "motivo": "\"Planeswalkers' loyalty abilities you activate cost an additional [+1]\" não tem estática que modifique custo de lealdade",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Extract Brain",
@@ -1066,8 +1076,10 @@
   },
   {
    "carta": "Stick Together",
-   "estado": "aberta",
-   "grupo": 140
+   "estado": "bloqueada",
+   "grupo": 140,
+   "motivo": "escolher um grupo (até um Cleric, Rogue, Warrior e Wizard) e sacrificar o resto precisa de uma seleção com um por subtipo distinto, que não existe",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Herigast, Erupting Nullkite",
@@ -1168,8 +1180,10 @@
   },
   {
    "carta": "Multiple Choice",
-   "estado": "aberta",
-   "grupo": 161
+   "estado": "bloqueada",
+   "grupo": 161,
+   "motivo": "as linhas \"If X is N\" com \"If X is 4 or more, do all of the above\" colapsam; não há condição sobre o X pago que reaproveite os ramos anteriores",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Ashnod the Uncaring",
@@ -1314,8 +1328,10 @@
   },
   {
    "carta": "Pia's Revolution",
-   "estado": "aberta",
-   "grupo": 196
+   "estado": "corrigida",
+   "grupo": 196,
+   "motivo": "\"unless target opponent has ~ deal 3 damage to them\": o oponente alvo escolhe levar o dano; \"that card\" aponta o artefato do gatilho, não o jogador alvo",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Legion Angel",
@@ -1657,8 +1673,10 @@
   },
   {
    "carta": "Mordenkainen",
-   "estado": "aberta",
-   "grupo": 260
+   "estado": "bloqueada",
+   "grupo": 260,
+   "motivo": "o −10 \"Exchange your hand and library\" não tem efeito de troca de mão e grimório (precisa de um efeito novo ou de mover dois conjuntos rastreados ao mesmo tempo)",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Ob Nixilis of the Black Oath",
@@ -1943,8 +1961,10 @@
   },
   {
    "carta": "Capricious Hellraiser",
-   "estado": "aberta",
-   "grupo": 320
+   "estado": "corrigida",
+   "grupo": 320,
+   "motivo": "\"Choose a noncreature, nonland card from among them and copy it\": escolhe entre as três exiladas e conjura a cópia de graça (CR 707.12)",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Calamity, Galloping Inferno",
@@ -2028,13 +2048,17 @@
   },
   {
    "carta": "Throne of the Grim Captain",
-   "estado": "aberta",
-   "grupo": 337
+   "estado": "bloqueada",
+   "grupo": 337,
+   "motivo": "Craft com uma lista de subtipos distintos (um Dinosaur, um Merfolk, um Pirate e um Vampire): o Craft só aceita um filtro com contagem",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "The Enigma Jewel",
-   "estado": "aberta",
-   "grupo": 338
+   "estado": "bloqueada",
+   "grupo": 338,
+   "motivo": "Craft \"with four or more nonlands with activated abilities\": não há filtro de objeto \"tem habilidade ativada\"",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Soul Separator",
@@ -2093,8 +2117,10 @@
   },
   {
    "carta": "Chaos Defiler",
-   "estado": "aberta",
-   "grupo": 350
+   "estado": "corrigida",
+   "grupo": 350,
+   "motivo": "\"Destroy one of them chosen at random\" depois da escolha por oponente: sorteia uma das permanentes escolhidas e destrói só ela",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Shackles of Treachery",
@@ -2113,8 +2139,10 @@
   },
   {
    "carta": "Khorvath's Fury",
-   "estado": "aberta",
-   "grupo": 354
+   "estado": "corrigida",
+   "grupo": 354,
+   "motivo": "\"Each friend discards all cards from their hand, then draws that many cards plus one\" e o dano a cada inimigo igual à mão dele: amigo descarta e recompra, inimigo leva o dano pela própria mão (CR 701.9a)",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Minamo's Meddling",
@@ -2153,8 +2181,10 @@
   },
   {
    "carta": "Squee's Revenge",
-   "estado": "aberta",
-   "grupo": 362
+   "estado": "bloqueada",
+   "grupo": 362,
+   "motivo": "a sequência de moedas só para em número fixo; \"that many times or until you lose a flip\" e \"two cards for each flip\" precisam de laço com parada na derrota e contagem das jogadas",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Coram, the Undertaker",
@@ -3002,8 +3032,10 @@
   },
   {
    "carta": "Thought Lash",
-   "estado": "aberta",
-   "grupo": 551
+   "estado": "bloqueada",
+   "grupo": 551,
+   "motivo": "não existe gatilho \"when a player doesn't pay ~'s cumulative upkeep\": o cumulative upkeep sintetizado não emite evento de recusa",
+   "branch": "card/mf-cobertura-20261218-cel1"
   },
   {
    "carta": "Matopi Golem",
