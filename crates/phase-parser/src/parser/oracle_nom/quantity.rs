@@ -7093,6 +7093,20 @@ fn parse_for_each_dilemma_faced_this_turn(input: &str) -> OracleResult<'_, Quant
 /// CR 201.2: Distinct-by-name population count.
 fn parse_for_each_differently_named(input: &str) -> OracleResult<'_, QuantityRef> {
     let (rest, _) = tag("differently named ").parse(input)?;
+    // CR 309.7: a dungeon is completed as its card leaves the game; the
+    // completion record holds one entry per dungeon card, so the count of
+    // differently named dungeons completed is that record's size.
+    if let Ok((after, qty)) = value(
+        QuantityRef::DungeonsCompleted,
+        (
+            alt((tag("dungeons"), tag("dungeon"))),
+            alt((tag(" you've completed"), tag(" you have completed"))),
+        ),
+    )
+    .parse(rest)
+    {
+        return Ok((after, qty));
+    }
     let type_text = rest.trim_end_matches('.').trim_end_matches(',');
     let (filter, remainder) = parse_type_phrase_folding(type_text);
     if !remainder.trim().is_empty() || !quantity_filter_has_meaningful_content(&filter) {

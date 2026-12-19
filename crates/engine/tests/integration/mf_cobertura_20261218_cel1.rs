@@ -5179,3 +5179,67 @@ fn mark_of_eviction_returns_the_creature_and_its_auras() {
     );
     assert!(mark_in_p0_hand);
 }
+
+// ---------------------------------------------------------------------------
+// Ellywick Tumblestrum — [−7]: emblem "Creatures you control have trample and
+// haste and get +2/+2 for each differently named dungeon you've completed."
+// ---------------------------------------------------------------------------
+
+const ELLYWICK: &str = "[+1]: Venture into the dungeon. (Enter the first room or advance to the next room.)\n[−2]: Look at the top six cards of your library. You may reveal a creature card from among them and put it into your hand. If it's legendary, you gain 3 life. Put the rest on the bottom of your library in a random order.\n[−7]: You get an emblem with \"Creatures you control have trample and haste and get +2/+2 for each differently named dungeon you've completed.\"";
+
+/// P0 completou as masmorras `completed` e ativa o −7 de Ellywick (lealdade 7).
+/// Devolve (força, resistência, atropelar, ímpeto) do Guerreiro 2/2 de P0 e a
+/// força da Rival 2/2 de P1.
+fn ellywick_emblem(completed: &[engine::game::dungeon::DungeonId]) -> (i32, i32, bool, bool, i32) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let warrior = s.add_creature(P0, "Guerreiro", 2, 2).id();
+    let rival = s.add_creature(P1, "Rival", 2, 2).id();
+    let elly = s
+        .add_planeswalker_from_oracle(P0, "Ellywick Tumblestrum", "Ellywick", 7, ELLYWICK)
+        .id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .dungeon_progress
+        .entry(P0)
+        .or_default()
+        .completed
+        .extend(completed.iter().copied());
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: elly,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    resolve_stack(&mut runner);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let w = &st.objects[&warrior];
+    (
+        w.power.unwrap_or(0),
+        w.toughness.unwrap_or(0),
+        w.has_keyword(&Keyword::Trample),
+        w.has_keyword(&Keyword::Haste),
+        st.objects[&rival].power.unwrap_or(0),
+    )
+}
+
+/// CR 309.7 + CR 114.4: com duas masmorras diferentes completadas, o emblema dá
+/// +4/+4, atropelar e ímpeto às criaturas de P0 (e não às de P1).
+#[test]
+fn ellywick_emblem_counts_completed_dungeons() {
+    use engine::game::dungeon::DungeonId;
+    assert_eq!(
+        ellywick_emblem(&[DungeonId::LostMineOfPhandelver, DungeonId::TombOfAnnihilation]),
+        (6, 6, true, true, 2)
+    );
+}
+
+/// Controle: sem masmorra completada, só atropelar e ímpeto.
+#[test]
+fn ellywick_emblem_without_dungeons_gives_only_keywords() {
+    assert_eq!(ellywick_emblem(&[]), (2, 2, true, true, 2));
+}
