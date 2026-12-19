@@ -7024,15 +7024,28 @@ mod toggo_rock {
         assert_resolved(out.final_waiting_for(), state.stack.is_empty());
     }
 
-    /// CR 201.5a: "Unattach Rock" is a position the granter masker refuses, so the name
-    /// would read the host; the token clause does not lower (honest red).
+    /// CR 201.5a: "Unattach Rock: It …" leaves "it" open between the Rock and the
+    /// host (the Razor Boomerang shape), so the granter masker refuses the body; the
+    /// token clause does not lower (honest red).
     #[test]
     fn token_body_refused_granter_name_does_not_lower() {
-        let refused = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
+        let refused = TOGGO.replace(
+            "{1}, {T}, Sacrifice Rock: This creature",
+            "{T}, Unattach Rock: It",
+        );
         let parsed = parse_creator(&refused, "Foo Smith");
         assert!(!trigger_lowers_token(&parsed), "{parsed:#?}");
         let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
         assert!(json.contains("\"type\":\"Unimplemented\""), "{json}");
+
+        // CR 701.3d + CR 201.5a: "Unattach Rock" names the granting Equipment, so
+        // the same frame lowers with an unattach-from-granter cost.
+        let unattach = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Unattach Rock");
+        let parsed = parse_creator(&unattach, "Foo Smith");
+        assert!(trigger_lowers_token(&parsed), "{parsed:#?}");
+        let json = serde_json::to_string(&parsed).expect("ParsedAbilities serializes");
+        assert!(json.contains("\"type\":\"UnattachFrom"), "{json}");
+        assert!(json.contains("\"type\":\"GrantingObject"), "{json}");
 
         // Paired positive: the same frame with "Sacrifice Rock" lowers with the granter.
         let accepted = TOGGO.replace("{1}, {T}, Sacrifice Rock", "{T}, Sacrifice Rock");
