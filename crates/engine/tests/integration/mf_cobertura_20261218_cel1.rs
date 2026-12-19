@@ -1938,3 +1938,92 @@ fn soul_diviner_cannot_activate_without_counters() {
     let (ok, drew, _) = soul_diviner(0);
     assert!(!ok || drew == 0, "sem marcador não há compra");
 }
+
+// ---------------------------------------------------------------------------
+// Groom's Finery / Bride's Gown — bonus while the partner Equipment is attached
+// to a creature you control.
+// ---------------------------------------------------------------------------
+
+const GROOMS_FINERY: &str = "Equipped creature gets +2/+0. It gets an additional +0/+2 and has deathtouch as long as an Equipment named Bride's Gown is attached to a creature you control.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+const BRIDES_GOWN: &str = "Equipped creature gets +2/+0. It gets an additional +0/+2 and has first strike as long as an Equipment named Groom's Finery is attached to a creature you control.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+
+/// Ativa o Equip {2} de `equipment` em `host`, pagando com mana incolor.
+fn equip(runner: &mut GameRunner, equipment: ObjectId, host: ObjectId) {
+    give_mana(runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Equip");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{host:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+}
+
+/// P0 equipa Groom's Finery no Noivo; se `gown`, equipa Bride's Gown na Noiva.
+/// Devolve (força, resistência, toque mortífero) do Noivo e (força, resistência,
+/// iniciativa) da Noiva.
+fn wedding(gown: bool) -> ((i32, i32, bool), (i32, i32, bool)) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let groom = s.add_creature(P0, "Noivo", 2, 2).id();
+    let bride = s.add_creature(P0, "Noiva", 2, 2).id();
+    let finery = s
+        .add_artifact_from_oracle(P0, "Groom's Finery", GROOMS_FINERY)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let gown_id = s
+        .add_artifact_from_oracle(P0, "Bride's Gown", BRIDES_GOWN)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = s.build();
+    equip(&mut runner, finery, groom);
+    if gown {
+        equip(&mut runner, gown_id, bride);
+    }
+    let st = runner.state();
+    let stats = |id: ObjectId, kw: Keyword| {
+        let o = &st.objects[&id];
+        (
+            o.power.unwrap_or(0),
+            o.toughness.unwrap_or(0),
+            o.has_keyword(&kw),
+        )
+    };
+    (
+        stats(groom, Keyword::Deathtouch),
+        stats(bride, Keyword::FirstStrike),
+    )
+}
+
+/// CR 301.5a + CR 701.3a: com as duas peças equipadas, o Noivo fica 4/4 com
+/// toque mortífero e a Noiva 4/4 com iniciativa.
+#[test]
+fn grooms_finery_and_brides_gown_complete_each_other() {
+    assert_eq!(wedding(true), ((4, 4, true), (4, 4, true)));
+}
+
+/// Controle: só com Groom's Finery, o Noivo ganha apenas +2/+0.
+#[test]
+fn grooms_finery_alone_gives_only_the_base_bonus() {
+    assert_eq!(wedding(false), ((4, 2, false), (2, 2, false)));
+}

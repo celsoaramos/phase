@@ -5947,7 +5947,9 @@ pub(crate) fn parse_control_conditions(input: &str) -> OracleResult<'_, StaticCo
         // state). Retained for the "[or blocking]" predicate that the attacking-only filtered form
         // above does not cover; tried after it so filtered owns the attacking/defender form (the
         // attacking case here yields the identical IsPresent, so filtered simply reaches it first).
-        parse_a_type_is_in_combat,
+        // CR 301.5a + CR 701.3a: "a/an <type> is attached to <host>" → IsPresent(type +
+        // AttachedTo host) — nested to keep this `alt` within nom's tuple arity.
+        alt((parse_a_type_is_in_combat, parse_a_type_is_attached_to)),
         // "you don't control a/an [type]" → Not(IsPresent)
         parse_you_dont_control_a,
         // "you control no [type]" → Not(IsPresent)
@@ -6662,6 +6664,38 @@ fn parse_a_type_is_in_combat(input: &str) -> OracleResult<'_, StaticCondition> {
     ))
     .parse(remainder.trim_start())?;
     typed.properties.push(prop);
+    Ok((
+        rest,
+        StaticCondition::IsPresent {
+            filter: Some(TargetFilter::Typed(typed)),
+        },
+    ))
+}
+
+/// CR 301.5a + CR 701.3a: existential "a/an <type> is attached to <host>" — true
+/// when some permanent matching `<type>` is attached to a permanent matching
+/// `<host>` (Groom's Finery: "as long as an Equipment named Bride's Gown is
+/// attached to a creature you control"). The host phrase reuses the same type
+/// grammar, its controller read relative to the ability's controller; the
+/// relation is `FilterProp::AttachedTo { to: Host }`, evaluated against the live
+/// battlefield host set.
+fn parse_a_type_is_attached_to(input: &str) -> OracleResult<'_, StaticCondition> {
+    nom::combinator::peek(alt((tag("a "), tag("an ")))).parse(input)?;
+    let (filter, remainder) = parse_type_phrase_folding(input);
+    let TargetFilter::Typed(mut typed) = filter else {
+        return Err(oracle_err(input));
+    };
+    let (host_text, _) = tag("is attached to ").parse(remainder.trim_start())?;
+    nom::combinator::peek(alt((tag("a "), tag("an ")))).parse(host_text)?;
+    let (host, rest) = parse_type_phrase_folding(host_text);
+    if !matches!(host, TargetFilter::Typed(_)) {
+        return Err(oracle_err(host_text));
+    }
+    typed.properties.push(FilterProp::AttachedTo {
+        to: AttachmentReferent::Host {
+            filter: Box::new(host),
+        },
+    });
     Ok((
         rest,
         StaticCondition::IsPresent {
@@ -20080,6 +20114,47 @@ mod tests {
         let (rest, c) = parse_inner_condition("~ is monstrous").unwrap();
         assert_eq!(rest, "");
         assert_eq!(c, StaticCondition::SourceIsMonstrous);
+    }
+
+    /// CR 301.5a + CR 701.3a: Groom's Finery / Bride's Gown — "an Equipment named
+    /// <name> is attached to a creature you control" is an existential presence
+    /// check over the named Equipment, related to a controlled creature host.
+    #[test]
+    fn named_equipment_attached_to_a_creature_you_control_is_present() {
+        let (rest, c) = parse_inner_condition(
+            "an equipment named bride's gown is attached to a creature you control",
+        )
+        .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::IsPresent {
+            filter: Some(TargetFilter::Typed(typed)),
+        } = c
+        else {
+            panic!("expected IsPresent, got {c:?}");
+        };
+        assert!(typed.properties.iter().any(
+            |p| matches!(p, FilterProp::Named { name } if name.eq_ignore_ascii_case("bride's gown"))
+        ));
+        let host = typed
+            .properties
+            .iter()
+            .find_map(|p| match p {
+                FilterProp::AttachedTo {
+                    to: AttachmentReferent::Host { filter },
+                } => Some(filter.as_ref().clone()),
+                _ => None,
+            })
+            .expect("AttachedTo host");
+        let TargetFilter::Typed(host) = host else {
+            panic!("typed host: {host:?}");
+        };
+        assert_eq!(host.type_filters, vec![TypeFilter::Creature]);
+        assert_eq!(host.controller, Some(ControllerRef::You));
+        // Without a host phrase there is no attachment relation to read.
+        assert!(!matches!(
+            parse_inner_condition("an equipment named bride's gown is attached to"),
+            Ok(("", StaticCondition::IsPresent { .. }))
+        ));
     }
 
     // CR 301.5 + CR 303.4: SourceAttachedToCreature predicate.
