@@ -24750,19 +24750,32 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some((TriggerMode::Drawn, def));
     }
 
-    // CR 701.26: "you tap an untapped creature an opponent controls"
-    for prefix in [
-        "whenever you tap an untapped creature an opponent controls",
-        "when you tap an untapped creature an opponent controls",
-    ] {
-        if lower == prefix {
-            let mut def = make_base();
-            def.mode = TriggerMode::Taps;
-            def.valid_card = Some(TargetFilter::Typed(
-                TypedFilter::creature().controller(ControllerRef::Opponent),
-            ));
-            return Some((TriggerMode::Taps, def));
-        }
+    // CR 701.26a: "you tap an untapped creature an opponent controls" and its
+    // plural "you tap one or more untapped creatures your opponents control"
+    // (Sharae of Numbing Depths). CR 603.2c: the "one or more" form triggers
+    // once per simultaneous batch of taps, so it groups its occurrences.
+    if let Ok((_, batched)) = all_consuming(preceded(
+        (
+            alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+            tag("you tap "),
+        ),
+        terminated(
+            alt((
+                value(false, tag("an untapped creature")),
+                value(true, tag("one or more untapped creatures")),
+            )),
+            alt((tag(" an opponent controls"), tag(" your opponents control"))),
+        ),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::Taps;
+        def.valid_card = Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent),
+        ));
+        def.batched = batched;
+        return Some((TriggerMode::Taps, def));
     }
 
     if parse_self_mana_ability_resolves_trigger(lower).is_ok() {

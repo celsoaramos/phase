@@ -26986,6 +26986,40 @@ fn trigger_you_tap_opponent_creature() {
     ));
 }
 
+/// CR 701.26a + CR 603.2c: the plural "one or more untapped creatures your
+/// opponents control" is the same tap trigger, grouped per simultaneous batch;
+/// the singular stays per tap.
+#[test]
+fn trigger_you_tap_one_or_more_opponent_creatures_groups_the_batch() {
+    let plural = parse_trigger_line(
+        "Whenever you tap one or more untapped creatures your opponents control, draw a card.",
+        "Sharae of Numbing Depths",
+    );
+    assert_eq!(plural.mode, TriggerMode::Taps);
+    assert!(plural.batched, "one or more groups the batch");
+    assert!(matches!(
+        plural.valid_card,
+        Some(TargetFilter::Typed(TypedFilter {
+            controller: Some(ControllerRef::Opponent),
+            ..
+        }))
+    ));
+    let singular = parse_trigger_line(
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+        "Hylda of the Icy Crown",
+    );
+    assert!(!singular.batched, "the singular fires per tap");
+    let own = parse_trigger_line(
+        "Whenever you tap one or more untapped creatures you control, draw a card.",
+        "Sharae of Numbing Depths",
+    );
+    assert_ne!(
+        own.mode,
+        TriggerMode::Taps,
+        "only opponents' creatures are this trigger"
+    );
+}
+
 // ── Work Item 6: Expend Triggers ──────────────────────────────
 
 #[test]

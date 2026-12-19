@@ -1871,7 +1871,7 @@ const SOUL_DIVINER: &str = "{T}, Remove a counter from an artifact, creature, la
 /// Devolve se a ativação foi aceita, a variação da mão de P0 e os marcadores
 /// que sobraram no artefato.
 fn soul_diviner(counters: u32) -> (bool, usize, u32) {
-    use engine::types::counter::CounterType;
+    use engine::types::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     let diviner = s
@@ -2267,8 +2267,8 @@ const APOCALYPSE_HYDRA: &str = "This creature enters with X +1/+1 counters on it
 
 /// Marcadores +1/+1 da Hydra depois de conjurá-la com X.
 fn apocalypse_hydra(x: u32) -> u32 {
-    use engine::types::counter::CounterType;
     use engine::types::mana::ManaCostShard;
+    use engine::types::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     let hydra = s
@@ -2327,7 +2327,7 @@ const FEAST_OF_THE_VICTORIOUS_DEAD: &str = "At the beginning of your end step, i
 /// Mata `deaths` criaturas do oponente, vai à etapa final e resolve o gatilho.
 /// Devolve (vida ganha, total de marcadores +1/+1 nas criaturas de P0).
 fn feast_after_deaths(deaths: usize) -> (i32, u32) {
-    use engine::types::counter::CounterType;
+    use engine::types::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     s.add_enchantment_from_oracle(
@@ -3309,7 +3309,7 @@ const SUSPENDED_KNIGHT: &str = "Suspend 3—{1}{W}{W}";
 /// alvo e se algum ramo foi oferecido.
 fn jhoiras_timebug(suspended: bool, branch: usize) -> (u32, bool) {
     use engine::types::ability::TargetRef;
-    use engine::types::counter::CounterType;
+    use engine::types::CounterType;
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     let bug = s
@@ -4605,4 +4605,67 @@ fn overencumbered_scales_the_payment_by_the_enchanted_players_artifacts() {
 #[test]
 fn overencumbered_short_of_mana_forbids_attacks() {
     assert!(!overencumbered(2).0);
+}
+
+// ---------------------------------------------------------------------------
+// Sharae of Numbing Depths — "When Sharae enters, tap target creature an
+// opponent controls and put a stun counter on it. Whenever you tap one or more
+// untapped creatures your opponents control, draw a card. This ability
+// triggers only once each turn."
+// ---------------------------------------------------------------------------
+
+const SHARAE: &str = "When Sharae enters, tap target creature an opponent controls and put a stun counter on it. (If a permanent with a stun counter would become untapped, remove one from it instead.)\nWhenever you tap one or more untapped creatures your opponents control, draw a card. This ability triggers only once each turn.";
+
+/// CR 701.26a + CR 603.2c: a entrada de Sharae vira a criatura de P1 (com um
+/// marcador de atordoamento), e virar a criatura do oponente compra um card.
+#[test]
+fn sharae_entering_taps_an_opponents_creature_and_draws() {
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let sharae = s
+        .add_creature_to_hand_from_oracle(P0, "Sharae of Numbing Depths", 3, 3, SHARAE)
+        .with_mana_cost(free())
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, sharae), "conjura Sharae");
+    let before = hand_size(&runner, P0);
+    drive_preferring(&mut runner, bear);
+    let object = &runner.state().objects[&bear];
+    assert!(object.tapped, "a criatura de P1 fica virada");
+    assert_eq!(object.counters.get(&CounterType::Stun).copied(), Some(1));
+    assert_eq!(
+        hand_size(&runner, P0),
+        before + 1,
+        "virar a criatura do oponente compra"
+    );
+}
+
+/// Controle: virar uma criatura própria não é virar uma criatura de oponente.
+#[test]
+fn sharae_ignores_tapping_your_own_creature() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.add_creature_from_oracle(P0, "Sharae of Numbing Depths", 3, 3, SHARAE);
+    let own = s.add_creature(P0, "Urso", 2, 2).id();
+    let tap = s
+        .add_spell_to_hand_from_oracle(P0, "Virar", true, "Tap target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let before = runner.state().players[0].library.len();
+    assert!(try_cast(&mut runner, tap), "conjura o virar");
+    drive_preferring(&mut runner, own);
+    assert!(
+        runner.state().objects[&own].tapped,
+        "a criatura própria fica virada"
+    );
+    assert_eq!(
+        runner.state().players[0].library.len(),
+        before,
+        "nenhuma compra"
+    );
 }
