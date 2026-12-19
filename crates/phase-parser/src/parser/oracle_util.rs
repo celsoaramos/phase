@@ -4840,13 +4840,13 @@ mod tests {
     #[test]
     fn granter_lookbehind_is_word_bounded() {
         let normalized = normalize_card_name_refs(
-            "Equipped creature has \"{T}, Unattach Foo Bar: Attach Foo Bar to target creature.\"",
+            "Equipped creature has \"{T}, Reattach Foo Bar: Attach Foo Bar to target creature.\"",
             "Foo Bar",
         );
         assert_eq!(
             normalized,
             format!(
-                "Equipped creature has \"{{T}}, Unattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
+                "Equipped creature has \"{{T}}, Reattach ~: Attach {GRANTING_SELF_PLACEHOLDER} to target creature.\""
             )
         );
     }
