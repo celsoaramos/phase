@@ -1591,7 +1591,7 @@ fn deck_gap_details_equal_report_for_every_unsupported_face_in_a_printed_pool() 
         "aang's journey",
         "hinder",
         "druid of the emerald grove",
-        "devious cover-up",
+        "riders of gavony",
         "absolving lammasu",
         "arcane adaptation",
         "gríma, saruman's footman",
