@@ -1491,8 +1491,38 @@ fn strip_trailing_distributive_each(s: &str) -> &str {
 /// the case-insensitive `parse_cda_quantity` after a plain whitespace trim.
 fn split_x_and_y_where_clause(wx: &str) -> Option<(String, String)> {
     let lower = wx.to_lowercase();
-    let (_, (x_expr, y_expr)) = nom_primitives::split_once_on(&lower, ", and y is ").ok()?;
+    // "…, and Y is …" (Aspect of Wolf) or "… and Y is …" (Phyrexian Ingester).
+    let (_, (x_expr, y_expr)) = nom_primitives::split_once_on(&lower, ", and y is ")
+        .or_else(|_| nom_primitives::split_once_on(&lower, " and y is "))
+        .ok()?;
     Some((x_expr.trim().to_string(), y_expr.trim().to_string()))
+}
+
+/// CR 608.2c: "Y is its toughness" — the pronoun names X's referent, so Y reads
+/// another characteristic of the same aggregate population ("X is the exiled
+/// creature card's power and Y is its toughness" — Phyrexian Ingester).
+fn rebind_its_characteristic(x: &QuantityExpr, y_expr: &str) -> Option<QuantityExpr> {
+    let QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(aggregate),
+    } = x
+    else {
+        return None;
+    };
+    let (_, property) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("its "),
+        crate::parser::oracle_nom::quantity::parse_power_or_toughness_property,
+    ))
+    .parse(y_expr)
+    .ok()?;
+    let rebound = crate::types::ability::PropertyAggregate::new(
+        aggregate.function(),
+        property,
+        aggregate.source().clone(),
+    )
+    .ok()?;
+    Some(QuantityExpr::Ref {
+        qty: QuantityRef::PropertyAggregate(rebound),
+    })
 }
 
 pub(crate) fn parse_dynamic_pt_in_text(
@@ -1577,7 +1607,13 @@ pub(crate) fn parse_dynamic_pt_in_text(
     let (p_quantity, t_quantity) = if is_distinct_xy {
         // Require the paired binding; a "+X/+Y" without it is unsupported.
         let (x_expr, y_expr) = split_x_and_y_where_clause(where_x_expression?)?;
-        (resolve_quantity(&x_expr)?, resolve_quantity(&y_expr)?)
+        // The pronoun binds to X's referent before any self-reference reading
+        // of "its toughness" is tried.
+        let y_quantity = parse_cda_quantity(&x_expr)
+            .and_then(|x| rebind_its_characteristic(&x, &y_expr))
+            .map(|y| super::oracle_effect::WhereXSlot::PtAdjustment.bind(y))
+            .or_else(|| resolve_quantity(&y_expr));
+        (resolve_quantity(&x_expr)?, y_quantity?)
     } else {
         match where_x_expression {
             Some(wx) => {

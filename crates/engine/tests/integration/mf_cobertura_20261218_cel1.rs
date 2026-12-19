@@ -2104,3 +2104,78 @@ fn timeline_inquiry_with_teamwork_keeps_all_three_cards() {
 fn timeline_inquiry_without_teamwork_discards_one() {
     assert_eq!(timeline_inquiry(false), (1, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Phyrexian Ingester — Imprint: exile target nontoken creature; this creature
+// gets +X/+Y, where X is the exiled creature card's power and Y is its
+// toughness.
+// ---------------------------------------------------------------------------
+
+const PHYREXIAN_INGESTER: &str = "Imprint — When this creature enters, you may exile target nontoken creature.\nThis creature gets +X/+Y, where X is the exiled creature card's power and Y is its toughness.";
+
+/// P1 tem uma criatura 4/5; P0 conjura Phyrexian Ingester (3/3) mirando-a e,
+/// se `imprint`, aceita exilá-la. Devolve a zona da criatura de P1 e a força e
+/// a resistência do Ingester.
+fn phyrexian_ingester(imprint: bool) -> (Zone, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ingester = s
+        .add_creature_to_hand_from_oracle(P0, "Phyrexian Ingester", 3, 3, PHYREXIAN_INGESTER)
+        .with_mana_cost(free())
+        .id();
+    let theirs = s.add_creature(P1, "Gigante", 4, 5).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, ingester), "conjura o Ingester");
+    let needle = format!("{theirs:?}");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| {
+                        matches!(a, GameAction::DecideOptionalEffect { accept } if *accept == imprint)
+                    })
+                    .or_else(|| actions.iter().find(|a| format!("{a:?}").contains(&needle)))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let me = &st.objects[&ingester];
+    (
+        st.objects[&theirs].zone,
+        me.power.unwrap_or(0),
+        me.toughness.unwrap_or(0),
+    )
+}
+
+/// CR 607.2a + CR 613.4c: a criatura 4/5 exilada dá +4/+5 — o Ingester vira 7/8.
+#[test]
+fn phyrexian_ingester_gets_the_exiled_creatures_power_and_toughness() {
+    assert_eq!(phyrexian_ingester(true), (Zone::Exile, 7, 8));
+}
+
+/// Controle: sem exilar nada, o Ingester fica 3/3.
+#[test]
+fn phyrexian_ingester_without_an_imprint_stays_three_three() {
+    assert_eq!(phyrexian_ingester(false), (Zone::Battlefield, 3, 3));
+}
+
+// ---------------------------------------------------------------------------
+// Soldevi Sage — "{T}, Sacrifice two lands: Draw three cards, then discard one
+// of them." (também Krovikan Sorcerer e Casting of Bones: "draw N cards, then
+// discard one of them")
+// ---------------------------------------------------------------------------

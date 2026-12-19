@@ -1521,6 +1521,7 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         // Group mana-value aggregate parsers to reduce alt arity
         alt((
             parse_linked_exile_mana_value_ref,
+            parse_linked_exile_pt_ref,
             parse_greatest_commander_mana_value_ref,
             parse_commander_mana_value_ref,
             parse_possessive_commander_mana_value_ref,
@@ -1805,6 +1806,43 @@ fn parse_linked_exile_mana_value_ref(input: &str) -> OracleResult<'_, QuantityRe
             .expect("statically valid property aggregate"),
         ),
     ))
+}
+
+/// CR 607.2a + CR 208.1: "the exiled [creature] card's power|toughness"
+/// (Phyrexian Ingester) — the power or toughness of the card in exile linked to
+/// this object, read from the same `ExiledBySource` pile as "the power of the
+/// exiled card" (Bishop of Binding); with several linked cards it is their sum.
+/// The pile is not owner-scoped: the linked card usually belongs to an opponent.
+fn parse_linked_exile_pt_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, property) = preceded(
+        (tag("the exiled "), opt(tag("creature ")), tag("card's ")),
+        parse_power_or_toughness_property,
+    )
+    .parse(input)?;
+    Ok((rest, linked_exile_property_aggregate(property)))
+}
+
+/// CR 208.1: the power-or-toughness characteristic named by "power" /
+/// "toughness".
+pub(crate) fn parse_power_or_toughness_property(input: &str) -> OracleResult<'_, ObjectProperty> {
+    alt((
+        value(ObjectProperty::Power, tag("power")),
+        value(ObjectProperty::Toughness, tag("toughness")),
+    ))
+    .parse(input)
+}
+
+/// CR 607.2a: the sum of `property` over the cards in exile linked to this
+/// object.
+pub(crate) fn linked_exile_property_aggregate(property: ObjectProperty) -> QuantityRef {
+    QuantityRef::PropertyAggregate(
+        crate::types::ability::PropertyAggregate::new(
+            AggregateFunction::Sum,
+            property,
+            crate::types::ability::CardTypeSetSource::ExiledBySource,
+        )
+        .expect("statically valid property aggregate"),
+    )
 }
 
 /// CR 702.167c: The `And { [ExiledBySource, Owned { You }] }` filter shared by
@@ -17212,6 +17250,21 @@ mod tests {
             );
             assert_eq!(rest, "", "{phrase}");
         }
+    }
+
+    /// CR 607.2a + CR 208.1: "the exiled [creature] card's power|toughness"
+    /// reads the linked-exile pile, not owner-scoped.
+    #[test]
+    fn test_parse_linked_exile_pt_ref() {
+        for (phrase, property) in [
+            ("the exiled creature card's power", ObjectProperty::Power),
+            ("the exiled card's toughness", ObjectProperty::Toughness),
+        ] {
+            let (rest, q) = parse_quantity_ref(phrase).unwrap();
+            assert_eq!(rest, "", "{phrase}");
+            assert_eq!(q, linked_exile_property_aggregate(property), "{phrase}");
+        }
+        assert!(parse_linked_exile_pt_ref("the exiled creature card's name").is_err());
     }
 
     #[test]
