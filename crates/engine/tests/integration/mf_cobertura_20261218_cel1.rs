@@ -4957,3 +4957,82 @@ fn sigurd_boast_can_remove_the_lore_counter_instead() {
 fn sigurd_boast_needs_an_attack_this_turn() {
     assert_eq!(sigurd_boast(false, 0), (false, 1, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Heartseeker / Blinding Powder — the granted ability's "Unattach <Equipment>"
+// cost unattaches the granting Equipment from the creature.
+// ---------------------------------------------------------------------------
+
+const HEARTSEEKER: &str = "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: Destroy target creature.\"\nEquip {5} ({5}: Attach to target creature you control. Equip only as a sorcery.)";
+const BLINDING_POWDER: &str = "Equipped creature has \"Unattach Blinding Powder: Prevent all combat damage that would be dealt to this creature this turn.\"\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+const PLAIN_EQUIPMENT: &str = "Equipped creature gets +1/+0.\nEquip {1}";
+
+/// P0 equipa Heartseeker (Equip {5}) no Portador, que também leva um segundo
+/// Equipamento, e ativa a habilidade concedida mirando a Vítima de P1.
+/// Devolve (Vítima no campo, Heartseeker ainda anexado, segundo Equipamento
+/// ainda anexado, Heartseeker no campo, Portador virado).
+fn heartseeker_unattach() -> (bool, bool, bool, bool, bool) {
+    use engine::game::effects::attach::attach_to;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let victim = s.add_creature(P1, "Vítima", 4, 4).id();
+    let hs = s
+        .add_artifact_from_oracle(P0, "Heartseeker", HEARTSEEKER)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let other = s
+        .add_artifact_from_oracle(P0, "Lâmina", PLAIN_EQUIPMENT)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = s.build();
+    attach_to(runner.state_mut(), other, bearer);
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Colorless, ManaType::Colorless, ManaType::Colorless],
+    );
+    equip(&mut runner, hs, bearer);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let index = runner.state().objects[&bearer].abilities.len() - 1;
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: bearer,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade concedida");
+    drive_preferring(&mut runner, victim);
+    let st = runner.state();
+    let attached = |id: ObjectId| {
+        st.objects[&id].attached_to.and_then(|t| t.as_object()) == Some(bearer)
+    };
+    (
+        st.objects[&victim].zone == Zone::Battlefield,
+        attached(hs),
+        attached(other),
+        st.objects[&hs].zone == Zone::Battlefield,
+        st.objects[&bearer].tapped,
+    )
+}
+
+/// CR 701.3d + CR 201.5a: o custo desanexa o próprio Heartseeker (que fica no
+/// campo), não o outro Equipamento, e a criatura-alvo é destruída.
+#[test]
+fn heartseeker_unattaches_itself_to_destroy_a_creature() {
+    assert_eq!(heartseeker_unattach(), (false, false, true, true, true));
+}
+
+/// Controle: sem Heartseeker anexado, o Portador não tem habilidade ativada.
+#[test]
+fn heartseeker_unequipped_grants_nothing() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    s.add_artifact_from_oracle(P0, "Heartseeker", HEARTSEEKER)
+        .with_subtypes(vec!["Equipment"]);
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(runner.state().objects[&bearer].abilities.is_empty());
+}
+

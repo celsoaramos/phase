@@ -39171,8 +39171,8 @@ fn unreadable_any_number_reveal_filter_is_an_unimplemented_gap() {
 #[test]
 fn ir_facade_demotes_a_refused_granter_name() {
     let mut ir = parse_oracle_ir(
-        "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: Destroy target creature.\"\nEquip {5}",
-        "Heartseeker",
+        "Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\"\nEquip {2}",
+        "Razor Boomerang",
         &[],
         &["Artifact".to_string()],
         &["Equipment".to_string()],

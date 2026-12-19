@@ -597,6 +597,8 @@ lose 2 life.\"";
 /// `(oracle text, printed name, core types, subtypes)` for the exported class
 /// members.
 const CLASS_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
+    // CR 701.3d + CR 201.5a: "Unattach <granter>" is the granter-bound unattach cost.
+    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
     (
         CITIZENS_CROWBAR,
         "Citizen's Crowbar",
@@ -712,7 +714,6 @@ const REFUSED_CORPUS: &[(&str, &str, &[&str], &[&str])] = &[
         &["Artifact"],
         &["Equipment"],
     ),
-    (HEARTSEEKER, "Heartseeker", &["Artifact"], &["Equipment"]),
     (
         MEANDERED_TOWERSHELL,
         "Meandered Towershell",

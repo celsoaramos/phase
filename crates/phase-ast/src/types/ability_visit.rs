@@ -1492,7 +1492,8 @@ fn ability_cost(cost: &$($mut_)? AbilityCost, v: &mut impl FnMut(Symbol<'_>)) {
         | AbilityCost::RemoveCounter { target: Some(f), .. }
         | AbilityCost::ReturnToHand { filter: Some(f), .. }
         | AbilityCost::Reveal { filter: Some(f), .. }
-        | AbilityCost::TapCreatures { filter: f, .. } => filter(f, v),
+        | AbilityCost::TapCreatures { filter: f, .. }
+        | AbilityCost::UnattachFrom { filter: f, .. } => filter(f, v),
         AbilityCost::Blight {
             count: BlightCount::AnnouncedX { maximum },
         } => quantity(maximum, v),
