@@ -35411,7 +35411,16 @@ fn resolve_chain_body(
             match instead_declined_continuation(sub) {
                 Some(InsteadDeclined::Else(base_chain)) => {
                     let mut resolved = base_chain.clone();
-                    if should_propagate_parent_targets(ability, &resolved) {
+                    // CR 701.20a + CR 608.2c: the unswapped base chain follows the
+                    // parent's reveal exactly as its direct sub would — "from
+                    // among them" reads the revealed cards (Talent of the
+                    // Telepath without spell mastery), not the parent's player
+                    // target.
+                    if receives_last_revealed(state, ability, base_chain) {
+                        resolved.set_unpinned_targets(inject_last_revealed_targets(
+                            state, ability, base_chain,
+                        ));
+                    } else if should_propagate_parent_targets(ability, &resolved) {
                         resolved.mirror_targets_from(ability);
                     }
                     apply_parent_chain_context(

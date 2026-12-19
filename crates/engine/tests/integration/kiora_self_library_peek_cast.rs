@@ -573,8 +573,11 @@ fn duration_and_hand_anaphors_stay_lingering_permissions() {
 /// from your opponent's library as Talent of the Telepath is resolving."
 #[test]
 fn singular_batch_anaphors_are_one_shot_resolution_windows() {
+    // Talent's printed window is its first paragraph; the spell mastery line
+    // raises the cap to two only through its "instead" swap.
+    let talent_printed = TALENT.lines().next().expect("first paragraph");
     for (name, oracle, types) in [
-        ("Talent of the Telepath", TALENT, &["Sorcery"][..]),
+        ("Talent of the Telepath", talent_printed, &["Sorcery"][..]),
         ("Jace's Mindseeker", JACE, &["Creature"][..]),
     ] {
         let parsed = parse(oracle, name, types);

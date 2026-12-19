@@ -5973,6 +5973,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     refuse_unsupported_target_opponent_choice(&mut result);
 
     bind_zone_choice_to_announced_targets(&mut result);
+    bind_revealed_library_rest(&mut result, RevealedPile::None);
 
     bind_arrival_controller_guards(&mut result, false);
     history_transport.finish(result)
@@ -6006,6 +6007,54 @@ fn bind_zone_choice_to_announced_targets(def: &mut AbilityDefinition) {
     }
     if next.condition.is_none() {
         bind_announced_target_zone_choice(next, zone);
+    }
+}
+
+/// What the chain walk of [`bind_revealed_library_rest`] knows about the cards
+/// the previous instructions revealed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevealedPile {
+    /// No library reveal is the current pile.
+    None,
+    /// A reveal left the top cards of a library in place (CR 701.20a).
+    InLibrary,
+    /// A cast from among that revealed pile followed it.
+    CastFrom,
+}
+
+/// CR 701.20a + CR 608.2c: "Reveal the top N cards of <a> library. You may
+/// cast <a spell> from among them. Put the rest into <zone>." Revealing does
+/// not move the cards, so the cast reads them in the library and "the rest"
+/// is the revealed cards still there afterwards. The "rest" anaphor lowers as
+/// the exiled batch (an exile-then-cast chain's remainder); with no exile in
+/// between, rebind it to the revealed cards left in the library.
+#[inline(never)]
+fn bind_revealed_library_rest(def: &mut AbilityDefinition, pile: RevealedPile) {
+    // An otherwise branch replaces this instruction, so it starts from the
+    // pile the previous instruction left.
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        bind_revealed_library_rest(otherwise, pile);
+    }
+    let pile = match &mut *def.effect {
+        Effect::RevealTop { .. } => RevealedPile::InLibrary,
+        Effect::CastFromZone { target, .. }
+            if pile != RevealedPile::None && target.references_exiled_by_source() =>
+        {
+            RevealedPile::CastFrom
+        }
+        Effect::ChangeZoneAll { origin, target, .. }
+            if pile == RevealedPile::CastFrom
+                && *origin == Some(Zone::Exile)
+                && matches!(target, TargetFilter::TrackedSet { .. }) =>
+        {
+            *origin = Some(Zone::Library);
+            *target = TargetFilter::LastRevealed;
+            RevealedPile::None
+        }
+        _ => RevealedPile::None,
+    };
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        bind_revealed_library_rest(next, pile);
     }
 }
 

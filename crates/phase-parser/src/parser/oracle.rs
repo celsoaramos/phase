@@ -2228,6 +2228,77 @@ fn position_of(ids: &[OracleItemId], id: OracleItemId) -> Option<usize> {
     ids.iter().position(|candidate| *candidate == id)
 }
 
+/// CR 614.15 + CR 608.2c: a PARTIAL cross-line self-replacement — an override
+/// line that changes one count of the previous spell line ("… instead of
+/// one"), with how much of that line it replaces. Kept out of
+/// `parse_normalized_oracle_ir` so the candidate alternatives do not grow
+/// that function's frame.
+#[inline(never)]
+fn cross_line_count_alternative(
+    effect_line: &str,
+    emitter: &DocEmitter<'_>,
+    ctx: &mut ParseContext,
+) -> Option<(AbilityIr, OverrideReach)> {
+    let previous_spell = emitter.last_ability_definition();
+    // The antecedent is a `Dig` ("Reveal the top five cards of your library.
+    // You may put a creature card from among them into your hand. Put the
+    // rest into your graveyard." / "Spell mastery — If <cond>, put up to TWO
+    // creature cards from among the revealed cards into your hand INSTEAD OF
+    // ONE."). The override's body cannot stand on its own: parsed in isolation
+    // it lowers to a bare `ChangeZone`, dropping the reveal, the library source
+    // and the rest-to-graveyard rider that the printed Dig carries.
+    // `try_parse_dig_instead_alternative` rebuilds the alternative as a full
+    // `Dig` that reuses the preceding Dig's source and reveal-mode and swaps
+    // only what the override changes. The resulting alternative carries its
+    // own condition, so it flows into the ability-word merge and the
+    // cross-line binder exactly like any other override — the binder wraps it
+    // in `ConditionInstead` and parks the printed Dig as the `else_ability`
+    // fallback.
+    if let Some(alt) = previous_spell.as_ref().and_then(|previous| {
+        crate::parser::oracle_effect::conditions::try_parse_dig_instead_alternative(
+            effect_line,
+            Some(previous),
+            AbilityKind::Spell,
+            ctx,
+        )
+    }) {
+        return Some((alt, OverrideReach::Remainder));
+    }
+    // The same partial override with a `SearchLibrary` antecedent ("Spell
+    // mastery — If <cond>, search your library for up to three basic Forest
+    // cards instead of two"). Only the search's count changes; the
+    // instructions after the search (reveal, put onto the battlefield,
+    // shuffle) are not replaced, so the bind keeps them in both branches.
+    if let Some(alt) = previous_spell.as_ref().and_then(|previous| {
+        crate::parser::oracle_effect::conditions::try_parse_search_count_instead_alternative(
+            effect_line,
+            previous,
+            AbilityKind::Spell,
+            ctx,
+        )
+    }) {
+        return Some((alt, OverrideReach::LeadingInstruction));
+    }
+    // The same partial override over a resolution-scoped cast window ("you may
+    // cast up to two instant and/or sorcery spells from among the revealed
+    // cards instead of one", Talent of the Telepath). Only the window's cast
+    // cap changes; the alternative is the previous line with that cap raised.
+    match emitter
+        .last_ability_node()
+        .and_then(OracleNodeIr::spell_payload)
+    {
+        Some(SpellPayloadIr::Ir(previous)) => {
+            crate::parser::oracle_effect::conditions::try_parse_cast_window_count_instead_alternative(
+                effect_line,
+                previous,
+                ctx,
+            )
+            .map(|alt| (alt, OverrideReach::Remainder))
+        }
+        _ => None,
+    }
+}
+
 // --- CR 614.15: separate ability-word paragraph → self-replacement override ---
 
 /// Fold a self-replacement override paragraph into the preceding ability by its
@@ -10185,62 +10256,14 @@ fn parse_normalized_oracle_ir(
                 parse_spell_line_ir(parse_line, &mut ctx, card_spell_root)
             };
 
-            // CR 614.15 + CR 608.2c: a PARTIAL cross-line self-replacement whose
-            // antecedent is a `Dig` ("Reveal the top five cards of your library. You
-            // may put a creature card from among them into your hand. Put the rest
-            // into your graveyard." / "Spell mastery — If <cond>, put up to TWO
-            // creature cards from among the revealed cards into your hand INSTEAD OF
-            // ONE.").
-            //
-            // The override's body cannot stand on its own: parsed in isolation it
-            // lowers to a bare `ChangeZone`, dropping the reveal, the library source
-            // and the rest-to-graveyard rider that the printed Dig carries. Binding
-            // THAT as the replacement would trade the double-execution for an effect
-            // LOSS. `try_parse_dig_instead_alternative` is the existing
-            // antecedent-parameterized handler for exactly this: it rebuilds the
-            // alternative as a full `Dig` that reuses the preceding Dig's source and
-            // reveal-mode and swaps only what the override actually changes
-            // (keep_count / up_to / filter / destination). It is reached intra-chain
-            // via the chunk ladder; here we hand it the previous LINE's def as the
-            // antecedent, which is the same relationship across a line boundary.
-            //
-            // The resulting alternative carries its own condition, so it flows into
-            // the ability-word merge and the cross-line binder below exactly like any
-            // other override — the binder wraps it in `ConditionInstead` and parks the
-            // printed Dig as the `else_ability` fallback.
-            let previous_spell = emitter.last_ability_definition();
-            let dig_alt = previous_spell.as_ref().and_then(|previous| {
-                crate::parser::oracle_effect::conditions::try_parse_dig_instead_alternative(
-                    &effect_line,
-                    Some(previous),
-                    AbilityKind::Spell,
-                    &mut ctx,
-                )
-            });
-            // CR 614.15: the same partial override with a `SearchLibrary` antecedent
-            // ("Spell mastery — If <cond>, search your library for up to three basic
-            // Forest cards instead of two"). Only the search's count changes; the
-            // instructions after the search (reveal, put onto the battlefield,
-            // shuffle) are not replaced, so the bind keeps them in both branches.
-            let search_alt = if dig_alt.is_some() {
-                None
-            } else {
-                previous_spell.as_ref().and_then(|previous| {
-                    crate::parser::oracle_effect::conditions::try_parse_search_count_instead_alternative(
-                        &effect_line,
-                        previous,
-                        AbilityKind::Spell,
-                        &mut ctx,
-                    )
-                })
-            };
-            let override_reach = if search_alt.is_some() {
-                OverrideReach::LeadingInstruction
-            } else {
-                OverrideReach::Remainder
-            };
-            let is_cross_line_dig_alt = dig_alt.is_some() || search_alt.is_some();
-            if let Some(alt) = dig_alt.or(search_alt) {
+            // CR 614.15 + CR 608.2c: a PARTIAL cross-line self-replacement of
+            // one count of the previous spell line (see the helper).
+            let cross_line_alt = cross_line_count_alternative(&effect_line, &emitter, &mut ctx);
+            let override_reach = cross_line_alt
+                .as_ref()
+                .map_or(OverrideReach::Remainder, |(_, reach)| *reach);
+            let is_cross_line_dig_alt = cross_line_alt.is_some();
+            if let Some((alt, _)) = cross_line_alt {
                 ability_ir = alt;
             }
 
@@ -10325,11 +10348,6 @@ fn parse_normalized_oracle_ir(
                     let base = emitter
                         .last_ability_id()
                         .expect("a bound override has a preceding ability");
-                    let Some(_) = previous_spell else {
-                        unreachable!(
-                            "`spells_emitted` holds only spell nodes, and all three spell shapes lower"
-                        );
-                    };
                     let override_item = emitter.ability_ir_at(item_line, ability_ir);
                     document_relations.push(DocumentRelationIr::SelfReplacementOverride {
                         base,

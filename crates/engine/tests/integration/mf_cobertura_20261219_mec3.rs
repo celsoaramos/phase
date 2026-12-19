@@ -597,3 +597,108 @@ fn deliver_unto_evil_with_three_targets_returns_one() {
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// Talent of the Telepath
+// ---------------------------------------------------------------------------
+const TALENT_OF_THE_TELEPATH: &str = "Target opponent reveals the top seven cards of their library. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest into their graveyard.\nSpell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.";
+
+struct TalentOutcome {
+    caster_life: i32,
+    revealed_zones: Vec<Zone>,
+    library_left: usize,
+    talent_zone: Zone,
+}
+
+/// O oponente revela sete cartas: terrenos e, se `with_spells`, uma
+/// mágica instantânea (ganhe 3) e um feitiço (ganhe 4). Com `mastery`, o
+/// cemitério de quem conjura já tem duas mágicas instantâneas. Quem
+/// conjura aceita cada oferta da janela.
+fn talent_of_the_telepath(with_spells: bool, mastery: bool) -> TalentOutcome {
+    use engine::types::ability::{Effect, QuantityExpr, TargetFilter};
+    let gain = |value| Effect::GainLife {
+        amount: QuantityExpr::Fixed { value },
+        player: TargetFilter::Controller,
+    };
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    // Abaixo das sete reveladas.
+    s.with_library_top(P1, &["Restante 1", "Restante 2"]);
+    let mut revealed: Vec<ObjectId> = Vec::new();
+    for i in (0..7).rev() {
+        let id = match (with_spells, i) {
+            (true, 1) => s
+                .add_spell_to_library_top(P1, "Instantânea Revelada", true)
+                .with_ability(gain(3))
+                .id(),
+            (true, 3) => s
+                .add_spell_to_library_top(P1, "Feitiço Revelado", false)
+                .with_ability(gain(4))
+                .id(),
+            _ => s.add_card_to_library_top(P1, &format!("Terreno {i}")),
+        };
+        revealed.insert(0, id);
+    }
+    if mastery {
+        s.add_spell_to_graveyard(P0, "Velha Instantânea 1", true);
+        s.add_spell_to_graveyard(P0, "Velha Instantânea 2", true);
+    }
+    let talent = s
+        .add_spell_to_hand_from_oracle(P0, "Talent of the Telepath", false, TALENT_OF_THE_TELEPATH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    let _ = runner.cast(talent).target_player(P1).commit();
+    assert_eq!(
+        runner.state().stack.len(),
+        1,
+        "Talent of the Telepath na pilha"
+    );
+    drive(&mut runner, |_, actions| {
+        actions
+            .iter()
+            .find(|a| matches!(a, GameAction::FreeCastWindowChoice { selection: Some(_) }))
+            .cloned()
+    });
+    let state = runner.state();
+    TalentOutcome {
+        caster_life: state.players[0].life,
+        revealed_zones: revealed.iter().map(|id| state.objects[id].zone).collect(),
+        library_left: state.players[1].library.len(),
+        talent_zone: state.objects[&talent].zone,
+    }
+}
+
+#[test]
+fn talent_of_the_telepath_casts_one_revealed_spell_and_mills_the_rest() {
+    let outcome = talent_of_the_telepath(true, false);
+    // Uma única mágica conjurada: ganhou 3 ou 4, nunca 7.
+    assert!(
+        outcome.caster_life == 23 || outcome.caster_life == 24,
+        "vida {}",
+        outcome.caster_life
+    );
+    assert_eq!(outcome.revealed_zones, vec![Zone::Graveyard; 7]);
+    assert_eq!(outcome.library_left, 2, "só as sete reveladas saem");
+    assert_eq!(outcome.talent_zone, Zone::Graveyard);
+}
+
+#[test]
+fn talent_of_the_telepath_with_spell_mastery_casts_both_revealed_spells() {
+    let outcome = talent_of_the_telepath(true, true);
+    assert_eq!(outcome.caster_life, 27);
+    assert_eq!(outcome.revealed_zones, vec![Zone::Graveyard; 7]);
+    assert_eq!(outcome.library_left, 2);
+}
+
+#[test]
+fn talent_of_the_telepath_without_instants_or_sorceries_only_mills() {
+    let outcome = talent_of_the_telepath(false, true);
+    assert_eq!(outcome.caster_life, 20);
+    assert_eq!(outcome.revealed_zones, vec![Zone::Graveyard; 7]);
+    assert_eq!(outcome.library_left, 2);
+}

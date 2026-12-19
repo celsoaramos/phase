@@ -34206,6 +34206,18 @@ impl TargetFilter {
         )
     }
 
+    /// CR 115.1: the bare "target opponent" player filter — a typed
+    /// filter naming no card type and no property, scoped to opponents.
+    pub fn is_bare_opponent_player_filter(&self) -> bool {
+        matches!(
+            self,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.is_empty()
+                    && typed.properties.is_empty()
+                    && typed.controller == Some(ControllerRef::Opponent)
+        )
+    }
+
     /// CR 115.1: Returns true for filters that are NOT player-chosen targets —
     /// context references (triggering event participants per CR 603.7c),
     /// parent target anaphora, and self-references resolve automatically
@@ -36403,6 +36415,13 @@ impl Effect {
                 player: player @ TargetFilter::Player,
                 ..
             } => Some(player),
+            // CR 115.1: "target opponent reveals the top N cards of their
+            // library" (Talent of the Telepath) declares a player target: a bare
+            // player-typed filter scoped to opponents, never a context ref.
+            Effect::RevealTop {
+                player: player @ TargetFilter::Typed(_),
+                ..
+            } if player.is_bare_opponent_player_filter() => Some(player),
             // CR 115.1: every other RevealTop (context-ref `Controller`/`ScopedPlayer`
             // "your library", `Typed(opponent)`, or `Any`) surfaces no target slot.
             Effect::RevealTop { .. } => None,
@@ -36877,6 +36896,13 @@ impl Effect {
                 player: player @ TargetFilter::Player,
                 ..
             } => Some(player),
+            // CR 115.1: "target opponent reveals the top N cards of their
+            // library" (Talent of the Telepath) declares a player target: a bare
+            // player-typed filter scoped to opponents, never a context ref.
+            Effect::RevealTop {
+                player: player @ TargetFilter::Typed(_),
+                ..
+            } if player.is_bare_opponent_player_filter() => Some(player),
             Effect::RevealTop { .. } => None,
             Effect::RevealUntil { player, .. } => {
                 if player.is_context_ref() {

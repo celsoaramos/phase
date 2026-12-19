@@ -2182,16 +2182,51 @@ fn caravan_vigil_unbindable_override_retains_optional() {
 /// CR 614.6 + CR 614.15: partial cross-line replacements preserve a parsed
 /// optional root even when the replacement cannot bind safely.
 #[test]
-fn talent_of_the_telepath_unbindable_override_retains_optional() {
+fn talent_of_the_telepath_spell_mastery_raises_the_cast_window() {
     let (_, lowered) = parse_two_layer(
         "Target opponent reveals the top seven cards of their library. You may cast an instant or sorcery spell from among them without paying its mana cost. Then that player puts the rest into their graveyard.\nSpell mastery — If there are two or more instant and/or sorcery cards in your graveyard, you may cast up to two instant and/or sorcery spells from among the revealed cards instead of one.",
         "Talent of the Telepath",
         &["Sorcery"],
         &[],
     );
-    let override_def = &lowered.abilities[1];
-    assert_unbindable_override(override_def);
-    assert!(override_def.optional);
+    // CR 614.15: the spell mastery line folds into the base as an "instead"
+    // swap that changes only the window's cast cap.
+    assert_eq!(lowered.abilities.len(), 1, "{lowered:#?}");
+    let base = &lowered.abilities[0];
+    assert!(matches!(
+        base.effect.as_ref(),
+        Effect::RevealTop { count: 7, .. }
+    ));
+    let swap = base.sub_ability.as_deref().expect("spell mastery swap");
+    assert!(matches!(
+        swap.condition,
+        Some(crate::types::ability::AbilityCondition::ConditionInstead { .. })
+    ));
+    let window_cap = |def: &crate::types::ability::AbilityDefinition| match def.effect.as_ref() {
+        Effect::CastFromZone { driver, .. } => driver.window_bounds().and_then(|b| b.max_casts),
+        other => panic!("expected the cast window, got {other:?}"),
+    };
+    let raised = swap.sub_ability.as_deref().expect("raised window");
+    let printed = swap.else_ability.as_deref().expect("printed window");
+    assert_eq!(window_cap(raised), Some(2));
+    assert_eq!(window_cap(printed), Some(1));
+    // CR 701.20a: revealing leaves the cards in the library, so "the rest" is
+    // the revealed cards still there, in both branches.
+    for window in [raised, printed] {
+        let rest = window.sub_ability.as_deref().expect("rest move");
+        assert!(
+            matches!(
+                rest.effect.as_ref(),
+                Effect::ChangeZoneAll {
+                    origin: Some(crate::types::zones::Zone::Library),
+                    destination: crate::types::zones::Zone::Graveyard,
+                    target: TargetFilter::LastRevealed,
+                    ..
+                }
+            ),
+            "{rest:#?}"
+        );
+    }
 }
 
 /// CR 614.6 + CR 614.15: an unbindable partial replacement keeps the original
