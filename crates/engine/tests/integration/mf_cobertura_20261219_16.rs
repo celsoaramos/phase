@@ -239,3 +239,85 @@ fn madness_instead_with_guard_or_division_stays_a_gap() {
         assert!(!gaps.is_empty(), "{name} must keep a gap");
     }
 }
+
+// ---------------------------------------------------------------------------
+// Creeping Renaissance — "Choose a permanent type. Return all cards of the
+// chosen type from your graveyard to your hand." (CR 110.4) A escolha de
+// "permanent type" não era lida e a carta não perguntava nada.
+// ---------------------------------------------------------------------------
+
+const CREEPING_RENAISSANCE: &str = "Choose a permanent type. Return all cards of the chosen type from your graveyard to your hand.\nFlashback {5}{G}{G} (You may cast this card from your graveyard for its flashback cost. Then exile it.)";
+
+#[test]
+fn creeping_renaissance_has_no_coverage_gaps() {
+    let gaps = gaps_with_subtypes(
+        "Creeping Renaissance",
+        &["Flashback"],
+        &["Sorcery"],
+        &[],
+        CREEPING_RENAISSANCE,
+    );
+    assert!(gaps.is_empty(), "gaps: {gaps:?}");
+}
+
+/// P0 conjura Creeping Renaissance com um urso, um terreno e uma mágica no
+/// cemitério, e escolhe `choice`. Devolve (opções oferecidas, zona do urso,
+/// zona do terreno, zona da mágica).
+fn creeping_renaissance(choice: &str) -> (Vec<String>, Zone, Zone, Zone) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let spell = scenario
+        .add_spell_to_hand_from_oracle(P0, "Creeping Renaissance", false, CREEPING_RENAISSANCE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let bear = scenario
+        .add_creature_to_graveyard(P0, "Grizzly Bears", 2, 2)
+        .id();
+    let land = scenario.add_land_to_graveyard(P0, "Forest").id();
+    let bolt = scenario
+        .add_spell_to_graveyard(P0, "Lightning Bolt", true)
+        .id();
+    let mut runner = scenario.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    let mut offered = Vec::new();
+    for _ in 0..20 {
+        match &runner.state().waiting_for {
+            WaitingFor::NamedChoice { options, .. } => {
+                offered = options.clone();
+                runner
+                    .act(GameAction::ChooseOption {
+                        choice: choice.to_string(),
+                    })
+                    .expect("choose a permanent type");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            _ => break,
+        }
+    }
+    let z = |id: ObjectId| runner.state().objects[&id].zone;
+    (offered, z(bear), z(land), z(bolt))
+}
+
+#[test]
+fn creeping_renaissance_returns_only_the_chosen_permanent_type() {
+    let (offered, bear, land, bolt) = creeping_renaissance("Creature");
+    assert!(offered.iter().any(|o| o == "Battle"), "{offered:?}");
+    assert!(!offered.iter().any(|o| o == "Instant"), "{offered:?}");
+    assert_eq!((bear, land, bolt), (Zone::Hand, Zone::Graveyard, Zone::Graveyard));
+}
+
+#[test]
+fn creeping_renaissance_choosing_land_leaves_the_creature() {
+    let (_, bear, land, bolt) = creeping_renaissance("Land");
+    assert_eq!((bear, land, bolt), (Zone::Graveyard, Zone::Hand, Zone::Graveyard));
+}

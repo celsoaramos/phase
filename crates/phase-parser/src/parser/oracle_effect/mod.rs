@@ -48032,6 +48032,10 @@ pub(crate) fn parse_named_choice_object_with_text(
         parse_card_type_other_than(rest).map(ChoiceType::card_type_from)
     } else if tag::<_, _, E>("a card type").parse(rest).is_ok() {
         Some(ChoiceType::card_type())
+    } else if tag::<_, _, E>("a permanent type").parse(rest).is_ok() {
+        // CR 110.4: "choose a permanent type" (Creeping Renaissance) is the
+        // card-type choice restricted to the six permanent types.
+        Some(ChoiceType::card_type_from(CoreType::PERMANENT_TYPES.to_vec()))
     } else if let Some((options, distinctness)) = parse_card_name_enumeration(rest, original) {
         // CR 201.2a + CR 609.3: the CLOSED domain must be tried before the open
         // "a card name" tag below, which matches it as a prefix and drops the list.
