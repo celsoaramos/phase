@@ -4198,6 +4198,7 @@ impl ReflexiveGateParent {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }

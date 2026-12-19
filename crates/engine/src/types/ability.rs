@@ -872,6 +872,7 @@ pub(crate) fn battlefield_departure_slot(effect: &Effect) -> Option<&TargetFilte
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -5171,6 +5172,7 @@ impl ResolvedAbility {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }

@@ -934,26 +934,26 @@ fn opening_hand_reveal_trailing_upkeep<'a>(
     const PREFIX: &str = "you may reveal this card from your opening hand. if you do, ";
     let body = lower.strip_prefix(PREFIX)?;
     let body = body.strip_suffix('.').unwrap_or(body);
-    let (cut, condition) = if let Some(head) = body.strip_suffix(" at the beginning of your first upkeep")
-    {
-        (
-            head.len(),
-            DelayedTriggerCondition::AtNextPhaseForPlayer {
-                phase: Phase::Upkeep,
-                player: PlayerId(0),
-                gate: crate::types::ability::TurnGate::None,
-                binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
-            },
-        )
-    } else {
-        let head = body.strip_suffix(" at the beginning of the first upkeep")?;
-        (
-            head.len(),
-            DelayedTriggerCondition::AtNextPhase {
-                phase: Phase::Upkeep,
-            },
-        )
-    };
+    let (cut, condition) =
+        if let Some(head) = body.strip_suffix(" at the beginning of your first upkeep") {
+            (
+                head.len(),
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase: Phase::Upkeep,
+                    player: PlayerId(0),
+                    gate: crate::types::ability::TurnGate::None,
+                    binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+                },
+            )
+        } else {
+            let head = body.strip_suffix(" at the beginning of the first upkeep")?;
+            (
+                head.len(),
+                DelayedTriggerCondition::AtNextPhase {
+                    phase: Phase::Upkeep,
+                },
+            )
+        };
     if cut == 0 || !line.is_ascii() {
         return None;
     }
@@ -1564,15 +1564,21 @@ fn parse_gated_prevention_and_keyword(
     card_name: &str,
 ) -> Option<(Vec<StaticDefinition>, Vec<ReplacementIr>)> {
     let lower = lower.strip_suffix('.').unwrap_or(lower);
-    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ").parse(lower).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("as long as ")
+        .parse(lower)
+        .ok()?;
     let (body, gate) = terminated(take_until::<_, _, OracleError<'_>>(", "), tag(", "))
         .parse(rest)
         .ok()?;
-    let (keyword, prevention) =
-        terminated(take_until::<_, _, OracleError<'_>>(" and it has "), tag(" and it has "))
-            .parse(body)
-            .ok()?;
-    tag::<_, _, OracleError<'_>>("prevent ").parse(prevention).ok()?;
+    let (keyword, prevention) = terminated(
+        take_until::<_, _, OracleError<'_>>(" and it has "),
+        tag(" and it has "),
+    )
+    .parse(body)
+    .ok()?;
+    tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(prevention)
+        .ok()?;
     // Original-case slices: the gate and both halves sit at the same offsets.
     let at = |part: &str| part.as_ptr() as usize - lower.as_ptr() as usize;
     let gate = &line[at(gate)..at(gate) + gate.len()];
@@ -8935,10 +8941,9 @@ fn parse_normalized_oracle_ir(
         // " and can't " conjunction so each clause reaches BOTH layer parsers and
         // every conjunct is claimed.
         if let Some((statics, replacements)) =
-            parse_static_replacement_compound(&static_line, &static_line_lower, card_name)
-                .or_else(|| {
-                    parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name)
-                })
+            parse_static_replacement_compound(&static_line, &static_line_lower, card_name).or_else(
+                || parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name),
+            )
         {
             for __item in statics {
                 emitter.static_ir_at(item_line, StaticIr::from_definition(&static_line, __item));
@@ -12132,6 +12137,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::PreventDamage { .. }
         | Effect::CreateDamageReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon
@@ -13320,6 +13326,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::PreventDamage { .. }
         | Effect::CreateDamageReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon

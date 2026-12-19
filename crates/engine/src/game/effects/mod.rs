@@ -7954,6 +7954,7 @@ fn effect_enters_battlefield(effect: &Effect) -> bool {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -8607,6 +8608,7 @@ impl MovedObjectsSource {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -9097,6 +9099,7 @@ fn effect_may_name_moved_objects(effect: &Effect, source: MovedObjectsSource) ->
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -9654,6 +9657,7 @@ fn node_with_entry_modifications(
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
         | Effect::HordePlayCard { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. } => Vec::new(),
     }
 }
@@ -12196,6 +12200,7 @@ fn audit_later_instruction(effect: &Effect) -> LaterInstructionAudit<'_> {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -13396,6 +13401,7 @@ fn effect_fields_read_filter_population(
         }
         Effect::LoseTheGame { target } => target.as_ref().is_some_and(has_filter),
         Effect::WinTheGame { target } => target.as_ref().is_some_and(has_filter),
+        Effect::GameIsDraw => false,
         Effect::FlipCoins { flipper, .. } => has_filter(flipper),
         Effect::CrankContraptions { target } => has_filter(target),
         Effect::ReassembleContraption { target, .. } => has_filter(target),
@@ -18156,6 +18162,7 @@ fn resolve_legacy_effect(
         }
         Effect::LoseTheGame { .. } => win_lose::resolve_lose(state, ability, events),
         Effect::WinTheGame { .. } => win_lose::resolve_win(state, ability, events),
+        Effect::GameIsDraw => win_lose::resolve_draw(state, ability, events),
         Effect::RollDie { .. } => unreachable!("native die dispatch precedes the legacy adapter"),
         Effect::FlipCoins { .. } => flip_coin::resolve(state, ability, events),
         Effect::RingTemptsYou => ring::resolve(state, ability, events),

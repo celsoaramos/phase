@@ -90,6 +90,26 @@ pub fn resolve_lose(
     Ok(())
 }
 
+/// CR 104.4c: Resolve "the game is a draw" (Divine Intervention). The game
+/// ends with no winner for every remaining player — the same end the CR 104.4b
+/// mandatory-loop draw records. CR 104.4e (limited range of influence) cannot
+/// apply: `FormatConfig::reject_unimplemented_range_of_influence` refuses that
+/// option. A "can't lose" / "can't win" effect does not stop it: a draw is
+/// neither a loss nor a win (CR 104.4).
+pub fn resolve_draw(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    crate::game::elimination::end_game(state, None, events);
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::GameIsDraw,
+        source_id: ability.source_id,
+        subject: None,
+    });
+    Ok(())
+}
+
 /// CR 104.2b + CR 104.1: Resolve "win the game" — the winner's opponents lose.
 ///
 /// Winner resolution (in priority order):

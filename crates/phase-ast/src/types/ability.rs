@@ -12884,6 +12884,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -18017,6 +18018,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -18333,6 +18335,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }
@@ -28293,6 +28296,12 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<TargetFilter>,
     },
+    /// CR 104.4c: An effect may state that the game is a draw (Divine
+    /// Intervention). Every remaining player leaves the game with no winner.
+    /// CR 104.4e (limited range of influence) cannot apply:
+    /// `FormatConfig::reject_unimplemented_range_of_influence` refuses that
+    /// option, so the draw is always the whole game's.
+    GameIsDraw,
     /// CR 706: Roll a die with the given number of sides.
     /// If `results` is non-empty, execute the matching branch.
     /// CR 706.1: `count` is how many dice of this kind to roll ("roll two
@@ -35227,6 +35236,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -35484,6 +35494,7 @@ impl Effect {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -35867,6 +35878,8 @@ impl Effect {
             | Effect::LoseLife { target, .. }
             | Effect::LoseTheGame { target, .. }
             | Effect::WinTheGame { target, .. } => target.as_ref(),
+            // CR 104.4c: the draw names no player.
+            Effect::GameIsDraw => None,
 
             // CR 601.2c + CR 115.1: A mana sentence declares its recipient and
             // count-source player targets as independent role slots
@@ -36482,6 +36495,7 @@ impl Effect {
             | Effect::LoseLife { target, .. }
             | Effect::LoseTheGame { target, .. }
             | Effect::WinTheGame { target, .. } => target.as_mut(),
+            Effect::GameIsDraw => None,
 
             Effect::Mana { target, .. } => target.as_mut().map(|role| match role {
                 ManaTargetRole::Recipient { recipient }
@@ -37436,6 +37450,7 @@ impl Effect {
             | Effect::UnattachAll { .. }
             | Effect::Unsuspect { .. }
             | Effect::ReproduceEventCounters { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => false,
         }
     }
@@ -37731,6 +37746,7 @@ impl Effect {
             | Effect::Unsuspect { .. }
             | Effect::VentureInto { .. }
             | Effect::VentureIntoDungeon
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             // Turtle Team-Up: plays cards; this node publishes no created referent
             // (a played card's own token creation is that node's answer).
@@ -38403,6 +38419,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
             | Effect::CreateDamageReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RingTemptsYou
             | Effect::VentureIntoDungeon
@@ -38742,6 +38759,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::CreateDamageReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RingTemptsYou
             | Effect::VentureIntoDungeon
@@ -39137,6 +39155,7 @@ impl Effect {
             // not a `QuantityExpr`.
             | Effect::ReproduceEventCounters { .. }
             | Effect::HordePlayCard { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => None,
         }
     }
@@ -39415,6 +39434,7 @@ impl Effect {
             // not a `QuantityExpr`.
             | Effect::ReproduceEventCounters { .. }
             | Effect::HordePlayCard { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. } => None,
         }
     }
@@ -39573,6 +39593,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::CreatePlaneswalkReplacement { .. } => "CreatePlaneswalkReplacement",
         Effect::LoseTheGame { .. } => "LoseTheGame",
         Effect::WinTheGame { .. } => "WinTheGame",
+        Effect::GameIsDraw => "GameIsDraw",
         Effect::RollDie { .. } => "RollDie",
         // The card-data label keeps the three pre-merge run names (SetTapState
         // precedent), reconstructed from `flips`.
@@ -39841,6 +39862,7 @@ pub enum EffectKind {
     RemoveAllDamage,
     LoseTheGame,
     WinTheGame,
+    GameIsDraw,
     RollDie,
     // CR 705.1 / CR 705.2: one label for every coin-flip run (single, counted,
     // until-loss). The older labels are read back from persisted state.
@@ -40129,6 +40151,7 @@ impl From<&Effect> for EffectKind {
             Effect::CreatePlaneswalkReplacement { .. } => EffectKind::CreatePlaneswalkReplacement,
             Effect::LoseTheGame { .. } => EffectKind::LoseTheGame,
             Effect::WinTheGame { .. } => EffectKind::WinTheGame,
+            Effect::GameIsDraw => EffectKind::GameIsDraw,
             Effect::RollDie { .. } => EffectKind::RollDie,
             Effect::FlipCoins { .. } => EffectKind::FlipCoins,
             Effect::RingTemptsYou => EffectKind::RingTemptsYou,

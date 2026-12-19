@@ -52013,6 +52013,7 @@ fn rebind_event_context_amount_counts(effect: &mut Effect, gate_qty: &QuantityRe
         | Effect::ExileResolvingSpellInsteadOfGraveyard { .. }
         | Effect::PreventDamage { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::VentureIntoDungeon
@@ -57203,9 +57204,12 @@ fn parse_effect_chain_ir_body(
     // into their owners' libraries" is one instruction. The clause splitter
     // would cut it at the population's own "or" ("blocking or blocked by it"),
     // so it is lowered whole here.
-    if let Some(chain) =
-        self_and_each_to_owners_libraries_chain(text, shuffled_self_and_target.as_deref(), kind, ctx)
-    {
+    if let Some(chain) = self_and_each_to_owners_libraries_chain(
+        text,
+        shuffled_self_and_target.as_deref(),
+        kind,
+        ctx,
+    ) {
         return *chain;
     }
     let text = shuffled_self_and_target.as_deref().unwrap_or(text);

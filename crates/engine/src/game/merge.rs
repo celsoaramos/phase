@@ -1363,6 +1363,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::CreateDrawReplacement { .. }
         | Effect::CreatePlaneswalkReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }

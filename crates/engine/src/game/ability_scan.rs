@@ -2346,6 +2346,8 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             }
             acc
         }
+        // CR 104.4c: the draw reads nothing.
+        Effect::GameIsDraw => Axes::NONE,
         Effect::WinTheGame { target } => {
             let mut acc = Axes::NONE;
             if let Some(x) = target {
@@ -7688,6 +7690,7 @@ pub(crate) fn ability_reads_event_target(ability: &ResolvedAbility) -> bool {
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -10178,6 +10181,7 @@ fn effect_target_ctx(e: &Effect, mode: ScanMode) -> FilterReadContext {
         | Effect::CreateDamageReplacement { .. }
         | Effect::CreateDrawReplacement { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RollDie { .. }
         | Effect::FlipCoins { .. }

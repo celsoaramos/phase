@@ -197,3 +197,56 @@ fn devious_cover_up_without_graveyard_targets_only_counters() {
     assert_eq!(left, Zone::Graveyard);
     assert_eq!(added, 0);
 }
+
+// ---------------------------------------------------------------------------
+// Divine Intervention
+// ---------------------------------------------------------------------------
+
+const DIVINE_INTERVENTION: &str = "This enchantment enters with two intervention counters on it.\nAt the beginning of your upkeep, remove an intervention counter from this enchantment.\nWhen you remove the last intervention counter from this enchantment, the game is a draw.";
+
+/// Fim do turno de P0; a Divine Intervention de P1 tem `counters` marcadores.
+/// Passa até a manutenção de P1 e resolve os gatilhos. Devolve o estado de
+/// espera e os marcadores que sobraram.
+fn divine_intervention(counters: u32) -> (WaitingFor, u32) {
+    use engine::types::counter::CounterType;
+    let kind = CounterType::Generic("intervention".to_string());
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    let divine = s
+        .add_enchantment_from_oracle(P1, "Divine Intervention", DIVINE_INTERVENTION)
+        .id();
+    s.with_counter(divine, kind.clone(), counters);
+    let mut runner = s.build();
+    runner.advance_to_upkeep();
+    drive(&mut runner, |_, _| None);
+    let left = runner.state().objects[&divine]
+        .counters
+        .get(&kind)
+        .copied()
+        .unwrap_or(0);
+    (runner.state().waiting_for.clone(), left)
+}
+
+/// CR 104.4c + CR 122.1: tirar o último marcador empata o jogo.
+#[test]
+fn divine_intervention_last_counter_draws_the_game() {
+    let (waiting, left) = divine_intervention(1);
+    assert_eq!(left, 0);
+    assert!(
+        matches!(waiting, WaitingFor::GameOver { winner: None }),
+        "o jogo termina empatado, sem vencedor: {waiting:?}"
+    );
+}
+
+/// Controle: com dois marcadores, tirar um não empata.
+#[test]
+fn divine_intervention_with_a_counter_left_continues() {
+    let (waiting, left) = divine_intervention(2);
+    assert_eq!(left, 1);
+    assert!(
+        !matches!(waiting, WaitingFor::GameOver { .. }),
+        "o jogo continua: {waiting:?}"
+    );
+}

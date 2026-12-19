@@ -5036,6 +5036,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::CreateEmblem { .. }
         | Effect::PayCost { .. }
         | Effect::LoseTheGame { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. }
         | Effect::RingTemptsYou
         | Effect::GrantCastingPermission { .. }

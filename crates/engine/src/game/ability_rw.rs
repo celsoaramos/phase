@@ -3836,6 +3836,7 @@ fn legacy_effect(x: &Effect) -> bool {
             .as_ref()
             .is_some_and(|role| role.declared_filters().any(|(_, f)| legacy_target_filter(f))),
         Effect::LoseTheGame { target } | Effect::WinTheGame { target } => otf(target),
+        Effect::GameIsDraw => false,
         Effect::ChooseFromZone { filter, .. } => otf(filter),
         Effect::ReduceNextSpellCost { amount, spell_filter } => {
             legacy_quantity_expr(amount) || otf(spell_filter)
@@ -7135,6 +7136,7 @@ fn rw_effect(
         }
         | Effect::TargetOnly { target: _ }
         | Effect::LoseTheGame { target: _ }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { target: _ }
         | Effect::RemoveAllDamage { target: _ }
         | Effect::Unimplemented {

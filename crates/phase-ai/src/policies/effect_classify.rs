@@ -705,6 +705,7 @@ pub(crate) fn effect_polarity(effect: &Effect) -> EffectPolarity {
         | Effect::VentureInto { .. }
         | Effect::VentureIntoDungeon
         | Effect::Vote { .. }
+        | Effect::GameIsDraw
         | Effect::WinTheGame { .. } => EffectPolarity::Contextual,
     }
 }

@@ -2734,6 +2734,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::RemoveAllDamage
         | EffectKind::LoseTheGame
         | EffectKind::WinTheGame
+        | EffectKind::GameIsDraw
         | EffectKind::RollDie
         | EffectKind::FlipCoins
         | EffectKind::RingTemptsYou

@@ -1398,6 +1398,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::CreateDrawReplacement { .. }
             | Effect::CreatePlaneswalkReplacement { .. }
             | Effect::LoseTheGame { .. }
+            | Effect::GameIsDraw
             | Effect::WinTheGame { .. }
             | Effect::RollDie { .. }
             | Effect::FlipCoins { .. }
@@ -12828,9 +12829,13 @@ fn parse_self_and_zones_to_library(lower: &str) -> Option<(Vec<Zone>, TargetFilt
 /// whole.
 pub(super) fn parse_self_and_each_to_owners_libraries(text: &str) -> Option<TargetFilter> {
     let lower = text.to_ascii_lowercase();
-    let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ").parse(lower.as_str()).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>("shuffle ")
+        .parse(lower.as_str())
+        .ok()?;
     let (rest, _) = nom_target::parse_self_reference(rest).ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" and each ").parse(rest).ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" and each ")
+        .parse(rest)
+        .ok()?;
     let (_, (population, tail)) =
         nom_primitives::split_once_on(rest, " into their owners' libraries").ok()?;
     if !tail.trim_end_matches('.').is_empty() {
@@ -17779,6 +17784,19 @@ pub(super) fn parse_imperative_family_ast(
     .is_ok()
     {
         return Some(ImperativeFamilyAst::Recruit);
+    }
+
+    // CR 104.4c: "the game is a draw" — an effect that states the game is a
+    // draw (Divine Intervention). Subject-led, so it is an anchored whole-clause
+    // production rather than a `match first_word` arm.
+    if all_consuming(terminated(
+        tag::<_, _, OracleError<'_>>("the game is a draw"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+    {
+        return Some(ImperativeFamilyAst::GainKeyword(Effect::GameIsDraw));
     }
 
     // CR 205.1a + CR 205.1b + CR 613.1d: `assimilate <target phrase>` is a

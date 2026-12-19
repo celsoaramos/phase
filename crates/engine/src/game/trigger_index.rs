@@ -956,6 +956,7 @@ fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey
         | EffectKind::RemoveAllDamage
         | EffectKind::LoseTheGame
         | EffectKind::WinTheGame
+        | EffectKind::GameIsDraw
         | EffectKind::RollDie
         | EffectKind::FlipCoins
         | EffectKind::RingTemptsYou
