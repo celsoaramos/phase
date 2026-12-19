@@ -11717,9 +11717,7 @@ enum StructuralFeature {
     /// A counter's graveyard-exile rider (CR 608.2c + CR 614.1a) carries a tail
     /// the resolver drops (`effects::counter_exile_rider_runs_tail`). The card
     /// parses, every node is a real variant, and the printed instruction after
-    /// the rider never happens: Devious Cover-Up's "You may shuffle up to four
-    /// target cards from your graveyard into your library", Transcendent
-    /// Dragon's ", then you may cast it without paying its mana cost".
+    /// the rider never happens.
     CounterExileRiderTailDropped,
     /// CR 615.7: several sources of one simultaneous damage instruction can deal damage to one
     /// recipient (Allies at Last: "each deal damage equal to their power to target creature";
@@ -11795,8 +11793,8 @@ impl StructuralFeature {
             // only against core-type words and parseable subtypes, so a quality
             // outside both can never match any source and the grant does nothing.
             InertProtectionQualityGrant => FeatureSupport::Unhandled,
-            // MEASURED UNHANDLED: `counter_rider_tail_8762::devious_cover_up_tail_is_parsed_but_inert`
-            // (the graveyard is untouched).
+            // MEASURED UNHANDLED: a tail outside `counter_tail_family_has_runtime_evidence`
+            // never runs (`effects::counter_exile_rider_runs_tail`).
             CounterExileRiderTailDropped => FeatureSupport::Unhandled,
             // MEASURED UNHANDLED: `damage_substitution_replacements`
             // (`a_batch_keeps_a_shared_shield_for_the_players_choice`: Mending Hands meets the
@@ -18044,11 +18042,10 @@ mod tests {
 
     /// CR 608.2c + CR 614.1a: coverage reports a counter's exile-rider tail as a
     /// resolver gap exactly when the resolver drops it
-    /// (`effects::counter_exile_rider_runs_tail`). Devious Cover-Up's unadmitted
-    /// `ChangeZone` carries the tag; the admitted tails (Transcendent Dragon's
-    /// continuation cast, Spelljack, No Escape, Delay, Thranduil's Decree, Kheru
-    /// Spellsnatcher) and the tail-less riders (Force of Negation, Dissipate) do
-    /// not.
+    /// (`effects::counter_exile_rider_runs_tail`). The admitted tails
+    /// (Transcendent Dragon's continuation cast, Devious Cover-Up's `ChangeZone`,
+    /// Spelljack, No Escape, Delay, Thranduil's Decree, Kheru Spellsnatcher) and
+    /// the tail-less riders (Force of Negation, Dissipate) do not carry the tag.
     #[test]
     fn counter_exile_rider_tail_the_resolver_drops_is_a_coverage_gap() {
         const TAG: &str = "structural:counter_exile_rider_tail_dropped";
@@ -18065,7 +18062,7 @@ mod tests {
                 "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may shuffle up to four target cards from your graveyard into your library.",
                 &[],
                 &["Instant"],
-                true,
+                false,
             ),
             (
                 "Spelljack",

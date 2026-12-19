@@ -1972,6 +1972,20 @@ fn condition_introduces_becomes_target_source_player(cond_lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 701.8a: a "spell or ability <player> controls destroys" head introduces
+/// the destroying source's controller as the event player.
+fn condition_introduces_destroying_source_player(cond_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(cond_lower, |input| {
+        (
+            tag::<_, _, OracleError<'_>>("spell or ability "),
+            alt((tag("an opponent controls"), tag("you control"))),
+            tag(" destroys "),
+        )
+            .parse(input)
+    })
+    .is_some()
+}
+
 fn condition_introduces_target_player(cond_lower: &str) -> bool {
     /// CR 120.3: "deals [combat] damage to a player" — damage dealt to a player
     /// causes that player to lose life (CR 120.3a) and introduces the damaged
@@ -2220,6 +2234,12 @@ pub(crate) fn relative_player_scope_for_condition(cond_lower: &str) -> Option<Co
         // `extract_player_from_event`'s BecomesTarget arm (game/targeting.rs).
         // (Black Bolt Lethal Voice, Scalelord Reckoner.) Unlike `TargetPlayer`,
         // `TriggeringPlayer` surfaces no phantom companion Player target slot.
+        Some(ControllerRef::TriggeringPlayer)
+    } else if condition_introduces_destroying_source_player(cond_lower) {
+        // CR 701.8a + CR 608.2c: "Whenever a spell or ability an opponent
+        // controls destroys …, … target permanent that opponent controls"
+        // (Karmic Justice) — "that opponent" is the destroying source's
+        // controller, delivered by `extract_player_from_event`'s destroy arm.
         Some(ControllerRef::TriggeringPlayer)
     } else if condition_introduces_target_player(cond_lower) {
         Some(ControllerRef::TargetPlayer)
@@ -24461,6 +24481,11 @@ fn try_parse_player_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefiniti
         return Some(discard_result);
     }
 
+    // CR 701.8a + CR 603.2: "a spell or ability <player> controls destroys <permanent>".
+    if let Some(destroy_result) = try_parse_source_destroys_trigger(lower, &make_base) {
+        return Some(destroy_result);
+    }
+
     // CR 603 + CR 701.21: Player-actor sacrifice triggers. Handles "you sacrifice",
     // "an opponent sacrifices", "a player sacrifices", "each player sacrifices"
     // with any subject filter (permanent, creature, another permanent, ...).
@@ -28394,6 +28419,41 @@ fn try_parse_one_or_more_put_into_library(lower: &str) -> Option<(TriggerMode, T
 /// quantity variants composed onto every one of those actors (CR 603.2c — see
 /// the quantity strip below), and optional type filters ("a creature card", "a
 /// nonland card").
+/// CR 701.8a + CR 603.2 + CR 109.5: "Whenever a spell or ability an opponent
+/// controls destroys a noncreature permanent you control" (Karmic Justice) — a
+/// destroy trigger gated on who controls the destroying spell or ability. The
+/// destroyed permanent is the subject filter; the destroying source's controller
+/// is checked through the `EventSourceControlledBy` constraint, which reads the
+/// destroy event's `source_id` (the resolving spell or ability's source).
+fn try_parse_source_destroys_trigger(
+    lower: &str,
+    make_base: &dyn Fn() -> TriggerDefinition,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (after_verb, controller) = preceded(
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        delimited(
+            tag("a spell or ability "),
+            alt((
+                value(ControllerRef::Opponent, tag("an opponent controls")),
+                value(ControllerRef::You, tag("you control")),
+            )),
+            tag(" destroys "),
+        ),
+    )
+    .parse(lower)
+    .ok()?;
+    let (filter, remainder) = parse_trigger_subject(after_verb, &mut ParseContext::default());
+    if !remainder.trim().is_empty() {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::Destroyed;
+    def.valid_card = Some(filter);
+    def.constraint =
+        Some(crate::types::ability::TriggerConstraint::EventSourceControlledBy { controller });
+    Some((TriggerMode::Destroyed, def))
+}
+
 fn try_parse_discard_trigger(
     lower: &str,
     make_base: &dyn Fn() -> TriggerDefinition,

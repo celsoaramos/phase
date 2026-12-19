@@ -169,8 +169,7 @@ const CLASS: &[ClassRow] = &[
         subtypes: &["Kasmina"],
         oracle: "Each other planeswalker you control has the loyalty abilities of Kasmina.\n[+2]: Scry 1.\n[\u{2212}X]: Create a 0/0 green and blue Fractal creature token. Put X +1/+1 counters on it.\n[\u{2212}8]: Search your library for an instant or sorcery card that shares a color with this planeswalker, exile that card, then shuffle. You may cast that card without paying its mana cost.",
         tokens: 1,
-        // The loyalty-ability-sharing static is an unrelated, pre-existing gap.
-        preexisting_gaps: &["Effect:static_structure"],
+        preexisting_gaps: &[],
     },
     ClassRow {
         name: "Lattice Library",

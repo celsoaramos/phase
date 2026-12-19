@@ -16419,6 +16419,12 @@ fn parse_effect_clause_fallback(
         return clause;
     }
 
+    // Declared-target sibling: "put target <filter> on your choice of the top
+    // or bottom of its owner's library" (Not Forgotten).
+    if let Some(clause) = try_parse_target_put_on_top_or_bottom(tp, ctx) {
+        return clause;
+    }
+
     // CR 701.24a + CR 400.3: "the owner of target [filter] shuffles it into their library"
     if let Some(clause) = try_parse_owner_of_target_shuffle(tp, ctx) {
         return clause;
@@ -20061,6 +20067,44 @@ fn try_parse_self_put_on_top_or_bottom(
 
     Some(parsed_clause(Effect::PutOnTopOrBottom {
         target,
+        chooser: TargetFilter::Controller,
+        top_position: LibraryPosition::Top,
+    }))
+}
+
+/// CR 401.1 + CR 608.2d: "put target <filter> on your choice of the top or
+/// bottom of its owner's library" (Not Forgotten) — the declared-target form of
+/// the self sibling above. "Your choice" makes the controller the chooser; the
+/// card still goes to its owner's library (CR 400.3).
+fn try_parse_target_put_on_top_or_bottom(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let tp = tp.trim_end_matches('.');
+    let (_, object) = super::oracle_nom::bridge::nom_on_lower(tp.original, tp.lower, |i| {
+        let (i, _) = tag("put ").parse(i)?;
+        peek(nom_target::parse_declared_target_prefix).parse(i)?;
+        Ok((i, ()))
+    })?;
+    let object_lower = object.to_lowercase();
+    let (_, object_text) = super::oracle_nom::bridge::nom_on_lower(object, &object_lower, |i| {
+        let (i, before) = take_until(" on your choice of the top or bottom of ").parse(i)?;
+        let (i, _) = (
+            tag(" on your choice of the top or bottom of "),
+            alt((tag("its owner's library"), tag("their owner's library"))),
+            eof,
+        )
+            .parse(i)?;
+        Ok((i, before.len()))
+    })
+    .map(|(len, _)| ((), &object[..len]))?;
+    let (filter, remainder) =
+        ctx.with_player_antecedents(|scoped| parse_target_with_ctx(object_text, scoped));
+    if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    Some(parsed_clause(Effect::PutOnTopOrBottom {
+        target: filter,
         chooser: TargetFilter::Controller,
         top_position: LibraryPosition::Top,
     }))
@@ -26010,6 +26054,30 @@ fn placement_noun_phrase_is_targeted(input: &str) -> bool {
             false
         }
     }
+}
+
+/// CR 608.2c + CR 400.7: the subject "the exiled <type> cards that weren't cast
+/// this way" / "… not cast this way" (Muse Vortex) — the cards of the batch
+/// exiled earlier in this resolution that are still in exile, restricted to a
+/// type phrase. Returns that type phrase ("instant and sorcery cards"). The
+/// untyped "the exiled cards …" stays with
+/// `parse_exiled_cards_not_cast_cleanup`'s bottom-of-library cleanup.
+pub(super) fn exiled_not_cast_put_subject(subject: &str) -> Option<&str> {
+    fn ending<'a>(
+        suffix: &'static str,
+    ) -> impl Parser<&'a str, Output = &'a str, Error = OracleError<'a>> {
+        terminated(take_until(suffix), (tag(suffix), eof))
+    }
+    let (_, type_phrase) = preceded(
+        tag::<_, _, OracleError<'_>>("the exiled "),
+        alt((
+            ending(" that weren't cast this way"),
+            ending(" not cast this way"),
+        )),
+    )
+    .parse(subject.trim_end())
+    .ok()?;
+    (type_phrase != "cards").then_some(type_phrase)
 }
 
 fn parse_exiled_cards_not_cast_cleanup(input: &str) -> Option<bool> {
@@ -43429,19 +43497,17 @@ fn refuse_unrepresentable_cast_cap(rest: &str) -> Option<Effect> {
 /// grant, the Branch-2 filter form and the Branch-3 bare fallback) builds a
 /// `CastFromZone` whose driver is either a `PerObject` lingering permission or a
 /// single-card `DuringResolution`, so a printed `"up to N"` reaching one of them
-/// is dropped outright. Two real cards still do exactly that, and both landed
-/// on `TargetFilter::Any` — the most permissive grant the engine can express:
+/// is dropped outright. A real card still does exactly that, landing on
+/// `TargetFilter::Any` — the most permissive grant the engine can express:
 ///
-///   * Ashiok, Nightmare Muse — "cast up to three spells from among face-up
-///     cards your opponents own from exile without paying their mana costs"
-///     (its pool phrase matches none of the `from among` anaphors, so it fell
-///     to Branch 3).
 ///   * March of Reckless Joy — "you may play up to two of those cards until the
 ///     end of your next turn" (CR 305.1 land/permanent plays, uncapped).
 ///
-/// A third, Power Without Equal ("you may cast up to three spells from your
-/// hand without paying their mana costs"), was reclaimed by the free-cast
-/// window's bare-noun form and no longer reaches this guard.
+/// Power Without Equal ("you may cast up to three spells from your hand
+/// without paying their mana costs") was reclaimed by the free-cast window's
+/// bare-noun form, and Ashiok, Nightmare Muse ("cast up to three spells from
+/// among face-up cards your opponents own from exile …") by its qualified
+/// exile-pool tail; neither reaches this guard any more.
 ///
 /// `"up to N TARGET …"` is deliberately excluded: there the quantifier is CR
 /// 115.1d target cardinality, carried by `MultiTargetSpec` and consumed by the
@@ -44155,8 +44221,22 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     };
 
     // CR 601.2a: zone tail — "from your graveyard and/or hand" (either order) or
-    // a single-zone variant. Parse the zone set from the remainder.
-    let zones = parse_free_cast_zone_tail(rest)?;
+    // a single-zone variant. Parse the zone set from the remainder. CR 406.3 +
+    // CR 108.3: a "from among <cards> from exile" pool (Ashiok, Nightmare
+    // Muse's "face-up cards your opponents own") instead names a qualified
+    // exile pool, which narrows every candidate.
+    let (zones, filter) = match parse_free_cast_exile_pool_tail(rest) {
+        Some(pool) => (
+            vec![Zone::Exile],
+            match filter {
+                TargetFilter::Any => pool,
+                spell => TargetFilter::And {
+                    filters: vec![spell, pool],
+                },
+            },
+        ),
+        None => (parse_free_cast_zone_tail(rest)?, filter),
+    };
 
     // CR 118.9: `Effect::FreeCastFromZones` is a *free* cast — only lower a
     // "cast up to N ... from graveyard/hand" clause to it when the spell actually
@@ -44270,6 +44350,40 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
         }
     }
     Some(zones)
+}
+
+/// CR 406.3 + CR 108.3: The "from among <cards> from exile" pool of a
+/// free-cast window ("cast up to three spells from among face-up cards your
+/// opponents own from exile" — Ashiok, Nightmare Muse). The card phrase is read
+/// by the shared type-phrase reader, so its visibility ("face-up") and owner
+/// ("your opponents own") qualifiers become filter properties; the pool is then
+/// pinned to exile. Declines unless the phrase names at least one qualifier
+/// besides the zone and the clause continues with the "without paying" tail.
+fn parse_free_cast_exile_pool_tail(input: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    let (phrase, _) = tag::<_, _, E>(" from among ").parse(input).ok()?;
+    let (pool, rest) = parse_type_phrase_folding(phrase);
+    let TargetFilter::Typed(mut typed) = pool else {
+        return None;
+    };
+    // The type-phrase reader folds a trailing "from exile" into the filter; a
+    // phrase it left unread is consumed here, so either way the pool is exile.
+    let (rest, zone_tail) = opt(alt((tag::<_, _, E>(" from exile"), tag(" in exile"))))
+        .parse(rest)
+        .ok()?;
+    peek(tag::<_, _, E>(" without paying")).parse(rest).ok()?;
+    let exile = FilterProp::InZone { zone: Zone::Exile };
+    match (zone_tail, typed.properties.contains(&exile)) {
+        (Some(_), false) => typed.properties.push(exile),
+        (None, false) => return None,
+        (_, true) => {}
+    }
+    // A bare "cards in exile" pool states no restriction beyond the zone; only
+    // a qualified pool is this class.
+    if typed.properties.len() < 2 {
+        return None;
+    }
+    Some(TargetFilter::Typed(typed))
 }
 
 fn parse_free_cast_zone_word(input: &str) -> OracleResult<'_, Zone> {
@@ -65427,6 +65541,19 @@ fn try_parse_put_zone_change_parts(
                 None => target_text,
             };
             let (target_text, choice_count) = strip_put_resolution_choice_quantifier(target_text);
+            // CR 608.2c + CR 400.7: "the exiled <type> cards that weren't cast
+            // this way" (Muse Vortex) names the still-exiled members of the
+            // batch this resolution exiled; only the type phrase reaches
+            // `parse_target`, and the set binding is applied below.
+            let exiled_not_cast = exiled_not_cast_put_subject(&target_text.to_ascii_lowercase())
+                .map(|phrase| phrase.len());
+            let target_text = match exiled_not_cast {
+                Some(len) => {
+                    let start = "the exiled ".len();
+                    &target_text[start..start + len]
+                }
+                None => target_text,
+            };
             // CR 202.3: An interior "with total mana value <X|N> or less" phrase
             // (Ancient Brass Dragon: "creature cards with total mana value X or
             // less from graveyards") sits between the type phrase and the zone
@@ -65555,8 +65682,11 @@ fn try_parse_put_zone_change_parts(
             // action-agnostic (`None`). Binding to the action (not the zone)
             // keeps a sacrifice redirected to Exile by a replacement counted.
             // The outer `Option` is the tracked-anaphor flag.
-            let tracked_caused_by =
-                tracked_anaphor_cause(before.lower, from_among_anaphor.is_some());
+            let tracked_caused_by = if exiled_not_cast.is_some() {
+                Some(Some(ThisWayCause::Exiled))
+            } else {
+                tracked_anaphor_cause(before.lower, from_among_anaphor.is_some())
+            };
             let is_tracked_anaphor = tracked_caused_by.is_some();
             let target = match tracked_caused_by {
                 Some(caused_by) => TargetFilter::TrackedSetFiltered {
@@ -65572,6 +65702,7 @@ fn try_parse_put_zone_change_parts(
             // form, so it takes the mass branch, which keeps the library
             // position and the ordering instruction.
             let is_mass = is_mass
+                || exiled_not_cast.is_some()
                 || (is_tracked_anaphor && matches!(needle, " on the bottom of" | " on top of"));
             // CR 406.6 + CR 607.1/607.2a (#5577): a singular "the exiled card"
             // anaphor in a `ChangeZoneAll` "put" clause whose exile was made in a
@@ -65618,11 +65749,13 @@ fn try_parse_put_zone_change_parts(
             // graveyard"); "into your graveyard" then yields `origin: None`,
             // matching the hand branch and letting the injected reveal target
             // drive the move uniformly across the whole destination class.
-            let origin = if pool_bound {
+            let origin = if pool_bound || exiled_not_cast.is_some() {
                 // CR 607.2a: the linked pool's members are in exile by
                 // definition, so the sweep scans Exile (Bomat Courier's proven
                 // `origin: Some(Exile)` shape — `resolve_all` with
-                // `origin: None` would fall back to a Battlefield scan).
+                // `origin: None` would fall back to a Battlefield scan). CR 400.7:
+                // the still-exiled members of an exiled batch scan Exile too,
+                // so a member cast from exile (a new object) is never moved.
                 Some(Zone::Exile)
             } else if is_tracked_anaphor
                 || multi_origin_zones.is_some()

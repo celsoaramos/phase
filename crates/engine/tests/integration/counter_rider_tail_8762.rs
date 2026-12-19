@@ -27,8 +27,8 @@
 //! (`CastFromZone`, one family in two modes), No Escape (`Scry`), Delay (`GenericEffect`),
 //! Devious Cover-Up (`ChangeZone` → `Shuffle`). The first four change here; Delay's
 //! tail and its rider's time counters are issue #8795
-//! (`counter_rider_time_counters_8795`); Devious Cover-Up is out of scope with a
-//! measured reason, pinned below as unchanged.
+//! (`counter_rider_time_counters_8795`); Devious Cover-Up's tail is admitted and
+//! driven with chosen graveyard targets in `mf_cobertura_20261218_cel1`.
 
 use engine::ai_support::legal_actions;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
@@ -467,20 +467,14 @@ fn rider_tail(def: &AbilityDefinition) -> Option<&AbilityDefinition> {
     walk(def)
 }
 
-/// Characterisation, not a pin of this change: Devious Cover-Up's tail is a
-/// two-link `ChangeZone` → `Shuffle`, outside the allowlist. Under a probe that
-/// ran it anyway, with the parent context supplied, its own target slots were
-/// never announced so its shuffle moved nothing — so this test is green with
-/// the change, without it, and with the allowlist opened. What it does pin is
-/// the PARSE: the chain carries the tail as a `SequentialSibling` under the
-/// rider, so its exclusion is a decision about a tail that exists. The
-/// allowlist itself is pinned by `counter_tail_family_has_runtime_evidence`'s
-/// unit test. (Delay's `GenericEffect` tail was pinned here as inert until
-/// issue #8795 — measured with `has_keyword_kind`, the printed keywords of the
-/// raw object, which cannot see a grant on a card in exile; it is admitted and
-/// driven in `counter_rider_time_counters_8795`.)
+/// Devious Cover-Up's tail is a two-link `ChangeZone` → `Shuffle`, a
+/// `SequentialSibling` under the rider. Its "up to four target cards" are
+/// announced as the spell is cast (CR 601.2c); this cast announces only the
+/// counter's target, so the declined optional slots leave the graveyard
+/// untouched (CR 115.1). The chosen-target case is driven by
+/// `devious_cover_up_*` in `mf_cobertura_20261218_cel1`.
 #[test]
-fn devious_cover_up_tail_is_parsed_but_inert() {
+fn devious_cover_up_tail_without_graveyard_targets_moves_nothing() {
     // The parse carries a two-link tail; the graveyard is untouched.
     let parsed = parse_oracle_text(
         DEVIOUS_COVER_UP,
@@ -519,8 +513,7 @@ fn devious_cover_up_tail_is_parsed_but_inert() {
         assert_eq!(
             runner.state().objects[&card].zone,
             Zone::Graveyard,
-            "Devious Cover-Up's shuffle moves nothing today — this cast announces only the \
-             counter's target, and the tail is outside the allowlist"
+            "this cast announces only the counter's target, so the tail moves nothing"
         );
     }
 }

@@ -12047,13 +12047,9 @@ pub(super) fn parse_put_ast(
     // Scoped to the REVEAL-origin anaphor ("revealed this way") plus the "the
     // rest" complement subject so ordinary single-card "put it on the bottom"
     // text is unaffected. The anaphor is deliberately the full "revealed this
-    // way" phrase, not the bare "this way": an exile-origin partition whose
-    // primary subject is itself a negation over the *cast* set — Muse Vortex's
-    // "put the exiled instant and sorcery cards that weren't cast this way into
-    // your hand and the rest on the bottom of your library in a random order" —
-    // matches "the rest" + "this way" but is NOT the reveal-partition shape this
-    // guard means (it has no revealed tracked set and no targeting), so it must
-    // fall through to its own positional handling rather than be hijacked here.
+    // way" phrase, not the bare "this way"; the exile-origin partition whose
+    // primary subject is a negation over the *cast* set (Muse Vortex) is
+    // admitted by its own typed subject recognizer, never by "this way" alone.
     // This is a gating pre-filter, not the classifier — the structural
     // classification is delegated to `try_parse_put_zone_change_parts` (which
     // recognizes the reveal tracked anaphor via `tracked_anaphor_cause`),
@@ -12061,9 +12057,19 @@ pub(super) fn parse_put_ast(
     // CR 608.2c: "the other cards [they] revealed this way" (Gift of
     // Perfection) is the same plural complement of the revealed set as "the
     // rest", so it is a mass move over that set, never a one-card reposition.
+    // CR 608.2c + CR 400.7: Muse Vortex's "put the exiled instant and sorcery
+    // cards that weren't cast this way into your hand and the rest on the
+    // bottom …" is the same partition over the exiled batch — its primary
+    // subject names the members still in exile, so it routes to the tracked
+    // partition below as well (`super::exiled_not_cast_put_subject`).
     let is_this_way_partition = (nom_primitives::scan_contains(lower, "the rest")
         || nom_primitives::scan_contains(lower, "the other cards"))
-        && nom_primitives::scan_contains(lower, "revealed this way");
+        && (nom_primitives::scan_contains(lower, "revealed this way")
+            || take_until::<_, _, OracleError<'_>>(" into ")
+                .parse(after_put)
+                .ok()
+                .and_then(|(_, subject)| super::exiled_not_cast_put_subject(subject))
+                .is_some());
 
     // CR 400.3: a positional put names its destination library. The singular
     // "library" always does. The plural "their owners' libraries" sends each
@@ -20946,9 +20952,13 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                 random_order: primary_random,
                 host_restriction: None,
             };
+            // CR 400.7 + CR 608.2c: the rest of a set read from a named origin
+            // (the exiled batch, `Some(Exile)`) is what is still there — a
+            // member that left (a card cast from exile) is a new object. Every
+            // other tracked partition carries `origin: None`, unchanged.
             let complement = Effect::ChangeZoneAll {
                 actor: crate::types::ability::LibraryInstructionActor::Controller,
-                origin: None,
+                origin,
                 destination: rest_destination,
                 target: rest_target,
                 enters_under: None,

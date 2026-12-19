@@ -236,7 +236,16 @@ fn is_protection_or_hexproof(kw: &Keyword) -> bool {
 /// quality slice to avoid changing behavior for cards with qualifier text.
 fn push_quality_entry<'a>(out: &mut Vec<Cow<'a, str>>, prefix: &str, quality: &str) {
     let q = quality.trim();
-    let normalized = q.trim_end_matches(['.', ',', ';']).to_ascii_lowercase();
+    // CR 702.16 + CR 702.16n: the shorthand may be followed by a rider sentence
+    // in the same clause ("protection from each color. This effect doesn't
+    // remove Auras." — Spectra Ward). The rider is recovered onto the hosting
+    // static separately (`parse_protection_does_not_remove`), so only the
+    // quality's own sentence decides the expansion.
+    let quality_sentence = split_once_on(q, ". ").map_or(q, |(_, (sentence, _))| sentence);
+    let normalized = quality_sentence
+        .trim()
+        .trim_end_matches(['.', ',', ';'])
+        .to_ascii_lowercase();
     if normalized == "each color" || normalized == "all colors" {
         for color in ["white", "blue", "black", "red", "green"] {
             out.push(Cow::Owned(format!("{prefix} {color}")));
@@ -5626,6 +5635,24 @@ mod tests {
         assert!(prots.contains(&ProtectionTarget::Color(ManaColor::Black)));
         assert!(prots.contains(&ProtectionTarget::Color(ManaColor::Red)));
         assert!(prots.contains(&ProtectionTarget::Color(ManaColor::Green)));
+    }
+
+    /// CR 702.16 + CR 702.16n: Spectra Ward — the "This effect doesn't remove
+    /// Auras." rider in the same clause must not hide the "each color"
+    /// shorthand from the WUBRG expansion.
+    #[test]
+    fn expand_protection_from_each_color_before_a_rider_sentence() {
+        let parts = ["protection from each color. This effect doesn't remove Auras."];
+        let expanded = expand_protection_parts(&parts);
+        assert_eq!(
+            expanded,
+            ["white", "blue", "black", "red", "green"]
+                .map(|color| Cow::<str>::Owned(format!("protection from {color}")))
+                .to_vec()
+        );
+        // A qualified quality keeps its full text (and its rider) untouched.
+        let qualified = ["protection from each colored spell. This effect doesn't remove Auras."];
+        assert_eq!(expand_protection_parts(&qualified).len(), 1);
     }
 
     #[test]

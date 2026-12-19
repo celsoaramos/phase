@@ -1844,6 +1844,15 @@ fn try_nom_condition_as_unless(
         });
     }
 
+    // CR 702.194a + CR 608.2c: "unless this spell was cast using teamwork"
+    // (Timeline Inquiry) — the negation of the Teamwork-paid gate, so a
+    // different additional cost on the same spell does not satisfy it.
+    if let Some(paid) = parse_cast_using_teamwork_condition_text(condition_text.trim()) {
+        return Some(AbilityCondition::Not {
+            condition: Box::new(paid),
+        });
+    }
+
     let (rest, inner) = parse_inner_condition(condition_text).ok()?;
     if !rest.trim().is_empty() {
         return None;

@@ -937,3 +937,1170 @@ fn aluren_lets_any_player_cast_a_small_creature_free_at_instant_speed() {
 fn aluren_does_not_cover_mana_value_four() {
     assert_eq!(aluren(4), (false, Zone::Hand));
 }
+
+// ---------------------------------------------------------------------------
+// Ashiok, Nightmare Muse — −7: cast up to three spells from among face-up cards
+// your opponents own from exile without paying their mana costs.
+// ---------------------------------------------------------------------------
+
+const ASHIOK: &str = "[+1]: Create a 2/3 blue and black Nightmare creature token with \"Whenever this token attacks or blocks, each opponent exiles the top two cards of their library.\"\n[−3]: Return target nonland permanent to its owner's hand, then that player exiles a card from their hand.\n[−7]: You may cast up to three spells from among face-up cards your opponents own from exile without paying their mana costs.";
+
+/// P0 ativa o −7 com uma mágica cara ("Draw a card.") no exílio, de `owner`,
+/// virada para baixo se `face_down`. Devolve quantas cartas P0 ganhou na mão e
+/// a zona final da mágica.
+fn ashiok_ultimate(owner: PlayerId, face_down: bool) -> (usize, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ashiok = s
+        .add_planeswalker_from_oracle(P0, "Ashiok, Nightmare Muse", "Ashiok", 7, ASHIOK)
+        .id();
+    let exiled = s
+        .add_spell_to_exile(owner, "Saber Exilado", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 3,
+        })
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if face_down {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&exiled)
+            .expect("carta exilada")
+            .face_down = true;
+    }
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: ashiok,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{exiled:?}")))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("selection: Some("))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) - before,
+        runner.state().objects[&exiled].zone,
+    )
+}
+
+/// CR 406.3 + CR 108.3 + CR 118.9: a carta virada para cima de um oponente no
+/// exílio é conjurada de graça (compra 1) e vai para o cemitério do dono.
+#[test]
+fn ashiok_ultimate_casts_a_face_up_opponent_card_from_exile() {
+    assert_eq!(ashiok_ultimate(P1, false), (1, Zone::Graveyard));
+}
+
+/// Controle: virada para baixo, ou de P0, a carta não é elegível.
+#[test]
+fn ashiok_ultimate_ignores_face_down_or_own_exiled_cards() {
+    assert_eq!(ashiok_ultimate(P1, true), (0, Zone::Exile));
+    assert_eq!(ashiok_ultimate(P0, false), (0, Zone::Exile));
+}
+
+// ---------------------------------------------------------------------------
+// Geth's Summons — Corrupted: for each opponent who has three or more poison
+// counters as you cast this spell, put up to one target creature card from that
+// player's graveyard onto the battlefield under your control.
+// ---------------------------------------------------------------------------
+
+const GETHS_SUMMONS: &str = "Return up to one target creature card from your graveyard to the battlefield.\nCorrupted — For each opponent who has three or more poison counters as you cast this spell, put up to one target creature card from that player's graveyard onto the battlefield under your control.";
+
+/// P1 tem `poison` marcadores de veneno e uma criatura no cemitério; P0
+/// conjura Geth's Summons escolhendo essa criatura sempre que oferecida.
+/// Devolve a zona e o controlador finais da criatura de P1.
+fn geths_summons(poison: u32) -> (Zone, PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let summons = s
+        .add_spell_to_hand_from_oracle(P0, "Geth's Summons", false, GETHS_SUMMONS)
+        .with_mana_cost(free())
+        .id();
+    let theirs = s.add_creature_to_graveyard(P1, "Zumbi Alheio", 3, 3).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    assert!(try_cast(&mut runner, summons), "conjura Geth's Summons");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { selection, .. }
+                if selection
+                    .current_legal_targets
+                    .contains(&engine::types::ability::TargetRef::Object(theirs)) =>
+            {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(theirs)),
+                }
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{theirs:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let obj = &runner.state().objects[&theirs];
+    (obj.zone, obj.controller)
+}
+
+/// CR 102.2 + CR 122.1: com três venenos, P1 entra na população e a criatura
+/// do cemitério dele vem para o campo sob o controle de P0.
+#[test]
+fn geths_summons_corrupted_steals_from_a_poisoned_opponent() {
+    assert_eq!(geths_summons(3), (Zone::Battlefield, P0));
+}
+
+/// Controle: com dois venenos, não há alvo no cemitério de P1.
+#[test]
+fn geths_summons_ignores_an_opponent_below_three_poison() {
+    assert_eq!(geths_summons(2), (Zone::Graveyard, P1));
+}
+
+const KASMINA: &str = "Each other planeswalker you control has the loyalty abilities of Kasmina.\n[+2]: Scry 1.\n[−X]: Create a 0/0 green and blue Fractal creature token. Put X +1/+1 counters on it.\n[−8]: Search your library for an instant or sorcery card that shares a color with this planeswalker, exile that card, then shuffle. You may cast that card without paying its mana cost.";
+
+const VANILLA_WALKER: &str = "[−1]: You gain 1 life.";
+
+/// Índices das habilidades de `id` cuja descrição contém `needle`.
+fn ability_indices(runner: &GameRunner, id: ObjectId, needle: &str) -> Vec<usize> {
+    runner.state().objects[&id]
+        .abilities
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| format!("{:?}", a.description).contains(needle))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// P0 controla Kasmina e outro planeswalker; P1 controla um planeswalker.
+/// Devolve (Kasmina, o de P0, o de P1, runner).
+fn kasmina_board() -> (ObjectId, ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kasmina = s
+        .add_planeswalker_from_oracle(P0, "Kasmina, Enigma Sage", "Kasmina", 2, KASMINA)
+        .id();
+    let mine = s
+        .add_planeswalker_from_oracle(P0, "Andarilho Aliado", "Teste", 3, VANILLA_WALKER)
+        .id();
+    let theirs = s
+        .add_planeswalker_from_oracle(P1, "Andarilho Rival", "Teste", 3, VANILLA_WALKER)
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    // CR 613.1f: aplica as camadas antes de ler as habilidades concedidas.
+    runner.state_mut().layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    (kasmina, mine, theirs, runner)
+}
+
+/// CR 613.1f + CR 606.2: o outro planeswalker de P0 ganha o [+2] de Kasmina e
+/// o ativa — a lealdade dele sobe de 3 para 5.
+#[test]
+fn kasmina_grants_her_loyalty_abilities_to_another_planeswalker() {
+    let (_, mine, _, mut runner) = kasmina_board();
+    let granted = ability_indices(&runner, mine, "Scry 1");
+    assert_eq!(granted.len(), 1, "o aliado ganha o [+2] de Kasmina");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: mine,
+            ability_index: granted[0],
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o [+2] emprestado");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&mine].loyalty, Some(5));
+}
+
+/// Controle: o planeswalker do oponente não ganha nada, e Kasmina não duplica
+/// as próprias habilidades.
+#[test]
+fn kasmina_does_not_grant_to_opponents_or_herself() {
+    let (kasmina, _, theirs, runner) = kasmina_board();
+    assert!(ability_indices(&runner, theirs, "Scry 1").is_empty());
+    assert_eq!(ability_indices(&runner, kasmina, "Scry 1").len(), 1);
+}
+
+const MUSE_VORTEX: &str = "Exile the top X cards of your library. You may cast an instant or sorcery spell with mana value X or less from among them without paying its mana cost. Then put the exiled instant and sorcery cards that weren't cast this way into your hand and the rest on the bottom of your library in a random order.";
+
+/// P0 conjura Muse Vortex com X=3. Topo do grimório: uma instantânea MV 1
+/// ("Draw a card.") e um feitiço MV 4 se `with_spells` (senão duas criaturas),
+/// mais um terreno. Devolve as zonas finais das três cartas, na ordem, e se o
+/// terreno ficou entre as três últimas cartas do grimório.
+fn muse_vortex(with_spells: bool) -> ([Zone; 3], bool) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let land = s.add_land_to_library_top(P0, "Terreno Exilado").id();
+    let (first, second) = if with_spells {
+        let big = s
+            .add_spell_to_library_top(P0, "Feitiço Caro", false)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 4,
+            })
+            .from_oracle_text("Draw a card.")
+            .id();
+        let cheap = s
+            .add_spell_to_library_top(P0, "Instantânea Barata", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 1,
+            })
+            .from_oracle_text("Draw a card.")
+            .id();
+        (cheap, big)
+    } else {
+        let a = s.add_creature_to_library_top(P0, "Criatura A", 2, 2).id();
+        let b = s.add_creature_to_library_top(P0, "Criatura B", 2, 2).id();
+        (b, a)
+    };
+    let vortex = s
+        .add_spell_to_hand_from_oracle(P0, "Muse Vortex", false, MUSE_VORTEX)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X],
+            generic: 0,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 3]);
+    assert!(try_cast(&mut runner, vortex), "conjura Muse Vortex");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 3 },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{first:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let library = &st.players[0].library;
+    let near_bottom = library.iter().rev().take(3).any(|&id| id == land);
+    (
+        [
+            st.objects[&first].zone,
+            st.objects[&second].zone,
+            st.objects[&land].zone,
+        ],
+        near_bottom,
+    )
+}
+
+/// CR 608.2c + CR 400.7: a instantânea é conjurada de graça (vai ao cemitério),
+/// o feitiço caro que não foi conjurado vai para a mão e o terreno vai para o
+/// fundo do grimório.
+#[test]
+fn muse_vortex_casts_one_and_hands_back_the_other_instants_and_sorceries() {
+    assert_eq!(
+        muse_vortex(true),
+        ([Zone::Graveyard, Zone::Hand, Zone::Library], true)
+    );
+}
+
+/// Controle: sem instantâneas nem feitiços, nada vai para a mão — tudo volta
+/// para o fundo do grimório.
+#[test]
+fn muse_vortex_sends_non_instant_sorcery_cards_to_the_bottom() {
+    assert_eq!(
+        muse_vortex(false),
+        ([Zone::Library, Zone::Library, Zone::Library], true)
+    );
+}
+
+const WURMQUAKE: &str = "Corrupted — Create an X/X green Phyrexian Wurm creature token with trample and toxic 1, where X is the amount of mana spent to cast this spell. Then for each opponent with three or more poison counters, you create another one of those tokens.";
+
+/// P0 conjura Wurmquake pagando {2}; P1 tem `poison` marcadores de veneno.
+/// Devolve as fichas Wurm de P0 como (poder, resistência).
+fn wurmquake(poison: u32) -> Vec<(i32, i32)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Wurmquake", false, WURMQUAKE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 2,
+        })
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = poison;
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 2]);
+    assert!(try_cast(&mut runner, spell), "conjura Wurmquake");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Wurm"))
+        .map(|o| (o.power.unwrap_or(0), o.toughness.unwrap_or(0)))
+        .collect()
+}
+
+/// CR 122.1 + CR 111.1: com um oponente envenenado (3+), P0 cria outra ficha
+/// igual — duas Wurms 2/2.
+#[test]
+fn wurmquake_creates_another_token_per_poisoned_opponent() {
+    assert_eq!(wurmquake(3), vec![(2, 2), (2, 2)]);
+}
+
+/// Controle: com 2 venenos, só a primeira ficha.
+#[test]
+fn wurmquake_creates_one_token_without_a_poisoned_opponent() {
+    assert_eq!(wurmquake(2), vec![(2, 2)]);
+}
+
+/// Capítulo II de Vault 12: The Necropolis, como mágica.
+const VAULT_12_CHAPTER_II: &str = "Create X 2/2 black Zombie Mutant creature tokens, where X is the total number of rad counters among players.";
+
+/// P0 tem `mine` marcadores de radiação e P1 tem `theirs`; devolve quantas
+/// fichas Zombie Mutant P0 cria.
+fn vault_12_chapter_ii(mine: u32, theirs: u32) -> usize {
+    use engine::types::player::PlayerCounterKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vault 12: The Necropolis", false, VAULT_12_CHAPTER_II)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[0].add_player_counters(&PlayerCounterKind::Rad, mine);
+    runner.state_mut().players[1].add_player_counters(&PlayerCounterKind::Rad, theirs);
+    assert!(try_cast(&mut runner, spell), "conjura");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    st.battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Zombie"))
+        .count()
+}
+
+/// CR 122.1: X soma os marcadores de radiação de todos os jogadores (1 + 2).
+#[test]
+fn vault_12_counts_rad_counters_among_all_players() {
+    assert_eq!(vault_12_chapter_ii(1, 2), 3);
+}
+
+/// Controle: sem radiação, nenhuma ficha.
+#[test]
+fn vault_12_creates_nothing_without_rad_counters() {
+    assert_eq!(vault_12_chapter_ii(0, 0), 0);
+}
+
+const NOT_FORGOTTEN: &str = "Put target card from a graveyard on your choice of the top or bottom of its owner's library. Create a 1/1 white Spirit creature token with flying.";
+
+/// P0 conjura Not Forgotten mirando uma carta no cemitério de P1 e escolhe o
+/// topo (`top`) ou o fundo. Devolve (zona da carta, posição no grimório de P1
+/// — 0 = topo —, tamanho do grimório de P1, fichas Spirit de P0).
+fn not_forgotten(top: bool) -> (Zone, Option<usize>, usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_card_to_library_top(P1, &format!("Grimório P1 {i}"));
+    }
+    let buried = s.add_creature_to_graveyard(P1, "Lembrado", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Not Forgotten", false, NOT_FORGOTTEN)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&spell].card_id;
+    let cast = runner.act(GameAction::CastSpell {
+        object_id: spell,
+        card_id,
+        targets: vec![buried],
+        payment_mode: Default::default(),
+    });
+    if cast.is_err() {
+        assert!(try_cast(&mut runner, spell), "conjura Not Forgotten");
+    }
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TopOrBottomChoice { .. } => {
+                let actions = engine::ai_support::legal_actions(st);
+                let want = if top { "top: true" } else { "top: false" };
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(want))
+                    .cloned()
+                    .expect("escolha topo/fundo")
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{buried:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let library = &st.players[1].library;
+    let spirits = st
+        .battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Spirit"))
+        .count();
+    (
+        st.objects[&buried].zone,
+        library.iter().position(|&id| id == buried),
+        library.len(),
+        spirits,
+    )
+}
+
+/// CR 401.1 + CR 608.2d: a carta vai para o topo do grimório do dono e P0
+/// ganha o Spirit.
+#[test]
+fn not_forgotten_puts_the_card_on_top_when_chosen() {
+    assert_eq!(not_forgotten(true), (Zone::Library, Some(0), 4, 1));
+}
+
+/// Controle: escolhendo o fundo, a carta fica embaixo de todas.
+#[test]
+fn not_forgotten_puts_the_card_on_the_bottom_when_chosen() {
+    assert_eq!(not_forgotten(false), (Zone::Library, Some(3), 4, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Runner's Bane — Enchant creature with power 3 or less.
+// ---------------------------------------------------------------------------
+
+const RUNNERS_BANE: &str = "Enchant creature with power 3 or less\nWhen this Aura enters, tap enchanted creature.\nEnchanted creature doesn't untap during its controller's untap step.";
+
+/// P0 conjura Runner's Bane (de graça) mirando uma criatura de P1 com poder
+/// `power`. Se `pump`, depois conjura "+2/+0" na criatura encantada. Devolve se
+/// o alvo foi aceito, se a criatura ficou virada e a zona final da aura.
+fn runners_bane(power: i32, pump: bool) -> (bool, bool, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let creature = s.add_creature(P1, "Corredor", power, 4).id();
+    let aura = s
+        .add_spell_to_hand(P0, "Runner's Bane", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant"], RUNNERS_BANE)
+        .id();
+    let growth = s
+        .add_spell_to_hand(P0, "Impulso", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Target creature gets +2/+0 until end of turn.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    let accepted = runner
+        .cast(aura)
+        .target_object(creature)
+        .try_resolve()
+        .is_ok();
+    if accepted && pump {
+        runner.cast(growth).target_object(creature).resolve();
+    }
+    let st = runner.state();
+    (
+        accepted,
+        st.objects[&creature].tapped,
+        st.objects[&aura].zone,
+    )
+}
+
+/// CR 303.4a + CR 702.5a: poder 3 é alvo legal; a aura entra e vira a criatura.
+#[test]
+fn runners_bane_enchants_a_creature_with_power_three() {
+    assert_eq!(runners_bane(3, false), (true, true, Zone::Battlefield));
+}
+
+/// Controle: poder 4 não é alvo legal e a aura fica na mão.
+#[test]
+fn runners_bane_cannot_target_a_creature_with_power_four() {
+    assert_eq!(runners_bane(4, false), (false, false, Zone::Hand));
+}
+
+/// CR 704.5m: com o poder levado a 5, a criatura deixa de ser legal e a aura
+/// vai para o cemitério.
+#[test]
+fn runners_bane_falls_off_when_the_power_grows() {
+    assert_eq!(runners_bane(3, true), (true, true, Zone::Graveyard));
+}
+
+// ---------------------------------------------------------------------------
+// Spectra Ward — protection from each color; doesn't remove Auras.
+// ---------------------------------------------------------------------------
+
+const SPECTRA_WARD: &str = "Enchant creature\nEnchanted creature gets +2/+2 and has protection from each color. This effect doesn't remove Auras. (It can't be blocked, targeted, or dealt damage by anything that's white, blue, black, red, or green.)";
+
+/// P0 tem uma criatura 2/2; se `enchant`, conjura Spectra Ward (branca) nela.
+/// Depois tenta conjurar um raio vermelho na criatura. Devolve a zona da
+/// aura, a força da criatura e se o raio aceitou o alvo.
+fn spectra_ward(enchant: bool) -> (Zone, i32, bool) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let creature = s.add_creature(P0, "Guardião", 2, 2).id();
+    let aura = s
+        .add_spell_to_hand(P0, "Spectra Ward", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant"], SPECTRA_WARD)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let bolt = s
+        .add_spell_to_hand(P0, "Raio", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Raio deals 1 damage to target creature.")
+        .with_color(vec![ManaColor::Red])
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if enchant {
+        runner.cast(aura).target_object(creature).resolve();
+    }
+    let bolt_ok = runner
+        .cast(bolt)
+        .target_object(creature)
+        .try_resolve()
+        .is_ok();
+    let st = runner.state();
+    (
+        st.objects[&aura].zone,
+        st.objects[&creature].power.unwrap_or(0),
+        bolt_ok,
+    )
+}
+
+/// CR 702.16b + CR 702.16n: a aura branca continua presa (não remove auras),
+/// a criatura vira 4/4 e o raio vermelho não pode mirá-la.
+#[test]
+fn spectra_ward_protects_from_red_and_stays_attached() {
+    assert_eq!(spectra_ward(true), (Zone::Battlefield, 4, false));
+}
+
+/// Controle: sem a aura, o raio vermelho mira a criatura normalmente.
+#[test]
+fn spectra_ward_control_bolt_targets_unprotected_creature() {
+    assert_eq!(spectra_ward(false), (Zone::Hand, 2, true));
+}
+
+// ---------------------------------------------------------------------------
+// Karmic Justice — Whenever a spell or ability an opponent controls destroys a
+// noncreature permanent you control, you may destroy target permanent that
+// opponent controls.
+// ---------------------------------------------------------------------------
+
+const KARMIC_JUSTICE: &str = "Whenever a spell or ability an opponent controls destroys a noncreature permanent you control, you may destroy target permanent that opponent controls.";
+
+/// P0 tem Karmic Justice, um artefato e uma criatura; P1 tem uma criatura.
+/// `caster` conjura "Destroy target <victim>." mirando a permanente de P0
+/// (`artifact` escolhe o artefato ou a criatura). Devolve a zona da criatura
+/// de P1 e a zona da vítima.
+fn karmic_justice(caster: PlayerId, artifact: bool) -> (Zone, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Karmic Justice", KARMIC_JUSTICE);
+    let relic = s
+        .add_artifact_from_oracle(P0, "Relíquia", "Sacrifice this artifact: You gain 1 life.")
+        .id();
+    let guard = s.add_creature(P0, "Sentinela", 2, 2).id();
+    let theirs = s.add_creature(P1, "Invasor", 3, 3).id();
+    let victim = if artifact { relic } else { guard };
+    let spell = s
+        .add_spell_to_hand(caster, "Ruína", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target permanent.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if caster == P1 {
+        runner.act(GameAction::PassPriority).expect("P0 passa");
+    }
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Ruína");
+    let mut spell_target_chosen = false;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                // Primeiro alvo: a vítima da Ruína; depois, a criatura de P1.
+                let want = if spell_target_chosen { theirs } else { victim };
+                let found = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{want:?}")))
+                    .cloned();
+                if found.is_some() {
+                    spell_target_chosen = true;
+                }
+                found
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("true"))
+                            .cloned()
+                    })
+                    .or_else(|| actions.first().cloned())
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (st.objects[&theirs].zone, st.objects[&victim].zone)
+}
+
+/// CR 701.8a + CR 603.2: P1 destrói o artefato de P0 e Karmic Justice destrói
+/// a criatura de P1.
+#[test]
+fn karmic_justice_retaliates_when_an_opponent_destroys_a_noncreature_permanent() {
+    assert_eq!(karmic_justice(P1, true), (Zone::Graveyard, Zone::Graveyard));
+}
+
+/// Controle: P0 destruindo o próprio artefato não dispara.
+#[test]
+fn karmic_justice_ignores_your_own_destroy_spell() {
+    assert_eq!(
+        karmic_justice(P0, true),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+/// Controle: criatura destruída não é "noncreature permanent".
+#[test]
+fn karmic_justice_ignores_a_destroyed_creature() {
+    assert_eq!(
+        karmic_justice(P1, false),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Devious Cover-Up — counter, exile instead, shuffle up to four target cards
+// from your graveyard into your library.
+// ---------------------------------------------------------------------------
+
+const DEVIOUS_COVER_UP: &str = "Counter target spell. If that spell is countered this way, exile it instead of putting it into its owner's graveyard. You may shuffle up to four target cards from your graveyard into your library.";
+
+/// P1 conjura "Draw a card." no turno de P0; P0 responde com Devious Cover-Up
+/// mirando a mágica e `picked` cartas do próprio cemitério (de três). Devolve a
+/// zona da mágica de P1, as zonas das três cartas do cemitério e o tamanho do
+/// grimório de P0.
+fn devious_cover_up(picked: usize) -> (Zone, Vec<Zone>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cover = s
+        .add_spell_to_hand(P0, "Devious Cover-Up", true)
+        .with_mana_cost(free())
+        .from_oracle_text(DEVIOUS_COVER_UP)
+        .id();
+    let theirs = s
+        .add_spell_to_hand(P1, "Pesquisa", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Draw a card.")
+        .id();
+    let graves: Vec<ObjectId> = (0..3)
+        .map(|i| {
+            s.add_spell_to_graveyard(P0, &format!("Lembrança {i}"), false)
+                .id()
+        })
+        .collect();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    let mut commit = runner.cast(theirs).commit();
+    commit.act(GameAction::PassPriority).expect("P1 passa");
+    let mut targets = vec![theirs];
+    targets.extend(graves.iter().take(picked).copied());
+    commit
+        .cast(cover)
+        .target_objects(&targets)
+        .accept_optional()
+        .resolve();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (
+        st.objects[&theirs].zone,
+        graves.iter().map(|g| st.objects[g].zone).collect(),
+        st.players[0].library.len(),
+    )
+}
+
+/// CR 701.6a + CR 608.2c: a mágica de P1 vai para o exílio e as duas cartas
+/// escolhidas voltam ao grimório de P0.
+#[test]
+fn devious_cover_up_exiles_the_spell_and_shuffles_two_cards_back() {
+    assert_eq!(
+        devious_cover_up(2),
+        (
+            Zone::Exile,
+            vec![Zone::Library, Zone::Library, Zone::Graveyard],
+            7
+        )
+    );
+}
+
+/// Controle: sem cartas escolhidas, o cemitério fica intacto.
+#[test]
+fn devious_cover_up_without_graveyard_targets_only_counters() {
+    assert_eq!(
+        devious_cover_up(0),
+        (
+            Zone::Exile,
+            vec![Zone::Graveyard, Zone::Graveyard, Zone::Graveyard],
+            5
+        )
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Psychic Possession / Curse of Fool's Wisdom — Auras that enchant a player and
+// trigger when that player draws.
+// ---------------------------------------------------------------------------
+
+const PSYCHIC_POSSESSION: &str = "Enchant opponent\nSkip your draw step.\nWhenever enchanted opponent draws a card, you may draw a card.";
+const CURSE_OF_FOOLS_WISDOM: &str = "Enchant player\nWhenever enchanted player draws a card, they lose 2 life and you gain 2 life.\nMadness {3}{B} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)";
+
+/// P0 conjura a aura `text` em `enchanted`; depois `drawer` conjura "Draw a
+/// card." (no turno de P0). Devolve (variação da mão de P0, vida de P0, vida
+/// de P1) após aceitar qualquer "você pode". Quando P0 conjura o Estudo, ele
+/// sai da mão e a compra repõe: variação 0.
+fn player_aura_draw(
+    name: &str,
+    text: &str,
+    enchanted: PlayerId,
+    drawer: PlayerId,
+) -> (isize, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_spell_to_hand(P0, name, false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura", "Curse"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant", "Madness"], text)
+        .id();
+    let draw = s
+        .add_spell_to_hand(drawer, "Estudo", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner.cast(aura).target_player(enchanted).resolve();
+    assert_eq!(
+        runner.state().objects[&aura].zone,
+        Zone::Battlefield,
+        "a aura entra"
+    );
+    let before = hand_size(&runner, P0);
+    if drawer == P1 {
+        runner.act(GameAction::PassPriority).expect("P0 passa");
+    }
+    let card_id = runner.state().objects[&draw].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: draw,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Estudo");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains("true"))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) as isize - before as isize,
+        life(&runner, P0),
+        life(&runner, P1),
+    )
+}
+
+/// CR 303.4 + CR 603.2: P1 (encantado) compra e P0 pode comprar também.
+#[test]
+fn psychic_possession_draws_when_the_enchanted_opponent_draws() {
+    assert_eq!(
+        player_aura_draw("Psychic Possession", PSYCHIC_POSSESSION, P1, P1),
+        (1, 20, 20)
+    );
+}
+
+/// Controle: P0 comprando não dispara a aura (só a própria compra conta).
+#[test]
+fn psychic_possession_ignores_your_own_draws() {
+    assert_eq!(
+        player_aura_draw("Psychic Possession", PSYCHIC_POSSESSION, P1, P0),
+        (0, 20, 20)
+    );
+}
+
+/// CR 303.4 + CR 603.2: o jogador amaldiçoado compra, perde 2 e P0 ganha 2.
+#[test]
+fn curse_of_fools_wisdom_drains_when_the_cursed_player_draws() {
+    assert_eq!(
+        player_aura_draw("Curse of Fool's Wisdom", CURSE_OF_FOOLS_WISDOM, P1, P1),
+        (0, 22, 18)
+    );
+}
+
+/// Controle: P0 comprando não dispara a maldição posta em P1.
+#[test]
+fn curse_of_fools_wisdom_ignores_other_players_draws() {
+    assert_eq!(
+        player_aura_draw("Curse of Fool's Wisdom", CURSE_OF_FOOLS_WISDOM, P1, P0),
+        (0, 20, 20)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Soul Diviner — {T}, Remove a counter from an artifact, creature, land, or
+// planeswalker you control: Draw a card.
+// ---------------------------------------------------------------------------
+
+const SOUL_DIVINER: &str = "{T}, Remove a counter from an artifact, creature, land, or planeswalker you control: Draw a card.";
+
+/// P0 controla Soul Diviner e um artefato com `counters` marcadores +1/+1.
+/// Devolve se a ativação foi aceita, a variação da mão de P0 e os marcadores
+/// que sobraram no artefato.
+fn soul_diviner(counters: u32) -> (bool, usize, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let diviner = s
+        .add_creature_from_oracle(P0, "Soul Diviner", 2, 3, SOUL_DIVINER)
+        .id();
+    let relic = {
+        let mut b = s.add_artifact_from_oracle(P0, "Relicário", "{1}: You gain 1 life.");
+        if counters > 0 {
+            b.with_plus_counters(counters);
+        }
+        b.id()
+    };
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    let ok = runner
+        .act(GameAction::ActivateAbility {
+            source_id: diviner,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if ok {
+        for _ in 0..40 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                _ => {
+                    let actions = engine::ai_support::legal_actions(st);
+                    actions
+                        .iter()
+                        .find(|a| format!("{a:?}").contains(&format!("{relic:?}")))
+                        .or_else(|| actions.first())
+                        .cloned()
+                        .expect("ação")
+                }
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    let left = st.objects[&relic]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (ok, hand_size(&runner, P0) - before, left)
+}
+
+/// CR 602.2b + CR 601.2h: tira o marcador do artefato e compra uma carta.
+#[test]
+fn soul_diviner_removes_a_counter_from_an_artifact_to_draw() {
+    assert_eq!(soul_diviner(2), (true, 1, 1));
+}
+
+/// Controle: sem marcadores em permanentes, o custo não pode ser pago.
+#[test]
+fn soul_diviner_cannot_activate_without_counters() {
+    let (ok, drew, _) = soul_diviner(0);
+    assert!(!ok || drew == 0, "sem marcador não há compra");
+}
+
+// ---------------------------------------------------------------------------
+// Groom's Finery / Bride's Gown — bonus while the partner Equipment is attached
+// to a creature you control.
+// ---------------------------------------------------------------------------
+
+const GROOMS_FINERY: &str = "Equipped creature gets +2/+0. It gets an additional +0/+2 and has deathtouch as long as an Equipment named Bride's Gown is attached to a creature you control.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+const BRIDES_GOWN: &str = "Equipped creature gets +2/+0. It gets an additional +0/+2 and has first strike as long as an Equipment named Groom's Finery is attached to a creature you control.\nEquip {2} ({2}: Attach to target creature you control. Equip only as a sorcery.)";
+
+/// Ativa o Equip {2} de `equipment` em `host`, pagando com mana incolor.
+fn equip(runner: &mut GameRunner, equipment: ObjectId, host: ObjectId) {
+    give_mana(runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: equipment,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Equip");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{host:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+}
+
+/// P0 equipa Groom's Finery no Noivo; se `gown`, equipa Bride's Gown na Noiva.
+/// Devolve (força, resistência, toque mortífero) do Noivo e (força, resistência,
+/// iniciativa) da Noiva.
+fn wedding(gown: bool) -> ((i32, i32, bool), (i32, i32, bool)) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let groom = s.add_creature(P0, "Noivo", 2, 2).id();
+    let bride = s.add_creature(P0, "Noiva", 2, 2).id();
+    let finery = s
+        .add_artifact_from_oracle(P0, "Groom's Finery", GROOMS_FINERY)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let gown_id = s
+        .add_artifact_from_oracle(P0, "Bride's Gown", BRIDES_GOWN)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let mut runner = s.build();
+    equip(&mut runner, finery, groom);
+    if gown {
+        equip(&mut runner, gown_id, bride);
+    }
+    let st = runner.state();
+    let stats = |id: ObjectId, kw: Keyword| {
+        let o = &st.objects[&id];
+        (
+            o.power.unwrap_or(0),
+            o.toughness.unwrap_or(0),
+            o.has_keyword(&kw),
+        )
+    };
+    (
+        stats(groom, Keyword::Deathtouch),
+        stats(bride, Keyword::FirstStrike),
+    )
+}
+
+/// CR 301.5a + CR 701.3a: com as duas peças equipadas, o Noivo fica 4/4 com
+/// toque mortífero e a Noiva 4/4 com iniciativa.
+#[test]
+fn grooms_finery_and_brides_gown_complete_each_other() {
+    assert_eq!(wedding(true), ((4, 4, true), (4, 4, true)));
+}
+
+/// Controle: só com Groom's Finery, o Noivo ganha apenas +2/+0.
+#[test]
+fn grooms_finery_alone_gives_only_the_base_bonus() {
+    assert_eq!(wedding(false), ((4, 2, false), (2, 2, false)));
+}
+
+// ---------------------------------------------------------------------------
+// Timeline Inquiry — Draw three cards. Then discard a card unless this spell was
+// cast using teamwork.
+// ---------------------------------------------------------------------------
+
+const TIMELINE_INQUIRY: &str = "Teamwork 2 (As an additional cost to cast this spell, you may tap any number of creatures you control with total power 2 or more.)\nDraw three cards. Then discard a card unless this spell was cast using teamwork.";
+
+/// P0 conjura Timeline Inquiry pagando (ou não) Teamwork com uma criatura de
+/// força 2. Devolve (variação da mão de P0, cartas no cemitério de P0 além da
+/// própria mágica).
+fn timeline_inquiry(teamwork: bool) -> (isize, usize) {
+    use engine::types::game_state::PayCostKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tapper = s.add_creature(P0, "Parceira", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Timeline Inquiry", false, TIMELINE_INQUIRY)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..6 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0) as isize;
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("conjura Timeline Inquiry");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match st.waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => GameAction::DecideOptionalCost {
+                index: if teamwork { 0 } else { 1 },
+            },
+            WaitingFor::PayCost {
+                kind: PayCostKind::TapCreatures { .. },
+                ..
+            } => GameAction::SelectCards {
+                cards: vec![tapper],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let discarded = st.players[0]
+        .graveyard
+        .iter()
+        .filter(|&&id| id != spell)
+        .count();
+    (hand_size(&runner, P0) as isize - before, discarded)
+}
+
+/// CR 702.194a + CR 608.2c: com Teamwork pago, compra três e não descarta.
+#[test]
+fn timeline_inquiry_with_teamwork_keeps_all_three_cards() {
+    assert_eq!(timeline_inquiry(true), (2, 0));
+}
+
+/// Controle: sem Teamwork, compra três e descarta uma.
+#[test]
+fn timeline_inquiry_without_teamwork_discards_one() {
+    assert_eq!(timeline_inquiry(false), (1, 1));
+}

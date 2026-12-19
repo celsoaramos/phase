@@ -10108,6 +10108,14 @@ fn parse_player_counter_possessor(input: &str) -> OracleResult<'_, CountScope> {
         value(CountScope::Opponents, tag("each opponent has")),
         value(CountScope::Opponents, tag("your opponents have")),
         value(CountScope::All, tag("each player has")),
+        // CR 122.1: "[kind] counters among players" (Vault 12: The Necropolis)
+        // totals that kind over every player; "among your opponents" over the
+        // opponents.
+        value(
+            CountScope::All,
+            preceded(tag("among "), alt((tag("all players"), tag("players")))),
+        ),
+        value(CountScope::Opponents, tag("among your opponents")),
     ))
     .parse(input)
 }
@@ -18751,6 +18759,35 @@ mod tests {
             ),
             "for-each historical census"
         );
+    }
+
+    /// CR 122.1: "the total number of <kind> counters among players" totals the
+    /// player counters of every player (Vault 12: The Necropolis).
+    #[test]
+    fn player_counters_among_players_total_every_player() {
+        use crate::types::ability::CountScope;
+        use crate::types::player::PlayerCounterKind;
+        for (text, scope) in [
+            (
+                "the total number of rad counters among players",
+                CountScope::All,
+            ),
+            (
+                "the number of poison counters among your opponents",
+                CountScope::Opponents,
+            ),
+        ] {
+            let kind = if text.contains("rad") {
+                PlayerCounterKind::Rad
+            } else {
+                PlayerCounterKind::Poison
+            };
+            assert_eq!(
+                parse_quantity_ref(text),
+                Ok(("", QuantityRef::PlayerCounter { kind, scope })),
+                "{text}"
+            );
+        }
     }
 
     #[test]

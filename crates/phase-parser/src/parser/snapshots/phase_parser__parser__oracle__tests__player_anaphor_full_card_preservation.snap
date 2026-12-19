@@ -381,9 +381,7 @@ expression: parsed
     "abilities": [],
     "triggers": [
       {
-        "mode": {
-          "Unknown": "Whenever a spell or ability an opponent controls destroys a noncreature permanent you control"
-        },
+        "mode": "Destroyed",
         "execute": {
           "kind": "Spell",
           "effect": {
@@ -393,7 +391,7 @@ expression: parsed
               "type_filters": [
                 "Permanent"
               ],
-              "controller": null,
+              "controller": "TriggeringPlayer",
               "properties": []
             },
             "cant_regenerate": false
@@ -408,7 +406,17 @@ expression: parsed
           "optional": true,
           "forward_result": false
         },
-        "valid_card": null,
+        "valid_card": {
+          "type": "Typed",
+          "type_filters": [
+            "Permanent",
+            {
+              "Non": "Creature"
+            }
+          ],
+          "controller": "You",
+          "properties": []
+        },
         "origin": null,
         "destination": null,
         "trigger_zones": [
@@ -421,7 +429,10 @@ expression: parsed
         "valid_target": null,
         "valid_source": null,
         "description": "Whenever a spell or ability an opponent controls destroys a noncreature permanent you control, you may destroy target permanent that opponent controls.",
-        "constraint": null,
+        "constraint": {
+          "type": "EventSourceControlledBy",
+          "controller": "Opponent"
+        },
         "condition": null,
         "batched": false
       }

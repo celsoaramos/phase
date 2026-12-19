@@ -39488,6 +39488,26 @@ fn strip_unless_entered_suffix_no_match() {
     assert_eq!(text, "discard a card");
 }
 
+/// CR 702.194a + CR 608.2c: Timeline Inquiry — "discard a card unless this
+/// spell was cast using teamwork" gates the discard on Teamwork NOT being paid.
+#[test]
+fn strip_unless_cast_using_teamwork() {
+    let (strip, text) = strip_unless_entered_suffix(
+        "discard a card unless this spell was cast using teamwork",
+        &mut ParseContext::default(),
+    );
+    let UnlessSuffixStrip::Parsed(AbilityCondition::Not { condition }) = strip else {
+        panic!("expected a negated teamwork gate, got {strip:?}");
+    };
+    assert_eq!(
+        *condition,
+        AbilityCondition::additional_cost_paid_origin(
+            crate::types::ability::AdditionalCostOrigin::Teamwork
+        )
+    );
+    assert_eq!(text, "discard a card");
+}
+
 #[test]
 fn strip_unless_general_your_turn() {
     // "unless it's your turn" → Not(DuringYourTurn) → IsYourTurn { negated: true }
@@ -66244,11 +66264,13 @@ fn lowering_with_stated_duration(
 #[test]
 fn a_printed_cap_reaching_the_tail_branches_is_refused() {
     for (name, text, fragment) in [
-        // Ashiok, Nightmare Muse (verbatim minus the loyalty prefix).
+        // Synthetic: an exile pool with no qualifier beyond the zone is not the
+        // qualified-pool window (Ashiok's, reclaimed below), so it still
+        // reaches the tail guard.
         (
-            "Ashiok, Nightmare Muse",
-            "you may cast up to three spells from among face-up cards your opponents own from exile without paying their mana costs",
-            "up to three spells from among face-up cards your opponents own from exile without paying their mana costs",
+            "unqualified exile pool",
+            "you may cast up to three spells from among cards in exile without paying their mana costs",
+            "up to three spells from among cards in exile without paying their mana costs",
         ),
         // March of Reckless Joy (verbatim clause body) — CR 305.1 play mode.
         // The trailing duration is stripped by `strip_trailing_duration` before
@@ -66311,6 +66333,38 @@ fn a_printed_cap_reaching_the_tail_branches_is_refused() {
         "no type phrase means no candidate restriction"
     );
     assert_eq!(*zones, vec![Zone::Hand], "hand only");
+
+    // RECLAIMED. CR 406.3 + CR 108.3: Ashiok, Nightmare Muse's qualified exile
+    // pool ("face-up cards your opponents own from exile") lowers to the same
+    // window over exile, the pool's qualifiers narrowing every candidate.
+    let effect = parse_effect(
+        "you may cast up to three spells from among face-up cards your opponents own from exile without paying their mana costs",
+    );
+    let Effect::FreeCastFromZones {
+        count,
+        filter: TargetFilter::Typed(pool),
+        zones,
+        ..
+    } = &effect
+    else {
+        panic!("Ashiok, Nightmare Muse: expected the free-cast window, got {effect:?}");
+    };
+    assert_eq!(*count, Some(3u8), "the window carries the printed cap");
+    assert_eq!(*zones, vec![Zone::Exile], "exile only");
+    for prop in [
+        FilterProp::Not {
+            prop: Box::new(FilterProp::FaceDown),
+        },
+        FilterProp::Owned {
+            controller: ControllerRef::Opponent,
+        },
+        FilterProp::InZone { zone: Zone::Exile },
+    ] {
+        assert!(
+            pool.properties.contains(&prop),
+            "the pool keeps {prop:?}, got {pool:?}"
+        );
+    }
 }
 
 /// CR 115.1 + CR 601.2c: an "up to one target ..." cast whose typed per-slot
