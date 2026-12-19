@@ -6246,3 +6246,58 @@ fn assimilation_assessor_assimilates_a_creature_card_it_exiled() {
 fn assimilation_assessor_returns_nothing_without_an_exiled_creature_card() {
     assert_eq!(assimilation_assessor(false), (None, 0, false, vec![], 0));
 }
+
+const PERILOUS_PREDICAMENT: &str =
+    "Each opponent sacrifices an artifact creature and a nonartifact creature of their choice.";
+
+/// P0 conjura Perilous Predicament. Os dois jogadores têm um "Autômato"
+/// (criatura artefato) e um "Lobo"; P1 tem o Lobo só se `opponent_has_wolf`.
+/// Devolve os nomes que sobraram no campo de cada jogador.
+fn perilous_predicament(opponent_has_wolf: bool) -> (Vec<String>, Vec<String>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for player in [P0, P1] {
+        s.add_creature(player, "Autômato", 2, 2)
+            .as_artifact_creature();
+        if player == P0 || opponent_has_wolf {
+            s.add_creature(player, "Lobo", 2, 2);
+        }
+    }
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Perilous Predicament", true, PERILOUS_PREDICAMENT)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Perilous Predicament");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let names = |player: PlayerId| {
+        let mut v: Vec<String> = st
+            .battlefield
+            .iter()
+            .filter(|id| st.objects[id].controller == player)
+            .map(|id| st.objects[id].name.clone())
+            .collect();
+        v.sort();
+        v
+    };
+    (names(P0), names(P1))
+}
+
+/// CR 701.21a: o oponente sacrifica a criatura artefato e a não artefato.
+#[test]
+fn perilous_predicament_opponent_sacrifices_one_of_each() {
+    assert_eq!(
+        perilous_predicament(true),
+        (vec!["Autômato".to_string(), "Lobo".to_string()], vec![])
+    );
+}
+
+/// Controle: sem criatura não artefato, o oponente sacrifica só o artefato.
+#[test]
+fn perilous_predicament_with_only_an_artifact_creature() {
+    assert_eq!(
+        perilous_predicament(false),
+        (vec!["Autômato".to_string(), "Lobo".to_string()], vec![])
+    );
+}
