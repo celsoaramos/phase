@@ -21969,6 +21969,7 @@ mod choice_assignment_gains_control_tests {
 
     fn player_choice() -> ChoiceType {
         ChoiceType::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }

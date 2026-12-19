@@ -14177,8 +14177,9 @@ fn parse_lost_life_this_turn_player_predicate(
 /// earlier player choices (`PlayerChoiceDistinctness::DistinctFromPriorChoices`,
 /// CR 608.2c): an ordinal ("a second player" — Gluntch, the Bestower) and
 /// "a different" ("a different opponent" — Dack Fayden, Helping Hand). "Another
-/// player" is not one: it excludes the controller, not prior choices, and fails
-/// every arm here. "An opponent" ranges over the chooser's opponents, the same
+/// player" is not one: it excludes the controller, not prior choices, so it is
+/// an `Independent` choice restricted to players other than the chooser. "An
+/// opponent" ranges over the chooser's opponents, the same
 /// domain as a standalone player-choice clause.
 pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> {
     let player_arm = |i| {
@@ -14188,7 +14189,13 @@ pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> 
             None => (i, PlayerChoiceDistinctness::Independent),
         };
         let (i, _) = tag::<_, _, OracleError<'_>>("player").parse(i)?;
-        Ok::<_, nom::Err<OracleError<'_>>>((i, ChoiceType::Player { distinctness }))
+        Ok::<_, nom::Err<OracleError<'_>>>((
+            i,
+            ChoiceType::Player {
+                restriction: None,
+                distinctness,
+            },
+        ))
     };
     // CR 608.2c + CR 608.2d: "a different player/opponent" — the second
     // distinctness signal beside the ordinal. Tried first (more specific).
@@ -14203,6 +14210,9 @@ pub(super) fn parse_player_choice_noun(i: &str) -> OracleResult<'_, ChoiceType> 
         different_arm,
         player_arm,
         value(ChoiceType::opponent(), tag("an opponent")),
+        // CR 102.1 + CR 608.2d: "another player" excludes the chooser — not
+        // the chooser's opponents, so a teammate stays eligible.
+        value(ChoiceType::another_player(), tag("another player")),
     ))
     .parse(i)
 }
@@ -73364,7 +73374,10 @@ mod choose_different_player_tests {
         let mut cursor = gluntch.triggers[0].execute.as_deref();
         while let Some(node) = cursor {
             if let Effect::Choose {
-                choice_type: ChoiceType::Player { distinctness: d },
+                choice_type:
+                    ChoiceType::Player {
+                        distinctness: d, ..
+                    },
                 ..
             } = &*node.effect
             {
@@ -73394,6 +73407,7 @@ mod choose_different_player_tests {
             &*node.effect,
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
                 } | ChoiceType::Opponent {
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,

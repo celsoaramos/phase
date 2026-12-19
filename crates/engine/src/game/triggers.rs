@@ -57032,6 +57032,7 @@ pub mod tests {
                 decision_subject_id: None,
                 player: PlayerId(0),
                 choice_type: crate::types::ability::ChoiceType::Player {
+                    restriction: None,
                     distinctness: Default::default(),
                 },
                 options: vec!["P2".to_string()],

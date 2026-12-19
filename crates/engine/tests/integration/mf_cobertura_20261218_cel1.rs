@@ -3898,3 +3898,92 @@ fn donna_noble_triggers_on_her_own_damage_unpaired() {
 fn donna_noble_ignores_damage_to_an_unpaired_creature() {
     assert_eq!(donna_noble(false, false), (false, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Discerning Financier — "{2}{W}: Choose another player. That player gains
+// control of target Treasure you control. You draw a card."
+// ---------------------------------------------------------------------------
+
+const DISCERNING_FINANCIER: &str = "At the beginning of your upkeep, if an opponent controls more lands than you, create a Treasure token. (It's an artifact with \"{T}, Sacrifice this token: Add one mana of any color.\")\n{2}{W}: Choose another player. That player gains control of target Treasure you control. You draw a card.";
+
+/// Activates the gift ability with `ability_text` and returns (the player
+/// options offered, the Treasure's controller, cards drawn).
+fn discerning_financier(oracle: &str) -> (Vec<String>, PlayerId, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let financier = s
+        .add_creature_from_oracle(P0, "Discerning Financier", 2, 3, oracle)
+        .id();
+    let treasure = s
+        .add_artifact_from_oracle(
+            P0,
+            "Treasure",
+            "{T}, Sacrifice this artifact: Add one mana of any color.",
+        )
+        .with_subtypes(vec!["Treasure"])
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::White, ManaType::Colorless, ManaType::Colorless],
+    );
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: financier,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a habilidade");
+    let mut offered = Vec::new();
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(treasure)),
+            },
+            WaitingFor::NamedChoice { options, .. } => {
+                offered = options.clone();
+                GameAction::ChooseOption {
+                    choice: options.last().cloned().expect("há um jogador"),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        offered,
+        runner.state().objects[&treasure].controller,
+        hand_size(&runner, P0) - before,
+    )
+}
+
+/// CR 102.1 + CR 608.2d: "another player" offers only the other player; that
+/// player gains control of the Treasure and the controller draws.
+#[test]
+fn discerning_financier_gives_the_treasure_to_another_player() {
+    assert_eq!(
+        discerning_financier(DISCERNING_FINANCIER),
+        (vec!["1".to_string()], P1, 1)
+    );
+}
+
+/// Control: "choose a player" offers both players, the controller included.
+#[test]
+fn choose_a_player_still_offers_the_controller() {
+    let any_player = DISCERNING_FINANCIER.replace("Choose another player", "Choose a player");
+    let (offered, _, drawn) = discerning_financier(&any_player);
+    assert_eq!(
+        (offered, drawn),
+        (vec!["0".to_string(), "1".to_string()], 1)
+    );
+}

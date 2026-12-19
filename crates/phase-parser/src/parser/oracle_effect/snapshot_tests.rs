@@ -3392,6 +3392,7 @@ fn strax_choose_a_player_at_random_records_random_selection() {
         Effect::Choose {
             choice_type:
                 ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent,
                 },
             selection,
@@ -3418,6 +3419,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             def.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::Independent
                 },
                 ..
@@ -3450,6 +3452,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             node2.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
                 },
                 ..
@@ -3478,6 +3481,7 @@ fn gluntch_choose_player_chain_parses_with_chosen_player_scopes() {
             node4.effect.as_ref(),
             Effect::Choose {
                 choice_type: ChoiceType::Player {
+                    restriction: None,
                     distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices
                 },
                 ..
@@ -4794,4 +4798,16 @@ fn every_player_declaring_clause_carries_a_distinct_tag() {
     declared_player_groups(&parsed, &mut reads, &mut tags);
     assert!(reads.is_empty());
     assert_eq!(tags.len(), 2, "{tags:?}");
+}
+
+/// CR 102.1 + CR 608.2d: "another player" is a choice restricted to players
+/// other than the chooser; "a player" stays unrestricted.
+#[test]
+fn another_player_choice_noun_excludes_the_chooser() {
+    let (rest, another) = parse_player_choice_noun("another player").unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(another, ChoiceType::another_player());
+    let (_, any) = parse_player_choice_noun("a player").unwrap();
+    assert_eq!(any, ChoiceType::player());
+    assert_ne!(another, any);
 }
