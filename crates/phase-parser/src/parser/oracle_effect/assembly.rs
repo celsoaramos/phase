@@ -2173,6 +2173,20 @@ fn chain_nodes(defs: &[AbilityDefinition]) -> impl Iterator<Item = &AbilityDefin
         .flat_map(|def| std::iter::successors(Some(def), |node| node.sub_ability.as_deref()))
 }
 
+/// CR 601.2c + CR 608.2c: [`publishes_tracked_set_from_resolution`] for an
+/// assembled clause. A `TargetOnly` head only announces the targets ("You and
+/// target opponent each gain control of …"); the instruction that acts — and
+/// publishes the affected set — is its sub-ability chain.
+fn def_publishes_tracked_set_from_resolution(def: &AbilityDefinition) -> bool {
+    if !matches!(&*def.effect, Effect::TargetOnly { .. }) {
+        return publishes_tracked_set_from_resolution(&def.effect);
+    }
+    std::iter::successors(def.sub_ability.as_deref(), |node| {
+        node.sub_ability.as_deref()
+    })
+    .any(|node| publishes_tracked_set_from_resolution(&node.effect))
+}
+
 /// CR 601.2c: an instruction that publishes its moved objects and declares a
 /// player-chosen object target (not a context reference or the untyped `Any`).
 fn declares_published_object_target(effect: &Effect) -> bool {
@@ -2652,6 +2666,7 @@ fn optional_decline_exile_origin(
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -4923,9 +4938,7 @@ pub(crate) fn assemble_effect_chain_with_provenance(
             // intermediate non-publishing clause (e.g. Investigate) must not
             // shadow an earlier exile clause. Example: Disorder in the Court
             // (exile → investigate → return the exiled cards).
-            let any_prior_publishes = defs
-                .iter()
-                .any(|d| publishes_tracked_set_from_resolution(&d.effect));
+            let any_prior_publishes = defs.iter().any(def_publishes_tracked_set_from_resolution);
             // CR 608.2c + CR 603.7c: a clause whose own head is the PLURAL recall
             // anaphor ("Return them …", Golden Argosy) names the set this chain
             // published. Applied AFTER the origin stamp below, so the CR 400.7 zone
@@ -5959,8 +5972,105 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // Temporal Pilgrim -12 follow-up), so no object target is announced.
     refuse_unsupported_target_opponent_choice(&mut result);
 
+    bind_zone_choice_to_announced_targets(&mut result);
+    bind_revealed_library_rest(&mut result, RevealedPile::None);
+
     bind_arrival_controller_guards(&mut result, false);
     history_transport.finish(result)
+}
+
+/// CR 601.2c + CR 608.2c + CR 608.2d: "Choose up to four target cards in your
+/// graveyard. … an opponent chooses two of them" (Deliver Unto Evil) — the
+/// counted anaphor names the cards the head announced as targets, which are
+/// still in the zone they were targeted in. The choice reads exactly those
+/// targets (`ParentTargets`, filtered to that zone) instead of the legacy
+/// tracked-set fallback, which could read a set an unrelated earlier
+/// resolution published. Only the instruction right after the announcement is
+/// rebound, or — when that instruction is conditional — its "Otherwise"
+/// branch, whose own instruction never ran.
+#[inline(never)]
+fn bind_zone_choice_to_announced_targets(def: &mut AbilityDefinition) {
+    let Effect::TargetOnly { target } = &*def.effect else {
+        return;
+    };
+    let Some(zone) = target
+        .extract_in_zone()
+        .filter(|zone| *zone != Zone::Battlefield)
+    else {
+        return;
+    };
+    let Some(next) = def.sub_ability.as_deref_mut() else {
+        return;
+    };
+    if let Some(otherwise) = next.else_ability.as_deref_mut() {
+        bind_announced_target_zone_choice(otherwise, zone);
+    }
+    if next.condition.is_none() {
+        bind_announced_target_zone_choice(next, zone);
+    }
+}
+
+/// What the chain walk of [`bind_revealed_library_rest`] knows about the cards
+/// the previous instructions revealed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevealedPile {
+    /// No library reveal is the current pile.
+    None,
+    /// A reveal left the top cards of a library in place (CR 701.20a).
+    InLibrary,
+    /// A cast from among that revealed pile followed it.
+    CastFrom,
+}
+
+/// CR 701.20a + CR 608.2c: "Reveal the top N cards of <a> library. You may
+/// cast <a spell> from among them. Put the rest into <zone>." Revealing does
+/// not move the cards, so the cast reads them in the library and "the rest"
+/// is the revealed cards still there afterwards. The "rest" anaphor lowers as
+/// the exiled batch (an exile-then-cast chain's remainder); with no exile in
+/// between, rebind it to the revealed cards left in the library.
+#[inline(never)]
+fn bind_revealed_library_rest(def: &mut AbilityDefinition, pile: RevealedPile) {
+    // An otherwise branch replaces this instruction, so it starts from the
+    // pile the previous instruction left.
+    if let Some(otherwise) = def.else_ability.as_deref_mut() {
+        bind_revealed_library_rest(otherwise, pile);
+    }
+    let pile = match &mut *def.effect {
+        Effect::RevealTop { .. } => RevealedPile::InLibrary,
+        Effect::CastFromZone { target, .. }
+            if pile != RevealedPile::None && target.references_exiled_by_source() =>
+        {
+            RevealedPile::CastFrom
+        }
+        Effect::ChangeZoneAll { origin, target, .. }
+            if pile == RevealedPile::CastFrom
+                && *origin == Some(Zone::Exile)
+                && matches!(target, TargetFilter::TrackedSet { .. }) =>
+        {
+            *origin = Some(Zone::Library);
+            *target = TargetFilter::LastRevealed;
+            RevealedPile::None
+        }
+        _ => RevealedPile::None,
+    };
+    if let Some(next) = def.sub_ability.as_deref_mut() {
+        bind_revealed_library_rest(next, pile);
+    }
+}
+
+fn bind_announced_target_zone_choice(node: &mut AbilityDefinition, announced_zone: Zone) {
+    if let Effect::ChooseFromZone {
+        zone,
+        additional_zones,
+        candidate_source:
+            candidate_source @ crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        ..
+    } = &mut *node.effect
+    {
+        *candidate_source = crate::types::ability::ZoneChoiceCandidateSource::ParentTargets;
+        *zone = announced_zone;
+        additional_zones.clear();
+    }
 }
 
 /// CR 608.2c: install forwarding only once the preceding instruction and its rider

@@ -2637,6 +2637,7 @@ fn list_slot_verb(kind: EffectKind) -> EffectKind {
         | EffectKind::Dig
         | EffectKind::GainControl
         | EffectKind::GainControlAll
+        | EffectKind::MutualGainControlAll
         | EffectKind::ControlNextTurn
         | EffectKind::Attach
         | EffectKind::AttachAll

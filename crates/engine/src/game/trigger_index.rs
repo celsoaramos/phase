@@ -808,7 +808,9 @@ pub(crate) fn keys_from_event(event: &GameEvent, state: &GameState) -> Keys {
 fn keys_from_effect_kind(kind: EffectKind, push: &mut impl FnMut(TriggerEventKey)) {
     match kind {
         EffectKind::Reveal => push(TriggerEventKey::Revealed),
-        EffectKind::GainControl | EffectKind::GainControlAll => {
+        EffectKind::GainControl
+        | EffectKind::GainControlAll
+        | EffectKind::MutualGainControlAll => {
             push(TriggerEventKey::ChangesController)
         }
         EffectKind::Fight => push(TriggerEventKey::Fight),

@@ -2466,6 +2466,81 @@ pub(super) fn parse_you_reveal_this_way_condition(guard: &str) -> Option<Ability
     ))
 }
 
+/// CR 608.2c + CR 701.23a + CR 201.2: "you searched for <card description>" —
+/// a predicate over the card the chain's own search found ("If you searched for
+/// a creature card that doesn't have that name, you may put it onto the
+/// battlefield", Sphinx Ambassador). The description is a card type phrase,
+/// optionally followed by its relation to the card name the chain chose ("that
+/// doesn't have that name" / "with that name", CR 201.2). Not part of the
+/// context-free condition ladder: the caller proves the search. The result
+/// tests the gated node's own object target — the found card.
+#[inline(never)]
+pub(super) fn parse_you_searched_for_condition(guard: &str) -> Option<AbilityCondition> {
+    let lower = guard.to_lowercase();
+    let pair = TextPair::new(guard, &lower);
+    let rest = parse_leading_conditional_prefix(&lower)?;
+    let (desc_lower, _) = (
+        tag::<_, _, OracleError<'_>>("you searched for "),
+        nom_primitives::parse_article,
+    )
+        .parse(rest)
+        .ok()?;
+    // CR 201.2: the card's relation to the chosen name, when one is printed.
+    fn name_relation(input: &str) -> OracleResult<'_, bool> {
+        alt((
+            value(
+                true,
+                alt((
+                    tag::<_, _, OracleError<'_>>("that doesn't have that name"),
+                    tag("that does not have that name"),
+                )),
+            ),
+            value(
+                false,
+                alt((tag("with that name"), tag("that has that name"))),
+            ),
+        ))
+        .parse(input)
+    }
+    let (type_lower, negated_name) =
+        match nom_primitives::scan_last_at_word_boundaries_with_offset(desc_lower, |input| {
+            all_consuming(terminated(name_relation, opt(tag(".")))).parse(input)
+        }) {
+            Some((offset, negated, _)) => (desc_lower[..offset].trim_end(), Some(negated)),
+            None => (desc_lower.trim_end_matches('.'), None),
+        };
+    let from_desc = pair.original_remainder(desc_lower)?;
+    let description = from_desc.get(..type_lower.len())?;
+    let (filter, unconsumed) = parse_type_phrase_folding(description);
+    if !unconsumed.trim().is_empty() {
+        return None;
+    }
+    if !matches!(&filter, TargetFilter::Typed(typed) if *typed != TypedFilter::default()) {
+        return None;
+    }
+    let filter = match negated_name {
+        None => filter,
+        Some(negated) => {
+            let name = if negated {
+                TargetFilter::Not {
+                    filter: Box::new(TargetFilter::HasChosenName),
+                }
+            } else {
+                TargetFilter::HasChosenName
+            };
+            TargetFilter::And {
+                filters: vec![filter, name],
+            }
+        }
+    };
+    Some(referent_condition(
+        filter,
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
 /// CR 608.2c + CR 400.7: `"If N or more cards were returned to your hand this
 /// way, …"` (Long Rest) — gates the rider on how many members of the
 /// preceding move's set actually arrived in the hand (CR 614.6: a card a
@@ -9048,6 +9123,114 @@ pub(crate) fn try_parse_search_count_instead_alternative(
         root_transforms: vec![AbilityRootTransform::AppendCondition(condition)],
         modal: None,
     })
+}
+
+/// CR 614.15 + CR 608.2c: a cross-line self-replacement that changes only how
+/// many spells the preceding resolution-scoped cast window allows — "If <cond>,
+/// you may cast up to two instant and/or sorcery spells from among the revealed
+/// cards instead of one" (Talent of the Telepath's spell mastery). The
+/// alternative is the antecedent line itself with the window's cast cap raised,
+/// so its reveal, cast filter and rest-to-graveyard rider carry over unchanged.
+///
+/// Declines unless the antecedent holds exactly one resolution window whose
+/// printed cap is the "instead of <N>" number and whose card types are the ones
+/// the alternative names: anything else is not a count-only override.
+pub(crate) fn try_parse_cast_window_count_instead_alternative(
+    text: &str,
+    previous: &AbilityIr,
+    ctx: &mut ParseContext,
+) -> Option<AbilityIr> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let cond_text = nom_on_lower(&condition_fragment, &condition_lower, |i| {
+        value((), tag("if ")).parse(i)
+    })
+    .map_or(condition_fragment.as_str(), |((), rest)| rest)
+    .trim()
+    .to_string();
+
+    let body_lower = body.trim().trim_end_matches('.').trim().to_lowercase();
+    let (spells_text, raised, replaced) = nom_parse_lower(&body_lower, |i| {
+        let (i, _) = opt(tag("you may ")).parse(i)?;
+        let (i, _) = tag("cast up to ").parse(i)?;
+        let (i, raised) = terminated(nom_primitives::parse_number, tag(" ")).parse(i)?;
+        let (i, spells) = take_until(" from among ").parse(i)?;
+        let (i, _) = tag(" from among ").parse(i)?;
+        let (i, _) = alt((tag("the revealed cards"), tag("them"), tag("those cards"))).parse(i)?;
+        let (i, _) = tag(" instead of ").parse(i)?;
+        let (i, replaced) = all_consuming(nom_primitives::parse_number).parse(i)?;
+        Ok((i, (spells.to_string(), raised, replaced)))
+    })?;
+    let raised = u8::try_from(raised).ok()?;
+    if u32::from(raised) <= replaced {
+        return None;
+    }
+    let (named, leftover) = parse_type_phrase_folding(&spells_text);
+    if !leftover.trim().is_empty() {
+        return None;
+    }
+    let named_types = card_type_legs(&named)?;
+
+    let mut alternative = previous.clone();
+    let mut windows =
+        alternative
+            .body
+            .clauses
+            .iter_mut()
+            .filter_map(|clause| match &mut clause.parsed.effect {
+                Effect::CastFromZone {
+                    target,
+                    driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { bounds },
+                    ..
+                } => Some((target, bounds)),
+                _ => None,
+            });
+    let (target, bounds) = windows.next()?;
+    if windows.next().is_some() {
+        return None;
+    }
+    let window_types = match &*target {
+        TargetFilter::And { filters } => filters.iter().find_map(card_type_legs),
+        other => card_type_legs(other),
+    }?;
+    if bounds.max_casts.map(u32::from) != Some(replaced) || window_types != named_types {
+        return None;
+    }
+    bounds.max_casts = Some(raised);
+
+    let condition = parse_instead_alternative_condition(&cond_text, ctx)?;
+    alternative.source_text = text.to_string();
+    alternative.root_transforms = vec![AbilityRootTransform::AppendCondition(condition)];
+    Some(alternative)
+}
+
+/// CR 205.2a: the card types a typed spell phrase names, flattened across an
+/// "instant and/or sorcery" union, sorted for comparison. `None` for any other
+/// filter shape.
+fn card_type_legs(filter: &TargetFilter) -> Option<Vec<TypeFilter>> {
+    fn collect(filter: &TargetFilter, out: &mut Vec<TypeFilter>) -> Option<()> {
+        match filter {
+            TargetFilter::Typed(typed) if typed.properties.is_empty() => {
+                for type_filter in &typed.type_filters {
+                    match type_filter {
+                        TypeFilter::AnyOf(legs) => out.extend(legs.iter().cloned()),
+                        other => out.push(other.clone()),
+                    }
+                }
+                Some(())
+            }
+            TargetFilter::Or { filters } => filters.iter().try_for_each(|leg| collect(leg, out)),
+            _ => None,
+        }
+    }
+    let mut legs = Vec::new();
+    collect(filter, &mut legs)?;
+    if legs.is_empty() {
+        return None;
+    }
+    legs.sort_by_key(|leg| format!("{leg:?}"));
+    legs.dedup();
+    Some(legs)
 }
 
 /// CR 107.1c: the printed number of a fixed or "up to N" count.

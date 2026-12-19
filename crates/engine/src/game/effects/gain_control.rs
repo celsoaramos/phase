@@ -362,16 +362,7 @@ pub fn resolve_all(
     // `resolved_object_filter` binds anaphoric scopes (e.g. `controller:
     // TargetPlayer`) from the ability before matching.
     let (boundary, matching) = instruction_boundary(state, ability, |state| {
-        let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
-        let ctx = crate::game::filter::FilterContext::from_ability(ability);
-        state
-            .battlefield
-            .iter()
-            .filter(|id| {
-                crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
-            })
-            .copied()
-            .collect()
+        gain_control_all_population(state, ability, target)
     });
 
     for obj_id in matching {
@@ -392,6 +383,116 @@ pub fn resolve_all(
         }
         mark_echo_due_for_new_controller(state, obj_id);
         if let Some(member) = member {
+            publish_controller_changed(state, events, member, new_controller);
+        }
+    }
+
+    events.push(GameEvent::EffectResolved {
+        kind: EffectKind::from(&ability.effect),
+        source_id: ability.source_id,
+        subject: None,
+    });
+
+    Ok(())
+}
+
+/// CR 613.1b + CR 611.2c: the permanents a "gain control of all <filter>"
+/// instruction applies to — the single authority shared by the resolver and
+/// the tracked-set publisher. The published set is this population, not only
+/// the `ControllerChanged` events: a member the controller already controlled
+/// is still affected by the control effect and emits no event, yet it is one
+/// of the objects a following "them" names (Fumble: "Gain control of all Auras
+/// and Equipment that were attached to it, then attach them to another
+/// creature").
+pub(crate) fn gain_control_all_population(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    target: &TargetFilter,
+) -> Vec<ObjectId> {
+    let effective_filter = crate::game::effects::resolved_object_filter(state, ability, target);
+    let ctx = crate::game::filter::FilterContext::from_ability(ability);
+    state
+        .battlefield
+        .iter()
+        .filter(|id| {
+            crate::game::filter::matches_target_filter(state, **id, &effective_filter, &ctx)
+        })
+        .copied()
+        .collect()
+}
+
+/// CR 613.1b + CR 608.2e: "You and <other> each gain control of all <filter>
+/// the other controls" (Reins of Power). Both populations are fixed at the
+/// instruction's single boundary, before either change installs, so each
+/// permanent moves to the player who did not control it then — a permanent
+/// the first half hands over is never handed back by the second half.
+pub fn resolve_mutual_all(
+    state: &mut GameState,
+    ability: &ResolvedAbility,
+    events: &mut Vec<GameEvent>,
+) -> Result<(), EffectError> {
+    let duration = ability.duration.clone().unwrap_or(Duration::Permanent);
+    let Effect::MutualGainControlAll { target, other } = &ability.effect else {
+        return Err(EffectError::InvalidParam(
+            "expected MutualGainControlAll effect".to_string(),
+        ));
+    };
+    let you = ability.controller;
+    let other = crate::game::filter::controller_ref_player(
+        state,
+        ability.source_id,
+        Some(you),
+        Some(ability),
+        other,
+    );
+    // CR 608.2b: with the other player gone (an illegal target) or naming the
+    // controller itself, no permanent changes hands.
+    if let Some(other) = other.filter(|other| *other != you) {
+        let (boundary, matching) = instruction_boundary(state, ability, |state| {
+            let effective_filter =
+                crate::game::effects::resolved_object_filter(state, ability, target);
+            let ctx = crate::game::filter::FilterContext::from_ability(ability);
+            state
+                .battlefield
+                .iter()
+                .copied()
+                .filter(|id| {
+                    state
+                        .objects
+                        .get(id)
+                        .is_some_and(|obj| obj.controller == you || obj.controller == other)
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            *id,
+                            &effective_filter,
+                            &ctx,
+                        )
+                })
+                .collect()
+        });
+        for obj_id in matching {
+            let Some(member) = instruction_member(state, &boundary, obj_id) else {
+                continue;
+            };
+            let new_controller = if member.old_controller == you {
+                other
+            } else {
+                you
+            };
+            // CR 613.1b: one Layer 2 control effect per permanent. CR 611.2b:
+            // one whose duration never starts installs nothing.
+            let installed = state.add_transient_continuous_effect(
+                ability.source_id,
+                new_controller,
+                duration.clone(),
+                TargetFilter::SpecificObject { id: obj_id },
+                vec![ContinuousModification::ChangeController],
+                None,
+            );
+            if installed.is_none() {
+                continue;
+            }
+            mark_echo_due_for_new_controller(state, obj_id);
             publish_controller_changed(state, events, member, new_controller);
         }
     }

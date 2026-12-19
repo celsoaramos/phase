@@ -3435,6 +3435,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         // CR 613.1b: mass gain-control reports its population `filter` like the
         // other mass effects (Hellkite Tyrant — "all artifacts that player controls").
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         // CR 701.26a/b: mass tap/untap (legacy `TapAll`/`UntapAll`) reports a
         // population `filter`, like the other mass effects.
         | Effect::SetTapState {

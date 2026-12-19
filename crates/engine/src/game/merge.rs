@@ -1261,6 +1261,7 @@ fn is_census_publisher(effect: &Effect) -> bool {
         | Effect::DamageEachPlayer { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }

@@ -1325,6 +1325,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::Dig { .. } => {}
         Effect::GainControl { .. } => {}
         Effect::GainControlAll { .. } => {}
+        Effect::MutualGainControlAll { .. } => {}
         Effect::ControlNextTurn { .. } => {}
         Effect::Attach { .. } => {}
         Effect::UnattachAll { .. } => {}

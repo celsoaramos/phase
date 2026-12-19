@@ -1209,14 +1209,23 @@ fn append_to_ability_def_sub_chain(ability: &mut AbilityDefinition, next: Abilit
     // root is the next printed instruction, not a within-clause continuation.
     let mut next = next;
     next.sub_link = SubAbilityLink::SequentialSibling;
-    let mut node = ability;
-    while node.sub_ability.is_some() {
-        node = node
-            .sub_ability
-            .as_mut()
-            .expect("sub_ability checked above");
+    append_sequential_tail(ability, &next);
+}
+
+/// CR 608.2c: an "Otherwise" branch (`else_ability`) replaces only its own
+/// instruction, so a later printed instruction runs whichever branch was
+/// taken. The resolver runs the else chain *instead of* the gated node's
+/// `sub_ability`, so — matching the parser, which gives both outcomes the
+/// same tail — the appended instruction goes at the end of every else chain
+/// met on the way as well as at the end of the main chain.
+fn append_sequential_tail(node: &mut AbilityDefinition, next: &AbilityDefinition) {
+    if let Some(else_branch) = node.else_ability.as_deref_mut() {
+        append_sequential_tail(else_branch, next);
     }
-    node.sub_ability = Some(Box::new(next));
+    match node.sub_ability.as_deref_mut() {
+        Some(sub) => append_sequential_tail(sub, next),
+        None => node.sub_ability = Some(Box::new(next.clone())),
+    }
 }
 
 /// CR 101.2 + CR 601.2a: Temporary restrictions can limit which zones affected

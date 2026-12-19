@@ -70463,25 +70463,19 @@ fn attach_host_timing_stonehewer_giant_is_resolution() {
     );
 }
 
-/// CR 608.2c (rules of English — number agreement) + CR 400.7 (maintainer
-/// finding on #9166, honest-coverage option): Fumble's "then attach them to
-/// another creature" names a SET ("them" = the Auras/Equipment the previous
-/// instruction gained control of). The AST has no set-valued attachment
-/// operand and `GainControlAll` publishes no typed provenance, so the clause is
-/// REFUSED outright — `Effect::unimplemented("plural_attachment_anaphor")`
-/// instead of a `ParentTarget` attach bound to the bounced creature, which
-/// CR 400.7 makes a new object.
+/// CR 608.2c + CR 611.2c + CR 701.3a: Fumble's "then attach them to another
+/// creature" names a SET ("them" = the Auras/Equipment the previous
+/// instruction gained control of). `GainControlAll` publishes the permanents
+/// it applies to, so the plural anaphor lowers to a determined-set `Attach`
+/// over the chain tracked set — never a `ParentTarget` attach bound to the
+/// bounced creature, which CR 400.7 makes a new object. The host ("another
+/// creature") is described, so it is chosen on resolution.
 ///
-/// The gain-control clause itself is now modelled: its "that were attached to
-/// it" relation binds the bounced creature's numbered declared slot (CR 601.2c
-/// and CR 608.2c), so it lowers to `GainControlAll{…AttachedTo{DeclaredTarget{0}}}`
-/// — never `Host`, and never the fail-closed `attached_to_qualifier` gap.
-///
-/// Reach-guards: the bounce in front of it still parses, the gain-control clause
-/// lowers, and the chain reaches the attach clause behind it, so the refusal is
-/// not a whole-line collapse.
+/// The gain-control clause's "that were attached to it" relation binds the
+/// bounced creature's numbered declared slot (CR 601.2c and CR 608.2c), so it
+/// lowers to `GainControlAll{…AttachedTo{DeclaredTarget{0}}}` — never `Host`.
 #[test]
-fn plural_anaphor_attachment_clause_is_unsupported() {
+fn plural_anaphor_attachment_after_mass_control_attaches_the_tracked_set() {
     let def = parse_effect_chain(
         "Return target creature to its owner's hand. Gain control of all Auras and Equipment that were attached to it, then attach them to another creature.",
         AbilityKind::Spell,
@@ -70495,9 +70489,6 @@ fn plural_anaphor_attachment_clause_is_unsupported() {
         .sub_ability
         .as_deref()
         .expect("the gain-control clause must follow the bounce");
-    // CR 601.2c + CR 608.2c + CR 701.3a: the attachment relation binds the
-    // bounced creature's unique numbered declared slot, so the gain-control
-    // instruction lowers with a `DeclaredTarget` prop (the D2 family).
     let Effect::GainControlAll { target } = &*gain.effect else {
         panic!(
             "the gain-control clause must lower to GainControlAll with its declared-slot \
@@ -70518,24 +70509,50 @@ fn plural_anaphor_attachment_clause_is_unsupported() {
         .sub_ability
         .as_deref()
         .expect("the attach clause must follow the gain-control clause");
-    match &*attach_clause.effect {
-        Effect::Unimplemented { name, description } => {
-            assert_eq!(
-                name, "plural_attachment_anaphor",
-                "the gap key must be the stable pattern class"
-            );
-            assert!(
-                description
-                    .as_deref()
-                    .is_some_and(|d| d.contains("attach them")),
-                "the gap description must carry the refused clause, got {description:?}"
-            );
+    let Effect::Attach {
+        attachment,
+        selection,
+        ..
+    } = &*attach_clause.effect
+    else {
+        panic!(
+            "the plural anaphor must lower to an Attach over the chain set, got {:?}",
+            attach_clause.effect
+        );
+    };
+    assert_eq!(
+        attachment,
+        &TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
         }
-        other => panic!(
-            "a plural-anaphor attachment operand has no typed antecedent and must be \
-             honestly unsupported, got {other:?}"
-        ),
+    );
+    assert_eq!(
+        selection,
+        &AttachSelection::AtResolution {
+            count: AttachCardinality::All
+        }
+    );
+    assert_eq!(
+        attach_clause.target_choice_timing,
+        TargetChoiceTiming::Resolution,
+        "\"another creature\" is described, not targeted"
+    );
+}
+
+/// Control: with no set-publishing antecedent the plural anaphor is still
+/// refused (CR 608.2c) — "them" after a bounce names only the bounced
+/// creature, which CR 400.7 makes a new object.
+#[test]
+fn plural_anaphor_attachment_without_a_published_set_is_unsupported() {
+    let def = parse_effect_chain(
+        "Tap target creature, then attach them to another creature.",
+        AbilityKind::Spell,
+    );
+    fn chain_has_gap(def: &AbilityDefinition) -> bool {
+        matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "plural_attachment_anaphor")
+            || def.sub_ability.as_deref().is_some_and(chain_has_gap)
     }
+    assert!(chain_has_gap(&def), "got {def:?}");
 }
 
 /// Same refusal for the `those <noun>` half of the recognizer (CR 608.2c):
@@ -82789,6 +82806,7 @@ fn effect_filter_has_chosen_color(effect: &Effect) -> bool {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -103981,10 +103999,10 @@ fn coordinated_body_with_an_observable_seat_order_fails_closed() {
 }
 
 /// CR 608.2c (D8 (i)): "the other" inside a coordinated body names the other
-/// member of the pair, which no set member expresses — Twist Allegiance's clause
-/// fails closed under `coordinated_other_player`. Reach guard: the same body
-/// alone parses to a mass gain-control root, so without the guard it would bind
-/// and widen to every creature.
+/// member of the pair, which no set member expresses, so a body other than the
+/// mutual mass control exchange fails closed under `coordinated_other_player`.
+/// Reach guard: the same body alone parses to a mass gain-control root, so
+/// without the guard it would bind and widen to every creature.
 #[test]
 fn coordinated_body_naming_the_other_member_fails_closed() {
     let body = parse_effect_chain(
@@ -103997,8 +104015,8 @@ fn coordinated_body_naming_the_other_member_fails_closed() {
         body.effect
     );
     let parsed = parse_oracle_text(
-        "You and target opponent each gain control of all creatures the other controls until end of turn. Untap those creatures. Those creatures gain haste until end of turn.",
-        "Twist Allegiance",
+        "You and target opponent each draw a card for each creature the other controls.",
+        "Test Exchange",
         &[],
         &["Sorcery".to_string()],
         &[],
@@ -104008,14 +104026,202 @@ fn coordinated_body_naming_the_other_member_fails_closed() {
         panic!("the clause must fail closed, got {:#?}", ability.effect);
     };
     assert_eq!(name, "coordinated_other_player");
-    assert!(
-        ability
-            .effect
-            .unimplemented_description()
-            .is_some_and(|text| text.contains("the other controls")),
-        "the gap quotes the clause: {:?}",
-        ability.effect
+}
+
+/// CR 613.1b + CR 608.2c: "you and <player> each gain control of all <type> the
+/// other controls" is one simultaneous exchange — `MutualGainControlAll` naming
+/// the declared opponent — and it publishes the exchanged creatures, so "those
+/// creatures" in the following instructions binds that set (Twist Allegiance).
+#[test]
+fn coordinated_mass_control_exchange_lowers_to_mutual_gain_control_all() {
+    let parsed = parse_oracle_text(
+        "You and target opponent each gain control of all creatures the other controls until end of turn. Untap those creatures. Those creatures gain haste until end of turn.",
+        "Twist Allegiance",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
     );
+    let head = parsed.abilities.first().expect("a spell ability");
+    assert!(
+        matches!(&*head.effect, Effect::TargetOnly { .. }),
+        "the head announces the opponent, got {:#?}",
+        head.effect
+    );
+    let exchange = head.sub_ability.as_deref().expect("the exchange");
+    assert!(
+        matches!(
+            &*exchange.effect,
+            Effect::MutualGainControlAll {
+                target: TargetFilter::Typed(typed),
+                other: ControllerRef::TargetOpponent,
+            } if typed.controller.is_none()
+        ),
+        "got {:#?}",
+        exchange.effect
+    );
+    assert_eq!(exchange.duration, Some(Duration::UntilEndOfTurn));
+    let untap = exchange.sub_ability.as_deref().expect("the untap");
+    assert_eq!(
+        untap.effect.target_filter(),
+        Some(&TargetFilter::TrackedSet {
+            id: crate::types::identifiers::TrackedSetId(0)
+        })
+    );
+    let haste = untap.sub_ability.as_deref().expect("the haste grant");
+    let Effect::GenericEffect {
+        static_abilities, ..
+    } = &*haste.effect
+    else {
+        panic!("expected the haste grant, got {:#?}", haste.effect);
+    };
+    assert!(matches!(
+        static_abilities[0].affected,
+        Some(TargetFilter::TrackedSet { .. })
+    ));
+}
+
+/// CR 608.2c: "that opponent" in the coordinated subject names the opponent an
+/// earlier mass clause targeted through its controller (Reins of Power).
+#[test]
+fn coordinated_exchange_with_that_opponent_reads_the_mass_clause_target() {
+    let parsed = parse_oracle_text(
+        "Untap all creatures you control and all creatures target opponent controls. You and that opponent each gain control of all creatures the other controls until end of turn. Those creatures gain haste until end of turn.",
+        "Reins of Power",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let mut node = parsed.abilities.first();
+    let mut exchanges = 0;
+    let mut haste_on_set = false;
+    while let Some(def) = node {
+        assert!(
+            !matches!(&*def.effect, Effect::Unimplemented { .. }),
+            "every clause parses: {parsed:#?}"
+        );
+        if matches!(
+            &*def.effect,
+            Effect::MutualGainControlAll {
+                other: ControllerRef::TargetOpponent,
+                ..
+            }
+        ) {
+            exchanges += 1;
+        }
+        if let Effect::GenericEffect {
+            static_abilities, ..
+        } = &*def.effect
+        {
+            haste_on_set = matches!(
+                static_abilities[0].affected,
+                Some(TargetFilter::TrackedSet { .. })
+            );
+        }
+        node = def.sub_ability.as_deref();
+    }
+    assert_eq!(exchanges, 1);
+    assert!(
+        haste_on_set,
+        "the haste binds the exchanged set: {parsed:#?}"
+    );
+}
+
+/// CR 608.2c + CR 701.23a + CR 201.2: "If you searched for <card description>"
+/// tests the found card; the optional name relation composes `HasChosenName`
+/// (negated for "that doesn't have that name").
+#[test]
+fn searched_for_guard_tests_the_found_card() {
+    let creature = || {
+        TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Creature],
+            ..Default::default()
+        })
+    };
+    let cases = [
+        ("If you searched for a creature card", creature()),
+        (
+            "If you searched for a creature card that doesn't have that name",
+            TargetFilter::And {
+                filters: vec![
+                    creature(),
+                    TargetFilter::Not {
+                        filter: Box::new(TargetFilter::HasChosenName),
+                    },
+                ],
+            },
+        ),
+        (
+            "If you searched for a creature card with that name",
+            TargetFilter::And {
+                filters: vec![creature(), TargetFilter::HasChosenName],
+            },
+        ),
+    ];
+    for (guard, expected) in cases {
+        let Some(AbilityCondition::TargetMatchesFilter { filter, .. }) =
+            conditions::parse_you_searched_for_condition(guard)
+        else {
+            panic!("{guard}: expected a found-card predicate");
+        };
+        assert_eq!(filter, expected, "{guard}");
+    }
+    // Reach guard: another verb, or a description with unparsed text, declines.
+    assert!(
+        conditions::parse_you_searched_for_condition("If you revealed a creature card").is_none()
+    );
+    assert!(conditions::parse_you_searched_for_condition(
+        "If you searched for a creature card and it's your turn"
+    )
+    .is_none());
+}
+
+/// CR 608.2d + CR 608.2c: an untargeted "that player chooses …" in a damage
+/// trigger hands the choice to the damaged player; a deliveryless search
+/// followed by a found-card guard keeps no unconditional delivery (Sphinx
+/// Ambassador).
+#[test]
+fn sphinx_ambassador_search_choose_and_guarded_delivery() {
+    let parsed = parse_oracle_text(
+        "Flying\nWhenever this creature deals combat damage to a player, search that player's library for a card, then that player chooses a card name. If you searched for a creature card that doesn't have that name, you may put it onto the battlefield under your control. Then that player shuffles.",
+        "Sphinx Ambassador",
+        &["Flying".to_string()],
+        &["Creature".to_string()],
+        &["Sphinx".to_string()],
+    );
+    let execute = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger body");
+    assert!(matches!(&*execute.effect, Effect::SearchLibrary { .. }));
+    let choose = execute.sub_ability.as_deref().expect("the name choice");
+    assert!(
+        matches!(
+            &*choose.effect,
+            Effect::Choose {
+                choice_type: ChoiceType::CardName { .. },
+                chooser: ControllerRef::TriggeringPlayer,
+                ..
+            }
+        ),
+        "got {:#?}",
+        choose.effect
+    );
+    let put = choose.sub_ability.as_deref().expect("the guarded delivery");
+    assert!(matches!(
+        &*put.effect,
+        Effect::ChangeZone {
+            destination: Zone::Battlefield,
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+    assert!(put.optional);
+    assert!(matches!(
+        put.condition,
+        Some(AbilityCondition::TargetMatchesFilter { .. })
+    ));
+    let shuffle = put.sub_ability.as_deref().expect("the shuffle");
+    assert!(matches!(&*shuffle.effect, Effect::Shuffle { .. }));
 }
 
 /// D8 (iv): a coordinated body whose verb is a gap surfaces the BODY's gap name

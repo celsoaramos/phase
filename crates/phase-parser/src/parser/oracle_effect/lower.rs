@@ -4148,6 +4148,7 @@ impl ReflexiveGateParent {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -5974,6 +5975,7 @@ fn effect_mentions_chosen_card(effect: &Effect) -> bool {
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::GoadAll { target, .. }
         | Effect::DamageAll { target, .. }
         | Effect::DoublePTAll { target, .. } => filter_tree_has_chosen_card(target),

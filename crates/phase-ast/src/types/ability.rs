@@ -12909,6 +12909,7 @@ pub fn instruction_object_reach(effect: &Effect) -> InstructionObjectReach<'_> {
         | Effect::ChangeZoneAll { .. }
         | Effect::Dig { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -13327,6 +13328,7 @@ pub fn mass_population_target(effect: &Effect) -> Option<&TargetFilter> {
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::PumpAll { target, .. }
         | Effect::PutCounterAll { target, .. }
         // CR 122.1 + CR 115.10a: a mass counter removal's population is a
@@ -18043,6 +18045,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -18358,6 +18361,7 @@ pub fn indicated_action_commit(effect: &Effect) -> IndicatedActionCommit {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -26394,6 +26398,17 @@ pub enum Effect {
         #[serde(default = "default_target_filter_none")]
         target: TargetFilter,
     },
+    /// CR 613.1b + CR 608.2e: Mutual mass control-change — "you and <other>
+    /// each gain control of all <filter> the other controls" (Reins of Power).
+    /// Both populations are fixed at the same instant, before either change
+    /// applies, so a permanent that changes hands is never handed back by the
+    /// other half. `target` is the population filter without a controller;
+    /// `other` names the second player (the ability controller is the first).
+    MutualGainControlAll {
+        #[serde(default = "default_target_filter_none")]
+        target: TargetFilter,
+        other: ControllerRef,
+    },
     ControlNextTurn {
         #[serde(default = "default_target_filter_any")]
         target: TargetFilter,
@@ -29866,6 +29881,7 @@ pub fn mass_all_target_filter(effect: &Effect) -> Option<&TargetFilter> {
         }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::PumpAll { target, .. }
         | Effect::DamageAll { target, .. }
         | Effect::SetTapState {
@@ -34238,6 +34254,18 @@ impl TargetFilter {
         )
     }
 
+    /// CR 115.1: the bare "target opponent" player filter — a typed
+    /// filter naming no card type and no property, scoped to opponents.
+    pub fn is_bare_opponent_player_filter(&self) -> bool {
+        matches!(
+            self,
+            TargetFilter::Typed(typed)
+                if typed.type_filters.is_empty()
+                    && typed.properties.is_empty()
+                    && typed.controller == Some(ControllerRef::Opponent)
+        )
+    }
+
     /// CR 115.1: Returns true for filters that are NOT player-chosen targets —
     /// context references (triggering event participants per CR 603.7c),
     /// parent target anaphora, and self-references resolve automatically
@@ -34915,6 +34943,15 @@ impl Effect {
         // Seek publishes its sought cards the same way ("Seek two cards. You may
         // shuffle them into your library." — Choice of Fortunes).
         || matches!(self, Effect::Seek { .. })
+        // CR 613.1b + CR 608.2c: a mutual mass control change publishes the
+        // permanents that changed hands, the antecedent of "those creatures"
+        // (Reins of Power: "Those creatures gain haste until end of turn").
+        || matches!(self, Effect::MutualGainControlAll { .. })
+        // CR 613.1b + CR 611.2c: a one-sided mass control change publishes the
+        // permanents it applies to (Fumble: "Gain control of all Auras and
+        // Equipment that were attached to it, then attach them to another
+        // creature").
+        || matches!(self, Effect::GainControlAll { .. })
         || matches!(
             self,
             Effect::PutCounter { .. }
@@ -35273,6 +35310,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -35535,6 +35573,7 @@ impl Effect {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -36228,6 +36267,7 @@ impl Effect {
             // (enumerated at resolution), not a chosen target slot — like
             // DestroyAll, its `target_filter()` is None.
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GoadAll { .. }
             | Effect::BounceAll { .. }
             | Effect::CounterAll { .. }
@@ -36423,6 +36463,13 @@ impl Effect {
                 player: player @ TargetFilter::Player,
                 ..
             } => Some(player),
+            // CR 115.1: "target opponent reveals the top N cards of their
+            // library" (Talent of the Telepath) declares a player target: a bare
+            // player-typed filter scoped to opponents, never a context ref.
+            Effect::RevealTop {
+                player: player @ TargetFilter::Typed(_),
+                ..
+            } if player.is_bare_opponent_player_filter() => Some(player),
             // CR 115.1: every other RevealTop (context-ref `Controller`/`ScopedPlayer`
             // "your library", `Typed(opponent)`, or `Any`) surfaces no target slot.
             Effect::RevealTop { .. } => None,
@@ -36773,6 +36820,7 @@ impl Effect {
             | Effect::DamageEachPlayer { .. }
             | Effect::DestroyAll { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GoadAll { .. }
             | Effect::BounceAll { .. }
             | Effect::CounterAll { .. }
@@ -36896,6 +36944,13 @@ impl Effect {
                 player: player @ TargetFilter::Player,
                 ..
             } => Some(player),
+            // CR 115.1: "target opponent reveals the top N cards of their
+            // library" (Talent of the Telepath) declares a player target: a bare
+            // player-typed filter scoped to opponents, never a context ref.
+            Effect::RevealTop {
+                player: player @ TargetFilter::Typed(_),
+                ..
+            } if player.is_bare_opponent_player_filter() => Some(player),
             Effect::RevealTop { .. } => None,
             Effect::RevealUntil { player, .. } => {
                 if player.is_context_ref() {
@@ -37521,6 +37576,7 @@ impl Effect {
             | Effect::GainActivatedAbilitiesOfTarget { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GainEnergy { .. }
             | Effect::GainLife { .. }
             | Effect::GiveControl { .. }
@@ -37786,6 +37842,7 @@ impl Effect {
             | Effect::GainActivatedAbilitiesOfTarget { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::GainEnergy { .. }
             | Effect::GainLife { .. }
             | Effect::GiveControl { .. }
@@ -38482,6 +38539,7 @@ macro_rules! define_effect_quantity_walk {
             | Effect::DestroyAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -38804,6 +38862,7 @@ macro_rules! define_nested_definition_walk {
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39127,6 +39186,7 @@ impl Effect {
             | Effect::ChangeZoneAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39406,6 +39466,7 @@ impl Effect {
             | Effect::ChangeZoneAll { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -39629,6 +39690,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         Effect::Dig { .. } => "Dig",
         Effect::GainControl { .. } => "GainControl",
         Effect::GainControlAll { .. } => "GainControlAll",
+        Effect::MutualGainControlAll { .. } => "MutualGainControlAll",
         Effect::ControlNextTurn { .. } => "ControlNextTurn",
         Effect::Attach { .. } => "Attach",
         Effect::UnattachAll { .. } => "UnattachAll",
@@ -39899,6 +39961,7 @@ pub enum EffectKind {
     Dig,
     GainControl,
     GainControlAll,
+    MutualGainControlAll,
     ControlNextTurn,
     Attach,
     AttachAll,
@@ -40177,6 +40240,7 @@ impl From<&Effect> for EffectKind {
             Effect::Dig { .. } => EffectKind::Dig,
             Effect::GainControl { .. } => EffectKind::GainControl,
             Effect::GainControlAll { .. } => EffectKind::GainControlAll,
+            Effect::MutualGainControlAll { .. } => EffectKind::MutualGainControlAll,
             Effect::ControlNextTurn { .. } => EffectKind::ControlNextTurn,
             Effect::Attach { .. } => EffectKind::Attach,
             Effect::UnattachAll { .. } => EffectKind::UnattachAll,

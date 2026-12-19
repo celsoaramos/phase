@@ -477,12 +477,28 @@ fn has_conditional_search_result_destination(lower: &str) -> bool {
         .parse(input)
     }
 
+    // CR 608.2c + CR 701.23a: a leading found-card guard ("If you searched for
+    // a creature card …, you may put it onto the battlefield") owns the delivery.
+    fn parse_searched_for_guarded_put(
+        input: &str,
+    ) -> Result<(&str, ()), nom::Err<OracleError<'_>>> {
+        let (input, _) = (
+            tag("if you searched for "),
+            is_not(",."),
+            tag(", "),
+            opt(tag("you may ")),
+        )
+            .parse(input)?;
+        value((), parse_search_result_put_onto_battlefield_restatement).parse(input)
+    }
+
     let bare = strip_search_result_subject(lower.trim().trim_end_matches('.'));
     parse_clause(bare).is_ok()
         || nom_primitives::scan_at_word_boundaries(lower, |input| {
             parse_clause(strip_search_result_subject(input))
         })
         .is_some()
+        || nom_primitives::scan_at_word_boundaries(lower, parse_searched_for_guarded_put).is_some()
 }
 
 /// CR 608.2c: a later "put/shuffle the chosen … and the rest …" instruction owns where the found cards go.
@@ -518,11 +534,35 @@ fn parse_choose_count_from_text(lower: &str) -> u32 {
         .unwrap_or(1)
 }
 
-/// `(chosen destination, rest destination, rest enters tapped)`.
-fn parse_choice_partition_destinations(lower: &str) -> Option<(Zone, Zone, bool)> {
-    parse_put_choice_partition_destinations(lower).or_else(|| {
-        parse_shuffle_choice_partition_destinations(lower).map(|(chosen, rest)| (chosen, rest, false))
-    })
+/// CR 608.2c: the choice a chosen/rest partition continues — the previous
+/// instruction itself, or, when that instruction is conditional, the choice
+/// that ends its "Otherwise" branch (the gated branch made no choice).
+fn choice_partition_owner(def: &mut AbilityDefinition) -> Option<&mut AbilityDefinition> {
+    if matches!(&*def.effect, Effect::ChooseFromZone { .. }) {
+        return Some(def);
+    }
+    def.condition.as_ref()?;
+    let mut node = def.else_ability.as_deref_mut()?;
+    while node.sub_ability.is_some() {
+        node = node.sub_ability.as_deref_mut()?;
+    }
+    matches!(&*node.effect, Effect::ChooseFromZone { .. }).then_some(node)
+}
+
+/// `(chosen destination, rest destination, rest enters tapped)`. The chosen
+/// half's destination is `None` when the chosen cards are left where they are
+/// ("Leave the chosen cards in your graveyard and put the rest into your
+/// hand").
+fn parse_choice_partition_destinations(lower: &str) -> Option<(Option<Zone>, Zone, bool)> {
+    parse_put_choice_partition_destinations(lower)
+        .map(|(chosen, rest, tapped)| (Some(chosen), rest, tapped))
+        .or_else(|| {
+            parse_shuffle_choice_partition_destinations(lower)
+                .map(|(chosen, rest)| (Some(chosen), rest, false))
+        })
+        .or_else(|| {
+            parse_leave_choice_partition_destinations(lower).map(|rest| (None, rest, false))
+        })
 }
 
 /// CR 110.2 + CR 608.2c: the rest leg of a choice partition may also put the
@@ -541,6 +581,26 @@ fn parse_rest_partition_destination(
         map(parse_choice_partition_destination, |zone| (zone, false)),
     ))
     .parse(input)
+}
+
+/// CR 608.2c: "Leave the chosen cards in <zone> and put the rest into <zone>"
+/// (Deliver Unto Evil) — the chosen cards do not move; only the rest does.
+fn parse_leave_choice_partition_destinations(lower: &str) -> Option<Zone> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("leave ").parse(lower).ok()?;
+    let (rest, _) = parse_chosen_cards_reference(rest).ok()?;
+    let (rest, _) = preceded(
+        (
+            tag::<_, _, OracleError<'_>>(" in "),
+            parse_partition_owner_possessive,
+        ),
+        alt((tag("graveyard"), tag("hand"), tag("library"))),
+    )
+    .parse(rest)
+    .ok()?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" and put ").parse(rest).ok()?;
+    let (rest, _) = parse_rest_cards_reference(rest).ok()?;
+    let (_, rest_destination) = parse_choice_partition_destination(rest).ok()?;
+    Some(rest_destination)
 }
 
 fn starts_have_base_power_toughness(input: &str) -> bool {
@@ -8304,18 +8364,21 @@ pub(super) fn apply_clause_continuation(
             rest_destination,
             rest_enter_tapped,
         } => {
-            let Some(previous) = defs.last_mut() else {
+            let Some(previous) = defs.last_mut().and_then(choice_partition_owner) else {
                 return;
             };
             if matches!(&*previous.effect, Effect::ChooseFromZone { .. }) {
                 let existing_tail = previous.sub_ability.take();
-                let mut chosen_def = AbilityDefinition::new(
-                    kind,
-                    Effect::ChangeZone {
+                // CR 608.2c: chosen cards that are "left" where they are take no
+                // action; the node still receives the chosen half so the rest
+                // reaches its sub-ability.
+                let chosen_effect = match chosen_destination {
+                    None => Effect::NoOp,
+                    Some(destination) => Effect::ChangeZone {
                         actor: crate::types::ability::LibraryInstructionActor::Controller,
                         library_shuffle: Default::default(),
                         origin: None,
-                        destination: chosen_destination,
+                        destination,
                         target: TargetFilter::Any,
                         owner_library: false,
                         enter_transformed: false,
@@ -8328,7 +8391,8 @@ pub(super) fn apply_clause_continuation(
                         face_down_profile: None,
                         enters_modified_if: None,
                     },
-                );
+                };
+                let mut chosen_def = AbilityDefinition::new(kind, chosen_effect);
                 let mut rest_def = AbilityDefinition::new(
                     kind,
                     Effect::ChangeZone {
@@ -8349,7 +8413,7 @@ pub(super) fn apply_clause_continuation(
                         enters_modified_if: None,
                     },
                 );
-                if (chosen_destination == Zone::Library || rest_destination == Zone::Library)
+                if (chosen_destination == Some(Zone::Library) || rest_destination == Zone::Library)
                     && existing_tail.is_none()
                 {
                     rest_def.sub_ability = Some(Box::new(AbilityDefinition::new(
@@ -10931,6 +10995,7 @@ pub(super) fn clause_is_dig_lookback_transparent(effect: &Effect) -> bool {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }
@@ -19795,7 +19860,7 @@ mod tests {
         assert_eq!(
             result,
             Some(ContinuationAst::ChoicePartitionDestinations {
-                chosen_destination: Zone::Graveyard,
+                chosen_destination: Some(Zone::Graveyard),
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })
@@ -19826,7 +19891,7 @@ mod tests {
         assert_eq!(
             result,
             Some(ContinuationAst::ChoicePartitionDestinations {
-                chosen_destination: Zone::Library,
+                chosen_destination: Some(Zone::Library),
                 rest_destination: Zone::Hand,
                 rest_enter_tapped: false,
             })
