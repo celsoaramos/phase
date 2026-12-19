@@ -99717,10 +99717,12 @@ fn shared_equal_to_quantity_declines_performed_action_ledger() {
 }
 
 /// T6: Blim's third-person, subject-scoped "each player loses life and
-/// discards cards equal to …" is deferred and keeps its `Unimplemented`
-/// (paired positive: T1 on Lifeblood Hydra).
+/// discards cards equal to …" distributes the quantity over both verbs, every
+/// conjunct carries the "each player" scope, and "they" inside the
+/// combat-damage trigger names each scoped player — not the damaged player
+/// (CR 608.2c, CR 701.9a).
 #[test]
-fn shared_equal_to_quantity_blim_subject_scoped_form_is_deferred() {
+fn shared_equal_to_quantity_blim_subject_scoped_form_scopes_every_conjunct() {
     let parsed = crate::parser::parse_oracle_text(
         "Flying\nWhenever Blim deals combat damage to a player, that player gains control of target permanent you control. Then each player loses life and discards cards equal to the number of permanents they control but don't own.",
         "Blim, Comedic Genius",
@@ -99729,8 +99731,29 @@ fn shared_equal_to_quantity_blim_subject_scoped_form_is_deferred() {
         &["Imp".to_string()],
     );
     assert!(
-        ability_or_trigger_has_unimplemented(&parsed),
-        "Blim's per-player compound stays Unimplemented (deferred): {parsed:?}"
+        !ability_or_trigger_has_unimplemented(&parsed),
+        "Blim's per-player compound is supported: {parsed:?}"
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let links: Vec<&AbilityDefinition> =
+        std::iter::successors(Some(execute), |link| link.sub_ability.as_deref()).collect();
+    let scoped = |link: &&AbilityDefinition| link.player_scope == Some(PlayerFilter::All);
+    let lose = links
+        .iter()
+        .find(|link| matches!(*link.effect, Effect::LoseLife { .. }))
+        .expect("LoseLife conjunct");
+    let discard = links
+        .iter()
+        .find(|link| matches!(*link.effect, Effect::Discard { .. }))
+        .expect("Discard conjunct");
+    assert!(
+        scoped(lose) && scoped(discard),
+        "both conjuncts are per player: {links:?}"
+    );
+    let debug = format!("{:?}", discard.effect);
+    assert!(
+        debug.contains("ScopedPlayer") && !debug.contains("TriggeringPlayer"),
+        "the count reads each scoped player's permanents: {debug}"
     );
 }
 
@@ -108202,14 +108225,23 @@ fn counted_hand_reveal_shapes() {
         "{single:?}"
     );
 
+    // CR 701.20a + CR 608.2c: "… and you choose one of them" is a second
+    // instruction (Blackmail): the counted reveal, then a choice among exactly
+    // the revealed cards.
     let chooser = count_slot_effects(
         "Target player reveals three cards from their hand and you choose one of them.",
     );
-    assert!(is_gap(&chooser[0]), "{chooser:?}");
     assert!(
-        !chooser
-            .iter()
-            .any(|e| matches!(e, Effect::RevealHand { .. })),
+        matches!(
+            chooser.as_slice(),
+            [
+                Effect::RevealHand {
+                    count: Some(QuantityExpr::Fixed { value: 3 }),
+                    ..
+                },
+                Effect::ChooseFromZone { count: 1, .. },
+            ]
+        ),
         "{chooser:?}"
     );
 }

@@ -6579,3 +6579,626 @@ fn the_mimeoplasm_without_two_creature_cards_enters_as_itself() {
         )
     );
 }
+
+const SIMULACRUM: &str = "You gain life equal to the damage dealt to you this turn. Simulacrum deals damage to target creature you control equal to the damage dealt to you this turn.";
+
+/// P0 controla uma "Muralha" 0/5. Se `hurt`, P0 conjura antes um "Recuo"
+/// que lhe causa 3 de dano. Depois conjura Simulacrum mirando a Muralha.
+/// Devolve (vida de P0, dano marcado na Muralha).
+fn simulacrum(hurt: bool) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let wall = s.add_creature(P0, "Muralha", 0, 5).id();
+    let recoil = s
+        .add_spell_to_hand(P0, "Recuo", true)
+        .with_mana_cost(free())
+        .from_oracle_text("This spell deals 3 damage to you.")
+        .id();
+    let spell = s
+        .add_spell_to_hand(P0, "Simulacrum", true)
+        .with_mana_cost(free())
+        .from_oracle_text(SIMULACRUM)
+        .id();
+    let mut runner = s.build();
+    if hurt {
+        assert!(try_cast(&mut runner, recoil), "conjura o Recuo");
+        resolve_stack(&mut runner);
+        assert_eq!(life(&runner, P0), 17, "o Recuo causa 3 a P0");
+    }
+    assert!(try_cast(&mut runner, spell), "conjura Simulacrum");
+    drive_preferring(&mut runner, wall);
+    (
+        life(&runner, P0),
+        runner.state().objects[&wall].damage_marked,
+    )
+}
+
+/// CR 120.1 + CR 119.3: P0 ganha a vida igual ao dano que sofreu no turno e
+/// a Muralha leva o mesmo tanto.
+#[test]
+fn simulacrum_gains_and_redeals_the_damage_dealt_to_you_this_turn() {
+    assert_eq!(simulacrum(true), (20, 3));
+}
+
+/// Controle: sem dano sofrido no turno, nada muda.
+#[test]
+fn simulacrum_without_damage_taken_does_nothing() {
+    assert_eq!(simulacrum(false), (20, 0));
+}
+
+const Q_STACKING_THE_DECK: &str = "When Q enters, shuffle your library, then exile cards from the top of your library until you exile a nonland card. That nonland card gains \"Exile a card from your hand: Create a copy of this card. You may cast the copy. Activate only during your turn and only if this card is exiled.\"";
+
+/// P0 conjura Q; o grimório tem dois terrenos e a "Bênção" (instantânea:
+/// ganhe 2 de vida). Se `bait_in_hand`, P0 tem uma "Isca" na mão. Depois P0
+/// ativa (se puder) a habilidade que a Bênção exilada ganhou e conjura a
+/// cópia. Devolve (Bênção no exílio, havia ativação, vida de P0, zona da Isca).
+fn q_stacking_the_deck(bait_in_hand: bool) -> (bool, bool, i32, Option<Zone>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_land_to_library_top(P0, "Terra 1");
+    let blessing = s
+        .add_spell_to_library_top(P0, "Bênção", true)
+        .with_mana_cost(free())
+        .from_oracle_text("You gain 2 life.")
+        .id();
+    s.add_land_to_library_top(P0, "Terra 2");
+    let q = s
+        .add_creature_to_hand_from_oracle(P0, "Q, Stacking the Deck", 2, 2, Q_STACKING_THE_DECK)
+        .with_mana_cost(free())
+        .id();
+    let bait = bait_in_hand.then(|| s.add_card_to_hand(P0, "Isca"));
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, q), "conjura Q");
+    resolve_stack(&mut runner);
+    let exiled = runner.state().objects[&blessing].zone == Zone::Exile;
+    let activation = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(|a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == blessing));
+    let can_activate = activation.is_some();
+    if let Some(action) = activation {
+        runner.act(action).expect("ativa a habilidade da Bênção");
+        drive_preferring(&mut runner, bait.unwrap_or(blessing));
+    }
+    (
+        exiled,
+        can_activate,
+        life(&runner, P0),
+        bait.map(|id| runner.state().objects[&id].zone),
+    )
+}
+
+/// CR 707.12 + CR 602.5b: a Bênção exilada ganha a habilidade; exilar a Isca
+/// da mão cria uma cópia, que P0 conjura (ganha 2).
+#[test]
+fn q_stacking_the_deck_copies_the_exiled_card_and_casts_the_copy() {
+    assert_eq!(
+        q_stacking_the_deck(true),
+        (true, true, 22, Some(Zone::Exile))
+    );
+}
+
+/// Controle: sem card na mão para exilar, a habilidade não pode ser ativada.
+#[test]
+fn q_stacking_the_deck_needs_a_card_in_hand_to_activate() {
+    assert_eq!(q_stacking_the_deck(false), (true, false, 20, None));
+}
+
+const BLACKMAIL: &str = "Target player reveals three cards from their hand and you choose one of them. That player discards that card.";
+
+/// P0 conjura Blackmail mirando P1, cuja mão tem os cards `hand`. Respostas
+/// preferem o card de índice `wanted`. Devolve (nomes no cemitério de P1,
+/// tamanho da mão de P1).
+fn blackmail(hand: &[&str], wanted: usize) -> (Vec<String>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ids: Vec<ObjectId> = hand.iter().map(|n| s.add_card_to_hand(P1, n)).collect();
+    let spell = s
+        .add_spell_to_hand(P0, "Blackmail", false)
+        .with_mana_cost(free())
+        .from_oracle_text(BLACKMAIL)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Blackmail");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = format!("{:?}", ids[wanted]);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (graveyard, st.players[1].hand.len())
+}
+
+/// CR 701.20a + CR 701.9a: P1 revela três cards, P0 escolhe a "Joia" e P1 a
+/// descarta; os outros ficam na mão.
+#[test]
+fn blackmail_discards_the_revealed_card_you_choose() {
+    assert_eq!(
+        blackmail(&["Pedra", "Joia", "Folha", "Galho"], 1),
+        (vec!["Joia".to_string()], 3)
+    );
+}
+
+/// Controle: com dois cards na mão, ambos são revelados e só o escolhido sai.
+#[test]
+fn blackmail_with_a_short_hand_discards_only_the_chosen_card() {
+    assert_eq!(
+        blackmail(&["Pedra", "Joia"], 0),
+        (vec!["Pedra".to_string()], 1)
+    );
+}
+
+const HOLLOW_SPECTER: &str = "Flying\nWhenever Hollow Specter deals combat damage to a player, you may pay {X}. If you do, that player reveals X cards from their hand and you choose one of them. That player discards that card.";
+
+/// O Hollow Specter de P0 ataca P1 sem bloqueio; no gatilho P0 paga X = `x`
+/// (`None` recusa o pagamento). Devolve (cemitério de P1, mão de P1).
+fn hollow_specter(x: Option<u32>) -> (Vec<String>, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ids: Vec<ObjectId> = ["Pedra", "Joia", "Folha"]
+        .iter()
+        .map(|n| s.add_card_to_hand(P1, n))
+        .collect();
+    let specter = s
+        .add_creature_from_oracle(P0, "Hollow Specter", 2, 2, HOLLOW_SPECTER)
+        .id();
+    // Terrenos, não mana flutuante: a reserva esvazia entre passos (CR 500.5).
+    for _ in 0..3 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Black);
+    }
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(specter, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    // P1 não tem criaturas: o passo de bloqueio pode nem pedir declaração.
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let action = match &st.waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: x.unwrap_or(0),
+            },
+            WaitingFor::PayAmountChoice { .. } => GameAction::SubmitPayAmount {
+                amount: x.unwrap_or(0),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ if actions
+                .iter()
+                .any(|a| matches!(a, GameAction::DecideOptionalEffect { .. })) =>
+            {
+                GameAction::DecideOptionalEffect {
+                    accept: x.is_some(),
+                }
+            }
+            _ => {
+                let needle = format!("{:?}", ids[1]);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for))
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (graveyard, st.players[1].hand.len())
+}
+
+/// CR 701.20a + CR 701.9a: pagando X = 2, P1 revela duas cartas, P0 escolhe a
+/// "Joia" e P1 a descarta.
+#[test]
+fn hollow_specter_paying_x_discards_the_chosen_card() {
+    assert_eq!(hollow_specter(Some(2)), (vec!["Joia".to_string()], 2));
+}
+
+/// Controle: recusando o pagamento, P1 não revela nem descarta nada.
+#[test]
+fn hollow_specter_declined_payment_discards_nothing() {
+    assert_eq!(hollow_specter(None), (vec![], 3));
+}
+
+const MIND_SPIKE: &str = "Target opponent reveals each noncreature, nonland card in their hand. You choose a card revealed this way. That player discards that card. You lose 2 life. If they didn't reveal a card this way, you draw a card.";
+
+/// P0 conjura Mind Spike mirando P1. A mão de P1 tem uma criatura, um terreno
+/// e, se `with_spells`, duas mágicas ("Raio" e "Feitiço"); P0 prefere o
+/// "Feitiço". Devolve (cemitério de P1 sem o próprio Mind Spike, mão de P1,
+/// vida de P0, mão de P0).
+fn mind_spike(with_spells: bool) -> (Vec<String>, usize, i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_to_hand(P1, "Urso", 2, 2);
+    s.add_land_to_hand(P1, "Pântano");
+    let mut wanted = None;
+    if with_spells {
+        s.add_spell_to_hand(P1, "Raio", true);
+        wanted = Some(s.add_spell_to_hand(P1, "Feitiço", false).id());
+    }
+    s.add_card_to_library_top(P0, "Topo");
+    let spell = s
+        .add_spell_to_hand(P0, "Mind Spike", false)
+        .with_mana_cost(free())
+        .from_oracle_text(MIND_SPIKE)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Mind Spike");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let needle = wanted.map(|id| format!("{id:?}")).unwrap_or_default();
+                actions
+                    .iter()
+                    .find(|a| !needle.is_empty() && format!("{a:?}").contains(&needle))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let graveyard = st.players[1]
+        .graveyard
+        .iter()
+        .map(|id| st.objects[id].name.clone())
+        .collect();
+    (
+        graveyard,
+        st.players[1].hand.len(),
+        life(&runner, P0),
+        hand_size(&runner, P0),
+    )
+}
+
+/// CR 701.20a + CR 701.9a: P1 revela só as duas mágicas, P0 escolhe o
+/// "Feitiço" e P1 o descarta; P0 perde 2 de vida e não compra.
+#[test]
+fn mind_spike_discards_the_chosen_noncreature_nonland_card() {
+    assert_eq!(mind_spike(true), (vec!["Feitiço".to_string()], 3, 18, 0));
+}
+
+/// Controle: sem mágica na mão, nada é revelado nem descartado e P0 compra
+/// uma carta (CR 608.2c).
+#[test]
+fn mind_spike_with_nothing_revealed_draws_a_card() {
+    assert_eq!(mind_spike(false), (vec![], 2, 18, 1));
+}
+
+const LANTERN_FLARE: &str = "Cleave {X}{R}{W} (You may cast this spell for its cleave cost. If you do, remove the words in square brackets.)\nLantern Flare deals X damage to target creature or planeswalker and you gain X life. [X is the number of creatures you control.]";
+
+/// P0 controla três criaturas e conjura Lantern Flare num 5/5 de P1, pelo
+/// custo impresso ou (com `cleave = Some(x)`) pelo custo de cleave com X = x.
+/// Devolve (dano no 5/5, vida de P0).
+fn lantern_flare(cleave: Option<u32>) -> (u32, i32) {
+    use engine::types::actions::AlternativeCastDecision;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for i in 0..3 {
+        s.add_creature(P0, &format!("Aliado {i}"), 1, 1);
+    }
+    let foe = s.add_creature(P1, "Gigante", 5, 5).id();
+    let flare = {
+        let mut b = s.add_creature_to_hand(P0, "Lantern Flare", 0, 0);
+        b.as_instant();
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 1,
+        });
+        b.from_oracle_text_with_keywords(&["cleave"], LANTERN_FLARE);
+        b.id()
+    };
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::Red,
+            ManaType::Red,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    assert!(try_cast(&mut runner, flare), "conjura Lantern Flare");
+    for _ in 0..60 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::AlternativeCastChoice { .. } => GameAction::ChooseAlternativeCast {
+                choice: if cleave.is_some() {
+                    AlternativeCastDecision::Alternative
+                } else {
+                    AlternativeCastDecision::Normal
+                },
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: cleave.unwrap_or(0),
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(foe)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        runner.state().objects[&foe].damage_marked,
+        life(&runner, P0),
+    )
+}
+
+/// CR 107.3c: pelo custo impresso, X é o número de criaturas de P0 (três).
+#[test]
+fn lantern_flare_printed_cost_x_counts_your_creatures() {
+    assert_eq!(lantern_flare(None), (3, 23));
+}
+
+/// Controle (CR 702.148a): pelo cleave a definição de X é removida e vale o X
+/// pago (um).
+#[test]
+fn lantern_flare_cleave_uses_the_paid_x() {
+    assert_eq!(lantern_flare(Some(1)), (1, 21));
+}
+
+const REALM_RAZER: &str = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
+
+/// P0 conjura Realm Razer com um terreno de cada lado; se `destroy`, depois o
+/// destrói com uma mágica. Devolve, para cada terreno, (zona, virado, controlador).
+fn realm_razer(destroy: bool) -> Vec<(Zone, bool, PlayerId)> {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lands = [s.add_land(P0, "Planície").id(), s.add_land(P1, "Ilha").id()];
+    let razer = s
+        .add_creature_to_hand_from_oracle(P0, "Realm Razer", 4, 2, REALM_RAZER)
+        .with_mana_cost(free())
+        .id();
+    let kill = s
+        .add_spell_to_hand(P0, "Destruir", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, razer), "conjura Realm Razer");
+    resolve_stack(&mut runner);
+    assert!(
+        lands
+            .iter()
+            .all(|id| runner.state().objects[id].zone == Zone::Exile),
+        "os terrenos foram exilados"
+    );
+    if destroy {
+        assert!(try_cast(&mut runner, kill), "conjura a remoção");
+        for _ in 0..40 {
+            let action = match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(razer)),
+                },
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                other => engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    let st = runner.state();
+    lands
+        .iter()
+        .map(|id| {
+            (
+                st.objects[id].zone,
+                st.objects[id].tapped,
+                st.objects[id].controller,
+            )
+        })
+        .collect()
+}
+
+/// CR 607.2a + CR 110.5b: ao sair do campo, Realm Razer devolve os terrenos
+/// exilados virados, cada um sob o controle do dono.
+#[test]
+fn realm_razer_returns_the_exiled_lands_tapped() {
+    assert_eq!(
+        realm_razer(true),
+        vec![(Zone::Battlefield, true, P0), (Zone::Battlefield, true, P1)]
+    );
+}
+
+/// Controle: enquanto Realm Razer fica no campo, os terrenos continuam exilados.
+#[test]
+fn realm_razer_keeps_the_lands_exiled_while_it_stays() {
+    let state = realm_razer(false);
+    assert!(state.iter().all(|(zone, _, _)| *zone == Zone::Exile));
+}
+
+const RADIANT_SCROLLWIELDER: &str = "Instant and sorcery spells you control have lifelink.\nAt the beginning of your upkeep, exile an instant or sorcery card at random from your graveyard. You may cast it this turn. If a spell cast this way would be put into your graveyard, exile it instead.";
+
+/// Na manutenção de P0, o Radiant Scrollwielder exila o "Raio" do cemitério.
+/// P0 conjura o Raio exilado (`from_exile`) ou um "Choque" igual da mão, mirando
+/// P1. Devolve (zona da mágica conjurada, vida de P0, vida de P1).
+fn radiant_scrollwielder(from_exile: bool) -> (Zone, i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    s.add_creature_from_oracle(P0, "Radiant Scrollwielder", 2, 4, RADIANT_SCROLLWIELDER);
+    let bolt = s
+        .add_spell_to_graveyard(P0, "Raio", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Raio deals 2 damage to target player.")
+        .id();
+    let shock = s
+        .add_spell_to_hand(P0, "Choque", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Choque deals 2 damage to target player.")
+        .id();
+    let mut runner = s.build();
+    runner.pass_both_players();
+    resolve_stack(&mut runner);
+    assert_eq!(
+        runner.state().objects[&bolt].zone,
+        Zone::Exile,
+        "o Raio foi exilado"
+    );
+    let spell = if from_exile { bolt } else { shock };
+    assert!(try_cast(&mut runner, spell), "conjura a mágica");
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        runner.state().objects[&spell].zone,
+        life(&runner, P0),
+        life(&runner, P1),
+    )
+}
+
+/// CR 614.1a + CR 702.15b: conjurado do exílio, o Raio causa 2 com vínculo
+/// vital e volta para o exílio em vez do cemitério.
+#[test]
+fn radiant_scrollwielder_recast_spell_has_lifelink_and_is_exiled() {
+    assert_eq!(radiant_scrollwielder(true), (Zone::Exile, 22, 18));
+}
+
+/// Controle: uma mágica conjurada da mão também tem vínculo vital, mas não foi
+/// conjurada "this way" e vai para o cemitério.
+#[test]
+fn radiant_scrollwielder_hand_spell_goes_to_the_graveyard() {
+    assert_eq!(radiant_scrollwielder(false), (Zone::Graveyard, 22, 18));
+}
+
+const BLIM: &str = "Flying\nWhenever Blim, Comedic Genius deals combat damage to a player, that player gains control of target permanent you control. Then each player loses life and discards cards equal to the number of permanents they control but don't own.";
+
+/// P0 ataca P1 com Blim (1/1, voar) e escolhe a "Pedra" como alvo do gatilho.
+/// Cada jogador começa com duas cartas na mão. Se `borrowed`, P0 já controla
+/// um terreno de P1. Devolve (vida de P0, mão de P0, vida de P1, mão de P1).
+fn blim(borrowed: bool) -> (i32, usize, i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    for p in [P0, P1] {
+        s.add_card_to_hand(p, "Carta A");
+        s.add_card_to_hand(p, "Carta B");
+    }
+    let blim = s
+        .add_creature_from_oracle(P0, "Blim, Comedic Genius", 1, 1, BLIM)
+        .id();
+    let rock = s.add_land(P0, "Pedra").id();
+    let foreign = s.add_land(P1, "Emprestado").id();
+    let mut runner = s.build();
+    if borrowed {
+        let obj = runner
+            .state_mut()
+            .objects
+            .get_mut(&foreign)
+            .expect("terreno");
+        obj.base_controller = Some(P0);
+        obj.controller = P0;
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(blim, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(rock)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(
+        st.objects[&rock].controller, P1,
+        "P1 ganha o controle da Pedra"
+    );
+    (
+        st.players[0].life,
+        st.players[0].hand.len(),
+        st.players[1].life,
+        st.players[1].hand.len(),
+    )
+}
+
+/// CR 510.2 + CR 701.9a: P1 sofre 1 de combate, ganha a Pedra e então perde 1
+/// vida e descarta 1 carta (controla uma permanente que não é dela); P0 não
+/// controla nada alheio e fica intacto.
+#[test]
+fn blim_damaged_player_loses_and_discards_per_foreign_permanent() {
+    assert_eq!(blim(false), (20, 2, 18, 1));
+}
+
+/// Controle: "they" é cada jogador — P0, controlando um terreno de P1, também
+/// perde 1 vida e descarta 1 carta.
+#[test]
+fn blim_each_player_counts_their_own_foreign_permanents() {
+    assert_eq!(blim(true), (19, 1, 18, 1));
+}

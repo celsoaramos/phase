@@ -5081,6 +5081,14 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
         value((), alt((tag("it's "), tag("it’s ")))),
         value((), tag("this creature gets ")),
         value((), tag("~ gets ")),
+        // CR 701.20a + CR 608.2c: "target player reveals <N> cards from their hand
+        // and you choose one of them" (Blackmail, Hollow Specter, Cabal
+        // Interrogator, Pulse of the Dross) is two instructions — the counted
+        // reveal, then the controller's choice among the revealed cards — exactly
+        // the two sentences of "… reveals X cards from their hand. You choose one
+        // of those cards." (Thieving Sprite). The whole-hand "reveals their hand
+        // and you choose a <filter> card from it" keeps its single-clause path.
+        value((), tag("you choose one of them")),
     )))
     // CR 104.2b + CR 104.3e + CR 119.7 + CR 119.8: Plural-player subject +
     // restriction predicate. Everybody Lives! prints "Players can't lose life
@@ -11557,6 +11565,26 @@ pub(super) fn parse_revealed_this_way_card_filter(lower: &str) -> Option<TargetF
     matches!(filter, TargetFilter::Typed(_)).then_some(filter)
 }
 
+/// CR 701.20a + CR 608.2c: "you [may] choose a card [they|that player] revealed
+/// this way" (Mind Spike) is a bare choice among exactly the cards the previous
+/// instruction revealed — the "a card" names no narrowing filter of its own, so
+/// it is the same instruction as "you choose one of those cards". A typed
+/// object ("a noncreature, nonland card revealed this way") or a consumer verb
+/// keeps the `RevealedThisWay` path.
+fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
+    all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("you ")),
+        opt(tag("may ")),
+        tag("choose "),
+        alt((tag("a card"), tag("one card"))),
+        opt(alt((tag(" they"), tag(" that player")))),
+        tag(" revealed this way"),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -11627,9 +11655,11 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
             if nom_primitives::scan_contains(&lower, "card from it")
                 || nom_primitives::scan_contains(&lower, "card from among")
                 || nom_primitives::scan_contains(&lower, "one of them")
-                || nom_primitives::scan_contains(&lower, "one of those") =>
+                || nom_primitives::scan_contains(&lower, "one of those")
+                || is_bare_revealed_this_way_choice(&lower) =>
         {
-            let card_filter = if nom_primitives::scan_at_word_boundaries(&lower, |input| {
+            let card_filter = if is_bare_revealed_this_way_choice(&lower)
+                || nom_primitives::scan_at_word_boundaries(&lower, |input| {
                 alt((
                     tag::<_, _, OracleError<'_>>("one of them"),
                     tag("one of those"),

@@ -3806,6 +3806,16 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 prev_boundary = clause_ir.boundary;
                 continue;
             }
+            // CR 614.1a + CR 601.2: a timed play permission over exiled cards
+            // ("You may cast it this turn. If a spell cast this way would be
+            // put into your graveyard, exile it instead." — Radiant
+            // Scrollwielder) scopes the rider to every spell cast through it,
+            // which is exactly the permission's own graveyard replacement.
+            if attach_graveyard_redirect_rider_to_previous_play_from_exile(&mut defs, dest.clone())
+            {
+                prev_boundary = clause_ir.boundary;
+                continue;
+            }
             // Diluvian Primordial's paired target fanout remains a
             // `CastFromZone` until its resolver opens the free-cast window.
             // Preserve the canonical ParentTarget representation here; the

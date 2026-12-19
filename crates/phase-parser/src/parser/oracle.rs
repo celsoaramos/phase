@@ -5786,6 +5786,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
     bind_defined_x_activation_costs(&mut result);
+    bind_defined_x_spell_text(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -6040,7 +6041,9 @@ fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
             owner_library: false,
             enter_transformed: false,
             enters_under: None,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            // CR 110.5b + CR 607.2a: the tapped/untapped entry status is carried
+            // onto the promoted linked return (Realm Razer: "return the exiled
+            // cards to the battlefield tapped"), so it is not a blocking modifier.
             enters_attacking: false,
             enter_with_counters,
             conditional_enter_with_counters,
@@ -6086,7 +6089,7 @@ fn trigger_is_ltb_return(def: &TriggerDefinition) -> bool {
 
 /// CR 607.2a: Whether a trigger is the LTB return side whose shape matches but
 /// whose return carries an entry modifier the emitted return can't carry
-/// (Realm Razer's "return the exiled cards to the battlefield tapped"). This is
+/// (counters, a new controller, face down). This is
 /// exactly the class that shape-matched yet the modifier check rejected — the
 /// surviving signal that distinguishes "shape matched, modifier rejected it"
 /// from "no LTB-return shape at all", so coverage can flag the unsupported
@@ -6128,7 +6131,7 @@ fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
 /// other permanents you control" — Worldgorger Dragon). When an unmodified
 /// LTB-return side exists, emit `ReturnsExiledBySource` relations. Otherwise,
 /// if a shape-matching LTB return carries an entry modifier the emitted return
-/// can't carry (Realm Razer), emit `ModifierUnsupported` relations so the
+/// can't carry (anything but a tapped status), emit `ModifierUnsupported` relations so the
 /// unsupported return is marked visible to coverage. When neither side exists,
 /// no relation is emitted and ordinary cards are untouched. The diagnostic
 /// fragment is captured here, while `items` is in scope, because the relation
@@ -6448,6 +6451,58 @@ fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
     }
 }
 
+/// CR 107.3c: a spell whose own text defines X ("~ deals X damage to target
+/// creature and you gain X life. X is the number of creatures you control." —
+/// Lantern Flare's printed-cost reading) uses that value for every X in its
+/// text; its controller never chooses it. The definition is the chain's terminal
+/// sentence, which the effect parser leaves as an unrecognized clause: rewrite
+/// each `X` the earlier instructions read and drop that sentence. A chain with
+/// no `X` to rewrite keeps the sentence as its honest gap.
+fn bind_defined_x_spell_text(result: &mut ParsedAbilities) {
+    fn is_x(leaf: &QuantityRef) -> bool {
+        matches!(leaf, QuantityRef::Variable { name } if name == "X")
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
+            continue;
+        }
+        let Some(QuantityExpr::Ref { qty: defined }) =
+            trailing_x_definition(ability.sub_ability.as_deref())
+        else {
+            continue;
+        };
+        let mut reads_x = false;
+        let mut node = Some(&*ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr(&mut |quantity| {
+                reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
+            });
+            node = current.sub_ability.as_deref();
+        }
+        // Nothing earlier reads X: the definition names no instruction's value,
+        // so the sentence stays as the chain's honest gap.
+        if !reads_x {
+            continue;
+        }
+        drop_trailing_sub_ability(&mut ability.sub_ability);
+        let mut node = Some(&mut *ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr_mut(&mut |quantity| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if is_x(leaf) {
+                        *leaf = defined.clone();
+                    }
+                });
+            });
+            node = current.sub_ability.as_deref_mut();
+        }
+    }
+}
+
 /// The quantity a chain's terminal "X is <quantity>." sentence defines, when
 /// that sentence is a lone unrecognized sibling (never a branch or a target
 /// bearer, so no instruction is consumed).
@@ -6559,6 +6614,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         actor,
         destination: Zone::Battlefield,
         target: TargetFilter::TrackedSet { .. },
+        enter_tapped,
         ..
     } = effect
     else {
@@ -6573,7 +6629,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         // CR 110.2a: the printed "under its/their owner's control" overrides the
         // instructing-player default; enters_under: None resolves to the owner.
         enters_under: None,
-        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enter_tapped: *enter_tapped,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
         conditional_enter_with_counters: Vec::new(),

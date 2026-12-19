@@ -31104,23 +31104,31 @@ fn definite_exile_copy_preserves_independent_operands_and_copy_modifiers() {
     );
 }
 
+/// CR 607.2a + CR 110.5b: a linked return's "tapped" entry status rides on
+/// the promoted `ExiledBySource` return (Realm Razer) instead of a gap.
 #[test]
-fn linked_exile_return_with_an_entry_rider_preserves_the_unsupported_marker() {
+fn linked_exile_return_with_a_tapped_entry_carries_it() {
     let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
     let parsed = parse(text, "Realm Razer", &[], &["Creature"], &[]);
+    assert_ltb_returns_exiled_by_source(&parsed, "Realm Razer");
     let ltb = parsed
         .triggers
         .iter()
         .find(|trigger| trigger.mode == TriggerMode::LeavesBattlefield)
         .expect("LTB");
-    let gap = ltb
-        .execute
-        .as_deref()
-        .unwrap()
-        .sub_ability
-        .as_deref()
-        .expect("entry rider gap");
-    assert!(gap.effect.unimplemented_description().is_some());
+    let execute = ltb.execute.as_deref().unwrap();
+    assert!(execute.sub_ability.is_none(), "{execute:?}");
+    assert!(
+        matches!(
+            execute.effect.as_ref(),
+            Effect::ChangeZoneAll {
+                enter_tapped: crate::types::zones::EtbTapState::Tapped,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
 }
 
 fn assert_ltb_returns_exiled_by_source(result: &ParsedAbilities, name: &str) {
