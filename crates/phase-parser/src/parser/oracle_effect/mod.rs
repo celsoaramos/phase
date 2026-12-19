@@ -43384,19 +43384,17 @@ fn refuse_unrepresentable_cast_cap(rest: &str) -> Option<Effect> {
 /// grant, the Branch-2 filter form and the Branch-3 bare fallback) builds a
 /// `CastFromZone` whose driver is either a `PerObject` lingering permission or a
 /// single-card `DuringResolution`, so a printed `"up to N"` reaching one of them
-/// is dropped outright. Two real cards still do exactly that, and both landed
-/// on `TargetFilter::Any` — the most permissive grant the engine can express:
+/// is dropped outright. A real card still does exactly that, landing on
+/// `TargetFilter::Any` — the most permissive grant the engine can express:
 ///
-///   * Ashiok, Nightmare Muse — "cast up to three spells from among face-up
-///     cards your opponents own from exile without paying their mana costs"
-///     (its pool phrase matches none of the `from among` anaphors, so it fell
-///     to Branch 3).
 ///   * March of Reckless Joy — "you may play up to two of those cards until the
 ///     end of your next turn" (CR 305.1 land/permanent plays, uncapped).
 ///
-/// A third, Power Without Equal ("you may cast up to three spells from your
-/// hand without paying their mana costs"), was reclaimed by the free-cast
-/// window's bare-noun form and no longer reaches this guard.
+/// Power Without Equal ("you may cast up to three spells from your hand
+/// without paying their mana costs") was reclaimed by the free-cast window's
+/// bare-noun form, and Ashiok, Nightmare Muse ("cast up to three spells from
+/// among face-up cards your opponents own from exile …") by its qualified
+/// exile-pool tail; neither reaches this guard any more.
 ///
 /// `"up to N TARGET …"` is deliberately excluded: there the quantifier is CR
 /// 115.1d target cardinality, carried by `MultiTargetSpec` and consumed by the
@@ -44110,8 +44108,22 @@ fn try_parse_free_cast_from_zones(lower: &str) -> Option<Effect> {
     };
 
     // CR 601.2a: zone tail — "from your graveyard and/or hand" (either order) or
-    // a single-zone variant. Parse the zone set from the remainder.
-    let zones = parse_free_cast_zone_tail(rest)?;
+    // a single-zone variant. Parse the zone set from the remainder. CR 406.3 +
+    // CR 108.3: a "from among <cards> from exile" pool (Ashiok, Nightmare
+    // Muse's "face-up cards your opponents own") instead names a qualified
+    // exile pool, which narrows every candidate.
+    let (zones, filter) = match parse_free_cast_exile_pool_tail(rest) {
+        Some(pool) => (
+            vec![Zone::Exile],
+            match filter {
+                TargetFilter::Any => pool,
+                spell => TargetFilter::And {
+                    filters: vec![spell, pool],
+                },
+            },
+        ),
+        None => (parse_free_cast_zone_tail(rest)?, filter),
+    };
 
     // CR 118.9: `Effect::FreeCastFromZones` is a *free* cast — only lower a
     // "cast up to N ... from graveyard/hand" clause to it when the spell actually
@@ -44225,6 +44237,40 @@ fn parse_free_cast_zone_tail(input: &str) -> Option<Vec<Zone>> {
         }
     }
     Some(zones)
+}
+
+/// CR 406.3 + CR 108.3: The "from among <cards> from exile" pool of a
+/// free-cast window ("cast up to three spells from among face-up cards your
+/// opponents own from exile" — Ashiok, Nightmare Muse). The card phrase is read
+/// by the shared type-phrase reader, so its visibility ("face-up") and owner
+/// ("your opponents own") qualifiers become filter properties; the pool is then
+/// pinned to exile. Declines unless the phrase names at least one qualifier
+/// besides the zone and the clause continues with the "without paying" tail.
+fn parse_free_cast_exile_pool_tail(input: &str) -> Option<TargetFilter> {
+    type E<'a> = OracleError<'a>;
+    let (phrase, _) = tag::<_, _, E>(" from among ").parse(input).ok()?;
+    let (pool, rest) = parse_type_phrase_folding(phrase);
+    let TargetFilter::Typed(mut typed) = pool else {
+        return None;
+    };
+    // The type-phrase reader folds a trailing "from exile" into the filter; a
+    // phrase it left unread is consumed here, so either way the pool is exile.
+    let (rest, zone_tail) = opt(alt((tag::<_, _, E>(" from exile"), tag(" in exile"))))
+        .parse(rest)
+        .ok()?;
+    peek(tag::<_, _, E>(" without paying")).parse(rest).ok()?;
+    let exile = FilterProp::InZone { zone: Zone::Exile };
+    match (zone_tail, typed.properties.contains(&exile)) {
+        (Some(_), false) => typed.properties.push(exile),
+        (None, false) => return None,
+        (_, true) => {}
+    }
+    // A bare "cards in exile" pool states no restriction beyond the zone; only
+    // a qualified pool is this class.
+    if typed.properties.len() < 2 {
+        return None;
+    }
+    Some(TargetFilter::Typed(typed))
 }
 
 fn parse_free_cast_zone_word(input: &str) -> OracleResult<'_, Zone> {

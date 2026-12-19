@@ -937,3 +937,93 @@ fn aluren_lets_any_player_cast_a_small_creature_free_at_instant_speed() {
 fn aluren_does_not_cover_mana_value_four() {
     assert_eq!(aluren(4), (false, Zone::Hand));
 }
+
+// ---------------------------------------------------------------------------
+// Ashiok, Nightmare Muse — −7: cast up to three spells from among face-up cards
+// your opponents own from exile without paying their mana costs.
+// ---------------------------------------------------------------------------
+
+const ASHIOK: &str = "[+1]: Create a 2/3 blue and black Nightmare creature token with \"Whenever this token attacks or blocks, each opponent exiles the top two cards of their library.\"\n[−3]: Return target nonland permanent to its owner's hand, then that player exiles a card from their hand.\n[−7]: You may cast up to three spells from among face-up cards your opponents own from exile without paying their mana costs.";
+
+/// P0 ativa o −7 com uma mágica cara ("Draw a card.") no exílio, de `owner`,
+/// virada para baixo se `face_down`. Devolve quantas cartas P0 ganhou na mão e
+/// a zona final da mágica.
+fn ashiok_ultimate(owner: PlayerId, face_down: bool) -> (usize, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ashiok = s
+        .add_planeswalker_from_oracle(P0, "Ashiok, Nightmare Muse", "Ashiok", 7, ASHIOK)
+        .id();
+    let exiled = s
+        .add_spell_to_exile(owner, "Saber Exilado", false)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+            generic: 3,
+        })
+        .from_oracle_text("Draw a card.")
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if face_down {
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&exiled)
+            .expect("carta exilada")
+            .face_down = true;
+    }
+    let before = hand_size(&runner, P0);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: ashiok,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −7");
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => {
+                let actions = engine::ai_support::legal_actions(st);
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{exiled:?}")))
+                    .or_else(|| {
+                        actions
+                            .iter()
+                            .find(|a| format!("{a:?}").contains("selection: Some("))
+                    })
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("ação")
+            }
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (
+        hand_size(&runner, P0) - before,
+        runner.state().objects[&exiled].zone,
+    )
+}
+
+/// CR 406.3 + CR 108.3 + CR 118.9: a carta virada para cima de um oponente no
+/// exílio é conjurada de graça (compra 1) e vai para o cemitério do dono.
+#[test]
+fn ashiok_ultimate_casts_a_face_up_opponent_card_from_exile() {
+    assert_eq!(ashiok_ultimate(P1, false), (1, Zone::Graveyard));
+}
+
+/// Controle: virada para baixo, ou de P0, a carta não é elegível.
+#[test]
+fn ashiok_ultimate_ignores_face_down_or_own_exiled_cards() {
+    assert_eq!(ashiok_ultimate(P1, true), (0, Zone::Exile));
+    assert_eq!(ashiok_ultimate(P0, false), (0, Zone::Exile));
+}
