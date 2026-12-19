@@ -1493,3 +1493,65 @@ fn runners_bane_cannot_target_a_creature_with_power_four() {
 fn runners_bane_falls_off_when_the_power_grows() {
     assert_eq!(runners_bane(3, true), (true, true, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Spectra Ward — protection from each color; doesn't remove Auras.
+// ---------------------------------------------------------------------------
+
+const SPECTRA_WARD: &str = "Enchant creature\nEnchanted creature gets +2/+2 and has protection from each color. This effect doesn't remove Auras. (It can't be blocked, targeted, or dealt damage by anything that's white, blue, black, red, or green.)";
+
+/// P0 tem uma criatura 2/2; se `enchant`, conjura Spectra Ward (branca) nela.
+/// Depois tenta conjurar um raio vermelho na criatura. Devolve a zona da
+/// aura, a força da criatura e se o raio aceitou o alvo.
+fn spectra_ward(enchant: bool) -> (Zone, i32, bool) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let creature = s.add_creature(P0, "Guardião", 2, 2).id();
+    let aura = s
+        .add_spell_to_hand(P0, "Spectra Ward", false)
+        .as_enchantment()
+        .with_subtypes(vec!["Aura"])
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Enchant"], SPECTRA_WARD)
+        .with_color(vec![ManaColor::White])
+        .id();
+    let bolt = s
+        .add_spell_to_hand(P0, "Raio", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Raio deals 1 damage to target creature.")
+        .with_color(vec![ManaColor::Red])
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    if enchant {
+        runner.cast(aura).target_object(creature).resolve();
+    }
+    let bolt_ok = runner
+        .cast(bolt)
+        .target_object(creature)
+        .try_resolve()
+        .is_ok();
+    let st = runner.state();
+    (
+        st.objects[&aura].zone,
+        st.objects[&creature].power.unwrap_or(0),
+        bolt_ok,
+    )
+}
+
+/// CR 702.16b + CR 702.16n: a aura branca continua presa (não remove auras),
+/// a criatura vira 4/4 e o raio vermelho não pode mirá-la.
+#[test]
+fn spectra_ward_protects_from_red_and_stays_attached() {
+    assert_eq!(spectra_ward(true), (Zone::Battlefield, 4, false));
+}
+
+/// Controle: sem a aura, o raio vermelho mira a criatura normalmente.
+#[test]
+fn spectra_ward_control_bolt_targets_unprotected_creature() {
+    assert_eq!(spectra_ward(false), (Zone::Hand, 2, true));
+}
