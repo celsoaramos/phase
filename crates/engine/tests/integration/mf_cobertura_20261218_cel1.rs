@@ -5618,3 +5618,99 @@ fn bronze_bombshell_stays_put_with_its_owner() {
     assert_eq!(bronze_bombshell(false), (Zone::Battlefield, false, 20, 20));
 }
 
+// ---------------------------------------------------------------------------
+// Dancing Sword — When equipped creature dies, you may have this Equipment
+// become a 2/1 Construct artifact creature with flying and ward {1}. If you
+// do, it isn't an Equipment.
+// ---------------------------------------------------------------------------
+
+const DANCING_SWORD: &str = "Equipped creature gets +2/+1.\nWhen equipped creature dies, you may have this Equipment become a 2/1 Construct artifact creature with flying and ward {1}. If you do, it isn't an Equipment.\nEquip {1}";
+
+/// Responde aos "you may" com `accept`; nos demais prompts, a primeira ação.
+fn drive_answering(runner: &mut GameRunner, accept: bool) {
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+}
+
+/// A Espada está no Portador de P0; P0 conjura "Fim" (destruir a criatura-alvo)
+/// no Portador e responde `accept` ao gatilho. Devolve (é criatura, é
+/// Equipamento, é Construto, voa, poder/resistência).
+fn dancing_sword(accept: bool) -> (bool, bool, bool, bool, (i32, i32)) {
+    use engine::game::effects::attach::attach_to;
+    use engine::types::card_type::CoreType;
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bearer = s.add_creature(P0, "Portador", 2, 2).id();
+    let sword = s
+        .add_artifact_from_oracle(P0, "Dancing Sword", DANCING_SWORD)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let kill = s
+        .add_spell_to_hand_from_oracle(P0, "Fim", false, "Destroy target creature.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    attach_to(runner.state_mut(), sword, bearer);
+    assert!(try_cast(&mut runner, kill), "conjura Fim");
+    for _ in 0..10 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => break,
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{bearer:?}")))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("alvo");
+                runner.act(pick).expect("escolhe");
+            }
+        }
+    }
+    drive_answering(&mut runner, accept);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let st = runner.state();
+    let obj = &st.objects[&sword];
+    assert_eq!(st.objects[&bearer].zone, Zone::Graveyard);
+    (
+        obj.card_types.core_types.contains(&CoreType::Creature),
+        obj.card_types.subtypes.iter().any(|t| t == "Equipment"),
+        obj.card_types.subtypes.iter().any(|t| t == "Construct"),
+        obj.has_keyword(&Keyword::Flying),
+        (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0)),
+    )
+}
+
+/// CR 205.3g + CR 613.1d: aceitando, a Espada vira um Construto 2/1 voador e
+/// deixa de ser Equipamento.
+#[test]
+fn dancing_sword_becomes_a_flying_construct_that_isnt_an_equipment() {
+    assert_eq!(dancing_sword(true), (true, false, true, true, (2, 1)));
+}
+
+/// Controle: recusando, a Espada continua um Equipamento sem ser criatura.
+#[test]
+fn dancing_sword_declined_stays_an_equipment() {
+    let (creature, equipment, construct, _, _) = dancing_sword(false);
+    assert_eq!((creature, equipment, construct), (false, true, false));
+}
+
