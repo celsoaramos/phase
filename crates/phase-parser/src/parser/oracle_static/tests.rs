@@ -12612,6 +12612,42 @@ fn bolas_grant_clause_refuses_with_static_structure() {
     );
 }
 
+/// CR 613.1f + CR 606.2 + CR 201.5: the definite loyalty form over the host
+/// itself (Kasmina, Enigma Sage) — other planeswalkers you control gain the
+/// host's loyalty abilities.
+#[test]
+fn parse_grant_the_loyalty_abilities_of_self() {
+    use crate::parser::oracle::parse_oracle_text;
+    use crate::types::ability::ControllerRef;
+    use crate::types::statics::StaticMode;
+
+    assert_eq!(
+        parse_continuous_modifications("has the loyalty abilities of ~"),
+        vec![ContinuousModification::GrantAllActivatedAbilitiesOf {
+            source: TargetFilter::SelfRef,
+            cap: None,
+            kind: Some(ActivatedAbilityKind::Loyalty),
+        }],
+    );
+    let parsed = parse_oracle_text(
+        "Each other planeswalker you control has the loyalty abilities of Kasmina.",
+        "Kasmina, Enigma Sage",
+        &[],
+        &["Legendary".to_string(), "Planeswalker".to_string()],
+        &["Kasmina".to_string()],
+    );
+    assert_eq!(parsed.statics.len(), 1, "{:?}", parsed.abilities);
+    let def = &parsed.statics[0];
+    assert_eq!(def.mode, StaticMode::Continuous);
+    let affected = format!("{:?}", def.affected);
+    assert!(affected.contains("Planeswalker"), "{affected}");
+    assert!(
+        affected.contains(&format!("{:?}", ControllerRef::You)),
+        "{affected}"
+    );
+    assert!(affected.contains("Another"), "other: {affected}");
+}
+
 /// CR 613.1f: "all legendary creatures you control" (Robaran Mercenaries)
 #[test]
 fn parse_grant_all_activated_abilities_legendary_creatures_you_control() {

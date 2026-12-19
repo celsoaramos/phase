@@ -1098,3 +1098,69 @@ fn geths_summons_corrupted_steals_from_a_poisoned_opponent() {
 fn geths_summons_ignores_an_opponent_below_three_poison() {
     assert_eq!(geths_summons(2), (Zone::Graveyard, P1));
 }
+
+const KASMINA: &str = "Each other planeswalker you control has the loyalty abilities of Kasmina.\n[+2]: Scry 1.\n[−X]: Create a 0/0 green and blue Fractal creature token. Put X +1/+1 counters on it.\n[−8]: Search your library for an instant or sorcery card that shares a color with this planeswalker, exile that card, then shuffle. You may cast that card without paying its mana cost.";
+
+const VANILLA_WALKER: &str = "[−1]: You gain 1 life.";
+
+/// Índices das habilidades de `id` cuja descrição contém `needle`.
+fn ability_indices(runner: &GameRunner, id: ObjectId, needle: &str) -> Vec<usize> {
+    runner.state().objects[&id]
+        .abilities
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| format!("{:?}", a.description).contains(needle))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// P0 controla Kasmina e outro planeswalker; P1 controla um planeswalker.
+/// Devolve (Kasmina, o de P0, o de P1, runner).
+fn kasmina_board() -> (ObjectId, ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kasmina = s
+        .add_planeswalker_from_oracle(P0, "Kasmina, Enigma Sage", "Kasmina", 2, KASMINA)
+        .id();
+    let mine = s
+        .add_planeswalker_from_oracle(P0, "Andarilho Aliado", "Teste", 3, VANILLA_WALKER)
+        .id();
+    let theirs = s
+        .add_planeswalker_from_oracle(P1, "Andarilho Rival", "Teste", 3, VANILLA_WALKER)
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    // CR 613.1f: aplica as camadas antes de ler as habilidades concedidas.
+    runner.state_mut().layers_dirty.mark_full();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    (kasmina, mine, theirs, runner)
+}
+
+/// CR 613.1f + CR 606.2: o outro planeswalker de P0 ganha o [+2] de Kasmina e
+/// o ativa — a lealdade dele sobe de 3 para 5.
+#[test]
+fn kasmina_grants_her_loyalty_abilities_to_another_planeswalker() {
+    let (_, mine, _, mut runner) = kasmina_board();
+    let granted = ability_indices(&runner, mine, "Scry 1");
+    assert_eq!(granted.len(), 1, "o aliado ganha o [+2] de Kasmina");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: mine,
+            ability_index: granted[0],
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o [+2] emprestado");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&mine].loyalty, Some(5));
+}
+
+/// Controle: o planeswalker do oponente não ganha nada, e Kasmina não duplica
+/// as próprias habilidades.
+#[test]
+fn kasmina_does_not_grant_to_opponents_or_herself() {
+    let (kasmina, _, theirs, runner) = kasmina_board();
+    assert!(ability_indices(&runner, theirs, "Scry 1").is_empty());
+    assert_eq!(ability_indices(&runner, kasmina, "Scry 1").len(), 1);
+}

@@ -919,9 +919,15 @@ fn parse_granted_ability_kinds(input: &str) -> OracleResult<'_, GrantedAbilityKi
             GrantedAbilityKinds::Triggered,
             tag("all triggered abilities of "),
         ),
+        // CR 606.2: the definite form "the loyalty abilities of" (Kasmina,
+        // Enigma Sage) names the same complete loyalty set as "all loyalty
+        // abilities of".
         value(
             GrantedAbilityKinds::Loyalty,
-            tag("all loyalty abilities of "),
+            alt((
+                tag("all loyalty abilities of "),
+                tag("the loyalty abilities of "),
+            )),
         ),
         value(
             GrantedAbilityKinds::Activated,
@@ -1164,6 +1170,12 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
                 alt((tag("it"), tag("them"))),
             ),
         ),
+        // CR 613.1f + CR 201.5: "~" (Kasmina, Enigma Sage — "each other
+        // planeswalker you control has the loyalty abilities of ~") — the
+        // object that has the static ability donates its own abilities; the
+        // expansion resolves `SelfRef` against the host and skips the host as
+        // its own recipient.
+        value(TargetFilter::SelfRef, tag("~")),
         // CR 613.1f: "all creatures your opponents control" (Drana and Linvala)
         // — battlefield permanents; scope to InZone { Battlefield } so dead
         // or exiled creatures of theirs do not donate abilities.
