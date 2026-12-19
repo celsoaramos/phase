@@ -110,6 +110,30 @@ fn replacement_with_ability_expiry(
     Ok(replacement)
 }
 
+/// CR 608.2d + CR 614.1a: "produce mana of the chosen color instead" names the
+/// color chosen earlier in this resolution (Hall of Gemstone's upkeep choice).
+/// Freeze it into the installed rewrite, so a later choice can't change it.
+/// Returns `false` when no color was chosen, and nothing is installed (CR 609.3).
+fn freeze_chosen_mana_color(
+    replacement: &mut ReplacementDefinition,
+    state: &GameState,
+    ability: &ResolvedAbility,
+) -> bool {
+    use crate::types::ability::ManaModification;
+    let Some(ManaModification::ReplaceWithChosenColor { replaces }) = replacement.mana_modification
+    else {
+        return true;
+    };
+    let Some(color) = super::choose::resolution_chosen_color(state, ability.source_id) else {
+        return false;
+    };
+    replacement.mana_modification = Some(ManaModification::ReplaceWith {
+        mana_type: crate::types::mana::ManaType::from(color),
+        replaces,
+    });
+    true
+}
+
 /// CR 608.2c + CR 614.1a: a damage replacement whose source is "that creature"
 /// — the object an earlier clause of the same ability chose (Jeska, Thrice
 /// Reborn: "Choose target creature. Until your next turn, if that creature
@@ -739,6 +763,9 @@ pub fn resolve(
             return Ok(());
         };
         if !freeze_parent_damage_source(&mut replacement, state, ability) {
+            return Ok(());
+        }
+        if !freeze_chosen_mana_color(&mut replacement, state, ability) {
             return Ok(());
         }
         freeze_entry_counter_quantities(&mut replacement, state, ability);

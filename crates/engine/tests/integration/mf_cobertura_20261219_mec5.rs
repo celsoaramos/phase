@@ -439,8 +439,173 @@ fn fatespinner_does_not_trigger_in_its_controllers_own_upkeep() {
     let turn = fatespinner_turn(P1, "Combat phase");
     assert_eq!(turn.chooser, None, "ninguém escolhe");
     assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 1, "{:?}", turn.phases);
+    assert_eq!(
+        count(&turn.phases, Phase::PreCombatMain),
+        1,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::BeginCombat),
+        1,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::PostCombatMain),
+        1,
+        "{:?}",
+        turn.phases
+    );
     assert_eq!(turn.p1_hand, 1);
+}
+
+// ── Hall of Gemstone ────────────────────────────────────────────────────────
+
+const HALL_OF_GEMSTONE: &str = "At the beginning of each player's upkeep, that player chooses a color. Until end of turn, lands tapped for mana produce mana of the chosen color instead of any other color.";
+
+struct HallBoard {
+    runner: GameRunner,
+    p0_forest: ObjectId,
+    p1_forest: ObjectId,
+    p1_wastes: ObjectId,
+}
+
+fn hall_board() -> HallBoard {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest", "Forest"]);
+    s.add_enchantment_from_oracle(P0, "Hall of Gemstone", HALL_OF_GEMSTONE);
+    let p0_forest = s.add_basic_land(P0, ManaColor::Green);
+    let p1_forest = s.add_basic_land(P1, ManaColor::Green);
+    let p1_wastes = s.add_land_from_oracle(P1, "Wastes", "{T}: Add {C}.").id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.turn_number = 1;
+        state.active_player = P0;
+        state.phase = Phase::End;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    HallBoard {
+        runner,
+        p0_forest,
+        p1_forest,
+        p1_wastes,
+    }
+}
+
+/// Passes until P1 holds priority in its own precombat main phase, answering
+/// the upkeep color choice with `color`. Returns who was asked to choose.
+fn hall_advance_to_p1_main(runner: &mut GameRunner, color: &str) -> Option<PlayerId> {
+    let mut chooser = None;
+    for _ in 0..200 {
+        let state = runner.state();
+        if state.turn_number == 2
+            && state.phase == Phase::PreCombatMain
+            && matches!(state.waiting_for, WaitingFor::Priority { player } if player == P1)
+        {
+            return chooser;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::NamedChoice { player, .. } => {
+                chooser = Some(player);
+                GameAction::ChooseOption {
+                    choice: color.to_string(),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("parada inesperada antes da fase principal de P1: {other:?}"),
+        };
+        runner.act(action).expect("a ação é aceita");
+    }
+    panic!("P1 nunca chegou à fase principal");
+}
+
+fn hall_tap(runner: &mut GameRunner, land: ObjectId) {
+    let (_, _, grouped) = engine::ai_support::legal_actions_full(runner.state());
+    let selection = grouped
+        .get(&land)
+        .into_iter()
+        .flatten()
+        .find_map(|action| match action {
+            GameAction::TapLandForMana { selection } => Some(selection.clone()),
+            _ => None,
+        })
+        .expect("o motor oferece a mana do terreno");
+    runner
+        .act(GameAction::TapLandForMana { selection })
+        .expect("o terreno é virado");
+}
+
+fn pool(runner: &GameRunner, player: PlayerId, mana: engine::types::mana::ManaType) -> usize {
+    runner.state().players[player.0 as usize]
+        .mana_pool
+        .count_color(mana)
+}
+
+#[test]
+fn hall_of_gemstone_turns_a_forest_into_the_color_chosen_in_upkeep() {
+    use engine::types::mana::ManaType;
+    let mut board = hall_board();
+    let chooser = hall_advance_to_p1_main(&mut board.runner, "Blue");
+    assert_eq!(chooser, Some(P1), "o jogador da manutenção escolhe a cor");
+    hall_tap(&mut board.runner, board.p1_forest);
+    assert_eq!(pool(&board.runner, P1, ManaType::Blue), 1);
+    assert_eq!(pool(&board.runner, P1, ManaType::Green), 0);
+}
+
+#[test]
+fn hall_of_gemstone_leaves_colorless_mana_alone() {
+    use engine::types::mana::ManaType;
+    let mut board = hall_board();
+    hall_advance_to_p1_main(&mut board.runner, "Red");
+    hall_tap(&mut board.runner, board.p1_wastes);
+    assert_eq!(pool(&board.runner, P1, ManaType::Colorless), 1);
+    assert_eq!(pool(&board.runner, P1, ManaType::Red), 0);
+}
+
+#[test]
+fn hall_of_gemstone_changes_nothing_before_any_upkeep_choice() {
+    use engine::types::mana::ManaType;
+    let mut board = hall_board();
+    // Controle: ainda no turno 1, nenhuma manutenção disparou o Hall.
+    hall_tap(&mut board.runner, board.p0_forest);
+    assert_eq!(pool(&board.runner, P0, ManaType::Green), 1);
+    assert_eq!(pool(&board.runner, P0, ManaType::Blue), 0);
+}
+
+#[test]
+fn hall_of_gemstone_choice_ends_with_the_turn() {
+    use engine::types::mana::ManaType;
+    let mut board = hall_board();
+    hall_advance_to_p1_main(&mut board.runner, "Blue");
+    // Avança até a manutenção do turno 3, com o novo gatilho do Hall ainda na
+    // pilha: a escolha de P1 no turno 2 já expirou e nada novo foi escolhido.
+    for _ in 0..200 {
+        let state = board.runner.state();
+        if state.turn_number == 3
+            && !state.stack.is_empty()
+            && matches!(state.waiting_for, WaitingFor::Priority { player } if player == P0)
+        {
+            break;
+        }
+        let action = match state.waiting_for.clone() {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            other => panic!("parada inesperada: {other:?}"),
+        };
+        board.runner.act(action).expect("a ação é aceita");
+    }
+    assert_eq!(board.runner.state().turn_number, 3);
+    assert_eq!(board.runner.state().phase, Phase::Upkeep);
+    hall_tap(&mut board.runner, board.p0_forest);
+    assert_eq!(pool(&board.runner, P0, ManaType::Green), 1);
+    assert_eq!(pool(&board.runner, P0, ManaType::Blue), 0);
 }

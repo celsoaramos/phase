@@ -48348,12 +48348,50 @@ impl QuantityModification {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ManaModification {
-    /// CR 614.1a: Replace with a specific mana type regardless of what was produced.
-    /// e.g., Contamination ("produces {B} instead"), Pale Moon ("produces colorless instead").
-    ReplaceWith { mana_type: ManaType },
+    /// CR 614.1a: Replace the produced mana `replaces` names with a specific
+    /// mana type. e.g., Contamination ("produces {B} instead of any other
+    /// type"), Pale Moon ("produces colorless mana instead").
+    ReplaceWith {
+        mana_type: ManaType,
+        #[serde(default, skip_serializing_if = "ReplacedMana::is_any_type")]
+        replaces: ReplacedMana,
+    },
+    /// CR 608.2d + CR 614.1a: "produce mana of the chosen color instead" (Hall of
+    /// Gemstone) — the color chosen earlier in the same resolution. The
+    /// installing resolution freezes it into `ReplaceWith`; until then it
+    /// produces no change.
+    ReplaceWithChosenColor { replaces: ReplacedMana },
     /// CR 106.12b + CR 614.1a: Multiply the amount of mana produced while
     /// preserving its type and restrictions.
     Multiply { factor: u32 },
+}
+
+/// CR 106.1a + CR 106.1b: which produced mana a type-rewriting mana replacement
+/// changes. "Instead of any other type" rewrites every type, colorless
+/// included; "instead of any other color" rewrites only colored mana, so
+/// colorless mana is unaffected (Hall of Gemstone ruling).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ReplacedMana {
+    /// "instead of any other type" — all six types of mana (CR 106.1b).
+    #[default]
+    AnyType,
+    /// "instead of any other color" — the five colors of mana (CR 106.1a).
+    AnyColor,
+}
+
+impl ReplacedMana {
+    pub fn is_any_type(&self) -> bool {
+        matches!(self, Self::AnyType)
+    }
+
+    /// Whether mana of `mana_type` is rewritten.
+    pub fn covers(self, mana_type: ManaType) -> bool {
+        match self {
+            Self::AnyType => true,
+            Self::AnyColor => mana_type != ManaType::Colorless,
+        }
+    }
 }
 
 /// CR 106.12b + CR 614.1a: Event scope for mana-production replacements.

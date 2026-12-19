@@ -26,7 +26,7 @@ use super::filter::{
     matches_target_filter_on_damage_record_source, matches_target_filter_on_event_snapshot,
     FilterContext,
 };
-use crate::types::ability::{DamageGuardReading, SettledDamageGuard, StepSkipTarget};
+use crate::types::ability::{DamageGuardReading, ReplacedMana, SettledDamageGuard, StepSkipTarget};
 use crate::types::events::GameEvent;
 use crate::types::game_state::DamageBatchLedger;
 use crate::types::game_state::{
@@ -7213,17 +7213,42 @@ fn produce_mana_matcher(event: &ProposedEvent, _source: ObjectId, _state: &GameS
     matches!(event, ProposedEvent::ProduceMana { .. })
 }
 
+/// CR 106.12b + CR 614.1a: the production gates of a mana replacement, shared by
+/// the object-hosted and floating candidate scans. A tapped-for-mana scope only
+/// matches mana from activating a mana ability with a tap cost, and a rewrite
+/// of colored mana only (CR 106.1a: "instead of any other color") does not
+/// apply to colorless mana. Any other event passes.
+fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEvent) -> bool {
+    use crate::types::ability::{ManaModification, ManaReplacementScope};
+    let ProposedEvent::ProduceMana {
+        mana_type,
+        tapped_for_mana,
+        ..
+    } = event
+    else {
+        return true;
+    };
+    if repl_def.mana_replacement_scope == ManaReplacementScope::TappedForMana && !tapped_for_mana {
+        return false;
+    }
+    match &repl_def.mana_modification {
+        Some(ManaModification::ReplaceWith { replaces, .. })
+        | Some(ManaModification::ReplaceWithChosenColor { replaces }) => {
+            replaces.covers(*mana_type)
+        }
+        Some(ManaModification::Multiply { .. }) | None => true,
+    }
+}
+
 /// CR 614.1a: the `ManaModification` the replacement `rid` makes, if any. A
 /// parse-only definition (`mana_modification: None`) passes production through.
+/// Read from whichever store hosts `rid`, so a floating replacement a resolved
+/// ability installed (Hall of Gemstone's "until end of turn") applies too.
 fn produce_mana_modification(
     state: &GameState,
     rid: ReplacementId,
 ) -> Option<crate::types::ability::ManaModification> {
-    state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.mana_modification.clone())
+    stored_replacement_definition(state, rid).and_then(|def| def.mana_modification.clone())
 }
 
 /// CR 106.3 + CR 614.1a: the type and amount a production of `count` mana of
@@ -7238,11 +7263,17 @@ fn apply_mana_modification(
 ) -> (ManaType, u32) {
     use crate::types::ability::ManaModification;
     match modification {
+        // CR 106.1a + CR 106.1b: only the mana `replaces` names is rewritten;
+        // "instead of any other color" leaves colorless mana unchanged.
         Some(ManaModification::ReplaceWith {
             mana_type: replacement,
-        }) => (*replacement, count),
+            replaces,
+        }) if replaces.covers(mana_type) => (*replacement, count),
+        Some(ManaModification::ReplaceWith { .. }) => (mana_type, count),
         Some(ManaModification::Multiply { factor }) => (mana_type, count.saturating_mul(*factor)),
-        None => (mana_type, count),
+        // CR 608.2d: the installing resolution freezes the chosen color into
+        // `ReplaceWith`; an unfrozen form changes nothing.
+        Some(ManaModification::ReplaceWithChosenColor { .. }) | None => (mana_type, count),
     }
 }
 
@@ -7389,22 +7420,36 @@ fn produced_mana_types_applying_all(
     use crate::types::ability::ManaModification;
 
     let mut amount = count;
-    let mut rewritten_types = ManaTypeSet::EMPTY;
+    let mut every_type_rewrites = ManaTypeSet::EMPTY;
+    let mut color_rewrites = ManaTypeSet::EMPTY;
     for rid in find_applicable_replacements(state, event, replacement_registry()) {
         match produce_mana_modification(state, rid) {
             Some(ManaModification::ReplaceWith {
                 mana_type: rewritten,
-            }) => rewritten_types = rewritten_types.with(rewritten),
+                replaces: ReplacedMana::AnyType,
+            }) => every_type_rewrites = every_type_rewrites.with(rewritten),
+            Some(ManaModification::ReplaceWith {
+                mana_type: rewritten,
+                replaces: ReplacedMana::AnyColor,
+            }) => color_rewrites = color_rewrites.with(rewritten),
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
-            // A parse-only definition passes production through.
-            None => {}
+            // A parse-only or unfrozen definition passes production through.
+            Some(ManaModification::ReplaceWithChosenColor { .. }) | None => {}
         }
     }
     // CR 106.7: a production of no mana gives no type the source could produce.
     if amount == 0 {
         return ManaTypeSet::EMPTY;
+    }
+    // CR 616.1e: the last rewrite applied names the type. An every-type rewrite
+    // can always be last; a color-only rewrite (CR 106.1a) can be last only
+    // when the mana is colored by then — as produced, or after an every-type
+    // rewrite to a color.
+    let mut rewritten_types = every_type_rewrites;
+    if mana_type != ManaType::Colorless || !every_type_rewrites.colors().is_empty() {
+        rewritten_types = rewritten_types.union(color_rewrites);
     }
     if rewritten_types.is_empty() {
         return ManaTypeSet::of(mana_type);
@@ -10138,6 +10183,9 @@ fn apply_state_level_gates(
             return false;
         }
     }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
+    }
     // CR 614.1d: Evaluate the replacement condition (e.g. EnteredFromZone).
     if let Some(ref cond) = repl_def.condition {
         if !evaluate_replacement_condition(
@@ -10771,17 +10819,8 @@ fn object_replacement_candidate_applies_on_entry_board(
             }
         }
     }
-    if repl_def.mana_replacement_scope == crate::types::ability::ManaReplacementScope::TappedForMana
-    {
-        // CR 106.12b + CR 614.1a: tapped-for-mana scopes only match mana from
-        // activating a mana ability with a tap cost.
-        match event {
-            ProposedEvent::ProduceMana {
-                tapped_for_mana, ..
-            } if *tapped_for_mana => {}
-            ProposedEvent::ProduceMana { .. } => return false,
-            _ => {}
-        }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
     }
     // CR 120.8: a source that would deal 0 damage deals no damage, so a substitution has no
     // event to replace. Urza's Armor applied first leaves a ping at 0, and Nefarious Lich's
@@ -17052,7 +17091,9 @@ fn mana_commute_class(modification: &crate::types::ability::ManaModification) ->
     use crate::types::ability::ManaModification;
     match modification {
         ManaModification::Multiply { .. } => CommuteClass::Multiplicative,
-        ManaModification::ReplaceWith { .. } => CommuteClass::NonCommuting,
+        ManaModification::ReplaceWith { .. } | ManaModification::ReplaceWithChosenColor { .. } => {
+            CommuteClass::NonCommuting
+        }
     }
 }
 
@@ -27052,6 +27093,7 @@ mod tests {
             ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
                 ManaModification::ReplaceWith {
                     mana_type: ManaType::Black,
+                    replaces: crate::types::ability::ReplacedMana::AnyType,
                 },
             )
         };
@@ -27180,8 +27222,12 @@ mod tests {
     }
 
     fn rewrite(mana_type: ManaType) -> ReplacementDefinition {
-        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
-            .mana_modification(crate::types::ability::ManaModification::ReplaceWith { mana_type })
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
+            crate::types::ability::ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            },
+        )
     }
 
     fn multiply(factor: u32) -> ReplacementDefinition {
@@ -34140,6 +34186,7 @@ mod tests {
         let repl = ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
             ManaModification::ReplaceWith {
                 mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             },
         );
         let mut state = test_state_with_object(contamination_id, Zone::Battlefield, vec![repl]);

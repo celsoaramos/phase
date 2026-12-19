@@ -18911,9 +18911,12 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         // color-choice / any-color replacements (not yet wired) retain their
         // parse-only behavior.
         Some(mana_type) => Some(
-            def.mana_modification(ManaModification::ReplaceWith { mana_type })
-                .mana_replacement_scope(scope)
-                .valid_card(TargetFilter::Typed(TypedFilter::land())),
+            def.mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            })
+            .mana_replacement_scope(scope)
+            .valid_card(TargetFilter::Typed(TypedFilter::land())),
         ),
         None => Some(def.mana_replacement_scope(scope)),
     }
@@ -33088,7 +33091,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Black
+                mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
         // Mana source must be a land for the replacement to fire.
@@ -33109,7 +33113,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Colorless
+                mana_type: ManaType::Colorless,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
     }

@@ -43825,3 +43825,74 @@ fn chosen_step_or_phase_skip_without_a_labeled_choice_stays_a_gap() {
     let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
     assert!(crate::parser::oracle::has_unimplemented(execute));
 }
+
+#[test]
+fn hall_of_gemstone_installs_a_chosen_color_land_mana_rewrite_for_the_turn() {
+    use crate::types::ability::{
+        ChoiceType, Duration, ManaModification, ManaReplacementScope, ReplacedMana,
+    };
+    use crate::types::replacements::ReplacementEvent;
+    let parsed = parse(
+        "At the beginning of each player's upkeep, that player chooses a color. Until end of turn, lands tapped for mana produce mana of the chosen color instead of any other color.",
+        "Hall of Gemstone",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::Choose {
+        chooser,
+        choice_type: ChoiceType::Color { .. },
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a color choice, got {:?}", execute.effect);
+    };
+    assert_eq!(chooser, &ControllerRef::ScopedPlayer);
+    let install = execute.sub_ability.as_deref().expect("install clause");
+    assert_eq!(install.duration, Some(Duration::UntilEndOfTurn));
+    let Effect::AddTargetReplacement {
+        replacement,
+        target: TargetFilter::None,
+    } = &*install.effect
+    else {
+        panic!("expected a floating replacement, got {:?}", install.effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::ProduceMana);
+    assert_eq!(
+        replacement.mana_modification,
+        Some(ManaModification::ReplaceWithChosenColor {
+            replaces: ReplacedMana::AnyColor
+        })
+    );
+    assert_eq!(
+        replacement.mana_replacement_scope,
+        ManaReplacementScope::TappedForMana
+    );
+}
+
+#[test]
+fn land_mana_rewrite_instead_of_any_other_type_covers_colorless() {
+    use crate::types::ability::{ManaModification, ReplacedMana};
+    let parsed = parse(
+        "At the beginning of your upkeep, choose a color. Until end of turn, lands tapped for mana produce mana of the chosen color instead of any other type.",
+        "Test Hall",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let install = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .and_then(|e| e.sub_ability.as_deref())
+        .expect("install clause");
+    let Effect::AddTargetReplacement { replacement, .. } = &*install.effect else {
+        panic!("expected a floating replacement, got {:?}", install.effect);
+    };
+    assert_eq!(
+        replacement.mana_modification,
+        Some(ManaModification::ReplaceWithChosenColor {
+            replaces: ReplacedMana::AnyType
+        })
+    );
+}

@@ -5853,6 +5853,50 @@ fn parse_token_creation_replacement_effect(lower: &str) -> Option<Effect> {
     })
 }
 
+/// The replacement-installing effect clauses a resolving ability can carry
+/// without a target: token creation (Kaya, Geist Hunter) and mana production
+/// (Hall of Gemstone). One dispatch entry for both keeps the clause dispatcher's
+/// frame unchanged.
+#[inline(never)]
+fn parse_floating_replacement_effect(lower: &str) -> Option<Effect> {
+    parse_token_creation_replacement_effect(lower).or_else(|| parse_land_mana_rewrite_effect(lower))
+}
+
+/// CR 106.12 + CR 614.1a: "lands tapped for mana produce mana of the chosen
+/// color instead of any other color" (Hall of Gemstone) — a floating
+/// mana-production replacement over every land's tapped-for-mana production.
+/// "Instead of any other color" rewrites only colored mana (CR 106.1a), so
+/// colorless mana is unaffected; "instead of any other type" rewrites every type
+/// (CR 106.1b). The chosen color is the one chosen earlier in this resolution,
+/// frozen when the replacement is installed. The clause's "until end of turn"
+/// is the ability's duration, which the install stamps as the expiry.
+fn parse_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
+    use crate::types::ability::{ManaModification, ManaReplacementScope, ReplacedMana};
+    let (rest, (_, _, replaces, _)) = (
+        tag::<_, _, OracleError<'_>>("lands tapped for mana produce "),
+        tag("mana of the chosen color instead of any other "),
+        alt((
+            value(ReplacedMana::AnyColor, tag("color")),
+            value(ReplacedMana::AnyType, tag("type")),
+        )),
+        opt(tag(".")),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let replacement = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+        .mana_modification(ManaModification::ReplaceWithChosenColor { replaces })
+        .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+        .valid_card(TargetFilter::Typed(TypedFilter::land()))
+        .description(lower.trim().to_string());
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::None,
+    })
+}
+
 pub(crate) fn parse_optional_period_and_end(input: &str) -> Option<()> {
     let (rest, _) = nom::combinator::opt(tag::<_, _, OracleError<'_>>("."))
         .parse(input)
@@ -15438,7 +15482,10 @@ fn parse_effect_clause_inner_with_damage_context(
     // (Kaya, Geist Hunter −2) installs a floating until-EOT token-creation
     // replacement. Routed here beside the other replacement-installing effect
     // helpers, before the generic clause dispatch / Unimplemented fallback.
-    if let Some(effect) = parse_token_creation_replacement_effect(&lower) {
+    // CR 614.1a + CR 106.1a: Hall of Gemstone's "Until end of turn, lands tapped
+    // for mana produce mana of the chosen color instead of any other color"
+    // installs a floating mana-production replacement the same way.
+    if let Some(effect) = parse_floating_replacement_effect(&lower) {
         return parsed_clause(effect);
     }
     // CR 614.1a + CR 614.12 + CR 707.2: Mystic Reflection-style resolving-spell
