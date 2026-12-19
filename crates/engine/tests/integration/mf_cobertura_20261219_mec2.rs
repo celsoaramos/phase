@@ -346,3 +346,112 @@ fn ordinary_commander_still_owes_mana_tax() {
     );
     assert_eq!(life, 40);
 }
+
+// ---------------------------------------------------------------------------
+// Hulking Metamorph
+// ---------------------------------------------------------------------------
+
+const HULKING_METAMORPH: &str = "You may have this creature enter as a copy of an artifact or creature you control, except it's an artifact creature in addition to its other types, and its power and toughness are equal to this creature's power and toughness.";
+
+/// P0 conjura Hulking Metamorph (normal ou protótipo {2}{U}{U} — 3/3) com um
+/// Urso 2/2 no campo e aceita (ou recusa) a cópia. Devolve nome, P/T e se é
+/// artefato.
+fn hulking_metamorph(prototype: bool, accept: bool) -> (String, Option<i32>, Option<i32>, bool) {
+    use engine::types::actions::AlternativeCastDecision;
+    use engine::types::game_state::CastingVariant;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Island", "Island"]);
+    s.with_library_top(P1, &["Forest", "Forest"]);
+    s.add_creature(P0, "Urso", 2, 2);
+    let metamorph = {
+        let mut b =
+            s.add_creature_to_hand_from_oracle(P0, "Hulking Metamorph", 7, 7, HULKING_METAMORPH);
+        b.as_artifact_creature()
+            .with_subtypes(vec!["Shapeshifter"])
+            .with_keyword(Keyword::Prototype {
+                cost: ManaCost::Cost {
+                    shards: vec![ManaCostShard::Blue, ManaCostShard::Blue],
+                    generic: 2,
+                },
+                power: Some(3),
+                toughness: Some(3),
+            })
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: 0,
+            });
+        b.id()
+    };
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        P0,
+        &[
+            ManaType::Blue,
+            ManaType::Blue,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
+    let (variant, decision) = if prototype {
+        (
+            CastingVariant::Prototype,
+            AlternativeCastDecision::Alternative,
+        )
+    } else {
+        (CastingVariant::Normal, AlternativeCastDecision::Normal)
+    };
+    let _ = runner
+        .cast(metamorph)
+        .casting_variant(variant)
+        .alternative_cast(decision)
+        .commit();
+    drive(&mut runner, |_, actions| {
+        actions
+            .iter()
+            .find(|a| match a {
+                GameAction::ChooseReplacement { index } => (*index == 0) == accept,
+                _ => false,
+            })
+            .cloned()
+    });
+    let obj = &runner.state().objects[&metamorph];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    (
+        obj.name.clone(),
+        obj.power,
+        obj.toughness,
+        obj.card_types.core_types.contains(&CoreType::Artifact),
+    )
+}
+
+/// CR 707.9b: copiando o Urso 2/2, o Metamorph vira Urso artefato com o P/T
+/// dele mesmo, 7/7.
+#[test]
+fn hulking_metamorph_copies_but_keeps_its_own_size() {
+    assert_eq!(
+        hulking_metamorph(false, true),
+        ("Urso".to_string(), Some(7), Some(7), true)
+    );
+}
+
+/// CR 718.3b + CR 707.9b: conjurado como protótipo, a cópia fica com o P/T do
+/// protótipo, 3/3.
+#[test]
+fn prototyped_hulking_metamorph_copies_as_three_three() {
+    assert_eq!(
+        hulking_metamorph(true, true),
+        ("Urso".to_string(), Some(3), Some(3), true)
+    );
+}
+
+/// Controle: recusando a cópia, entra como ele mesmo.
+#[test]
+fn hulking_metamorph_declined_enters_as_itself() {
+    assert_eq!(
+        hulking_metamorph(false, false),
+        ("Hulking Metamorph".to_string(), Some(7), Some(7), true)
+    );
+}

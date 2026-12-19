@@ -313,6 +313,9 @@ pub(crate) fn parse_except_body<'a>(
     if let Some((rest, mods)) = parse_subject_pt_only(input) {
         return Some((rest, mods));
     }
+    if let Some((rest, mods)) = parse_pt_equal_to_own_pt(input) {
+        return Some((rest, mods));
+    }
     if let Some((rest, mods)) = parse_pt_equal_to_quantity(input, ctx) {
         return Some((rest, mods));
     }
@@ -648,6 +651,43 @@ fn parse_pt_equal_to_quantity<'a>(
     };
     let (_, ()) = peek(parse_body_end).parse(rest).ok()?;
     Some((rest, vec![build(quantity)]))
+}
+
+/// CR 707.9b + CR 718.3b: "its power and toughness are equal to this
+/// creature's power and toughness" (Hulking Metamorph) — the copy keeps the
+/// copying object's own power and toughness, read as the copy is made (its
+/// prototype values when it was cast prototyped).
+#[inline(never)]
+fn parse_pt_equal_to_own_pt(input: &str) -> Option<(&str, Vec<ContinuousModification>)> {
+    let (rest, _) = (
+        parse_possessive_subject,
+        tag::<_, _, OracleError<'_>>(" power and toughness are equal to "),
+        alt((tag("~'s"), tag("this creature's"), tag("this permanent's"))),
+        tag(" power and toughness"),
+    )
+        .parse(input)
+        .ok()?;
+    let (_, ()) = peek(parse_body_end).parse(rest).ok()?;
+    Some((
+        rest,
+        vec![
+            ContinuousModification::SetPowerDynamic {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope: ObjectScope::Source,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                    },
+                },
+            },
+            ContinuousModification::SetToughnessDynamic {
+                value: QuantityExpr::Ref {
+                    qty: QuantityRef::Toughness {
+                        scope: ObjectScope::Source,
+                    },
+                },
+            },
+        ],
+    ))
 }
 
 /// The end of one copy exception body: a body separator, a sentence
