@@ -22487,22 +22487,38 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
         return Some(result);
     }
 
-    // CR 700.4 + CR 120.1: "a creature dealt damage by ~ this turn dies"
+    // CR 700.4 + CR 120.1: "a creature dealt damage by <source> this turn dies"
     // This is a death trigger gated on the dying creature having received damage from
-    // the trigger source during the current turn. Maps to ChangesZone (dies) with
-    // a DealtDamageBySourceThisTurn condition.
-    for prefix in [
-        "whenever a creature dealt damage by ~ this turn dies",
-        "when a creature dealt damage by ~ this turn dies",
-    ] {
-        if tag::<_, _, OracleError<'_>>(prefix).parse(lower).is_ok() {
-            let mut def = make_base();
-            def.mode = TriggerMode::ChangesZone;
-            def.origin = Some(Zone::Battlefield);
-            def.destination = Some(Zone::Graveyard);
-            def.valid_card = Some(TargetFilter::Typed(TypedFilter::creature()));
-            def.condition = Some(TriggerCondition::DealtDamageBySourceThisTurn);
-            return Some((TriggerMode::ChangesZone, def));
+    // the named source during the current turn. Maps to ChangesZone (dies) with
+    // a damage-history condition: the trigger source itself ("~", Sengir Vampire)
+    // keeps its incarnation-exact `DealtDamageBySourceThisTurn`; any other source
+    // the shared damage-history grammar names — CR 303.4b / CR 301.5a "enchanted
+    // creature" / "equipped creature" (Vampiric Embrace, Scythe of the Wretched) —
+    // is matched through `DealtDamageThisTurnBySource`.
+    if let Ok((rest, _)) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a creature dealt damage by "),
+    )
+        .parse(lower)
+    {
+        if let Some((after_source, source)) =
+            super::oracle_replacement::parse_damage_history_source(rest)
+        {
+            if tag::<_, _, OracleError<'_>>(" this turn dies")
+                .parse(after_source)
+                .is_ok()
+            {
+                let mut def = make_base();
+                def.mode = TriggerMode::ChangesZone;
+                def.origin = Some(Zone::Battlefield);
+                def.destination = Some(Zone::Graveyard);
+                def.valid_card = Some(TargetFilter::Typed(TypedFilter::creature()));
+                def.condition = Some(match source {
+                    TargetFilter::SelfRef => TriggerCondition::DealtDamageBySourceThisTurn,
+                    source => TriggerCondition::DealtDamageThisTurnBySource { source },
+                });
+                return Some((TriggerMode::ChangesZone, def));
+            }
         }
     }
 

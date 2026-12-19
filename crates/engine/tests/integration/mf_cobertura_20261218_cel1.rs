@@ -2538,3 +2538,60 @@ fn elite_arcanist_cannot_pay_less_than_the_defined_x() {
 // battlefield under your control. Attach this Equipment to that creature. /
 // Equip {4}"
 // ---------------------------------------------------------------------------
+
+const SCYTHE_OF_THE_WRETCHED: &str = "Equipped creature gets +2/+2.\nWhenever a creature dealt damage by equipped creature this turn dies, return that card to the battlefield under your control. Attach this Equipment to that creature.\nEquip {4}";
+
+/// O 2/4 de P0 ataca (com a Scythe se `equipped`) e é bloqueado por um 2/2 de
+/// P1, que morre. Devolve (zona do bloqueador, controlador, a Scythe está nele).
+fn scythe_of_the_wretched(equipped: bool) -> (Zone, PlayerId, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let scythe = s
+        .add_artifact_from_oracle(P0, "Scythe of the Wretched", SCYTHE_OF_THE_WRETCHED)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    // 2/4: sem a Scythe, o dano de 2 do bloqueador não o mata (senão o próprio
+    // gatilho o devolveria, pois o bloqueador já equipado lhe causou dano).
+    let bear = s.add_creature(P0, "Urso", 2, 4).id();
+    let blocker = s.add_creature(P1, "Bloqueador", 2, 2).id();
+    let mut runner = s.build();
+    if equipped {
+        engine::game::effects::attach::attach_to(runner.state_mut(), scythe, bear);
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        if runner.waiting_for_kind() == "DeclareBlockers" {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    runner
+        .declare_blockers(&[(blocker, bear)])
+        .expect("bloqueia");
+    runner.combat_damage();
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let obj = &st.objects[&blocker];
+    let attached = st.objects[&scythe].attached_to
+        == Some(engine::game::game_object::AttachTarget::Object(blocker));
+    (obj.zone, obj.controller, attached)
+}
+
+/// CR 700.4 + CR 301.5a: o bloqueador morre do dano do criatura equipada e volta
+/// sob o controle de P0, já com a Scythe.
+#[test]
+fn scythe_of_the_wretched_returns_the_creature_its_wielder_killed() {
+    assert_eq!(scythe_of_the_wretched(true), (Zone::Battlefield, P0, true));
+}
+
+/// Controle: sem a Scythe equipada, o bloqueador morto fica no cemitério.
+#[test]
+fn scythe_of_the_wretched_unequipped_does_nothing() {
+    let (zone, _, attached) = scythe_of_the_wretched(false);
+    assert_eq!(zone, Zone::Graveyard);
+    assert!(!attached);
+}

@@ -1294,10 +1294,17 @@ fn rebind_child_to_forwarded_objects(
     }
     if let Effect::Attach {
         attachment: TargetFilter::OriginalSource,
+        target,
         ..
     } = &child.effect
     {
         // CR 400.7 + CR 701.3a: the moved card is the host, and `OriginalSource` stays a live check of the trigger source's incarnation, so a source that left and returned attaches nothing.
+        // CR 400.7j + CR 608.2c: with no chosen parent target ("return that card to the
+        // battlefield under your control. Attach this Equipment to that creature." —
+        // Scythe of the Wretched), "that creature" is the card this effect just moved.
+        if matches!(target, TargetFilter::ParentTarget) && child.targets.is_empty() {
+            child.push_target(TargetRef::Object(moved[0]));
+        }
     } else if let Effect::Attach { target, .. } = &child.effect {
         let attach_target_is_last_created = matches!(target, TargetFilter::LastCreated);
         // CR 608.2c: ParentTarget hosts inherit an explicit parent

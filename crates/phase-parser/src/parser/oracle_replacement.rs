@@ -9350,7 +9350,11 @@ pub(crate) fn parse_damage_history_source(input: &str) -> Option<(&str, TargetFi
             tag::<_, _, OracleError<'_>>("this creature"),
         ),
         value(TargetFilter::SelfRef, tag("~")),
-        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+        // CR 303.4b + CR 301.5a: the host of the Aura / Equipment source.
+        value(
+            TargetFilter::AttachedTo,
+            alt((tag("enchanted creature"), tag("equipped creature"))),
+        ),
         value(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
             alt((
