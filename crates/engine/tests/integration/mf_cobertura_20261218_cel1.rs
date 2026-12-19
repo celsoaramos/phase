@@ -4669,3 +4669,81 @@ fn sharae_ignores_tapping_your_own_creature() {
         "nenhuma compra"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Say Its Name — "Exile this card and two other cards named Say Its Name from
+// your graveyard: Search your graveyard, hand, and/or library for a card named
+// Altanak, the Thrice-Called and put it onto the battlefield."
+// ---------------------------------------------------------------------------
+
+const SAY_ITS_NAME: &str = "Mill three cards. Then you may return a creature or land card from your graveyard to your hand.\nExile this card and two other cards named Say Its Name from your graveyard: Search your graveyard, hand, and/or library for a card named Altanak, the Thrice-Called and put it onto the battlefield. If you search your library this way, shuffle. Activate only as a sorcery.";
+
+/// CR 701.17a: a mágica mói três e devolve uma criatura moída para a mão.
+#[test]
+fn say_its_name_mills_three_and_returns_a_creature() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["L1", "L2", "L3"]);
+    let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Say Its Name", false, SAY_ITS_NAME)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Say Its Name");
+    drive_preferring(&mut runner, bear);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Hand);
+    assert_eq!(
+        runner.state().players[0].graveyard.len(),
+        3,
+        "dois moídos + a mágica"
+    );
+}
+
+/// P0 tem `copies` cópias de Say Its Name no cemitério e Altanak no grimório.
+/// Devolve (a ativação estava disponível, zona de Altanak, cópias no exílio).
+fn say_its_name_reunion(copies: usize) -> (bool, Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["L1", "L2"]);
+    let altanak = s
+        .add_creature_to_library_top(P0, "Altanak, the Thrice-Called", 9, 9)
+        .id();
+    let first = s
+        .add_spell_to_graveyard(P0, "Say Its Name", false)
+        .from_oracle_text(SAY_ITS_NAME)
+        .id();
+    let mut all = vec![first];
+    for _ in 1..copies {
+        all.push(s.add_spell_to_graveyard(P0, "Say Its Name", false).id());
+    }
+    let mut runner = s.build();
+    let activation = engine::ai_support::legal_actions(runner.state())
+        .into_iter()
+        .find(
+            |a| matches!(a, GameAction::ActivateAbility { source_id, .. } if *source_id == first),
+        );
+    let Some(activation) = activation else {
+        return (false, runner.state().objects[&altanak].zone, 0);
+    };
+    runner.act(activation).expect("ativa do cemitério");
+    drive_preferring(&mut runner, altanak);
+    let exiled = all
+        .iter()
+        .filter(|id| runner.state().objects[id].zone == Zone::Exile)
+        .count();
+    (true, runner.state().objects[&altanak].zone, exiled)
+}
+
+/// CR 601.2b + CR 400.1: com três cópias no cemitério, exilar as três busca
+/// Altanak e o põe no campo.
+#[test]
+fn say_its_name_three_copies_bring_altanak() {
+    assert_eq!(say_its_name_reunion(3), (true, Zone::Battlefield, 3));
+}
+
+/// Controle: com só duas cópias o custo não pode ser pago.
+#[test]
+fn say_its_name_two_copies_cannot_pay() {
+    assert_eq!(say_its_name_reunion(2), (false, Zone::Library, 0));
+}
