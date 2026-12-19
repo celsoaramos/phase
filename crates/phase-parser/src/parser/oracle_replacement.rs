@@ -922,6 +922,8 @@ fn parse_replacement_line_inner(
         || nom_primitives::scan_contains(&lower, "counter would be put on")
         || nom_primitives::scan_contains(&lower, "would put one or more counters")
         || nom_primitives::scan_contains(&lower, "would put a counter")
+        || nom_primitives::scan_at_word_boundaries(&lower, parse_actor_typed_counter_put_head)
+            .is_some()
     {
         if let Some(def) = parse_counter_replacement(&lower, &text) {
             return Some(def);
@@ -16196,7 +16198,31 @@ fn parse_counter_replacement_scope_anchor(input: &str) -> OracleResult<'_, Count
             CounterScopeAnchor::EffectWorded,
             tag("an effect would put a counter on "),
         ),
+        // CR 614.1a + CR 122.6: the actor-worded form naming a counter kind,
+        // "you would put one or more +1/+1 counters on <permanent>" (Prairie
+        // Dog). The actor scope is stamped from "you would put" by the caller;
+        // the placement's cause is not restricted.
+        value(
+            CounterScopeAnchor::Bare,
+            preceded(tag("you "), parse_actor_typed_counter_put_head),
+        ),
     ))
+    .parse(input)
+}
+
+/// CR 122.6: "would put one or more <kind> counters on " / "would put a <kind>
+/// counter on " — the actor-worded counter-placement head that names a counter
+/// kind ("you would put one or more +1/+1 counters on a creature you control").
+fn parse_actor_typed_counter_put_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("would put "),
+            alt((tag("one or more "), tag("a "), tag("an "))),
+            nom_primitives::parse_counter_type_typed,
+            alt((tag(" counters on "), tag(" counter on "))),
+        ),
+    )
     .parse(input)
 }
 
@@ -16209,6 +16235,10 @@ fn parse_counter_replacement_scope_tail(input: &str) -> OracleResult<'_, ()> {
                 tag::<_, _, OracleError<'_>>(", that many"),
                 tag(", twice that many"),
                 tag(", it puts"),
+                // CR 614.1a: the actor-worded instead clause, "…, put that
+                // many plus one +1/+1 counters on it instead" (Prairie Dog).
+                tag(", put that many"),
+                tag(", put twice that many"),
             )),
         ),
     )

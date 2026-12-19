@@ -8236,7 +8236,10 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
     // CR 122.1 + CR 113.6b: "this card is exiled with an egg counter on it"
     // (Darigaaz Reincarnated, All Hallow's Eve) — the exile zone gate plus a
     // counter on the source.
-    let (rest, with_counter) = if !negated && first == Zone::Exile && matches!(condition, StaticCondition::SourceInZone { .. }) {
+    let (rest, with_counter) = if !negated
+        && first == Zone::Exile
+        && matches!(condition, StaticCondition::SourceInZone { .. })
+    {
         opt(delimited(
             (tag(" with "), alt((tag("an "), tag("a ")))),
             super::primitives::parse_counter_type_typed,
@@ -14564,18 +14567,27 @@ pub fn parse_you_draw_this_way_condition(input: &str) -> OracleResult<'_, Abilit
 /// without a library search). Reads the performed-action snapshot the chain carries, the same
 /// `PlayerActionKind::SearchedLibrary` that "each player who searched their library this way"
 /// reads from the per-resolution ledger.
+///
+/// The third-person "they search their library this way" (Auditore Ambush: "Target player
+/// searches their library and/or graveyard …. If they search their library this way, they
+/// shuffle.") names the one searching player of that chain, so it reads whether any player
+/// searched a library in this chain (`PlayerRelation::All`): only "they" searched.
 pub fn parse_you_search_library_this_way_condition(
     input: &str,
 ) -> OracleResult<'_, AbilityCondition> {
-    map(
-        crate::parser::oracle_quantity::parse_you_action_this_way,
-        |action| AbilityCondition::ScopedPlayerMatches {
-            filter: PlayerFilter::PerformedActionThisWay {
-                relation: PlayerRelation::Controller,
-                action,
-            },
-        },
-    )
+    alt((
+        map(
+            crate::parser::oracle_quantity::parse_you_action_this_way,
+            |action| (PlayerRelation::Controller, action),
+        ),
+        value(
+            (PlayerRelation::All, PlayerActionKind::SearchedLibrary),
+            tag("they search their library this way"),
+        ),
+    ))
+    .map(|(relation, action)| AbilityCondition::ScopedPlayerMatches {
+        filter: PlayerFilter::PerformedActionThisWay { relation, action },
+    })
     .parse(input)
 }
 
@@ -29120,8 +29132,9 @@ mod tests {
         );
     }
 
-    /// CR 701.23a + CR 608.2c: only the controller's own "you search your library this way" is
-    /// the guard; the past tense, another player and another zone are not.
+    /// CR 701.23a + CR 608.2c: the controller's own "you search your library this way" and the
+    /// third-person "they search their library this way" are the guard; the past tense, another
+    /// player and another zone are not.
     #[test]
     fn parse_you_search_library_this_way_condition_reads_only_the_controller_search() {
         let (rest, condition) =
@@ -29137,11 +29150,24 @@ mod tests {
                 },
             }
         );
+        // The third-person guard (Auditore Ambush) reads the chain's one searcher.
+        let (rest, condition) =
+            parse_you_search_library_this_way_condition("they search their library this way")
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            condition,
+            AbilityCondition::ScopedPlayerMatches {
+                filter: PlayerFilter::PerformedActionThisWay {
+                    relation: PlayerRelation::All,
+                    action: PlayerActionKind::SearchedLibrary,
+                },
+            }
+        );
         for text in [
             "you searched your library this way",
             "an opponent searches their library this way",
             "you search your graveyard this way",
-            "they search their library this way",
             "you search a library this way",
             "you draw a card this way",
             "you search your library",

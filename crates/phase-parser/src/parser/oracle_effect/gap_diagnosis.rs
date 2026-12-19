@@ -1196,9 +1196,9 @@ mod tests {
     #[test]
     fn a_rejected_trailing_guard_is_a_condition_gap() {
         assert_eq!(
-            diagnose_clause_gap("turn it face up if it's face down"),
+            diagnose_clause_gap("turn it face up if it's bearing a tiny hat"),
             ClauseGap::Condition {
-                guard: "it's face down".to_string()
+                guard: "it's bearing a tiny hat".to_string()
             }
         );
     }

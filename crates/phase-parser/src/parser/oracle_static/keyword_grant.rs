@@ -1416,6 +1416,26 @@ fn parse_isnt_a_core_type(lower: &str) -> Option<CoreType> {
         .and_then(|(_, clause)| predicate(clause).ok().map(|(_, ct)| ct))
 }
 
+/// CR 205.3g + CR 205.3h: Recognize an "isn't a/an <attachment subtype>"
+/// predicate — the artifact subtypes Equipment, Fortification and Vehicle and
+/// the enchantment subtype Aura — and return the canonical subtype name.
+fn parse_isnt_an_attachment_subtype(lower: &str) -> Option<&'static str> {
+    fn subtype_word(input: &str) -> OracleResult<'_, &'static str> {
+        alt((
+            value("Equipment", tag("equipment")),
+            value("Fortification", tag("fortification")),
+            value("Vehicle", tag("vehicle")),
+            value("Aura", tag("aura")),
+        ))
+        .parse(input)
+    }
+    fn predicate(input: &str) -> OracleResult<'_, &'static str> {
+        preceded(alt((tag("isn't an "), tag("isn't a "))), subtype_word).parse(input)
+    }
+    nom_primitives::scan_split_at_phrase(lower, |i| predicate(i))
+        .and_then(|(_, clause)| predicate(clause).ok().map(|(_, st)| st))
+}
+
 /// CR 305.6 + CR 305.7 + CR 205.3i: Recognize a "gain all basic land types" /
 /// "gain all land types" predicate (and the `has`/`have`/`are`/`is` copula
 /// variants) and map it to the matching all-land-type continuous modification.
@@ -1674,6 +1694,14 @@ pub(super) fn parse_continuous_modifications_for(
     // so the same removal works as a one-shot continuous effect on a token.
     if let Some(core_type) = parse_isnt_a_core_type(unquoted_tp.lower) {
         modifications.push(ContinuousModification::RemoveType { core_type });
+    }
+    // CR 205.3g + CR 205.3h + CR 613.1d: subtype removal — "isn't an
+    // Equipment" (Dancing Sword: "If you do, it isn't an Equipment"), the
+    // subtype twin of the core-type removal above.
+    if let Some(subtype) = parse_isnt_an_attachment_subtype(unquoted_tp.lower) {
+        modifications.push(ContinuousModification::RemoveSubtype {
+            subtype: subtype.to_string(),
+        });
     }
 
     // CR 510.1c: Aura/Equipment-style compound statics can attach the

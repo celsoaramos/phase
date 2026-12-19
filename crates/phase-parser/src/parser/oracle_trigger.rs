@@ -3875,6 +3875,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // trigger condition). Wrap it as `EventTime` so `stack_condition_for_trigger`
     // drops it from the stacked condition, while an intervening "if" composed
     // beside it below is still rechecked as the ability resolves.
+    rebind_state_trigger_event_anaphors(&mut def);
     let head_condition = def.condition.take().map(|head| {
         if def.mode == TriggerMode::StateCondition {
             TriggerCondition::EventTime {
@@ -11593,7 +11594,14 @@ fn parse_event_object_has_alt_cost_keyword_intervening_if(
 /// the single-stat form emits one `PtComparison`. Mirrors the per-stat
 /// slice-map in `nom_filter::parse_pt_comparison` and `parse_combat_alone_props`.
 fn parse_entering_pt_vs_source_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
-    let (rest, _) = tag("if it has greater ").parse(input)?;
+    // CR 603.4 + CR 608.2c: "that creature" is the trigger's subject, the same
+    // entering object as "it" (Evolving Adaptive: "if that creature has greater
+    // power or toughness than this creature").
+    let (rest, _) = (
+        alt((tag("if it "), tag("if that creature "))),
+        tag("has greater "),
+    )
+        .parse(input)?;
     let (rest, stats): (_, &[PtStat]) = alt((
         value(
             &[PtStat::Power, PtStat::Toughness][..],
@@ -17641,6 +17649,15 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
             parse_type_phrase_folding_with_ctx(after_another, scoped)
         });
         let with_another = add_another_prop(filter);
+        // CR 201.2a: "another creature with the same name" (Pirated Copy's
+        // granted "this creature or another creature with the same name deals
+        // combat damage") — the bare name relation reads the source's name.
+        if let Ok((after_name, ())) = parse_bare_same_name_postnominal(rest.trim_start()) {
+            return (
+                conjoin_filter_property(with_another, FilterProp::SameName),
+                after_name,
+            );
+        }
         return (with_another, rest);
     }
 
@@ -17840,6 +17857,13 @@ fn parse_single_subject<'a>(text: &'a str, ctx: &mut ParseContext) -> (TargetFil
 /// Add FilterProp::Another to a TargetFilter. Distributes into Or branches recursively.
 fn add_another_prop(filter: TargetFilter) -> TargetFilter {
     conjoin_filter_property(filter, FilterProp::Another)
+}
+
+/// CR 201.2a: a bare postnominal "with the same name" (no "as <referent>") on a
+/// trigger subject — the referent is the source named before it. Refuses
+/// "with the same name as …", whose referent `parse_same_name_suffix` owns.
+fn parse_bare_same_name_postnominal(input: &str) -> OracleResult<'_, ()> {
+    value((), terminated(tag("with the same name "), not(tag("as ")))).parse(input)
 }
 
 /// CR 508.1b: the postnominal attacked-player phrase of a trigger subject,
@@ -22596,8 +22620,69 @@ fn try_parse_special_trigger_pattern(lower: &str) -> Option<(TriggerMode, Trigge
     if let Some(result) = try_parse_source_keyword_state_trigger(lower) {
         return Some(result);
     }
+    if let Some(result) = try_parse_source_controlled_by_non_owner_state_trigger(lower) {
+        return Some(result);
+    }
 
     None
+}
+
+/// Fork (MagicFinder) — CR 603.8 + CR 108.3 + CR 108.4: "when a player other
+/// than ~'s owner controls it" (Bronze Bombshell) — a state trigger that holds
+/// while the source's controller is not its owner. The source filter is "not
+/// owned by its controller"; the effect is expected to be self-limiting (it
+/// removes the source), like the other source state triggers.
+fn try_parse_source_controlled_by_non_owner_state_trigger(
+    lower: &str,
+) -> Option<(TriggerMode, TriggerDefinition)> {
+    let (rest, _) = (
+        alt((tag::<_, _, OracleError<'_>>("whenever "), tag("when "))),
+        tag("a player other than "),
+        alt((tag("~'s owner"), tag("its owner"))),
+        tag(" controls "),
+        alt((tag("it"), tag("~"))),
+    )
+        .parse(lower)
+        .ok()?;
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let mut def = make_base();
+    def.mode = TriggerMode::StateCondition;
+    def.condition = Some(TriggerCondition::SourceMatchesFilter {
+        filter: TargetFilter::Not {
+            filter: Box::new(TargetFilter::Typed(TypedFilter::default().properties(
+                vec![FilterProp::Owned {
+                    controller: ControllerRef::You,
+                }],
+            ))),
+        },
+    });
+    def.valid_card = Some(TargetFilter::SelfRef);
+    Some((TriggerMode::StateCondition, def))
+}
+
+/// CR 603.8: a state trigger has no triggering event, so the event anaphors of
+/// its effect name the source itself ("it") and the player its condition
+/// names, who controls the source and so the ability (CR 603.3a; Bronze
+/// Bombshell's "that player sacrifices it … deals 7 damage to the player").
+fn rebind_state_trigger_event_anaphors(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::StateCondition {
+        return;
+    }
+    let Some(execute) = def.execute.as_deref_mut() else {
+        return;
+    };
+    let _ = crate::types::ability_visit::effects_mut::visit_ability_def(execute, &mut |effect| {
+        if let Some(target) = effect.target_filter_mut() {
+            match target {
+                TargetFilter::TriggeringSource => *target = TargetFilter::SelfRef,
+                TargetFilter::TriggeringPlayer => *target = TargetFilter::Controller,
+                _ => {}
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    });
 }
 
 /// Fork (MagicFinder) — CR 603.8: "when ~ has <keyword>" (Floodgate: "When this
@@ -24226,15 +24311,22 @@ fn parse_enchanted_controller_phrase(input: &str) -> OracleResult<'_, ()> {
 /// Parse phase triggers: "At the beginning of your upkeep/end step/combat/draw step"
 fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinition)> {
     // CR 511.2: "at end of combat" triggers as the end of combat step begins.
-    if let Ok((rest, ())) = alt((
-        value((), tag::<_, _, OracleError<'_>>("at end of combat")),
-        value((), tag("at the end of combat")),
+    // CR 500.8 + CR 511.2: "at the end of the first combat phase" (Zariel's
+    // emblem) is the end of combat step of the turn's first combat phase only;
+    // an additional combat phase does not trigger it again.
+    if let Ok((rest, first_combat_only)) = alt((
+        value(false, tag::<_, _, OracleError<'_>>("at end of combat")),
+        value(false, tag("at the end of combat")),
+        value(true, tag("at the end of the first combat phase")),
     ))
     .parse(lower)
     {
         let mut def = make_base();
         def.mode = TriggerMode::Phase;
         def.phase = Some(Phase::EndCombat);
+        if first_combat_only {
+            def.condition = Some(TriggerCondition::FirstCombatPhaseOfTurn);
+        }
         // CR 511.2: "on your turn" restricts to active player's combat.
         let rest = rest.trim();
         if alt((

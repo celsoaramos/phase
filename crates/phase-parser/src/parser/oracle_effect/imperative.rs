@@ -2159,7 +2159,7 @@ fn apply_actor_default(filter: &mut TargetFilter, ctx: &mut ParseContext) {
 /// what to sacrifice; it is not part of the sacrificed-object filter. Preserve
 /// trailing relative clauses so `parse_target` can consume predicates like
 /// "that shares a card type with it".
-fn strip_sacrifice_choice_marker(target_text: &str) -> String {
+pub(super) fn strip_sacrifice_choice_marker(target_text: &str) -> String {
     let lower = target_text.to_lowercase();
 
     if let Some((_, rest)) = nom_on_lower(target_text, &lower, |input| {

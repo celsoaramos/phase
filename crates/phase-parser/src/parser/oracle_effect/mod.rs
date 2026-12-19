@@ -6169,6 +6169,48 @@ fn try_parse_global_damage_modification_replacement(text: &str) -> Option<Effect
     })
 }
 
+/// CR 614.1a + CR 122.6 + CR 611.2a: Recognize a resolution-created
+/// counter-placement modification — "if <actor> would put one or more <kind>
+/// counters on <permanent>, put that many plus N … instead" or "… twice that
+/// many …" arriving inside a duration shell ("Until end of turn, …" — Prairie
+/// Dog's activated ability) — and lift it to an
+/// `Effect::AddTargetReplacement { target: None }`, a floating replacement that
+/// modifies every matching placement until it expires.
+///
+/// `parse_replacement_line` is the single authority for the sentence (the same
+/// lowering the printed static form gets — Hardened Scales, Branching Evolution);
+/// the shape gate accepts only an `AddCounter` replacement with a quantity
+/// modification, so no other replacement class is claimed here. The duration
+/// was peeled upstream (`strip_leading_duration`) and is re-attached to the
+/// ability; the install resolver derives `expiry` from it, so `expiry` stays
+/// unset. Without a stated duration the sentence is not this class: a printed
+/// sentence routes at document level as a static replacement, and the same
+/// sentence quoted inside a grant is that grant's static text (CR 611.2a reads
+/// only a duration-bound effect here), so the lift fails closed.
+fn try_parse_global_counter_modification_replacement(
+    text: &str,
+    stated_duration: Option<&Duration>,
+) -> Option<Effect> {
+    use super::oracle_replacement::parse_replacement_line;
+    stated_duration?;
+    let lower = text.to_lowercase();
+    // Structural nom prefix gate; the parse itself is delegated below.
+    tag::<_, _, OracleError<'_>>("if ")
+        .parse(lower.as_str())
+        .ok()?;
+    let replacement = parse_replacement_line(text, "")?;
+    if replacement.event != ReplacementEvent::AddCounter
+        || replacement.quantity_modification.is_none()
+        || replacement.execute.is_some()
+    {
+        return None;
+    }
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::None,
+    })
+}
+
 /// CR 614.1a + CR 514.2 + CR 611.2c: Recognize the one-shot spell/trigger form
 /// of the life-floor damage replacement — "damage that would reduce your life
 /// total to less than N reduces it to N instead" (Angel's Grace, Angel of
@@ -15485,6 +15527,14 @@ fn parse_effect_clause_inner_with_damage_context(
     // player..." form above — this lifts the entire replacement to the
     // global pending_damage_replacements with no per-target binding.
     if let Some(effect) = try_parse_global_damage_modification_replacement(text) {
+        return parsed_clause(effect);
+    }
+    // CR 614.1a + CR 122.6 + CR 611.2a: the counter-placement sibling, "until
+    // end of turn, if you would put one or more +1/+1 counters on a creature
+    // you control, put that many plus one … instead" (Prairie Dog).
+    if let Some(effect) =
+        try_parse_global_counter_modification_replacement(text, ctx.stated_clause_duration.as_ref())
+    {
         return parsed_clause(effect);
     }
     // CR 111.2 + CR 614.1a: Crafty-Cutpurse-class token controller redirect.
@@ -35405,6 +35455,36 @@ fn prior_clause_granter_referent(clauses: &[ClauseIr]) -> Option<ObjectScope> {
 /// your next turn." — and Nahiri, the Harbinger's −8 ("… then shuffle. It
 /// gains haste.") grant to the found card, not to the spell or the planeswalker.
 /// A shuffle that closes no search still stops the walk.
+/// CR 608.2c: whether `cond` is a present-tense gate on the very referent the
+/// `ParentTarget` carrier clause `clause` acts on ("untap it if it's tapped",
+/// "turn it face up if it's face down"), affirmative or negated. Such a gate
+/// tests that referent and introduces no other object.
+fn gates_its_own_parent_referent(clause: &ClauseIr, cond: &AbilityCondition) -> bool {
+    let cond = match cond {
+        AbilityCondition::Not { condition } => condition.as_ref(),
+        other => other,
+    };
+    matches!(
+        cond,
+        AbilityCondition::TargetMatchesFilter {
+            use_lki: false,
+            subject_slot: None,
+            subject: ObjectScope::Target,
+            ..
+        }
+    ) && (matches!(
+        clause.parsed.effect.target_filter(),
+        Some(TargetFilter::ParentTarget)
+    ) || matches!(
+        // `Effect::target_filter` does not expose a turn-face-up's object (it is
+        // no stack target), so the anaphoric carrier is matched directly.
+        clause.parsed.effect,
+        Effect::TurnFaceUp {
+            target: TargetFilter::ParentTarget
+        }
+    ))
+}
+
 fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: bool) -> bool {
     // CR 608.2c: An `Otherwise` else-branch anaphor ("... and it's a 3/3 Robot ...")
     // binds to the referent that was in scope BEFORE the paired conditional it is the
@@ -35429,7 +35509,13 @@ fn chain_has_prior_typed_referent(clauses: &[ClauseIr], skip_first_conditional: 
     let mut skipped_conditional = false;
     for (index, prev) in clauses.iter().enumerate().rev() {
         if let Some(cond) = prev.condition.as_ref() {
-            if skip_first_conditional && !skipped_conditional {
+            if gates_its_own_parent_referent(prev, cond) {
+                // CR 608.2c: "Turn it face up if it's face down. Then it deals
+                // damage …" — the gate only tests the referent the clause already
+                // acts on, so the referent stays in scope whether or not the
+                // gated instruction is performed; the walk steps over it to the
+                // referent's introducer.
+            } else if skip_first_conditional && !skipped_conditional {
                 skipped_conditional = true;
             } else if !cond.has_when_you_do_marker()
                 && !cond.is_affirmative_reflexive_gate()
@@ -70838,8 +70924,11 @@ mod additional_phase_recipient_subject_tests {
     use crate::types::triggers::TriggerMode;
     use crate::types::zones::Zone;
 
+    /// CR 500.8 + CR 511.2 + CR 114.4: the emblem's "at the end of the first
+    /// combat phase on your turn" reads as an end-of-combat phase trigger gated
+    /// to the turn's first combat phase and its controller's turn.
     #[test]
-    fn zariel_full_oracle_keeps_unsupported_timing_inside_emblem() {
+    fn zariel_full_oracle_emblem_reads_the_first_combat_end() {
         let text = "+1: Creatures you control get +1/+0 and gain haste until end of turn.\n0: Create a 1/1 red Devil creature token with \"When this token dies, it deals 1 damage to any target.\"\n−6: You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"";
         let parsed = parse_oracle_text(
             text,
@@ -70854,13 +70943,21 @@ mod additional_phase_recipient_subject_tests {
             .iter()
             .find(|def| def.cost == Some(AbilityCost::Loyalty { amount: -6 }))
             .expect("the full Oracle text reaches the −6 loyalty activation");
+        let Effect::CreateEmblem { statics, triggers } = &*ultimate.effect else {
+            panic!("the −6 creates an emblem, got {:?}", ultimate.effect);
+        };
+        assert!(statics.is_empty());
+        let [trigger] = triggers.as_slice() else {
+            panic!("one emblem trigger, got {triggers:?}");
+        };
+        assert_eq!(trigger.mode, TriggerMode::Phase);
+        assert_eq!(trigger.phase, Some(Phase::EndCombat));
+        assert_eq!(trigger.trigger_zones, vec![Zone::Command]);
         assert_eq!(
-            *ultimate.effect,
-            Effect::unimplemented(
-                "emblem_creation",
-                "You get an emblem with \"At the end of the first combat phase on your turn, untap target creature you control. After this phase, there is an additional combat phase.\"",
-            ),
+            trigger.condition,
+            Some(crate::types::ability::TriggerCondition::FirstCombatPhaseOfTurn)
         );
+        assert!(trigger.constraint.is_some(), "on your turn");
         assert!(ultimate.sub_ability.is_none() && ultimate.else_ability.is_none());
         assert!(parsed.triggers.is_empty());
     }

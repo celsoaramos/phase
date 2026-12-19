@@ -39879,14 +39879,19 @@ fn scoped_player_matches_filter(
         // the printed controller (Travel Through Caradhras: each Redhorn ballot searches the
         // spell controller's library, and the guard asks whether THAT player searched).
         // Only the `Controller` relation is emitted for this guard.
-        PlayerFilter::PerformedActionThisWay { relation, action } => {
-            crate::game::players::matches_relation(state, controller, controller, *relation)
-                && ability
-                    .context
-                    .performed_actions_this_way
-                    .iter()
-                    .any(|recorded| *recorded == (controller, *action))
-        }
+        // CR 608.2c + CR 701.23a: "if you search your library this way" reads the
+        // printed controller's own search (`Controller`); the third-person "if they
+        // search their library this way" (Auditore Ambush) reads the one searching
+        // player of the chain (`All`). Either way the recorded searcher must stand
+        // in `relation` to the printed controller.
+        PlayerFilter::PerformedActionThisWay { relation, action } => ability
+            .context
+            .performed_actions_this_way
+            .iter()
+            .any(|(player, recorded)| {
+                recorded == action
+                    && crate::game::players::matches_relation(state, *player, controller, *relation)
+            }),
         // Set-valued / event-context / aggregate variants: not used by
         // decline-tail today. Fail closed (mirrors the
         // `TriggerCondition::DuringPlayersTurn` fallthrough pattern).

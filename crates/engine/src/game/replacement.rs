@@ -6562,11 +6562,11 @@ fn add_counter_applier(
     _events: &mut Vec<GameEvent>,
 ) -> ApplyResult {
     use crate::types::ability::QuantityModification;
-    let modification = state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.quantity_modification.clone());
+    // CR 614.1a + CR 611.2c: an object's replacement or a floating one
+    // (the `ObjectId(0)` sentinel — Prairie Dog's "until end of turn, if you
+    // would put … counters …") — both modify the placement.
+    let modification =
+        replacement_choice_definition(state, rid).and_then(|def| def.quantity_modification.clone());
     let Some(modification) = modification else {
         return ApplyResult::Modified(event);
     };
@@ -10307,6 +10307,201 @@ pub(crate) fn replacement_rolls_as_it_enters(def: &ReplacementDefinition) -> boo
         && def.execute.as_deref().is_some_and(rolls)
 }
 
+/// CR 614.1a + CR 122.1 + CR 122.6: whether a counter replacement reaches this
+/// counter event — the placement's object or player scope (`valid_player`,
+/// relative to `reference_player` along `counter_replacement_subject`) and the
+/// named counter kind (`counter_match`). `reference_player` is the
+/// replacement's controller: the live controller of an object's replacement,
+/// or the installing player latched on a floating one (CR 611.2c). Events
+/// other than counter placement or removal pass untouched.
+fn counter_replacement_scope_matches(
+    repl_def: &ReplacementDefinition,
+    event: &ProposedEvent,
+    state: &GameState,
+    reference_player: PlayerId,
+) -> bool {
+    if let ProposedEvent::AddCounter { placement, .. } = event {
+        // CR 109.2 + CR 110.1 (issue #8795): a counter replacement that carries
+        // no `valid_card` describes its object as a permanent — "on a permanent
+        // or player" (Vorinclex, Halving Season, Innkeeper's Talent), "a
+        // permanent you control" (Doc Samson), "a permanent your team controls"
+        // (Pir), "on ~" (Mowu); MEASURED over `card-data.json`, every corpus
+        // `AddCounter` replacement without a `valid_card` that names an object
+        // reads so (Solemnity's "Players can't get counters" names none). Like the
+        // typed-`valid_card` gate in `replacement_valid_card_matches`, it does
+        // not reach a card outside the battlefield: Delay's three time counters
+        // under the countered spell's controller's Vorinclex stay three, not
+        // six (or one under the counter's controller's). A placement on a
+        // player has no object and is untouched.
+        if repl_def.valid_card.is_none()
+            && placement
+                .object_id()
+                .and_then(|id| state.objects.get(&id))
+                .is_some_and(|affected| affected.zone != Zone::Battlefield)
+        {
+            return false;
+        }
+        // CR 614.1a: `valid_player` is a *relative* scope; the subject axis selects
+        // whom it is relative to. Actor-scoped replacements (Vorinclex/Halving
+        // Season — "If you/an opponent would put …") compare against
+        // `CounterPlacement::actor` (who puts the counters), per the official
+        // Vorinclex ruling. Recipient-scoped replacements (the default) compare
+        // against the affected player / affected permanent's controller.
+        use crate::types::ability::CounterReplacementSubject;
+        if placement.player_id().is_some() {
+            // CR 614.1a: player-counter replacements require an explicit player scope.
+            let Some(valid_player) = &repl_def.valid_player else {
+                return false;
+            };
+            let scope_player = match repl_def.counter_replacement_subject {
+                CounterReplacementSubject::Actor => placement.actor(),
+                CounterReplacementSubject::Recipient
+                | CounterReplacementSubject::PlayerRecipient => placement
+                    .player_id()
+                    .expect("CounterPlacement::player_id is Some for player counter events"),
+            };
+            let player_ok = match valid_player {
+                crate::types::ability::ReplacementPlayerScope::Opponent => {
+                    scope_player != reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::You => {
+                    scope_player == reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+            };
+            if !player_ok {
+                return false;
+            }
+        } else if let Some(valid_player) = &repl_def.valid_player {
+            // CR 614.1a: quantity-modifying counter replacements may scope by
+            // the affected permanent's controller (recipient) or, for
+            // actor-scoped replacements, by the player putting the counters.
+            // The quantity-mod guard is preserved verbatim: a prevention
+            // replacement (Solemnity — no `quantity_modification`) still returns
+            // false here, matching pre-existing behavior.
+            if !matches!(
+                repl_def.quantity_modification,
+                Some(
+                    QuantityModification::Times { .. }
+                        | QuantityModification::Half
+                        | QuantityModification::Plus { .. }
+                        | QuantityModification::Minus { .. }
+                )
+            ) {
+                return false;
+            }
+            let Some(object_id) = placement.object_id() else {
+                return false;
+            };
+            let scope_player = match repl_def.counter_replacement_subject {
+                // CR 122.1: counters put on a permanent are not counters a
+                // player gets.
+                CounterReplacementSubject::PlayerRecipient => return false,
+                CounterReplacementSubject::Actor => placement.actor(),
+                CounterReplacementSubject::Recipient => {
+                    match state.objects.get(&object_id).map(|o| o.controller) {
+                        Some(c) => c,
+                        None => return false,
+                    }
+                }
+            };
+            let player_ok = match valid_player {
+                crate::types::ability::ReplacementPlayerScope::Opponent => {
+                    scope_player != reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::You => {
+                    scope_player == reference_player
+                }
+                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
+            };
+            if !player_ok {
+                return false;
+            }
+        }
+    } else if repl_def.event == ReplacementEvent::AddCounter && repl_def.valid_player.is_some() {
+        return false;
+    }
+    // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
+    // to the named counter type.
+    let event_counter_type = match (&repl_def.event, event) {
+        (
+            ReplacementEvent::AddCounter,
+            ProposedEvent::AddCounter {
+                placement:
+                    CounterPlacement::Object {
+                        counter_type: ev_ct,
+                        ..
+                    },
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::AddCounter,
+            ProposedEvent::MoveCounter {
+                stage: CounterMoveStage::Add,
+                counter_type: ev_ct,
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::RemoveCounter,
+            ProposedEvent::RemoveCounter {
+                counter_type: ev_ct,
+                ..
+            },
+        )
+        | (
+            ReplacementEvent::RemoveCounter,
+            ProposedEvent::MoveCounter {
+                stage: CounterMoveStage::Remove,
+                counter_type: ev_ct,
+                ..
+            },
+        ) => Some(ev_ct),
+        _ => None,
+    };
+    if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
+        if !m.matches(ev_ct) {
+            return false;
+        }
+    }
+    // CR 122.1 + CR 614.17: a kind-scoped prohibition on a PLAYER's counters
+    // ("You can't get poison counters." — Melira, Sylvok Outcast) names the kind
+    // by its counter name; a player counter of another kind is not affected.
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Player { counter_kind, .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != counter_kind.to_string() {
+            return false;
+        }
+    }
+    // Fork (MagicFinder) — CR 122.1 + CR 107.14: energy is a player counter
+    // stored apart (`CounterPlacement::Energy`); a kind-scoped replacement of
+    // another kind does not reach it, and an energy-scoped one ("If you would
+    // get one or more {E}" — Izzet Generatorium) does not reach other kinds
+    // (the check above).
+    if let (
+        Some(crate::types::counter::CounterMatch::OfType(kind)),
+        ReplacementEvent::AddCounter,
+        ProposedEvent::AddCounter {
+            placement: CounterPlacement::Energy { .. },
+            ..
+        },
+    ) = (&repl_def.counter_match, &repl_def.event, event)
+    {
+        if kind.as_str() != "energy" {
+            return false;
+        }
+    }
+    true
+}
+
 /// CR 614.12 + CR 613.1f: whether `entrant`, as it would exist on the
 /// battlefield, still has an "As [this] enters, roll …" ability. The entrant is
 /// projected under the controller and face its entry gives it, with the
@@ -10839,105 +11034,9 @@ fn object_replacement_candidate_applies_on_entry_board(
     if !draw_scope_matches_event_stage(repl_def, event) {
         return false;
     }
-    if let ProposedEvent::AddCounter { placement, .. } = event {
-        // CR 109.2 + CR 110.1 (issue #8795): a counter replacement that carries
-        // no `valid_card` describes its object as a permanent — "on a permanent
-        // or player" (Vorinclex, Halving Season, Innkeeper's Talent), "a
-        // permanent you control" (Doc Samson), "a permanent your team controls"
-        // (Pir), "on ~" (Mowu); MEASURED over `card-data.json`, every corpus
-        // `AddCounter` replacement without a `valid_card` that names an object
-        // reads so (Solemnity's "Players can't get counters" names none). Like the
-        // typed-`valid_card` gate in `replacement_valid_card_matches`, it does
-        // not reach a card outside the battlefield: Delay's three time counters
-        // under the countered spell's controller's Vorinclex stay three, not
-        // six (or one under the counter's controller's). A placement on a
-        // player has no object and is untouched.
-        if repl_def.valid_card.is_none()
-            && placement
-                .object_id()
-                .and_then(|id| state.objects.get(&id))
-                .is_some_and(|affected| affected.zone != Zone::Battlefield)
-        {
-            return false;
-        }
-        // CR 614.1a: `valid_player` is a *relative* scope; the subject axis selects
-        // whom it is relative to. Actor-scoped replacements (Vorinclex/Halving
-        // Season — "If you/an opponent would put …") compare against
-        // `CounterPlacement::actor` (who puts the counters), per the official
-        // Vorinclex ruling. Recipient-scoped replacements (the default) compare
-        // against the affected player / affected permanent's controller.
-        use crate::types::ability::CounterReplacementSubject;
-        if placement.player_id().is_some() {
-            // CR 614.1a: player-counter replacements require an explicit player scope.
-            let Some(valid_player) = &repl_def.valid_player else {
-                return false;
-            };
-            let scope_player = match repl_def.counter_replacement_subject {
-                CounterReplacementSubject::Actor => placement.actor(),
-                CounterReplacementSubject::Recipient
-                | CounterReplacementSubject::PlayerRecipient => placement
-                    .player_id()
-                    .expect("CounterPlacement::player_id is Some for player counter events"),
-            };
-            let player_ok = match valid_player {
-                crate::types::ability::ReplacementPlayerScope::Opponent => {
-                    scope_player != obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::You => {
-                    scope_player == obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
-            };
-            if !player_ok {
-                return false;
-            }
-        } else if let Some(valid_player) = &repl_def.valid_player {
-            // CR 614.1a: quantity-modifying counter replacements may scope by
-            // the affected permanent's controller (recipient) or, for
-            // actor-scoped replacements, by the player putting the counters.
-            // The quantity-mod guard is preserved verbatim: a prevention
-            // replacement (Solemnity — no `quantity_modification`) still returns
-            // false here, matching pre-existing behavior.
-            if !matches!(
-                repl_def.quantity_modification,
-                Some(
-                    QuantityModification::Times { .. }
-                        | QuantityModification::Half
-                        | QuantityModification::Plus { .. }
-                        | QuantityModification::Minus { .. }
-                )
-            ) {
-                return false;
-            }
-            let Some(object_id) = placement.object_id() else {
-                return false;
-            };
-            let scope_player = match repl_def.counter_replacement_subject {
-                // CR 122.1: counters put on a permanent are not counters a
-                // player gets.
-                CounterReplacementSubject::PlayerRecipient => return false,
-                CounterReplacementSubject::Actor => placement.actor(),
-                CounterReplacementSubject::Recipient => {
-                    match state.objects.get(&object_id).map(|o| o.controller) {
-                        Some(c) => c,
-                        None => return false,
-                    }
-                }
-            };
-            let player_ok = match valid_player {
-                crate::types::ability::ReplacementPlayerScope::Opponent => {
-                    scope_player != obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::You => {
-                    scope_player == obj.controller
-                }
-                crate::types::ability::ReplacementPlayerScope::AnyPlayer => true,
-            };
-            if !player_ok {
-                return false;
-            }
-        }
-    } else if repl_def.event == ReplacementEvent::AddCounter && repl_def.valid_player.is_some() {
+    // CR 614.1a + CR 122.1: counter-placement scope and kind gates, shared
+    // with the floating-replacement scan.
+    if !counter_replacement_scope_matches(repl_def, event, state, obj.controller) {
         return false;
     }
     if replacement_mode_is_optional(&repl_def.mode)
@@ -10981,85 +11080,6 @@ fn object_replacement_candidate_applies_on_entry_board(
                     return false;
                 }
             }
-        }
-    }
-
-    // CR 122.1a + CR 614.1a: counter-type filters restrict counter replacements
-    // to the named counter type.
-    let event_counter_type = match (&repl_def.event, event) {
-        (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::AddCounter {
-                placement:
-                    CounterPlacement::Object {
-                        counter_type: ev_ct,
-                        ..
-                    },
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::AddCounter,
-            ProposedEvent::MoveCounter {
-                stage: CounterMoveStage::Add,
-                counter_type: ev_ct,
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::RemoveCounter,
-            ProposedEvent::RemoveCounter {
-                counter_type: ev_ct,
-                ..
-            },
-        )
-        | (
-            ReplacementEvent::RemoveCounter,
-            ProposedEvent::MoveCounter {
-                stage: CounterMoveStage::Remove,
-                counter_type: ev_ct,
-                ..
-            },
-        ) => Some(ev_ct),
-        _ => None,
-    };
-    if let (Some(m), Some(ev_ct)) = (&repl_def.counter_match, event_counter_type) {
-        if !m.matches(ev_ct) {
-            return false;
-        }
-    }
-    // CR 122.1 + CR 614.17: a kind-scoped prohibition on a PLAYER's counters
-    // ("You can't get poison counters." — Melira, Sylvok Outcast) names the kind
-    // by its counter name; a player counter of another kind is not affected.
-    if let (
-        Some(crate::types::counter::CounterMatch::OfType(kind)),
-        ReplacementEvent::AddCounter,
-        ProposedEvent::AddCounter {
-            placement: CounterPlacement::Player { counter_kind, .. },
-            ..
-        },
-    ) = (&repl_def.counter_match, &repl_def.event, event)
-    {
-        if kind.as_str() != counter_kind.to_string() {
-            return false;
-        }
-    }
-    // Fork (MagicFinder) — CR 122.1 + CR 107.14: energy is a player counter
-    // stored apart (`CounterPlacement::Energy`); a kind-scoped replacement of
-    // another kind does not reach it, and an energy-scoped one ("If you would
-    // get one or more {E}" — Izzet Generatorium) does not reach other kinds
-    // (the check above).
-    if let (
-        Some(crate::types::counter::CounterMatch::OfType(kind)),
-        ReplacementEvent::AddCounter,
-        ProposedEvent::AddCounter {
-            placement: CounterPlacement::Energy { .. },
-            ..
-        },
-    ) = (&repl_def.counter_match, &repl_def.event, event)
-    {
-        if kind.as_str() != "energy" {
-            return false;
         }
     }
     // CR 614.12 + CR 613.1f: the entrant's own "as [this] enters" roll applies
@@ -12591,6 +12611,13 @@ fn find_applicable_replacements_for_batch(
                         source_controller,
                         state,
                     ) {
+                        continue;
+                    }
+                    // CR 614.1a + CR 122.6: a floating counter replacement
+                    // reads the same scope and kind gates as an object's,
+                    // relative to its installing player.
+                    if !counter_replacement_scope_matches(repl_def, event, state, source_controller)
+                    {
                         continue;
                     }
                 }
