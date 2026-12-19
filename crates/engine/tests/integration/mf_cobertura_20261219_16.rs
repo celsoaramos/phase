@@ -321,3 +321,91 @@ fn creeping_renaissance_choosing_land_leaves_the_creature() {
     let (_, bear, land, bolt) = creeping_renaissance("Land");
     assert_eq!((bear, land, bolt), (Zone::Graveyard, Zone::Hand, Zone::Graveyard));
 }
+
+// ---------------------------------------------------------------------------
+// Kor Chant / Kor Dirge — "All damage that would be dealt this turn to target
+// creature you control by a source of your choice is dealt to another target
+// creature instead." (CR 611.2a + CR 614.9 + CR 609.7a)
+// ---------------------------------------------------------------------------
+
+const KOR_CHANT: &str = "All damage that would be dealt this turn to target creature you control by a source of your choice is dealt to another target creature instead.";
+
+#[test]
+fn kor_chant_and_kor_dirge_have_no_coverage_gaps() {
+    for name in ["Kor Chant", "Kor Dirge"] {
+        let gaps = gaps_with_subtypes(name, &[], &["Instant"], &[], KOR_CHANT);
+        assert!(gaps.is_empty(), "{name} gaps: {gaps:?}");
+    }
+}
+
+/// P0 conjura Kor Chant: alvo = seu Grizzly Bears (2/2), destino = a Wall of
+/// Stone (0/8) de P1, e escolhe `pick_giant ? Hill Giant : Gray Ogre` (ambos
+/// de P1) como fonte. Depois o urso luta com o Hill Giant (3/3).
+/// Devolve (zona do urso, dano na muralha, dano no gigante).
+fn kor_chant_then_fight(pick_giant: bool) -> (Zone, u32, u32) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let chant = scenario
+        .add_spell_to_hand_from_oracle(P0, "Kor Chant", true, KOR_CHANT)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let fight = scenario
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Prey Upon",
+            false,
+            "Target creature you control fights target creature you don't control.",
+        )
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let bears = scenario.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let giant = scenario.add_creature(P1, "Hill Giant", 3, 3).id();
+    let ogre = scenario.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let wall = scenario.add_creature(P1, "Wall of Stone", 0, 8).id();
+    let mut runner = scenario.build();
+    let cast = runner.cast(chant).target_objects(&[bears, wall]).resolve();
+    let WaitingFor::DamageSourceChoice { options, .. } = cast.final_waiting_for() else {
+        panic!(
+            "Kor Chant must ask for its source, got {:?}",
+            cast.final_waiting_for()
+        );
+    };
+    assert!(options.contains(&giant) && options.contains(&ogre), "{options:?}");
+    let source = if pick_giant { giant } else { ogre };
+    runner
+        .act(GameAction::ChooseDamageSource { source })
+        .expect("choose the source");
+    answer_stack(&mut runner);
+    runner.cast(fight).target_objects(&[bears, giant]).resolve();
+    answer_stack(&mut runner);
+    let s = runner.state();
+    (
+        s.objects[&bears].zone,
+        s.objects[&wall].damage_marked,
+        s.objects[&giant].damage_marked,
+    )
+}
+
+fn answer_stack(runner: &mut GameRunner) {
+    for _ in 0..20 {
+        if matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
+            && !runner.state().stack.is_empty()
+        {
+            runner.act(GameAction::PassPriority).expect("pass");
+        } else {
+            break;
+        }
+    }
+}
+
+#[test]
+fn kor_chant_redirects_the_chosen_source_damage() {
+    // O gigante bate 3 no urso: vai para a muralha; o urso vive e bate 2.
+    assert_eq!(kor_chant_then_fight(true), (Zone::Battlefield, 3, 2));
+}
+
+#[test]
+fn kor_chant_leaves_other_sources_alone() {
+    // Fonte escolhida = o ogro: o dano do gigante fica no urso, que morre.
+    assert_eq!(kor_chant_then_fight(false), (Zone::Graveyard, 0, 2));
+}
