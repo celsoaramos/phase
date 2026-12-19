@@ -636,6 +636,7 @@ fn codie_prepared_spell_cast_copy_of_card_clears_marker() {
             cost: ManaCost::zero(),
             count: None,
             constraint: None,
+            obligation: Default::default(),
         },
         vec![TargetRef::Object(source)],
         ObjectId(99),

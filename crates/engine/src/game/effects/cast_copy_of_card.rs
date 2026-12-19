@@ -405,6 +405,7 @@ mod tests {
         state.objects.get_mut(&source_id).unwrap().cast_occurrence = Some(inherited);
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
@@ -458,6 +459,7 @@ mod tests {
         state.spells_cast_this_game.insert(PlayerId(0), u32::MAX);
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
@@ -518,6 +520,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
@@ -575,6 +578,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
@@ -629,6 +633,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
                 },
@@ -676,6 +681,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(1),
                 },
@@ -726,6 +732,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
@@ -773,6 +780,7 @@ mod tests {
         let mut events = Vec::new();
         let ability = ResolvedAbility::new(
             Effect::CastCopyOfCard {
+                obligation: crate::types::ability::CopyCastObligation::May,
                 target: TargetFilter::None,
                 cost: ManaCost::zero(),
                 count: None,
