@@ -6144,6 +6144,48 @@ fn try_parse_global_damage_modification_replacement(text: &str) -> Option<Effect
     })
 }
 
+/// CR 614.1a + CR 122.6 + CR 611.2a: Recognize a resolution-created
+/// counter-placement modification — "if <actor> would put one or more <kind>
+/// counters on <permanent>, put that many plus N … instead" or "… twice that
+/// many …" arriving inside a duration shell ("Until end of turn, …" — Prairie
+/// Dog's activated ability) — and lift it to an
+/// `Effect::AddTargetReplacement { target: None }`, a floating replacement that
+/// modifies every matching placement until it expires.
+///
+/// `parse_replacement_line` is the single authority for the sentence (the same
+/// lowering the printed static form gets — Hardened Scales, Branching Evolution);
+/// the shape gate accepts only an `AddCounter` replacement with a quantity
+/// modification, so no other replacement class is claimed here. The duration
+/// was peeled upstream (`strip_leading_duration`) and is re-attached to the
+/// ability; the install resolver derives `expiry` from it, so `expiry` stays
+/// unset. Without a stated duration the sentence is not this class: a printed
+/// sentence routes at document level as a static replacement, and the same
+/// sentence quoted inside a grant is that grant's static text (CR 611.2a reads
+/// only a duration-bound effect here), so the lift fails closed.
+fn try_parse_global_counter_modification_replacement(
+    text: &str,
+    stated_duration: Option<&Duration>,
+) -> Option<Effect> {
+    use super::oracle_replacement::parse_replacement_line;
+    stated_duration?;
+    let lower = text.to_lowercase();
+    // Structural nom prefix gate; the parse itself is delegated below.
+    tag::<_, _, OracleError<'_>>("if ")
+        .parse(lower.as_str())
+        .ok()?;
+    let replacement = parse_replacement_line(text, "")?;
+    if replacement.event != ReplacementEvent::AddCounter
+        || replacement.quantity_modification.is_none()
+        || replacement.execute.is_some()
+    {
+        return None;
+    }
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
+        target: TargetFilter::None,
+    })
+}
+
 /// CR 614.1a + CR 514.2 + CR 611.2c: Recognize the one-shot spell/trigger form
 /// of the life-floor damage replacement — "damage that would reduce your life
 /// total to less than N reduces it to N instead" (Angel's Grace, Angel of
@@ -15453,6 +15495,14 @@ fn parse_effect_clause_inner_with_damage_context(
     // player..." form above — this lifts the entire replacement to the
     // global pending_damage_replacements with no per-target binding.
     if let Some(effect) = try_parse_global_damage_modification_replacement(text) {
+        return parsed_clause(effect);
+    }
+    // CR 614.1a + CR 122.6 + CR 611.2a: the counter-placement sibling, "until
+    // end of turn, if you would put one or more +1/+1 counters on a creature
+    // you control, put that many plus one … instead" (Prairie Dog).
+    if let Some(effect) =
+        try_parse_global_counter_modification_replacement(text, ctx.stated_clause_duration.as_ref())
+    {
         return parsed_clause(effect);
     }
     // CR 111.2 + CR 614.1a: Crafty-Cutpurse-class token controller redirect.

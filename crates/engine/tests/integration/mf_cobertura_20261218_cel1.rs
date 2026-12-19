@@ -5714,3 +5714,80 @@ fn dancing_sword_declined_stays_an_equipment() {
     assert_eq!((creature, equipment, construct), (false, true, false));
 }
 
+// ---------------------------------------------------------------------------
+// Prairie Dog — {4}{W}: Until end of turn, if you would put one or more +1/+1
+// counters on a creature you control, put that many plus one +1/+1 counters on
+// it instead.
+// ---------------------------------------------------------------------------
+
+const PRAIRIE_DOG: &str = "Lifelink\nAt the beginning of your end step, if you haven't cast a spell from your hand this turn, put a +1/+1 counter on this creature.\n{4}{W}: Until end of turn, if you would put one or more +1/+1 counters on a creature you control, put that many plus one +1/+1 counters on it instead.";
+
+/// P0 tem Prairie Dog e o Urso; se `activate`, ativa a habilidade. Depois
+/// conjura "Bênção" (um marcador +1/+1 na criatura-alvo) no `target`. Devolve
+/// os marcadores +1/+1 no alvo.
+fn prairie_dog(activate: bool, own_target: bool) -> u32 {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let dog = s
+        .add_creature_from_oracle(P0, "Prairie Dog", 2, 2, PRAIRIE_DOG)
+        .with_subtypes(vec!["Squirrel"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let foe = s.add_creature(P1, "Rival", 2, 2).id();
+    let bless = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Bênção",
+            false,
+            "Put a +1/+1 counter on target creature.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if activate {
+        give_mana(
+            &mut runner,
+            0,
+            &[
+                ManaType::White,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+            ],
+        );
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: dog,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa Prairie Dog");
+        resolve_stack(&mut runner);
+    }
+    let target = if own_target { bear } else { foe };
+    assert!(try_cast(&mut runner, bless), "conjura Bênção");
+    drive_preferring(&mut runner, target);
+    runner.state().objects[&target]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 614.1a + CR 122.6: depois de ativar, um marcador +1/+1 posto numa
+/// criatura de P0 vira dois.
+#[test]
+fn prairie_dog_adds_one_more_plus_one_counter() {
+    assert_eq!(prairie_dog(true, true), 2);
+}
+
+/// Controle: sem ativar, só um marcador; ativado, a criatura do oponente
+/// também recebe só um.
+#[test]
+fn prairie_dog_needs_activation_and_only_helps_your_creatures() {
+    assert_eq!(prairie_dog(false, true), 1);
+    assert_eq!(prairie_dog(true, false), 1);
+}
+
