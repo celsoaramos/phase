@@ -3554,9 +3554,8 @@
   },
   {
    "carta": "Luck Bobblehead",
-   "estado": "bloqueada",
-   "motivo": "\"Roll X six-sided dice\" com X dinâmico não é lido; \"for each even result\" e \"rolled 6 exactly seven times\" precisam do resultado de cada dado, e o motor guarda só um resultado agregado por resolução.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec4",
    "grupo": 33
   },
   {
@@ -3791,9 +3790,8 @@
   },
   {
    "carta": "Celebr-8000",
-   "estado": "bloqueada",
-   "motivo": "\"if you rolled doubles\" (CR 706.5) precisa comparar os resultados de cada dado após a rolagem, que o motor não guarda; e \"for each other result, it gains the indicated ability\" é uma tabela por dado com lista de palavras-chave que o parser não lê.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec4",
    "grupo": 149
   },
   {
@@ -4110,9 +4108,8 @@
   },
   {
    "carta": "Circuits Act",
-   "estado": "bloqueada",
-   "motivo": "rolagem de vários dados sem tabela publica só um resultado agregado (die_result_this_resolution é um único i32); \"for each different result\" precisa guardar o resultado de cada dado na resolução e uma quantidade de resultados distintos.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec4",
    "grupo": 386
   },
   {
@@ -4241,8 +4238,8 @@
   {
    "carta": "Consuming Tide",
    "estado": "bloqueada",
-   "motivo": "\"Each player chooses a nonland permanent they control\" vira um alvo por jogador sem conjunto compartilhado das escolhas; \"Return all nonland permanents not chosen this way\" precisaria do escolhe-e-sacrifica-o-resto (ChooseAndSacrificeRest) com destino \"mão do dono\" no lugar do sacrifício; e \"draw a card for each opponent who has more cards in their hand than you\" não é lido (contagem de oponentes por comparação de tamanho de mão).",
-   "branch": "card/mf-cobertura-20261219-mec3",
+   "motivo": "\"Each player chooses a nonland permanent they control\" num feitiço vira um alvo escolhido só por quem conjura, no momento do lançamento (o escopo de jogador resolve para o conjurador); os oponentes nunca escolhem. Falta uma escolha por jogador feita na resolução que alimente um conjunto compartilhado, e \"Return all nonland permanents not chosen this way\" precisaria do escolhe-e-mantém (ChooseAndSacrificeRest) com destino \"mão do dono\" no lugar do sacrifício.",
+   "branch": "card/mf-cobertura-20261219-mec4",
    "grupo": 495
   },
   {
