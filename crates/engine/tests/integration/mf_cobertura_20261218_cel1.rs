@@ -10907,3 +10907,66 @@ fn natures_chosen_untaps_a_land_when_the_creature_is_white_and_untapped() {
 fn natures_chosen_cannot_activate_on_a_nonwhite_creature() {
     assert_eq!(natures_chosen(false), (false, false));
 }
+
+const JASON_BRIGHT: &str = "Whenever a Zombie or Mutant you control dies, if its power was different from its base power, draw a card.\nCome Fly With Me — {2}, Sacrifice a creature: Put a +1/+1 counter on target creature you control. It gains flying until end of turn.";
+
+/// Jason Bright, Glowing Prophet: um Zumbi do controlador morre; devolve
+/// quantos cards o controlador comprou.
+fn jason_bright_draws(counters: u32) -> usize {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Jason Bright, Glowing Prophet", 2, 3, JASON_BRIGHT)
+        .with_subtypes(vec!["Zombie", "Mutant", "Advisor"]);
+    let zombie = s
+        .add_creature(P0, "Zumbi", 2, 2)
+        .with_subtypes(vec!["Zombie"])
+        .id();
+    if counters > 0 {
+        s.with_counter(zombie, CounterType::Plus1Plus1, counters);
+    }
+    s.add_card_to_library_top(P0, "Card A");
+    s.add_card_to_library_top(P0, "Card B");
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    let library_before = runner.state().players[0].library.len();
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(zombie)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&zombie].zone, Zone::Graveyard, "o Zumbi morreu");
+    library_before - st.players[0].library.len()
+}
+
+/// CR 603.10a + CR 613.4b: o Zumbi morreu com um marcador +1/+1, então o poder
+/// dele (3) era diferente do poder base (2): compra um card.
+#[test]
+fn jason_bright_draws_when_the_dying_zombie_had_modified_power() {
+    assert_eq!(jason_bright_draws(1), 1);
+}
+
+/// Controle (CR 603.4): sem marcador, poder igual ao base, não compra nada.
+#[test]
+fn jason_bright_does_not_draw_when_the_dying_zombie_had_base_power() {
+    assert_eq!(jason_bright_draws(0), 0);
+}

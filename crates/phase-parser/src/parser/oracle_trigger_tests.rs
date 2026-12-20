@@ -52848,3 +52848,38 @@ fn damage_received_grouping_follows_the_event_subject() {
     assert_eq!(source_led.mode, TriggerMode::DamageDone);
     assert_eq!(source_led.damage_received_grouping, PerEvent);
 }
+
+/// CR 603.10a + CR 613.4b: a dying object's power compared against its own base
+/// power reads both characteristics from the dying event object.
+#[test]
+fn dying_object_power_against_its_base_power_compares_event_source_quantities() {
+    for (text, expected) in [
+        ("different from", Comparator::NE),
+        ("greater than", Comparator::GT),
+    ] {
+        let trigger = parse_trigger_line(
+            &format!(
+                "Whenever a Zombie you control dies, if its power was {text} its base power, draw a card."
+            ),
+            "Jason Bright, Glowing Prophet",
+        );
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope: ObjectScope::EventSource,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                    },
+                },
+                comparator: expected,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::BasePower {
+                        scope: ObjectScope::EventSource,
+                    },
+                },
+            }),
+            "{text}"
+        );
+    }
+}

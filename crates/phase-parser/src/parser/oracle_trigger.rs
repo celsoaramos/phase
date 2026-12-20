@@ -11882,6 +11882,33 @@ fn parse_dying_object_pt_comparison_condition<'a>(
     let (rest, _) = tag("its ").parse(fragment)?;
     let (rest, stat) = parse_pt_stat_word(rest)?;
     let (rest, _) = tag(" was ").parse(rest)?;
+    if stat == PtStat::Power {
+        if let Ok((rest, comparator)) = parse_dying_power_vs_base_power_tail(rest) {
+            // CR 603.10a + CR 208.1 + CR 613.4b: "if its power was different
+            // from its base power" (Jason Bright, Glowing Prophet) compares two
+            // characteristics of the SAME dying object, both read from its
+            // last-known information: current power against the layer-7b base
+            // power. `EventSource` is the dying event object, and its P/T read
+            // prefers the battlefield snapshot over the graveyard card.
+            return Ok((
+                rest,
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::Power {
+                            scope: ObjectScope::EventSource,
+                            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                        },
+                    },
+                    comparator,
+                    rhs: QuantityExpr::Ref {
+                        qty: QuantityRef::BasePower {
+                            scope: ObjectScope::EventSource,
+                        },
+                    },
+                },
+            ));
+        }
+    }
     let (rest, (comparator, threshold)) = parse_dying_pt_comparison_tail(rest)?;
     Ok((
         rest,
@@ -11895,6 +11922,22 @@ fn parse_dying_object_pt_comparison_condition<'a>(
             false,
         ),
     ))
+}
+
+/// CR 208.1 + CR 613.4b: the comparison of a dying object's power against its
+/// own base power — "different from" / "greater than" / "less than" / "equal to"
+/// followed by "its base power".
+fn parse_dying_power_vs_base_power_tail(input: &str) -> OracleResult<'_, Comparator> {
+    terminated(
+        alt((
+            value(Comparator::NE, tag("different from ")),
+            value(Comparator::GT, tag("greater than ")),
+            value(Comparator::LT, tag("less than ")),
+            value(Comparator::EQ, tag("equal to ")),
+        )),
+        tag("its base power"),
+    )
+    .parse(input)
 }
 
 /// CR 208.1 + CR 107.1: Comparison tail against a LITERAL integer threshold, for
