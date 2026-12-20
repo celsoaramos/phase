@@ -11172,3 +11172,95 @@ fn fruitcake_elemental_is_indestructible() {
     );
     assert_eq!(runner.state().objects[&cake].zone, Zone::Battlefield);
 }
+
+const FLYWHEEL_RACER: &str = "Vigilance\n{T}: Add one mana of any color. Activate only if this permanent is a creature.\nCrew 1 (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)";
+
+/// Flywheel Racer, tripulado ou não. Devolve (a habilidade de mana é oferecida,
+/// mana no reservatório depois de ativá-la).
+fn flywheel_racer_mana(crewed: bool) -> (bool, usize) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let racer = s
+        .add_artifact_from_oracle(P0, "Flywheel Racer", FLYWHEEL_RACER)
+        .with_subtypes(vec!["Vehicle"])
+        .id();
+    let crew = s.add_creature(P0, "Tripulante", 1, 1).id();
+    let mut runner = s.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&racer).unwrap();
+        if !obj
+            .keywords
+            .iter()
+            .any(|k| matches!(k, Keyword::Crew { .. }))
+        {
+            obj.keywords.push(Keyword::Crew {
+                power: 1,
+                once_per_turn: None,
+            });
+        }
+        obj.power = Some(3);
+        obj.toughness = Some(2);
+        obj.base_power = Some(3);
+        obj.base_toughness = Some(2);
+    }
+    flush_layers(&mut runner);
+    if crewed {
+        runner
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![],
+            })
+            .expect("modo de tripular");
+        runner
+            .act(GameAction::CrewVehicle {
+                vehicle_id: racer,
+                creature_ids: vec![crew],
+            })
+            .expect("tripula");
+        runner.advance_until_stack_empty();
+    }
+    if crewed {
+        assert!(
+            runner.state().objects[&racer]
+                .card_types
+                .core_types
+                .contains(&engine::types::card_type::CoreType::Creature),
+            "tripulado, o Vehicle é uma criatura"
+        );
+    }
+    let selection =
+        engine::game::mana_sources::activatable_mana_source_selections(runner.state(), P0)
+            .into_iter()
+            .find(|selection| selection.source.object_id == racer);
+    let offered = selection.is_some();
+    if let Some(selection) = selection {
+        let _ = runner.act(GameAction::ActivateManaSource { selection });
+        // A escolha da cor, se pedida, fica com a primeira opção legal.
+        for _ in 0..4 {
+            let st = runner.state();
+            if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação");
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    (offered, runner.state().players[0].mana_pool.total())
+}
+
+/// CR 602.1b + CR 702.122a: tripulado, o Vehicle é uma criatura, a habilidade
+/// de mana pode ser ativada e gera um mana.
+#[test]
+fn flywheel_racer_taps_for_mana_once_crewed() {
+    assert_eq!(flywheel_racer_mana(true), (true, 1));
+}
+
+/// Controle: sem tripular, não é criatura e a habilidade não pode ser ativada.
+#[test]
+fn flywheel_racer_cannot_tap_for_mana_uncrewed() {
+    assert_eq!(flywheel_racer_mana(false), (false, 0));
+}
