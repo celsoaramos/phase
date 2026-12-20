@@ -3630,9 +3630,8 @@
   },
   {
    "carta": "Dynaheir, Invoker Adept",
-   "estado": "bloqueada",
-   "motivo": "\"When you next activate an ability … by spending four or more mana to activate it, copy that ability\" exige gatilho atrasado de ativação medindo a mana gasta na ativação, que não existe.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec6",
    "grupo": 36
   },
   {
@@ -3872,9 +3871,8 @@
   },
   {
    "carta": "Fiery Gambit",
-   "estado": "bloqueada",
-   "motivo": "CoinFlipRun só tem Exactly/UntilLoss — falta \"or choose to stop flipping\" (escolha de parar entre os lances); \"if you win N or more flips\" precisa da contagem de lances ganhos (só há EventOutcomeWon booleano); e \"if you lose a flip, ~ has no effect\" precisa anular a mágica inteira.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec6",
    "grupo": 154
   },
   {
@@ -4304,9 +4302,8 @@
   },
   {
    "carta": "Consuming Tide",
-   "estado": "bloqueada",
-   "motivo": "\"Each player chooses a nonland permanent they control\" num feitiço vira um alvo escolhido só por quem conjura, no momento do lançamento (o escopo de jogador resolve para o conjurador); os oponentes nunca escolhem. Falta uma escolha por jogador feita na resolução que alimente um conjunto compartilhado, e \"Return all nonland permanents not chosen this way\" precisaria do escolhe-e-mantém (ChooseAndSacrificeRest) com destino \"mão do dono\" no lugar do sacrifício.",
-   "branch": "card/mf-cobertura-20261219-mec4",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec6",
    "grupo": 495
   },
   {
@@ -4337,9 +4334,8 @@
   },
   {
    "carta": "Sunken Palace",
-   "estado": "bloqueada",
-   "motivo": "o gatilho de gasto \"copy that spell or ability\" não existe: o grant de mana com gatilho não copia a mágica nem a habilidade ativada paga com essa mana.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec6",
    "grupo": 561
   },
   {
