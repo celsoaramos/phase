@@ -280,9 +280,11 @@ fn auntie_ool_ward_counters_when_declined() {
     assert_eq!(runner.life(P1), 20);
 }
 
-// ---------------------------------------------------------------- Banefire
+// ---------------------------------------------------------------- Banefire / Demonfire
 
 const BANEFIRE: &str = "Banefire deals X damage to any target.\nIf X is 5 or more, this spell can't be countered and the damage can't be prevented.";
+
+const DEMONFIRE: &str = "Demonfire deals X damage to any target. If a creature dealt damage this way would die this turn, exile it instead.\nHellbent — If you have no cards in hand, this spell can't be countered and the damage can't be prevented.";
 
 const SHIELD_WALL: &str = "Prevent all damage that would be dealt to this creature.";
 
@@ -399,4 +401,34 @@ fn banefire_with_x_five_cant_be_countered() {
 fn banefire_with_x_four_is_countered() {
     let runner = burn_into_counter("Banefire", BANEFIRE, 4);
     assert_eq!(runner.life(P1), 20);
+}
+
+/// Hellbent: Demonfire was P0's last card, so as it resolves P0's hand is
+/// empty, the spell can't be countered and its damage can't be prevented.
+#[test]
+fn demonfire_hellbent_damage_cant_be_prevented() {
+    let (sc, demonfire, wall, _) = x_burn_board("Demonfire", DEMONFIRE);
+    let mut runner = sc.build();
+    cast_with(&mut runner, demonfire, Some(3), TargetRef::Object(wall));
+    runner.advance_until_stack_empty();
+    assert_eq!(damage_on(&runner, wall), 3);
+}
+
+/// Control: a second card in P0's hand turns hellbent off, so the wall
+/// prevents the damage.
+#[test]
+fn demonfire_with_a_card_in_hand_is_prevented() {
+    let (mut sc, demonfire, wall, _) = x_burn_board("Demonfire", DEMONFIRE);
+    sc.add_spell_to_hand_from_oracle(P0, "Shock", true, SHOCK);
+    let mut runner = sc.build();
+    cast_with(&mut runner, demonfire, Some(3), TargetRef::Object(wall));
+    runner.advance_until_stack_empty();
+    assert_eq!(damage_on(&runner, wall), 0);
+}
+
+/// Hellbent also keeps Demonfire from being countered.
+#[test]
+fn demonfire_hellbent_cant_be_countered() {
+    let runner = burn_into_counter("Demonfire", DEMONFIRE, 3);
+    assert_eq!(runner.life(P1), 17);
 }
