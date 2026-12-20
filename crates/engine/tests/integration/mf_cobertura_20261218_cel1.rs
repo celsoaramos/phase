@@ -10005,3 +10005,117 @@ fn aeve_two_nontoken_copies_still_face_the_legend_rule() {
         runner.state().waiting_for
     );
 }
+
+// ── Needle Drop ──────────────────────────────────────────────────────────────
+
+const NEEDLE_DROP: &str =
+    "Needle Drop deals 1 damage to any target that was dealt damage this turn.\nDraw a card.";
+const SPARK: &str = "This spell deals 1 damage to any target.";
+
+fn needle_drop_legal_targets(
+    runner: &mut GameRunner,
+    needle: ObjectId,
+) -> Option<Vec<engine::types::ability::TargetRef>> {
+    let card_id = runner.state().objects[&needle].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: needle,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .ok()?;
+    match &runner.state().waiting_for {
+        WaitingFor::TargetSelection { target_slots, .. } => {
+            Some(target_slots[0].legal_targets.clone())
+        }
+        _ => None,
+    }
+}
+
+/// CR 115.4 + CR 120.1: "any target that was dealt damage this turn" admits only
+/// the player and the creature that were dealt damage this turn; the undamaged
+/// player and creature aren't targets, and the spell then deals its damage and
+/// draws.
+#[test]
+fn needle_drop_targets_only_what_was_dealt_damage_this_turn() {
+    use engine::types::ability::TargetRef;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Library Card"]);
+    let hurt = scenario.add_creature(P1, "Hurt Bear", 3, 3).id();
+    let fresh = scenario.add_creature(P1, "Fresh Bear", 3, 3).id();
+    let spark_player = scenario
+        .add_spell_to_hand_from_oracle(P0, "Spark", false, SPARK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let spark_creature = scenario
+        .add_spell_to_hand_from_oracle(P0, "Spark", false, SPARK)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let needle = scenario
+        .add_spell_to_hand_from_oracle(P0, "Needle Drop", true, NEEDLE_DROP)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(spark_player).target_player(P1).resolve();
+    runner.cast(spark_creature).target_object(hurt).resolve();
+
+    let legal = needle_drop_legal_targets(&mut runner, needle).expect("target prompt");
+    assert!(legal.contains(&TargetRef::Player(P1)), "{legal:?}");
+    assert!(legal.contains(&TargetRef::Object(hurt)), "{legal:?}");
+    assert!(!legal.contains(&TargetRef::Player(P0)), "{legal:?}");
+    assert!(!legal.contains(&TargetRef::Object(fresh)), "{legal:?}");
+
+    let library_before = runner.state().players[0].library.len();
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(TargetRef::Object(hurt)),
+        })
+        .expect("choose the damaged creature");
+    let mut events = Vec::new();
+    for _ in 0..8 {
+        if runner.state().objects[&needle].zone == Zone::Graveyard {
+            break;
+        }
+        events.extend(
+            runner
+                .act(GameAction::PassPriority)
+                .expect("resolve")
+                .events,
+        );
+    }
+    assert_eq!(
+        runner.state().objects[&needle].zone,
+        Zone::Graveyard,
+        "Needle Drop resolved: {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(
+        runner.state().objects[&hurt].damage_marked,
+        2,
+        "events: {events:?}"
+    );
+    assert_eq!(
+        runner.state().players[0].library.len() + 1,
+        library_before,
+        "Needle Drop draws a card"
+    );
+}
+
+/// CR 601.2c: control — with nothing dealt damage this turn there is no legal
+/// target, so Needle Drop offers none.
+#[test]
+fn needle_drop_has_no_target_when_nothing_was_dealt_damage() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature(P1, "Fresh Bear", 3, 3);
+    let needle = scenario
+        .add_spell_to_hand_from_oracle(P0, "Needle Drop", true, NEEDLE_DROP)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = scenario.build();
+    let legal = needle_drop_legal_targets(&mut runner, needle).unwrap_or_default();
+    assert!(legal.is_empty(), "no legal target: {legal:?}");
+    assert_eq!(runner.state().objects[&needle].zone, Zone::Hand);
+}

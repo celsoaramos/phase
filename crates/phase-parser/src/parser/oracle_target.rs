@@ -13506,6 +13506,39 @@ fn parse_any_target<'a>(text: &'a str, lower: &str) -> Option<(TargetFilter, &'a
             &rest[consumed..],
         ));
     }
+    // CR 115.4 + CR 120.1: "any target that was dealt damage this turn" (Needle
+    // Drop) narrows BOTH halves of "any target" by the same damage history: a
+    // player who was dealt damage this turn, or a creature, planeswalker, or
+    // battle that was.
+    let rest_lower = rest.to_lowercase();
+    if let Some(((), after)) = nom_on_lower(rest, &rest_lower, |input| {
+        value(
+            (),
+            tag::<_, _, OracleError<'_>>(" that was dealt damage this turn"),
+        )
+        .parse(input)
+    }) {
+        let mut permanent = TypedFilter::any_target_permanent();
+        permanent
+            .properties
+            .push(FilterProp::WasDealtDamageThisTurn);
+        return Some((
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::PlayerMatching {
+                        player: Box::new(PlayerFilter::OpponentDealtDamage {
+                            kind: DamageKindFilter::Any,
+                            source: None,
+                            min_sources: 1,
+                            relation: PlayerRelation::All,
+                        }),
+                    },
+                    TargetFilter::Typed(permanent),
+                ],
+            },
+            after,
+        ));
+    }
     Some((TargetFilter::Any, rest))
 }
 
@@ -15113,6 +15146,40 @@ mod tests {
             );
             assert_eq!(rest, remainder);
         }
+    }
+
+    #[test]
+    fn any_target_dealt_damage_this_turn_narrows_players_and_permanents() {
+        // CR 115.4 + CR 120.1: Needle Drop — both halves of "any target" carry
+        // the damage history.
+        let (filter, rest) = parse_target("any target that was dealt damage this turn. Draw");
+        assert_eq!(rest, ". Draw");
+        let TargetFilter::Or { filters } = filter else {
+            panic!("expected a player-or-permanent union, got {filter:?}");
+        };
+        assert!(matches!(
+            &filters[0],
+            TargetFilter::PlayerMatching { player } if matches!(
+                player.as_ref(),
+                PlayerFilter::OpponentDealtDamage {
+                    kind: DamageKindFilter::Any,
+                    source: None,
+                    min_sources: 1,
+                    relation: PlayerRelation::All,
+                }
+            )
+        ));
+        let TargetFilter::Typed(permanent) = &filters[1] else {
+            panic!("expected a typed permanent leg, got {:?}", filters[1]);
+        };
+        assert_eq!(
+            permanent.properties,
+            vec![FilterProp::WasDealtDamageThisTurn]
+        );
+        assert_eq!(
+            parse_target("any target. Draw"),
+            (TargetFilter::Any, ". Draw")
+        );
     }
 
     #[test]
