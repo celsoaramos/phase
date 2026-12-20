@@ -731,9 +731,12 @@ fn parse_grant_conjunct_verb(input: &str) -> OracleResult<'_, ()> {
 /// through to the generic inverted rewrite, which left `affected = SelfRef`
 /// (the Aura/Equipment itself), so the grant never reached the host (#2818).
 pub(crate) fn parse_attached_subject_qualifier(condition_lower: &str) -> Option<TargetFilter> {
-    let (rest, filter) =
-        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter(condition_lower)
-            .ok()?;
+    let (rest, filter) = alt((
+        crate::parser::oracle_nom::condition::parse_attached_subject_is_filter,
+        crate::parser::oracle_nom::condition::parse_attached_subject_has_other_attachment_filter,
+    ))
+    .parse(condition_lower)
+    .ok()?;
     if !rest.trim().is_empty() {
         return None;
     }

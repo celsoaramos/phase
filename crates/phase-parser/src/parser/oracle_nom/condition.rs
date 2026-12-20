@@ -33,13 +33,13 @@ use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentReferent,
+    is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
     CommanderOwnership, Comparator, ControllerRef, CountScope, CyclingHistoryWindow, DamageChannel,
     DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
     Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, StaticCondition, TargetFilter,
-    TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
+    StaticCondition, TargetFilter, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -2387,6 +2387,33 @@ pub(crate) fn parse_attached_subject_is_filter(input: &str) -> OracleResult<'_, 
     let (rest, subject) = parse_attached_condition_subject(input)?;
     let (rest, _) = tag("is ").parse(rest)?;
     parse_attached_predicate_filter(rest, &subject)
+}
+
+/// CR 303.4 + CR 301.5: "another Aura/Equipment is attached to enchanted
+/// creature" (Face of Divinity) — the attached subject that ALSO carries an
+/// attachment of that kind other than the ability's source. Merges into the
+/// attached-subject filter as `HasAttachment { exclude_source: Exclude }`, so
+/// the source attachment never satisfies its own "another".
+pub(crate) fn parse_attached_subject_has_other_attachment_filter(
+    input: &str,
+) -> OracleResult<'_, TargetFilter> {
+    let (rest, kind) = delimited(
+        tag("another "),
+        alt((
+            value(AttachmentKind::Aura, tag("aura")),
+            value(AttachmentKind::Equipment, tag("equipment")),
+        )),
+        tag(" is attached to "),
+    )
+    .parse(input)?;
+    let (rest, subject) = parse_attached_condition_subject_core(rest)?;
+    let mut filter = attached_subject_typed_filter(&subject);
+    filter.properties.push(FilterProp::HasAttachment {
+        kind,
+        controller: None,
+        exclude_source: SourceExclusion::Exclude,
+    });
+    Ok((rest, TargetFilter::Typed(filter)))
 }
 
 fn merge_attached_predicate_filter(
@@ -21851,6 +21878,47 @@ mod tests {
         let tf = typed_presence(&c);
         assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
         assert_has_color(tf, ManaColor::Red);
+    }
+
+    /// CR 303.4 + CR 301.5: "another Aura/Equipment is attached to <attached
+    /// subject>" merges a source-excluding attachment prop into the subject.
+    #[test]
+    fn another_attachment_on_the_attached_subject_excludes_the_source() {
+        for (text, kind, subject_prop) in [
+            (
+                "another aura is attached to enchanted creature",
+                AttachmentKind::Aura,
+                FilterProp::EnchantedBy,
+            ),
+            (
+                "another equipment is attached to equipped creature",
+                AttachmentKind::Equipment,
+                FilterProp::EquippedBy,
+            ),
+        ] {
+            let (rest, filter) = parse_attached_subject_has_other_attachment_filter(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let TargetFilter::Typed(tf) = filter else {
+                panic!("typed filter for {text}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+            assert_eq!(
+                tf.properties,
+                vec![
+                    subject_prop,
+                    FilterProp::HasAttachment {
+                        kind,
+                        controller: None,
+                        exclude_source: SourceExclusion::Exclude,
+                    },
+                ],
+                "{text}"
+            );
+        }
+        assert!(parse_attached_subject_has_other_attachment_filter(
+            "an aura is attached to enchanted creature"
+        )
+        .is_err());
     }
 
     #[test]

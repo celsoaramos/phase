@@ -10970,3 +10970,54 @@ fn jason_bright_draws_when_the_dying_zombie_had_modified_power() {
 fn jason_bright_does_not_draw_when_the_dying_zombie_had_base_power() {
     assert_eq!(jason_bright_draws(0), 0);
 }
+
+const FACE_OF_DIVINITY: &str = "Enchant creature\nEnchanted creature gets +2/+2.\nAs long as another Aura is attached to enchanted creature, it has first strike and lifelink.";
+
+/// Face of Divinity num Urso 2/2, com ou sem outra Aura também presa nele.
+/// Devolve (poder, tem iniciativa, tem vínculo com a vida).
+fn face_of_divinity(another_aura: bool) -> (i32, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let face = s
+        .add_enchantment_from_oracle(P0, "Face of Divinity", FACE_OF_DIVINITY)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let other = s
+        .add_enchantment_from_oracle(P0, "Outra Aura", "Enchant creature")
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), face, bear);
+    if another_aura {
+        engine::game::effects::attach::attach_to(runner.state_mut(), other, bear);
+    }
+    flush_layers(&mut runner);
+    let st = runner.state();
+    let b = &st.objects[&bear];
+    let f = &st.objects[&face];
+    assert!(
+        !f.has_keyword(&Keyword::FirstStrike),
+        "a própria Aura não ganha nada"
+    );
+    (
+        b.power.unwrap_or(0),
+        b.has_keyword(&Keyword::FirstStrike),
+        b.has_keyword(&Keyword::Lifelink),
+    )
+}
+
+/// CR 303.4 + CR 611.3a: com outra Aura presa à criatura, ela tem +2/+2,
+/// iniciativa e vínculo com a vida.
+#[test]
+fn face_of_divinity_grants_first_strike_and_lifelink_with_another_aura() {
+    assert_eq!(face_of_divinity(true), (4, true, true));
+}
+
+/// Controle: só a Face of Divinity presa: +2/+2, mas a própria Aura não
+/// conta como "outra Aura".
+#[test]
+fn face_of_divinity_alone_only_pumps() {
+    assert_eq!(face_of_divinity(false), (4, false, false));
+}
