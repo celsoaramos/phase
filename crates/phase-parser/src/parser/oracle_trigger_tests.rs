@@ -52883,3 +52883,37 @@ fn dying_object_power_against_its_base_power_compares_event_source_quantities() 
         );
     }
 }
+
+/// CR 122.1 + CR 603.10a: "with one or more counters on it" on a dies
+/// subject is a per-object threshold — the trigger is not batched, and the
+/// body's "that many" reads the dying object's counters.
+#[test]
+fn dying_subject_counter_threshold_is_per_object_and_names_that_many() {
+    let trigger = parse_trigger_line(
+        "Whenever a creature you control with one or more counters on it dies, exile that many cards from the top of your library.",
+        "Shadow Urchin",
+    );
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert!(!trigger.batched, "one dying creature, one trigger");
+    let Some(TargetFilter::Typed(subject)) = trigger.valid_card.as_ref() else {
+        panic!("typed subject");
+    };
+    assert!(subject.properties.contains(&FilterProp::Counters {
+        counters: crate::types::counter::CounterMatch::Any,
+        comparator: Comparator::GE,
+        count: QuantityExpr::Fixed { value: 1 },
+    }));
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::ExileTop { count, .. } = execute.effect.as_ref() else {
+        panic!("exile top: {:?}", execute.effect);
+    };
+    assert_eq!(
+        count,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::CountersOn {
+                scope: ObjectScope::EventSource,
+                counter_type: None,
+            },
+        }
+    );
+}

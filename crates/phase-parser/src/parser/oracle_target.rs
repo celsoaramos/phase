@@ -10568,7 +10568,24 @@ fn parse_counter_spec_after_lead(
         },
     ));
     let (after_count, count_opt) = opt(count_parser).parse(rest).ok()?;
+    let count_was_written = count_opt.is_some();
     let count = count_opt.unwrap_or(QuantityExpr::Fixed { value: 1 });
+
+    // CR 122.1: a counted untyped threshold ("with one or more counters on it",
+    // Shadow Urchin; "with two or more counters on it") — any counter of any
+    // type, at least that many in total.
+    if comparator == Comparator::GE && count_was_written {
+        if let Ok((after, ())) = parse_bare_any_counter_suffix(after_count) {
+            return Some((
+                FilterProp::Counters {
+                    counters: CounterMatch::Any,
+                    comparator: Comparator::GE,
+                    count,
+                },
+                rest.len() - after.len(),
+            ));
+        }
+    }
 
     // Try each counter suffix; pick the first that matches via `take_until`.
     // `take_until` is pure nom — the counter-type text is everything before the

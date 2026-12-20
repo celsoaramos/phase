@@ -11021,3 +11021,70 @@ fn face_of_divinity_grants_first_strike_and_lifelink_with_another_aura() {
 fn face_of_divinity_alone_only_pumps() {
     assert_eq!(face_of_divinity(false), (4, false, false));
 }
+
+const SHADOW_URCHIN: &str = "Whenever this creature attacks, blight 1.\nWhenever a creature you control with one or more counters on it dies, exile that many cards from the top of your library. Until your next end step, you may play those cards.";
+
+/// Shadow Urchin: uma criatura do controlador com `counters` marcadores +1/+1
+/// morre. Devolve (cards exilados do topo, cards exilados jogáveis).
+fn shadow_urchin_exiles(counters: u32) -> (usize, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Shadow Urchin", 3, 4, SHADOW_URCHIN);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    if counters > 0 {
+        s.with_counter(bear, CounterType::Plus1Plus1, counters);
+    }
+    let top: Vec<_> = (0..4)
+        .map(|i| s.add_card_to_library_top(P0, &format!("Card {i}")))
+        .collect();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.objects[&bear].zone, Zone::Graveyard, "o Urso morreu");
+    let exiled: Vec<_> = top
+        .iter()
+        .filter(|id| st.objects[id].zone == Zone::Exile)
+        .collect();
+    let playable = exiled
+        .iter()
+        .filter(|id| !st.objects[id].casting_permissions.is_empty())
+        .count();
+    (exiled.len(), playable)
+}
+
+/// CR 603.10a + CR 122.1: o Urso morreu com dois marcadores: exila os dois
+/// cards do topo, e os dois podem ser jogados.
+#[test]
+fn shadow_urchin_exiles_as_many_cards_as_the_dying_creature_had_counters() {
+    assert_eq!(shadow_urchin_exiles(2), (2, 2));
+}
+
+/// Controle: sem marcadores o gatilho não dispara e nada é exilado.
+#[test]
+fn shadow_urchin_ignores_a_creature_without_counters() {
+    assert_eq!(shadow_urchin_exiles(0), (0, 0));
+}

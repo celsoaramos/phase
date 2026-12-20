@@ -3985,7 +3985,12 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // spell-cast scope remap and the attack "that player" rebind above), so the
     // bound quantity is the finished condition's own quantity, never a
     // pre-remap copy of it.
-    if let Some(gate_qty) = def.condition.as_ref().and_then(positive_count_gate_qty) {
+    if let Some(gate_qty) = def
+        .condition
+        .as_ref()
+        .and_then(positive_count_gate_qty)
+        .or_else(|| zone_change_subject_counter_qty(&def))
+    {
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
         }
@@ -4928,6 +4933,52 @@ fn rebind_event_context_amount_target_counts(def: &mut AbilityDefinition, gate_q
     if let Some(sub) = def.sub_ability.as_deref_mut() {
         rebind_event_context_amount_target_counts(sub, gate_qty);
     }
+}
+
+/// CR 122.1: is the "one or more" at `offset` the count of an object's counter
+/// threshold ("with one or more counters on it")? Only the counter spec
+/// qualifies: "you attack with one or more Elves" stays a batch quantifier.
+fn is_counter_threshold_at(text: &str, offset: usize) -> bool {
+    let before = &text[..offset];
+    ["with ", "without "].into_iter().any(|lead| {
+        before.strip_suffix(lead).is_some_and(|head| {
+            crate::parser::oracle_target::parse_counter_suffix(&text[head.len()..]).is_some()
+        })
+    })
+}
+
+/// CR 603.10a + CR 122.1 + CR 608.2c: a single-object zone-change trigger whose
+/// subject carries a positive counter threshold ("Whenever a creature you control
+/// with one or more counters on it dies, exile that many cards", Shadow Urchin)
+/// names those counters as the antecedent of the body's "that many" — read from
+/// the event object as it last existed, like the past-tense `HadCounters` gate.
+/// A zone change carries no amount of its own, so nothing else competes for the
+/// anaphor; batched triggers count objects instead and are left alone.
+fn zone_change_subject_counter_qty(def: &TriggerDefinition) -> Option<QuantityRef> {
+    if def.mode != TriggerMode::ChangesZone || def.batched {
+        return None;
+    }
+    let Some(TargetFilter::Typed(subject)) = def.valid_card.as_ref() else {
+        return None;
+    };
+    let mut gates = subject.properties.iter().filter_map(|prop| match prop {
+        FilterProp::Counters {
+            counters,
+            comparator: Comparator::GE,
+            count: QuantityExpr::Fixed { value },
+        } if *value >= 1 => Some(QuantityRef::CountersOn {
+            scope: ObjectScope::EventSource,
+            counter_type: match counters {
+                crate::types::counter::CounterMatch::Any => None,
+                crate::types::counter::CounterMatch::OfType(counter_type) => {
+                    Some(counter_type.clone())
+                }
+            },
+        }),
+        _ => None,
+    });
+    let gate = gates.next()?;
+    gates.next().is_none().then_some(gate)
 }
 
 fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
@@ -16394,7 +16445,17 @@ fn parse_trigger_condition_inner(
     // CR 603.2c: Detect "one or more" quantifier for batched trigger semantics.
     // Scan the full subject text (not just the start) because compound subjects like
     // "~ and/or one or more other creatures" place "one or more" after the first branch.
-    let is_batched = scan_contains(after_keyword, "one or more ");
+    //
+    // CR 122.1: a "with one or more counters on it" property threshold
+    // (Shadow Urchin: "a creature you control with one or more counters on it
+    // dies") counts counters on ONE object, so it is not a batch quantifier —
+    // the event still fires once per dying creature.
+    let is_batched = nom_primitives::scan_last_valid_at_word_boundaries_with_offset(
+        after_keyword,
+        |i| tag("one or more ").parse(i),
+        |offset| !is_counter_threshold_at(after_keyword, offset),
+    )
+    .is_some();
 
     // Snapshot diagnostics before subject parsing — if the trigger ends up as Unknown,
     // the subject diagnostic is redundant (the coverage system already tracks Unknown triggers).
