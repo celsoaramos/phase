@@ -20668,9 +20668,7 @@ fn try_parse_event(
             // are untouched.
             SimpleEvent::BecomesTargetAbility { kind } => {
                 let (controller, tail) = parse_target_source_controller_tail(remaining);
-                let Some(target_props) = becomes_target_ability_relative_props(tail) else {
-                    return None;
-                };
+                let target_props = becomes_target_ability_relative_props(tail)?;
                 def.mode = TriggerMode::BecomesTarget;
                 // CR 110.1: scope the permanent leaf to the battlefield so a targeted
                 // graveyard/exile card (also a TargetRef::Object) does not fire.
