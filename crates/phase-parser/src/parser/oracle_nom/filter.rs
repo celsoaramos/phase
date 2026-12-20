@@ -585,10 +585,24 @@ fn parse_pt_comparison_tail(input: &str) -> OracleResult<'_, (Comparator, Quanti
     let input = input.trim_start();
     alt((
         parse_pt_infix_tail,
+        parse_pt_equal_tail,
         parse_pt_postfix_tail,
         parse_pt_exact_tail,
     ))
     .parse(input)
+}
+
+/// CR 208.1: "equal to <qty>" — the stat equals a typed quantity, dynamic
+/// ("power equal to the amount of {E} paid this way", Localized Destruction;
+/// "equal to the number of cards in your hand") or literal.
+fn parse_pt_equal_tail(input: &str) -> OracleResult<'_, (Comparator, QuantityExpr)> {
+    let (rest, _) = (tag("equal to"), space1).parse(input)?;
+    let (rest, value) = alt((
+        map(parse_quantity_ref, |qty| QuantityExpr::Ref { qty }),
+        parse_quantity_expr_number,
+    ))
+    .parse(rest)?;
+    Ok((rest, (Comparator::EQ, value)))
 }
 
 /// Infix form: "less than [or equal to] <qty>" / "greater than [or equal to] <qty>".
@@ -1482,6 +1496,36 @@ mod tests {
     /// CR 208.1: Sarkhan's Unsealing — "power 4, 5, or 6" is an exact-value
     /// list, one EQ comparison per value, and the clause comma after it stays
     /// in the remainder.
+    #[test]
+    fn pt_comparison_equal_to_a_quantity() {
+        // CR 208.1: "power equal to <qty>" compares against a typed quantity,
+        // dynamic or literal; before this form the comparison was dropped.
+        let (rest, p) =
+            parse_pt_comparison("power equal to the amount of {e} paid this way gains").unwrap();
+        assert_eq!(rest, " gains");
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Power,
+                scope: PtValueScope::Current,
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Ref {
+                    qty: crate::types::ability::QuantityRef::EventContextAmount,
+                },
+            }
+        );
+        let (_, p) = parse_pt_comparison("toughness equal to 3").unwrap();
+        assert_eq!(
+            p,
+            FilterProp::PtComparison {
+                stat: PtStat::Toughness,
+                scope: PtValueScope::Current,
+                comparator: Comparator::EQ,
+                value: QuantityExpr::Fixed { value: 3 },
+            }
+        );
+    }
+
     #[test]
     fn pt_comparison_value_list_power() {
         let (rest, p) =
