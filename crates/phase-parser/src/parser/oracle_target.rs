@@ -2361,6 +2361,16 @@ fn parse_target_with_referent<'a>(
     if let Ok((rest_lower, _)) =
         tag::<_, _, OracleError<'_>>("each of those ").parse(lower.as_str())
     {
+        // CR 608.2c + CR 702: "each of those cards that has <keyword>" — the
+        // tracked set narrowed to its members with the keyword (Ecstatic Beauty).
+        if let Some((filter, rest)) =
+            alt((tag::<_, _, OracleError<'_>>("cards"), tag("permanents")))
+                .parse(rest_lower)
+                .ok()
+                .and_then(|(after, _)| tracked_set_keyword_narrowing(after))
+        {
+            return (filter, &text[lower.len() - rest.len()..], syntax);
+        }
         let phrase_start = lower.len() - rest_lower.len();
         let phrase = &text[phrase_start..];
         // CR 608.2c: A trailing predicate on a bare-noun anaphor ("each of those
@@ -14899,6 +14909,34 @@ pub(crate) fn continues_target_noun_phrase(remainder: &str) -> bool {
     ))
     .parse(lower.as_str());
     continuation.is_ok()
+}
+
+/// CR 608.2c + CR 702: "<tracked-set anaphor> that ha(s|ve) <keyword>" narrows
+/// the tracked set to its members with that keyword ability (Ecstatic Beauty:
+/// "Put four time counters on each of those cards that has suspend"). Returns
+/// the narrowed filter and the remainder after the keyword.
+fn tracked_set_keyword_narrowing(rest: &str) -> Option<(TargetFilter, &str)> {
+    let (after_that, _) = alt((
+        tag::<_, _, OracleError<'_>>(" that has "),
+        tag(" that have "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (keyword_match, keyword_len) = parse_leading_keyword_match(after_that)?;
+    let prop = match keyword_match {
+        KeywordMatch::Concrete(keyword) => FilterProp::WithKeyword { value: keyword },
+        KeywordMatch::Kind(kind) => FilterProp::HasKeywordKind { value: kind },
+    };
+    Some((
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(TargetFilter::Typed(
+                TypedFilter::default().properties(vec![prop]),
+            )),
+            caused_by: None,
+        },
+        &after_that[keyword_len..],
+    ))
 }
 
 pub(crate) fn parse_demonstrative_player_possessive(

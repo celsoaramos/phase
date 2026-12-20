@@ -48,8 +48,8 @@ use crate::types::ability::{
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
     AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoinFlipResult,
-    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DigSource, Duration,
-    Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
+    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DigSource,
+    Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
     ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
     SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
     TypedFilter,
@@ -2458,6 +2458,81 @@ pub(super) fn parse_you_reveal_this_way_condition(guard: &str) -> Option<Ability
         | TargetFilter::Owner
         | TargetFilter::AllPlayers => return None,
     }
+    Some(referent_condition(
+        filter,
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
+/// CR 608.2c + CR 701.23a + CR 201.2: "you searched for <card description>" —
+/// a predicate over the card the chain's own search found ("If you searched for
+/// a creature card that doesn't have that name, you may put it onto the
+/// battlefield", Sphinx Ambassador). The description is a card type phrase,
+/// optionally followed by its relation to the card name the chain chose ("that
+/// doesn't have that name" / "with that name", CR 201.2). Not part of the
+/// context-free condition ladder: the caller proves the search. The result
+/// tests the gated node's own object target — the found card.
+#[inline(never)]
+pub(super) fn parse_you_searched_for_condition(guard: &str) -> Option<AbilityCondition> {
+    let lower = guard.to_lowercase();
+    let pair = TextPair::new(guard, &lower);
+    let rest = parse_leading_conditional_prefix(&lower)?;
+    let (desc_lower, _) = (
+        tag::<_, _, OracleError<'_>>("you searched for "),
+        nom_primitives::parse_article,
+    )
+        .parse(rest)
+        .ok()?;
+    // CR 201.2: the card's relation to the chosen name, when one is printed.
+    fn name_relation(input: &str) -> OracleResult<'_, bool> {
+        alt((
+            value(
+                true,
+                alt((
+                    tag::<_, _, OracleError<'_>>("that doesn't have that name"),
+                    tag("that does not have that name"),
+                )),
+            ),
+            value(
+                false,
+                alt((tag("with that name"), tag("that has that name"))),
+            ),
+        ))
+        .parse(input)
+    }
+    let (type_lower, negated_name) =
+        match nom_primitives::scan_last_at_word_boundaries_with_offset(desc_lower, |input| {
+            all_consuming(terminated(name_relation, opt(tag(".")))).parse(input)
+        }) {
+            Some((offset, negated, _)) => (desc_lower[..offset].trim_end(), Some(negated)),
+            None => (desc_lower.trim_end_matches('.'), None),
+        };
+    let from_desc = pair.original_remainder(desc_lower)?;
+    let description = from_desc.get(..type_lower.len())?;
+    let (filter, unconsumed) = parse_type_phrase_folding(description);
+    if !unconsumed.trim().is_empty() {
+        return None;
+    }
+    if !matches!(&filter, TargetFilter::Typed(typed) if *typed != TypedFilter::default()) {
+        return None;
+    }
+    let filter = match negated_name {
+        None => filter,
+        Some(negated) => {
+            let name = if negated {
+                TargetFilter::Not {
+                    filter: Box::new(TargetFilter::HasChosenName),
+                }
+            } else {
+                TargetFilter::HasChosenName
+            };
+            TargetFilter::And {
+                filters: vec![filter, name],
+            }
+        }
+    };
     Some(referent_condition(
         filter,
         ReferentTense::Present,
@@ -8623,7 +8698,35 @@ fn build_instead_def(
     {
         super::rewrite_cost_paid_object_quantities_in_definition(&mut result);
     }
+    // CR 702.35a + CR 608.2c: the madness override is only owned in its plain
+    // form ("instead create X of those tokens and you gain X life"). With its
+    // own guard (Welcome to the Fold: the root's "if its toughness is 2 or less"
+    // would still gate the madness branch) or a divided amount (Avacyn's
+    // Judgment: the targets are announced for the base split, not for X) the
+    // branch would run wrong, so the clause stays an honest gap.
+    if matches!(
+        &condition_inner_variant(&result),
+        Some(CastVariantPaid::Madness | CastVariantPaid::Freerunning)
+    ) && (result.distribute.is_some()
+        || result
+            .sub_ability
+            .as_ref()
+            .is_some_and(|sub| sub.condition.is_some()))
+    {
+        return InsteadLowering::ConditionUnlowerable;
+    }
     InsteadLowering::Branch(Box::new(result))
+}
+
+/// The cast variant a `ConditionInstead { CastVariantPaid }` override reads.
+fn condition_inner_variant(def: &AbilityDefinition) -> Option<CastVariantPaid> {
+    match def.condition.as_ref()? {
+        AbilityCondition::ConditionInstead { inner } => match inner.as_ref() {
+            AbilityCondition::CastVariantPaid { variant, .. } => Some(*variant),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 614.15: an "instead" marker replaces "part or all" of the ability's effect,
@@ -9051,6 +9154,114 @@ pub(crate) fn try_parse_search_count_instead_alternative(
         root_transforms: vec![AbilityRootTransform::AppendCondition(condition)],
         modal: None,
     })
+}
+
+/// CR 614.15 + CR 608.2c: a cross-line self-replacement that changes only how
+/// many spells the preceding resolution-scoped cast window allows — "If <cond>,
+/// you may cast up to two instant and/or sorcery spells from among the revealed
+/// cards instead of one" (Talent of the Telepath's spell mastery). The
+/// alternative is the antecedent line itself with the window's cast cap raised,
+/// so its reveal, cast filter and rest-to-graveyard rider carry over unchanged.
+///
+/// Declines unless the antecedent holds exactly one resolution window whose
+/// printed cap is the "instead of <N>" number and whose card types are the ones
+/// the alternative names: anything else is not a count-only override.
+pub(crate) fn try_parse_cast_window_count_instead_alternative(
+    text: &str,
+    previous: &AbilityIr,
+    ctx: &mut ParseContext,
+) -> Option<AbilityIr> {
+    let (condition_fragment, body) = split_leading_conditional(text)?;
+    let condition_lower = condition_fragment.to_lowercase();
+    let cond_text = nom_on_lower(&condition_fragment, &condition_lower, |i| {
+        value((), tag("if ")).parse(i)
+    })
+    .map_or(condition_fragment.as_str(), |((), rest)| rest)
+    .trim()
+    .to_string();
+
+    let body_lower = body.trim().trim_end_matches('.').trim().to_lowercase();
+    let (spells_text, raised, replaced) = nom_parse_lower(&body_lower, |i| {
+        let (i, _) = opt(tag("you may ")).parse(i)?;
+        let (i, _) = tag("cast up to ").parse(i)?;
+        let (i, raised) = terminated(nom_primitives::parse_number, tag(" ")).parse(i)?;
+        let (i, spells) = take_until(" from among ").parse(i)?;
+        let (i, _) = tag(" from among ").parse(i)?;
+        let (i, _) = alt((tag("the revealed cards"), tag("them"), tag("those cards"))).parse(i)?;
+        let (i, _) = tag(" instead of ").parse(i)?;
+        let (i, replaced) = all_consuming(nom_primitives::parse_number).parse(i)?;
+        Ok((i, (spells.to_string(), raised, replaced)))
+    })?;
+    let raised = u8::try_from(raised).ok()?;
+    if u32::from(raised) <= replaced {
+        return None;
+    }
+    let (named, leftover) = parse_type_phrase_folding(&spells_text);
+    if !leftover.trim().is_empty() {
+        return None;
+    }
+    let named_types = card_type_legs(&named)?;
+
+    let mut alternative = previous.clone();
+    let mut windows =
+        alternative
+            .body
+            .clauses
+            .iter_mut()
+            .filter_map(|clause| match &mut clause.parsed.effect {
+                Effect::CastFromZone {
+                    target,
+                    driver: crate::types::ability::CastFromZoneDriver::ResolutionWindow { bounds },
+                    ..
+                } => Some((target, bounds)),
+                _ => None,
+            });
+    let (target, bounds) = windows.next()?;
+    if windows.next().is_some() {
+        return None;
+    }
+    let window_types = match &*target {
+        TargetFilter::And { filters } => filters.iter().find_map(card_type_legs),
+        other => card_type_legs(other),
+    }?;
+    if bounds.max_casts.map(u32::from) != Some(replaced) || window_types != named_types {
+        return None;
+    }
+    bounds.max_casts = Some(raised);
+
+    let condition = parse_instead_alternative_condition(&cond_text, ctx)?;
+    alternative.source_text = text.to_string();
+    alternative.root_transforms = vec![AbilityRootTransform::AppendCondition(condition)];
+    Some(alternative)
+}
+
+/// CR 205.2a: the card types a typed spell phrase names, flattened across an
+/// "instant and/or sorcery" union, sorted for comparison. `None` for any other
+/// filter shape.
+fn card_type_legs(filter: &TargetFilter) -> Option<Vec<TypeFilter>> {
+    fn collect(filter: &TargetFilter, out: &mut Vec<TypeFilter>) -> Option<()> {
+        match filter {
+            TargetFilter::Typed(typed) if typed.properties.is_empty() => {
+                for type_filter in &typed.type_filters {
+                    match type_filter {
+                        TypeFilter::AnyOf(legs) => out.extend(legs.iter().cloned()),
+                        other => out.push(other.clone()),
+                    }
+                }
+                Some(())
+            }
+            TargetFilter::Or { filters } => filters.iter().try_for_each(|leg| collect(leg, out)),
+            _ => None,
+        }
+    }
+    let mut legs = Vec::new();
+    collect(filter, &mut legs)?;
+    if legs.is_empty() {
+        return None;
+    }
+    legs.sort_by_key(|leg| format!("{leg:?}"));
+    legs.dedup();
+    Some(legs)
 }
 
 /// CR 107.1c: the printed number of a fixed or "up to N" count.
@@ -10379,7 +10590,16 @@ fn parse_cast_variant_cost_paid_condition(lower: &str) -> Option<AbilityConditio
     CAST_VARIANT_COST_PAID_PHRASES
         .iter()
         .filter(|&&(_, variant)| {
-            matches!(variant, CastVariantPaid::Emerge | CastVariantPaid::Mayhem)
+            // CR 702.35a: madness joins the same generic route ("If this
+            // spell's madness cost was paid, instead …" — From Under the
+            // Floorboards); the stamp is written on the spell at cast time.
+            matches!(
+                variant,
+                CastVariantPaid::Emerge
+                    | CastVariantPaid::Mayhem
+                    | CastVariantPaid::Madness
+                    | CastVariantPaid::Freerunning
+            )
         })
         .find_map(|&(phrase, variant)| {
             let (rest, _) = tag::<_, _, OracleError<'_>>(phrase).parse(input).ok()?;
@@ -12536,6 +12756,58 @@ fn parse_objects_share_quality_reference<'a>(
     Some((filter, rest))
 }
 
+/// CR 706.4 + CR 706.5: conditions over the surviving results of the roll this
+/// resolution just completed — "if you rolled doubles" (CR 706.5: each of the
+/// rolls equals the other; Celebr-8000) and "if you rolled N exactly M times"
+/// (Luck Bobblehead).
+fn parse_rolled_results_condition(lower: &str) -> Option<AbilityCondition> {
+    let results = |count| QuantityExpr::Ref {
+        qty: QuantityRef::DieRollResults { count },
+    };
+    let (_, condition) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("you rolled "),
+        alt((
+            value(
+                AbilityCondition::And {
+                    conditions: vec![
+                        AbilityCondition::QuantityCheck {
+                            lhs: results(DieResultCount::All),
+                            comparator: Comparator::GE,
+                            rhs: QuantityExpr::Fixed { value: 2 },
+                        },
+                        AbilityCondition::QuantityCheck {
+                            lhs: results(DieResultCount::Distinct),
+                            comparator: Comparator::EQ,
+                            rhs: QuantityExpr::Fixed { value: 1 },
+                        },
+                    ],
+                },
+                tag("doubles"),
+            ),
+            map(
+                (
+                    nom_primitives::parse_number,
+                    tag(" exactly "),
+                    nom_primitives::parse_number,
+                    alt((tag(" times"), tag(" time"))),
+                ),
+                |(face, _, times, _)| AbilityCondition::QuantityCheck {
+                    lhs: results(DieResultCount::Equal {
+                        value: u8::try_from(face).unwrap_or(u8::MAX),
+                    }),
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed {
+                        value: i32::try_from(times).unwrap_or(i32::MAX),
+                    },
+                },
+            ),
+        )),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(condition)
+}
+
 fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
     // CR 706.2 + CR 608.2c: "the roll" a die-roll ability's body names is the
     // roll it is resolving for — the triggering DieRolled event's result, which
@@ -12559,6 +12831,9 @@ fn parse_die_result_condition(lower: &str) -> Option<AbilityCondition> {
             comparator: Comparator::GE,
             rhs: QuantityExpr::Fixed { value: n as i32 },
         });
+    }
+    if let Some(condition) = parse_rolled_results_condition(lower) {
+        return Some(condition);
     }
     let rest = tag::<_, _, OracleError<'_>>("the result is ")
         .parse(lower)

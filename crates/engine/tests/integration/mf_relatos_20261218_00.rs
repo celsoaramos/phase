@@ -27,12 +27,20 @@ fn chromatic_lantern_lets_colorless_utility_lands_pay_colored_spells() {
         .add_artifact_from_oracle(P0, "Chromatic Lantern", LANTERN)
         .with_mana_cost(parse_mtgjson_mana_cost("{3}"))
         .id();
-    let gate = s.add_land_from_oracle(P0, "Baldur's Gate", BALDURS_GATE).id();
+    let gate = s
+        .add_land_from_oracle(P0, "Baldur's Gate", BALDURS_GATE)
+        .id();
     let falls = s
         .add_land_from_oracle(P0, "Cascading Cataracts", CATARACTS)
         .id();
     let venom = s
-        .add_creature_to_hand_from_oracle(P0, "Venom Sliver", 1, 1, "Sliver creatures you control have deathtouch.")
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Venom Sliver",
+            1,
+            1,
+            "Sliver creatures you control have deathtouch.",
+        )
         .with_subtypes(vec!["Sliver"])
         .with_mana_cost(parse_mtgjson_mana_cost("{1}{G}"))
         .id();
@@ -43,7 +51,9 @@ fn chromatic_lantern_lets_colorless_utility_lands_pay_colored_spells() {
 
     let legal = engine::ai_support::legal_actions(r.state());
     assert!(
-        legal.iter().any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == venom)),
+        legal
+            .iter()
+            .any(|a| matches!(a, GameAction::CastSpell { object_id, .. } if *object_id == venom)),
         "Venom Sliver deve ser jogável: {legal:?}"
     );
     let cast = r.cast(venom).commit();
@@ -80,7 +90,11 @@ fn pact_weapon_pumps_the_equipped_attacker_by_the_drawn_cards_mana_value() {
         let st = r.state_mut();
         st.objects.get_mut(&weapon).unwrap().attached_to =
             Some(engine::game::game_object::AttachTarget::Object(tetsuo));
-        st.objects.get_mut(&tetsuo).unwrap().attachments.push(weapon);
+        st.objects
+            .get_mut(&tetsuo)
+            .unwrap()
+            .attachments
+            .push(weapon);
     }
     evaluate_layers(r.state_mut());
     let life0 = r.state().players[0].life;
@@ -103,6 +117,9 @@ fn pact_weapon_pumps_the_equipped_attacker_by_the_drawn_cards_mana_value() {
     assert_eq!(r.state().players[0].life, life0 - 3, "perde 3 de vida");
     evaluate_layers(r.state_mut());
     let t = &r.state().objects[&tetsuo];
-    assert_eq!((t.power, t.toughness), (Some(6), Some(6)), "Tetsuo ganha +3/+3");
+    assert_eq!(
+        (t.power, t.toughness),
+        (Some(6), Some(6)),
+        "Tetsuo ganha +3/+3"
+    );
 }
-

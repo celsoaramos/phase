@@ -3972,7 +3972,8 @@ pub(crate) fn lower_trigger_ir_with_provenance(
         // <objects> <did something> this turn" is the count the gate measured
         // (Feast of the Victorious Dead: "if one or more creatures died this
         // turn, you gain that much life and distribute that many +1/+1
-        // counters …").
+        // counters …"). Same for any "N or more" gate (Desert Warfare: "if you
+        // control five or more Deserts, create that many … tokens").
         if let Some(gate_qty) = def.condition.as_ref().and_then(one_or_more_count_gate_qty) {
             if let Some(execute) = def.execute.as_deref_mut() {
                 rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
@@ -4874,8 +4875,10 @@ fn condition_contains_source_counter(condition: &TriggerCondition) -> bool {
 /// card): on an event trigger that also carries an event amount, a positive gate still binds
 /// the anaphor, as `HadCounters` does. That includes a "that much" placeholder, which lowers
 /// to the same `EventContextAmount`.
-/// CR 603.4: the quantity an intervening "if one or more …" gate counts — a
-/// `QuantityComparison` of a quantity reference against "one or more". `None`
+/// CR 603.4: the quantity an intervening "if N or more …" gate counts — a
+/// `QuantityComparison` of a quantity reference against "one or more" (Feast
+/// of the Victorious Dead) or any other positive "N or more" threshold (Desert
+/// Warfare: "if you control five or more Deserts, create that many …"). `None`
 /// for any other shape, so only a gate that measures a count names an
 /// antecedent.
 fn one_or_more_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
@@ -4883,8 +4886,8 @@ fn one_or_more_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRe
         TriggerCondition::QuantityComparison {
             lhs: QuantityExpr::Ref { qty },
             comparator: Comparator::GE,
-            rhs: QuantityExpr::Fixed { value: 1 },
-        } => Some(qty.clone()),
+            rhs: QuantityExpr::Fixed { value },
+        } if *value >= 1 => Some(qty.clone()),
         _ => None,
     }
 }
@@ -5100,6 +5103,7 @@ fn rebind_parent_target_to_event_target_in_effect(effect: &mut Effect) {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
@@ -5328,6 +5332,7 @@ fn rebind_parent_target_controller_in_effect(effect: &mut Effect) {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
@@ -5626,6 +5631,7 @@ fn effect_contains_event_target(effect: &Effect) -> bool {
         | Effect::DamageAll { target, .. }
         | Effect::DestroyAll { target, .. }
         | Effect::GainControlAll { target, .. }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::BounceAll { target, .. }
         | Effect::CounterAll { target, .. }
         | Effect::ChangeZoneAll { target, .. }
@@ -13304,7 +13310,8 @@ fn parse_additional_cost_intervening_if(
 /// needs (the generic-instead route accepts `Emerge` and `Mayhem`). Sharing the
 /// pairs keeps the recognized strings from drifting between the two consumers.
 /// Per-variant CR cites: Surge CR 702.117a, Spectacle CR 702.137a, Prowl
-/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b, Madness CR 702.35a.
+/// CR 702.76a, Emerge CR 702.119a, Mayhem CR 702.187b, Madness CR 702.35a,
+/// Freerunning CR 702.173a.
 pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("sneak cost was paid", CastVariantPaid::Sneak),
     ("ninjutsu cost was paid", CastVariantPaid::Ninjutsu),
@@ -13314,6 +13321,7 @@ pub(crate) const CAST_VARIANT_COST_PAID_PHRASES: &[(&str, CastVariantPaid)] = &[
     ("emerge cost was paid", CastVariantPaid::Emerge),
     ("mayhem cost was paid", CastVariantPaid::Mayhem),
     ("madness cost was paid", CastVariantPaid::Madness),
+    ("freerunning cost was paid", CastVariantPaid::Freerunning),
 ];
 
 fn try_extract_cast_variant_paid_condition(

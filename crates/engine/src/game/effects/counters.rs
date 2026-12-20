@@ -2530,49 +2530,49 @@ pub fn resolve_add_all(
     // Collect matching IDs first to avoid borrow conflict during mutation.
     // CR 107.3a + CR 601.2b: ability-context filter evaluation.
     let ctx = crate::game::filter::FilterContext::from_ability(ability);
-    let matching_ids: Vec<crate::types::identifiers::ObjectId> = match &target_filter {
-        TargetFilter::TrackedSet { id } => state
-            .tracked_object_sets
-            .get(id)
-            .cloned()
-            .unwrap_or_default(),
-        // CR 122.1 + CR 608.2c: "each of those cards that has suspend" (Ecstatic
-        // Beauty) names chain-set members the producer exiled, so besides the
-        // battlefield members below, an exiled member matching the predicate
-        // takes the counters too (CR 702.62b: with a time counter, an exiled
-        // card with suspend is suspended).
-        TargetFilter::TrackedSetFiltered { id, .. } => {
-            let exiled_members = state
+    let matching_ids: Vec<crate::types::identifiers::ObjectId> =
+        if let TargetFilter::TrackedSet { id } = target_filter {
+            state
+                .tracked_object_sets
+                .get(&id)
+                .cloned()
+                .unwrap_or_default()
+        } else if let TargetFilter::TrackedSetFiltered { id, .. } = &target_filter {
+            // CR 122.1 + CR 608.2c: "each of those cards that has suspend"
+            // (Ecstatic Beauty) puts counters on the tracked cards that match,
+            // wherever the preceding instruction left them — the exiled cards
+            // are in exile, not on the battlefield. Only battlefield and exile
+            // members are eligible, so a member that moved to another zone
+            // since the set was recorded is left alone.
+            state
                 .tracked_object_sets
                 .get(id)
+                .cloned()
+                .unwrap_or_default()
                 .into_iter()
-                .flatten()
-                .copied()
                 .filter(|obj_id| {
                     state
                         .objects
                         .get(obj_id)
-                        .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Exile)
-                });
+                        .is_some_and(|obj| matches!(obj.zone, Zone::Battlefield | Zone::Exile))
+                        && crate::game::filter::matches_target_filter(
+                            state,
+                            *obj_id,
+                            &target_filter,
+                            &ctx,
+                        )
+                })
+                .collect()
+        } else {
             state
                 .battlefield
                 .iter()
-                .copied()
-                .chain(exiled_members)
-                .filter(|obj_id| {
-                    crate::game::filter::matches_target_filter(state, *obj_id, &target_filter, &ctx)
+                .filter(|id| {
+                    crate::game::filter::matches_target_filter(state, **id, &target_filter, &ctx)
                 })
+                .copied()
                 .collect()
-        }
-        _ => state
-            .battlefield
-            .iter()
-            .filter(|id| {
-                crate::game::filter::matches_target_filter(state, **id, &target_filter, &ctx)
-            })
-            .copied()
-            .collect(),
-    };
+        };
 
     // CR 122.1 + CR 608.2c: A per-recipient count ("each other creature you
     // control equal to THAT CREATURE's toughness" — Canopy Gargantuan) is

@@ -11134,6 +11134,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // from the "the next time" spine below, so ordering here is for readability,
     // not for disambiguation.
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
+        .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
     {
         return Some(effect);
@@ -12242,6 +12243,69 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+    })
+}
+
+/// CR 611.2a + CR 614.9 + CR 609.7a: the continuous redirection whose ORIGINAL
+/// recipient is a chosen TARGET and whose damage source is "a source of your
+/// choice" — "all damage that would be dealt this turn to target creature you
+/// control by a source of your choice is dealt to another target creature
+/// instead" (Kor Chant, Kor Dirge). The target recipient and the "another
+/// target" destination are the slots of Razia's next-N form
+/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the source is the
+/// chosen damage source of Harm's Way; nothing is spent (continuous, all).
+fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt this turn to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" by ")
+        .parse(rest)
+        .ok()?;
+    if tag::<_, _, OracleError<'_>>("target ")
+        .parse(recipient_text)
+        .is_err()
+    {
+        return None;
+    }
+    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    if !leftover.trim().is_empty() {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" by ").parse(rest).ok()?;
+    let (rest, subject) = take_until::<_, _, OracleError<'_>>(" is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let source_filter = parse_chosen_damage_source_subject(subject)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    // Only a fresh chosen destination: "~" / "you" are not this card class.
+    redirect_object_filter.as_ref()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+
+    Some(Effect::CreateDamageReplacement {
+        source_filter: Some(source_filter),
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient_filter),
+        redirect_lifetime: RedirectionLifetime::Continuous,
     })
 }
 

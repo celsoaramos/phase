@@ -101,14 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Dearly Departed — "As long as this creature is in your graveyard, each Human
@@ -184,7 +182,6 @@ fn dearly_departed_skips_creatures_that_are_not_humans() {
     assert_eq!(dearly_departed_counters(true, false), 0);
 }
 
-
 // ---------------------------------------------------------------------------
 // Anzrag's Rampage — "where X is the number of artifacts that were put into
 // graveyards from the battlefield this turn" (CR 400.7 + CR 700.4)
@@ -206,7 +203,11 @@ fn anzrags_rampage_exiles(artifacts: usize) -> usize {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     for n in 0..artifacts {
-        scenario.add_artifact_from_oracle(P1, &format!("Opponent Trinket {n}"), "{T}: You gain 1 life.");
+        scenario.add_artifact_from_oracle(
+            P1,
+            &format!("Opponent Trinket {n}"),
+            "{T}: You gain 1 life.",
+        );
     }
     for n in 0..5 {
         scenario.add_card_to_library_top(P0, &format!("Plains {n}"));
@@ -238,7 +239,6 @@ fn anzrags_rampage_exiles_nothing_without_artifacts() {
     assert_eq!(anzrags_rampage_exiles(0), 0);
 }
 
-
 // ---------------------------------------------------------------------------
 // Infernal Offering — "Each player who sacrificed a creature this way draws two
 // cards." (CR 701.21a + CR 608.2c)
@@ -249,7 +249,13 @@ const INFERNAL_OFFERING: &str = "Choose an opponent. You and that player each sa
 #[test]
 fn infernal_offering_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Infernal Offering", &[], &["Sorcery"], &[], INFERNAL_OFFERING),
+        gaps_with_subtypes(
+            "Infernal Offering",
+            &[],
+            &["Sorcery"],
+            &[],
+            INFERNAL_OFFERING
+        ),
         Vec::<String>::new()
     );
 }
@@ -301,8 +307,6 @@ fn infernal_offering_skips_a_player_who_sacrificed_nothing() {
     assert_eq!(infernal_offering_draws(false), (2, 0));
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Rofellos's Gift — "Return an enchantment card from your graveyard to your
 // hand for each card revealed this way." (CR 608.2c + CR 107.1)
@@ -335,7 +339,11 @@ fn rofellos_returns(reveal: usize) -> usize {
         .collect();
     let mut enchantments = Vec::new();
     for n in 0..3 {
-        enchantments.push(scenario.add_artifact_to_graveyard(P0, &format!("Old Aura {n}")).id());
+        enchantments.push(
+            scenario
+                .add_artifact_to_graveyard(P0, &format!("Old Aura {n}"))
+                .id(),
+        );
     }
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Rofellos's Gift", false, ROFELLOS_GIFT)
@@ -360,9 +368,7 @@ fn rofellos_returns(reveal: usize) -> usize {
         let actions = engine::ai_support::legal_actions(runner.state());
         let reveal_choice = actions.iter().find(|a| match a {
             GameAction::SelectCards { cards } => {
-                !answered_reveal
-                    && cards.len() == reveal
-                    && cards.iter().all(|c| green.contains(c))
+                !answered_reveal && cards.len() == reveal && cards.iter().all(|c| green.contains(c))
             }
             _ => false,
         });
@@ -383,7 +389,10 @@ fn rofellos_returns(reveal: usize) -> usize {
         };
         runner.act(action).expect("answer");
     }
-    assert!(answered_reveal, "reach guard: the reveal of {reveal} green cards was offered");
+    assert!(
+        answered_reveal,
+        "reach guard: the reveal of {reveal} green cards was offered"
+    );
     enchantments
         .iter()
         .filter(|id| runner.state().objects[id].zone == Zone::Hand)
@@ -401,7 +410,6 @@ fn rofellos_gift_returns_one_enchantment_per_revealed_card() {
 fn rofellos_gift_returns_nothing_when_nothing_is_revealed() {
     assert_eq!(rofellos_returns(0), 0);
 }
-
 
 // ---------------------------------------------------------------------------
 // Embodiment of Agonies — "enters with a +1/+1 counter on it for each different
@@ -443,7 +451,9 @@ fn embodiment_counters(graveyard_costs: Vec<ManaCost>) -> u32 {
         .enumerate()
         .map(|(n, cost)| {
             (
-                scenario.add_spell_to_graveyard(P0, &format!("Old Spell {n}"), false).id(),
+                scenario
+                    .add_spell_to_graveyard(P0, &format!("Old Spell {n}"), false)
+                    .id(),
                 cost,
             )
         })
@@ -457,12 +467,22 @@ fn embodiment_counters(graveyard_costs: Vec<ManaCost>) -> u32 {
     for (id, cost) in costed {
         runner.state_mut().objects.get_mut(&id).unwrap().mana_cost = cost;
     }
-    assert!(try_cast(&mut runner, embodiment), "Embodiment of Agonies is cast");
+    assert!(
+        try_cast(&mut runner, embodiment),
+        "Embodiment of Agonies is cast"
+    );
     answer_prompts(&mut runner);
     runner.advance_until_stack_empty();
     let obj = &runner.state().objects[&embodiment];
-    assert_eq!(obj.zone, Zone::Battlefield, "reach guard: it resolved onto the battlefield");
-    obj.counters.get(&CounterType::Plus1Plus1).copied().unwrap_or(0)
+    assert_eq!(
+        obj.zone,
+        Zone::Battlefield,
+        "reach guard: it resolved onto the battlefield"
+    );
+    obj.counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
 }
 
 /// CR 202.1: {2}{B} and {1}{B}{B} are different mana costs although both have

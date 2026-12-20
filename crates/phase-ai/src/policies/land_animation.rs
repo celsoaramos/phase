@@ -12,6 +12,7 @@ use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::game_state::GameState;
 use engine::types::identifiers::ObjectId;
+use engine::types::keywords::Keyword;
 use engine::types::player::PlayerId;
 
 use super::activation::turn_only;
@@ -158,6 +159,23 @@ impl TacticalPolicy for LandAnimationPolicy {
                 );
             }
             return PolicyVerdict::reject(PolicyReason::new("land_animation_tapped"));
+        }
+
+        // CR 302.6 + CR 508.1a + CR 514.2: on the AI's own turn, a source that
+        // came under its control this turn can't attack once animated, and an
+        // "until end of turn" animation ends before any opponent's combat in
+        // which it could block. Animating it buys nothing and spends the mana
+        // (Mutavault animated the turn it was played, Gisa challenger).
+        // Categorical veto for the same reason as the tapped arm above.
+        if ctx.state.active_player == ctx.ai_player
+            && obj.summoning_sick
+            && !obj.card_types.core_types.contains(&CoreType::Creature)
+            && !obj.has_keyword(&Keyword::Haste)
+            && !crate::manland::extract_body(ability_def)
+                .is_some_and(|body| body.has_keyword(&Keyword::Haste))
+            && crate::manland::animation_ends_this_turn(ability_def)
+        {
+            return PolicyVerdict::reject(PolicyReason::new("land_animation_summoning_sick"));
         }
 
         // Check if this is the only source of a critical color
@@ -923,6 +941,43 @@ mod tests {
         resolve_accepting_optional(&mut runner);
         let verdict = verdict_at(runner.state(), vault, index);
         assert!(is_redundant_reject(&verdict), "got {verdict:?}");
+    }
+
+    /// CR 302.6 + CR 508.1a + CR 514.2: Mutavault played this turn can't attack
+    /// once animated, and the animation ends before the opponent's combat — on
+    /// the AI's own turn it is vetoed (relato 910e9cf3, Gisa challenger).
+    #[test]
+    fn mutavault_played_this_turn_is_not_animated_on_own_turn() {
+        let (mut runner, vault, index) =
+            oracle_board("Mutavault", MUTAVAULT, &[(ManaColor::Green, 2)]);
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&vault)
+            .unwrap()
+            .summoning_sick = true;
+        let verdict = verdict_at(runner.state(), vault, index);
+        assert_eq!(reason_kind(&verdict), "land_animation_summoning_sick");
+        assert!(matches!(verdict, PolicyVerdict::Reject { .. }));
+    }
+
+    /// Controls: a Mutavault controlled since the turn began can attack, and on
+    /// the opponent's turn the animation can block — neither is vetoed.
+    #[test]
+    fn mutavault_that_can_attack_or_block_is_not_vetoed_as_summoning_sick() {
+        let (runner, vault, index) = oracle_board("Mutavault", MUTAVAULT, &[(ManaColor::Green, 2)]);
+        let verdict = verdict_at(runner.state(), vault, index);
+        assert_ne!(reason_kind(&verdict), "land_animation_summoning_sick");
+
+        let (mut runner, vault, index) =
+            oracle_board("Mutavault", MUTAVAULT, &[(ManaColor::Green, 2)]);
+        {
+            let s = runner.state_mut();
+            s.objects.get_mut(&vault).unwrap().summoning_sick = true;
+            s.active_player = P1;
+        }
+        let verdict = verdict_at(runner.state(), vault, index);
+        assert_ne!(reason_kind(&verdict), "land_animation_summoning_sick");
     }
 
     /// An opponent's until-end-of-turn effect on `target`, timestamped after

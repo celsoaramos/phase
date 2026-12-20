@@ -3640,7 +3640,7 @@ pub(crate) fn advance_draw_step_groups(
 /// nonactive player/team with a draw-step static draws in turn order.
 pub fn execute_draw(state: &mut GameState, events: &mut Vec<GameEvent>) -> Option<WaitingFor> {
     if state.pending_team_draw_step.is_empty() && state.pending_draw_step_teams.is_empty() {
-        state.pending_draw_step_teams = collect_draw_step_team_groups(state);
+        state.pending_draw_step_teams = Box::new(collect_draw_step_team_groups(state));
     }
     advance_draw_step_groups(state, events)
 }

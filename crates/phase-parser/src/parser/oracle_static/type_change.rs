@@ -3294,7 +3294,10 @@ pub(crate) fn parse_every_nonbasic_land_type_grant(
                     .iter()
                     // CR 305.6: the basic land types are not nonbasic land types.
                     .filter(|subtype| {
-                        !matches!(**subtype, "Plains" | "Island" | "Swamp" | "Mountain" | "Forest")
+                        !matches!(
+                            **subtype,
+                            "Plains" | "Island" | "Swamp" | "Mountain" | "Forest"
+                        )
                     })
                     .map(|subtype| ContinuousModification::AddSubtype {
                         subtype: (*subtype).to_string(),

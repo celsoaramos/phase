@@ -157,7 +157,12 @@ fn attach_roaring_flame(runner: &mut GameRunner, chandra: ObjectId) {
     use engine::types::card::LayoutKind;
     use engine::types::card_type::{CardType, CoreType};
     use engine::types::mana::ManaColor;
-    runner.state_mut().objects.get_mut(&chandra).unwrap().back_face = Some(BackFaceData {
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&chandra)
+        .unwrap()
+        .back_face = Some(BackFaceData {
         is_swap_snapshot: false,
         trigger_printed_origins: Vec::new(),
         name: "Chandra, Roaring Flame".to_string(),
@@ -338,7 +343,9 @@ fn avatar_token_tracks_its_controllers_life_total() {
     engine::game::layers::evaluate_layers(runner.state_mut());
     assert_eq!(power_of(&runner, avatar), 7, "acompanha a vida");
     assert_eq!(
-        runner.state().objects[&avatar].toughness.unwrap_or_default(),
+        runner.state().objects[&avatar]
+            .toughness
+            .unwrap_or_default(),
         7
     );
 }
@@ -402,7 +409,13 @@ const KAITO_SHIZUKI: &str = "At the beginning of your end step, if Kaito entered
 
 #[test]
 fn kaito_shizuki_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Kaito Shizuki", &[], &["Planeswalker"], &["Kaito"], KAITO_SHIZUKI);
+    let gaps = gaps_with_subtypes(
+        "Kaito Shizuki",
+        &[],
+        &["Planeswalker"],
+        &["Kaito"],
+        KAITO_SHIZUKI,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -420,8 +433,12 @@ fn kaito_shizuki_phased_out_at_end_step(entered_this_turn: bool) -> bool {
     let mut runner = scenario.build();
     if !entered_this_turn {
         let turn = runner.state().turn_number;
-        runner.state_mut().objects.get_mut(&id).unwrap().entered_battlefield_turn =
-            Some(turn.saturating_sub(1));
+        runner
+            .state_mut()
+            .objects
+            .get_mut(&id)
+            .unwrap()
+            .entered_battlefield_turn = Some(turn.saturating_sub(1));
     }
     runner.advance_to_end_step();
     answer_prompts(&mut runner);
@@ -447,7 +464,13 @@ const VOID_STALKER: &str = "{2}{U}, {T}: Put this creature and target creature o
 
 #[test]
 fn void_stalker_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Void Stalker", &[], &["Creature"], &["Elemental"], VOID_STALKER);
+    let gaps = gaps_with_subtypes(
+        "Void Stalker",
+        &[],
+        &["Creature"],
+        &["Elemental"],
+        VOID_STALKER,
+    );
     assert!(gaps.is_empty(), "gaps: {gaps:?}");
 }
 
@@ -465,8 +488,16 @@ fn void_stalker_sends_itself_and_the_target_to_their_owners_libraries() {
         scenario.add_card_to_library_top(P1, &format!("Theirs {i}"));
     }
     let mut runner = scenario.build();
-    runner.state_mut().objects.get_mut(&stalker).unwrap().summoning_sick = false;
-    give_mana(&mut runner, &[ManaType::Blue, ManaType::Colorless, ManaType::Colorless]);
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&stalker)
+        .unwrap()
+        .summoning_sick = false;
+    give_mana(
+        &mut runner,
+        &[ManaType::Blue, ManaType::Colorless, ManaType::Colorless],
+    );
     runner
         .act(GameAction::ActivateAbility {
             source_id: stalker,
@@ -490,8 +521,15 @@ fn void_stalker_sends_itself_and_the_target_to_their_owners_libraries() {
     assert_eq!(state.objects[&stalker].zone, Zone::Library, "Void Stalker");
     assert!(state.players[0].library.contains(&stalker));
     assert_eq!(state.objects[&ogre].zone, Zone::Library, "Ogre alvo");
-    assert!(state.players[1].library.contains(&ogre), "no grimório do dono");
-    assert_eq!(state.objects[&bystander].zone, Zone::Battlefield, "quem não foi alvo fica");
+    assert!(
+        state.players[1].library.contains(&ogre),
+        "no grimório do dono"
+    );
+    assert_eq!(
+        state.objects[&bystander].zone,
+        Zone::Battlefield,
+        "quem não foi alvo fica"
+    );
 }
 
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {

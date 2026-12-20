@@ -602,9 +602,14 @@ pub(crate) enum ContinuationAst {
     /// "Put/shuffle the chosen cards into <zone> and put the rest into <zone>"
     /// after a tracked-set choice. The choice resolver injects chosen cards into
     /// the first continuation and unchosen cards into its immediate sub-ability.
+    /// `chosen_destination` is `None` when the chosen cards are left where they
+    /// are ("Leave the chosen cards in your graveyard and put the rest into your
+    /// hand").
     ChoicePartitionDestinations {
-        chosen_destination: Zone,
+        chosen_destination: Option<Zone>,
         rest_destination: Zone,
+        /// "the rest onto the battlefield tapped" (Elemental Teachings).
+        rest_enter_tapped: bool,
     },
     /// "Put those cards/the chosen cards on top ..." after a search/dig/choice
     /// producer.
@@ -3633,6 +3638,7 @@ pub(crate) fn duration_governs(effect: &Effect) -> bool {
         | Effect::Dig { .. }
         | Effect::GainControl { .. }
         | Effect::GainControlAll { .. }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ControlNextTurn { .. }
         | Effect::Attach { .. }
         | Effect::UnattachAll { .. }

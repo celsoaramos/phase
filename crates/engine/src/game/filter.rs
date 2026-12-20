@@ -3837,6 +3837,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -11179,14 +11180,15 @@ fn spell_object_matches_property(
         // name with a card the source's linked exile holds. Same CR 201.2a
         // `names_shared` rule as the live-object evaluator.
         FilterProp::SameNameAsExiledBySource => context.is_some_and(|context| {
-            crate::game::exile_links::live_links_for_source(context.state, context.source_id)
-                .any(|link| {
+            crate::game::exile_links::live_links_for_source(context.state, context.source_id).any(
+                |link| {
                     context
                         .state
                         .objects
                         .get(&link.exiled_id)
                         .is_some_and(|exiled| names_shared(&record.name, &exiled.name))
-                })
+                },
+            )
         }),
         FilterProp::MatchesLastChosenCardPredicate => context.is_some_and(|context| {
             matches_last_chosen_card_predicate(

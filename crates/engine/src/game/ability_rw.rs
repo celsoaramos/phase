@@ -2427,6 +2427,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -3365,6 +3366,7 @@ fn legacy_effect(x: &Effect) -> bool {
         | Effect::DoublePTAll { target, .. }
         | Effect::GainControl { target }
         | Effect::GainControlAll { target }
+        | Effect::MutualGainControlAll { target, .. }
         | Effect::ControlNextTurn { target, .. }
         | Effect::Bounce { target, .. }
         | Effect::DestroyAll { target, .. }
@@ -6628,6 +6630,7 @@ fn rw_effect(
         // ---- Control (SetMembership external) ----
         Effect::GainControl { target: _ }
         | Effect::GainControlAll { target: _ }
+        | Effect::MutualGainControlAll { .. }
         | Effect::ExchangeControl {
             target_a: _,
             target_b: _,
@@ -7593,6 +7596,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount

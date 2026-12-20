@@ -100,14 +100,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
 
 // ---------------------------------------------------------------------------
 // Vortex Elemental — "{U}: Put this creature and each creature blocking or
@@ -150,7 +148,9 @@ fn vortex_activation(blocked: bool) -> (Zone, Zone, Zone) {
     } else {
         vec![]
     };
-    runner.declare_blockers(&blocks).expect("declara o bloqueio");
+    runner
+        .declare_blockers(&blocks)
+        .expect("declara o bloqueio");
     give_mana(&mut runner, &[ManaType::Blue]);
     let index = runner.state().objects[&vortex]
         .abilities
@@ -204,7 +204,10 @@ const OATH: &str = "At the beginning of each player's upkeep, that player choose
 /// P0 tem o Oath e duas criaturas; P1 tem `p1_creatures`. Joga até a compra de
 /// P1 (respondendo `accept` ao "may reveal") e devolve as zonas da criatura e
 /// dos dois terrenos de cima do grimório de P1, e o dono do controle da criatura.
-fn oath_upkeep(p1_creatures: usize, accept: bool) -> (Zone, Zone, Zone, Option<engine::types::player::PlayerId>) {
+fn oath_upkeep(
+    p1_creatures: usize,
+    accept: bool,
+) -> (Zone, Zone, Zone, Option<engine::types::player::PlayerId>) {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     s.add_enchantment_from_oracle(P0, "Oath of Druids", OATH);
@@ -234,7 +237,10 @@ fn oath_upkeep(p1_creatures: usize, accept: bool) -> (Zone, Zone, Zone, Option<e
         } else if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
             GameAction::PassPriority
         } else {
-            engine::ai_support::legal_actions(st).into_iter().next().expect("ação")
+            engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação")
         };
         runner.act(action).expect("ação aceita");
     }
@@ -253,7 +259,12 @@ fn oath_upkeep(p1_creatures: usize, accept: bool) -> (Zone, Zone, Zone, Option<e
 fn oath_of_druids_puts_the_revealed_creature_onto_the_battlefield() {
     assert_eq!(
         oath_upkeep(0, true),
-        (Zone::Battlefield, Zone::Graveyard, Zone::Graveyard, Some(P1))
+        (
+            Zone::Battlefield,
+            Zone::Graveyard,
+            Zone::Graveyard,
+            Some(P1)
+        )
     );
 }
 
@@ -336,7 +347,10 @@ fn nalfeshnee_cast(from_exile: bool) -> (usize, bool, usize) {
         }
         let action = match st.waiting_for {
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -437,15 +451,23 @@ fn precursor_shot(at_golem: bool) -> (usize, usize) {
         .add_creature_from_oracle(P0, "Precursor Golem", 3, 3, PRECURSOR)
         .with_subtypes(vec!["Golem"])
         .id();
-    let golem_b = s.add_creature(P0, "Golem B", 3, 3).with_subtypes(vec!["Golem"]).id();
-    let golem_c = s.add_creature(P0, "Golem C", 3, 3).with_subtypes(vec!["Golem"]).id();
+    let golem_b = s
+        .add_creature(P0, "Golem B", 3, 3)
+        .with_subtypes(vec!["Golem"])
+        .id();
+    let golem_c = s
+        .add_creature(P0, "Golem C", 3, 3)
+        .with_subtypes(vec!["Golem"])
+        .id();
     let plain = s.add_creature(P0, "Comum", 3, 3).id();
     let shot = s
         .add_spell_to_hand_from_oracle(P1, "Tiro", true, "Tiro deals 3 damage to target creature.")
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passa a prioridade");
     let target = if at_golem { golem_a } else { plain };
     let card_id = runner.state().objects[&shot].card_id;
     runner
@@ -474,7 +496,10 @@ fn precursor_shot(at_golem: bool) -> (usize, usize) {
                 target: Some(engine::types::ability::TargetRef::Object(target)),
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -524,7 +549,9 @@ fn mirrorwing_shot(at_dragon: bool) -> [bool; 3] {
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passa a prioridade");
     let target = if at_dragon { dragon } else { mine };
     let card_id = runner.state().objects[&shot].card_id;
     runner
@@ -545,7 +572,10 @@ fn mirrorwing_shot(at_dragon: bool) -> [bool; 3] {
                 target: Some(engine::types::ability::TargetRef::Object(target)),
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -588,7 +618,9 @@ fn leyline_combustion(at_mine: bool) -> i32 {
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passa a prioridade");
     let target = if at_mine { mine } else { theirs };
     let card_id = runner.state().objects[&shot].card_id;
     runner
@@ -609,7 +641,10 @@ fn leyline_combustion(at_mine: bool) -> i32 {
                 target: Some(engine::types::ability::TargetRef::Object(target)),
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -663,7 +698,10 @@ fn kynaios_end_step(p1_lands: bool) -> (usize, usize, bool) {
         } else if matches!(st.waiting_for, WaitingFor::Priority { .. }) {
             GameAction::PassPriority
         } else {
-            engine::ai_support::legal_actions(st).into_iter().next().expect("ação")
+            engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação")
         };
         runner.act(action).expect("ação aceita");
     }
@@ -884,8 +922,7 @@ fn arzakon_activate(index: usize) -> (usize, bool, bool, bool) {
         runner.act(action).expect("ação aceita");
     }
     let st = runner.state();
-    let adds_three = st.players[0].mana_pool.total() == 3
-        && !st.battlefield.contains(&lotus);
+    let adds_three = st.players[0].mana_pool.total() == 3 && !st.battlefield.contains(&lotus);
     (count, artifact, creature, adds_three)
 }
 
@@ -898,7 +935,6 @@ fn arzakon_minus_three_creates_a_black_lotus() {
 fn arzakon_plus_two_creates_no_token() {
     assert_eq!(arzakon_activate(0).0, 0);
 }
-
 
 // ── Harsh Mercy ─────────────────────────────────────────────────────────────
 // CR 608.2c + CR 205.3m: "Each player chooses a creature type. Destroy all
@@ -1112,7 +1148,9 @@ fn ivy_pump(accept: bool) -> (i32, i32) {
         .with_mana_cost(free())
         .id();
     let mut runner = s.build();
-    runner.act(GameAction::PassPriority).expect("P0 passa a prioridade");
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passa a prioridade");
     let card_id = runner.state().objects[&pump].card_id;
     runner
         .act(GameAction::CastSpell {
@@ -1128,9 +1166,9 @@ fn ivy_pump(accept: bool) -> (i32, i32) {
             break;
         }
         let actions = engine::ai_support::legal_actions(st);
-        let decide = actions.iter().find(|a| {
-            matches!(a, GameAction::DecideOptionalEffect { accept: x, .. } if *x == accept)
-        });
+        let decide = actions.iter().find(
+            |a| matches!(a, GameAction::DecideOptionalEffect { accept: x, .. } if *x == accept),
+        );
         let action = match (&st.waiting_for, decide) {
             (_, Some(a)) => a.clone(),
             (WaitingFor::TargetSelection { .. }, _) => GameAction::ChooseTarget {
@@ -1167,7 +1205,9 @@ fn pit_automaton(ability: &str) -> i32 {
     let pit = s
         .add_creature_from_oracle(P0, "Pit Automaton", 0, 4, PIT_AUTOMATON)
         .id();
-    let other = s.add_creature_from_oracle(P0, "Bateria", 1, 1, ability).id();
+    let other = s
+        .add_creature_from_oracle(P0, "Bateria", 1, 1, ability)
+        .id();
     let mut runner = s.build();
     give_mana(&mut runner, &[ManaType::Colorless, ManaType::Colorless]);
     runner
@@ -1234,7 +1274,10 @@ fn clown_car(x: u32) -> (usize, u32) {
         let action = match &st.waiting_for {
             WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }
@@ -1297,7 +1340,10 @@ fn attempted_murder(x: u32) -> (usize, u32) {
                 target: Some(engine::types::ability::TargetRef::Object(target)),
             },
             WaitingFor::Priority { .. } => GameAction::PassPriority,
-            _ => engine::ai_support::legal_actions(st).into_iter().next().expect("ação"),
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
         };
         runner.act(action).expect("ação aceita");
     }

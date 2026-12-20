@@ -38277,12 +38277,14 @@ fn top_of_library_permission_carries_gains_rider() {
 
 /// CR 614.1c / CR 601.3b / CR 603.2 + CR 118.9: the class siblings whose
 /// "this way" riders are NOT gains riders keep their current lowering: no gains
-/// rider is attached (Mikey & Don's enters-with counter, Elsha's flash timing,
-/// Galea's cast trigger), and Bolas's Citadel keeps its alternative cost.
+/// rider is attached (Mikey & Don's enters-with counter, Elsha's flash timing),
+/// and Bolas's Citadel keeps its alternative cost. Galea's "When you cast an
+/// Equipment spell this way, it gains …" IS a gains rider (see
+/// `galea_cast_this_way_rider_grants_the_attach_trigger`).
 #[test]
 fn top_of_library_non_gains_riders_stay_unclaimed() {
     use crate::parser::oracle::parse_oracle_text;
-    let cases: [(&str, &str, &[&str], &[&str]); 4] = [
+    let cases: [(&str, &str, &[&str], &[&str]); 3] = [
         (
             "Mikey & Don, Party Planners",
             "Ward {2}\nYou may look at the top card of your library any time.\nYou may play lands and cast Mutant, Ninja, or Turtle spells from the top of your library. If you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.",
@@ -38294,12 +38296,6 @@ fn top_of_library_non_gains_riders_stay_unclaimed() {
             "Prowess\nYou may look at the top card of your library any time.\nYou may cast noncreature spells from the top of your library. If you cast a spell this way, you may cast it as though it had flash.",
             &["Creature"],
             &["Djinn", "Monk"],
-        ),
-        (
-            "Galea, Kindler of Hope",
-            "Vigilance\nYou may look at the top card of your library any time.\nYou may cast Aura and Equipment spells from the top of your library. When you cast an Equipment spell this way, it gains \"When this Equipment enters, attach it to target creature you control.\"",
-            &["Creature"],
-            &["Elf", "Knight"],
         ),
         (
             "Bolas's Citadel",
@@ -47303,5 +47299,33 @@ fn paired_with_a_soulbond_creature_condition_requires_a_soulbond_partner() {
         all_consuming(super::shared::parse_paired_with_soulbond_condition)
             .parse("it's paired with another creature")
             .is_err()
+    );
+}
+
+/// CR 611.3d + CR 400.7b: Galea, Kindler of Hope's "When you cast an Equipment
+/// spell this way, it gains \"When this Equipment enters, attach it to target
+/// creature you control.\"" is the top-of-library permission's gains rider,
+/// worded as a cast trigger: the Equipment cast this way carries the granted
+/// trigger onto the battlefield.
+#[test]
+fn galea_cast_this_way_rider_grants_the_attach_trigger() {
+    use crate::parser::oracle::parse_oracle_text;
+    let parsed = parse_oracle_text(
+        "Vigilance\nYou may look at the top card of your library any time.\nYou may cast Aura and Equipment spells from the top of your library. When you cast an Equipment spell this way, it gains \"When this Equipment enters, attach it to target creature you control.\"",
+        "Galea, Kindler of Hope",
+        &[],
+        &["Creature".to_string()],
+        &["Elf".to_string(), "Knight".to_string()],
+    );
+    let permission = parsed
+        .statics
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::TopOfLibraryCastPermission { .. }))
+        .expect("Galea's permission parses");
+    let rider = top_of_library_rider(permission).expect("the permission carries a rider");
+    assert!(
+        !rider.is_empty(),
+        "Galea's cast-this-way rider must be attached, got {:?}",
+        permission.mode
     );
 }

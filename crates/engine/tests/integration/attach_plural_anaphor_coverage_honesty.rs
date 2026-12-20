@@ -1,18 +1,14 @@
 //! CR 608.2c (rules of English — number agreement) + CR 400.7: an Attach
 //! instruction whose ATTACHMENT operand is a plural anaphor ("attach them …")
-//! names a SET, and this engine has no set-valued attachment operand: the
-//! antecedent producers (`GainControlAll`, conjure) publish no typed
-//! provenance, so the singular `ParentTarget` fallback would bind the wrong
-//! object (Fumble: the bounced creature, which CR 400.7 makes a new object).
+//! names a SET. When the previous instruction publishes that set (Fumble's
+//! `GainControlAll`, CR 611.2c) the clause attaches the tracked set; with no
+//! publishing antecedent the singular `ParentTarget` fallback would bind the
+//! wrong object, so the clause stays refused and the card reports as
+//! UNSUPPORTED rather than silently claiming support.
 //!
-//! The clause must therefore report the card as UNSUPPORTED rather than
-//! silently claiming support while its printed instruction does nothing. This
-//! file pins the honesty through the PUBLIC coverage authority
-//! (`card_face_gaps`), with a paired control that the SINGULAR form of the same
-//! sentence is never refused as plural — the gain-control clause in front of it
-//! is modelled (`GainControlAll` with a `DeclaredTarget` attachment referent),
-//! so the singular fixture is gap-free and the plural gap cannot come from the
-//! sentence's other clauses.
+//! This file pins both outcomes through the PUBLIC coverage authority
+//! (`card_face_gaps`), with a paired control that the SINGULAR form of the
+//! same sentence is never refused as plural.
 
 use engine::game::coverage::card_face_gaps;
 use engine::parser::parse_oracle_text;
@@ -38,45 +34,48 @@ fn spell_face(name: &str, oracle: &str) -> CardFace {
     }
 }
 
-/// The honesty regression: Fumble carries a coverage gap naming the refused
-/// plural-anaphor clause.
+/// Fumble's plural anaphor follows a set-publishing `GainControlAll`, so the
+/// whole card is modelled: no coverage gap, and the attach reads the set.
 #[test]
-fn plural_anaphor_attachment_reports_a_coverage_gap() {
+fn plural_anaphor_attachment_after_mass_control_is_modelled() {
     let face = spell_face("Fumble", FUMBLE);
-    // Reach-guard: the chain still reaches the MODELLED gain-control clause
-    // (not a collapsed chain), so the plural gap below cannot come from the
-    // chain having been dropped.
-    fn chain_has_gain_control_all(def: &engine::types::ability::AbilityDefinition) -> bool {
+    fn chain_attaches_tracked_set(def: &engine::types::ability::AbilityDefinition) -> bool {
         matches!(
             &*def.effect,
-            engine::types::ability::Effect::GainControlAll { .. }
+            engine::types::ability::Effect::Attach {
+                attachment: engine::types::ability::TargetFilter::TrackedSet { .. },
+                ..
+            }
         ) || def
             .sub_ability
             .as_deref()
-            .is_some_and(chain_has_gain_control_all)
+            .is_some_and(chain_attaches_tracked_set)
     }
     assert!(
-        face.abilities.iter().any(chain_has_gain_control_all),
-        "reach-guard: the gain-control clause must lower to GainControlAll, got {:?}",
+        face.abilities.iter().any(chain_attaches_tracked_set),
+        "the plural anaphor must attach the chain set, got {:?}",
         face.abilities
             .iter()
             .map(|d| format!("{:?}", d.effect))
             .collect::<Vec<_>>()
     );
-
     let gaps = card_face_gaps(&face);
-    assert!(
-        !gaps.is_empty(),
-        "the unresolved plural-anaphor attachment must surface a coverage gap"
+    assert!(gaps.is_empty(), "Fumble is fully modelled, got {gaps:?}");
+}
+
+/// The honesty regression: with no set-publishing antecedent, the plural
+/// anaphor is still refused and surfaces a coverage gap.
+#[test]
+fn plural_anaphor_attachment_without_a_published_set_reports_a_gap() {
+    let face = spell_face(
+        "Plural fixture",
+        "Tap target creature, then attach them to another creature.",
     );
+    let gaps = card_face_gaps(&face);
     assert!(
         gaps.iter()
             .any(|gap| gap.contains("plural_attachment_anaphor")),
         "the gap must name the pattern class, got {gaps:?}"
-    );
-    assert!(
-        !gaps.iter().any(|gap| gap.contains("attached_to_qualifier")),
-        "the modelled gain-control clause must not report the old gap, got {gaps:?}"
     );
 }
 

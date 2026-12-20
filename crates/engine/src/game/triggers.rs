@@ -15352,6 +15352,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::Dig { .. }
                 | Effect::GainControl { .. }
                 | Effect::GainControlAll { .. }
+                | Effect::MutualGainControlAll { .. }
                 | Effect::ControlNextTurn { .. }
                 | Effect::UnattachAll { .. }
                 | Effect::Surveil { .. }
@@ -20831,6 +20832,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
+        | QuantityRef::DieRollResults { .. }
         | QuantityRef::TimesCostPaidThisResolution
         // CR 608.2c: the secret-number ledger is populated BY the
         // resolution that ran the choice (Wheel of Misfortune, Menacing Ogre) and

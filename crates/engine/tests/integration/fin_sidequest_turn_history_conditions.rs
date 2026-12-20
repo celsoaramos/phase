@@ -35,8 +35,8 @@
 //! Runtime rows cover both halves of the class: the U4 per-recipient damage
 //! threshold (R7–R9) and the U5 resolution-time described attach host (R10–R13),
 //! including the moved-card cascade (R13, Stonehewer Giant). The Fumble row
-//! pins the honest-unsupported outcome for the plural-anaphor attachment
-//! operand (CR 608.2c + CR 400.7) on the real cast pipeline.
+//! plays the plural-anaphor attachment of the gained set (CR 608.2c +
+//! CR 611.2c) on the real cast pipeline.
 //!
 //! Negative rows are paired with positive reach-guards: every "does not fire" /
 //! "not attached" assertion is preceded by a proof that the path was reached
@@ -1622,44 +1622,30 @@ fn stonehewer_giant_searched_equipment_attaches_to_the_sole_host() {
 }
 
 // ===========================================================================
-// Fumble — the plural-anaphor attachment is honestly unsupported
+// Fumble — the plural anaphor attaches the gained set to another creature
 // ===========================================================================
 
 /// Verbatim Oracle text (Scryfall / the local export).
 const FUMBLE: &str = "Return target creature to its owner's hand. Gain control of all Auras and Equipment that were attached to it, then attach them to another creature.";
 
-/// CR 608.2c (rules of English — number agreement) + CR 400.7 (maintainer
-/// finding, honest-coverage option): Fumble's "then attach them to another
-/// creature" is a PLURAL-ANAPHOR Attach whose INTENDED attachment set is the
-/// Auras/Equipment the previous instruction gained control of. `GainControlAll`
-/// publishes no typed set and `TargetFilter` has no set-valued anaphor, so the
-/// clause is REFUSED at parse time
-/// (`Effect::unimplemented("plural_attachment_anaphor")`) and the card reports
-/// as unsupported — an honest gap instead of an attach bound to the wrong
-/// object.
+/// CR 608.2c + CR 611.2c + CR 701.3a: Fumble's "then attach them to another
+/// creature" attaches the set the previous instruction gained control of. The
+/// gain-control clause lowers to `GainControlAll` with a
+/// `FilterProp::AttachedTo { DeclaredTarget { slot: 0 } }` referent (read
+/// through the bounced creature's exit record, CR 608.2h), it publishes the
+/// permanents it applies to, and the attach binds that set; the host is
+/// described ("another creature") and chosen on resolution.
 ///
-/// The coverage-level honesty is pinned in
-/// `attach_plural_anaphor_coverage_honesty.rs`; this row is the runtime
-/// companion proving that the modelled bounce and the MODELLED control-gain
-/// clause resolve through the real cast pipeline, while the refused plural
-/// attach clause contributes nothing. The control-gain clause ("all Auras and
-/// Equipment that were attached to it") now lowers to `GainControlAll` with a
-/// `FilterProp::AttachedTo { DeclaredTarget { slot: 0 } }` referent (D2).
-///
-/// MEASURED RUNTIME OUTCOME: the bounce resolves; the control-gain instruction
-/// resolves before any state-based action, so the Equipment's controller becomes
-/// the caster; nothing is newly attached; the host-less Aura leaves play via the
-/// unattached-Aura state-based action (CR 704.5m) and the Equipment stays on the
-/// battlefield, merely unattached (CR 704.5n).
+/// MEASURED RUNTIME OUTCOME: the bounce resolves; the caster gains control of
+/// the Aura and the Equipment; both become attached to the only other creature
+/// before state-based actions are checked, so the Aura is not swept
+/// (CR 704.5m).
 #[test]
-fn fumble_plural_attachment_anaphor_is_unsupported() {
+fn fumble_attaches_the_gained_attachments_to_another_creature() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let victim = scenario.add_creature(P1, "Fumble Target", 2, 2).id();
     let other = scenario.add_creature(P0, "Other Bear", 2, 2).id();
-    // An Aura and an Equipment the caster does NOT control. The Equipment
-    // survives the bounce (CR 704.5n), so the "control unchanged" and "nothing
-    // newly attached" assertions stay meaningful after the host leaves.
     let aura = scenario
         .add_enchantment_from_oracle(
             P1,
@@ -1689,103 +1675,26 @@ fn fumble_plural_attachment_anaphor_is_unsupported() {
         Some(AttachTarget::Object(victim)),
         "precondition: the Equipment is attached to the Fumble target"
     );
-    assert_eq!(runner.state().objects[&aura].controller, P1);
-    assert_eq!(runner.state().objects[&equipment].controller, P1);
 
-    // The refused attach clause declares no host slot, so the ONLY announced
-    // target is the bounce target: under-supplying a target here would panic if
-    // the attach clause still claimed a host slot, which is the parse-level
-    // evidence that the clause is gone.
     let outcome = runner.cast(fumble).target_objects(&[victim]).resolve();
     assert!(
         matches!(outcome.final_waiting_for(), WaitingFor::Priority { .. }),
-        "the spell must resolve to a quiet priority window — no error, no prompt: {:?}",
+        "the spell must resolve to a quiet priority window: {:?}",
         outcome.final_waiting_for()
     );
-
-    // Positive reach guard: the control-gain clause parsed to the MODELLED
-    // `GainControlAll` over exactly the attachments of declared slot 0 (not a
-    // battlefield-wide steal).
-    fn chain_has_gain_control_all(def: &engine::types::ability::AbilityDefinition) -> bool {
-        matches!(&*def.effect, Effect::GainControlAll { .. })
-            || def
-                .sub_ability
-                .as_deref()
-                .is_some_and(chain_has_gain_control_all)
-    }
-    let parsed = parse_oracle_text(FUMBLE, "Fumble", &[], &["Sorcery".to_string()], &[]);
-    assert!(
-        parsed.abilities.iter().any(chain_has_gain_control_all),
-        "the control-gain clause must lower to GainControlAll: {:?}",
-        parsed.abilities
-    );
-    // Walk the whole chain: the gap node would sit in a sub_ability, so a
-    // head-only test would pass even if the clause still carried it.
-    fn chain_has_attached_to_gap(def: &engine::types::ability::AbilityDefinition) -> bool {
-        matches!(
-            &*def.effect,
-            Effect::Unimplemented { name, .. } if name == "attached_to_qualifier"
-        ) || def
-            .sub_ability
-            .as_deref()
-            .is_some_and(chain_has_attached_to_gap)
-    }
-    assert!(
-        parsed
-            .abilities
-            .iter()
-            .all(|def| !chain_has_attached_to_gap(def)),
-        "the modelled clause must not keep the old gap in any chain node: {:?}",
-        parsed.abilities
-    );
-
-    // The bounce resolved; the modelled control-gain clause moved the
-    // Equipment controller to the caster (asserted below).
     assert_eq!(
         outcome.zone_of(victim),
         Zone::Hand,
         "the target creature is returned to its owner's hand"
     );
-    assert_eq!(
-        runner.state().objects[&equipment].controller,
-        P0,
-        "the modelled control-gain clause gives the caster control of the Equipment (D2)"
-    );
-
-    // The refused clause contributes nothing: nothing was NEWLY attached. The
-    // Equipment is merely unattached (CR 704.5n) and the host-less Aura left
-    // play via the unattached-Aura state-based action (CR 704.5m).
-    assert_eq!(
-        runner.state().objects[&equipment].attached_to,
-        None,
-        "the Equipment is not attached to anything"
-    );
-    assert_eq!(
-        runner.state().objects[&aura].attached_to,
-        None,
-        "the Aura is not attached to anything"
-    );
-    assert_eq!(
-        runner.state().objects[&aura].zone,
-        Zone::Graveyard,
-        "reach-guard: CR 704.5m swept the host-less Aura to the graveyard"
-    );
-    assert!(
-        !runner.state().objects[&other]
-            .attachments
-            .contains(&equipment),
-        "the bystander creature must not receive the Equipment"
-    );
-    assert!(
-        !runner.state().objects[&other].attachments.contains(&aura),
-        "the bystander creature must not receive the Aura"
-    );
-    // Reach-guard (CR 704.5n: an Equipment stays in play when its host leaves):
-    // the Equipment must still be on the battlefield, otherwise the two guards
-    // above could pass vacuously by the candidate object having left play.
-    assert_eq!(
-        runner.state().objects[&equipment].zone,
-        Zone::Battlefield,
-        "reach-guard: the Equipment survives its host leaving the battlefield"
-    );
+    for (id, what) in [(aura, "Aura"), (equipment, "Equipment")] {
+        let obj = &runner.state().objects[&id];
+        assert_eq!(obj.zone, Zone::Battlefield, "the {what} stays in play");
+        assert_eq!(obj.controller, P0, "the caster controls the {what}");
+        assert_eq!(
+            obj.attached_to,
+            Some(AttachTarget::Object(other)),
+            "the {what} is attached to the other creature"
+        );
+    }
 }

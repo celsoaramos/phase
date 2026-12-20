@@ -1292,6 +1292,7 @@ pub(super) fn lower_delayed_player_instruction(
             | Effect::Dig { .. }
             | Effect::GainControl { .. }
             | Effect::GainControlAll { .. }
+            | Effect::MutualGainControlAll { .. }
             | Effect::ControlNextTurn { .. }
             | Effect::Attach { .. }
             | Effect::UnattachAll { .. }
@@ -10401,8 +10402,32 @@ pub(super) fn parse_utility_imperative_ast(
             // consumes it into an attachment OPERAND — `parse_attachment_anaphor`
             // ignores it and would still bind the singular `ParentTarget`, which is
             // exactly the wrong-operand shape this guard exists to prevent. The
-            // refusal therefore stands until a set-valued attachment operand exists.
+            // refusal therefore stands unless the previous instruction published
+            // the set "them" names (below).
             if parse_plural_attachment_anaphor(&attachment_text).is_ok() {
+                // CR 608.2c + CR 701.3a: when the previous instruction published
+                // the set it affected ("Gain control of all Auras and Equipment
+                // that were attached to it, then attach them to another
+                // creature", Fumble), "them" is that whole set — a determined
+                // attachment operand with no choice among it.
+                let host_is_targeted =
+                    nom_primitives::scan_contains(&target_text.to_ascii_lowercase(), "target ");
+                if ctx.prior_clause_publishes_tracked_set && !host_is_targeted {
+                    let (target, _target_rem) = parse_attach_recipient(&target_text, ctx);
+                    #[cfg(debug_assertions)]
+                    assert_no_compound_remainder(_target_rem, text);
+                    return Some(UtilityImperativeAst::Attach {
+                        attachment: TargetFilter::TrackedSet {
+                            id: crate::types::identifiers::TrackedSetId(0),
+                        },
+                        target,
+                        multi_target: None,
+                        selection: AttachSelection::AtResolution {
+                            count: AttachCardinality::All,
+                        },
+                        host_target: None,
+                    });
+                }
                 return Some(UtilityImperativeAst::AttachPluralAnaphor {
                     fragment: text.to_string(),
                 });
@@ -20360,6 +20385,25 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
     }
 
     let (sides, rest_after_sides) = parse_die_sides_with_rest(after)?;
+    // CR 107.3i: "roll X six-sided dice, where X is <quantity>" (Luck
+    // Bobblehead) binds the count; an unparsed binder leaves the roll declined.
+    let x_count = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    if expr == x_count
+        && tag::<_, _, OracleError<'_>>(", where x is ")
+            .parse(rest_after_sides)
+            .is_ok()
+    {
+        let bound = resolve_exile_top_where_x_binding(rest_after_sides, expr.clone());
+        return (bound != expr).then_some(ImperativeFamilyAst::RollDie {
+            count: bound,
+            sides,
+            modifier: None,
+        });
+    }
     // CR 706.1: The remainder must be only the plural/singular die noun
     // (possibly with trailing punctuation) — a wider clause means this isn't a
     // bare multi-dice roll, so fall through to higher-level chain parsing.

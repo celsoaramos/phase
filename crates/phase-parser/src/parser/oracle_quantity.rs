@@ -47,10 +47,10 @@ use crate::parser::oracle_util::{merge_or_filters, parse_count_multiplier};
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
-    ControllerRef, CountScope, DamageChannel, DamageKindFilter, DevotionColors, FilterProp,
-    ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope, PossessionAxis,
-    PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode, TargetFilter, ThisWayCause,
-    TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    ControllerRef, CountScope, DamageChannel, DamageKindFilter, DevotionColors, DieResultCount,
+    FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
+    PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode, TargetFilter,
+    ThisWayCause, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::counter::CounterType;
 use crate::types::event_kinds::PlayerActionKind;
@@ -745,7 +745,8 @@ pub(crate) fn parse_quantity_ref_with_context(
         if let Some(qty) = parse_filtered_tapped_this_way(&rest.to_ascii_lowercase()) {
             return Some(qty);
         }
-        if let Some(qty) = parse_filtered_put_into_graveyards_this_turn(&rest.to_ascii_lowercase()) {
+        if let Some(qty) = parse_filtered_put_into_graveyards_this_turn(&rest.to_ascii_lowercase())
+        {
             return Some(qty);
         }
         // CR 205.2a + CR 608.2c: "the number of card types the discarded card
@@ -4093,6 +4094,22 @@ pub(crate) fn parse_for_each_clause_with_context(
     Some(qty)
 }
 
+/// CR 706.4: the die results a "for each …" clause counts, over the surviving
+/// results of the roll this resolution just made — "for each different result"
+/// (Circuits Act) and "for each result of N" (Celebr-8000).
+fn parse_die_result_count(input: &str) -> OracleResult<'_, DieResultCount> {
+    alt((
+        value(DieResultCount::Distinct, tag("different result")),
+        map(
+            preceded(tag("result of "), nom_primitives::parse_number),
+            |value| DieResultCount::Equal {
+                value: u8::try_from(value).unwrap_or(u8::MAX),
+            },
+        ),
+    ))
+    .parse(input)
+}
+
 fn parse_for_each_clause_with_they_controller(
     clause: &str,
     antecedents: PlayerAntecedents,
@@ -4110,6 +4127,10 @@ fn parse_for_each_clause_with_they_controller(
 
     if let Some(qty) = parse_for_each_kicker_count(clause) {
         return Some(qty);
+    }
+
+    if let Ok((_, count)) = all_consuming(parse_die_result_count).parse(lower.as_str()) {
+        return Some(QuantityRef::DieRollResults { count });
     }
 
     if let Ok((rest, qty)) =
