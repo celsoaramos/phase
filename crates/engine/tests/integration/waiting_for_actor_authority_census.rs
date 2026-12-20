@@ -866,9 +866,13 @@ fn every_waiting_for_arm_declares_its_acting_authority() {
     // `WaitingFor::acting_authority` as `ActingAuthority::One(player)`. Not
     // actorless: it cannot advance without that player's
     // `GameAction::ChooseDrawStepPlayer`.
-    if declared.len() != 152 {
+    // 152 -> 153 is adjudicated: CR 705.1 + CR 608.2d "flip a coin until you
+    // lose a flip or choose to stop flipping" added `CoinFlipContinueChoice`.
+    // It names the flipping `player`, classified as `ActingAuthority::One(player)`.
+    // Not actorless: it cannot advance without that player's continue/stop answer.
+    if declared.len() != 153 {
         failures.push(format!(
-            "PIN declared.len()={} != 152.\n\
+            "PIN declared.len()={} != 153.\n\
              \n\
              Adding a `WaitingFor` variant IS the counted event this gate exists to make loud. \
              Repair it by ADJUDICATING, not by bumping the number:\n\
