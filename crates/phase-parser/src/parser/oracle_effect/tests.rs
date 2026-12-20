@@ -7950,6 +7950,43 @@ fn try_parse_damage_declines_on_unconsumed_compound_connector() {
     }
 }
 
+/// CR 120.1 + CR 608.2c: "deal N damage to you and <target>" — the target
+/// tail shares the fronted amount, so it becomes a second DealDamage leg; a
+/// descriptor tail without a target declines.
+#[test]
+fn shared_amount_damage_to_you_and_a_target_builds_a_second_leg() {
+    for (tail, leg_target) in [
+        ("deals 2 damage to you and any target.", TargetFilter::Any),
+        (
+            "deals 2 damage to you and target creature.",
+            TargetFilter::Typed(TypedFilter::creature()),
+        ),
+    ] {
+        let clause = try_split_damage_compound(tail, &mut ParseContext::default())
+            .unwrap_or_else(|| panic!("splits: {tail}"));
+        assert!(
+            matches!(
+                clause.effect,
+                Effect::DealDamage {
+                    target: TargetFilter::Controller,
+                    amount: QuantityExpr::Fixed { value: 2 },
+                    ..
+                }
+            ),
+            "{tail}: {:?}",
+            clause.effect
+        );
+        let sub = clause.sub_ability.as_deref().expect("second leg");
+        match &*sub.effect {
+            Effect::DealDamage { target, amount, .. } => {
+                assert_eq!(target, &leg_target, "{tail}");
+                assert_eq!(amount, &QuantityExpr::Fixed { value: 2 }, "{tail}");
+            }
+            other => panic!("{tail}: expected DealDamage leg, got {other:?}"),
+        }
+    }
+}
+
 /// CR 608.2c: verb-led "and <instruction>" tails accept (upstream parity) —
 /// the splitter owns conjunct splitting, and complement-anaphor binding ("the
 /// other") is out of scope, so the wrapper keeps the primary and drops the

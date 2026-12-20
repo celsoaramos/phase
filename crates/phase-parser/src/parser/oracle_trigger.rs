@@ -12787,6 +12787,10 @@ fn source_state_contraction_tail(input: &str, source_is_self: bool) -> Option<&s
         tag(" in exile"),
         tag(" exiled"),
         tag(" enchanted"),
+        // CR 700.9: "if it's modified" (Ian the Reckless) — the source has a
+        // counter, is equipped, or is enchanted by an Aura its controller
+        // controls; the shared "this creature is modified" grammar owns it.
+        tag(" modified"),
     ))
     .parse(tail)
     .ok()?;

@@ -10386,3 +10386,70 @@ fn ever_watching_threshold_draws_once_when_an_opponent_attacks_you() {
 fn ever_watching_threshold_ignores_attacks_on_another_player() {
     assert_eq!(ever_watching_threshold(PlayerId(2)), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Ian the Reckless — "if it's modified" e dano "to you and any target".
+// ---------------------------------------------------------------------------
+
+const IAN_THE_RECKLESS: &str = "Whenever Ian the Reckless attacks, if it's modified, you may have it deal damage equal to its power to you and any target. (Equipment, Auras you control, and counters are modifications.)";
+
+/// Ian (2/1) ataca P1; com `modified`, tem um marcador +1/+1 (poder 3).
+/// Aceita o gatilho mirando P1. Devolve (vida de P0, vida de P1) depois do
+/// gatilho e antes do dano de combate.
+fn ian_the_reckless(modified: bool) -> (i32, i32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let ian = s
+        .add_creature_from_oracle(P0, "Ian the Reckless", 2, 1, IAN_THE_RECKLESS)
+        .id();
+    if modified {
+        s.with_counter(ian, CounterType::Plus1Plus1, 1);
+    }
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(ian, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..12 {
+        let st = runner.state();
+        if st.phase != Phase::DeclareAttackers {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .expect("aceita");
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(engine::types::ability::TargetRef::Player(P1)),
+                    })
+                    .expect("mira P1");
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    (life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 700.9 + CR 120.1: modificado (poder 3), Ian causa 3 de dano a você e 3
+/// ao alvo.
+#[test]
+fn ian_the_reckless_deals_its_power_to_you_and_any_target_when_modified() {
+    assert_eq!(ian_the_reckless(true), (17, 17));
+}
+
+/// Controle: sem modificação a condição falha e ninguém sofre dano.
+#[test]
+fn ian_the_reckless_does_nothing_when_not_modified() {
+    assert_eq!(ian_the_reckless(false), (20, 20));
+}

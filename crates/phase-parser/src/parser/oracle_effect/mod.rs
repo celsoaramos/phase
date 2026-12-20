@@ -31369,6 +31369,44 @@ fn try_synthesize_target_sweep_damage_leg(
     })
 }
 
+/// CR 120.1 + CR 608.2c: a player-recipient damage instruction whose second
+/// recipient is a bare TARGET phrase sharing the fronted verb, amount, and
+/// source — "deal damage equal to its power to you and any target" (Ian the
+/// Reckless). The tail names no amount of its own, so the leg is built from
+/// the primary's amount and source rather than re-parsed. Only a player
+/// primary that is not itself a declared target qualifies (the "you" form),
+/// and the tail must be wholly a target-announcing recipient phrase; anything
+/// else declines and the splitter keeps its bail-out.
+fn try_synthesize_shared_amount_target_leg(
+    primary: &Effect,
+    sub_text: &str,
+    ctx: &mut ParseContext,
+) -> Option<Effect> {
+    let Effect::DealDamage {
+        amount,
+        target: TargetFilter::Controller,
+        damage_source,
+        ..
+    } = primary
+    else {
+        return None;
+    };
+    let tail_lower = sub_text.trim().trim_end_matches('.').to_lowercase();
+    let (target, rest) = parse_target_with_ctx(&tail_lower, &mut ctx.clone_player_antecedents());
+    if !rest.trim().is_empty() {
+        return None;
+    }
+    let leg = Effect::DealDamage {
+        amount: amount.clone(),
+        target,
+        damage_source: *damage_source,
+        excess: None,
+    };
+    // CR 115.1: the tail must announce a target ("any target", "target
+    // creature"); a bare descriptor recipient is not this grammar.
+    effect_has_stack_target_declaration(&leg).then_some(leg)
+}
+
 #[cfg(test)]
 fn try_split_damage_compound(text: &str, ctx: &mut ParseContext) -> Option<ParsedEffectClause> {
     try_split_damage_compound_with_damage_context(text, ctx, DamageTargetContext::FreshClause)
@@ -31507,7 +31545,8 @@ fn try_split_damage_compound_with_damage_context(
         // sweep tail ("…and each <objs> that player or that <T>'s controller
         // controls") — a verbless recipient phrase sharing the primary's verb,
         // amount, and source, synthesized from the primary rather than parsed.
-        sub_clause.effect = try_synthesize_target_sweep_damage_leg(&primary_effect, sub_text, ctx)?;
+        sub_clause.effect = try_synthesize_target_sweep_damage_leg(&primary_effect, sub_text, ctx)
+            .or_else(|| try_synthesize_shared_amount_target_leg(&primary_effect, sub_text, ctx))?;
     }
 
     // If the remainder contains anaphoric references ("it", "that creature", "them"),
