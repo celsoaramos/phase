@@ -405,10 +405,30 @@ fn fatespinner_opponent_skipping_combat_has_both_main_phases_and_no_combat() {
     let turn = fatespinner_turn(P0, "Combat phase");
     assert_eq!(turn.chooser, Some(P1), "o oponente da vez escolhe");
     assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::BeginCombat), 0, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::EndCombat), 0, "{:?}", turn.phases);
+    assert_eq!(
+        count(&turn.phases, Phase::PreCombatMain),
+        1,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::PostCombatMain),
+        1,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::BeginCombat),
+        0,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::EndCombat),
+        0,
+        "{:?}",
+        turn.phases
+    );
     assert_eq!(turn.p1_hand, 1, "a compra aconteceu");
 }
 
@@ -416,9 +436,24 @@ fn fatespinner_opponent_skipping_combat_has_both_main_phases_and_no_combat() {
 fn fatespinner_opponent_skipping_the_main_phase_skips_both_main_phases() {
     let turn = fatespinner_turn(P0, "Main phase");
     assert_eq!(turn.chooser, Some(P1));
-    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 0, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PostCombatMain), 0, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
+    assert_eq!(
+        count(&turn.phases, Phase::PreCombatMain),
+        0,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::PostCombatMain),
+        0,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::BeginCombat),
+        1,
+        "{:?}",
+        turn.phases
+    );
     assert_eq!(count(&turn.phases, Phase::Draw), 1, "{:?}", turn.phases);
     assert_eq!(count(&turn.phases, Phase::End), 1, "{:?}", turn.phases);
 }
@@ -428,8 +463,18 @@ fn fatespinner_opponent_skipping_the_draw_step_draws_nothing() {
     let turn = fatespinner_turn(P0, "Draw step");
     assert_eq!(turn.chooser, Some(P1));
     assert_eq!(count(&turn.phases, Phase::Draw), 0, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::PreCombatMain), 1, "{:?}", turn.phases);
-    assert_eq!(count(&turn.phases, Phase::BeginCombat), 1, "{:?}", turn.phases);
+    assert_eq!(
+        count(&turn.phases, Phase::PreCombatMain),
+        1,
+        "{:?}",
+        turn.phases
+    );
+    assert_eq!(
+        count(&turn.phases, Phase::BeginCombat),
+        1,
+        "{:?}",
+        turn.phases
+    );
     assert_eq!(turn.p1_hand, 0, "nenhuma carta comprada");
 }
 

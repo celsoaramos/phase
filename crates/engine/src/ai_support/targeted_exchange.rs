@@ -1684,7 +1684,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(Box::new(fight_def())),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,
@@ -1696,7 +1696,7 @@ mod tests {
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: None,
                     lose_effect: Some(Box::new(fight_def())),
                     flipper: TargetFilter::Controller,

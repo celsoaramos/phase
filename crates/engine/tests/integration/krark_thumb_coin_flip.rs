@@ -258,7 +258,7 @@ fn until_loss_gain_life() -> Effect {
     use engine::types::ability::{AbilityDefinition, AbilityKind, TargetFilter};
 
     Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::until_loss(),
         win_effect: Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::GainLife {
@@ -515,7 +515,7 @@ fn flip_until_lose_with_krark_resolves_via_per_flip_keep_choices() {
     let spell = add_flip_spell(
         &mut scenario,
         Effect::FlipCoins {
-            flips: CoinFlipRun::UntilLoss,
+            flips: CoinFlipRun::until_loss(),
             win_effect: Some(Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::GainLife {
@@ -787,7 +787,7 @@ fn suspended_until_loss_reward_drains_the_outer_continuation() {
         let mut definition = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(Box::new(reward)),
                 lose_effect: None,
                 flipper: TargetFilter::Controller,

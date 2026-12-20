@@ -11303,6 +11303,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12189,6 +12190,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -14722,6 +14724,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -16148,6 +16151,9 @@ pub enum QuantityRef {
     /// rolled 6 exactly seven times" (Luck Bobblehead), and the CR 706.5
     /// "rolled doubles" test (Celebr-8000).
     DieRollResults { count: DieResultCount },
+    /// CR 705.2: the coin flips the controller has won during this resolution —
+    /// "if you win two or more flips" (Fiery Gambit) after a flip run.
+    CoinFlipsWon,
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -16743,6 +16749,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -16909,7 +16916,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -17027,6 +17034,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -17976,7 +17984,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -32108,7 +32116,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX
@@ -39895,7 +39903,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         // The card-data label keeps the three pre-merge run names (SetTapState
         // precedent), reconstructed from `flips`.
         Effect::FlipCoins { flips, .. } => match flips {
-            CoinFlipRun::UntilLoss => "FlipCoinUntilLose",
+            CoinFlipRun::UntilLoss { .. } => "FlipCoinUntilLose",
             CoinFlipRun::Exactly { .. } if flips.is_single_flip() => "FlipCoin",
             CoinFlipRun::Exactly { .. } => "FlipCoins",
         },
@@ -46394,8 +46402,32 @@ pub enum CoinFlipRun {
     /// CR 705.1: flip exactly `count` coins. "Flip a coin" is `Fixed 1`; "flip five coins" and
     /// "flip X coins" bind their count. CR 608.2h: `count` is resolved once, when the run starts.
     Exactly { count: QuantityExpr },
-    /// CR 705.2: flip until the flipper loses a flip.
-    UntilLoss,
+    /// CR 705.2: flip until the flipper loses a flip — or, when `stop` allows it,
+    /// until the flipper chooses to stop flipping after a won flip.
+    UntilLoss {
+        /// `#[serde(default)]` keeps card data serialized while this variant was a
+        /// unit (`{"type":"UntilLoss"}`) reading as the loss-only run.
+        #[serde(default, skip_serializing_if = "CoinFlipStop::is_on_loss")]
+        stop: CoinFlipStop,
+    },
+}
+
+/// CR 705.2: what can end an until-loss coin-flip run besides the flip count cap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CoinFlipStop {
+    /// "flip a coin until you lose a flip": only a lost flip ends the run.
+    #[default]
+    OnLoss,
+    /// "flip a coin until you lose a flip or choose to stop flipping" (Fiery
+    /// Gambit): after each won flip the flipper also chooses whether to flip
+    /// again. The first flip is always flipped.
+    OnLossOrFlipperChoice,
+}
+
+impl CoinFlipStop {
+    pub fn is_on_loss(&self) -> bool {
+        matches!(self, CoinFlipStop::OnLoss)
+    }
 }
 
 impl CoinFlipRun {
@@ -46419,11 +46451,18 @@ impl CoinFlipRun {
         )
     }
 
+    /// CR 705.2: the run "flip a coin until you lose a flip".
+    pub fn until_loss() -> Self {
+        CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLoss,
+        }
+    }
+
     /// The flip count of an `Exactly` run; `UntilLoss` has no count.
     pub fn count_expr(&self) -> Option<&QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss => None,
+            CoinFlipRun::UntilLoss { .. } => None,
         }
     }
 
@@ -46431,7 +46470,7 @@ impl CoinFlipRun {
     pub fn count_expr_mut(&mut self) -> Option<&mut QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss => None,
+            CoinFlipRun::UntilLoss { .. } => None,
         }
     }
 
@@ -59982,7 +60021,7 @@ mod created_referent_classification_tests {
                 flipper: TargetFilter::Controller,
             },
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(boxed()),
                 lose_effect: None,
                 flipper: TargetFilter::Controller,

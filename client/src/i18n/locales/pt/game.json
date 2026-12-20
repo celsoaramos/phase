@@ -2838,7 +2838,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Jogar de novo",
+      "stop": "Parar"
+    },
+    "continue": {
+      "title": "Continuar jogando?",
+      "subtitle": "Lançamentos vencidos até agora: {{count}}. Jogar de novo ou parar e ficar com eles?"
     }
   },
   "dieRoll": {

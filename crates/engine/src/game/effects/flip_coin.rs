@@ -8,7 +8,8 @@ use crate::game::replacement::{self, ReplacementResult};
 #[cfg(test)]
 use crate::types::ability::AbilityDefinition;
 use crate::types::ability::{
-    CoinFlipResult, CoinFlipRun, Effect, EffectError, EffectKind, ResolvedAbility, TargetRef,
+    CoinFlipResult, CoinFlipRun, CoinFlipStop, Effect, EffectError, EffectKind, ResolvedAbility,
+    TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
@@ -158,10 +159,7 @@ fn flip_through_replacement(
         // CR 705.2: record the flipper's result so a `WhileCondition` loop gate
         // ("if you lose the flip, repeat this process") can read it after the
         // resolution's tail runs. Overwrite-on-produce, mirroring reveal tracking.
-        state.resolution_coin_flip = Some(ResolutionCoinFlip {
-            flipper: player,
-            result: CoinFlipResult::from_won(won),
-        });
+        record_resolution_flip(state, player, won);
         CoinFlipOutcome::Resolved(won)
     } else {
         // CR 614.1a + CR 705.1: Krark's Thumb — keep one, ignore the rest. The
@@ -174,6 +172,23 @@ fn flip_through_replacement(
         };
         CoinFlipOutcome::Suspended
     }
+}
+
+/// CR 705.2: record one settled flip on the resolution's coin-flip record: the
+/// flip's result overwrites the latest result, and a won flip adds to the flips
+/// this flipper has won during the resolution ("if you win two or more flips",
+/// Fiery Gambit). The count restarts whenever the record is cleared — at the
+/// resolution's start and at each `WhileCondition` iteration.
+fn record_resolution_flip(state: &mut GameState, flipper: PlayerId, won: bool) {
+    let earlier_wins = state
+        .resolution_coin_flip
+        .filter(|record| record.flipper == flipper)
+        .map_or(0, |record| record.won_flips);
+    state.resolution_coin_flip = Some(ResolutionCoinFlip {
+        flipper,
+        result: CoinFlipResult::from_won(won),
+        won_flips: earlier_wins.saturating_add(u16::from(won)),
+    });
 }
 
 /// CR 705.2 + CR 601.2c: execute only the selected, already-bound outcome.
@@ -337,7 +352,9 @@ impl FlipRun<'_> {
                         }
                     }))
                 }
-                FlipRunStart::Kept { .. } => self.trigger_context.clone(),
+                FlipRunStart::Kept { .. } | FlipRunStart::Continued(_) => {
+                    self.trigger_context.clone()
+                }
             },
         }
     }
@@ -386,6 +403,10 @@ enum FlipRunStart {
         kind: PendingCoinFlipKind,
         won: bool,
     },
+    /// Resuming a parked frame after the flipper chose to keep flipping (CR 705.2,
+    /// "or choose to stop flipping"): no flip is pending, `kind` is the position
+    /// after the last settled flip.
+    Continued(PendingCoinFlipKind),
 }
 
 impl FlipRunStart {
@@ -408,7 +429,8 @@ impl FlipRunStart {
             | FlipRunStart::Kept {
                 kind: PendingCoinFlipKind::UntilLoss { .. },
                 ..
-            } => false,
+            }
+            | FlipRunStart::Continued(_) => false,
         }
     }
 }
@@ -419,6 +441,9 @@ enum FlipRunStep {
     Flip(PendingCoinFlipKind),
     /// No flip is owed; `owed_wins` rewards remain (always 0 for `Exactly`).
     Finished { owed_wins: u32 },
+    /// CR 705.2: a stoppable until-loss run won a flip; the flipper chooses whether
+    /// to flip again. The position is the one after that flip.
+    OfferStop(PendingCoinFlipKind),
     /// A keep frame was parked, or a branch raised a resolution choice.
     Suspended,
 }
@@ -435,7 +460,7 @@ fn next_step(kind: PendingCoinFlipKind) -> FlipRunStep {
     match kind {
         PendingCoinFlipKind::Exactly { remaining: 0 } => FlipRunStep::Finished { owed_wins: 0 },
         // The cap is checked before every flip, including the first after a resume.
-        PendingCoinFlipKind::UntilLoss { wins_so_far } if wins_so_far >= MAX_FLIPS => {
+        PendingCoinFlipKind::UntilLoss { wins_so_far, .. } if wins_so_far >= MAX_FLIPS => {
             FlipRunStep::Finished {
                 owed_wins: wins_so_far,
             }
@@ -482,12 +507,21 @@ fn settle_flip(
                 Ok(next_step(kind_after))
             }
         }
-        PendingCoinFlipKind::UntilLoss { wins_so_far } if won => {
-            Ok(next_step(PendingCoinFlipKind::UntilLoss {
+        PendingCoinFlipKind::UntilLoss { wins_so_far, stop } if won => {
+            let kind = PendingCoinFlipKind::UntilLoss {
                 wins_so_far: wins_so_far + 1,
-            }))
+                stop,
+            };
+            // CR 705.2: "or choose to stop flipping" — after a won flip the
+            // flipper decides whether the run goes on (unless the cap ends it).
+            Ok(match (stop, next_step(kind)) {
+                (CoinFlipStop::OnLossOrFlipperChoice, FlipRunStep::Flip(kind)) => {
+                    FlipRunStep::OfferStop(kind)
+                }
+                (_, step) => step,
+            })
         }
-        PendingCoinFlipKind::UntilLoss { wins_so_far } => {
+        PendingCoinFlipKind::UntilLoss { wins_so_far, .. } => {
             run.run_branch(state, false, events)?;
             if super::waits_for_resolution_choice(&state.waiting_for) {
                 Ok(FlipRunStep::Suspended)
@@ -518,12 +552,13 @@ fn drive_flip_run(
         FlipRunStart::Kept { kind, won } => {
             settle_flip(state, run, &start, kind.clone(), *won, events)?
         }
+        FlipRunStart::Continued(kind) => next_step(kind.clone()),
     };
     // CR 705.3: a fresh run has flipped no coin yet. A resumed run continues a set
     // whose first coin was the paused doubled flip, which was not fixed — a set
     // with an indicated result settles inline and never parks.
     let mut set = match &start {
-        FlipRunStart::Fresh(_) => FlipSet::Unstarted,
+        FlipRunStart::Fresh(_) | FlipRunStart::Continued(_) => FlipSet::Unstarted,
         FlipRunStart::Kept { .. } => FlipSet::Underway { fixed: None },
     };
     loop {
@@ -532,16 +567,28 @@ fn drive_flip_run(
             FlipRunStep::Finished { owed_wins } => {
                 return complete_run(state, run, owed_wins, &test, events);
             }
+            FlipRunStep::OfferStop(kind) => {
+                // CR 705.2: park the run and ask the flipper whether to flip
+                // again; `resume_after_continue_choice` picks it up.
+                let wins_so_far = kind.wins_so_far();
+                state.push_coin_flip_frame(run.park(state, kind, &start, FlipSet::Unstarted));
+                state.waiting_for = WaitingFor::CoinFlipContinueChoice {
+                    player: run.flipper,
+                    source_id: run.source_id,
+                    wins_so_far,
+                };
+                return Ok(FlipRunOutcome::Suspended);
+            }
             FlipRunStep::Flip(kind) => {
                 let kind_after = match kind {
                     PendingCoinFlipKind::Exactly { remaining } => PendingCoinFlipKind::Exactly {
                         remaining: remaining - 1,
                     },
-                    PendingCoinFlipKind::UntilLoss { wins_so_far } => {
+                    PendingCoinFlipKind::UntilLoss { wins_so_far, stop } => {
                         // CR 705.3: "flip a coin until you lose a flip" flips one
                         // coin at a time, so each flip starts a new set.
                         set = FlipSet::Unstarted;
-                        PendingCoinFlipKind::UntilLoss { wins_so_far }
+                        PendingCoinFlipKind::UntilLoss { wins_so_far, stop }
                     }
                 };
                 step = match flip_through_replacement(state, run.flipper, &mut set, events) {
@@ -661,7 +708,10 @@ pub fn resolve(
         CoinFlipRun::Exactly { count } => PendingCoinFlipKind::Exactly {
             remaining: resolve_quantity_with_targets(state, count, ability).max(0) as u32,
         },
-        CoinFlipRun::UntilLoss => PendingCoinFlipKind::UntilLoss { wins_so_far: 0 },
+        CoinFlipRun::UntilLoss { stop } => PendingCoinFlipKind::UntilLoss {
+            wins_so_far: 0,
+            stop: *stop,
+        },
     };
 
     // CR 608.2c: a single flip reports `EffectResolved` once its branch has left
@@ -735,10 +785,7 @@ pub fn resume_after_keep(
     });
     // CR 705.2: record the kept flip's result for the flipper (not the source's
     // controller) so a `WhileCondition` loop gate reads the surviving flip.
-    state.resolution_coin_flip = Some(ResolutionCoinFlip {
-        flipper,
-        result: CoinFlipResult::from_won(won),
-    });
+    record_resolution_flip(state, flipper, won);
     // CR 705.3: the kept flip happened, so the flipper's "first time … each turn"
     // window is spent. Already recorded when its set began; idempotent here so a
     // state saved before the per-turn record existed resumes with it spent.
@@ -768,6 +815,57 @@ pub fn resume_after_keep(
         FlipRunOutcome::Suspended => Ok(Some(state.waiting_for.clone())),
         FlipRunOutcome::Complete => Ok(None),
     }
+}
+
+/// CR 705.2: Resume a stoppable until-loss run ("flip a coin until you lose a
+/// flip or choose to stop flipping") after the flipper answered whether to flip
+/// again. `keep_flipping` flips the next coin; stopping ends the run with the
+/// flips won so far, whose rewards are then paid (CR 608.2c).
+///
+/// Returns `Ok(Some(wf))` when the run suspended again (another continue choice,
+/// a Krark's Thumb keep choice, or a reward's interactive choice) and `Ok(None)`
+/// when the whole flip effect completed; the caller then drains the continuation.
+pub fn resume_after_continue_choice(
+    state: &mut GameState,
+    pending: PendingCoinFlip,
+    keep_flipping: bool,
+    events: &mut Vec<GameEvent>,
+) -> Result<Option<WaitingFor>, EffectError> {
+    let PendingCoinFlip {
+        source_id,
+        controller,
+        flipper,
+        win_effect,
+        lose_effect,
+        kind,
+        chain_root_targets,
+        branch_context,
+        trigger_context,
+    } = pending;
+
+    // Clear the resolving continue choice so a re-suspension is unambiguous.
+    state.waiting_for = WaitingFor::Priority { player: controller };
+
+    let run = FlipRun {
+        source_id,
+        controller,
+        flipper,
+        chain_root_targets: &chain_root_targets,
+        win_effect: win_effect.as_deref(),
+        lose_effect: lose_effect.as_deref(),
+        branch_context: &branch_context,
+        trigger_context: &trigger_context,
+    };
+    let test = RunCompletionTest::NoResolutionChoicePending;
+    let outcome = if keep_flipping {
+        drive_flip_run(state, &run, FlipRunStart::Continued(kind), test, events)?
+    } else {
+        complete_run(state, &run, kind.wins_so_far(), &test, events)?
+    };
+    Ok(match outcome {
+        FlipRunOutcome::Suspended => Some(state.waiting_for.clone()),
+        FlipRunOutcome::Complete => None,
+    })
 }
 
 #[cfg(test)]
@@ -875,7 +973,7 @@ mod tests {
 
         let ability = bound_coin(
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(Box::new(AbilityDefinition::new(
                     AbilityKind::Spell,
                     Effect::Draw {
@@ -1824,7 +1922,9 @@ mod tests {
             matches!(
                 until_loss,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::UntilLoss {
+                        stop: CoinFlipStop::OnLoss
+                    },
                     win_effect: None,
                     lose_effect: None,
                     flipper: TargetFilter::Controller,
@@ -1979,6 +2079,7 @@ mod tests {
             Some(ResolutionCoinFlip {
                 flipper: PlayerId(0),
                 result: CoinFlipResult::Won,
+                won_flips: 1,
             }),
             "final resolution flip is the winning flip for the controller"
         );
@@ -1999,6 +2100,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
+            won_flips: 1,
         });
 
         // A fresh, unrelated resolution that performs NO coin flip but is gated on
@@ -2185,6 +2287,7 @@ mod tests {
             Some(ResolutionCoinFlip {
                 flipper: P0,
                 result: CoinFlipResult::Won,
+                won_flips: 1,
             }),
             "the process stops on the controller's winning flip"
         );
@@ -2241,7 +2344,7 @@ mod tests {
 
     fn until_loss_gain_life() -> Effect {
         Effect::FlipCoins {
-            flips: CoinFlipRun::UntilLoss,
+            flips: CoinFlipRun::until_loss(),
             win_effect: Some(Box::new(gain_life_definition(1))),
             lose_effect: None,
             flipper: TargetFilter::Controller,
@@ -2314,7 +2417,7 @@ mod tests {
             let start_life = state.players[0].life;
             let ability = bound_coin(
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(Box::new(gain_life_definition(1))),
                     lose_effect: Some(Box::new(gain_life_definition(7))),
                     flipper: TargetFilter::Controller,
@@ -2472,7 +2575,10 @@ mod tests {
                 ),
             )),
             lose_effect: None,
-            kind: PendingCoinFlipKind::UntilLoss { wins_so_far },
+            kind: PendingCoinFlipKind::UntilLoss {
+                wins_so_far,
+                stop: CoinFlipStop::OnLoss,
+            },
             chain_root_targets: vec![],
             branch_context: FlipBranchContext::default(),
             trigger_context: None,

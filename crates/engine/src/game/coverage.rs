@@ -2206,6 +2206,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
+        QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -4350,7 +4351,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
             };
             match flips {
-                CoinFlipRun::UntilLoss => {
+                CoinFlipRun::UntilLoss { .. } => {
                     d.push(("mode".into(), "until lose".into()));
                     push_flipper(&mut d);
                 }
@@ -12823,7 +12824,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13372,6 +13373,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
+        QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
@@ -21186,7 +21188,7 @@ mod tests {
         );
 
         let until_loss = Effect::FlipCoins {
-            flips: CoinFlipRun::UntilLoss,
+            flips: CoinFlipRun::until_loss(),
             win_effect: branch(),
             lose_effect: None,
             flipper: TargetFilter::Controller,
@@ -25081,7 +25083,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(payload("flip_until_lose_win")),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,

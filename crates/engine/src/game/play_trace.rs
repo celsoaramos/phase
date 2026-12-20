@@ -1114,6 +1114,7 @@ fn answer_optionality(prompt: &WaitingFor, answer: Answer) -> AnswerOptionality 
         | WaitingFor::OpponentMayChoice { .. }
         | WaitingFor::ResolutionOptionalPaymentChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::CastOffer { .. }
         | WaitingFor::SpliceOffer { .. }

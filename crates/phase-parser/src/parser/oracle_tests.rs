@@ -36727,7 +36727,7 @@ fn render_net_reaches_every_nested_description_carrier() {
     tags.extend(["flip_coins_win", "flip_coins_lose"]);
 
     parsed.abilities.push(carrier(Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::until_loss(),
         win_effect: Some(Box::new(ability("flip_until_lose"))),
         lose_effect: None,
         flipper: TargetFilter::Controller,
@@ -44044,4 +44044,78 @@ fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
         "{:?}",
         player.abilities[0]
     );
+}
+
+#[test]
+fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
+    use crate::types::ability::{CoinFlipResult, CoinFlipRun, CoinFlipStop};
+    let parsed = parse(
+        "Flip a coin until you lose a flip or choose to stop flipping. If you lose a flip, Fiery Gambit has no effect. If you win one or more flips, Fiery Gambit deals 3 damage to target creature. If you win two or more flips, Fiery Gambit deals 6 damage to each opponent. If you win three or more flips, draw nine cards and untap all lands you control.",
+        "Fiery Gambit",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let root = &parsed.abilities[0];
+    let Effect::FlipCoins { flips, .. } = &*root.effect else {
+        panic!("expected a flip run, got {:?}", root.effect);
+    };
+    assert_eq!(
+        flips,
+        &CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLossOrFlipperChoice
+        }
+    );
+    let veto = AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::CoinFlipOutcome {
+            result: CoinFlipResult::Lost,
+        }),
+    };
+    let tier = |n: i32| AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlipsWon,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: n },
+            },
+            veto.clone(),
+        ],
+    };
+    let mut node = root.sub_ability.as_deref();
+    let mut seen = Vec::new();
+    while let Some(current) = node {
+        assert!(
+            !matches!(&*current.effect, Effect::Unimplemented { .. }),
+            "no gap survives: {:?}",
+            current.effect
+        );
+        seen.push(current.condition.clone());
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(seen.first(), Some(&Some(tier(1))), "{seen:#?}");
+    assert!(seen.contains(&Some(tier(2))), "{seen:#?}");
+    assert!(seen.contains(&Some(tier(3))), "{seen:#?}");
+    assert!(
+        seen.iter().all(|c| c.is_some()),
+        "every instruction after the flips is gated: {seen:#?}"
+    );
+}
+
+#[test]
+fn flip_until_loss_without_a_stop_clause_keeps_the_loss_only_run() {
+    use crate::types::ability::CoinFlipRun;
+    let parsed = parse(
+        "When this creature enters, flip a coin until you lose a flip. Put a +1/+1 counter on this creature for each flip you won.",
+        "Test Flipper",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::FlipCoins { flips, .. } = &*execute.effect else {
+        panic!("expected a flip run, got {:?}", execute.effect);
+    };
+    assert_eq!(flips, &CoinFlipRun::until_loss());
 }

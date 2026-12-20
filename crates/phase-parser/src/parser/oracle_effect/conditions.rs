@@ -11100,6 +11100,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_coin_flip_tally_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_objects_share_quality_condition(text, ctx) {
         return Some(condition);
     }
@@ -12835,6 +12839,44 @@ fn parse_rolled_results_condition(lower: &str) -> Option<AbilityCondition> {
                         value: i32::try_from(times).unwrap_or(i32::MAX),
                     },
                 },
+            ),
+        )),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(condition)
+}
+
+/// CR 705.2: conditions over the coin flips this resolution has settled —
+/// "if you win N or more flips" counts the controller's won flips (Fiery
+/// Gambit), and "if you lose a flip" reads the latest flip: a run that flips
+/// "until you lose a flip" lost a flip exactly when its last flip was lost.
+#[inline(never)]
+fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, condition) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("you "),
+        alt((
+            map(
+                delimited(
+                    alt((tag("win "), tag("won "))),
+                    nom_primitives::parse_number,
+                    alt((tag(" or more flips"), tag(" or more coin flips"))),
+                ),
+                |n| AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CoinFlipsWon,
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed {
+                        value: i32::try_from(n).unwrap_or(i32::MAX),
+                    },
+                },
+            ),
+            value(
+                AbilityCondition::CoinFlipOutcome {
+                    result: crate::types::ability::CoinFlipResult::Lost,
+                },
+                alt((tag("lose a flip"), tag("lost a flip"))),
             ),
         )),
     ))

@@ -7592,6 +7592,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RevealUntilBottomOrder { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::CastOffer {
                 kind: CastOfferKind::Cascade { .. },
                 ..
@@ -66648,7 +66649,7 @@ mod tests {
             (
                 "FlipCoinUntilLose",
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(payload()),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,
@@ -71540,6 +71541,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(0),
             result: CoinFlipResult::Lost,
+            won_flips: 0,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -71560,6 +71562,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
+            won_flips: 1,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -71573,6 +71576,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(1),
             result: CoinFlipResult::Lost,
+            won_flips: 0,
         });
         assert!(!evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {

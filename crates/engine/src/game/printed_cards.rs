@@ -5952,7 +5952,7 @@ mod tests {
                 "flips_lose",
             ),
             (
-                crate::types::ability::CoinFlipRun::UntilLoss,
+                crate::types::ability::CoinFlipRun::until_loss(),
                 "until_loss_win",
                 "until_loss_lose",
             ),

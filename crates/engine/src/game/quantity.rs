@@ -2648,6 +2648,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
@@ -3009,7 +3010,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -3343,7 +3344,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -3655,7 +3656,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -6951,6 +6952,12 @@ fn resolve_ref(
         // CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of
         // the die-roll instruction this resolution most recently made.
         QuantityRef::DieRollResults { count } => count.count(state.die_results()),
+        // CR 705.2: only the player who flips wins or loses the flip, so the
+        // count is the controller's won flips on the resolution's coin record.
+        QuantityRef::CoinFlipsWon => state
+            .resolution_coin_flip
+            .filter(|record| record.flipper == controller)
+            .map_or(0, |record| i32::from(record.won_flips)),
         // CR 608.2c: "for each [thing] this way" — read the most recent tracked set size.
         // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
         // instruction published" — the ordering argument is written once, on

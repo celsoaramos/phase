@@ -268,7 +268,10 @@ fn face_for(name: &str, keywords: &[&str], oracle: &str) -> CardFace {
 /// Assert `effect` is the complete, reward-less until-loss run for the controller.
 fn assert_complete_until_loss_run(effect: &Effect) {
     let Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips:
+            CoinFlipRun::UntilLoss {
+                stop: engine::types::ability::CoinFlipStop::OnLoss,
+            },
         win_effect: None,
         lose_effect: None,
         flipper: TargetFilter::Controller,

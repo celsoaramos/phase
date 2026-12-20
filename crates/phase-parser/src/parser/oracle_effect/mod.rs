@@ -5881,13 +5881,40 @@ fn parse_token_creation_replacement_effect(lower: &str) -> Option<Effect> {
     })
 }
 
-/// The replacement-installing effect clauses a resolving ability can carry
-/// without a target: token creation (Kaya, Geist Hunter) and mana production
-/// (Hall of Gemstone). One dispatch entry for both keeps the clause dispatcher's
-/// frame unchanged.
+/// Whole-clause effects routed ahead of the generic clause dispatch: the
+/// replacement-installing clauses a resolving ability can carry without a target
+/// — token creation (Kaya, Geist Hunter) and mana production (Hall of Gemstone)
+/// — and the "~ has no effect" marker (Fiery Gambit). One dispatch entry keeps
+/// the clause dispatcher's frame unchanged.
 #[inline(never)]
 fn parse_floating_replacement_effect(lower: &str) -> Option<Effect> {
-    parse_token_creation_replacement_effect(lower).or_else(|| parse_land_mana_rewrite_effect(lower))
+    parse_token_creation_replacement_effect(lower)
+        .or_else(|| parse_land_mana_rewrite_effect(lower))
+        .or_else(|| parse_source_has_no_effect(lower))
+}
+
+/// The gap name `parse_source_has_no_effect` emits; the `apply_source_no_effect_gates`
+/// post-pass in `oracle.rs` folds a conditional one into the instructions after it.
+pub(crate) const SOURCE_NO_EFFECT_GAP: &str = "source_has_no_effect";
+
+/// CR 608.2c: "~ has no effect" / "this spell has no effect" — headed by a
+/// condition ("If you lose a flip, Fiery Gambit has no effect"), none of the
+/// spell's other instructions are followed when the condition holds. The clause
+/// itself does nothing; it is a marker that the post-pass turns into a negated
+/// gate on every instruction that follows it.
+fn parse_source_has_no_effect(lower: &str) -> Option<Effect> {
+    let text = lower.trim();
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("~"), tag("this spell"))),
+        tag(" has no effect"),
+        opt(tag(".")),
+    ))
+    .parse(text)
+    .ok()?;
+    Some(Effect::unimplemented(
+        SOURCE_NO_EFFECT_GAP,
+        text.to_string(),
+    ))
 }
 
 /// CR 106.12 + CR 614.1a: "lands tapped for mana produce mana of the chosen
@@ -20162,7 +20189,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::DieRollResults { .. } => false,
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon => false,
     }
 }
 
@@ -30289,6 +30316,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }

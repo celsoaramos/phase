@@ -2372,7 +2372,8 @@ pub fn fallback_action(
         } => Some(GameAction::FreeCastWindowChoice { selection: None }),
         // CR 107.1c: "repeat this process" — stop as the forced-action default;
         // the candidate generator still explores repeating.
-        WaitingFor::RepeatDecision { .. } => {
+        // CR 705.2: a stoppable coin-flip run — stop keeps the flips won so far.
+        WaitingFor::RepeatDecision { .. } | WaitingFor::CoinFlipContinueChoice { .. } => {
             Some(GameAction::DecideOptionalEffect { accept: false })
         }
 

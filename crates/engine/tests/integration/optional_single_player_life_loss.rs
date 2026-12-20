@@ -196,6 +196,7 @@ fn prompt(waiting: &WaitingFor) -> Prompt<'_> {
         | HarmonizeTapChoice { .. }
         | RevealUntilKeptChoice { .. }
         | RepeatDecision { .. }
+        | CoinFlipContinueChoice { .. }
         | TopOrBottomChoice { .. }
         | PopulateChoice { .. }
         | ClashChooseOpponent { .. }

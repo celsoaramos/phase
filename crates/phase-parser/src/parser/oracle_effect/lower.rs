@@ -6993,14 +6993,16 @@ pub(super) fn consolidate_die_and_coin_defs(defs: &mut Vec<AbilityDefinition>, _
         // siblings they would grant haste to / exile only the final win's token
         // (Mirror March #5966). Riders that do NOT reference `LastCreated` stay
         // top-level siblings — the predicate is the reach guard against
-        // over-absorbing an unrelated following clause.
+        // over-absorbing an unrelated following clause. A conditional next clause
+        // ("If you win two or more flips, …" — Fiery Gambit) is read once after the
+        // run, never per win, so it is not a win head.
         if matches!(
             &*defs[i].effect,
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::UntilLoss { .. },
                 ..
             }
-        ) && i + 1 < defs.len()
+        ) && defs.get(i + 1).is_some_and(|next| next.condition.is_none())
         {
             let mut head = defs.remove(i + 1);
             absorb_last_created_riders(defs, i, &mut head);

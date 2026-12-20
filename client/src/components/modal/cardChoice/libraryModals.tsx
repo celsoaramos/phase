@@ -21,6 +21,7 @@ type ArrangePlanarDeckTopChoice = Extract<
   { type: "ArrangePlanarDeckTopChoice" }
 >;
 type CoinFlipKeepChoice = Extract<WaitingFor, { type: "CoinFlipKeepChoice" }>;
+type CoinFlipContinueChoice = Extract<WaitingFor, { type: "CoinFlipContinueChoice" }>;
 type DieKeepChoice = Extract<WaitingFor, { type: "DieKeepChoice" }>;
 type DigChoice = Extract<WaitingFor, { type: "DigChoice" }>;
 type DigRestSplitChoice = Extract<WaitingFor, { type: "DigRestSplitChoice" }>;
@@ -612,6 +613,29 @@ export function RevealUntilBottomOrderModal({
       <p className="mt-1 shrink-0 text-center text-xs text-slate-400">
         {t("cardChoice.revealUntilBottom.hint")}
       </p>
+    </ChoiceOverlay>
+  );
+}
+
+export function CoinFlipContinueModal({ data }: { data: CoinFlipContinueChoice["data"] }) {
+  const { t } = useTranslation("game");
+  const dispatch = useGameDispatch();
+
+  return (
+    <ChoiceOverlay
+      title={t("coinFlip.continue.title")}
+      subtitle={t("coinFlip.continue.subtitle", { count: data.wins_so_far })}
+    >
+      <div className="flex flex-col gap-3">
+        <ConfirmButton
+          label={t("coinFlip.buttons.flipAgain")}
+          onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: true } })}
+        />
+        <ConfirmButton
+          label={t("coinFlip.buttons.stop")}
+          onClick={() => dispatch({ type: "DecideOptionalEffect", data: { accept: false } })}
+        />
+      </div>
     </ChoiceOverlay>
   );
 }

@@ -2788,7 +2788,7 @@ fn repeated_bound_branch_recomputes_counter_quantity_from_a_pristine_template() 
     for until_loss in [false, true] {
         let coin = Effect::FlipCoins {
             flips: if until_loss {
-                CoinFlipRun::UntilLoss
+                CoinFlipRun::until_loss()
             } else {
                 CoinFlipRun::Exactly {
                     count: QuantityExpr::Fixed { value: 3 },

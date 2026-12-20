@@ -2838,7 +2838,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Rzuć ponownie",
+      "stop": "Przestań"
+    },
+    "continue": {
+      "title": "Rzucać dalej?",
+      "subtitle": "Dotąd wygrane rzuty: {{count}}. Rzucić ponownie czy przestać i je zachować?"
     }
   },
   "dieRoll": {

@@ -11903,7 +11903,7 @@ fn mirror_march_flip_win_effect_folds_copy_haste_exile_on_last_created() {
         matches!(
             &*exec.effect,
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::UntilLoss { .. },
                 ..
             }
         ),

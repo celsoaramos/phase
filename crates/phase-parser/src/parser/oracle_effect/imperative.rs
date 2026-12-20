@@ -19204,17 +19204,7 @@ pub(super) fn parse_imperative_family_ast(
             // precede plain "flip a coin". The N-coin form is tried after
             // "until lose" (since "until lose" always has "a coin"), but
             // before the 1-coin fallback.
-            if let Ok((_, ast)) = value::<_, _, OracleError<'_>, _>(
-                ImperativeFamilyAst::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
-                },
-                alt((
-                    tag::<_, _, OracleError<'_>>("flip a coin until you lose a flip"),
-                    tag("flips a coin until they lose a flip"),
-                )),
-            )
-            .parse(lower)
-            {
+            if let Some(ast) = parse_flip_until_loss(lower) {
                 return Some(ast);
             }
             // CR 705.1 + CR 107.1: "flip N coins" / "flip X coins" — N-coin form.
@@ -20233,6 +20223,35 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
     Some(ImperativeFamilyAst::GivePlayerCounter {
         counter_kind: kind,
         count,
+    })
+}
+
+/// CR 705.2: "flip a coin until you lose a flip" — and its stoppable form,
+/// "… or choose to stop flipping" (Fiery Gambit), where the flipper may also end
+/// the run after each won flip.
+#[inline(never)]
+fn parse_flip_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::CoinFlipStop;
+    let (_, (_, stop)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("flip a coin until you lose a flip"),
+            tag("flips a coin until they lose a flip"),
+        )),
+        alt((
+            value(
+                CoinFlipStop::OnLossOrFlipperChoice,
+                alt((
+                    tag(" or choose to stop flipping"),
+                    tag(" or chooses to stop flipping"),
+                )),
+            ),
+            value(CoinFlipStop::OnLoss, tag("")),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    Some(ImperativeFamilyAst::FlipCoins {
+        flips: CoinFlipRun::UntilLoss { stop },
     })
 }
 

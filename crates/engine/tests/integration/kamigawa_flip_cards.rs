@@ -621,7 +621,7 @@ fn flip_a_coin_still_parses_to_flip_coin() {
         AbilityKind::Spell,
     );
     let Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::UntilLoss { .. },
         win_effect: None,
         lose_effect: None,
         flipper: TargetFilter::Controller,

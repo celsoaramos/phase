@@ -4880,6 +4880,11 @@ pub struct StagedSpellCopy {
 pub struct ResolutionCoinFlip {
     pub flipper: PlayerId,
     pub result: CoinFlipResult,
+    /// CR 705.2: the flips `flipper` has won since the record was last cleared —
+    /// the "flips you won" a later instruction of the same resolution reads
+    /// ("if you win two or more flips", Fiery Gambit).
+    #[serde(default)]
+    pub won_flips: u16,
 }
 
 /// CR 608.2c: a pending "repeat this process" request, written when a looped
@@ -27025,6 +27030,15 @@ pub enum WaitingFor {
         results: Vec<bool>,
         keep_count: usize,
     },
+    /// CR 705.2: "flip a coin until you lose a flip or choose to stop flipping"
+    /// (Fiery Gambit) — the flipper won a flip and chooses whether to flip again.
+    /// Answered by `GameAction::DecideOptionalEffect { accept }` (accept = keep
+    /// flipping). `wins_so_far` counts this run's won flips, for display.
+    CoinFlipContinueChoice {
+        player: PlayerId,
+        source_id: ObjectId,
+        wins_so_far: u32,
+    },
     /// CR 706.6 + CR 614.1a: A die-roll replacement ("instead roll that many dice
     /// plus one and ignore the lowest roll" — Barbarian Class, Pixie Guide,
     /// Wyll) rolled `results.len()` dice for one instruction, and the roller
@@ -30314,6 +30328,7 @@ impl WaitingFor {
             WaitingFor::ArrangePlanarDeckTopChoice { .. } => "ArrangePlanarDeckTopChoice",
             WaitingFor::RedistributeLifeTotals { .. } => "RedistributeLifeTotals",
             WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
+            WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
             WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
             WaitingFor::DigChoice { .. } => "DigChoice",
             WaitingFor::DigRestSplitChoice { .. } => "DigRestSplitChoice",
@@ -30559,6 +30574,7 @@ impl WaitingFor {
             | WaitingFor::UnlessPaymentChooseCost { player, .. }
             | WaitingFor::RevealUntilKeptChoice { player, .. }
             | WaitingFor::RepeatDecision { player, .. }
+            | WaitingFor::CoinFlipContinueChoice { player, .. }
             | WaitingFor::TopOrBottomChoice { player, .. }
             | WaitingFor::PopulateChoice { player, .. }
             | WaitingFor::ClashChooseOpponent { player, .. }
@@ -30942,6 +30958,7 @@ impl WaitingFor {
             | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
             | WaitingFor::PopulateChoice { .. }
             | WaitingFor::ClashChooseOpponent { .. }
@@ -31168,6 +31185,7 @@ impl WaitingFor {
             | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
             | WaitingFor::PopulateChoice { .. }
             | WaitingFor::ClashChooseOpponent { .. }
@@ -38905,6 +38923,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::ArrangePlanarDeckTopChoice { .. }
         | WaitingFor::RedistributeLifeTotals { .. }
         | WaitingFor::CoinFlipKeepChoice { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::SurveilChoice { .. }
