@@ -9496,6 +9496,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }

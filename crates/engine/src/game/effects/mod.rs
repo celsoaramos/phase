@@ -14605,6 +14605,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }

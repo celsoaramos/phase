@@ -233,6 +233,70 @@ pub(crate) fn split_leading_if_gate<'a>(tp: &TextPair<'a>) -> (Option<&'a str>, 
     )
 }
 
+/// CR 101.2 + CR 615.12 + CR 113.6: "If <condition>, this spell can't be
+/// countered and the damage can't be prevented." (Banefire, Demonfire) — two
+/// statics of the spell that function on the stack, both gated on the leading
+/// condition: `CantBeCountered` and `DamageCantBePrevented` over the spell
+/// itself. Declines when the condition is not typed, leaving the line to the
+/// single-static path and its coverage-visible gap marker.
+#[inline(never)]
+pub(crate) fn parse_gated_uncounterable_unpreventable(
+    tp: &TextPair<'_>,
+) -> Option<Vec<StaticDefinition>> {
+    let (Some(gate_text), body) = split_leading_if_gate(tp) else {
+        return None;
+    };
+    (
+        alt((tag::<_, _, OracleError<'_>>("this spell"), tag("~"))),
+        tag(" can't be countered and the damage can't be prevented"),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(body.lower)
+        .ok()?;
+    let condition =
+        parse_static_condition(gate_text).or_else(|| paid_x_threshold_condition(gate_text))?;
+    let description = tp.original.to_string();
+    // CR 113.6g: the self-referential "can't be countered" already functions on
+    // the stack; CR 113.6: the spell's other static functions there too, which
+    // the default battlefield zone of function needs stated.
+    let statics = [
+        StaticDefinition::new(StaticMode::CantBeCountered),
+        StaticDefinition::new(StaticMode::DamageCantBePrevented).active_zones(vec![Zone::Stack]),
+    ]
+    .into_iter()
+    .map(|def| {
+        let mut def = def
+            .affected(TargetFilter::SelfRef)
+            .description(description.clone());
+        attach_gated_condition(&mut def, condition.clone(), gate_text);
+        def
+    })
+    .collect();
+    Some(statics)
+}
+
+/// CR 107.3a: "X is N or more" / "or less" as a condition of the spell itself —
+/// the X announced for it, read from the spell on the stack (Banefire).
+fn paid_x_threshold_condition(gate_text: &str) -> Option<StaticCondition> {
+    let lower = gate_text.to_ascii_lowercase();
+    let (_, (comparator, amount)) = all_consuming(terminated(
+        crate::parser::oracle_nom::condition::parse_paid_x_comparison,
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    Some(StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid,
+        },
+        comparator,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(amount).ok()?,
+        },
+    })
+}
+
 /// CR 101.2: true when `lower` is exactly "<subject> can't be countered[.]" with
 /// nothing after the phrase, so no unmodeled tail ("and the damage can't be
 /// prevented") can ride along.

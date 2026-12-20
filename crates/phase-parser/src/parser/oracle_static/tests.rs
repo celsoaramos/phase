@@ -44884,7 +44884,7 @@ fn leading_if_gates_this_spell_cant_be_countered_or_fails_closed() {
 
     for text in [
         "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered.",
-        "If X is 5 or more, this spell can't be countered and the damage can't be prevented.",
+        "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered and the damage can't be prevented.",
     ] {
         let def = parse_static_line(text).unwrap_or_else(|| panic!("{text}: no static"));
         assert_eq!(def.mode, StaticMode::CantBeCountered, "{text}");
@@ -44900,6 +44900,60 @@ fn leading_if_gates_this_spell_cant_be_countered_or_fails_closed() {
     let bare = parse_static_line("This spell can't be countered.").expect("bare form");
     assert_eq!(bare.mode, StaticMode::CantBeCountered);
     assert_eq!(bare.condition, None);
+}
+
+/// CR 101.2 + CR 615.12 + CR 113.6: "If <cond>, this spell can't be countered and
+/// the damage can't be prevented." is two gated statics of the spell: the
+/// typed condition (the announced X, hellbent) gates both, and the damage
+/// static functions on the stack. An untyped condition declines.
+#[test]
+fn leading_if_uncounterable_and_unpreventable_is_two_gated_statics() {
+    let x_five = StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid,
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 5 },
+    };
+    let hellbent = StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::HandSize {
+                player: PlayerScope::Controller,
+            },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 0 },
+    };
+    for (text, condition) in [
+        (
+            "If X is 5 or more, this spell can't be countered and the damage can't be prevented.",
+            x_five,
+        ),
+        (
+            // Hellbent's body; the card pipeline strips the ability word first.
+            "If you have no cards in hand, this spell can't be countered and the damage can't be prevented.",
+            hellbent,
+        ),
+    ] {
+        let defs = parse_static_line_multi(text);
+        let modes: Vec<_> = defs.iter().map(|def| def.mode.clone()).collect();
+        assert_eq!(
+            modes,
+            vec![StaticMode::CantBeCountered, StaticMode::DamageCantBePrevented],
+            "{text}"
+        );
+        for def in &defs {
+            assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{text}");
+            assert_eq!(def.condition.as_ref(), Some(&condition), "{text}");
+        }
+        assert_eq!(defs[1].active_zones, vec![Zone::Stack], "{text}");
+    }
+
+    assert!(parse_static_line_multi(
+        "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered and the damage can't be prevented.",
+    )
+    .iter()
+    .all(|def| def.mode != StaticMode::DamageCantBePrevented));
 }
 
 /// CR 510.1c + CR 609.4 + CR 611.3a: "[As long as <cond>, ]for each <creature class>

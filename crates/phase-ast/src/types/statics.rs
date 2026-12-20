@@ -2105,6 +2105,12 @@ pub enum StaticMode {
     /// CR 101.2 + CR 707.10: This spell can't be copied by spells or abilities.
     /// Enforced in `copy_spell::resolve` when selecting the spell to copy.
     CantBeCopied,
+    /// CR 615.12: Damage the affected object deals can't be prevented: any
+    /// applicable prevention effect still applies but prevents none of it.
+    /// A spell's own "the damage can't be prevented" (Banefire, Demonfire) is a
+    /// static ability that functions while the spell is on the stack, so its
+    /// gating condition is read as the damage is dealt.
+    DamageCantBePrevented,
     /// CR 604.3: Cards in specified zones can't enter the battlefield.
     CantEnterBattlefieldFrom,
     /// CR 601.3 + CR 101.2 + CR 109.5: The scoped player(s) can't cast spells from
@@ -2828,6 +2834,7 @@ pub enum StaticModeKind {
     CountersPersistAcrossZones,
     CantBeCountered,
     CantBeCopied,
+    DamageCantBePrevented,
     CantEnterBattlefieldFrom,
     CantCastFrom,
     CantCastDuring,
@@ -3006,6 +3013,7 @@ impl StaticMode {
             }
             StaticMode::CantBeCountered => StaticModeKind::CantBeCountered,
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
+            StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
             StaticMode::CantCastDuring { .. } => StaticModeKind::CantCastDuring,
@@ -3181,6 +3189,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3578,6 +3587,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3963,6 +3973,7 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantBeCountered => write!(f, "CantBeCountered"),
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
+            StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
             StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
             StaticMode::CantCastDuring { who, when } => {
@@ -4619,6 +4630,7 @@ impl FromStr for StaticMode {
             }
             "CantBeCountered" => StaticMode::CantBeCountered,
             "CantBeCopied" => StaticMode::CantBeCopied,
+            "DamageCantBePrevented" => StaticMode::DamageCantBePrevented,
             "CantEnterBattlefieldFrom" => StaticMode::CantEnterBattlefieldFrom,
             // Tier 1
             "CantBeBlocked" => StaticMode::CantBeBlocked,

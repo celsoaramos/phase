@@ -8813,6 +8813,20 @@ fn is_prevention_disabled(state: &GameState, proposed: &ProposedEvent) -> bool {
         TargetRef::Player(_) => None,
     };
     has_damage_prevention_restriction(state, *source_id, recipient)
+        || source_damage_cant_be_prevented(state, *source_id)
+}
+
+/// CR 615.12 + CR 113.6: the source's own functioning static says the damage it deals
+/// can't be prevented (Banefire, Demonfire: a static of the spell that functions
+/// on the stack, CR 113.6). Its condition is read now, as the damage would be
+/// dealt.
+fn source_damage_cant_be_prevented(state: &GameState, source: ObjectId) -> bool {
+    state.objects.get(&source).is_some_and(|object| {
+        crate::game::functioning_abilities::active_static_definitions(state, object).any(|def| {
+            def.mode == crate::types::statics::StaticMode::DamageCantBePrevented
+                && matches!(def.affected, None | Some(TargetFilter::SelfRef))
+        })
+    })
 }
 
 /// CR 615.12: the proportional, mandatory self-removal class reads the damage

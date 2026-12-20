@@ -15118,6 +15118,8 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             },
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
+            // CR 615.12: "the damage can't be prevented" (Banefire, Demonfire).
+            StaticMode::DamageCantBePrevented => effective_lower.contains("can't be prevented"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"
             // (All in Good Time).
             StaticMode::CantSetSchemeInMotion => {

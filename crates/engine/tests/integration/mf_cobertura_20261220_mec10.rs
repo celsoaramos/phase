@@ -2,10 +2,11 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::AbilityCost;
+use engine::types::ability::TargetRef;
 use engine::types::actions::{GameAction, UnlessCostBranch};
-use engine::types::game_state::WaitingFor;
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::{PlayerCounterKind, PlayerId};
 use engine::types::zones::Zone;
@@ -276,5 +277,126 @@ fn auntie_ool_ward_counters_when_declined() {
             .unwrap_or(0),
         0
     );
+    assert_eq!(runner.life(P1), 20);
+}
+
+// ---------------------------------------------------------------- Banefire
+
+const BANEFIRE: &str = "Banefire deals X damage to any target.\nIf X is 5 or more, this spell can't be countered and the damage can't be prevented.";
+
+const SHIELD_WALL: &str = "Prevent all damage that would be dealt to this creature.";
+
+const COUNTER: &str = "Counter target spell.";
+
+fn x_red_cost() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::X, ManaCostShard::Red],
+        generic: 0,
+    }
+}
+
+/// P0 holds the X spell (`name`, `oracle`) with one red and eight colorless
+/// mana; P1 controls a 0/10 that prevents all damage dealt to it and holds a
+/// free "Counter target spell."
+fn x_burn_board(name: &str, oracle: &str) -> (GameScenario, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, name, false, oracle)
+        .with_mana_cost(x_red_cost())
+        .id();
+    let wall = sc
+        .add_creature_from_oracle(P1, "Shield Wall", 0, 10, SHIELD_WALL)
+        .id();
+    let counter = sc
+        .add_spell_to_hand_from_oracle(P1, "Counter Thing", true, COUNTER)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut pool = vec![ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![])];
+    pool.extend((0..8).map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])));
+    sc.with_mana_pool(P0, pool);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    (sc, spell, wall, counter)
+}
+
+/// Casts `spell` for its owner, answering X and the target, until it waits on
+/// the stack with priority.
+fn cast_with(runner: &mut GameRunner, spell: ObjectId, x: Option<u32>, target: TargetRef) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: vec![],
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("cast the spell");
+    let mut target = Some(target);
+    for _ in 0..16 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX {
+                value: x.expect("an X spell"),
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: target.take(),
+            },
+            WaitingFor::ManaPayment { .. } => GameAction::PassPriority,
+            WaitingFor::Priority { .. } => return,
+            other => panic!("unexpected cast prompt: {other:?}"),
+        };
+        runner.act(action).expect("answer the cast prompt");
+    }
+    panic!("the cast did not finish");
+}
+
+fn damage_on(runner: &GameRunner, id: ObjectId) -> u32 {
+    runner.state().objects[&id].damage_marked
+}
+
+/// CR 615.12: with X of 5 or more Banefire's damage can't be prevented, so the
+/// wall's prevention shield prevents none of it.
+#[test]
+fn banefire_with_x_five_deals_unpreventable_damage() {
+    let (sc, banefire, wall, _) = x_burn_board("Banefire", BANEFIRE);
+    let mut runner = sc.build();
+    cast_with(&mut runner, banefire, Some(5), TargetRef::Object(wall));
+    runner.advance_until_stack_empty();
+    assert_eq!(damage_on(&runner, wall), 5);
+}
+
+/// Control: with X of 4 the wall prevents all of it.
+#[test]
+fn banefire_with_x_four_is_prevented() {
+    let (sc, banefire, wall, _) = x_burn_board("Banefire", BANEFIRE);
+    let mut runner = sc.build();
+    cast_with(&mut runner, banefire, Some(4), TargetRef::Object(wall));
+    runner.advance_until_stack_empty();
+    assert_eq!(damage_on(&runner, wall), 0);
+}
+
+/// P0 casts the X spell at P1, then P1 answers with its free counterspell.
+fn burn_into_counter(name: &str, oracle: &str, x: u32) -> GameRunner {
+    let (sc, spell, _, counter) = x_burn_board(name, oracle);
+    let mut runner = sc.build();
+    cast_with(&mut runner, spell, Some(x), TargetRef::Player(P1));
+    runner.act(GameAction::PassPriority).expect("P0 passes");
+    cast_with(&mut runner, counter, None, TargetRef::Object(spell));
+    runner.advance_until_stack_empty();
+    runner
+}
+
+/// CR 101.2: with X of 5 or more Banefire can't be countered and still
+/// deals its damage.
+#[test]
+fn banefire_with_x_five_cant_be_countered() {
+    let runner = burn_into_counter("Banefire", BANEFIRE, 5);
+    assert_eq!(runner.life(P1), 15);
+}
+
+/// Control: with X of 4 the counterspell counters it.
+#[test]
+fn banefire_with_x_four_is_countered() {
+    let runner = burn_into_counter("Banefire", BANEFIRE, 4);
     assert_eq!(runner.life(P1), 20);
 }
