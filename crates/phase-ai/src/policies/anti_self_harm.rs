@@ -61,7 +61,7 @@ use super::registry::{
 };
 use super::removal_lethality;
 use super::self_cost::count_death_triggers_on_board;
-use super::strategy_helpers::{can_pay_ward_cost, ward_cost_against_ai};
+use super::strategy_helpers::{can_pay_ward_cost, ward_cost_against_ai, ward_dynamic_mana_value};
 use crate::features::DeckFeatures;
 #[cfg(test)]
 use engine::types::game_state::CastPaymentMode;
@@ -1826,6 +1826,9 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
         {
             let severity = match ward_cost {
                 WardCost::Mana(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
+                WardCost::ManaDynamic { quantity } => {
+                    (f64::from(ward_dynamic_mana_value(ctx, quantity, object)) / 2.0).min(2.0)
+                }
                 WardCost::PayLife(amount) => (*amount as f64 / 3.0).min(2.0),
                 WardCost::PayLifeEqualToPower => {
                     (object.power.unwrap_or(0).max(0) as f64 / 3.0).min(2.0)
@@ -1870,6 +1873,10 @@ fn score_target_object(ctx: &PolicyContext<'_>, object_id: ObjectId, beneficial:
                     .iter()
                     .map(|c| match c {
                         WardCost::Mana(cost) => (cost.mana_value() as f64 / 2.0).min(2.0),
+                        WardCost::ManaDynamic { quantity } => {
+                            (f64::from(ward_dynamic_mana_value(ctx, quantity, object)) / 2.0)
+                                .min(2.0)
+                        }
                         WardCost::PayLife(amount) => (*amount as f64 / 3.0).min(2.0),
                         WardCost::PayLifeEqualToPower => {
                             (object.power.unwrap_or(0).max(0) as f64 / 3.0).min(2.0)

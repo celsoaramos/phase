@@ -13932,6 +13932,7 @@ fn ward_cost_reads_filter_population(
             .iter()
             .any(|cost| ward_cost_reads_filter_population(cost, leaf)),
         WardCost::Mana(_)
+        | WardCost::ManaDynamic { .. }
         | WardCost::PayLife(_)
         | WardCost::PayLifeEqualToPower
         | WardCost::Waterbend(_)

@@ -8611,6 +8611,7 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         WardCost::Compound(costs) => costs
             .iter()
             .fold(Axes::NONE, |acc, cost| acc.or(scan_ward_cost(cost, mode))),
+        WardCost::ManaDynamic { quantity } => scan_quantity_expr(quantity, mode),
         WardCost::Mana(_)
         | WardCost::PayLife(_)
         | WardCost::PayLifeEqualToPower

@@ -47382,3 +47382,40 @@ fn conditional_attack_requirement_static_pairs_both_controller_phrases() {
     )
     .is_none());
 }
+
+/// CR 702.21a + CR 702.21b: "~ has ward {X}, where X is <quantity>" grants a
+/// ward whose X stays a quantity read when the ward ability resolves
+/// (Minthara, Merciless Soul), not a fixed {X} mana cost.
+#[test]
+fn ward_x_where_x_is_grants_a_dynamic_ward() {
+    let s = super::shared::parse_static_line_multi(
+        "~ has ward {X}, where X is the number of experience counters you have.",
+    );
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(
+        s[0].modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+                quantity: QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCounter {
+                        kind: crate::types::player::PlayerCounterKind::Experience,
+                        scope: CountScope::Controller,
+                    },
+                },
+            }),
+        }]
+    );
+    // A plain printed ward {2} keeps its fixed mana cost.
+    let fixed = super::shared::parse_static_line_multi("~ has ward {2}.");
+    assert!(
+        fixed
+            .iter()
+            .all(|d| d.modifications.iter().all(|m| !matches!(
+                m,
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic { .. })
+                }
+            ))),
+        "{fixed:?}"
+    );
+}

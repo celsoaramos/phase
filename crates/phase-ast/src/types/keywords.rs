@@ -1225,6 +1225,13 @@ impl MatchedProtectionQuality {
 #[serde(remote = "Self", tag = "type", content = "data")]
 pub enum WardCost {
     Mana(ManaCost),
+    /// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
+    /// Merciless Soul). X is determined as the ward ability resolves, not
+    /// locked in as it triggers, so the quantity rides into the counter's
+    /// unless-cost and is read at resolution.
+    ManaDynamic {
+        quantity: crate::types::ability::QuantityExpr,
+    },
     Blight(u32),
     PayLife(i32),
     /// CR 702.21a: Ward whose life payment is the warded creature's power at resolution.

@@ -387,6 +387,12 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         WardCost::Mana(mana_cost) => AbilityCost::Mana {
             cost: mana_cost.clone(),
         },
+        // CR 702.21b: the unless-pay interceptor resolves the dynamic generic
+        // amount when the ward ability resolves.
+        WardCost::ManaDynamic { quantity } => AbilityCost::ManaDynamic {
+            quantity: quantity.clone(),
+            printed: None,
+        },
         WardCost::PayLife(amount) => AbilityCost::PayLife {
             amount: QuantityExpr::Fixed { value: *amount },
         },

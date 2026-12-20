@@ -3467,6 +3467,7 @@ fn dynamic_markers_are_all_recorded_unrecognized(
 fn ward_power_life_payments(cost: &WardCost) -> usize {
     match cost {
         WardCost::PayLifeEqualToPower => 1,
+        WardCost::ManaDynamic { .. } => 0,
         WardCost::Mana(_)
         | WardCost::PayLife(_)
         | WardCost::Blight(_)
