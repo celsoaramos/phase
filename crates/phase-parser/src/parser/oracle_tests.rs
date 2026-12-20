@@ -43913,3 +43913,85 @@ fn face_down_look_clause_binds_a_look_to_the_published_exile() {
     );
     assert!(!format!("{face_up:?}").contains("HideawayConceal"));
 }
+
+/// CR 401.2 + CR 701.13a: "exile the bottom card(s) of <player>'s library" reads the bottom
+/// edge through the same owner grammar as the top edge.
+#[test]
+fn exile_from_the_library_bottom_reads_the_bottom_edge() {
+    for (text, edge) in [
+        (
+            "At the beginning of your end step, exile the bottom card of each opponent's library face down.",
+            crate::types::ability::LibraryPosition::Bottom,
+        ),
+        (
+            "At the beginning of your end step, exile the bottom two cards of your library.",
+            crate::types::ability::LibraryPosition::Bottom,
+        ),
+        (
+            "At the beginning of your end step, exile the top card of each opponent's library face down.",
+            crate::types::ability::LibraryPosition::Top,
+        ),
+    ] {
+        let body = first_trigger_body(text);
+        let Effect::ExileTop { position, .. } = &*body.effect else {
+            panic!("{text}: {:?}", body.effect);
+        };
+        assert_eq!(*position, edge, "{text}");
+    }
+}
+
+/// CR 406.3b + CR 601.2a + CR 609.4b: "you may cast <type> spells from among
+/// them" after a face-down exile grants a cast permission over the exiled set
+/// restricted to the printed quality, and the following mana rider folds onto it.
+#[test]
+fn typed_cast_from_among_them_restricts_the_exile_grant() {
+    let body = first_trigger_body(
+        "At the beginning of your end step, exile the top card of each opponent's library face down. For as long as those cards remain exiled, you may look at them, you may cast creature spells from among them, and you may spend mana as though it were mana of any color to cast those spells.",
+    );
+    let conceal = body.sub_ability.as_deref().expect("look");
+    assert!(matches!(&*conceal.effect, Effect::HideawayConceal { .. }));
+    let grant = conceal.sub_ability.as_deref().expect("grant");
+    let Effect::GrantCastingPermission {
+        permission:
+            CastingPermission::PlayFromExile {
+                mode,
+                card_filter: Some(TargetFilter::Typed(typed)),
+                mana_spend_permission: Some(_),
+                single_use: false,
+                ..
+            },
+        target: TargetFilter::TrackedSet { .. },
+        ..
+    } = &*grant.effect
+    else {
+        panic!("{:?}", grant.effect);
+    };
+    assert_eq!(*mode, CardPlayMode::Cast);
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+}
+
+/// CR 611.3a: "~ isn't a <type> unless <condition>" is a static type removal
+/// gated on the negated condition.
+#[test]
+fn isnt_a_type_unless_is_a_negated_static_type_removal() {
+    let parsed = parse_oracle_text(
+        "Arvinox isn't a creature unless you control three or more permanents you don't own.",
+        "Arvinox, the Mind Flail",
+        &[],
+        &["Enchantment".to_string(), "Creature".to_string()],
+        &[],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    let def = &parsed.statics[0];
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::RemoveType {
+            core_type: CoreType::Creature
+        }]
+    );
+    assert!(
+        matches!(def.condition, Some(StaticCondition::Not { .. })),
+        "{:?}",
+        def.condition
+    );
+}

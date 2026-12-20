@@ -5055,26 +5055,9 @@ fn look_link_lets_view(
     object_id: ObjectId,
     can_view_private_for_player: &impl Fn(PlayerId) -> bool,
 ) -> bool {
-    state.exile_links.iter().any(|link| {
-        let crate::types::game_state::ExileLinkKind::HideawayLookable {
-            grant,
-            lookers,
-            source_incarnation,
-        } = &link.kind
-        else {
-            return false;
-        };
-        link.exiled_id == object_id
-            && (lookers
-                .iter()
-                .any(|player| can_view_private_for_player(*player))
-                || crate::game::exile_links::look_grant_admits(
-                    state,
-                    link.source_id,
-                    *grant,
-                    *source_incarnation,
-                )
-                .is_some_and(can_view_private_for_player))
+    state.players.iter().any(|player| {
+        can_view_private_for_player(player.id)
+            && crate::game::exile_links::look_link_admits(state, object_id, player.id)
     })
 }
 

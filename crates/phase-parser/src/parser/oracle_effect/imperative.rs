@@ -15244,7 +15244,18 @@ pub(super) fn parse_exile_ast(
         }
     }
 
-    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("exile the top ").parse(lower) {
+    // CR 401.2 + CR 701.13a: the library edge the cards leave from — "the top" or "the
+    // bottom" (Arvinox, the Mind Flail: "exile the bottom card of each
+    // opponent's library face down").
+    if let Ok((rest, position)) = preceded(
+        tag::<_, _, OracleError<'_>>("exile the "),
+        alt((
+            value(LibraryPosition::Top, tag("top ")),
+            value(LibraryPosition::Bottom, tag("bottom ")),
+        )),
+    )
+    .parse(lower)
+    {
         let (remainder, initial_count) = parse_exile_top_count(rest).ok()?;
         // CR 608.2 + CR 400.12 + CR 115.1: Match the "[card|cards] of [a player]'s
         // library" suffix and resolve the library owner via the shared
@@ -15271,7 +15282,7 @@ pub(super) fn parse_exile_ast(
             return Some(ZoneCounterImperativeAst::ExileTop {
                 player,
                 count,
-                position: LibraryPosition::Top,
+                position,
                 face_down,
                 actor: crate::types::ability::LibraryInstructionActor::Controller,
             });
@@ -15320,7 +15331,7 @@ pub(super) fn parse_exile_ast(
                 return Some(ZoneCounterImperativeAst::ExileTop {
                     player: TargetFilter::Controller,
                     count,
-                    position: LibraryPosition::Top,
+                    position,
                     face_down,
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
                 });

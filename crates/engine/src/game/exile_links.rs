@@ -135,6 +135,26 @@ pub(crate) fn look_grant_admits(
     }
 }
 
+/// CR 406.3: whether a look link lets `player` look at the face-down card
+/// `exiled_id` — they were admitted since the link was made, or its live rule
+/// admits them now.
+pub(crate) fn look_link_admits(state: &GameState, exiled_id: ObjectId, player: PlayerId) -> bool {
+    state.exile_links.iter().any(|link| {
+        let ExileLinkKind::HideawayLookable {
+            grant,
+            lookers,
+            source_incarnation,
+        } = &link.kind
+        else {
+            return false;
+        };
+        link.exiled_id == exiled_id
+            && (lookers.contains(&player)
+                || look_grant_admits(state, link.source_id, *grant, *source_incarnation)
+                    == Some(player))
+    })
+}
+
 /// CR 406.3: Link a card just exiled face down to `source_id` with a look
 /// grant; the `instructed` player and whoever `grant` admits now may look.
 pub(crate) fn push_look_link(

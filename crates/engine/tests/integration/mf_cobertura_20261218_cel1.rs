@@ -7773,6 +7773,166 @@ fn sudden_substitution_same_controller_keeps_the_choice_with_that_player() {
 }
 
 // ---------------------------------------------------------------------------
+// Arvinox, the Mind Flail
+// ---------------------------------------------------------------------------
+
+const ARVINOX: &str = "Arvinox isn't a creature unless you control three or more permanents you don't own.\nAt the beginning of your end step, exile the bottom card of each opponent's library face down. For as long as those cards remain exiled, you may look at them, you may cast permanent spells from among them, and you may spend mana as though it were mana of any color to cast those spells.";
+
+/// O fundo da biblioteca de P1 é `bottom` (um Urso {1}{G} ou um Raio
+/// instantâneo); o topo é outro card. Na etapa final de P0, o Arvinox exila o
+/// fundo virado para baixo. Devolve (id do fundo, id do topo, runner).
+fn arvinox_end_step(bottom_is_creature: bool) -> (ObjectId, ObjectId, GameRunner) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    let arvinox = s
+        .add_creature(P0, "Arvinox, the Mind Flail", 3, 3)
+        .from_oracle_text(ARVINOX)
+        .id();
+    let bottom = if bottom_is_creature {
+        s.add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 1,
+            })
+            .id()
+    } else {
+        s.add_spell_to_library_top(P1, "Shock", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 0,
+            })
+            .id()
+    };
+    let top = s.add_card_to_library_top(P1, "Topo");
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Biblioteca {i}"));
+    }
+    let mut runner = s.build();
+    let _ = arvinox;
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    (bottom, top, runner)
+}
+
+/// CR 611.3a: com menos de três permanentes de outros donos, o Arvinox não é
+/// criatura.
+#[test]
+fn arvinox_is_not_a_creature_without_three_stolen_permanents() {
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let arvinox = s
+        .add_creature(P0, "Arvinox, the Mind Flail", 3, 3)
+        .from_oracle_text(ARVINOX)
+        .id();
+    let stolen: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P1, &format!("Roubado {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let is_creature = |runner: &GameRunner| {
+        runner.state().objects[&arvinox]
+            .card_types
+            .core_types
+            .contains(&CoreType::Creature)
+    };
+    assert!(
+        !is_creature(&runner),
+        "sem permanentes alheios, não é criatura"
+    );
+    for (n, id) in stolen.iter().enumerate() {
+        let obj = runner.state_mut().objects.get_mut(id).unwrap();
+        obj.controller = P0;
+        obj.base_controller = Some(P0);
+        runner.state_mut().layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        assert_eq!(is_creature(&runner), n == 2, "{} roubado(s)", n + 1);
+    }
+}
+
+/// CR 401.2 + CR 406.3: o fundo (não o topo) da biblioteca do oponente vai
+/// para o exílio virado para baixo; P0 pode olhá-lo, o dono não.
+#[test]
+fn arvinox_exiles_the_bottom_card_face_down_and_lets_its_controller_look() {
+    let (bottom, top, runner) = arvinox_end_step(true);
+    let st = runner.state();
+    assert_eq!(st.objects[&bottom].zone, Zone::Exile);
+    assert!(st.objects[&bottom].face_down);
+    assert_eq!(st.objects[&top].zone, Zone::Library);
+    assert!(
+        seen_by(&runner, P0, bottom),
+        "P0 pode olhar a carta exilada"
+    );
+    assert!(
+        !seen_by(&runner, P1, bottom),
+        "o dono não vê a carta virada para baixo"
+    );
+}
+
+/// Leva o jogo até a fase principal do próximo turno de P0.
+fn to_next_main_of_p0(runner: &mut GameRunner) {
+    let start = runner.state().turn_number;
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.turn_number > start + 1
+            && st.active_player == P0
+            && st.phase == Phase::PreCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+}
+
+/// CR 601.2a + CR 609.4b: no turno seguinte, P0 conjura o Urso exilado pagando
+/// com mana azul (mana como se fosse de qualquer cor).
+#[test]
+fn arvinox_casts_an_exiled_permanent_paying_with_any_color() {
+    let (bottom, _, mut runner) = arvinox_end_step(true);
+    to_next_main_of_p0(&mut runner);
+    assert_eq!(runner.state().objects[&bottom].zone, Zone::Exile);
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue]);
+    assert!(
+        try_cast(&mut runner, bottom),
+        "o Urso exilado pode ser conjurado"
+    );
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bottom];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P0));
+}
+
+/// Controle: um instantâneo exilado pode ser olhado, mas não conjurado (só
+/// mágicas de permanente).
+#[test]
+fn arvinox_cannot_cast_an_exiled_instant() {
+    let (bottom, _, mut runner) = arvinox_end_step(false);
+    assert!(seen_by(&runner, P0, bottom), "P0 olha também o instantâneo");
+    to_next_main_of_p0(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Red]);
+    assert!(
+        !try_cast(&mut runner, bottom),
+        "instantâneo não é mágica de permanente"
+    );
+    assert_eq!(runner.state().objects[&bottom].zone, Zone::Exile);
+}
+
+// ---------------------------------------------------------------------------
 // Rogue Class
 // ---------------------------------------------------------------------------
 

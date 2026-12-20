@@ -3270,6 +3270,20 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return None;
     }
 
+    // CR 406.3 + CR 608.2c: "For as long as those cards remain exiled, you may
+    // look at them, you may cast permanent spells from among them, …" (Arvinox,
+    // the Mind Flail) — a complete face-down look is its own instruction, so the
+    // next "you may …" grant is cut off it even inside a leading duration's body.
+    // The look and the grant each last while the card stays exiled (CR 406.3;
+    // CR 400.7 ends an exile permission when the card leaves exile).
+    if ends_with_face_down_look(&current_lower)
+        && tag::<_, _, OracleError<'_>>("you may ")
+            .parse(trimmed_lower.as_str())
+            .is_ok()
+    {
+        return Some((ClauseBoundary::Comma, whitespace_len));
+    }
+
     if starts_prefix_clause(&current_lower) {
         return None;
     }
@@ -9239,6 +9253,19 @@ fn parse_face_down_exile_lifetime(input: &str) -> OracleResult<'_, ()> {
         ),
     )
     .parse(input)
+}
+
+/// CR 406.3: the clause so far ends in a complete look at the just-exiled
+/// cards ("… you may look at them").
+fn ends_with_face_down_look(current_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(current_lower, |input| {
+        all_consuming((
+            tag::<_, _, OracleError<'_>>("you may look at "),
+            alt((tag("that card"), tag("those cards"), tag("them"), tag("it"))),
+        ))
+        .parse(input)
+    })
+    .is_some()
 }
 
 /// CR 406.3: "[you may ]look at <it|them|that card|those cards>", with the

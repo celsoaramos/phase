@@ -21912,6 +21912,21 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
             let (i, _) = tag(" from among ").parse(i)?;
             let (i, _) = alt((tag("those exiled cards"), tag("the exiled cards"))).parse(i)?;
             Ok((i, (parsed.0, parsed.1, explicit_permission)))
+        })
+        .or_else(|| {
+            // CR 406.3b + CR 601.2a: plural typed — "you may cast <type> spells
+            // from among them" (Arvinox, the Mind Flail: "you may cast permanent
+            // spells from among them"), any number of casts, each restricted to
+            // the printed quality. "Them" names the cards the preceding exile
+            // published. A bare "spells from among them" and a form with a
+            // trailing window or "without paying" are left to the cast-effect
+            // grammar.
+            nom_on_lower(permission_tp.original, permission_tp.lower, |i| {
+                let (i, _) = (opt(tag("you may ")), tag("cast ")).parse(i)?;
+                let (i, filter) = super::oracle_nom::target::parse_type_phrase.parse(i)?;
+                let (i, _) = tag(" spells from among them").parse(i)?;
+                Ok((i, (Some(filter), false, true)))
+            })
         })?;
     if !explicit_permission && !owns_exile_lifetime {
         return None;
