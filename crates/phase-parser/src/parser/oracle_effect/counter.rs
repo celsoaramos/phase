@@ -1673,6 +1673,30 @@ pub(super) fn try_parse_move_counters<'a>(
 ) -> Option<(Effect, &'a str, Option<MultiTargetSpec>)> {
     let ((), after_put) = nom_on_lower(lower, lower, |i| value((), tag("put ")).parse(i))?;
     let after_put = after_put.trim();
+    // CR 122.8: "put the same number of each kind of counter on <recipient>"
+    // (Denry Klin, Editor in Chief) copies every kind of counter the ability's
+    // source has, each in the same number, onto the recipient — the source's
+    // counters are the comparison the phrase leaves implicit ("the same number
+    // as ~ has"), named by the intervening "if ~ has counters on it".
+    if let Some(((), after_on)) = nom_on_lower(after_put, after_put, |i| {
+        value(
+            (),
+            (
+                tag("the same number of each kind of counter"),
+                opt(tag("s")),
+                tag(" on "),
+            ),
+        )
+        .parse(i)
+    }) {
+        return Some(move_counters_onto_recipient(
+            text,
+            after_on,
+            ctx,
+            TargetFilter::SelfRef,
+            None,
+        ));
+    }
     // Detect the possessive source: "~'s " / "its " / "this creature's " /
     // "those ". The possessive may be followed by a typed counter name
     // ("its +1/+1 counters", Selfless Police Captain) or the bare noun
@@ -1719,19 +1743,45 @@ pub(super) fn try_parse_move_counters<'a>(
     let ((), after_on) = nom_on_lower(after_counter_word, after_counter_word, |i| {
         value((), tag(" on ")).parse(i)
     })?;
+    Some(move_counters_onto_recipient(
+        text,
+        after_on,
+        ctx,
+        source,
+        counter_type,
+    ))
+}
 
+/// CR 122.8: the recipient half of a "put <source's> counters on <recipient>"
+/// clause — `after_on` is the text after " on ", a suffix of `text`.
+fn move_counters_onto_recipient<'a>(
+    text: &'a str,
+    after_on: &str,
+    ctx: &mut ParseContext,
+    source: TargetFilter,
+    counter_type: Option<CounterType>,
+) -> (Effect, &'a str, Option<MultiTargetSpec>) {
     // Compute byte offset into original `text` for parse_target.
     let offset_in_text = text.len() - after_on.len();
     let (parsed_target, remainder) =
         parse_target_with_ctx(&text[offset_in_text..], &mut ctx.clone_player_antecedents());
-    let target =
-        counter_anaphor_created_token_binding(after_on.trim(), ctx).unwrap_or(parsed_target);
+    // CR 608.2k + CR 608.2c: "that creature" in a trigger whose subject is a
+    // non-self object names the triggering object (Denry Klin: "Whenever a
+    // nontoken creature you control enters, … on that creature") — the same
+    // re-anchor the counter-placement recipient applies.
+    let target = if super::super::oracle_target::resolve_demonstrative_target(after_on.trim(), ctx)
+        .is_some()
+    {
+        TargetFilter::TriggeringSource
+    } else {
+        counter_anaphor_created_token_binding(after_on.trim(), ctx).unwrap_or(parsed_target)
+    };
     // CR 115.6: "up to one target …" (Heroic Sacrifice, Scolding
     // Administrator) announces a zero-inclusive slot; without the spec the
     // trigger would demand a recipient and strand a chained conjunct.
     let multi_target = counter_recipient_quantifier(after_on).map(|(spec, _)| spec);
 
-    Some((
+    (
         Effect::MoveCounters {
             // CR 122.8: when a leaves-the-battlefield trigger puts a departed
             // object's counters onto another object, the same number/kinds the
@@ -1747,7 +1797,7 @@ pub(super) fn try_parse_move_counters<'a>(
         },
         remainder,
         multi_target,
-    ))
+    )
 }
 
 /// CR 122.5: Parse "move [all/N] [type] counter(s) from [source] onto/to [target]".
@@ -4652,6 +4702,42 @@ mod tests {
             "counters are put onto ~ (the ability source)"
         );
         assert_eq!(multi_target, None, "a bare recipient declares no spec");
+    }
+
+    /// CR 122.8 + CR 608.2k: "put the same number of each kind of counter on
+    /// that creature" copies every kind of the source's counters onto the
+    /// triggering creature; outside a non-self trigger "that creature" keeps
+    /// the parsed recipient.
+    #[test]
+    fn same_number_of_each_kind_copies_the_sources_counters() {
+        use crate::types::ability::TypedFilter;
+        let lower = "put the same number of each kind of counter on that creature";
+        let mut ctx = default_ctx();
+        ctx.subject = Some(TargetFilter::Typed(TypedFilter::creature()));
+        let result = try_parse_move_counters(lower, lower, &mut ctx);
+        let Some((
+            Effect::MoveCounters {
+                source,
+                counter_type: None,
+                count: None,
+                mode: CounterTransferMode::Put,
+                target,
+                ..
+            },
+            _,
+            None,
+        )) = result
+        else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert_eq!(source, TargetFilter::SelfRef);
+        assert_eq!(target, TargetFilter::TriggeringSource);
+
+        let result = try_parse_move_counters(lower, lower, &mut default_ctx());
+        let Some((Effect::MoveCounters { target, .. }, _, _)) = result else {
+            panic!("expected MoveCounters, got {result:?}");
+        };
+        assert_ne!(target, TargetFilter::TriggeringSource);
     }
 
     /// CR 122.1b: Avenging Huntbonder (NCC) attack trigger places a `double

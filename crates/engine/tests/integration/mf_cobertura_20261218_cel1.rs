@@ -8811,3 +8811,63 @@ fn viviens_invocation_damage_follows_the_creatures_power() {
 fn viviens_invocation_without_a_creature_deals_no_damage() {
     assert_eq!(viviens_invocation(None), (0, 20, None));
 }
+
+// ---------------------------------------------------------------------------
+// Denry Klin, Editor in Chief — "Whenever a nontoken creature you control
+// enters, if Denry Klin has counters on it, put the same number of each kind of
+// counter on that creature."
+// ---------------------------------------------------------------------------
+
+const DENRY_KLIN: &str = "Denry Klin enters with your choice of a +1/+1, first strike, or vigilance counter on it.\nWhenever a nontoken creature you control enters, if Denry Klin has counters on it, put the same number of each kind of counter on that creature.";
+
+/// Denry Klin está no campo com `plus` marcadores +1/+1 e `stun` de atordoamento;
+/// P0 conjura um Urso 2/2. Devolve (+1/+1 no Urso, atordoamento no Urso,
+/// +1/+1 no Denry).
+fn denry_klin(plus: u32, stun: u32) -> (u32, u32, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let denry = s
+        .add_creature_from_oracle(P0, "Denry Klin, Editor in Chief", 2, 2, DENRY_KLIN)
+        .id();
+    s.with_counter(denry, CounterType::Plus1Plus1, plus);
+    s.with_counter(denry, CounterType::Stun, stun);
+    let bear = s
+        .add_creature_to_hand(P0, "Urso", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, bear), "conjura o Urso");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let count =
+        |id: ObjectId, kind: CounterType| st.objects[&id].counters.get(&kind).copied().unwrap_or(0);
+    (
+        count(bear, CounterType::Plus1Plus1),
+        count(bear, CounterType::Stun),
+        count(denry, CounterType::Plus1Plus1),
+    )
+}
+
+/// CR 122.8: o Urso recebe o mesmo número de cada tipo de marcador do Denry,
+/// e o Denry fica com os dele.
+#[test]
+fn denry_klin_copies_each_kind_of_counter_onto_the_entering_creature() {
+    assert_eq!(denry_klin(2, 1), (2, 1, 2));
+}
+
+/// Controle: outra quantidade, outra cópia.
+#[test]
+fn denry_klin_copies_the_counts_it_has() {
+    assert_eq!(denry_klin(1, 0), (1, 0, 1));
+}
+
+/// Controle: CR 603.4 — sem marcadores no Denry, o gatilho não resolve nada.
+#[test]
+fn denry_klin_without_counters_gives_nothing() {
+    assert_eq!(denry_klin(0, 0), (0, 0, 0));
+}
