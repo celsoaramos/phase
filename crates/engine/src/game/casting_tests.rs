@@ -5658,6 +5658,7 @@ fn mana_spend_trigger_fires_only_on_matching_spell() {
         source_could_produce_two_or_more_colors: false,
         restrictions: vec![],
         grants: vec![ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Typed(TypedFilter {
                 type_filters: vec![
                     TypeFilter::Creature,
@@ -5795,6 +5796,7 @@ fn mana_spend_trigger_shares_creature_type_with_commander() {
         source_could_produce_two_or_more_colors: false,
         restrictions: vec![],
         grants: vec![ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: {
                 let mut typed = TypedFilter::new(TypeFilter::Creature);
                 typed
@@ -5894,6 +5896,7 @@ fn mana_spend_trigger_cast_pipeline_places_trigger_after_spell_is_cast() {
             source_could_produce_two_or_more_colors: false,
             restrictions: vec![],
             grants: vec![ManaSpellGrant::TriggerOnSpend {
+                activation: None,
                 filter: TargetFilter::Typed(TypedFilter {
                     type_filters: vec![
                         TypeFilter::Creature,
@@ -61047,6 +61050,7 @@ fn path_of_ancestry_unit(source_id: ObjectId) -> ManaUnit {
         source_could_produce_two_or_more_colors: false,
         restrictions: vec![],
         grants: vec![ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: path_of_ancestry_spend_filter(),
             ability: Box::new(crate::types::ability::AbilityDefinition::new(
                 crate::types::ability::AbilityKind::Activated,

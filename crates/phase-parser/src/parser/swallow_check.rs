@@ -14206,6 +14206,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     #[test]
     fn mana_spend_grant_without_optional_ability_is_not_optional() {
         let grant = ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,

@@ -9054,6 +9054,7 @@ mod tests {
             });
             if let Effect::Mana { grants, .. } = &mut *def.effect {
                 grants.push(crate::types::mana::ManaSpellGrant::TriggerOnSpend {
+                    activation: None,
                     filter: TargetFilter::Any,
                     ability: Box::new(link(draw_one())),
                 });

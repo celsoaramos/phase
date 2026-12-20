@@ -329,3 +329,191 @@ fn consuming_tide_draws_nothing_when_no_opponent_has_more_cards() {
     assert_eq!(state.objects[&board.p0_keep].zone, Zone::Battlefield);
     assert_eq!(state.objects[&board.p1_other].zone, Zone::Hand);
 }
+
+// ── Sunken Palace ───────────────────────────────────────────────────────────
+
+const SUNKEN_PALACE: &str = "This land enters tapped.\n{T}: Add {U}.\n{1}{U}, {T}, Exile seven cards from your graveyard: Add {U}. When you spend this mana to cast a spell or activate an ability, copy that spell or ability. You may choose new targets for the copy. (Mana abilities can't be copied.)";
+
+struct PalaceBoard {
+    runner: GameRunner,
+    palace: ObjectId,
+    islands: Vec<ObjectId>,
+    spell: ObjectId,
+    scholar: ObjectId,
+}
+
+fn blue() -> engine::types::mana::ManaCost {
+    engine::types::mana::ManaCost::Cost {
+        shards: vec![engine::types::mana::ManaCostShard::Blue],
+        generic: 0,
+    }
+}
+
+/// P0 com Sunken Palace desvirado, três Ilhas, sete cards no cemitério, uma
+/// mágica de {U} "Draw two cards." na mão e uma criatura com "{U}: Draw a card.".
+fn palace_board() -> PalaceBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let library: Vec<&str> = vec!["Island"; 20];
+    s.with_library_top(P0, &library);
+    s.with_library_top(P1, &library);
+    s.with_graveyard(P0, &["Island"; 7]);
+    let palace = s
+        .add_land_from_oracle(P0, "Sunken Palace", SUNKEN_PALACE)
+        .id();
+    let islands = vec![
+        s.add_basic_land(P0, ManaColor::Blue),
+        s.add_basic_land(P0, ManaColor::Blue),
+        s.add_basic_land(P0, ManaColor::Blue),
+    ];
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Twin Insight", false, "Draw two cards.")
+        .with_mana_cost(blue())
+        .id();
+    let scholar = s
+        .add_creature_from_oracle(P0, "Tome Scholar", 1, 1, "{U}: Draw a card.")
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&palace).unwrap().tapped = false;
+    PalaceBoard {
+        runner,
+        palace,
+        islands,
+        spell,
+        scholar,
+    }
+}
+
+/// Responde prompts com a primeira ação legal (pagamentos, escolha de cards
+/// exilados, novos alvos) e passa a prioridade até a pilha esvaziar.
+fn palace_settle(runner: &mut GameRunner) -> Vec<GameEvent> {
+    let mut events = Vec::new();
+    for _ in 0..80 {
+        let waiting = runner.state().waiting_for.clone();
+        let action = match waiting {
+            WaitingFor::GameOver { .. } => break,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(runner.state())
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação legal em {other:?}")),
+        };
+        events.extend(runner.act(action).expect("a ação é aceita").events);
+    }
+    events
+}
+
+/// Ativa a segunda habilidade de mana do Sunken Palace ({1}{U}, {T}, exilar
+/// sete cards do cemitério) e paga o custo; o {U} fica na reserva de P0.
+fn palace_make_mana(board: &mut PalaceBoard) {
+    board
+        .runner
+        .act(GameAction::ActivateAbility {
+            source_id: board.palace,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .expect("a habilidade de mana do Sunken Palace é ativada");
+    for _ in 0..20 {
+        if matches!(
+            board.runner.state().waiting_for,
+            WaitingFor::Priority { .. }
+        ) {
+            break;
+        }
+        let action = engine::ai_support::legal_actions(board.runner.state())
+            .first()
+            .cloned()
+            .expect("o pagamento oferece uma ação");
+        board.runner.act(action).expect("o pagamento avança");
+    }
+    let p0 = &board.runner.state().players[0];
+    assert_eq!(
+        p0.mana_pool
+            .count_color(engine::types::mana::ManaType::Blue),
+        1,
+        "a habilidade deixa um {{U}} na reserva"
+    );
+    assert_eq!(p0.graveyard.len(), 0, "os sete cards foram exilados");
+}
+
+fn hand(runner: &GameRunner) -> usize {
+    runner.state().players[0].hand.len()
+}
+
+#[test]
+fn sunken_palace_mana_spent_on_a_spell_copies_the_spell() {
+    let mut board = palace_board();
+    palace_make_mana(&mut board);
+    let card_id = board.runner.state().objects[&board.spell].card_id;
+    board
+        .runner
+        .act(GameAction::CastSpell {
+            object_id: board.spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("a mágica é conjurada com o {U} do Sunken Palace");
+    let before = hand(&board.runner);
+    palace_settle(&mut board.runner);
+    assert_eq!(
+        hand(&board.runner),
+        before + 4,
+        "a mágica e a cópia compram dois cards cada"
+    );
+}
+
+#[test]
+fn sunken_palace_mana_spent_on_an_activated_ability_copies_the_ability() {
+    let mut board = palace_board();
+    palace_make_mana(&mut board);
+    board
+        .runner
+        .act(GameAction::ActivateAbility {
+            source_id: board.scholar,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("a habilidade da criatura é ativada com o {U} do Sunken Palace");
+    let before = hand(&board.runner);
+    palace_settle(&mut board.runner);
+    assert_eq!(
+        hand(&board.runner),
+        before + 2,
+        "a habilidade e a cópia compram um card cada"
+    );
+}
+
+#[test]
+fn sunken_palace_ordinary_mana_copies_nothing() {
+    let mut board = palace_board();
+    // Controle: o {U} da primeira habilidade do Sunken Palace não tem o gatilho.
+    board
+        .runner
+        .act(GameAction::ActivateAbility {
+            source_id: board.palace,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("a habilidade {T}: Add {U} é ativada");
+    let card_id = board.runner.state().objects[&board.spell].card_id;
+    board
+        .runner
+        .act(GameAction::CastSpell {
+            object_id: board.spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("a mágica é conjurada");
+    let before = hand(&board.runner);
+    palace_settle(&mut board.runner);
+    assert_eq!(hand(&board.runner), before + 2, "só a mágica compra");
+    assert_eq!(
+        board.runner.state().players[0].graveyard.len(),
+        8,
+        "o cemitério guarda os sete cards e a mágica"
+    );
+}

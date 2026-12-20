@@ -12631,7 +12631,10 @@ fn lapis_orb_mana_spend_trigger_folds_into_grant() {
         panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
     };
     assert_eq!(grants.len(), 1, "grants: {:?}", grants);
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     // CR 603.3: the trigger's EVENT filter — "a Dragon creature spell" — parsed by the
@@ -12928,7 +12931,10 @@ fn path_of_ancestry_full_parse_no_unimplemented() {
         "must stay a mana ability"
     );
     assert_eq!(grants.len(), 1, "grants: {grants:?}");
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     // CR 205.3m + CR 903.3: the commander-relational predicate is an OBJECT filter
@@ -33402,7 +33408,10 @@ fn gilanra_mana_value_spend_trigger_survives_the_retype() {
         panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
     };
     assert_eq!(grants.len(), 1, "grants: {grants:?}");
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     assert!(
@@ -36783,6 +36792,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         },
         restrictions: vec![],
         grants: vec![ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(ability("mana_trigger_on_spend")),
         }],
@@ -44175,4 +44185,80 @@ fn shared_choice_pair_with_a_trailing_reader_of_the_chosen_set_stays_a_gap() {
         "{:?}",
         spell.effect
     );
+}
+
+/// CR 602.2b + CR 603.3: Sunken Palace's spend trigger fires on a spell AND on an
+/// activated ability ("to cast a spell or activate an ability"); the copy names the
+/// trigger event's object and keeps the separate retarget sentence.
+#[test]
+fn sunken_palace_spend_trigger_also_fires_on_an_activated_ability() {
+    use crate::types::ability::{CopyRetargetPermission, StackAbilityKind};
+    use crate::types::mana::ManaSpellGrant;
+    let r = parse(
+        "This land enters tapped.\n{T}: Add {U}.\n{1}{U}, {T}, Exile seven cards from your graveyard: Add {U}. When you spend this mana to cast a spell or activate an ability, copy that spell or ability. You may choose new targets for the copy. (Mana abilities can't be copied.)",
+        "Sunken Palace",
+        &[],
+        &["Land"],
+        &["Cave"],
+    );
+    let Effect::Mana { grants, .. } = &*r.abilities[0].effect else {
+        panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
+    };
+    assert!(
+        grants.is_empty(),
+        "the {{T}}: Add {{U}} ability has no rider"
+    );
+    let palace = &r.abilities[1];
+    assert!(palace.sub_ability.is_none(), "no residual gap: {palace:?}");
+    let Effect::Mana { grants, .. } = &*palace.effect else {
+        panic!("expected Effect::Mana, got {:?}", palace.effect);
+    };
+    let [ManaSpellGrant::TriggerOnSpend {
+        filter,
+        ability,
+        activation,
+    }] = grants.as_slice()
+    else {
+        panic!("expected one TriggerOnSpend, got {grants:?}");
+    };
+    assert_eq!(*filter, TargetFilter::Any);
+    assert_eq!(
+        *activation,
+        Some(TargetFilter::StackAbility {
+            controller: None,
+            tag: None,
+            kind: Some(StackAbilityKind::Activated),
+        })
+    );
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &*ability.effect
+    else {
+        panic!("expected CopySpell, got {:?}", ability.effect);
+    };
+    assert_eq!(*target, TargetFilter::TriggeringSource);
+    assert_eq!(*retarget, CopyRetargetPermission::MayChooseNewTargets);
+}
+
+/// CR 603.3: a spells-only spend trigger keeps no activation event.
+#[test]
+fn spells_only_spend_trigger_has_no_activation_event() {
+    use crate::types::mana::ManaSpellGrant;
+    let r = parse(
+        "{T}: Add {G}. When you spend this mana to cast a spell with mana value 6 or greater, draw a card.",
+        "Gilanra, Caller of Wirewood",
+        &[],
+        &["Creature"],
+        &["Gilanra, Caller of Wirewood"],
+    );
+    let Effect::Mana { grants, .. } = &*r.abilities[0].effect else {
+        panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
+    };
+    assert!(matches!(
+        grants.as_slice(),
+        [ManaSpellGrant::TriggerOnSpend {
+            activation: None,
+            ..
+        }]
+    ));
 }

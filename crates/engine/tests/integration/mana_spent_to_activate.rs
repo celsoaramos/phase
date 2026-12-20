@@ -460,6 +460,7 @@ fn the_activation_mana_latch_decodes_old_and_current_saves() {
     let current = ActivationManaSpend {
         types: payment.types,
         mana_spent_source_snapshots: payment.mana_spent_source_snapshots,
+        spend_triggers: Vec::new(),
     };
     let json = serde_json::to_string(&current).expect("serializes");
     let decoded: ActivationManaSpend = serde_json::from_str(&json).expect("current latch decodes");

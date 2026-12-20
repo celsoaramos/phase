@@ -3051,7 +3051,7 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     )
     .parse(rest)
     .ok()?;
-    let filter = parse_spend_trigger_filter(filter_part.trim())?;
+    let (filter, activation) = parse_spend_trigger_events(filter_part.trim())?;
     let effect_text = after.trim().trim_end_matches('.').trim();
     if effect_text.is_empty() {
         return None;
@@ -3099,7 +3099,32 @@ pub fn parse_mana_spend_trigger(lower: &str) -> Option<ManaSpellGrant> {
     Some(ManaSpellGrant::TriggerOnSpend {
         filter,
         ability: Box::new(ability),
+        activation,
     })
+}
+
+/// CR 602.2b + CR 603.3: The trigger events of a mana-spend trigger — the spell
+/// filter, and, when the clause goes on "or activate an ability" (Sunken
+/// Palace), the activated-ability event: spending the mana on an activated
+/// ability's cost fires the trigger as well. Mana abilities never reach the
+/// stack (CR 605.3b), so the activation event names the non-mana activated
+/// abilities a `StackAbility { kind: Activated }` filter matches.
+fn parse_spend_trigger_events(text: &str) -> Option<(TargetFilter, Option<TargetFilter>)> {
+    let activation_leg = || all_consuming(tag::<_, _, OracleError<'_>>(" or activate an ability"));
+    if let Ok((_, spell_part)) = terminated(
+        take_until::<_, _, OracleError<'_>>(" or activate an ability"),
+        activation_leg(),
+    )
+    .parse(text)
+    {
+        let activation = TargetFilter::StackAbility {
+            controller: None,
+            tag: None,
+            kind: Some(crate::types::ability::StackAbilityKind::Activated),
+        };
+        return Some((parse_spend_trigger_filter(spell_part)?, Some(activation)));
+    }
+    Some((parse_spend_trigger_filter(text)?, None))
 }
 
 /// CR 106.6a + CR 614.1c + CR 702.11: "When you spend this mana to cast a
@@ -3189,6 +3214,16 @@ pub(crate) fn parse_mana_spend_entry_grants(
 ///
 /// Returns `None` for an unrecognized filter, so the clause stays a loud gap.
 fn parse_spend_trigger_filter(filter: &str) -> Option<TargetFilter> {
+    // CR 601.2: "a spell" names every spell — the unqualified event filter.
+    if all_consuming((
+        opt(tag::<_, _, OracleError<'_>>("a ")),
+        tag::<_, _, OracleError<'_>>("spell"),
+    ))
+    .parse(filter)
+    .is_ok()
+    {
+        return Some(TargetFilter::Any);
+    }
     // CR 903.3d: "your commander" is a commander spell. The live object
     // retains this designation while on the stack, so the standard object
     // filter authority can evaluate it when mana is paid.
@@ -4907,7 +4942,9 @@ mod tests {
         )
         .expect("Path of Ancestry spend trigger must parse");
         match grant {
-            ManaSpellGrant::TriggerOnSpend { filter, ability } => {
+            ManaSpellGrant::TriggerOnSpend {
+                filter, ability, ..
+            } => {
                 // CR 205.3m + CR 903.3: the commander-relational predicate is an OBJECT
                 // filter (which spell fires the trigger), not a CR 106.6 spend
                 // restriction — Path of Ancestry's mana may be spent on anything.

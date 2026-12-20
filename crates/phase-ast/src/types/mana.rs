@@ -1159,9 +1159,17 @@ pub enum ManaSpellGrant {
     ///
     /// Genuine CR 106.6 spend restrictions are unaffected — they live on the
     /// separate [`ManaUnit::restrictions`] field. `TargetFilter::Any` = any spell.
+    ///
+    /// `activation` is the second trigger event of "When you spend this mana to
+    /// cast a spell or activate an ability" (Sunken Palace): CR 602.2b + CR 603.3,
+    /// spending the mana on an activated ability's cost fires the trigger too
+    /// when the activated ability, once on the stack, matches the filter. `None`
+    /// = only casting a spell fires it.
     TriggerOnSpend {
         filter: TargetFilter,
         ability: Box<crate::types::ability::AbilityDefinition>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activation: Option<TargetFilter>,
     },
 }
 
@@ -1190,6 +1198,8 @@ enum ManaSpellGrantRepr {
     TriggerOnSpend {
         filter: TargetFilter,
         ability: Box<crate::types::ability::AbilityDefinition>,
+        #[serde(default)]
+        activation: Option<TargetFilter>,
     },
 }
 
@@ -1250,6 +1260,7 @@ impl TryFrom<LegacyManaSpellGrantRepr> for ManaSpellGrant {
                 filter: restriction
                     .map_or(Ok(TargetFilter::Any), |value| value.try_into_event_filter())?,
                 ability,
+                activation: None,
             }),
         }
     }
@@ -1277,9 +1288,15 @@ impl From<ManaSpellGrantRepr> for ManaSpellGrant {
                 restriction,
                 duration,
             },
-            ManaSpellGrantRepr::TriggerOnSpend { filter, ability } => {
-                Self::TriggerOnSpend { filter, ability }
-            }
+            ManaSpellGrantRepr::TriggerOnSpend {
+                filter,
+                ability,
+                activation,
+            } => Self::TriggerOnSpend {
+                filter,
+                ability,
+                activation,
+            },
         }
     }
 }
@@ -2517,6 +2534,7 @@ mod tests {
                 ManaSpellGrant::TriggerOnSpend {
                     filter,
                     ability: Box::new(ability.clone()),
+                    activation: None,
                 }
             );
         }
@@ -2533,6 +2551,7 @@ mod tests {
             ManaSpellGrant::TriggerOnSpend {
                 filter: TargetFilter::Any,
                 ability: Box::new(ability.clone()),
+                activation: None,
             }
         );
 
