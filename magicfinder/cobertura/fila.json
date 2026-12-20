@@ -238,10 +238,9 @@
   },
   {
    "carta": "Minthara, Merciless Soul",
-   "estado": "bloqueada",
-   "grupo": 4,
-   "motivo": "\"ward {X}, where X is the number of experience counters you have\": o custo de ward não aceita quantidade dinâmica, e o X fica solto",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec10",
+   "grupo": 4
   },
   {
    "carta": "Radiate",
@@ -4639,9 +4638,9 @@
   },
   {
    "carta": "Lim-Dûl's Hex",
-   "estado": "bloqueada",
-   "grupo": 7,
-   "motivo": "\"for each player, ~ deals 1 damage to that player unless they pay {B} or {3}\": o \"para cada jogador\" cai no \"a menos que pague\" (o pagador vira o jogador do gatilho) e o custo com duas opções ({B} ou {3}) não tem forma no unless_pay"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec10",
+   "grupo": 7
   },
   {
    "carta": "The Millennium Calendar",
@@ -5295,9 +5294,9 @@
   },
   {
    "carta": "Demonfire",
-   "estado": "bloqueada",
-   "grupo": 94,
-   "motivo": "\"the damage can't be prevented\" sob Hellbent não é modelado (mesmo bloqueio da Banefire)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec10",
+   "grupo": 94
   },
   {
    "carta": "The Akroan War",
@@ -7650,8 +7649,8 @@
   },
   {
    "carta": "Auntie Ool, Cursewretch",
-   "estado": "bloqueada",
-   "motivo": "'Ward—Blight 2': o pagamento 'a menos que' não sabe cobrar Blight (escolher criatura e pôr os marcadores -1/-1 cai em payment_failed) e não existe WardCost de Blight; o gatilho de marcadores já joga"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec10"
   },
   {
    "carta": "Call the Coppercoats",
@@ -7717,8 +7716,8 @@
   },
   {
    "carta": "Banefire",
-   "estado": "bloqueada",
-   "motivo": "\"the damage can't be prevented\" vem em linha separada depois do dano; falta restrição antes do dano para X≥5 (e o \"can't be countered\" com X também não é lido)"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec10"
   },
   {
    "carta": "Breeches, Brazen Plunderer",
