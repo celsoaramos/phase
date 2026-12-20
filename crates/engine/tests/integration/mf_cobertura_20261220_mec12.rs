@@ -7,8 +7,9 @@ use engine::game::triggers::process_triggers;
 use engine::types::ability::{TargetFilter, TypedFilter};
 use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
+use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::ManaType;
+use engine::types::mana::{ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -152,4 +153,61 @@ fn paroxysm_pumps_the_enchanted_creature_on_a_nonland() {
         paroxysm_upkeep(false),
         (Zone::Battlefield, (5, 5), Zone::Library)
     );
+}
+
+const CURSED_SCROLL: &str = "{3}, {T}: Choose a card name, then reveal a card at random from your hand. If that card has the chosen name, Cursed Scroll deals 2 damage to any target.";
+
+/// Cursed Scroll with a one-card hand ("Grizzly Bears"), activated naming
+/// `named` at P1. Returns P1's life after resolution.
+fn cursed_scroll_life_after(named: &str) -> i32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.with_library_top(P0, &["Forest"]);
+    scenario.with_library_top(P1, &["Forest"]);
+    let scroll = scenario
+        .add_artifact_from_oracle(P0, "Cursed Scroll", CURSED_SCROLL)
+        .id();
+    scenario.add_card_to_hand(P0, "Grizzly Bears");
+    let mut runner = scenario.build();
+    let seat = runner
+        .state_mut()
+        .players
+        .iter_mut()
+        .find(|seat| seat.id == P0)
+        .expect("P0 is seated");
+    for _ in 0..3 {
+        seat.mana_pool.add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            Vec::new(),
+        ));
+    }
+    // CR 201.4: the name is chosen from the Oracle card reference.
+    runner.state_mut().all_card_names =
+        std::sync::Arc::from(["Grizzly Bears".to_string(), "Lightning Bolt".to_string()]);
+    let before = runner.life(P1);
+    runner
+        .activate(scroll, 0)
+        .choose_option(named)
+        .target_player(P1)
+        .resolve();
+    assert!(
+        runner.state().objects[&scroll].tapped,
+        "the {{T}} cost was paid"
+    );
+    before - runner.life(P1)
+}
+
+/// CR 701.20a + CR 201.4: the only card in hand is revealed; it has the chosen
+/// name, so Cursed Scroll deals 2 damage.
+#[test]
+fn cursed_scroll_deals_two_when_the_revealed_card_has_the_chosen_name() {
+    assert_eq!(cursed_scroll_life_after("Grizzly Bears"), 2);
+}
+
+/// Control: the revealed card has another name, so no damage is dealt.
+#[test]
+fn cursed_scroll_deals_nothing_when_the_revealed_card_has_another_name() {
+    assert_eq!(cursed_scroll_life_after("Lightning Bolt"), 0);
 }
