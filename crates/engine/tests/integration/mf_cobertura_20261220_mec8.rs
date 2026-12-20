@@ -381,3 +381,58 @@ fn pia_nalaar_without_energy_makes_nothing() {
     settle(&mut runner, Some(1));
     assert!(aetherjets(runner.state()).is_empty());
 }
+
+// ── "you may pay {X} … X can't be greater than <life this turn>" ────────────
+
+const SHANNA: &str = "Lifelink\nAt the beginning of your end step, you may pay {X}. If you do, draw X cards. X can't be greater than the amount of life you gained this turn.";
+
+/// Criatura com o gatilho de fim de turno, `lands` terrenos e o histórico de
+/// vida do turno já registrado.
+fn x_cap_board(name: &str, oracle: &str, lands: usize, gained: u32, lost: u32) -> GameRunner {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    library(&mut s);
+    s.add_creature_from_oracle(P0, name, 3, 3, oracle);
+    for _ in 0..lands {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::White);
+    }
+    let mut runner = s.build();
+    let player = &mut runner.state_mut().players[0];
+    player.life_gained_this_turn = gained;
+    player.life_lost_this_turn = lost;
+    runner
+}
+
+fn hand_len(state: &GameState) -> usize {
+    state.players[0].hand.len()
+}
+
+#[test]
+fn shanna_draws_x_capped_by_life_gained_this_turn() {
+    let mut runner = x_cap_board("Shanna, Purifying Blade", SHANNA, 5, 2, 0);
+    let before = hand_len(runner.state());
+    runner.advance_to_end_step();
+    let offered = settle(&mut runner, Some(2));
+    assert_eq!(offered, Some((0, 2)), "five lands, but only 2 life gained");
+    assert_eq!(hand_len(runner.state()), before + 2);
+}
+
+#[test]
+fn shanna_x_is_also_capped_by_available_mana() {
+    // Controle: ganhou 5 de vida, mas só há 3 terrenos para pagar.
+    let mut runner = x_cap_board("Shanna, Purifying Blade", SHANNA, 3, 5, 0);
+    runner.advance_to_end_step();
+    let offered = settle(&mut runner, Some(3));
+    assert_eq!(offered, Some((0, 3)));
+}
+
+#[test]
+fn shanna_without_life_gained_draws_nothing() {
+    // Controle: sem vida ganha no turno, o único X possível é 0.
+    let mut runner = x_cap_board("Shanna, Purifying Blade", SHANNA, 4, 0, 0);
+    let before = hand_len(runner.state());
+    runner.advance_to_end_step();
+    let offered = settle(&mut runner, Some(0));
+    assert_eq!(offered, Some((0, 0)));
+    assert_eq!(hand_len(runner.state()), before);
+}

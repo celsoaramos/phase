@@ -2,7 +2,9 @@ use crate::game::costs::{self, PaymentFailure, PaymentOutcome};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting::resolve_effect_player_ref;
 use crate::game::{casting, casting_costs};
-use crate::types::ability::{is_pay_any_amount, pay_any_amount_floor, AbilityCost, Effect};
+use crate::types::ability::{
+    is_pay_any_amount, pay_any_amount_floor, AbilityCost, Effect, QuantityExpr,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, ManaAmountComposition, PayableResource, ResolutionPaymentOrigin, WaitingFor,
@@ -150,8 +152,22 @@ pub fn resolve(
         // base.scaled(n) on submit (engine_resolution_choices). A scale without X
         // (TrackedSetSize: Thelon's Curse, Magnetic Mountain, Mudslide, Dream Tides)
         // was already chosen by an earlier instruction and stays on the direct path below.
-        if times.contains_x() {
-            let max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+        //
+        // CR 107.3f + CR 107.1c + CR 608.2d: an `UpTo { max }` scale is the same
+        // player-chosen multiplier with an upper bound ("you may pay {X} … X can't
+        // be greater than the amount of life you gained this turn": Shanna,
+        // Purifying Blade) — the offered range stops at that bound.
+        let chosen_times_cap = match times {
+            QuantityExpr::UpTo { max } => Some(Some(max.as_ref())),
+            _ if times.contains_x() => Some(None),
+            _ => None,
+        };
+        if let Some(cap) = chosen_times_cap {
+            let mut max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+            if let Some(cap) = cap {
+                let cap = resolve_quantity_with_targets(state, cap, &payment_ability).max(0);
+                max = max.min(u32::try_from(cap).unwrap_or(0));
+            }
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Mana {

@@ -28213,6 +28213,10 @@ pub enum Effect {
         /// multiplier is then the player-chosen amount of a resolution-time
         /// prompt (`pay::resolve` → `PayableResource::Mana { composition:
         /// PerUnit }`, CR 107.1c; "pay any amount of {R}", Leyline Tyrant).
+        /// A `times` of `UpTo { max }` is that same player-chosen multiplier
+        /// bounded by `max` (CR 107.3f + CR 608.2d; "you may pay {X} … X can't
+        /// be greater than the amount of life you gained this turn", Shanna,
+        /// Purifying Blade, encoded as `{1}` × `UpTo`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<QuantityExpr>,
         /// CR 608.2c: Player who pays the resolution-time cost. Defaults to

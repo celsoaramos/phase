@@ -10,6 +10,7 @@ pub mod mana;
 pub(crate) mod meld;
 pub(crate) mod mf_dice;
 pub(crate) mod mf_draw_grant;
+pub(crate) mod mf_pay_x_cap;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;

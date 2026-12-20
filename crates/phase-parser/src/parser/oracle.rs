@@ -12888,6 +12888,11 @@ fn parse_oracle_pipeline(
         &mut parsed.abilities,
         &mut parsed.triggers,
     );
+    // MagicFinder: "X can't be greater than <quantity>" after a resolution-time pay {X}.
+    crate::parser::oracle_effect::mf_pay_x_cap::fold_paid_x_caps(
+        &mut parsed.abilities,
+        &mut parsed.triggers,
+    );
     #[cfg(debug_assertions)]
     crate::parser::oracle_effect::debug_assert_exile_top_opponent_sentinel_lifted(
         &parsed, card_name,
