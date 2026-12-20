@@ -14829,7 +14829,7 @@ fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityE
         ))
         .parse(input)?;
         let (input, _) = space1.parse(input)?;
-        let (input, _) = peek(tag("cards")).parse(input)?;
+        let (input, _) = peek(alt((tag("cards"), tag("card")))).parse(input)?;
         Ok((input, quantity))
     })
 }
@@ -15748,11 +15748,35 @@ pub(super) fn parse_exile_ast(
             &target,
             TargetFilter::Typed(filter) if filter.type_filters == vec![TypeFilter::Card]
         );
-        if is_card_filter && terminal_punctuation_only(remainder) {
+        // CR 107.1 + CR 608.2c: "exile a card from your graveyard for each 1
+        // damage prevented this way" (Immortal Coil) scales the printed count
+        // by the trailing "for each" clause. A singular "a card" with no
+        // multiplier is the plain single exile, which other arms own.
+        let multiplied = match (
+            &count,
+            super::lower::parse_for_each_multiplier_prefix(remainder),
+        ) {
+            (QuantityExpr::Fixed { .. }, Some(per_each)) => Some(
+                crate::parser::oracle_ir::ast::replace_fixed_quantity(count.clone(), per_each),
+            ),
+            _ => None,
+        };
+        let target_lower = target_text.to_lowercase();
+        let plural_noun = tag::<_, _, OracleError<'_>>("cards")
+            .parse(target_lower.as_str())
+            .is_ok();
+        let (count, counted) = match multiplied {
+            Some(scaled) => (scaled, true),
+            None => (count, plural_noun && terminal_punctuation_only(remainder)),
+        };
+        if is_card_filter && counted {
             if let Some(origin @ (Zone::Graveyard | Zone::Hand)) = target.extract_in_zone() {
                 // CR 608.2c: mirror of the Entry-35 return-verb guard — a "this
                 // way" the filter doesn't bind must refuse, not sweep.
-                if super::target_span_dropped_this_way_anaphor(target_text, &target) {
+                // Only the target span: a "for each … this way" multiplier
+                // tail is the count, not the target's anaphor.
+                let target_span = &target_text[..target_text.len() - remainder.len()];
+                if super::target_span_dropped_this_way_anaphor(target_span, &target) {
                     return None;
                 }
                 return Some(ZoneCounterImperativeAst::Exile {
@@ -20349,8 +20373,9 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         .ok()?;
 
     let _ = plural; // plural is just grammatical, doesn't affect semantics
-                    // The multiplier scales a printed literal count only; a dynamic base with
-                    // a "for each" tail is not a printed shape this branch can carry.
+
+    // The multiplier scales a printed literal count only; a dynamic base with
+    // a "for each" tail is not a printed shape this branch can carry.
     let count = match (count, per_each) {
         (count @ QuantityExpr::Fixed { .. }, Some(per_each)) => {
             crate::parser::oracle_ir::ast::replace_fixed_quantity(count, per_each)
@@ -26276,6 +26301,53 @@ mod tests {
                 .properties
                 .contains(&FilterProp::InZone { zone: Zone::Hand }));
         }
+    }
+
+    #[test]
+    fn counted_graveyard_exile_scales_by_a_for_each_clause() {
+        use crate::types::ability::{QuantityExpr, QuantityRef};
+        assert_eq!(
+            crate::parser::oracle_quantity::parse_for_each_clause_expr(
+                "1 damage prevented this way"
+            ),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            })
+        );
+        // Immortal Coil: one card per prevented damage.
+        let input = "exile a card from your graveyard for each 1 damage prevented this way";
+        let lower = input.to_lowercase();
+        let result = parse_zone_counter_ast(input, &lower, &mut ParseContext::default())
+            .map(|result| result.expect("complete zone/counter clause"));
+        let Some(ZoneCounterImperativeAst::Exile {
+            origin: Some(Zone::Graveyard),
+            multi_target: Some(spec),
+            ..
+        }) = result
+        else {
+            panic!("{input}: expected a counted graveyard exile, got {result:?}");
+        };
+        assert_eq!(
+            spec.min,
+            QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            }
+        );
+        // A singular "a card" with no multiplier is not this counted arm.
+        let input = "exile a card from your graveyard";
+        let lower = input.to_lowercase();
+        let result = parse_zone_counter_ast(input, &lower, &mut ParseContext::default())
+            .map(|result| result.expect("complete zone/counter clause"));
+        assert!(
+            !matches!(
+                result,
+                Some(ZoneCounterImperativeAst::Exile {
+                    multi_target: Some(_),
+                    ..
+                })
+            ),
+            "got {result:?}"
+        );
     }
 
     #[test]

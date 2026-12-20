@@ -9130,6 +9130,92 @@ fn bloatfly_swarm_rad_counters_follow_the_counters_actually_removed() {
 }
 
 // ---------------------------------------------------------------------------
+// Immortal Coil
+// ---------------------------------------------------------------------------
+
+const IMMORTAL_COIL: &str = "{T}, Exile two cards from your graveyard: Draw a card.\nIf damage would be dealt to you, prevent that damage. Exile a card from your graveyard for each 1 damage prevented this way.\nWhen there are no cards in your graveyard, you lose the game.";
+
+/// P0 controla a Bobina com `graveyard` cards no cemitério e ativa um artefato
+/// que causa `damage` de dano a si mesmo (uma habilidade, para que nenhum card
+/// novo chegue ao cemitério). Devolve a vida de P0, quantos cards sobram no
+/// cemitério, quantos dele foram exilados e se P0 perdeu o jogo.
+fn immortal_coil(graveyard: usize, damage: u32) -> (i32, usize, usize, bool) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_artifact_from_oracle(P0, "Immortal Coil", IMMORTAL_COIL);
+    for i in 0..graveyard {
+        s.add_artifact_to_graveyard(P0, &format!("Sucata {i}"));
+    }
+    let cannon = s
+        .add_artifact_from_oracle(
+            P0,
+            "Canhão",
+            &format!("{{T}}: Canhão deals {damage} damage to target player."),
+        )
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: cannon,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o Canhão");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P0)),
+                    })
+                    .expect("mira P0");
+            }
+            WaitingFor::EffectZoneChoice { cards, count, .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: cards.into_iter().take(count).collect(),
+                    })
+                    .expect("escolhe os cards a exilar");
+            }
+            WaitingFor::GameOver { .. } => break,
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let exiled = st
+        .exile
+        .iter()
+        .filter(|id| st.objects[id].owner == P0)
+        .count();
+    (
+        st.players[0].life,
+        st.players[0].graveyard.len(),
+        exiled,
+        st.players[0].is_eliminated || matches!(st.waiting_for, WaitingFor::GameOver { .. }),
+    )
+}
+
+/// CR 615.5 + CR 107.1: os 3 de dano são prevenidos e saem 3 cards do
+/// cemitério para o exílio; sobram 2 e P0 segue no jogo.
+#[test]
+fn immortal_coil_exiles_one_graveyard_card_per_prevented_damage() {
+    assert_eq!(immortal_coil(5, 3), (20, 2, 3, false));
+}
+
+/// Controle: com só 2 cards para 3 de dano, o dano inteiro é prevenido mesmo
+/// assim (CR 609.3: exila o que existe), o cemitério esvazia e o gatilho de
+/// estado faz P0 perder o jogo (CR 104.3e).
+#[test]
+fn immortal_coil_empty_graveyard_loses_the_game() {
+    assert_eq!(immortal_coil(2, 3), (20, 0, 2, true));
+}
+
+// ---------------------------------------------------------------------------
 // Lily Bowen, Raging Grandma
 // ---------------------------------------------------------------------------
 
