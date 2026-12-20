@@ -10049,6 +10049,42 @@ fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVe
 /// - "you may reveal a creature card from among them and put it into your hand"
 /// - "put two of them into your hand and the rest on the bottom of your library in any order"
 /// - "put two of those cards into your hand"
+/// CR 701.17a + CR 608.2c: the text before the marker naming the preceding
+/// mill batch — "milled this way", or, when the chain's latest card publisher
+/// is a mill (`batch_cause == Milled`), the landing-zone wording "put into
+/// graveyards / a graveyard / your graveyard / their graveyard this way"
+/// (Stitcher Geralf: "Each player mills three cards. Exile up to two creature
+/// cards put into graveyards this way."). To mill is to put cards from a
+/// library into a graveyard, so over a mill both phrases name the same batch;
+/// over any other producer the landing-zone wording is not this marker.
+fn milled_this_way_marker(
+    lower: &str,
+    batch_cause: Option<crate::types::ability::ThisWayCause>,
+) -> Option<&str> {
+    if let Ok((_, before)) = take_until::<_, _, OracleError<'_>>("milled this way").parse(lower) {
+        return Some(before);
+    }
+    if batch_cause != Some(crate::types::ability::ThisWayCause::Milled) {
+        return None;
+    }
+    let (after, before) = take_until::<_, _, OracleError<'_>>("put into ")
+        .parse(lower)
+        .ok()?;
+    (
+        tag::<_, _, OracleError<'_>>("put into "),
+        alt((
+            tag("graveyards"),
+            tag("a graveyard"),
+            tag("your graveyard"),
+            tag("their graveyard"),
+        )),
+        tag(" this way"),
+    )
+        .parse(after)
+        .ok()?;
+    Some(before)
+}
+
 pub(super) fn parse_dig_from_among(
     lower: &str,
     original: &str,
@@ -10092,9 +10128,7 @@ pub(super) fn parse_dig_from_among(
     // is the same tracked-set continuation as "from among the milled cards",
     // but its filter appears before the "milled this way" marker rather than
     // before "from among".
-    if let Ok((_, before_milled)) =
-        take_until::<_, _, OracleError<'_>>("milled this way").parse(lower)
-    {
+    if let Some(before_milled) = milled_this_way_marker(lower, ctx.bare_cast_batch_cause) {
         let before_milled = before_milled.trim();
         // CR 701.20a vs 701.20e: capture whether the stripped verb is "reveal"
         // (public) so the patch arm promotes the Dig to `reveal: true`.
@@ -12730,8 +12764,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // CR 701.17c + CR 406.1: "[you may] exile a <filter> card from among the
         // cards milled this way" (Shadow Kin) — the same milled-set
         // continuation, routed to exile.
+        // Stitcher Geralf's "exile up to two creature cards put into
+        // graveyards this way" names the same batch (`milled_this_way_marker`).
         Effect::Mill { .. }
-            if nom_primitives::scan_contains(&lower, "milled this way")
+            if milled_this_way_marker(&lower, ctx.bare_cast_batch_cause).is_some()
                 && matches!(
                     parse_dig_keep_lead(lower.trim_start()),
                     Ok((_, (_, DigKeepVerb::Exile)))

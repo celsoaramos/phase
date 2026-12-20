@@ -9130,6 +9130,108 @@ fn bloatfly_swarm_rad_counters_follow_the_counters_actually_removed() {
 }
 
 // ---------------------------------------------------------------------------
+// Stitcher Geralf
+// ---------------------------------------------------------------------------
+
+const STITCHER_GERALF: &str = "{2}{U}, {T}: Each player mills three cards. Exile up to two creature cards put into graveyards this way. Create an X/X blue Zombie creature token, where X is the total power of the cards exiled this way.";
+
+/// P0 ativa Geralf. No topo do grimório de P0 há um Urso 2/2 e, quando
+/// `giant`, um Gigante 4/4; no de P1, um Ogro 3/3. P0 escolhe exilar o Gigante
+/// e o Ogro quando puder. Devolve (zona do Urso, zona do Gigante ou None, zona
+/// do Ogro, P/T da ficha Zombie de P0).
+fn stitcher_geralf(giant: bool) -> (Zone, Option<Zone>, Zone, Option<(i32, i32)>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3", "A4", "A5"]);
+    s.with_library_top(P1, &["B1", "B2", "B3", "B4", "B5"]);
+    let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    let giant = giant.then(|| s.add_creature_to_library_top(P0, "Gigante", 4, 4).id());
+    let ogre = s.add_creature_to_library_top(P1, "Ogro", 3, 3).id();
+    let geralf = s
+        .add_creature_from_oracle(P0, "Stitcher Geralf", 3, 4, STITCHER_GERALF)
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Blue, ManaType::Blue, ManaType::Blue],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: geralf,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Geralf");
+    let wanted: Vec<String> = giant
+        .into_iter()
+        .chain([ogre])
+        .map(|id| format!("{id:?}"))
+        .collect();
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let names = |a: &GameAction| {
+                    let d = format!("{a:?}");
+                    wanted.iter().filter(|w| d.contains(w.as_str())).count()
+                };
+                // A ação que nomeia mais cartas desejadas; no empate, a primeira.
+                let pick = actions
+                    .iter()
+                    .rev()
+                    .max_by_key(|a| names(a))
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    let st = runner.state();
+    let zombie = st
+        .battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .find(|o| o.controller == P0 && o.name.contains("Zombie"))
+        .map(|o| (o.power.unwrap_or_default(), o.toughness.unwrap_or_default()));
+    (
+        st.objects[&bear].zone,
+        giant.map(|id| st.objects[&id].zone),
+        st.objects[&ogre].zone,
+        zombie,
+    )
+}
+
+/// CR 701.17a + CR 608.2c: cada jogador mói três; Geralf exila o Gigante e o
+/// Ogro (as criaturas postas em cemitérios) e cria um Zombie 7/7.
+#[test]
+fn stitcher_geralf_exiles_milled_creatures_for_a_zombie() {
+    assert_eq!(
+        stitcher_geralf(true),
+        (
+            Zone::Graveyard,
+            Some(Zone::Exile),
+            Zone::Exile,
+            Some((7, 7))
+        )
+    );
+}
+
+/// Controle: sem o Gigante, as criaturas moídas são o Ogro e o Urso; a ficha
+/// soma só o poder das cartas que de fato foram exiladas.
+#[test]
+fn stitcher_geralf_zombie_counts_only_the_exiled_power() {
+    let (bear, _, ogre, zombie) = stitcher_geralf(false);
+    assert_eq!(ogre, Zone::Exile);
+    let expected = if bear == Zone::Exile { 5 } else { 3 };
+    assert_eq!(zombie, Some((expected, expected)));
+}
+
+// ---------------------------------------------------------------------------
 // Immortal Coil
 // ---------------------------------------------------------------------------
 
