@@ -20389,7 +20389,8 @@ impl StaticCondition {
     ///   CR 506.3): needs THE ATTACK TARGET AS A PLAYER — strictly NARROWER, and
     ///   deliberately kind-preserving, since a planeswalker or battle attack has
     ///   no attacked player at all.
-    /// - `QuantityComparison` / `QuantityQuality` whose operands read the
+    /// - `IsMonarch` / `PlayerIsPoisoned` with a `DefendingPlayer` subject, and
+    ///   `QuantityComparison` / `QuantityQuality` whose operands read the
     ///   defending player (`QuantityExpr::reads_defending_player`): like
     ///   `DefendingPlayerControls`, they need THE DEFENDING PLAYER.
     ///
@@ -20412,6 +20413,11 @@ impl StaticCondition {
                     // monarch" (Crown-Hunter Hireling) reads the proposed
                     // attack's defending player.
                     | StaticCondition::IsMonarch {
+                        player: PlayerScope::DefendingPlayer { .. }
+                    }
+                    // CR 508.5 + CR 122.1f: "unless defending player is
+                    // poisoned" (Chained Throatseeker).
+                    | StaticCondition::PlayerIsPoisoned {
                         player: PlayerScope::DefendingPlayer { .. }
                     }
             ) || matches!(

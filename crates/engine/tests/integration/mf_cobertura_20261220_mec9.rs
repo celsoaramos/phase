@@ -17,6 +17,8 @@ const P2: PlayerId = PlayerId(2);
 const GOBLIN_GOON: &str = "This creature can't attack unless you control more creatures than defending player.\nThis creature can't block unless you control more creatures than attacking player.";
 const MONSTROUS_HOUND: &str = "This creature can't attack unless you control more lands than defending player.\nThis creature can't block unless you control more lands than attacking player.";
 const VANTRESS_GARGOYLE: &str = "Flying\nThis creature can't attack unless defending player has seven or more cards in their graveyard.\nThis creature can't block unless you have four or more cards in hand.\n{T}: Each player mills a card.";
+const CHAINED_THROATSEEKER: &str =
+    "Infect\nThis creature can't attack unless defending player is poisoned.";
 
 fn library(s: &mut GameScenario, players: &[PlayerId]) {
     let cards: Vec<&str> = vec!["Island"; 10];
@@ -251,4 +253,37 @@ fn vantress_gargoyle_blocks_only_with_four_cards_in_hand() {
     assert!(blocks(runner, attacker, gargoyle));
     let (runner, attacker, gargoyle) = gargoyle_blocker_board(3);
     assert!(!blocks(runner, attacker, gargoyle));
+}
+
+// ── Chained Throatseeker ────────────────────────────────────────────────────
+
+fn throatseeker_board(p1_poison: u32, p2_poison: u32) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new_n_player(3, 9);
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s, &[P0, P1, P2]);
+    let seeker = s
+        .add_creature_from_oracle(P0, "Chained Throatseeker", 5, 5, CHAINED_THROATSEEKER)
+        .with_keyword(engine::types::keywords::Keyword::Infect)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().players[1].poison_counters = p1_poison;
+    runner.state_mut().players[2].poison_counters = p2_poison;
+    (runner, seeker)
+}
+
+/// CR 122.1f: only a poisoned defending player may be attacked — P1 (one
+/// poison counter) yes, P2 (none) no.
+#[test]
+fn chained_throatseeker_attacks_only_a_poisoned_defender() {
+    let (mut runner, seeker) = throatseeker_board(1, 0);
+    assert!(attacks(&mut runner, seeker, P1));
+    let (mut runner, seeker) = throatseeker_board(1, 0);
+    assert!(!attacks(&mut runner, seeker, P2));
+}
+
+/// Control: no opponent is poisoned, so it can't attack at all.
+#[test]
+fn chained_throatseeker_cant_attack_an_unpoisoned_table() {
+    let (mut runner, seeker) = throatseeker_board(0, 0);
+    assert!(!attacks(&mut runner, seeker, P1));
 }

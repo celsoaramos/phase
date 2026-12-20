@@ -11011,8 +11011,7 @@ fn extract_if_condition_with_card_name(
             // shared grammar may produce PlayerIsPoisoned with scopes other than
             // DefendingPlayer (Controller, Opponent, ScopedPlayer). Only the
             // defending player is meaningful for an attack intervening-if, so
-            // reject other scopes to keep Chained Throatseeker's static attack
-            // restriction an honest Unrecognized gap.
+            // reject other scopes.
             let should_accept = if let Some(_scope) = attack_scope {
                 match condition.as_ref() {
                     TriggerCondition::IsPoisoned { player } => {

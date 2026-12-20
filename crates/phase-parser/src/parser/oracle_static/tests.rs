@@ -33673,26 +33673,29 @@ fn cant_be_blocked_fallback_arm_defers_unenforceable_payment_gate() {
     );
 }
 
-/// Chained Throatseeker's defending-player poison gate is preserved as an
-/// undecomposed unless rider until attack legality can evaluate the candidate
-/// defending player before attackers are committed. CR 508.5 defines the
-/// defending player in the context of a specific attack, which does not exist
-/// at static-ability evaluation time.
+/// CR 508.1c + CR 508.5 + CR 122.1f: Chained Throatseeker's "can't attack
+/// unless defending player is poisoned" gates the restriction on the defending
+/// player of each proposed attack (anchored at declaration by
+/// `StaticCondition::needs_defending_player_anchor`).
 #[test]
-fn chained_throatseeker_defending_player_poisoned_preserved_not_decomposed() {
+fn chained_throatseeker_defending_player_poisoned_gates_the_attack() {
     let def = parse_static_line("This creature can't attack unless defending player is poisoned.")
         .expect("Chained Throatseeker should parse");
     assert_eq!(def.mode, StaticMode::CantAttack);
-    let Some(StaticCondition::Not { condition }) = def.condition.as_ref() else {
-        panic!("expected Not(Unrecognized), got {:?}", def.condition);
-    };
-    let StaticCondition::Unrecognized { text } = condition.as_ref() else {
-        panic!("expected Unrecognized, got {condition:?}");
-    };
     assert_eq!(
-        text, "unless defending player is poisoned",
-        "the unless rider must be preserved verbatim"
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::PlayerIsPoisoned {
+                player: PlayerScope::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            }),
+        })
     );
+    assert!(def
+        .condition
+        .as_ref()
+        .is_some_and(StaticCondition::needs_defending_player_anchor));
 }
 
 /// Arboria's turn-history rider is preserved in the AST, but not yet decomposed
