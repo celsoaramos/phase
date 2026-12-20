@@ -25382,6 +25382,47 @@ fn that_card_is_a_type_card_gates_on_the_revealed_card() {
     assert_eq!(gate("If it's a land card,"), expected);
 }
 
+/// CR 111.3 + CR 604.3: a catalog-named token whose own text defines its P/T
+/// ("create a Tarmogoyf token") lowers to a token whose power and toughness
+/// read that characteristic-defining ability.
+#[test]
+fn named_token_with_dynamic_pt_reads_its_catalog_cda() {
+    let parsed = parse_oracle_text(
+        "Whenever one or more creatures you control deal combat damage to a player, create a Tarmogoyf token.",
+        "Disa the Restless",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Scout".to_string()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("token");
+    let Effect::Token {
+        name,
+        power,
+        toughness,
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected Token, got {:?}", execute.effect);
+    };
+    assert_eq!(name, "Tarmogoyf");
+    assert!(
+        matches!(
+            power,
+            PtValue::Quantity(QuantityExpr::Ref {
+                qty: QuantityRef::DistinctCardTypes { .. }
+            })
+        ),
+        "{power:?}"
+    );
+    assert!(
+        matches!(
+            toughness,
+            PtValue::Quantity(QuantityExpr::Offset { offset: 1, .. })
+        ),
+        "{toughness:?}"
+    );
+}
+
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
     // Skullcrack: "Players can't gain life this turn. Damage can't be prevented this turn.

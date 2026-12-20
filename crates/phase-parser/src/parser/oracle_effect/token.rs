@@ -1105,6 +1105,22 @@ fn parse_token_description_with_context(
                 keywords.push(keyword.clone());
             }
         }
+        // CR 111.3 + CR 604.3: a named token whose own text defines its power
+        // and toughness ("Tarmogoyf's power is equal to …") has no fixed body
+        // P/T; read both from that characteristic-defining ability. The engine
+        // grants the catalog text itself when the token is created.
+        if power.is_none() || toughness.is_none() {
+            if let Some((cda_power, cda_toughness)) =
+                crate::types::token_presets::known_token_dynamic_pt_rules_text_by_name_for_source(
+                    descriptor,
+                    ctx.card_name.as_deref(),
+                )
+                .and_then(|text| catalog_token_cda_power_toughness(text, &body.display_name))
+            {
+                power.get_or_insert(PtValue::Quantity(cda_power));
+                toughness.get_or_insert(PtValue::Quantity(cda_toughness));
+            }
+        }
     }
 
     if let Some(name_override) = leading_name.or(name_override) {
@@ -1991,6 +2007,25 @@ fn token_cda_power_toughness(statics: &[StaticDefinition]) -> Option<(QuantityEx
         }
     }
     Some((power?, toughness?))
+}
+
+/// CR 604.3: the power and toughness a catalog token's printed text defines
+/// with a characteristic-defining ability. Reminder lines ("(This token's mana
+/// cost is …)") carry no ability and are skipped.
+fn catalog_token_cda_power_toughness(
+    rules_text: &str,
+    token_name: &str,
+) -> Option<(QuantityExpr, QuantityExpr)> {
+    let statics: Vec<StaticDefinition> = rules_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && tag::<_, _, OracleError<'_>>("(").parse(*line).is_err())
+        .flat_map(|line| {
+            let (normalized, _) = normalize_card_name_refs_reporting(line, token_name);
+            parse_static_line_multi(&normalized)
+        })
+        .collect();
+    token_cda_power_toughness(&statics)
 }
 
 fn extract_token_pt_expression(text: &str) -> Option<String> {

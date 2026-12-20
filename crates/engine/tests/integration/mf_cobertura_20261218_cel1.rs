@@ -8569,3 +8569,106 @@ fn soul_separator_zombie_takes_the_exiled_cards_power_and_toughness() {
 fn soul_separator_zombie_follows_a_different_card() {
     assert_eq!(soul_separator(5, 1).0, (5, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Tarmogoyf token (Tarmogoyf Nest, Disa the Restless)
+// ---------------------------------------------------------------------------
+
+const TARMOGOYF_NEST: &str = "Enchant land\nEnchanted land has \"{1}{G}, {T}: Create a Tarmogoyf token.\" (It's a {1}{G} Lhurgoyf creature with \"Tarmogoyf's power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1.\")";
+
+const DISA_THE_RESTLESS: &str = "Whenever a Lhurgoyf permanent card is put into your graveyard from anywhere other than the battlefield, put it onto the battlefield.\nWhenever one or more creatures you control deal combat damage to a player, create a Tarmogoyf token.";
+
+/// P/T das fichas Tarmogoyf de P0 no campo.
+fn tarmogoyf_tokens(runner: &mut GameRunner) -> Vec<(i32, i32)> {
+    flush_layers(runner);
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.name == "Tarmogoyf")
+        .map(|o| (o.power.unwrap_or(-1), o.toughness.unwrap_or(-1)))
+        .collect()
+}
+
+/// P0 tem uma Floresta com Tarmogoyf Nest e paga {1}{G} para criar a ficha. No
+/// cemitério de P1 há uma criatura e, se `with_land`, também um terreno.
+fn tarmogoyf_nest(with_land: bool) -> Vec<(i32, i32)> {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let nest = s
+        .add_enchantment_from_oracle(P0, "Tarmogoyf Nest", TARMOGOYF_NEST)
+        .with_subtypes(vec!["Lhurgoyf", "Aura"])
+        .id();
+    let forest = s.add_basic_land(P0, ManaColor::Green);
+    s.add_creature_to_graveyard(P1, "Dead", 1, 1);
+    if with_land {
+        s.add_land_to_graveyard(P1, "Wasteland");
+    }
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), nest, forest);
+    flush_layers(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Green, ManaType::Colorless]);
+    let index = runner.state().objects[&forest]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("Tarmogoyf"))
+        .expect("a Floresta ganha a habilidade da Aura");
+    assert!(activate(&mut runner, forest, index), "ativa a habilidade");
+    resolve_stack(&mut runner);
+    tarmogoyf_tokens(&mut runner)
+}
+
+/// CR 111.3 + CR 604.3: com só uma criatura nos cemitérios (um tipo), a ficha
+/// é 1/2.
+#[test]
+fn tarmogoyf_nest_token_counts_card_types_in_graveyards() {
+    assert_eq!(tarmogoyf_nest(false), vec![(1, 2)]);
+}
+
+/// Controle: criatura e terreno nos cemitérios (dois tipos) dão 2/3.
+#[test]
+fn tarmogoyf_nest_token_grows_with_another_card_type() {
+    assert_eq!(tarmogoyf_nest(true), vec![(2, 3)]);
+}
+
+/// CR 510.2 + CR 603.2: Disa causa dano de combate a P1 e cria uma ficha
+/// Tarmogoyf; com criatura e terreno nos cemitérios, ela é 2/3.
+#[test]
+fn disa_creates_a_tarmogoyf_token_on_combat_damage() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let disa = s
+        .add_creature_from_oracle(P0, "Disa the Restless", 5, 6, DISA_THE_RESTLESS)
+        .id();
+    s.add_creature_to_graveyard(P1, "Dead", 1, 1);
+    s.add_land_to_graveyard(P1, "Wasteland");
+    let mut runner = s.build();
+    assert!(tarmogoyf_tokens(&mut runner).is_empty());
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(disa, AttackTarget::Player(P1))])
+        .expect("ataca");
+    // P1 não tem criaturas: o combate segue até o segundo principal.
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(tarmogoyf_tokens(&mut runner), vec![(2, 3)]);
+}
