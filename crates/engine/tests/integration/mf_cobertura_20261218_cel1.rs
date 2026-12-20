@@ -9665,3 +9665,204 @@ fn mikey_and_don_creature_cast_from_hand_gets_no_counter() {
 fn mikey_and_don_noncreature_turtle_cast_from_top_gets_no_counter() {
     assert_eq!(mikey_and_don_counters(MikeySpell::TurtleArtifactFromTop), 0);
 }
+
+// Elspeth Conquers Death (verbatim Oracle text, reminder text omitted):
+// "I — Exile target permanent an opponent controls with mana value 3 or greater.
+// II — Noncreature spells your opponents cast cost {2} more to cast until your
+// next turn.
+// III — Return target creature or planeswalker card from your graveyard to the
+// battlefield. Put a +1/+1 counter or a loyalty counter on it."
+//
+// CR 714.3c: the precombat-main lore counter triggers the next chapter
+// (CR 714.2b). CR 601.2f: chapter II raises the total cost of the opponents'
+// noncreature spells; CR 611.2a: the effect lasts as long as it states, so
+// "until your next turn" ends as that turn begins.
+const ELSPETH_CONQUERS_DEATH: &str = "I — Exile target permanent an opponent controls with mana value 3 or greater.\nII — Noncreature spells your opponents cast cost {2} more to cast until your next turn.\nIII — Return target creature or planeswalker card from your graveyard to the battlefield. Put a +1/+1 counter or a loyalty counter on it.";
+
+/// Elspeth Conquers Death on P0's battlefield with `lore` counters, parked at
+/// the end of P0's previous turn so the next precombat main adds a counter.
+fn elspeth_saga(scenario: &mut GameScenario, lore: u32) -> ObjectId {
+    let saga = scenario
+        .add_creature(P0, "Elspeth Conquers Death", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                engine::types::mana::ManaCostShard::White,
+                engine::types::mana::ManaCostShard::White,
+            ],
+            generic: 3,
+        })
+        .from_oracle_text(ELSPETH_CONQUERS_DEATH)
+        .id();
+    if lore > 0 {
+        scenario.with_counter(saga, engine::types::counter::CounterType::Lore, lore);
+    }
+    scenario.with_library_top(P0, &["Plains", "Plains", "Plains"]);
+    scenario.with_library_top(P1, &["Forest", "Forest", "Forest"]);
+    saga
+}
+
+fn park_at_end_of_p0_turn(runner: &mut GameRunner) {
+    let state = runner.state_mut();
+    state.turn_number = 1;
+    state.active_player = P0;
+    state.phase = Phase::End;
+    state.priority_player = P0;
+    state.waiting_for = WaitingFor::Priority { player: P0 };
+}
+
+/// From the parked end of P0's turn, walk P1's turn and stop in P0's next
+/// precombat main, after its lore counter (CR 714.3c).
+fn walk_to_next_p0_precombat_main(runner: &mut GameRunner) {
+    park_at_end_of_p0_turn(runner);
+    for _ in 0..128 {
+        let state = runner.state();
+        if state.active_player == P0 && state.phase == Phase::PreCombatMain && state.turn_number > 1
+        {
+            return;
+        }
+        match state.waiting_for.clone() {
+            WaitingFor::DeclareAttackers { .. } => {
+                if runner.declare_attackers(&[]).is_err() {
+                    runner.pass_both_players();
+                }
+            }
+            WaitingFor::DeclareBlockers { .. } => {
+                if runner.declare_blockers(&[]).is_err() {
+                    runner.pass_both_players();
+                }
+            }
+            _ => runner.pass_both_players(),
+        }
+    }
+    panic!("never reached P0's next precombat main");
+}
+
+fn mana_cost(generic: u32) -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic,
+    }
+}
+
+#[test]
+fn elspeth_conquers_death_chapter_one_exiles_a_big_opponent_permanent() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let saga = elspeth_saga(&mut scenario, 0);
+    let ogre = scenario
+        .add_creature(P1, "Their Ogre", 3, 3)
+        .with_mana_cost(mana_cost(3))
+        .id();
+    let bear = scenario
+        .add_creature(P1, "Their Bear", 2, 2)
+        .with_mana_cost(mana_cost(2))
+        .id();
+    let mine = scenario
+        .add_creature(P0, "My Ogre", 3, 3)
+        .with_mana_cost(mana_cost(3))
+        .id();
+    let golem = scenario
+        .add_artifact_from_oracle(P1, "Their Golem Statue", "")
+        .with_mana_cost(mana_cost(4))
+        .id();
+    let mut runner = scenario.build();
+    walk_to_next_p0_precombat_main(&mut runner);
+    assert_eq!(
+        runner.state().objects[&saga]
+            .counters
+            .get(&engine::types::counter::CounterType::Lore)
+            .copied(),
+        Some(1)
+    );
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::TriggerTargetSelection { .. }
+        ),
+        "chapter I asks for its target, got {:?}",
+        runner.state().waiting_for
+    );
+    for illegal in [bear, mine] {
+        assert!(
+            runner
+                .act(GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(illegal)),
+                })
+                .is_err(),
+            "mana value 2 and P0's own permanent aren't legal targets"
+        );
+    }
+    runner
+        .act(GameAction::ChooseTarget {
+            target: Some(engine::types::ability::TargetRef::Object(ogre)),
+        })
+        .expect("the opponent's mana value 3 creature is a legal target");
+    runner.pass_both_players();
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Exile);
+    assert_eq!(runner.state().objects[&golem].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&mine].zone, Zone::Battlefield);
+}
+
+#[test]
+fn elspeth_conquers_death_chapter_two_tax_lasts_until_your_next_turn() {
+    use engine::game::casting::display_spell_cost;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let saga = elspeth_saga(&mut scenario, 1);
+    let their_instant = scenario
+        .add_spell_to_hand_from_oracle(P1, "Their Instant", true, "Draw a card.")
+        .with_mana_cost(mana_cost(1))
+        .id();
+    let their_creature = scenario
+        .add_creature_to_hand_from_oracle(P1, "Their Bear", 2, 2, "")
+        .with_mana_cost(mana_cost(1))
+        .id();
+    let mut runner = scenario.build();
+    let generic = |runner: &GameRunner, id| match display_spell_cost(runner.state(), P1, id) {
+        Some(ManaCost::Cost { generic, .. }) => generic,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        generic(&runner, their_instant),
+        1,
+        "no tax before chapter II"
+    );
+
+    walk_to_next_p0_precombat_main(&mut runner);
+    assert_eq!(
+        runner.state().objects[&saga]
+            .counters
+            .get(&engine::types::counter::CounterType::Lore)
+            .copied(),
+        Some(2)
+    );
+    runner.pass_both_players();
+    assert!(runner.state().stack.is_empty(), "chapter II resolved");
+    assert_eq!(generic(&runner, their_instant), 3, "{{2}} more this turn");
+    assert_eq!(
+        generic(&runner, their_creature),
+        1,
+        "creature spells untouched"
+    );
+
+    // P1's turn: the tax still applies.
+    runner.advance_to_phase(Phase::End);
+    runner.pass_both_players();
+    runner.advance_to_phase(Phase::PreCombatMain);
+    assert_eq!(runner.state().active_player, P1);
+    assert_eq!(
+        generic(&runner, their_instant),
+        3,
+        "the tax lasts through the opponent's turn"
+    );
+
+    // CR 611.2a: it ends as P0's next turn begins.
+    runner.advance_to_phase(Phase::End);
+    runner.pass_both_players();
+    runner.advance_to_phase(Phase::Upkeep);
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(generic(&runner, their_instant), 1, "the tax is gone");
+}
