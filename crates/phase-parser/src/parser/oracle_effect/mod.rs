@@ -35070,6 +35070,52 @@ fn bind_self_ref_damage_subject(effect: &mut Effect) -> bool {
     bind_anaphoric_damage_subject_keep_recipient(effect)
 }
 
+/// CR 603.12 + CR 120.1 + CR 608.2c: "When a creature is put onto the
+/// battlefield this way, it deals damage equal to its power to target creature
+/// an opponent controls" (Vivien's Invocation). "It" is the object the "this
+/// way" head names — the one the preceding instruction moved — not a parent
+/// target, and the recipient is the reflexive's own target, chosen as it is put
+/// on the stack (CR 603.3d). The moved object deals the damage, so the source
+/// is that earlier instruction's object (`DamageSource::Referent`, pinned when
+/// the reflexive is created) and "its power" reads the same object
+/// (`ObjectScope::Demonstrative`, rebound to that pin at creation). Returns
+/// whether the clause was bound, so the caller skips the parent-target rewrite.
+fn bind_zone_change_reflexive_damage_subject(
+    condition: Option<&AbilityCondition>,
+    lower: &str,
+    effect: &mut Effect,
+) -> bool {
+    let Some(condition) = condition else {
+        return false;
+    };
+    if !condition.has_when_you_do_marker() || condition.zone_changed_this_way_head().is_none() {
+        return false;
+    }
+    if tag::<_, _, OracleError<'_>>("it deals ")
+        .parse(lower)
+        .is_err()
+    {
+        return false;
+    }
+    let Effect::DealDamage {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::Power { scope, .. },
+        },
+        target,
+        damage_source: damage_source @ None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if !target_filter_is_distinct_recipient(target) {
+        return false;
+    }
+    *scope = ObjectScope::Demonstrative;
+    *damage_source = Some(DamageSource::Referent { object: None });
+    true
+}
+
 /// CR 120.1 + CR 608.2c: For a "one-sided fight" anaphoric damage clause
 /// ("It deals damage equal to its power to target creature an opponent
 /// controls") whose recipient is a FRESH opponent target, attribute the damage
@@ -63519,6 +63565,11 @@ fn parse_effect_chain_ir_body(
                 &mut clause.effect,
             )
             && !bind_self_ref_damage_subject(&mut clause.effect)
+            && !bind_zone_change_reflexive_damage_subject(
+                condition.as_ref(),
+                &text_lower,
+                &mut clause.effect,
+            )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,
                 &recipient_anaphor_lower,

@@ -6173,14 +6173,13 @@ fn try_materialize_reflexive_trigger(
     .map(|progress| progress.is_some())
 }
 
-/// CR 603.12 + CR 608.2c: the number of objects in the zone-change ledger that
-/// match a reflexive creation gate's `ZoneChangedThisWay` filter (and arrival
-/// zone, when the wording names one). `None` when the reflexive carries no such
-/// gate.
-fn filtered_reflexive_this_way_count(
+/// CR 603.12 + CR 608.2c: the objects in the zone-change ledger that match a
+/// reflexive creation gate's `ZoneChangedThisWay` filter (and arrival zone,
+/// when the wording names one). `None` when the reflexive carries no such gate.
+fn reflexive_this_way_members(
     state: &GameState,
     reflexive: &ResolvedAbility,
-) -> Option<i32> {
+) -> Option<Vec<ObjectId>> {
     let condition = reflexive.condition.as_ref()?;
     if !condition.has_when_you_do_marker() {
         return None;
@@ -6194,16 +6193,47 @@ fn filtered_reflexive_this_way_count(
         return None;
     };
     let ctx = crate::game::filter::FilterContext::from_ability(reflexive);
-    let count = state
-        .last_zone_changed_ids
-        .iter()
-        .filter(|&&id| {
-            crate::game::filter::matches_target_filter(state, id, filter, &ctx)
-                && destination
-                    .is_none_or(|zone| state.objects.get(&id).is_some_and(|obj| obj.zone == zone))
-        })
-        .count();
+    Some(
+        state
+            .last_zone_changed_ids
+            .iter()
+            .copied()
+            .filter(|&id| {
+                crate::game::filter::matches_target_filter(state, id, filter, &ctx)
+                    && destination.is_none_or(|zone| {
+                        state.objects.get(&id).is_some_and(|obj| obj.zone == zone)
+                    })
+            })
+            .collect(),
+    )
+}
+
+/// CR 603.12 + CR 608.2c: the number of objects the reflexive's creation gate
+/// names (see [`reflexive_this_way_members`]).
+fn filtered_reflexive_this_way_count(
+    state: &GameState,
+    reflexive: &ResolvedAbility,
+) -> Option<i32> {
+    let count = reflexive_this_way_members(state, reflexive)?.len();
     Some(i32::try_from(count).unwrap_or(i32::MAX))
+}
+
+/// CR 603.12 + CR 608.2c: the one object a reflexive's "When a <type> is put
+/// onto the battlefield this way" creation gate names. "It" in the reflexive's
+/// body ("it deals damage equal to its power to target creature", Vivien's
+/// Invocation) is that object. `None` when the gate is absent or names no
+/// single object.
+fn zone_changed_this_way_referent(
+    state: &GameState,
+    reflexive: &ResolvedAbility,
+) -> Option<ObjectIncarnationRef> {
+    let [member] = reflexive_this_way_members(state, reflexive)?[..] else {
+        return None;
+    };
+    state
+        .objects
+        .get(&member)
+        .map(ObjectIncarnationRef::from_object)
 }
 
 fn try_materialize_reflexive_trigger_step(
@@ -6234,7 +6264,8 @@ fn try_materialize_reflexive_trigger_step(
             parent
                 .filter(|parent| matches!(parent.effect, Effect::Attach { .. }))
                 .and_then(ResolvedAbility::attach_host_target)
-                .copied(),
+                .copied()
+                .or_else(|| zone_changed_this_way_referent(state, reflexive)),
             events,
             depth,
         )
@@ -6303,7 +6334,10 @@ fn try_materialize_reflexive_trigger_inner(
     reflexive: &ResolvedAbility,
     parent: Option<&ResolvedAbility>,
     effect_context_object: Option<&CostPaidObjectSnapshot>,
-    attach_host: Option<crate::types::identifiers::ObjectIncarnationRef>,
+    // CR 120.1 + CR 608.2h: the earlier instruction's object a
+    // `DamageSource::Referent` body names — the attached host, or the one
+    // object a "this way" zone-change gate names.
+    referent: Option<crate::types::identifiers::ObjectIncarnationRef>,
     events: &mut Vec<GameEvent>,
     depth: u32,
 ) -> Result<Option<ResolutionProgress>, EffectError> {
@@ -6387,7 +6421,7 @@ fn try_materialize_reflexive_trigger_inner(
         ..
     } = &reflexive.effect
     {
-        let Some(host) = attach_host else {
+        let Some(host) = referent else {
             return Ok(Some(ResolutionProgress::Complete));
         };
         let mut pinned = reflexive.clone();

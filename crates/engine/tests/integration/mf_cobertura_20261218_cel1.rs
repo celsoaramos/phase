@@ -8742,3 +8742,72 @@ fn aesir_escape_valhalla_follows_the_exiled_cards_mana_value() {
     let (gained, counters, _, _) = aesir_escape_valhalla(2);
     assert_eq!((gained, counters), (2, 2));
 }
+
+// ---------------------------------------------------------------------------
+// Vivien's Invocation — "Look at the top seven cards of your library. You may
+// put a creature card from among them onto the battlefield. Put the rest on the
+// bottom of your library in a random order. When a creature is put onto the
+// battlefield this way, it deals damage equal to its power to target creature
+// an opponent controls."
+// ---------------------------------------------------------------------------
+
+const VIVIENS_INVOCATION: &str = "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. Put the rest on the bottom of your library in a random order. When a creature is put onto the battlefield this way, it deals damage equal to its power to target creature an opponent controls.";
+
+/// P0 conjura Vivien's Invocation; entre as sete do topo há uma criatura com
+/// vínculo com a vida de poder `power` (ou nenhuma, com `None`). P1 controla
+/// uma 1/9. Devolve (dano na criatura de P1, vida de P0, zona da criatura).
+fn viviens_invocation(power: Option<i32>) -> (u32, i32, Option<Zone>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vivien's Invocation", false, VIVIENS_INVOCATION)
+        .with_mana_cost(free())
+        .id();
+    let wall = s.add_creature(P1, "Muralha", 1, 9).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let beast = power.map(|power| {
+        s.add_creature_to_library_top(P0, "Fera", power, power)
+            .with_keyword(engine::types::keywords::Keyword::Lifelink)
+            .id()
+    });
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Topo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Vivien's Invocation");
+    drive_preferring(&mut runner, beast.unwrap_or(wall));
+    let st = runner.state();
+    (
+        st.objects[&wall].damage_marked,
+        st.players[0].life,
+        beast.map(|beast| st.objects[&beast].zone),
+    )
+}
+
+/// CR 603.12 + CR 120.1: a criatura posta no campo causa dano igual ao seu
+/// poder à criatura do oponente; ela é a fonte, então o vínculo com a vida conta.
+#[test]
+fn viviens_invocation_creature_deals_damage_equal_to_its_power() {
+    assert_eq!(
+        viviens_invocation(Some(4)),
+        (4, 24, Some(Zone::Battlefield))
+    );
+}
+
+/// Controle: outro poder, outro dano.
+#[test]
+fn viviens_invocation_damage_follows_the_creatures_power() {
+    assert_eq!(
+        viviens_invocation(Some(2)),
+        (2, 22, Some(Zone::Battlefield))
+    );
+}
+
+/// Controle: sem criatura entre as sete, nada entra e o gatilho não dispara.
+#[test]
+fn viviens_invocation_without_a_creature_deals_no_damage() {
+    assert_eq!(viviens_invocation(None), (0, 20, None));
+}

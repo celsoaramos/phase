@@ -25459,6 +25459,45 @@ fn self_and_exiled_card_return_binds_the_linked_exile() {
     );
 }
 
+/// CR 603.12 + CR 120.1: in a "When a creature is put onto the battlefield this
+/// way" reflexive, "it" is the moved creature: it deals the damage, its power is
+/// the amount, and the recipient is the reflexive's own target.
+#[test]
+fn zone_change_reflexive_it_deals_damage_keeps_its_own_target() {
+    let parsed = parse_oracle_text(
+        "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. Put the rest on the bottom of your library in a random order. When a creature is put onto the battlefield this way, it deals damage equal to its power to target creature an opponent controls.",
+        "X",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    let reflexive = ability.sub_ability.as_deref().expect("reflexive");
+    assert!(
+        reflexive
+            .condition
+            .as_ref()
+            .is_some_and(AbilityCondition::has_when_you_do_marker),
+        "{:?}",
+        reflexive.condition
+    );
+    match &*reflexive.effect {
+        Effect::DealDamage {
+            amount:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::Power { scope, .. },
+                },
+            target: TargetFilter::Typed(filter),
+            damage_source: Some(crate::types::ability::DamageSource::Referent { object: None }),
+            ..
+        } => {
+            assert_eq!(*scope, ObjectScope::Demonstrative);
+            assert_eq!(filter.controller, Some(ControllerRef::Opponent));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
     // Skullcrack: "Players can't gain life this turn. Damage can't be prevented this turn.
