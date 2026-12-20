@@ -10543,6 +10543,64 @@ pub(super) fn next_main_phase_this_turn_condition() -> DelayedTriggerCondition {
     }
 }
 
+/// CR 608.2c: a "this way" gate that heads a coordinated instruction list ("If
+/// that player can't, they discard a card, they lose 2 life, …, then you
+/// sacrifice this enchantment" — Doom Foretold) is read once, about the
+/// instruction before the "if". The chunk parser copies the gate onto every
+/// coordinated clause, and each copy re-reads the most recent zone change: once
+/// the first gated clause moves a card (the discard), every later copy is false
+/// and the rest of the list is silently skipped.
+///
+/// A gated head whose condition is false already skips its own resolution steps
+/// (`ContinuationStep` subs) at resolution, so the copies on those steps are
+/// redundant when the gate holds and wrong after a gated move. Drop the copy on a
+/// `ContinuationStep` sub that repeats its parent's `ZoneChangedThisWay` gate
+/// (negated or not). A separate printed instruction (`SequentialSibling`) keeps
+/// its own gate, and a node with an else branch is left untouched.
+pub(super) fn read_this_way_list_gate_once(def: &mut AbilityDefinition) {
+    fn is_this_way_gate(condition: &AbilityCondition) -> bool {
+        match condition {
+            AbilityCondition::ZoneChangedThisWay { .. } => true,
+            AbilityCondition::Not { condition } => is_this_way_gate(condition),
+            _ => false,
+        }
+    }
+    fn walk(def: &mut AbilityDefinition) {
+        let gate = def
+            .condition
+            .clone()
+            .filter(|condition| def.else_ability.is_none() && is_this_way_gate(condition));
+        if let Some(sub) = def.sub_ability.as_deref_mut() {
+            if let Some(gate) = gate {
+                let repeats_gate = sub.sub_link == SubAbilityLink::ContinuationStep
+                    && sub.else_ability.is_none()
+                    && sub.condition.as_ref() == Some(&gate);
+                if repeats_gate {
+                    // Clear every consecutive copy down the list: once a step
+                    // loses its copy, the recursion below no longer sees the gate.
+                    sub.condition = None;
+                    let mut node = sub.sub_ability.as_deref_mut();
+                    while let Some(step) = node {
+                        if step.sub_link != SubAbilityLink::ContinuationStep
+                            || step.else_ability.is_some()
+                            || step.condition.as_ref() != Some(&gate)
+                        {
+                            break;
+                        }
+                        step.condition = None;
+                        node = step.sub_ability.as_deref_mut();
+                    }
+                }
+            }
+            walk(sub);
+        }
+        if let Some(els) = def.else_ability.as_deref_mut() {
+            walk(els);
+        }
+    }
+    walk(def);
+}
+
 /// CR 603.7a: Strip temporal suffix indicating a delayed trigger condition.
 /// Parallel to `strip_trailing_duration()` but for one-shot deferred effects.
 /// Duration = "effect is active during this period"; DelayedTriggerCondition = "fire once at this

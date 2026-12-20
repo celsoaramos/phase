@@ -52678,6 +52678,39 @@ fn wrathful_triggers_parse_subtype_exclusion_and_damage_source() {
     }
 }
 
+/// CR 608.2c: "If that player can't, they discard a card, they lose 2 life, …,
+/// then you sacrifice this enchantment" (Doom Foretold) reads its "this way"
+/// gate once, on the first gated clause. The later clauses of the list are that
+/// clause's resolution steps and carry no copy of the gate: a copy would re-read
+/// the discard's zone change and skip the rest of the list.
+#[test]
+fn this_way_gate_heading_a_list_is_read_once() {
+    let parsed = parse_oracle_text(
+        "At the beginning of each player's upkeep, that player sacrifices a nonland, nontoken permanent of their choice. If that player can't, they discard a card, they lose 2 life, you draw a card, you gain 2 life, you create a 2/2 white Knight creature token with vigilance, then you sacrifice this enchantment.",
+        "Doom Foretold",
+        &[],
+        &["Enchantment".into()],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("upkeep body");
+    let discard = execute.sub_ability.as_deref().expect("gated discard");
+    assert!(matches!(&*discard.effect, Effect::Discard { .. }));
+    assert!(matches!(
+        discard.condition,
+        Some(AbilityCondition::Not { ref condition })
+            if matches!(**condition, AbilityCondition::ZoneChangedThisWay { .. })
+    ));
+    let mut steps = 0;
+    let mut node = discard.sub_ability.as_deref();
+    while let Some(step) = node {
+        assert_eq!(step.sub_link, SubAbilityLink::ContinuationStep);
+        assert_eq!(step.condition, None, "{:?} repeats the gate", step.effect);
+        steps += 1;
+        node = step.sub_ability.as_deref();
+    }
+    assert_eq!(steps, 5, "lose life, draw, gain life, Knight, sacrifice");
+}
+
 /// CR 303.4b + CR 608.2c: in an Aura's "upkeep of enchanted creature's
 /// controller" trigger whose head reveals a library card, "destroy that
 /// creature" and "it gets +3/+3" name the enchanted creature (Paroxysm), while

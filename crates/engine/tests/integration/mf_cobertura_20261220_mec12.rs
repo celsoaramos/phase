@@ -211,3 +211,86 @@ fn cursed_scroll_deals_two_when_the_revealed_card_has_the_chosen_name() {
 fn cursed_scroll_deals_nothing_when_the_revealed_card_has_another_name() {
     assert_eq!(cursed_scroll_life_after("Lightning Bolt"), 0);
 }
+
+const DOOM_FORETOLD: &str = "At the beginning of each player's upkeep, that player sacrifices a nonland, nontoken permanent of their choice. If that player can't, they discard a card, they lose 2 life, you draw a card, you gain 2 life, you create a 2/2 white Knight creature token with vigilance, then you sacrifice this enchantment.";
+
+struct DoomOutcome {
+    doom: Zone,
+    p1_hand: usize,
+    p1_life_lost: i32,
+    p0_hand: usize,
+    p0_life_gained: i32,
+    knights: usize,
+}
+
+/// P0 controls Doom Foretold; on P1's upkeep P1 either has a creature to
+/// sacrifice or has none (and one card in hand).
+fn doom_foretold_upkeep(p1_has_permanent: bool) -> DoomOutcome {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let doom = sc
+        .add_enchantment_from_oracle(P0, "Doom Foretold", DOOM_FORETOLD)
+        .id();
+    if p1_has_permanent {
+        sc.add_creature(P1, "Offered Bear", 2, 2);
+    }
+    sc.add_card_to_hand(P1, "Grizzly Bears");
+    let mut runner = sc.build();
+    runner.state_mut().active_player = P1;
+    let (p0_life, p1_life) = (runner.life(P0), runner.life(P1));
+    process_triggers(
+        runner.state_mut(),
+        &[GameEvent::PhaseChanged {
+            phase: Phase::Upkeep,
+        }],
+    );
+    assert!(!runner.state().stack.is_empty(), "Doom Foretold triggers");
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let hand = |player| {
+        state
+            .players
+            .iter()
+            .find(|seat| seat.id == player)
+            .map_or(0, |seat| seat.hand.len())
+    };
+    DoomOutcome {
+        doom: state.objects[&doom].zone,
+        p1_hand: hand(P1),
+        p1_life_lost: p1_life - runner.life(P1),
+        p0_hand: hand(P0),
+        p0_life_gained: runner.life(P0) - p0_life,
+        knights: runner
+            .battlefield_names()
+            .iter()
+            .filter(|name| name.as_str() == "Knight")
+            .count(),
+    }
+}
+
+/// CR 608.2c + CR 701.21a: P1 can't sacrifice, so the whole list happens once:
+/// discard, lose 2, P0 draws and gains 2, a Knight, then Doom Foretold goes.
+#[test]
+fn doom_foretold_runs_the_whole_list_when_the_player_cant_sacrifice() {
+    let out = doom_foretold_upkeep(false);
+    assert_eq!(out.p1_hand, 0, "P1 discarded");
+    assert_eq!(out.p1_life_lost, 2);
+    assert_eq!(out.p0_hand, 1, "P0 drew a card");
+    assert_eq!(out.p0_life_gained, 2);
+    assert_eq!(out.knights, 1);
+    assert_eq!(out.doom, Zone::Graveyard);
+}
+
+/// Control: P1 sacrifices a permanent, so nothing else happens.
+#[test]
+fn doom_foretold_stops_after_a_sacrifice() {
+    let out = doom_foretold_upkeep(true);
+    assert_eq!(out.p1_hand, 1);
+    assert_eq!(out.p1_life_lost, 0);
+    assert_eq!(out.p0_hand, 0);
+    assert_eq!(out.p0_life_gained, 0);
+    assert_eq!(out.knights, 0);
+    assert_eq!(out.doom, Zone::Battlefield);
+}
