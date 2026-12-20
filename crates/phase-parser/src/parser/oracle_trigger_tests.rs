@@ -3591,6 +3591,7 @@ fn trigger_conjunctive_battlefield_condition_does_not_corrupt_roll_die_effect() 
             sides: 20,
             results: vec![],
             modifier: None,
+            ignore: None,
         },
         "the conjunctive condition's residual \"and you control...\" text must not \
          leak into the effect body and corrupt the RollDie parse"
@@ -11940,7 +11941,7 @@ fn mirror_march_flip_win_effect_folds_copy_haste_exile_on_last_created() {
         matches!(
             &*exec.effect,
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::UntilLoss { .. },
                 ..
             }
         ),
@@ -21229,8 +21230,12 @@ fn trigger_unless_they_pay_disjunctive_mana_builds_one_of() {
             "At the beginning of your upkeep, for each player, this enchantment deals 1 damage to that player unless they pay {B} or {3}.",
             "Lim-Dul's Hex",
         );
-    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
-    assert_eq!(unless_pay.payer, TargetFilter::TriggeringPlayer);
+    let execute = def.execute.as_ref().expect("should have execute");
+    let unless_pay = execute
+        .unless_pay
+        .as_ref()
+        .expect("the scoped clause should carry unless_pay");
+    assert_eq!(unless_pay.payer, TargetFilter::ScopedPlayer);
     let AbilityCost::OneOf { costs } = &unless_pay.cost else {
         panic!("cost should be OneOf, got {:?}", unless_pay.cost);
     };
@@ -21722,21 +21727,26 @@ fn trigger_prepositional_for_each_opponent_unless_still_hoists() {
     );
 }
 
-/// NEGATIVE, CR 118.12a: Lim-Dûl's Hex is refused one arm EARLIER than the
-/// scope-subject scan — `effect_references_that_player` matches "to that
-/// player" in "deals 1 damage to that player" and returns `TriggeringPlayer`.
-/// This pins that arm ordering. It does not assert the resulting payer is the
-/// right one for this card: `TriggeringPlayer` is unresolvable on a phase
-/// trigger, so the payment is skipped — a known residual; no follow-up issue filed yet.
+/// CR 608.2c + CR 118.12a: under a "for each player," head, Lim-Dûl's Hex's
+/// "that player … unless they pay" names the iterated player, so the payment
+/// stays on the scoped clause (not hoisted to the trigger) with each player
+/// paying for themselves.
 #[test]
-fn trigger_that_player_anaphor_unless_still_hoists_triggering_player() {
+fn trigger_for_each_player_that_player_unless_binds_scoped_player() {
     let def = parse_trigger_line(
             "At the beginning of your upkeep, for each player, this enchantment deals 1 damage to that player unless they pay {B} or {3}.",
             "Lim-Dûl's Hex",
         );
 
-    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
-    assert_eq!(unless_pay.payer, TargetFilter::TriggeringPlayer);
+    assert!(
+        def.unless_pay.is_none(),
+        "not hoisted: {:?}",
+        def.unless_pay
+    );
+    let execute = def.execute.as_ref().expect("should have execute");
+    assert_eq!(execute.player_scope, Some(PlayerFilter::All));
+    let unless_pay = execute.unless_pay.as_ref().expect("should have unless_pay");
+    assert_eq!(unless_pay.payer, TargetFilter::ScopedPlayer);
     let AbilityCost::OneOf { costs } = &unless_pay.cost else {
         panic!("cost should be OneOf, got {:?}", unless_pay.cost);
     };
@@ -23624,16 +23634,42 @@ fn trigger_skophos_maze_warden_of_an_ability_stays_unknown() {
 }
 
 #[test]
-fn trigger_agrus_kos_of_an_ability_stays_unknown() {
-    // §8.0-neg (F1). "...of an ability THAT TARGETS ONLY IT" has no controller
-    // clause, so the non-empty remainder trips the guard → Unknown.
+fn trigger_agrus_kos_ability_that_targets_only_it() {
+    // CR 115.9c: "...of an ability THAT TARGETS ONLY IT" is a modeled source
+    // restriction: the ability leg narrowed by `TargetsOnly(SelfRef)`.
     let def = parse_trigger_line(
-            "Whenever Agrus Kos, Eternal Soldier becomes the target of an ability that targets only it, you may pay {1}{R/W}. If you do, copy that ability. You may choose new targets for the copy.",
+            "Whenever Agrus Kos, Eternal Soldier becomes the target of an ability that targets only it, you may pay {1}{R/W}. If you do, copy that ability for each other creature you control that ability could target. Each copy targets a different one of those creatures.",
             "Agrus Kos, Eternal Soldier",
         );
+    assert_eq!(def.mode, TriggerMode::BecomesTarget);
+    let Some(TargetFilter::And { filters }) = &def.valid_source else {
+        panic!("expected an And source filter, got {:?}", def.valid_source);
+    };
+    assert!(matches!(
+        filters.as_slice(),
+        [
+            TargetFilter::StackAbility {
+                controller: None,
+                tag: None,
+                kind: None
+            },
+            TargetFilter::Typed(TypedFilter { properties, .. })
+        ] if properties == &vec![FilterProp::TargetsOnly {
+            filter: Box::new(TargetFilter::SelfRef)
+        }]
+    ));
+}
+
+#[test]
+fn trigger_ability_that_targets_unmodeled_tail_stays_unknown() {
+    // A relative clause that is not a targets restriction is still rejected.
+    let def = parse_trigger_line(
+        "Whenever this creature becomes the target of an ability that you control named Foo, draw a card.",
+        "Foo Holder",
+    );
     assert!(
         matches!(def.mode, TriggerMode::Unknown(_)),
-        "Agrus Kos, Eternal Soldier must NOT parse to a BecomesTarget trigger; got {:?}",
+        "got {:?}",
         def.mode
     );
 }

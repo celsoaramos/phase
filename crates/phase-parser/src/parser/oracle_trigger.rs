@@ -246,6 +246,29 @@ fn parse_target_source_controller_tail(rest: &str) -> (Option<ControllerRef>, &s
     }
 }
 
+/// CR 115.9b + CR 115.9c: The relative clause after "becomes the target of an
+/// ability [you control]" — empty, or a "that targets [only] …" clause fully
+/// consumed by the shared `parse_that_clause_suffix`. `None` for any other
+/// tail (Skophos Maze-Warden's "of a land you control named …"), so the line
+/// stays Unknown instead of dropping a restriction it cannot model.
+#[inline(never)]
+fn becomes_target_ability_relative_props(tail: &str) -> Option<Vec<FilterProp>> {
+    let tail = tail.trim_end();
+    if tail.trim_start().is_empty() {
+        return Some(Vec::new());
+    }
+    let (props, consumed) = super::oracle_target::parse_that_clause_suffix(tail, None)?;
+    let targets_only = props.iter().all(|prop| {
+        matches!(
+            prop,
+            FilterProp::TargetsOnly { .. }
+                | FilterProp::Targets { .. }
+                | FilterProp::HasSingleTarget
+        )
+    });
+    (consumed == tail.len() && !props.is_empty() && targets_only).then_some(props)
+}
+
 /// CR 115.1: The targeting source of such a trigger is a stack spell OR a stack
 /// ability controlled by `controller`. Mirrors the spell/ability split the
 /// stack-entry matcher (`stack_entry_matches_filter`) enforces at runtime: the
@@ -7153,10 +7176,36 @@ fn parse_scoped_player_subject(input: &str) -> OracleResult<'_, TargetFilter> {
     .parse(input)
 }
 
+/// CR 608.2c: a "for each player," / "for each opponent," per-player
+/// iteration head.
+fn parse_for_each_player_iteration_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("for each "),
+            alt((tag("player"), tag("opponent"))),
+            tag(","),
+        ),
+    )
+    .parse(input)
+}
+
 fn infer_pronoun_unless_payer(
     effect_before_unless: &str,
     condition_lower: &str,
 ) -> Option<TargetFilter> {
+    // CR 608.2c + CR 118.12a: under a "for each player/opponent, …" head,
+    // "that player … unless they pay" names the player the iteration is on
+    // (Lim-Dûl's Hex), so each player pays for themselves.
+    if effect_references_that_player(effect_before_unless)
+        && nom_primitives::scan_at_word_boundaries(
+            effect_before_unless,
+            parse_for_each_player_iteration_head,
+        )
+        .is_some()
+    {
+        return Some(TargetFilter::ScopedPlayer);
+    }
     // CR 503.1a + CR 603.2: "At the beginning of each player's upkeep, that
     // player ... unless they pay" refers to the active player for that phase.
     if condition_introduces_scoped_phase_player(condition_lower)
@@ -10988,8 +11037,7 @@ fn extract_if_condition_with_card_name(
             // shared grammar may produce PlayerIsPoisoned with scopes other than
             // DefendingPlayer (Controller, Opponent, ScopedPlayer). Only the
             // defending player is meaningful for an attack intervening-if, so
-            // reject other scopes to keep Chained Throatseeker's static attack
-            // restriction an honest Unrecognized gap.
+            // reject other scopes.
             let should_accept = if let Some(_scope) = attack_scope {
                 match condition.as_ref() {
                     TriggerCondition::IsPoisoned { player } => {
@@ -20679,17 +20727,15 @@ fn try_parse_event(
             // CR 115.1a + CR 602.2b: ability-only targeting source (no spell branch).
             // "you control" / "an opponent controls" restricts the source controller.
             // F1 guard: after consuming the OPTIONAL controller clause, the remainder
-            // MUST be empty (modulo whitespace) or we fall through to Unknown. This
-            // rejects source-restricted siblings whose tail this arm cannot model —
-            // Skophos Maze-Warden ("...of an ability of a land you control named...")
-            // and Agrus Kos ("...of an ability that targets only it...") — instead of
-            // silently dropping the restriction and over-firing. Scoped to THIS arm
-            // only; the shared spell-or-ability arms are untouched.
+            // MUST be empty or a "that targets [only] …" clause, or we fall through to
+            // Unknown. This rejects source-restricted siblings whose tail this arm
+            // cannot model — Skophos Maze-Warden ("...of an ability of a land you
+            // control named...") — instead of silently dropping the restriction and
+            // over-firing. Scoped to THIS arm only; the shared spell-or-ability arms
+            // are untouched.
             SimpleEvent::BecomesTargetAbility { kind } => {
                 let (controller, tail) = parse_target_source_controller_tail(remaining);
-                if !tail.trim().is_empty() {
-                    return None;
-                }
+                let target_props = becomes_target_ability_relative_props(tail)?;
                 def.mode = TriggerMode::BecomesTarget;
                 // CR 110.1: scope the permanent leaf to the battlefield so a targeted
                 // graveyard/exile card (also a TargetRef::Object) does not fire.
@@ -20699,10 +20745,23 @@ fn try_parse_event(
                 // subject. `StackEntryKind::matches_stack_ability_kind` enforces it at
                 // match time, including against the virtual stack projection of an
                 // in-flight activation (`install_virtual_targeting_source`).
-                def.valid_source = Some(TargetFilter::StackAbility {
+                let ability_leg = TargetFilter::StackAbility {
                     controller,
                     tag: None,
                     kind,
+                };
+                // CR 115.9c: "an ability that targets only it" (Agrus Kos, Eternal
+                // Soldier) narrows the source to an ability whose only chosen target
+                // is the subject; the stack-ability matcher reads it from the entry.
+                def.valid_source = Some(if target_props.is_empty() {
+                    ability_leg
+                } else {
+                    TargetFilter::And {
+                        filters: vec![
+                            ability_leg,
+                            TargetFilter::Typed(TypedFilter::default().properties(target_props)),
+                        ],
+                    }
                 });
             }
             // CR 120.1 + CR 120.2a + CR 120.2b + CR 120.4b + CR 120.10: the channel axis

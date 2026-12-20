@@ -4054,6 +4054,7 @@ mod tests {
             unreachable!("fixture mana source has a mana effect");
         };
         grants.push(ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(zero_gain_definition()),
         });
@@ -4095,6 +4096,7 @@ mod tests {
                     },
                     restrictions: vec![],
                     grants: vec![ManaSpellGrant::TriggerOnSpend {
+                        activation: None,
                         filter: TargetFilter::Any,
                         ability: Box::new(zero_gain_definition()),
                     }],
@@ -7677,6 +7679,7 @@ mod tests {
                         },
                         restrictions: vec![],
                         grants: vec![engine::types::mana::ManaSpellGrant::TriggerOnSpend {
+                            activation: None,
                             filter: TargetFilter::Any,
                             ability: Box::new(zero_gain_definition()),
                         }],
@@ -8535,6 +8538,7 @@ mod tests {
         edit_first_unit(&mut pool_state, &|unit| {
             unit.source_id = pool_grant_source;
             unit.grants.push(ManaSpellGrant::TriggerOnSpend {
+                activation: None,
                 filter: TargetFilter::Any,
                 ability: Box::new(zero_gain_definition()),
             });

@@ -66,6 +66,8 @@ struct CombatStaticGates {
     has_cant_attack: bool,
     has_cant_attack_or_block: bool,
     has_must_attack: bool,
+    /// CR 508.1d: any functioning `StaticMode::MustAttackIfControllerAttacks`.
+    has_must_attack_if_controller_attacks: bool,
     has_goad: bool,
     /// CR 508.1c: any functioning `StaticMode::AttackOnlyNeighbor` present.
     has_attack_only_neighbor: bool,
@@ -117,6 +119,10 @@ impl CombatStaticGates {
             has_cant_attack: static_kind_present(state, StaticModeKind::CantAttack),
             has_cant_attack_or_block: static_kind_present(state, StaticModeKind::CantAttackOrBlock),
             has_must_attack: static_kind_present(state, StaticModeKind::MustAttack),
+            has_must_attack_if_controller_attacks: static_kind_present(
+                state,
+                StaticModeKind::MustAttackIfControllerAttacks,
+            ),
             has_goad: static_kind_present(state, StaticModeKind::Goaded),
             has_attack_only_neighbor: static_kind_present(
                 state,
@@ -6014,6 +6020,22 @@ enum AttackRequirement {
         creature: ObjectId,
         avoided: PlayerId,
     },
+    /// CR 508.1d ("…or that it attacks if some condition is met"): `creature`
+    /// attacks if able when any creature its controller controls attacks
+    /// (War's Toll). `cohort` is every candidate that controller controls,
+    /// `creature` included, sorted ascending. Obeyed iff `creature` attacks or no
+    /// member of `cohort` attacks — the condition is about the declaration
+    /// itself, so declaring no attacker from that controller obeys it.
+    ///
+    /// This is the one requirement whose score is not separable per creature:
+    /// it is obeyed by the empty cohort. For a declaration with at least one
+    /// cohort attacker it reduces to "`creature` attacks", so the exact solver
+    /// enumerates which cohorts abstain (see [`conditional_cohorts`]) and stays
+    /// separable inside each variant.
+    MustAttackIfCohortAttacks {
+        creature: ObjectId,
+        cohort: Vec<ObjectId>,
+    },
 }
 
 /// CR 508.1a–d: the single live engine model of attacker-declaration legality,
@@ -6669,6 +6691,32 @@ impl AttackDeclarationConstraints {
                     });
                 }
             }
+            // CR 508.1d ("…or that it attacks if some condition is met"): War's
+            // Toll — this creature attacks if able when any creature its
+            // controller controls attacks. The cohort is every candidate that
+            // controller controls (`candidates` ascends, so it is sorted).
+            if gates.has_must_attack_if_controller_attacks
+                && crate::game::static_abilities::check_static_ability(
+                    state,
+                    StaticMode::MustAttackIfControllerAttacks,
+                    &static_target_ctx(cid),
+                )
+            {
+                let cohort = candidates
+                    .iter()
+                    .copied()
+                    .filter(|id| {
+                        state
+                            .objects
+                            .get(id)
+                            .is_some_and(|other| other.controller == obj.controller)
+                    })
+                    .collect();
+                requirements.push(AttackRequirement::MustAttackIfCohortAttacks {
+                    creature: cid,
+                    cohort,
+                });
+            }
             let mut avoided_list: Vec<PlayerId> = avoided.into_iter().collect();
             avoided_list.sort_unstable_by_key(|p| p.0);
             for avoided_player in avoided_list {
@@ -6870,6 +6918,8 @@ impl AttackDeclarationConstraints {
             || !self.per_permanent_defender_caps.is_empty()
             || !self.needs_companion.is_empty()
             || !self.must_be_sole.is_empty()
+            // CR 508.1d: a conditional requirement couples its whole cohort.
+            || !conditional_cohorts(self).is_empty()
     }
 
     fn separable_precondition(&self, state: &GameState) -> bool {
@@ -7133,6 +7183,12 @@ fn requirement_obeyed(req: &AttackRequirement, attacks: &[(ObjectId, AttackTarge
         AttackRequirement::AttackAwayFrom { creature, avoided } => attacks
             .iter()
             .any(|(c, t)| c == creature && matches!(t, AttackTarget::Player(p) if p != avoided)),
+        // CR 508.1d: a conditional requirement whose condition ("a creature
+        // that player controls attacks") is false in this declaration is obeyed.
+        AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } => {
+            !attacks.iter().any(|(c, _)| cohort.contains(c))
+                || attacks.iter().any(|(c, _)| c == creature)
+        }
     }
 }
 
@@ -7142,7 +7198,49 @@ fn score_single(
     creature: ObjectId,
     target: AttackTarget,
 ) -> u32 {
-    score_declaration(constraints, &[(creature, target)])
+    separable_score(constraints, &[(creature, target)])
+}
+
+/// CR 508.1d: the per-creature separable part of a declaration's score — every
+/// requirement as [`requirement_obeyed`] reads it, except that a conditional
+/// [`AttackRequirement::MustAttackIfCohortAttacks`] counts only when its own
+/// creature attacks. That is its exact value whenever its cohort has an attacker,
+/// and an underestimate otherwise; [`best_declaration_with_table`] enumerates the
+/// abstaining cohorts so the exact optimum is always among its variants. Equal to
+/// [`score_declaration`] on every board without a conditional requirement.
+fn separable_score(
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> u32 {
+    constraints
+        .requirements
+        .iter()
+        .filter(|req| match req {
+            AttackRequirement::MustAttackIfCohortAttacks { creature, .. } => {
+                attacks.iter().any(|(c, _)| c == creature)
+            }
+            AttackRequirement::MustAttackGeneric { .. }
+            | AttackRequirement::MustAttackDefender { .. }
+            | AttackRequirement::MustAttackAnyOf { .. }
+            | AttackRequirement::AttackAwayFrom { .. } => requirement_obeyed(req, attacks),
+        })
+        .count() as u32
+}
+
+/// CR 508.1d: the distinct cohorts of the board's conditional requirements
+/// (one per controller whose creatures attack if any of them attacks), sorted.
+fn conditional_cohorts(constraints: &AttackDeclarationConstraints) -> Vec<&[ObjectId]> {
+    let mut cohorts: Vec<&[ObjectId]> = constraints
+        .requirements
+        .iter()
+        .filter_map(|req| match req {
+            AttackRequirement::MustAttackIfCohortAttacks { cohort, .. } => Some(cohort.as_slice()),
+            _ => None,
+        })
+        .collect();
+    cohorts.sort_unstable();
+    cohorts.dedup();
+    cohorts
 }
 
 /// CR 508.1d: the maximum number of requirements obeyable by any declaration that
@@ -7278,6 +7376,18 @@ impl SolverTargetTable {
         SolverTargetTable { all, dp }
     }
 
+    /// The same table without the candidates `drop` selects (a CR 508.1d cohort
+    /// variant in which those candidates do not attack).
+    fn without(&self, drop: impl Fn(&ObjectId) -> bool) -> Self {
+        let keep = |rows: &[(ObjectId, Vec<AttackTarget>)]| {
+            rows.iter().filter(|(cid, _)| !drop(cid)).cloned().collect()
+        };
+        SolverTargetTable {
+            all: keep(&self.all),
+            dp: keep(&self.dp),
+        }
+    }
+
     /// This candidate's universe row, or `None` when `cid` is not a candidate.
     fn targets_for(&self, cid: ObjectId) -> Option<&[AttackTarget]> {
         self.all
@@ -7308,6 +7418,47 @@ fn best_declaration_with_table(
     table: &SolverTargetTable,
     forced_pair: Option<(ObjectId, AttackTarget)>,
 ) -> Option<(AttackAssignment, u32)> {
+    let cohorts = conditional_cohorts(constraints);
+    if cohorts.is_empty() {
+        return best_declaration_in_variant(constraints, table, forced_pair);
+    }
+    // CR 508.1d: a conditional requirement is obeyed by a declaration in which
+    // its cohort does not attack at all. Partition declarations by the set of
+    // cohorts that abstain: inside one part every non-abstaining cohort's
+    // conditional requirements are separable, and every abstaining cohort's are
+    // obeyed. Solving each part with those cohorts' candidates removed and
+    // keeping the best exact score is therefore exact. A cohort is one
+    // controller in the attacking team, so there are at most a handful.
+    assert!(
+        cohorts.len() < u32::BITS as usize,
+        "one cohort per attacking-team player"
+    );
+    let mut best: Option<(AttackAssignment, u32)> = None;
+    for mask in 0u32..(1 << cohorts.len()) {
+        let abstains = |cid: &ObjectId| {
+            cohorts
+                .iter()
+                .enumerate()
+                .any(|(i, cohort)| mask & (1 << i) != 0 && cohort.contains(cid))
+        };
+        if forced_pair.is_some_and(|(forced_attacker, _)| abstains(&forced_attacker)) {
+            continue;
+        }
+        let variant = table.without(abstains);
+        if let Some((decl, _)) = best_declaration_in_variant(constraints, &variant, forced_pair) {
+            consider_declaration(constraints, &mut best, decl);
+        }
+    }
+    best
+}
+
+/// [`best_declaration_with_table`] for one cohort variant: the empty / single /
+/// ≥2-attacker partition over `table`'s candidates.
+fn best_declaration_in_variant(
+    constraints: &AttackDeclarationConstraints,
+    table: &SolverTargetTable,
+    forced_pair: Option<(ObjectId, AttackTarget)>,
+) -> Option<(AttackAssignment, u32)> {
     if let Some((forced_attacker, forced_target)) = forced_pair {
         if !table
             .targets_for(forced_attacker)
@@ -7317,9 +7468,11 @@ fn best_declaration_with_table(
         }
     }
 
-    // Scenario 1: the empty declaration (score 0) is the baseline.
-    let mut best: Option<(Vec<(ObjectId, AttackTarget)>, u32)> =
-        forced_pair.is_none().then_some((Vec::new(), 0));
+    // Scenario 1: the empty declaration is the baseline. It obeys every
+    // conditional requirement (CR 508.1d) and nothing else.
+    let mut best: Option<(Vec<(ObjectId, AttackTarget)>, u32)> = forced_pair
+        .is_none()
+        .then(|| (Vec::new(), score_declaration(constraints, &[])));
 
     // Scenario 2: exactly one attacker. `MustBeSole` allowed; `NeedsCompanion`
     // excluded (cannot attack alone). Caps are trivial for a single attacker but
@@ -7555,7 +7708,9 @@ fn dp_best_suffix(
 /// Keep the better of `*best` and `cand` for the scenario-3 DP suffix comparison:
 /// higher score, then fewer attackers, then the lexicographically smaller
 /// `(ObjectId, AttackTarget)` sequence. Suffix scores are comparable directly
-/// because scoring is separable (the shared prefix contributes equally).
+/// because [`separable_score`] is separable (the shared prefix contributes
+/// equally); [`best_declaration_with_table`]'s cohort variants recover the exact
+/// score of conditional requirements.
 fn consider_suffix(
     constraints: &AttackDeclarationConstraints,
     best: &mut Option<AttackAssignment>,
@@ -7564,8 +7719,8 @@ fn consider_suffix(
     let replace = match best {
         None => true,
         Some(b) => {
-            let sc = score_declaration(constraints, &cand);
-            let sb = score_declaration(constraints, b);
+            let sc = separable_score(constraints, &cand);
+            let sb = separable_score(constraints, b);
             sc > sb || (sc == sb && (cand.len() < b.len() || (cand.len() == b.len() && cand < *b)))
         }
     };
@@ -7664,25 +7819,74 @@ fn complete_one(
     let proposal_score = score_declaration(constraints, proposed_attacks);
     // CR 508.1d: the per-pair probe is the cheap gate — only a proposal that is
     // actually taxed pays for the full quote + auto-tap affordability probe.
-    let proposal_taxed = proposed_attacks
-        .iter()
-        .any(|(c, t)| attack_incurs_tax(state, *c, *t));
-    let tax_rejected = proposal_taxed
-        && match posture {
-            CombatTaxPosture::Refuse => true,
-            CombatTaxPosture::Accept => !attack_tax_is_affordable(state, proposed_attacks),
-        };
-    if proposal_legal && proposal_score >= required && !tax_rejected {
+    let tax_rejected = |attacks: &[(ObjectId, AttackTarget)]| {
+        attacks
+            .iter()
+            .any(|(c, t)| attack_incurs_tax(state, *c, *t))
+            && match posture {
+                CombatTaxPosture::Refuse => true,
+                CombatTaxPosture::Accept => !attack_tax_is_affordable(state, attacks),
+            }
+    };
+    if proposal_legal && proposal_score >= required && !tax_rejected(proposed_attacks) {
         return crate::types::actions::GameAction::DeclareAttackers {
             attacks: proposed_attacks.to_vec(),
             bands: proposed_bands.to_vec(),
         };
+    }
+    // CR 508.1d: a proposal that sends part of a conditional cohort (War's
+    // Toll) keeps its intent when the rest of that cohort joins it; only if that
+    // still falls short does the AI fall back to the maximum witness.
+    if let Some(extended) = extend_conditional_cohorts(state, constraints, proposed_attacks) {
+        if validate_declaration_core(state, &extended, proposed_bands, constraints, required)
+            .is_ok()
+            && !tax_rejected(&extended)
+        {
+            return crate::types::actions::GameAction::DeclareAttackers {
+                attacks: extended,
+                bands: proposed_bands.to_vec(),
+            };
+        }
     }
     let witness = witness_cache.get_or_insert_with(|| best_free_declaration(constraints, state).0);
     crate::types::actions::GameAction::DeclareAttackers {
         attacks: witness.clone(),
         bands: vec![],
     }
+}
+
+/// CR 508.1d: `attacks` plus every creature a conditional requirement obliges to
+/// join it — each `MustAttackIfCohortAttacks` creature whose cohort already has
+/// an attacker in `attacks`, sent at its cohort's first chosen target when that
+/// is a free target for it, else at its first free target. `None` when nothing
+/// is added.
+fn extend_conditional_cohorts(
+    state: &GameState,
+    constraints: &AttackDeclarationConstraints,
+    attacks: &[(ObjectId, AttackTarget)],
+) -> Option<AttackAssignment> {
+    let mut extended = attacks.to_vec();
+    for req in &constraints.requirements {
+        let AttackRequirement::MustAttackIfCohortAttacks { creature, cohort } = req else {
+            continue;
+        };
+        if extended.iter().any(|(c, _)| c == creature) {
+            continue;
+        }
+        let Some(&(_, cohort_target)) = attacks.iter().find(|(c, _)| cohort.contains(c)) else {
+            continue;
+        };
+        let free = constraints.free_targets(state, *creature);
+        let target = if free.contains(&cohort_target) {
+            Some(cohort_target)
+        } else {
+            free.first().copied()
+        };
+        if let Some(target) = target {
+            extended.push((*creature, target));
+        }
+    }
+    (extended.len() > attacks.len()).then_some(extended)
 }
 
 /// CR 508.1a–e: strict human-legality authority for a declaration. Pure (reads
@@ -9491,11 +9695,25 @@ pub(crate) fn player_is_attacking_player(
 /// source is not the attacker; fall back to the attacker carried by the current
 /// triggering event and resolve *its* defending player individually (CR 508.5a — the
 /// defending player is determined per attacking creature, not as a single batch value).
+///
+/// CR 509.3c + CR 508.5: a "becomes blocked" firing names its attacker through
+/// the block pair rather than as the event's source (the bare firing keeps the
+/// `(blocker, attacker)` pair, whose source reads the blocker), so the blocked
+/// attacker answers last ("Whenever equipped creature becomes blocked, it deals 1
+/// damage to defending player" — Tormentor's Helm).
 pub fn resolve_defending_player(state: &GameState, source_id: ObjectId) -> Option<PlayerId> {
-    defending_player_for_attacker(state, source_id).or_else(|| {
-        crate::game::quantity::triggering_event_source_object(state)
-            .and_then(|attacker| defending_player_for_attacker(state, attacker))
-    })
+    defending_player_for_attacker(state, source_id)
+        .or_else(|| {
+            crate::game::quantity::triggering_event_source_object(state)
+                .and_then(|attacker| defending_player_for_attacker(state, attacker))
+        })
+        .or_else(|| {
+            state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .and_then(|(attacker, _)| defending_player_for_attacker(state, attacker))
+        })
 }
 
 /// Run `f` with the attack event, if any, that an attack anaphor is BOUND to.
@@ -15958,6 +16176,7 @@ mod tests {
     fn best_free_declaration_matches_brute_force_oracle() {
         use AttackRequirement::{
             AttackAwayFrom, MustAttackAnyOf, MustAttackDefender, MustAttackGeneric,
+            MustAttackIfCohortAttacks,
         };
         let state = GameState::new_two_player(42);
         let p = |n: u8| AttackTarget::Player(PlayerId(n));
@@ -16187,6 +16406,81 @@ mod tests {
                 );
                 c.per_permanent_defender_caps = vec![(ObjectId(50), 1)];
                 (c, "permanent-scoped cap couples two forced attackers")
+            },
+            // CR 508.1d (War's Toll): a three-creature cohort under a
+            // conditional requirement, a generic must on one member, and a
+            // global cap of 2. Empty obeys the three conditionals (3); the
+            // required creature plus one cohort mate obeys 2 + 1 (3); the
+            // required creature alone obeys only 1 + 1.
+            {
+                let cohort = vec![ObjectId(10), ObjectId(11), ObjectId(12)];
+                let cond = |id: u64| MustAttackIfCohortAttacks {
+                    creature: ObjectId(id),
+                    cohort: cohort.clone(),
+                };
+                (
+                    mk_constraints(
+                        vec![(10, vec![p(1)]), (11, vec![p(1)]), (12, vec![p(1)])],
+                        vec![
+                            cond(10),
+                            cond(11),
+                            cond(12),
+                            MustAttackGeneric {
+                                creature: ObjectId(10),
+                            },
+                        ],
+                        Some(2),
+                        vec![],
+                        vec![],
+                        vec![],
+                    ),
+                    "conditional cohort under a global cap",
+                )
+            },
+            // CR 508.1d: two cohorts (two players on the attacking team), each
+            // conditional, and a generic must in the second. The optimum has
+            // the first cohort abstain and the second attack whole: 2 + 2 + 1.
+            // A per-creature-separable solver without the abstaining variant
+            // cannot see the first cohort's free 2.
+            {
+                let first = vec![ObjectId(10), ObjectId(11)];
+                let second = vec![ObjectId(20), ObjectId(21)];
+                (
+                    mk_constraints(
+                        vec![
+                            (10, vec![p(1)]),
+                            (11, vec![p(1)]),
+                            (20, vec![p(1)]),
+                            (21, vec![p(1)]),
+                        ],
+                        vec![
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(10),
+                                cohort: first.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(11),
+                                cohort: first.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(20),
+                                cohort: second.clone(),
+                            },
+                            MustAttackIfCohortAttacks {
+                                creature: ObjectId(21),
+                                cohort: second.clone(),
+                            },
+                            MustAttackGeneric {
+                                creature: ObjectId(20),
+                            },
+                        ],
+                        None,
+                        vec![],
+                        vec![],
+                        vec![],
+                    ),
+                    "two conditional cohorts, one abstains",
+                )
             },
         ];
 

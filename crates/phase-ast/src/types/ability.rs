@@ -2696,6 +2696,34 @@ impl DieRollModifier {
 /// indicated on the top face of the die before any modifiers") before any
 /// modifier is applied, because CR 706.6 forbids ANY effect applying to an
 /// ignored roll.
+/// CR 706.6: an ignore instruction printed in the roll itself ("roll two d20
+/// and ignore the lower roll"; "roll a d20 for each player being attacked and
+/// ignore all but the highest roll"), as opposed to one a replacement adds.
+///
+/// Both forms ignore the LOWEST rolls, so each lowers to that many
+/// [`DieRollIgnoreRule::Lowest`] rules on the proposed roll: keeping only the
+/// highest of N rolls is ignoring the N−1 lowest. A replacement that rolls one
+/// more die and ignores the lowest (Barbarian Class) then adds one die and one
+/// more rule, and the highest roll is still the one kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum DieRollIgnore {
+    /// "and ignore the lower roll" / "and ignore the lowest roll": one roll.
+    Lowest,
+    /// "and ignore all but the highest roll": every roll but the highest.
+    AllButHighest,
+}
+
+impl DieRollIgnore {
+    /// CR 706.6: how many of the `rolled` dice this instruction ignores.
+    pub fn ignored_count(self, rolled: u32) -> u32 {
+        match self {
+            DieRollIgnore::Lowest => rolled.min(1),
+            DieRollIgnore::AllButHighest => rolled.saturating_sub(1),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum DieRollIgnoreRule {
@@ -3729,6 +3757,15 @@ pub enum CountScope {
     /// the enchanted creature, not the Aura. Outside a layer evaluation the
     /// first object target stands in, as for `PlayerScope::RecipientController`.
     RecipientController,
+    /// CR 508.5: the defending player of the source creature's attack — "as
+    /// long as defending player has a rad counter" (Nightkin Ambusher). A
+    /// proposed attack under validation (CR 508.1c) names its own defending
+    /// player; otherwise the creature's current attack does. No referent
+    /// outside combat: the scope then ranges over nobody.
+    DefendingPlayer {
+        #[serde(default)]
+        reading: AttackRelationReading,
+    },
     All,
     Opponents,
 }
@@ -11280,6 +11317,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -12166,6 +12204,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -14548,7 +14587,9 @@ fn cast_mana_object_scope_is_selected_dependent(scope: &CastManaObjectScope) -> 
     match scope {
         // CR 602.2b: the activation's payment rides on the ability itself.
         CastManaObjectScope::AbilityTarget | CastManaObjectScope::ResolvingActivation => true,
-        CastManaObjectScope::SelfObject | CastManaObjectScope::TriggeringSpell => false,
+        CastManaObjectScope::SelfObject
+        | CastManaObjectScope::TriggeringSpell
+        | CastManaObjectScope::TriggeringActivation => false,
     }
 }
 
@@ -14712,6 +14753,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::NotedNumber
         | QuantityRef::ChosenNumber
@@ -15176,6 +15218,11 @@ pub enum CastManaObjectScope {
     /// casting does, so the same metrics apply; the record travels with that
     /// activation, not with its source.
     ResolvingActivation,
+    /// CR 602.2b + CR 603.2: the activated ability named by the current trigger
+    /// event — "it" in "when you next activate an ability … by spending four or
+    /// more mana to activate it" (Dynaheir, Invoker Adept). The payment record
+    /// rides on that activation's stack object.
+    TriggeringActivation,
 }
 
 /// CR 106.3 + CR 601.2h: What to measure about mana spent to cast a spell.
@@ -16138,6 +16185,9 @@ pub enum QuantityRef {
     /// rolled 6 exactly seven times" (Luck Bobblehead), and the CR 706.5
     /// "rolled doubles" test (Celebr-8000).
     DieRollResults { count: DieResultCount },
+    /// CR 705.2: the coin flips the controller has won during this resolution —
+    /// "if you win two or more flips" (Fiery Gambit) after a flip run.
+    CoinFlipsWon,
     /// CR 120.1 + CR 603.2c + CR 608.2c: Count distinct players named by the
     /// current triggering event batch, after applying a player filter relative
     /// to the resolving ability's controller. Used by "for each opponent dealt
@@ -16665,6 +16715,37 @@ impl LetterQuery {
 }
 
 impl QuantityRef {
+    /// CR 508.5: true when this reference reads the defending player — its
+    /// player axis is `PlayerScope::DefendingPlayer`, it counts the player
+    /// counters of `CountScope::DefendingPlayer`, or it counts objects a
+    /// filter assigns to `ControllerRef::DefendingPlayer`. These are the reads
+    /// a proposed attack (CR 508.1c) must anchor before an attack restriction
+    /// can be answered.
+    pub fn reads_defending_player(&self) -> bool {
+        if matches!(
+            self.player_scope(),
+            Some(PlayerScope::DefendingPlayer { .. })
+        ) {
+            return true;
+        }
+        match self {
+            QuantityRef::PlayerCounter {
+                scope: CountScope::DefendingPlayer { .. },
+                ..
+            } => true,
+            QuantityRef::ObjectCount { filter } => filter_grammar_any(filter, &|node| {
+                matches!(
+                    node,
+                    FilterGrammarNode::Filter(TargetFilter::Typed(TypedFilter {
+                        controller: Some(ControllerRef::DefendingPlayer { .. }),
+                        ..
+                    }))
+                )
+            }),
+            _ => false,
+        }
+    }
+
     /// Borrows the same single player-relativity axis as `player_scope_mut`.
     pub fn player_scope(&self) -> Option<&PlayerScope> {
         match self {
@@ -16733,6 +16814,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -16899,7 +16981,7 @@ impl QuantityRef {
                 letters: _,
             }
             | QuantityRef::PreviousEffectAmount { .. }
-            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
+            | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -17017,6 +17099,7 @@ impl QuantityRef {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::UnspentMana { .. }
             | QuantityRef::EventContextAmount
             | QuantityRef::EventContextPlayerCount { .. }
@@ -17966,7 +18049,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::PlayerCounter { .. } | QuantityRef::TargetControllerCounter { .. }
         | QuantityRef::Variable { .. } | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::UnspentMana { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount | QuantityRef::EventContextSourceCostX
         | QuantityRef::EventContextSourceModesChosen | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -18649,6 +18732,19 @@ pub fn is_pay_any_amount(amount: &QuantityExpr) -> bool {
     )
 }
 
+/// CR 107.1c + CR 107.14: the lowest amount a player-chosen payment allows.
+/// "Pay any amount of …" is the bare `Variable "X"` (floor 0); "pay one or more
+/// …" is that X under `ClampMin { minimum: 1 }` — the chosen amount can't be
+/// below the clamp. `None` for every amount that is not chosen at payment.
+pub fn pay_any_amount_floor(amount: &QuantityExpr) -> Option<u32> {
+    match amount {
+        QuantityExpr::ClampMin { inner, minimum } if is_pay_any_amount(inner) => {
+            u32::try_from(*minimum).ok()
+        }
+        _ => is_pay_any_amount(amount).then_some(0),
+    }
+}
+
 /// CR 107: Back-compatible `Deserialize` for [`QuantityExpr`]. Accepts BOTH the
 /// canonical tagged form (`{"type":"Fixed","value":2}`) and the legacy bare
 /// integer (`2`, `-1`) that pre-`QuantityExpr` card-data.json and committed
@@ -18755,6 +18851,12 @@ impl<'de> serde::Deserialize<'de> for QuantityExpr {
 }
 
 impl QuantityExpr {
+    /// CR 508.5: true when any reference in this expression reads the
+    /// defending player (see [`QuantityRef::reads_defending_player`]).
+    pub fn reads_defending_player(&self) -> bool {
+        self.any_ref(&mut |qty| qty.reads_defending_player())
+    }
+
     /// Whether this expression is a printed literal rather than a game-state
     /// read. Exhaustive over [`QuantityExpr`] so a new expression form is
     /// reconsidered rather than silently admitted as a constant.
@@ -20307,6 +20409,10 @@ impl StaticCondition {
     ///   CR 506.3): needs THE ATTACK TARGET AS A PLAYER — strictly NARROWER, and
     ///   deliberately kind-preserving, since a planeswalker or battle attack has
     ///   no attacked player at all.
+    /// - `IsMonarch` / `PlayerIsPoisoned` with a `DefendingPlayer` subject, and
+    ///   `QuantityComparison` / `QuantityQuality` whose operands read the
+    ///   defending player (`QuantityExpr::reads_defending_player`): like
+    ///   `DefendingPlayerControls`, they need THE DEFENDING PLAYER.
     ///
     /// Reporting both from one predicate is right BECAUSE the deferral sites ask
     /// the broader question; matching on variant identity instead of on the
@@ -20329,6 +20435,23 @@ impl StaticCondition {
                     | StaticCondition::IsMonarch {
                         player: PlayerScope::DefendingPlayer { .. }
                     }
+                    // CR 508.5 + CR 122.1f: "unless defending player is
+                    // poisoned" (Chained Throatseeker).
+                    | StaticCondition::PlayerIsPoisoned {
+                        player: PlayerScope::DefendingPlayer { .. }
+                    }
+            ) || matches!(
+                leaf,
+                // CR 508.5: a comparison that counts or reads the defending
+                // player's side ("unless you control more creatures than
+                // defending player", "unless defending player has seven or
+                // more cards in their graveyard").
+                StaticCondition::QuantityComparison { lhs, rhs, .. }
+                    if lhs.reads_defending_player() || rhs.reads_defending_player()
+            ) || matches!(
+                leaf,
+                StaticCondition::QuantityQuality { quantity, .. }
+                    if quantity.reads_defending_player()
             )
         })
     }
@@ -24058,6 +24181,12 @@ pub enum DamageSource {
     /// enchanted creature is dealt damage, it deals that much damage to each
     /// opponent."
     EventTarget,
+    /// CR 509.3c + CR 120.1: The attacker of the triggering "becomes blocked"
+    /// event is the damage source — "Whenever equipped creature becomes
+    /// blocked, it deals 1 damage to defending player" (Tormentor's Helm).
+    /// The bare once-per-combat firing keeps the `(blocker, attacker)` pair, so
+    /// `TriggeringSource` (the blocker for that event shape) cannot name it.
+    BlockedAttacker,
     /// CR 120.1 + CR 608.2h: An earlier instruction's object refers to the
     /// same incarnation at resolution. The parsed clause receives its pin
     /// when the instruction's reflexive trigger is created.
@@ -24431,6 +24560,10 @@ pub enum SpeedDelta {
 pub enum StepSkipTarget {
     Step(Phase),
     CombatPhase,
+    /// CR 505.1: "the main phase" — the precombat and postcombat main phases
+    /// are individually and collectively known as the main phase, so a skip
+    /// naming it covers each of them.
+    MainPhase,
 }
 
 /// CR 500.8 + CR 500.9 + CR 500.10: where an added phase or step is inserted.
@@ -24533,6 +24666,12 @@ pub enum SkipScope {
     /// the player's entire next non-skipped turn. Turn-binding subsumes
     /// counting, so this scope ignores any finite `count`.
     AllOfNextTurn,
+    /// CR 614.10 + CR 500.11: skip each instance of the named step or phase
+    /// for the rest of the current turn (Fatespinner: "skips each instance of
+    /// the chosen step or phase this turn"). A step or phase that has already
+    /// begun can no longer be skipped (CR 614.10), and the skip ends with the
+    /// turn, so it ignores any finite `count`.
+    ThisTurn,
 }
 
 /// CR 115.1: Whether the `Bounce` effect selects its affected object at
@@ -28173,6 +28312,10 @@ pub enum Effect {
         /// multiplier is then the player-chosen amount of a resolution-time
         /// prompt (`pay::resolve` → `PayableResource::Mana { composition:
         /// PerUnit }`, CR 107.1c; "pay any amount of {R}", Leyline Tyrant).
+        /// A `times` of `UpTo { max }` is that same player-chosen multiplier
+        /// bounded by `max` (CR 107.3f + CR 608.2d; "you may pay {X} … X can't
+        /// be greater than the amount of life you gained this turn", Shanna,
+        /// Purifying Blade, encoded as `{1}` × `UpTo`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         scale: Option<QuantityExpr>,
         /// CR 608.2c: Player who pays the resolution-time cost. Defaults to
@@ -28563,6 +28706,9 @@ pub enum Effect {
         results: Vec<DieResultBranch>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         modifier: Option<DieRollModifier>,
+        /// CR 706.6: rolls the instruction itself tells the roller to ignore.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ignore: Option<DieRollIgnore>,
     },
     /// CR 705.1 + CR 705.2: flip coins. `flips` says how many and when the run stops.
     /// `Exactly`: each flip's `win_effect` / `lose_effect` runs as that flip settles.
@@ -32105,7 +32251,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::TrackedSetSize
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
-        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. }
+        | QuantityRef::PreviousEffectCount | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX
@@ -39893,7 +40039,7 @@ pub fn effect_variant_name(effect: &Effect) -> &str {
         // The card-data label keeps the three pre-merge run names (SetTapState
         // precedent), reconstructed from `flips`.
         Effect::FlipCoins { flips, .. } => match flips {
-            CoinFlipRun::UntilLoss => "FlipCoinUntilLose",
+            CoinFlipRun::UntilLoss { .. } => "FlipCoinUntilLose",
             CoinFlipRun::Exactly { .. } if flips.is_single_flip() => "FlipCoin",
             CoinFlipRun::Exactly { .. } => "FlipCoins",
         },
@@ -46392,8 +46538,32 @@ pub enum CoinFlipRun {
     /// CR 705.1: flip exactly `count` coins. "Flip a coin" is `Fixed 1`; "flip five coins" and
     /// "flip X coins" bind their count. CR 608.2h: `count` is resolved once, when the run starts.
     Exactly { count: QuantityExpr },
-    /// CR 705.2: flip until the flipper loses a flip.
-    UntilLoss,
+    /// CR 705.2: flip until the flipper loses a flip — or, when `stop` allows it,
+    /// until the flipper chooses to stop flipping after a won flip.
+    UntilLoss {
+        /// `#[serde(default)]` keeps card data serialized while this variant was a
+        /// unit (`{"type":"UntilLoss"}`) reading as the loss-only run.
+        #[serde(default, skip_serializing_if = "CoinFlipStop::is_on_loss")]
+        stop: CoinFlipStop,
+    },
+}
+
+/// CR 705.2: what can end an until-loss coin-flip run besides the flip count cap.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CoinFlipStop {
+    /// "flip a coin until you lose a flip": only a lost flip ends the run.
+    #[default]
+    OnLoss,
+    /// "flip a coin until you lose a flip or choose to stop flipping" (Fiery
+    /// Gambit): after each won flip the flipper also chooses whether to flip
+    /// again. The first flip is always flipped.
+    OnLossOrFlipperChoice,
+}
+
+impl CoinFlipStop {
+    pub fn is_on_loss(&self) -> bool {
+        matches!(self, CoinFlipStop::OnLoss)
+    }
 }
 
 impl CoinFlipRun {
@@ -46417,11 +46587,18 @@ impl CoinFlipRun {
         )
     }
 
+    /// CR 705.2: the run "flip a coin until you lose a flip".
+    pub fn until_loss() -> Self {
+        CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLoss,
+        }
+    }
+
     /// The flip count of an `Exactly` run; `UntilLoss` has no count.
     pub fn count_expr(&self) -> Option<&QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss => None,
+            CoinFlipRun::UntilLoss { .. } => None,
         }
     }
 
@@ -46429,7 +46606,7 @@ impl CoinFlipRun {
     pub fn count_expr_mut(&mut self) -> Option<&mut QuantityExpr> {
         match self {
             CoinFlipRun::Exactly { count } => Some(count),
-            CoinFlipRun::UntilLoss => None,
+            CoinFlipRun::UntilLoss { .. } => None,
         }
     }
 
@@ -48398,12 +48575,50 @@ impl QuantityModification {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ManaModification {
-    /// CR 614.1a: Replace with a specific mana type regardless of what was produced.
-    /// e.g., Contamination ("produces {B} instead"), Pale Moon ("produces colorless instead").
-    ReplaceWith { mana_type: ManaType },
+    /// CR 614.1a: Replace the produced mana `replaces` names with a specific
+    /// mana type. e.g., Contamination ("produces {B} instead of any other
+    /// type"), Pale Moon ("produces colorless mana instead").
+    ReplaceWith {
+        mana_type: ManaType,
+        #[serde(default, skip_serializing_if = "ReplacedMana::is_any_type")]
+        replaces: ReplacedMana,
+    },
+    /// CR 608.2d + CR 614.1a: "produce mana of the chosen color instead" (Hall of
+    /// Gemstone) — the color chosen earlier in the same resolution. The
+    /// installing resolution freezes it into `ReplaceWith`; until then it
+    /// produces no change.
+    ReplaceWithChosenColor { replaces: ReplacedMana },
     /// CR 106.12b + CR 614.1a: Multiply the amount of mana produced while
     /// preserving its type and restrictions.
     Multiply { factor: u32 },
+}
+
+/// CR 106.1a + CR 106.1b: which produced mana a type-rewriting mana replacement
+/// changes. "Instead of any other type" rewrites every type, colorless
+/// included; "instead of any other color" rewrites only colored mana, so
+/// colorless mana is unaffected (Hall of Gemstone ruling).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum ReplacedMana {
+    /// "instead of any other type" — all six types of mana (CR 106.1b).
+    #[default]
+    AnyType,
+    /// "instead of any other color" — the five colors of mana (CR 106.1a).
+    AnyColor,
+}
+
+impl ReplacedMana {
+    pub fn is_any_type(&self) -> bool {
+        matches!(self, Self::AnyType)
+    }
+
+    /// Whether mana of `mana_type` is rewritten.
+    pub fn covers(self, mana_type: ManaType) -> bool {
+        match self {
+            Self::AnyType => true,
+            Self::AnyColor => mana_type != ManaType::Colorless,
+        }
+    }
 }
 
 /// CR 106.12b + CR 614.1a: Event scope for mana-production replacements.
@@ -53105,6 +53320,7 @@ mod tests {
             expiry: None,
         };
         let die = Effect::RollDie {
+            ignore: None,
             count: fixed(61),
             sides: 20,
             modifier: Some(DieRollModifier::Subtract { value: fixed(62) }),
@@ -59916,6 +60132,7 @@ mod created_referent_classification_tests {
                 kind: ChooseOneOfKind::Ordinary,
             },
             Effect::RollDie {
+                ignore: None,
                 count: QuantityExpr::Fixed { value: 1 },
                 sides: 6,
                 results: vec![DieResultBranch {
@@ -59940,7 +60157,7 @@ mod created_referent_classification_tests {
                 flipper: TargetFilter::Controller,
             },
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(boxed()),
                 lose_effect: None,
                 flipper: TargetFilter::Controller,

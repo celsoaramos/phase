@@ -8584,6 +8584,17 @@ fn resolve_relation_subject(
         {
             Some(CombatRelationSubject::AnaphoricTarget)
         }
+        // CR 509.3c + CR 608.2k: under a bare "becomes blocked" condition whose
+        // "it" is pinned to the unannounced event subject, "blocking it" names
+        // the creatures blocking that attacker (Trailblazer's Torch), the same
+        // reading the "for each creature blocking it" count takes.
+        CombatRelationSubjectWord::Pronoun
+            if kind == CombatClauseKind::Pairing
+                && ctx.blocking_it_subject()
+                    == crate::parser::oracle_ir::context::BlockItSubject::EventSubject =>
+        {
+            Some(CombatRelationSubject::EventParentTarget)
+        }
         CombatRelationSubjectWord::Pronoun => {
             bare_pronoun_names_ability_source(ctx).then_some(CombatRelationSubject::Source)
         }
@@ -8655,11 +8666,21 @@ fn parse_combat_relation_suffix(text: &str, ctx: &ParseContext) -> Option<(Filte
     )
     .parse(text)
     {
-        return matches!(
-            resolve_relation_subject(word, CombatClauseKind::Pairing, ctx)?,
-            CombatRelationSubject::Source
-        )
-        .then(|| (FilterProp::BlockingSource, text.len() - rest.len()));
+        let prop = match resolve_relation_subject(word, CombatClauseKind::Pairing, ctx)? {
+            CombatRelationSubject::Source => FilterProp::BlockingSource,
+            // CR 509.1g: the candidates currently blocking the event's attacker.
+            CombatRelationSubject::EventParentTarget => FilterProp::CombatRelation {
+                relation: CombatRelation::BlockPairing {
+                    direction: BlockPairDirection::CandidateIsBlocker,
+                    scope: None,
+                },
+                subject: CombatRelationSubject::EventParentTarget,
+            },
+            CombatRelationSubject::ParentTarget | CombatRelationSubject::AnaphoricTarget => {
+                return None
+            }
+        };
+        return Some((prop, text.len() - rest.len()));
     }
     let (rest, (form, word)) = preceded(tag(" "), parse_block_pairing_clause)
         .parse(text)

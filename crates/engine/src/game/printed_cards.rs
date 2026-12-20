@@ -5952,7 +5952,7 @@ mod tests {
                 "flips_lose",
             ),
             (
-                crate::types::ability::CoinFlipRun::UntilLoss,
+                crate::types::ability::CoinFlipRun::until_loss(),
                 "until_loss_win",
                 "until_loss_lose",
             ),
@@ -5980,6 +5980,7 @@ mod tests {
                 effect: Box::new(conjure_ability("roll", Zone::Hand)),
             }],
             modifier: None,
+            ignore: None,
         };
         walk_effect(&roll, &mut names);
 

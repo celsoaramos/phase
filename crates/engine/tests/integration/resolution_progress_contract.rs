@@ -61,6 +61,7 @@ fn roll(count: i32, branch: Option<AbilityDefinition>) -> AbilityDefinition {
                 effect: Box::new(effect),
             })
             .collect(),
+        ignore: None,
     })
 }
 

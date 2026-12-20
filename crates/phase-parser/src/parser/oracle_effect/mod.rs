@@ -10,6 +10,7 @@ pub mod mana;
 pub(crate) mod meld;
 pub(crate) mod mf_dice;
 pub(crate) mod mf_draw_grant;
+pub(crate) mod mf_pay_x_cap;
 mod multi_target_list;
 mod per_opponent_choice;
 mod search;
@@ -3086,6 +3087,14 @@ fn definition_reads_player_chosen_number(def: &AbilityDefinition) -> bool {
     if found {
         return true;
     }
+    // CR 607.2d + CR 608.2c: an object filter compared against the chosen number
+    // ("destroy all creatures with power greater than or equal to the chosen
+    // number" — Expel the Interlopers; Void's "mana value equal to that number")
+    // reads it off the resolving source. Unpersisted, the read found no number
+    // and compared against 0, so every creature was destroyed.
+    if effect_filter_reads_chosen_number(&def.effect) {
+        return true;
+    }
     // CR 120.3: `DamageEachPlayer`'s recipient set is a `PlayerFilter` rather
     // than a quantity, so it is not reached by `for_each_quantity_expr`.
     if let Effect::DamageEachPlayer { player_filter, .. } = def.effect.as_ref() {
@@ -3131,6 +3140,39 @@ fn definition_reads_player_chosen_number(def: &AbilityDefinition) -> bool {
             .else_ability
             .as_deref()
             .is_some_and(definition_reads_player_chosen_number)
+}
+
+/// The effect's object filter — the announced target or a mass selection —
+/// compares a characteristic against `QuantityRef::ChosenNumber`.
+fn effect_filter_reads_chosen_number(effect: &Effect) -> bool {
+    let filter = match effect {
+        Effect::DestroyAll { target, .. } | Effect::DamageAll { target, .. } => Some(target),
+        other => crate::types::ability::extract_target_filter_from_effect(other),
+    };
+    filter.is_some_and(filter_reads_chosen_number)
+}
+
+fn filter_reads_chosen_number(filter: &TargetFilter) -> bool {
+    let reads = |expr: &QuantityExpr| {
+        matches!(
+            expr,
+            QuantityExpr::Ref {
+                qty: QuantityRef::ChosenNumber
+            }
+        )
+    };
+    match filter {
+        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
+            FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => reads(value),
+            FilterProp::Counters { count, .. } => reads(count),
+            _ => false,
+        }),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(filter_reads_chosen_number)
+        }
+        TargetFilter::Not { filter } => filter_reads_chosen_number(filter),
+        _ => false,
+    }
 }
 
 /// CR 608.2c: Does this condition read a secretly-chosen number? Recurses
@@ -4482,6 +4524,31 @@ fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
     })
 }
 
+/// CR 603.7 + CR 606.3: "<A> spell, cast a[n] <B> spell, or activate a loyalty
+/// ability" — the payload of Repeated Reverberation's "when you next cast …"
+/// condition (the opening "cast a[n] " is already consumed). Each spell leg goes
+/// through the shared `extract_when_next_spell_filter`; the two fold into one
+/// `Or`. Anything else declines.
+fn try_parse_when_next_spell_pair_or_loyalty(fragment: &str) -> Option<TargetFilter> {
+    let parsed: nom::IResult<&str, (&str, &str), OracleError<'_>> = (
+        terminated(take_until(", cast a"), tag(", cast ")),
+        preceded(
+            alt((tag("an "), tag("a "))),
+            terminated(
+                take_until(", or activate a loyalty ability"),
+                (tag(", or activate a loyalty ability"), eof),
+            ),
+        ),
+    )
+        .parse(fragment.trim());
+    let (_, (first, second)) = parsed.ok()?;
+    let first = extract_when_next_spell_filter(first)?;
+    let second = extract_when_next_spell_filter(second)?;
+    Some(TargetFilter::Or {
+        filters: vec![first, second],
+    })
+}
+
 /// CR 603.7: Parse a disjunctive delayed-trigger condition of the form
 /// "cast a <spell-qualifier> or activate an ability <activation-qualifier>".
 /// The disjunction is located by the detector shared with the printed
@@ -4574,14 +4641,14 @@ fn build_when_next_delayed_trigger(
     valid_card: TargetFilter,
     event_player: Option<TargetFilter>,
     inner: AbilityDefinition,
-    or_branch: Option<(crate::types::triggers::TriggerMode, TargetFilter)>,
+    or_branch: Option<(crate::types::triggers::TriggerMode, Option<TargetFilter>)>,
 ) -> ParsedEffectClause {
     let mut trigger_def = crate::types::ability::TriggerDefinition::new(mode);
     trigger_def.valid_card = Some(valid_card);
     trigger_def.valid_target = event_player.clone();
     let or_trigger = or_branch.map(|(or_mode, or_filter)| {
         let mut alt = crate::types::ability::TriggerDefinition::new(or_mode);
-        alt.valid_card = Some(or_filter);
+        alt.valid_card = or_filter;
         alt.valid_target = event_player;
         Box::new(alt)
     });
@@ -4973,7 +5040,26 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
             spell_filter,
             Some(TargetFilter::Controller),
             inner,
-            Some((TriggerMode::AbilityActivated, ability_filter)),
+            Some((TriggerMode::AbilityActivated, Some(ability_filter))),
+        );
+        clause.history = history;
+        clause.head_text = Some(tp.original[..tp.original.len() - effect_text.len()].to_string());
+        return Some(clause);
+    }
+
+    // CR 603.7 + CR 606.3: "when you next cast an instant spell, cast a sorcery
+    // spell, or activate a loyalty ability this turn" (Repeated Reverberation) —
+    // two spell legs folded into one SpellCast filter plus a loyalty-activation
+    // alternative. Without this arm the whole line fell through to a printed
+    // trigger with `TriggerMode::Unknown` and the spell did nothing.
+    if let Some(spell_filter) = try_parse_when_next_spell_pair_or_loyalty(condition_fragment) {
+        let mut clause = build_when_next_delayed_trigger(
+            TriggerMode::SpellCast,
+            spell_filter,
+            Some(TargetFilter::Controller),
+            inner,
+            // Any loyalty ability: no object qualifier on the activation leg.
+            Some((TriggerMode::LoyaltyAbilityActivated, None)),
         );
         clause.history = history;
         clause.head_text = Some(tp.original[..tp.original.len() - effect_text.len()].to_string());
@@ -5078,6 +5164,38 @@ fn lift_generic_effect_parent_target_to_triggering_source_in_ability(
     }
 }
 
+/// CR 602.2b + CR 603.7: "when you next activate <ability> this turn by spending
+/// N or more mana to activate it, <effect>" (Dynaheir, Invoker Adept) — the
+/// payment threshold sits between "this turn" and the effect. Returns the
+/// condition text before "this turn", the effect text, and the threshold as a
+/// trigger condition over the mana spent on the triggering activation.
+#[inline(never)]
+fn split_when_next_activation_payment(
+    tp: TextPair<'_>,
+) -> Option<(TextPair<'_>, TextPair<'_>, Option<TriggerCondition>)> {
+    let (before, rest) = tp.split_around(" this turn by spending ")?;
+    let (remaining, (minimum, _)) = (
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" or more mana to activate it, "),
+    )
+        .parse(rest.lower)
+        .ok()?;
+    let (_, after) = rest.split_at(rest.lower.len() - remaining.len());
+    let condition = TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ManaSpentToCast {
+                scope: crate::types::ability::CastManaObjectScope::TriggeringActivation,
+                metric: crate::types::ability::CastManaSpentMetric::Total,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(minimum).ok()?,
+        },
+    };
+    Some((before, after, Some(condition)))
+}
+
 /// CR 603.7: Parse a generic non-cast "when you next <condition> this turn,
 /// <effect>" one-shot delayed trigger. Delegates condition recognition to the
 /// shared trigger-condition parser (`parse_trigger_condition`) so the whole
@@ -5094,7 +5212,10 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
     // The condition is bounded by " this turn, " — the same delimiter the
     // spell-cast arm uses. Everything between "when you next " and the
     // delimiter is the matchable trigger condition.
-    let (before_this_turn, after) = tp.rsplit_around(" this turn, ")?;
+    let (before_this_turn, after, payment_condition) = match tp.rsplit_around(" this turn, ") {
+        Some((before, after)) => (before, after, None),
+        None => split_when_next_activation_payment(tp)?,
+    };
     // Consume the "when you next " prefix with the combinator; the remainder is
     // the bare trigger condition (e.g. "attack").
     let (condition_text, _) = tag::<_, _, OracleError<'_>>("when you next ")
@@ -5135,6 +5256,19 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         return None;
     }
     trigger_def.execute = None;
+    if let Some(payment) = payment_condition {
+        // The payment threshold names the activation, so it only rides an
+        // activation event.
+        if !matches!(mode, crate::types::triggers::TriggerMode::AbilityActivated) {
+            return None;
+        }
+        trigger_def.condition = Some(match trigger_def.condition.take() {
+            Some(existing) => TriggerCondition::And {
+                conditions: vec![existing, payment],
+            },
+            None => payment,
+        });
+    }
 
     let inner_lowered = parse_nested_effect_chain_with_damage_context_and_provenance(
         after.original,
@@ -5915,6 +6049,77 @@ fn parse_token_creation_replacement_effect(lower: &str) -> Option<Effect> {
 
     Some(Effect::AddTargetReplacement {
         replacement: Box::new(def),
+        target: TargetFilter::None,
+    })
+}
+
+/// Whole-clause effects routed ahead of the generic clause dispatch: the
+/// replacement-installing clauses a resolving ability can carry without a target
+/// — token creation (Kaya, Geist Hunter) and mana production (Hall of Gemstone)
+/// — and the "~ has no effect" marker (Fiery Gambit). One dispatch entry keeps
+/// the clause dispatcher's frame unchanged.
+#[inline(never)]
+fn parse_floating_replacement_effect(lower: &str) -> Option<Effect> {
+    parse_token_creation_replacement_effect(lower)
+        .or_else(|| parse_land_mana_rewrite_effect(lower))
+        .or_else(|| parse_source_has_no_effect(lower))
+}
+
+/// The gap name `parse_source_has_no_effect` emits; the `apply_source_no_effect_gates`
+/// post-pass in `oracle.rs` folds a conditional one into the instructions after it.
+pub(crate) const SOURCE_NO_EFFECT_GAP: &str = "source_has_no_effect";
+
+/// CR 608.2c: "~ has no effect" / "this spell has no effect" — headed by a
+/// condition ("If you lose a flip, Fiery Gambit has no effect"), none of the
+/// spell's other instructions are followed when the condition holds. The clause
+/// itself does nothing; it is a marker that the post-pass turns into a negated
+/// gate on every instruction that follows it.
+fn parse_source_has_no_effect(lower: &str) -> Option<Effect> {
+    let text = lower.trim();
+    all_consuming((
+        alt((tag::<_, _, OracleError<'_>>("~"), tag("this spell"))),
+        tag(" has no effect"),
+        opt(tag(".")),
+    ))
+    .parse(text)
+    .ok()?;
+    Some(Effect::unimplemented(
+        SOURCE_NO_EFFECT_GAP,
+        text.to_string(),
+    ))
+}
+
+/// CR 106.12 + CR 614.1a: "lands tapped for mana produce mana of the chosen
+/// color instead of any other color" (Hall of Gemstone) — a floating
+/// mana-production replacement over every land's tapped-for-mana production.
+/// "Instead of any other color" rewrites only colored mana (CR 106.1a), so
+/// colorless mana is unaffected; "instead of any other type" rewrites every type
+/// (CR 106.1b). The chosen color is the one chosen earlier in this resolution,
+/// frozen when the replacement is installed. The clause's "until end of turn"
+/// is the ability's duration, which the install stamps as the expiry.
+fn parse_land_mana_rewrite_effect(lower: &str) -> Option<Effect> {
+    use crate::types::ability::{ManaModification, ManaReplacementScope, ReplacedMana};
+    let (rest, (_, _, replaces, _)) = (
+        tag::<_, _, OracleError<'_>>("lands tapped for mana produce "),
+        tag("mana of the chosen color instead of any other "),
+        alt((
+            value(ReplacedMana::AnyColor, tag("color")),
+            value(ReplacedMana::AnyType, tag("type")),
+        )),
+        opt(tag(".")),
+    )
+        .parse(lower.trim())
+        .ok()?;
+    if !rest.is_empty() {
+        return None;
+    }
+    let replacement = ReplacementDefinition::new(ReplacementEvent::ProduceMana)
+        .mana_modification(ManaModification::ReplaceWithChosenColor { replaces })
+        .mana_replacement_scope(ManaReplacementScope::TappedForMana)
+        .valid_card(TargetFilter::Typed(TypedFilter::land()))
+        .description(lower.trim().to_string());
+    Some(Effect::AddTargetReplacement {
+        replacement: Box::new(replacement),
         target: TargetFilter::None,
     })
 }
@@ -15627,7 +15832,10 @@ fn parse_effect_clause_inner_with_damage_context(
     // (Kaya, Geist Hunter −2) installs a floating until-EOT token-creation
     // replacement. Routed here beside the other replacement-installing effect
     // helpers, before the generic clause dispatch / Unimplemented fallback.
-    if let Some(effect) = parse_token_creation_replacement_effect(&lower) {
+    // CR 614.1a + CR 106.1a: Hall of Gemstone's "Until end of turn, lands tapped
+    // for mana produce mana of the chosen color instead of any other color"
+    // installs a floating mana-production replacement the same way.
+    if let Some(effect) = parse_floating_replacement_effect(&lower) {
         return parsed_clause(effect);
     }
     // CR 614.1a + CR 614.12 + CR 707.2: Mystic Reflection-style resolving-spell
@@ -19729,6 +19937,10 @@ fn try_parse_skip_next_step(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEf
         }
     }
 
+    if let Some(clause) = try_parse_skip_each_chosen_unit_this_turn(tp) {
+        return Some(clause);
+    }
+
     if let Some((target, after_verb_orig)) = nom_on_lower(tp.original, tp.lower, |input| {
         alt((
             value(
@@ -19817,6 +20029,48 @@ fn try_parse_skip_next_step(tp: TextPair, ctx: &ParseContext) -> Option<ParsedEf
         count: QuantityExpr::Fixed { value: 1 },
         scope,
     }))
+}
+
+/// The gap name of "[that|the] player skips each instance of the chosen step or
+/// phase this turn" before the preceding labeled choice binds it
+/// (`expand_chosen_unit_skips` in `oracle.rs`). It stays a gap when no labeled
+/// choice of steps and phases precedes it.
+pub(crate) const CHOSEN_UNIT_SKIP_GAP: &str = "chosen_step_or_phase_skip";
+
+/// CR 614.10 + CR 500.11: "[that|the] player skips each instance of the chosen
+/// step or phase this turn" (Fatespinner). Which step or phase is the label a
+/// preceding "chooses A, B, or C" picked, so the clause is held as the
+/// [`CHOSEN_UNIT_SKIP_GAP`] gap until the chain's labeled choice expands it into
+/// one label-gated `SkipScope::ThisTurn` skip per option.
+#[inline(never)]
+fn try_parse_skip_each_chosen_unit_this_turn(tp: TextPair) -> Option<ParsedEffectClause> {
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("that player skips "),
+            tag("the player skips "),
+        )),
+        tag("each instance of the chosen step or phase this turn"),
+        opt(tag(".")),
+    )
+        .parse(tp.lower.trim())
+        .ok()?;
+    rest.is_empty().then(|| {
+        parsed_clause(Effect::unimplemented(
+            CHOSEN_UNIT_SKIP_GAP,
+            tp.original.trim(),
+        ))
+    })
+}
+
+/// CR 500.11 + CR 505.1: a labeled choice's option naming a step or phase a
+/// player can skip — the one-shot step names plus "main phase" (CR 505.1: both
+/// main phases are "the main phase").
+pub(crate) fn parse_chosen_skip_unit_label(input: &str) -> OracleResult<'_, StepSkipTarget> {
+    alt((
+        parse_skip_step_name,
+        value(StepSkipTarget::MainPhase, tag("main phase")),
+    ))
+    .parse(input)
 }
 
 fn parse_skip_step_name(input: &str) -> OracleResult<'_, StepSkipTarget> {
@@ -20207,7 +20461,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::DistinctColorsAmong { .. }
         | QuantityRef::DistinctCounterKindsAmong { .. }
         | QuantityRef::VoteCount { .. }
-        | QuantityRef::DieRollResults { .. } => false,
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon => false,
     }
 }
 
@@ -30364,6 +30618,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::PreviousEffectAmount { .. }
             | QuantityRef::PreviousEffectCount
             | QuantityRef::DieRollResults { .. }
+            | QuantityRef::CoinFlipsWon
             | QuantityRef::LifeLost { .. }
             | QuantityRef::PartySize { .. }
             | QuantityRef::UnspentMana { .. }
@@ -37886,7 +38141,25 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
         .is_some()
     }
 
+    /// "each of those creatures" / "each of the chosen creatures".
+    fn reads_plural_group_anaphor(text: &str) -> bool {
+        let lower = text.to_ascii_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |input| {
+            let (input, _) = alt((tag("those "), tag("the chosen "))).parse(input)?;
+            let (input, _) = alt((
+                tag("artifacts"),
+                tag("creatures"),
+                tag("lands"),
+                tag("permanents"),
+            ))
+            .parse(input)?;
+            Ok((input, ()))
+        })
+        .is_some()
+    }
+
     let mut nearest_declaration = None;
+    let mut nearest_is_target_only = false;
     let mut graveyard_declaration = None;
     for clause in clauses.iter_mut() {
         if let Some((group, per_player_fanout)) = nearest_declaration {
@@ -37900,6 +38173,44 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
                 && reads_plural_chosen_object(clause.source.fragment().unwrap_or_default());
             if reads_group {
                 clause.reads_chosen_clause = Some(group);
+            }
+            // CR 608.2c + CR 115.1: "deals X damage to each of those creatures"
+            // (Shellshock) after a per-opponent "choose up to one target creature
+            // that player controls" names exactly the announced group. The damage
+            // clause lowered to a mass `DamageAll` over an unbound tracked set, so
+            // no creature was ever hit; bind it to the group's targets.
+            if nearest_is_target_only && clause.reads_chosen_clause.is_none() {
+                let fragment = clause.source.fragment().unwrap_or_default();
+                if let Effect::DamageAll {
+                    amount,
+                    target,
+                    player_filter: None,
+                    damage_source,
+                } = &clause.parsed.effect
+                {
+                    // Only the unbound tracked-set shape. Mega Flare's "each of the
+                    // chosen creatures" lowers to an empty `Typed` behind a kicker
+                    // head, and rebinding it breaks that chain's slot assignment —
+                    // left for a separate fix.
+                    let unbound = matches!(
+                        target,
+                        TargetFilter::TrackedSet {
+                            id: TrackedSetId(0),
+                        }
+                    );
+                    if unbound && reads_plural_group_anaphor(fragment) {
+                        // `DamageAll` never concretizes a parent leg (its mixed
+                        // player/object population), so the group reader is a
+                        // `DealDamage` to each of the group's targets.
+                        clause.parsed.effect = Effect::DealDamage {
+                            amount: amount.clone(),
+                            target: TargetFilter::ParentTarget,
+                            damage_source: *damage_source,
+                            excess: None,
+                        };
+                        clause.reads_chosen_clause = Some(group);
+                    }
+                }
             }
         }
         // CR 608.2c: "those cards" names the preceding chosen cards unless
@@ -37953,6 +38264,7 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
                     })
                 );
             nearest_declaration = Some((group, per_player_fanout));
+            nearest_is_target_only = matches!(clause.parsed.effect, Effect::TargetOnly { .. });
             graveyard_declaration = match &clause.parsed.effect {
                 Effect::TargetOnly { target }
                     if clause.declared_target_choice_timing.unwrap_or_default()
@@ -40158,11 +40470,10 @@ fn lower_subject_predicate_ast_body(
             }
             // CR 509.3c + CR 120.1: under a bare "becomes blocked" condition
             // "it" names the blocked attacker (`ParentTarget`, pinned by
-            // `trigger_object_pronoun_ref_for_condition`). `DamageSource` has no
-            // value naming that attacker, so "it deals N damage" would be dealt
-            // by the ability's source. Fail it closed instead.
+            // `trigger_object_pronoun_ref_for_condition`); that attacker deals
+            // the damage (`DamageSource::BlockedAttacker`).
             if subject_is_unbindable_damage_source(&subject, &clause.effect, ctx) {
-                return unbindable_damage_source_clause(original_clause);
+                return blocked_attacker_damage_clause(clause, original_clause, ctx);
             }
             // CR 608.2c: Inject the subject's target into targeted effects that were
             // parsed via the imperative path (connive, phase out, force block, suspect).
@@ -41478,6 +41789,43 @@ fn subject_is_unbindable_damage_source(
         )
 }
 
+/// CR 509.3c + CR 120.1: "it deals N damage" under a bare "becomes blocked"
+/// condition is dealt by the blocked attacker. Only a fixed amount is bound: an
+/// amount that reads an object ("damage equal to its power", Laccolith Rig)
+/// would read the event's object through a scope that names the blocker, so it
+/// stays an honest gap.
+#[inline(never)]
+fn blocked_attacker_damage_clause(
+    mut clause: ParsedEffectClause,
+    original_clause: &str,
+    ctx: &ParseContext,
+) -> ParsedEffectClause {
+    let fixed_amount = match &clause.effect {
+        Effect::DealDamage { amount, .. }
+        | Effect::DamageAll { amount, .. }
+        | Effect::DamageEachPlayer { amount, .. } => {
+            matches!(amount, QuantityExpr::Fixed { .. })
+        }
+        _ => false,
+    };
+    // CR 608.2h: an earlier instruction in the chain may move the attacker
+    // first ("sacrifice it. If you do, it deals 4 damage to each creature
+    // blocking it", Ib Halfheart); the blockers it had then are last known
+    // information this binding does not read, so that shape stays a gap.
+    if !fixed_amount || ctx.chain_prior_publishers != ChainPriorPublishers::Absent {
+        return unbindable_damage_source_clause(original_clause);
+    }
+    match &mut clause.effect {
+        Effect::DealDamage { damage_source, .. }
+        | Effect::DamageAll { damage_source, .. }
+        | Effect::DamageEachPlayer { damage_source, .. } => {
+            *damage_source = Some(DamageSource::BlockedAttacker);
+        }
+        _ => {}
+    }
+    clause
+}
+
 fn unbindable_damage_source_clause(original_clause: &str) -> ParsedEffectClause {
     parsed_clause(Effect::unimplemented(
         "blocked_attacker_damage_source",
@@ -42642,6 +42990,10 @@ fn inject_subject_target(effect: &mut Effect, subject: &SubjectPhraseAst, origin
         Effect::Choose { chooser, .. } if *chooser == ControllerRef::You => {
             match &subject_filter {
                 TargetFilter::TriggeringPlayer => *chooser = ControllerRef::TriggeringPlayer,
+                // CR 608.2c: "at the beginning of each opponent's upkeep, that
+                // player chooses …" — the player whose step it is, which a
+                // phase trigger binds as the ability's scoped player.
+                TargetFilter::ScopedPlayer => *chooser = ControllerRef::ScopedPlayer,
                 TargetFilter::DeclaredPlayer { group } => {
                     *chooser = ControllerRef::DeclaredPlayer { group: *group }
                 }
@@ -58872,7 +59224,7 @@ fn parse_effect_chain_ir_body(
                 [chunk, next],
                 normalized_text,
                 starting_with.as_ref(),
-                chunk_idx + 2 == chunks.len(),
+                &chunks[chunk_idx + 2..],
                 ctx,
             ) {
                 swallowed_chunk_indices.push(chunk_idx + 1);

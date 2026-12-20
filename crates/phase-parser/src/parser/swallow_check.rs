@@ -3510,6 +3510,7 @@ fn dynamic_markers_are_all_recorded_unrecognized(
 fn ward_power_life_payments(cost: &WardCost) -> usize {
     match cost {
         WardCost::PayLifeEqualToPower => 1,
+        WardCost::ManaDynamic { .. } => 0,
         WardCost::Mana(_)
         | WardCost::PayLife(_)
         | WardCost::Blight(_)
@@ -4640,8 +4641,22 @@ fn def_tree_co_scoped_parent_target_iteration_count(
             1 + iteration_count_below(def, pop, None)
                 + iteration_count_below(consumer, pop, consumer.sub_ability.as_deref())
         }
+        // CR 608.2c: one printed iteration can also be a single def scoped to
+        // `pop` whose instruction names the iterated player itself ("for each
+        // player, ~ deals 1 damage to that player" — Lim-Dûl's Hex).
+        None if scoped_player_iteration(def, pop) => {
+            1 + iteration_count_below(def, pop, def.sub_ability.as_deref())
+        }
         None => iteration_count_below(def, pop, def.sub_ability.as_deref()),
     }
+}
+
+/// CR 608.2c: `def` is scoped to `pop` and acts on the iterated player
+/// (`ScopedPlayer`), so it realises one printed "For each <population>,"
+/// iteration on its own.
+fn scoped_player_iteration(def: &AbilityDefinition, pop: &PlayerFilter) -> bool {
+    def.player_scope.as_ref() == Some(pop)
+        && matches!(def.effect.target_filter(), Some(TargetFilter::ScopedPlayer))
 }
 
 /// CR 608.2c: the number of distinct printed per-player iterations of `pop`
@@ -6374,7 +6389,8 @@ fn detect_condition_if(
         return;
     }
     // CR 508.1d / CR 509.1c / CR 506.6: must-attack / must-block / must-be-blocked "if
-    // able" riders are static-mode constraints, not conditional gates.
+    // able" riders are static-mode constraints, not conditional gates. CR 508.1d:
+    // `MustAttackIfControllerAttacks` IS the "if a creature … attacks" condition.
     // CR 117.3a: TopOfLibraryCastPermission with `alt_cost` IS the "if you cast a spell
     // this way, pay X" gate (Bolas's Citadel).
     // CR 113.6 + CR 601.2a: Evelyn's "... if it was exiled by an ability you controlled"
@@ -6385,6 +6401,7 @@ fn detect_condition_if(
             m,
             StaticMode::MustAttack
                 | StaticMode::MustAttackDefender { .. }
+                | StaticMode::MustAttackIfControllerAttacks
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }
@@ -14046,6 +14063,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
                         effect: Box::new(branch),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             )
         }
@@ -14271,6 +14289,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     #[test]
     fn mana_spend_grant_without_optional_ability_is_not_optional() {
         let grant = ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(AbilityDefinition::new(
                 AbilityKind::Spell,

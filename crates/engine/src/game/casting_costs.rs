@@ -12216,6 +12216,69 @@ fn bind_spell_mana_value(amount: &QuantityExpr, spell_mana_value: u32) -> Quanti
     }
 }
 
+/// CR 602.2b + CR 603.3: "When you spend this mana to cast a spell or activate an
+/// ability, …" (Sunken Palace). The activation that spent the mana is now on the
+/// stack as `entry_id`; each rider whose filter matches it is queued for the same
+/// deferred placement the cast-side spend triggers use, with the activation's own
+/// `AbilityActivated` event as its trigger event, so "that spell or ability" names
+/// this stack object.
+fn fire_activation_spend_triggers(
+    state: &mut GameState,
+    player: PlayerId,
+    entry_id: ObjectId,
+    spend_triggers: Vec<crate::types::ability::ActivationSpendTrigger>,
+    events: &[GameEvent],
+) {
+    if spend_triggers.is_empty() {
+        return;
+    }
+    let trigger_event = events
+        .iter()
+        .rev()
+        .find(|event| {
+            matches!(
+                event,
+                GameEvent::AbilityActivated {
+                    stack_entry: Some(id),
+                    ..
+                } if *id == entry_id
+            )
+        })
+        .cloned();
+    for rider in spend_triggers {
+        let filter_ctx =
+            super::filter::FilterContext::from_source_with_controller(rider.source_id, player);
+        if !super::filter::matches_stack_target_filter(state, entry_id, &rider.filter, &filter_ctx)
+        {
+            continue;
+        }
+        let timestamp = state.next_timestamp() as u32;
+        let resolved =
+            super::ability_utils::build_resolved_from_def(&rider.ability, rider.source_id, player);
+        super::triggers::defer_pending_trigger(
+            state,
+            super::triggers::PendingTrigger {
+                source_id: rider.source_id,
+                controller: player,
+                condition: None,
+                ability: Box::new(resolved),
+                timestamp,
+                target_constraints: Vec::new(),
+                distribute: None,
+                trigger_event: trigger_event.clone(),
+                modal: None,
+                mode_abilities: vec![],
+                description: rider.ability.description.clone(),
+                may_trigger_origin: None,
+                subject_match_count: None,
+                damage_total: None,
+                die_result: None,
+                provenance: None,
+            },
+        );
+    }
+}
+
 /// Final step: create stack entry and record activation.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn push_ability_entry(
@@ -12259,9 +12322,11 @@ pub(super) fn push_ability_entry(
     // still sits unresolved on the stack cannot corrupt what THIS instance
     // observed. The latch is cleared immediately after, so it never appears
     // to hold a stale value between activations.
+    let mut spend_triggers = Vec::new();
     if let Some(obj) = state.objects.get_mut(&source_id) {
         if !obj.mana_spent_to_activate.is_empty() {
-            let spend = std::mem::take(&mut obj.mana_spent_to_activate);
+            let mut spend = std::mem::take(&mut obj.mana_spent_to_activate);
+            spend_triggers = std::mem::take(&mut spend.spend_triggers);
             let payment = NotedManaPayment {
                 types: spend.types,
                 mana_spent_source_snapshots: spend.mana_spent_source_snapshots,
@@ -12309,6 +12374,7 @@ pub(super) fn push_ability_entry(
         record,
         events,
     );
+    fire_activation_spend_triggers(state, player, entry_id, spend_triggers, events);
     // CR 602.2b + CR 603.3b + CR 603.7b: the activation transaction owns its
     // cost-payment events' trigger batch, delayed triggers included (Earthbend's
     // dies-or-exiled return); the announcement authority commits it.

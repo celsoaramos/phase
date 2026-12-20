@@ -683,7 +683,10 @@ pub fn candidate_actions_exact(state: &GameState) -> Vec<CandidateAction> {
         // CR 107.1c: "you may repeat this process any number of times" — both
         // repeating and stopping are legitimate plays, so emit both for the
         // search to explore.
-        WaitingFor::RepeatDecision { player, .. } => vec![
+        // CR 705.2: "flip a coin until you lose a flip or choose to stop
+        // flipping" — flipping again and stopping are both legitimate plays.
+        WaitingFor::RepeatDecision { player, .. }
+        | WaitingFor::CoinFlipContinueChoice { player, .. } => vec![
             candidate(
                 GameAction::DecideOptionalEffect { accept: true },
                 TacticalClass::Selection,
@@ -4007,6 +4010,7 @@ pub fn candidate_actions_broad_with_probe(
         }
         | WaitingFor::RevealUntilKeptChoice { .. }
         | WaitingFor::RepeatDecision { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::LearnChoice { .. }
         | WaitingFor::TopOrBottomChoice { .. }
         | WaitingFor::ClashChooseOpponent { .. }

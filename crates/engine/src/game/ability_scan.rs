@@ -825,7 +825,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1189,7 +1193,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1208,7 +1216,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -2360,6 +2372,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             sides: _,
             results,
             modifier,
+            ignore: _,
         } => {
             let modifier = match modifier {
                 Some(DieRollModifier::Add { value } | DieRollModifier::Subtract { value }) => {
@@ -2382,7 +2395,7 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         } => {
             let flips = match flips {
                 CoinFlipRun::Exactly { count } => scan_quantity_expr(count, mode),
-                CoinFlipRun::UntilLoss => Axes::NONE,
+                CoinFlipRun::UntilLoss { .. } => Axes::NONE,
             };
             [win_effect, lose_effect].into_iter().flatten().fold(
                 Axes::CONSERVATIVE
@@ -3826,7 +3839,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         QuantityRef::PreviousEffectCount => Axes::NONE,
         // CR 706.4: reads this resolution's die-result list, a transient scalar
         // set like the previous-effect count; no resource or event axis.
-        QuantityRef::DieRollResults { .. } => Axes::NONE,
+        QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon => Axes::NONE,
         // `window` is bound and ignored on purpose: both windows read the same
         // per-player journal class (the this-turn counter or its turn-boundary
         // snapshot), so neither changes an axis. A new field forces a decision.
@@ -7471,6 +7484,7 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
         CountScope::RecipientController => Axes::NONE,
+        CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::All => Axes::NONE,
         CountScope::Opponents => Axes::NONE,
     }
@@ -8598,6 +8612,7 @@ fn scan_ward_cost(cost: &WardCost, mode: ScanMode) -> Axes<'_> {
         WardCost::Compound(costs) => costs
             .iter()
             .fold(Axes::NONE, |acc, cost| acc.or(scan_ward_cost(cost, mode))),
+        WardCost::ManaDynamic { quantity } => scan_quantity_expr(quantity, mode),
         WardCost::Mana(_)
         | WardCost::PayLife(_)
         | WardCost::PayLifeEqualToPower
@@ -9482,6 +9497,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -9508,6 +9524,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::CantUntap
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

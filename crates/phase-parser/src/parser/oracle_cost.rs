@@ -263,7 +263,7 @@ fn is_concrete_cost_leg(cost: &AbilityCost) -> bool {
 /// The revealed descriptor must name a chosen-attribute category (a creature
 /// type word or a category noun), not an arbitrary object, so this stays scoped
 /// to CR 607.2d linked reveals.
-fn is_reveal_chosen_attribute_noop(part: &str) -> bool {
+pub(crate) fn is_reveal_chosen_attribute_noop(part: &str) -> bool {
     type E<'a> = super::oracle_nom::error::OracleError<'a>;
     let lower = part.trim().trim_end_matches('.').to_lowercase();
     let Ok((mid, _)) = tag::<_, _, E<'_>>("reveal the ").parse(lower.as_str()) else {
@@ -288,6 +288,9 @@ fn is_reveal_chosen_attribute_noop(part: &str) -> bool {
             | "name"
             | "land type"
             | "basic land type"
+            // CR 607.2d: "Reveal the player you chose" (Stalking Leonin) —
+            // the secretly chosen opponent is a persisted chosen player.
+            | "player"
     ) || parse_creature_subtype(attr).is_some_and(|(_, len)| len == attr.len())
 }
 
@@ -295,9 +298,8 @@ fn parse_cost_components(text: &str, components: Vec<&str>, channel: CostChannel
     let parts = fixup_from_among_remove_counter_parts(components);
     // Drop no-op "reveal the <chosen attribute> you chose" components so the
     // remaining cost list is exactly the real costs (e.g. a single Sacrifice),
-    // never a Composite carrying a phantom reveal-Sacrifice. Keep the original
-    // parts if this would eliminate everything (defensive — never happens for a
-    // real cost line, which always has a paying component).
+    // never a Composite carrying a phantom reveal-Sacrifice. An all-reveal cost
+    // line is the empty composite below.
     // ponytail: filtered here rather than modeled as an AbilityCost::None
     // variant — dropping a part is a smaller diff than a new no-op cost arm.
     let filtered: Vec<String> = parts
@@ -305,7 +307,13 @@ fn parse_cost_components(text: &str, components: Vec<&str>, channel: CostChannel
         .filter(|p| !is_reveal_chosen_attribute_noop(p))
         .cloned()
         .collect();
-    let parts = if filtered.is_empty() { parts } else { filtered };
+    // CR 602.1 + CR 607.2d: a cost that is ONLY the linked reveal ("Reveal the
+    // player you chose: …" — Stalking Leonin) pays nothing else, so the
+    // activation's cost is the empty (already satisfied) composite.
+    if filtered.is_empty() && !parts.is_empty() {
+        return AbilityCost::Composite { costs: Vec::new() };
+    }
+    let parts = filtered;
     if parts.len() > 1 {
         let mut costs: Vec<AbilityCost> = parts
             .iter()

@@ -278,6 +278,9 @@
 //! (`die_results_this_resolution`, `Option<Box<Vec<i32>>>`, 8 B inline) came
 //! with boxing `pending_draw_step_teams` (24 B → 8 B, filled only while a
 //! shared-team draw step orders its seats): 16,912 B on x86_64 Linux.
+//! The "skips each instance of [a step or phase] this turn" record
+//! (`turn_unit_skips`, `Option<Box<Vec<TurnUnitSkip>>>`, 8 B inline) brings it
+//! to 16,920 B there.
 //!
 //! When one of these fires, re-run the measurement above and change the number
 //! deliberately — do not widen a ceiling to make a build pass.

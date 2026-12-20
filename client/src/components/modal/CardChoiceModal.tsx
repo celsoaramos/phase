@@ -65,6 +65,7 @@ import { ProliferateModal } from "./ProliferateModal.tsx";
 import { CategoryChoiceModal } from "./CategoryChoiceModal.tsx";
 import { EachPlayerCopyChosenModal } from "./EachPlayerCopyChosenModal.tsx";
 import {
+  CoinFlipContinueModal,
   CoinFlipKeepModal,
   DieKeepModal,
   DigModal,
@@ -243,6 +244,9 @@ export function CardChoiceModal() {
     case "CoinFlipKeepChoice":
       if (!canActForWaitingState) return null;
       return <CoinFlipKeepModal data={waitingFor.data} />;
+    case "CoinFlipContinueChoice":
+      if (!canActForWaitingState) return null;
+      return <CoinFlipContinueModal data={waitingFor.data} />;
     case "DieKeepChoice":
       if (!canActForWaitingState) return null;
       return <DieKeepModal data={waitingFor.data} />;

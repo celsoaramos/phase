@@ -15609,6 +15609,7 @@ mod entry_continuation_release_tests {
                 sides: 6,
                 results: Vec::new(),
                 modifier: None,
+                ignore: None,
             },
         )
         .sub_ability(rolled_placement())
@@ -16580,6 +16581,7 @@ mod entry_continuation_release_tests {
                 sides: 6,
                 results: Vec::new(),
                 modifier: None,
+                ignore: None,
             },
         );
         state.install_post_replacement_drain(

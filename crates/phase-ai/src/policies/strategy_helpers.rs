@@ -804,6 +804,11 @@ pub(crate) fn can_pay_ward_cost(
         WardCost::Mana(cost) | WardCost::Waterbend(cost) => {
             available_mana_after_spell(ctx) >= cost.mana_value()
         }
+        // CR 702.21b: X is read as the ward ability resolves; the current value
+        // is the AI's best estimate.
+        WardCost::ManaDynamic { quantity } => {
+            available_mana_after_spell(ctx) >= ward_dynamic_mana_value(ctx, quantity, warded)
+        }
         // CR 119.4: life may be paid only if the life total is at least the
         // amount. CR 704.5a: a player at 0 life loses, so the AI treats a payment
         // that would drop it to 0 as unaffordable — it leaves at least 1 life.
@@ -896,6 +901,23 @@ pub(crate) fn can_pay_ward_cost(
 
 /// CR 702.21a + CR 102.3: The ward cost the AI's spell or ability faces when it
 /// targets `warded` — none unless an opponent controls it.
+/// CR 702.21b: the current value of a "ward {X}" amount, read from the warded
+/// permanent's controller and the permanent itself, as the ward trigger reads
+/// it when it resolves.
+pub(crate) fn ward_dynamic_mana_value(
+    ctx: &PolicyContext<'_>,
+    quantity: &engine::types::ability::QuantityExpr,
+    warded: &GameObject,
+) -> u32 {
+    u32::try_from(engine::game::quantity::resolve_quantity(
+        ctx.state,
+        quantity,
+        warded.controller,
+        warded.id,
+    ))
+    .unwrap_or(0)
+}
+
 pub(crate) fn ward_cost_against_ai<'a>(
     ctx: &PolicyContext<'_>,
     warded: &'a GameObject,

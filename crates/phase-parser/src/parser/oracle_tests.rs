@@ -12631,7 +12631,10 @@ fn lapis_orb_mana_spend_trigger_folds_into_grant() {
         panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
     };
     assert_eq!(grants.len(), 1, "grants: {:?}", grants);
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     // CR 603.3: the trigger's EVENT filter — "a Dragon creature spell" — parsed by the
@@ -12928,7 +12931,10 @@ fn path_of_ancestry_full_parse_no_unimplemented() {
         "must stay a mana ability"
     );
     assert_eq!(grants.len(), 1, "grants: {grants:?}");
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     // CR 205.3m + CR 903.3: the commander-relational predicate is an OBJECT filter
@@ -33867,7 +33873,10 @@ fn gilanra_mana_value_spend_trigger_survives_the_retype() {
         panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
     };
     assert_eq!(grants.len(), 1, "grants: {grants:?}");
-    let ManaSpellGrant::TriggerOnSpend { filter, ability } = &grants[0] else {
+    let ManaSpellGrant::TriggerOnSpend {
+        filter, ability, ..
+    } = &grants[0]
+    else {
         panic!("expected TriggerOnSpend, got {:?}", grants[0]);
     };
     assert!(
@@ -37192,7 +37201,7 @@ fn render_net_reaches_every_nested_description_carrier() {
     tags.extend(["flip_coins_win", "flip_coins_lose"]);
 
     parsed.abilities.push(carrier(Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::until_loss(),
         win_effect: Some(Box::new(ability("flip_until_lose"))),
         lose_effect: None,
         flipper: TargetFilter::Controller,
@@ -37248,6 +37257,7 @@ fn render_net_reaches_every_nested_description_carrier() {
         },
         restrictions: vec![],
         grants: vec![ManaSpellGrant::TriggerOnSpend {
+            activation: None,
             filter: TargetFilter::Any,
             ability: Box::new(ability("mana_trigger_on_spend")),
         }],
@@ -37277,6 +37287,7 @@ fn render_net_reaches_every_nested_description_carrier() {
             effect: Box::new(ability("roll_die")),
         }],
         modifier: None,
+        ignore: None,
     }));
     tags.push("roll_die");
 
@@ -40329,6 +40340,7 @@ fn as_enters_roll_lines_compose_one_counter_replacement() {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             "{name}"
         );
@@ -44181,6 +44193,193 @@ fn player_scoped_combat_caps_preserve_printed_controls() {
     )), "{:?}", sivitri.abilities);
 }
 
+/// CR 602.1 + CR 607.2d + CR 608.2c: Stalking Leonin. The cost is only the
+/// linked reveal (an already-satisfied empty composite), the exile is gated on
+/// the target's controller being the persisted chosen player, and that reader
+/// makes the enters-trigger's opponent choice persist on the source.
+#[test]
+fn stalking_leonin_reveal_cost_gate_and_persisted_choice() {
+    let parsed = parse(
+        "When this creature enters, secretly choose an opponent.\nReveal the player you chose: Exile target creature that's attacking you if it's controlled by the chosen player. Activate only once.",
+        "Stalking Leonin",
+        &[],
+        &["Creature"],
+        &["Cat"],
+    );
+    let [ability] = parsed.abilities.as_slice() else {
+        panic!("one activated ability: {:?}", parsed.abilities);
+    };
+    assert_eq!(
+        ability.cost,
+        Some(AbilityCost::Composite { costs: Vec::new() })
+    );
+    let Effect::ChangeZone {
+        target: TargetFilter::Typed(target),
+        ..
+    } = &*ability.effect
+    else {
+        panic!("exile of a typed target: {:?}", ability.effect);
+    };
+    assert!(target.properties.iter().any(|prop| matches!(
+        prop,
+        FilterProp::Attacking {
+            defender: Some(ControllerRef::You),
+            ..
+        }
+    )));
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(gate),
+        ..
+    }) = &ability.condition
+    else {
+        panic!("controller gate: {:?}", ability.condition);
+    };
+    assert_eq!(gate.controller, Some(ControllerRef::SourceChosenPlayer));
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(matches!(
+        &*execute.effect,
+        Effect::Choose { persist: true, .. }
+    ));
+}
+
+/// CR 614.10 + CR 500.11 + CR 505.1 + CR 608.2c: Fatespinner — "that player"
+/// in an opponent's-upkeep trigger chooses, and the skip clause expands into
+/// one label-gated this-turn skip per option ("main phase" names both main
+/// phases).
+#[test]
+fn fatespinner_labeled_step_or_phase_choice_expands_into_gated_skips() {
+    use crate::types::ability::{SkipScope, StepSkipTarget};
+    use crate::types::phase::Phase;
+    let parsed = parse(
+        "At the beginning of each opponent's upkeep, that player chooses draw step, main phase, or combat phase. The player skips each instance of the chosen step or phase this turn.",
+        "Fatespinner",
+        &[],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::Choose {
+        chooser,
+        choice_type: ChoiceType::Labeled { options },
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a labeled choice, got {:?}", execute.effect);
+    };
+    assert_eq!(chooser, &ControllerRef::ScopedPlayer);
+    let mut node = execute.sub_ability.as_deref();
+    let expected = [
+        StepSkipTarget::Step(Phase::Draw),
+        StepSkipTarget::MainPhase,
+        StepSkipTarget::CombatPhase,
+    ];
+    for (label, unit) in options.iter().zip(expected) {
+        let branch = node.expect("one branch per option");
+        assert_eq!(
+            branch.condition,
+            Some(AbilityCondition::ChosenLabelIs {
+                label: label.clone()
+            })
+        );
+        assert_eq!(
+            *branch.effect,
+            Effect::SkipNextStep {
+                target: TargetFilter::ScopedPlayer,
+                step: unit,
+                count: QuantityExpr::Fixed { value: 1 },
+                scope: SkipScope::ThisTurn,
+            }
+        );
+        node = branch.sub_ability.as_deref();
+    }
+    assert!(node.is_none());
+}
+
+/// Control: a skip clause with no labeled step/phase choice before it stays a gap.
+#[test]
+fn chosen_step_or_phase_skip_without_a_labeled_choice_stays_a_gap() {
+    let parsed = parse(
+        "At the beginning of each opponent's upkeep, that player chooses odd or even. The player skips each instance of the chosen step or phase this turn.",
+        "Probe",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    assert!(crate::parser::oracle::has_unimplemented(execute));
+}
+
+#[test]
+fn hall_of_gemstone_installs_a_chosen_color_land_mana_rewrite_for_the_turn() {
+    use crate::types::ability::{
+        ChoiceType, Duration, ManaModification, ManaReplacementScope, ReplacedMana,
+    };
+    use crate::types::replacements::ReplacementEvent;
+    let parsed = parse(
+        "At the beginning of each player's upkeep, that player chooses a color. Until end of turn, lands tapped for mana produce mana of the chosen color instead of any other color.",
+        "Hall of Gemstone",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::Choose {
+        chooser,
+        choice_type: ChoiceType::Color { .. },
+        ..
+    } = &*execute.effect
+    else {
+        panic!("expected a color choice, got {:?}", execute.effect);
+    };
+    assert_eq!(chooser, &ControllerRef::ScopedPlayer);
+    let install = execute.sub_ability.as_deref().expect("install clause");
+    assert_eq!(install.duration, Some(Duration::UntilEndOfTurn));
+    let Effect::AddTargetReplacement {
+        replacement,
+        target: TargetFilter::None,
+    } = &*install.effect
+    else {
+        panic!("expected a floating replacement, got {:?}", install.effect);
+    };
+    assert_eq!(replacement.event, ReplacementEvent::ProduceMana);
+    assert_eq!(
+        replacement.mana_modification,
+        Some(ManaModification::ReplaceWithChosenColor {
+            replaces: ReplacedMana::AnyColor
+        })
+    );
+    assert_eq!(
+        replacement.mana_replacement_scope,
+        ManaReplacementScope::TappedForMana
+    );
+}
+
+#[test]
+fn land_mana_rewrite_instead_of_any_other_type_covers_colorless() {
+    use crate::types::ability::{ManaModification, ReplacedMana};
+    let parsed = parse(
+        "At the beginning of your upkeep, choose a color. Until end of turn, lands tapped for mana produce mana of the chosen color instead of any other type.",
+        "Test Hall",
+        &[],
+        &["Enchantment"],
+        &[],
+    );
+    let install = parsed.triggers[0]
+        .execute
+        .as_deref()
+        .and_then(|e| e.sub_ability.as_deref())
+        .expect("install clause");
+    let Effect::AddTargetReplacement { replacement, .. } = &*install.effect else {
+        panic!("expected a floating replacement, got {:?}", install.effect);
+    };
+    assert_eq!(
+        replacement.mana_modification,
+        Some(ManaModification::ReplaceWithChosenColor {
+            replaces: ReplacedMana::AnyType
+        })
+    );
+}
+
 /// CR 107.3c: a trailing "X is <quantity>." prices the activation's printed {X};
 /// the definition sentence is consumed, never left as an unrecognized clause.
 #[test]
@@ -44320,4 +44519,267 @@ fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
         "{:?}",
         player.abilities[0]
     );
+}
+
+#[test]
+fn fiery_gambit_stoppable_flip_run_gates_each_tier_on_wins_and_no_loss() {
+    use crate::types::ability::{CoinFlipResult, CoinFlipRun, CoinFlipStop};
+    let parsed = parse(
+        "Flip a coin until you lose a flip or choose to stop flipping. If you lose a flip, Fiery Gambit has no effect. If you win one or more flips, Fiery Gambit deals 3 damage to target creature. If you win two or more flips, Fiery Gambit deals 6 damage to each opponent. If you win three or more flips, draw nine cards and untap all lands you control.",
+        "Fiery Gambit",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let root = &parsed.abilities[0];
+    let Effect::FlipCoins { flips, .. } = &*root.effect else {
+        panic!("expected a flip run, got {:?}", root.effect);
+    };
+    assert_eq!(
+        flips,
+        &CoinFlipRun::UntilLoss {
+            stop: CoinFlipStop::OnLossOrFlipperChoice
+        }
+    );
+    let veto = AbilityCondition::Not {
+        condition: Box::new(AbilityCondition::CoinFlipOutcome {
+            result: CoinFlipResult::Lost,
+        }),
+    };
+    let tier = |n: i32| AbilityCondition::And {
+        conditions: vec![
+            AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CoinFlipsWon,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: n },
+            },
+            veto.clone(),
+        ],
+    };
+    let mut node = root.sub_ability.as_deref();
+    let mut seen = Vec::new();
+    while let Some(current) = node {
+        assert!(
+            !matches!(&*current.effect, Effect::Unimplemented { .. }),
+            "no gap survives: {:?}",
+            current.effect
+        );
+        seen.push(current.condition.clone());
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(seen.first(), Some(&Some(tier(1))), "{seen:#?}");
+    assert!(seen.contains(&Some(tier(2))), "{seen:#?}");
+    assert!(seen.contains(&Some(tier(3))), "{seen:#?}");
+    assert!(
+        seen.iter().all(|c| c.is_some()),
+        "every instruction after the flips is gated: {seen:#?}"
+    );
+}
+
+#[test]
+fn flip_until_loss_without_a_stop_clause_keeps_the_loss_only_run() {
+    use crate::types::ability::CoinFlipRun;
+    let parsed = parse(
+        "When this creature enters, flip a coin until you lose a flip. Put a +1/+1 counter on this creature for each flip you won.",
+        "Test Flipper",
+        &[],
+        &["Creature"],
+        &[],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("trigger body");
+    let Effect::FlipCoins { flips, .. } = &*execute.effect else {
+        panic!("expected a flip run, got {:?}", execute.effect);
+    };
+    assert_eq!(flips, &CoinFlipRun::until_loss());
+}
+
+/// CR 608.2c: Consuming Tide. Each player's battlefield choice is one shared
+/// selection; the next sentence bounces every nonland permanent OUTSIDE it, and
+/// the trailing draw names no chosen permanent, so the pair is not the last
+/// instruction and still binds.
+#[test]
+fn consuming_tide_pairs_each_players_choice_with_the_unchosen_bounce() {
+    let tide = parse(
+        "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Then you draw a card for each opponent who has more cards in their hand than you.",
+        "Consuming Tide",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &tide.abilities[0];
+    let Effect::ChooseFromZone {
+        zone, zone_owner, ..
+    } = &*spell.effect
+    else {
+        panic!("expected the shared choice, got {:?}", spell.effect);
+    };
+    assert_eq!(*zone, Zone::Battlefield);
+    assert_eq!(
+        serde_json::json!(zone_owner),
+        serde_json::json!({"Each": "AllPlayers"})
+    );
+    let bounce = spell.sub_ability.as_deref().expect("the bounce");
+    let Effect::BounceAll { target, .. } = &*bounce.effect else {
+        panic!("expected the unchosen bounce, got {:?}", bounce.effect);
+    };
+    assert!(target.references_tracked_set(), "{target:?}");
+    let draw = bounce.sub_ability.as_deref().expect("the draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+}
+
+/// CR 608.2c: a trailing instruction that points back at the chosen set keeps
+/// the pair an honest gap — the positional reader rule still governs readers.
+#[test]
+fn shared_choice_pair_with_a_trailing_reader_of_the_chosen_set_stays_a_gap() {
+    let parsed = parse(
+        "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Tap the chosen permanents.",
+        "Test Tide",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(
+        matches!(&*spell.effect, Effect::Unimplemented { name, .. } if name == "unbound_local_choice"),
+        "{:?}",
+        spell.effect
+    );
+}
+
+/// CR 602.2b + CR 603.3: Sunken Palace's spend trigger fires on a spell AND on an
+/// activated ability ("to cast a spell or activate an ability"); the copy names the
+/// trigger event's object and keeps the separate retarget sentence.
+#[test]
+fn sunken_palace_spend_trigger_also_fires_on_an_activated_ability() {
+    use crate::types::ability::{CopyRetargetPermission, StackAbilityKind};
+    use crate::types::mana::ManaSpellGrant;
+    let r = parse(
+        "This land enters tapped.\n{T}: Add {U}.\n{1}{U}, {T}, Exile seven cards from your graveyard: Add {U}. When you spend this mana to cast a spell or activate an ability, copy that spell or ability. You may choose new targets for the copy. (Mana abilities can't be copied.)",
+        "Sunken Palace",
+        &[],
+        &["Land"],
+        &["Cave"],
+    );
+    let Effect::Mana { grants, .. } = &*r.abilities[0].effect else {
+        panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
+    };
+    assert!(
+        grants.is_empty(),
+        "the {{T}}: Add {{U}} ability has no rider"
+    );
+    let palace = &r.abilities[1];
+    assert!(palace.sub_ability.is_none(), "no residual gap: {palace:?}");
+    let Effect::Mana { grants, .. } = &*palace.effect else {
+        panic!("expected Effect::Mana, got {:?}", palace.effect);
+    };
+    let [ManaSpellGrant::TriggerOnSpend {
+        filter,
+        ability,
+        activation,
+    }] = grants.as_slice()
+    else {
+        panic!("expected one TriggerOnSpend, got {grants:?}");
+    };
+    assert_eq!(*filter, TargetFilter::Any);
+    assert_eq!(
+        *activation,
+        Some(TargetFilter::StackAbility {
+            controller: None,
+            tag: None,
+            kind: Some(StackAbilityKind::Activated),
+        })
+    );
+    let Effect::CopySpell {
+        target, retarget, ..
+    } = &*ability.effect
+    else {
+        panic!("expected CopySpell, got {:?}", ability.effect);
+    };
+    assert_eq!(*target, TargetFilter::TriggeringSource);
+    assert_eq!(*retarget, CopyRetargetPermission::MayChooseNewTargets);
+}
+
+/// CR 603.3: a spells-only spend trigger keeps no activation event.
+#[test]
+fn spells_only_spend_trigger_has_no_activation_event() {
+    use crate::types::mana::ManaSpellGrant;
+    let r = parse(
+        "{T}: Add {G}. When you spend this mana to cast a spell with mana value 6 or greater, draw a card.",
+        "Gilanra, Caller of Wirewood",
+        &[],
+        &["Creature"],
+        &["Gilanra, Caller of Wirewood"],
+    );
+    let Effect::Mana { grants, .. } = &*r.abilities[0].effect else {
+        panic!("expected Effect::Mana, got {:?}", r.abilities[0].effect);
+    };
+    assert!(matches!(
+        grants.as_slice(),
+        [ManaSpellGrant::TriggerOnSpend {
+            activation: None,
+            ..
+        }]
+    ));
+}
+
+/// CR 602.2b + CR 603.7: Dynaheir's delayed trigger waits for the next non-mana
+/// activation paid with four or more mana — the payment threshold sits between
+/// "this turn" and the effect — and copies that ability.
+#[test]
+fn dynaheir_next_activation_trigger_reads_the_mana_spent_threshold() {
+    use crate::types::ability::{
+        CastManaObjectScope, CastManaSpentMetric, DelayedTriggerCondition,
+    };
+    let r = parse(
+        "Haste\nYou may activate abilities of other creatures you control as though those creatures had haste.\n{T}: When you next activate an ability that isn't a mana ability this turn by spending four or more mana to activate it, copy that ability. You may choose new targets for the copy.",
+        "Dynaheir, Invoker Adept",
+        &[Keyword::Haste],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let ability = &r.abilities[0];
+    assert!(
+        ability.sub_ability.is_none(),
+        "no residual gap: {ability:?}"
+    );
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*ability.effect
+    else {
+        panic!("expected CreateDelayedTrigger, got {:?}", ability.effect);
+    };
+    let DelayedTriggerCondition::WhenNextEvent { trigger, .. } = condition else {
+        panic!("expected WhenNextEvent, got {condition:?}");
+    };
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::ActivatedAbilityIsNonMana,
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::ManaSpentToCast {
+                            scope: CastManaObjectScope::TriggeringActivation,
+                            metric: CastManaSpentMetric::Total,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 4 },
+                },
+            ],
+        })
+    );
+    assert!(matches!(
+        &*effect.effect,
+        Effect::CopySpell {
+            target: TargetFilter::TriggeringSource,
+            ..
+        }
+    ));
 }

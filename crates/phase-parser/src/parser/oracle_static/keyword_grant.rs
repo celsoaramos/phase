@@ -2125,6 +2125,22 @@ fn rebind_source_scope_to_recipient(
     }
 }
 
+/// CR 702.21a + CR 702.21b: "ward {X}, where X is <quantity>" (Minthara,
+/// Merciless Soul) — the X rides as a quantity read when the ward ability
+/// resolves, not locked in as it triggers.
+#[inline(never)]
+fn dynamic_ward_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousModification> {
+    (tag::<_, _, OracleError<'_>>("ward {x}"), eof)
+        .parse(part_lower)
+        .ok()?;
+    let (_, qty) = super::oracle_nom::quantity::parse_quantity_ref_complete(where_expr).ok()?;
+    Some(ContinuousModification::AddKeyword {
+        keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+            quantity: Box::new(QuantityExpr::Ref { qty }),
+        }),
+    })
+}
+
 pub(crate) fn push_grant_clause_modifications(
     modifications: &mut Vec<ContinuousModification>,
     part: &str,
@@ -2164,6 +2180,13 @@ pub(crate) fn push_grant_clause_modifications(
         .or_else(|| nom_tag_lower(part_trimmed, &part_lower, "they "))
         .unwrap_or(part_trimmed);
     let part_lower = part_trimmed.to_lowercase();
+
+    if let Some(modification) =
+        where_x_expression.and_then(|expr| dynamic_ward_grant(&part_lower, expr))
+    {
+        modifications.push(modification);
+        return;
+    }
 
     // CR 702: Check for dynamic "keyword X" with "where X is [qty]"
     if let Some(where_expr) = where_x_expression {

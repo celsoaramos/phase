@@ -2879,7 +2879,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Flip again",
+      "stop": "Stop"
+    },
+    "continue": {
+      "title": "Keep Flipping?",
+      "subtitle": "Flips won so far: {{count}}. Flip again, or stop and keep them?"
     }
   },
   "dieRoll": {

@@ -443,7 +443,7 @@ fn multi_flip(until_lose: bool, thumb: bool) {
             ..
         } if !until_lose => branch,
         Effect::FlipCoins {
-            flips: CoinFlipRun::UntilLoss,
+            flips: CoinFlipRun::UntilLoss { .. },
             win_effect: Some(win_effect),
             lose_effect: None,
             ..
@@ -477,6 +477,7 @@ fn multi_flip(until_lose: bool, thumb: bool) {
             let kind = if until_lose {
                 PendingCoinFlipKind::UntilLoss {
                     wins_so_far: index as u32,
+                    stop: engine::types::ability::CoinFlipStop::OnLoss,
                 }
             } else {
                 PendingCoinFlipKind::Exactly {

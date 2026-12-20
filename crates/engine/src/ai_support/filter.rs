@@ -1451,6 +1451,7 @@ impl LegalityPoisonGates {
                     | StaticMode::MustAttack
                     | StaticMode::MustAttackDefender { .. }
                     | StaticMode::MustAttackAwayFromSource
+                    | StaticMode::MustAttackIfControllerAttacks
                     | StaticMode::CanAttackWithDefender
                     | StaticMode::MaxAttackersEachCombat { .. }
                     | StaticMode::CombatAlone { .. }

@@ -3,7 +3,7 @@ use crate::types::ability::{
     Effect, EffectError, EffectKind, ResolvedAbility, SkipScope, StepSkipTarget,
 };
 use crate::types::events::GameEvent;
-use crate::types::game_state::{GameState, PendingCombatPhaseSkip};
+use crate::types::game_state::{GameState, PendingCombatPhaseSkip, TurnUnitSkip};
 
 /// CR 614.10a: "Skip your next N [step] steps." — increments the per-player
 /// step-skip counter for the named step. The turn system consumes the counter
@@ -47,6 +47,21 @@ pub fn resolve(
             }
             state.combat_phase_skip_next_turn[idx].pending += 1;
         }
+        // CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this
+        // turn" — every beginning of that step or phase in the player's turn is
+        // replaced until the turn ends. One that has already begun can't be
+        // skipped (CR 614.10), which the BeginPhase candidate guarantees by
+        // reading only beginnings proposed after this resolves. Turn-binding
+        // subsumes counting, so `count` is ignored.
+        SkipScope::ThisTurn => {
+            state
+                .turn_unit_skips
+                .get_or_insert_with(Default::default)
+                .push(TurnUnitSkip {
+                    player,
+                    unit: *step,
+                });
+        }
         SkipScope::NextOccurrence => {
             let n =
                 resolve_quantity(state, count, ability.controller, ability.source_id).max(0) as u32;
@@ -71,6 +86,14 @@ pub fn resolve(
                                 duration: ability.duration.clone(),
                             }
                         }));
+                    }
+                    // No "skip your next main phase" is printed with a
+                    // per-occurrence count; the main phase is skipped only for
+                    // the rest of a turn (`SkipScope::ThisTurn`).
+                    StepSkipTarget::MainPhase => {
+                        return Err(EffectError::InvalidParam(
+                            "a next-occurrence main phase skip is not supported".into(),
+                        ));
                     }
                 }
             }

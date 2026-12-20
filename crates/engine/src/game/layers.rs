@@ -2972,6 +2972,8 @@ fn evaluate_condition_inner(
             comparator,
             rhs,
         } => {
+            // CR 508.1c + CR 508.5: a proposed attack under validation anchors
+            // every defending-player read in the operands.
             let resolve = |expr: &QuantityExpr| -> i32 {
                 crate::game::quantity::resolve_quantity_with_ctx(
                     state,
@@ -2979,6 +2981,7 @@ fn evaluate_condition_inner(
                     controller,
                     QuantityContext {
                         recipient: context.recipient,
+                        declared_attack: context.declared_attack,
                         ..QuantityContext::new(source_id)
                     },
                 )
@@ -2993,6 +2996,7 @@ fn evaluate_condition_inner(
                 controller,
                 QuantityContext {
                     recipient: context.recipient,
+                    declared_attack: context.declared_attack,
                     ..QuantityContext::new(source_id)
                 },
             );
@@ -5210,7 +5214,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -5624,7 +5628,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -12712,6 +12716,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::PlayerProtection(..)
         | StaticMode::MustAttack
         | StaticMode::MustAttackDefender { .. }
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::MustBlock
         | StaticMode::MustBlockAttacker { .. }
         | StaticMode::CantDraw { .. }
@@ -12731,6 +12736,7 @@ fn static_mode_needs_source_controller_anchor(mode: &crate::types::statics::Stat
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }

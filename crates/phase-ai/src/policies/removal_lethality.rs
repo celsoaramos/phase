@@ -155,6 +155,7 @@ fn effect_damage_source(
             DamageSource::EachTarget
             | DamageSource::TriggeringSource
             | DamageSource::EventTarget
+            | DamageSource::BlockedAttacker
             | DamageSource::AmassedArmy,
         ) => EffectDamageSource::Unresolved,
     }

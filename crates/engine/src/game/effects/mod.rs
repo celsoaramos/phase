@@ -7644,6 +7644,7 @@ fn waits_for_resolution_choice(waiting_for: &WaitingFor) -> bool {
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RevealUntilBottomOrder { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::CastOffer {
                 kind: CastOfferKind::Cascade { .. },
                 ..
@@ -13986,6 +13987,7 @@ fn ward_cost_reads_filter_population(
             .iter()
             .any(|cost| ward_cost_reads_filter_population(cost, leaf)),
         WardCost::Mana(_)
+        | WardCost::ManaDynamic { .. }
         | WardCost::PayLife(_)
         | WardCost::PayLifeEqualToPower
         | WardCost::Waterbend(_)
@@ -14658,6 +14660,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CountersPersistAcrossZones { .. }
         | StaticMode::CantBeCountered
         | StaticMode::CantBeCopied
+        | StaticMode::DamageCantBePrevented
         | StaticMode::CantEnterBattlefieldFrom
         | StaticMode::CantCastFrom { .. }
         | StaticMode::CantCastDuring { .. }
@@ -14685,6 +14688,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantUntap
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -39887,6 +39891,7 @@ pub fn evaluate_condition(
                 spell: None,
                 event_amount: None,
                 granting_object: None,
+                declared_attack: None,
             };
             let (Some(attacker_id), Some(defender_id)) = (
                 crate::game::quantity::resolve_single_player_scope(
@@ -40633,6 +40638,7 @@ mod tests {
                     },
                 )),
             }],
+            ignore: None,
         });
         let before = state.players[0].life;
         let mut events = vec![];
@@ -40681,6 +40687,7 @@ mod tests {
                             max: 1,
                             effect: Box::new(branch),
                         }],
+                        ignore: None,
                     };
                     if links == 22 {
                         // The drain intentionally swallows its resolver error. Prove
@@ -40898,6 +40905,7 @@ mod tests {
             sides: 1,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         state
             .active_ability_continuation_frame_mut()
@@ -40934,6 +40942,7 @@ mod tests {
                     sides,
                     modifier: None,
                     results: vec![],
+                    ignore: None,
                 },
                 None => Effect::GainLife {
                     amount: QuantityExpr::Fixed { value: 5 },
@@ -40947,6 +40956,7 @@ mod tests {
                     value: QuantityExpr::Fixed { value: 6 },
                 }),
                 results: vec![],
+                ignore: None,
             });
             state
                 .active_ability_continuation_frame_mut()
@@ -41011,6 +41021,7 @@ mod tests {
                     sides,
                     modifier: None,
                     results: vec![],
+                    ignore: None,
                 },
                 None => Effect::GainLife {
                     amount: QuantityExpr::Fixed { value: 5 },
@@ -41064,6 +41075,7 @@ mod tests {
                         value: QuantityExpr::Fixed { value: 6 },
                     }),
                     results: vec![],
+                    ignore: None,
                 },
                 vec![],
                 source,
@@ -41172,6 +41184,7 @@ mod tests {
             sides: 0,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         let mut events = vec![];
         drain_pending_continuation(&mut state, &mut events);
@@ -41208,6 +41221,7 @@ mod tests {
             sides: 6,
             modifier: None,
             results: vec![],
+            ignore: None,
         });
         let mut events = vec![];
         drain_pending_continuation(&mut state, &mut events);
@@ -58820,6 +58834,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(100),
@@ -66311,6 +66326,7 @@ mod tests {
                 effect: Box::new(def(put_counter(TargetFilter::LastCreated))),
             }],
             modifier: None,
+            ignore: None,
         })));
 
         // (xiv) U-N1-d: the inline branch's own creation is its placement's
@@ -66692,7 +66708,7 @@ mod tests {
             (
                 "FlipCoinUntilLose",
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(payload()),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,
@@ -66709,6 +66725,7 @@ mod tests {
                         effect: payload(),
                     }],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             (
@@ -71583,6 +71600,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(0),
             result: CoinFlipResult::Lost,
+            won_flips: 0,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -71603,6 +71621,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(0),
             result: CoinFlipResult::Won,
+            won_flips: 1,
         });
         assert!(evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -71616,6 +71635,7 @@ mod tests {
         state.resolution_coin_flip = Some(ResolutionCoinFlip {
             flipper: PlayerId(1),
             result: CoinFlipResult::Lost,
+            won_flips: 0,
         });
         assert!(!evaluate_condition(
             &AbilityCondition::CoinFlipOutcome {
@@ -82690,6 +82710,7 @@ mod resolution_progress_contract_tests {
                     } else {
                         vec![]
                     },
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(100),
@@ -87189,6 +87210,7 @@ mod cycling_candidate_scalar_tests {
                 effect: Box::new(row),
             }],
             modifier: None,
+            ignore: None,
         };
         let node = |effect: Effect| ResolvedAbility::new(effect, vec![], ObjectId(1), PlayerId(0));
 

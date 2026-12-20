@@ -2838,7 +2838,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Erneut werfen",
+      "stop": "Aufhören"
+    },
+    "continue": {
+      "title": "Weiter werfen?",
+      "subtitle": "Bisher gewonnene Würfe: {{count}}. Erneut werfen oder aufhören und sie behalten?"
     }
   },
   "dieRoll": {

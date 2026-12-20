@@ -597,6 +597,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
             alt((
                 parse_that_player_unique_lead_condition,
                 parse_you_control_unique_lead,
+                parse_you_control_more_than_combat_player,
             ))
             .parse(i)
         },
@@ -5241,13 +5242,76 @@ fn parse_that_player_has_conditions(input: &str) -> OracleResult<'_, StaticCondi
     // `PlayerScope::ScopedPlayer` / `PlayerScope::Target` already names a
     // single player, so the comparison is a direct scalar (no existential
     // aggregate needed). Canonical card: Ezio Auditore da Firenze.
-    if let Some((rest, cond)) = parse_life_predicate(rest, player) {
+    if let Some((rest, cond)) = parse_life_predicate(rest, player.clone()) {
+        return Ok((rest, cond));
+    }
+    if let Ok((rest, cond)) = parse_their_graveyard_size_predicate(rest, player.clone()) {
+        return Ok((rest, cond));
+    }
+    if let Ok((rest, cond)) = parse_defending_player_counter_predicate(rest, player) {
         return Ok((rest, cond));
     }
     Err(nom::Err::Error(nom::error::Error::new(
         input,
         nom::error::ErrorKind::Fail,
     )))
+}
+
+/// CR 122.1 + CR 508.5: "a <kind> counter" / "N or more <kind> counters"
+/// after "defending player has " (Nightkin Ambusher: "as long as defending
+/// player has a rad counter"). Only the defending player has a single-player
+/// `CountScope` here; other subjects keep their own predicate parsers.
+fn parse_defending_player_counter_predicate(
+    input: &str,
+    player: PlayerScope,
+) -> OracleResult<'_, StaticCondition> {
+    let PlayerScope::DefendingPlayer { reading } = player else {
+        return Err(oracle_err(input));
+    };
+    let (rest, (n, kind)) = alt((
+        (
+            value(1u32, alt((tag("a "), tag("an ")))),
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counter")),
+        ),
+        (
+            terminated(parse_number, tag(" or more ")),
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counters")),
+        ),
+    ))
+    .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCounter {
+                kind,
+                scope: CountScope::DefendingPlayer { reading },
+            },
+            Comparator::GE,
+            n,
+        ),
+    ))
+}
+
+/// CR 404.1: "N or more / N or fewer cards in their graveyard" after a
+/// single-player "<subject> has " prefix (Vantress Gargoyle: "defending player
+/// has seven or more cards in their graveyard").
+fn parse_their_graveyard_size_predicate(
+    input: &str,
+    player: PlayerScope,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) = (
+        parse_number,
+        alt((
+            value(Comparator::GE, tag(" or more")),
+            value(Comparator::LE, tag(" or fewer")),
+        )),
+    )
+        .parse(input)?;
+    let (rest, _) = tag(" cards in their graveyard").parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_comparison(QuantityRef::GraveyardSize { player }, comparator, n),
+    ))
 }
 
 /// Parse a parent target's controller/player life comparison.
@@ -12914,6 +12978,56 @@ fn parse_defending_player_comparison_conditions(input: &str) -> OracleResult<'_,
             comparator: Comparator::GT,
             rhs: QuantityExpr::Ref {
                 qty: QuantityRef::ObjectCount { filter: you_filter },
+            },
+        },
+    ))
+}
+
+/// CR 506.2 + CR 508.5: "you control more `<type>` than defending player" /
+/// "... than attacking player" (Goblin Goon, Mogg Toady, Monstrous Hound) —
+/// the mirror of [`parse_defending_player_comparison_conditions`]. The
+/// combat-role subject is the RHS population's controller: the defending
+/// player of the creature's attack (CR 508.5), or the attacking player, who
+/// is the active player during combat (CR 506.2).
+fn parse_you_control_more_than_combat_player(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, type_text) = preceded(
+        tag("you control more "),
+        take_until::<_, _, OracleError<'_>>(" than "),
+    )
+    .parse(input)?;
+    let (rest, role) = preceded(
+        tag(" than "),
+        alt((
+            value(
+                ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+                tag("defending player"),
+            ),
+            value(ControllerRef::ActivePlayer, tag("attacking player")),
+        )),
+    )
+    .parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::You)),
+                },
+            },
+            comparator: Comparator::GT,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed.controller(role)),
+                },
             },
         },
     ))
@@ -22673,6 +22787,112 @@ mod tests {
                 assert_eq!(rhs.controller, Some(ControllerRef::You));
             }
             other => panic!("expected ObjectCount GT ObjectCount, got {other:?}"),
+        }
+    }
+
+    /// CR 506.2 + CR 508.5: "you control more <type> than defending/attacking
+    /// player" compares your count against the combat player's count, for any
+    /// type phrase.
+    #[test]
+    fn test_you_control_more_than_combat_player() {
+        for (text, role) in [
+            (
+                "you control more creatures than defending player",
+                ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            ),
+            (
+                "you control more lands than attacking player",
+                ControllerRef::ActivePlayer,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: lhs },
+                    },
+                comparator: Comparator::GT,
+                rhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: rhs },
+                    },
+            } = c
+            else {
+                panic!("expected ObjectCount GT ObjectCount for {text}, got {c:?}");
+            };
+            let (TargetFilter::Typed(lhs), TargetFilter::Typed(rhs)) = (lhs, rhs) else {
+                panic!("expected typed filters for {text}");
+            };
+            assert_eq!(lhs.controller, Some(ControllerRef::You), "{text}");
+            assert_eq!(rhs.controller, Some(role), "{text}");
+            assert_eq!(lhs.type_filters, rhs.type_filters, "{text}");
+        }
+    }
+
+    /// CR 404.1: "<player> has N or more cards in their graveyard" reads that
+    /// player's graveyard size.
+    #[test]
+    fn test_defending_player_graveyard_size() {
+        let (rest, c) =
+            parse_inner_condition("defending player has seven or more cards in their graveyard")
+                .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::GraveyardSize { player },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 7 },
+        } = c
+        else {
+            panic!("expected GraveyardSize GE 7, got {c:?}");
+        };
+        assert_eq!(
+            player,
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current
+            }
+        );
+    }
+
+    /// CR 122.1 + CR 508.5: "defending player has a rad counter" / "N or more
+    /// <kind> counters" counts that kind on the defending player.
+    #[test]
+    fn test_defending_player_counter_presence() {
+        for (text, kind, n) in [
+            (
+                "defending player has a rad counter",
+                PlayerCounterKind::Rad,
+                1,
+            ),
+            (
+                "defending player has three or more poison counters",
+                PlayerCounterKind::Poison,
+                3,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                c,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::PlayerCounter {
+                            kind,
+                            scope: CountScope::DefendingPlayer {
+                                reading: AttackRelationReading::Current,
+                            },
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: n },
+                },
+                "{text}"
+            );
         }
     }
 

@@ -16469,6 +16469,24 @@ fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
     .parse(i)
 }
 
+/// CR 107.1c + CR 107.14: "one or more {E}" — the player-chosen energy amount
+/// with a floor of 1 (`ClampMin { Variable "X", 1 }`), so choosing to pay
+/// can never pay nothing (Aether Refinery, Pia Nalaar, Territorial Aetherkite).
+fn parse_one_or_more_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
+    map(preceded(tag("one or more "), tag("{e}")), |_| {
+        PayResidueCost {
+            cost: AbilityCost::PayEnergy {
+                amount: QuantityExpr::ClampMin {
+                    inner: Box::new(any_amount_variable_x()),
+                    minimum: 1,
+                },
+            },
+            scale: None,
+        }
+    })
+    .parse(i)
+}
+
 /// CR 118.1 + CR 119.4 + CR 107.1c: parse the residue after a `pay ` prefix
 /// into a [`PayResidueCost`] — mana+life combos, `pay <amount> life`,
 /// any-amount energy/life/mana/mana-symbol payments
@@ -16515,8 +16533,11 @@ pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayR
             scale: None,
         });
     }
-    // CR 107.1c + CR 107.3f + CR 118.1: "pay any amount of <life|mana|{E}|mana symbols>".
-    if let Ok((_, residue)) = parse_any_amount_of_payment(rest) {
+    // CR 107.1c + CR 107.3f + CR 118.1: "pay any amount of <life|mana|{E}|mana symbols>"
+    // and "pay one or more {E}".
+    if let Ok((_, residue)) =
+        alt((parse_any_amount_of_payment, parse_one_or_more_payment)).parse(rest)
+    {
         return Some(residue);
     }
     // "pay an amount of {e} equal to ..." → dynamic energy payment.
@@ -19340,17 +19361,7 @@ pub(super) fn parse_imperative_family_ast(
             // precede plain "flip a coin". The N-coin form is tried after
             // "until lose" (since "until lose" always has "a coin"), but
             // before the 1-coin fallback.
-            if let Ok((_, ast)) = value::<_, _, OracleError<'_>, _>(
-                ImperativeFamilyAst::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
-                },
-                alt((
-                    tag::<_, _, OracleError<'_>>("flip a coin until you lose a flip"),
-                    tag("flips a coin until they lose a flip"),
-                )),
-            )
-            .parse(lower)
-            {
+            if let Some(ast) = parse_flip_until_loss(lower) {
                 return Some(ast);
             }
             // CR 705.1 + CR 107.1: "flip N coins" / "flip X coins" — N-coin form.
@@ -19397,6 +19408,8 @@ pub(super) fn parse_imperative_family_ast(
                 Some(ImperativeFamilyAst::RollToVisitAttractions)
             } else if let Some(ast) = try_parse_roll_die_plus_additional(lower) {
                 Some(ast)
+            } else if let Some(ast) = try_parse_roll_dice_and_ignore(lower) {
+                Some(ast)
             } else if let Some(ast) = try_parse_roll_n_dice(lower) {
                 // CR 706.1: "roll two six-sided dice" / "roll X d12" — the
                 // multi-dice form. Tried before the single-die path; returns
@@ -19409,6 +19422,7 @@ pub(super) fn parse_imperative_family_ast(
                         count: QuantityExpr::Fixed { value: 1 },
                         sides,
                         modifier,
+                        ignore: None,
                     }
                 })
             }
@@ -20391,6 +20405,35 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
     })
 }
 
+/// CR 705.2: "flip a coin until you lose a flip" — and its stoppable form,
+/// "… or choose to stop flipping" (Fiery Gambit), where the flipper may also end
+/// the run after each won flip.
+#[inline(never)]
+fn parse_flip_until_loss(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::CoinFlipStop;
+    let (_, (_, stop)) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("flip a coin until you lose a flip"),
+            tag("flips a coin until they lose a flip"),
+        )),
+        alt((
+            value(
+                CoinFlipStop::OnLossOrFlipperChoice,
+                alt((
+                    tag(" or choose to stop flipping"),
+                    tag(" or chooses to stop flipping"),
+                )),
+            ),
+            value(CoinFlipStop::OnLoss, tag("")),
+        )),
+    )
+        .parse(lower)
+        .ok()?;
+    Some(ImperativeFamilyAst::FlipCoins {
+        flips: CoinFlipRun::UntilLoss { stop },
+    })
+}
+
 /// CR 706: Parse die side count from "roll a dN" / "roll a six-sided die" patterns.
 /// CR 705.1 + CR 107.1: Parse "flip N coins" / "flip X coins" / "flip two coins" —
 /// the N-coin form. Delegates the count to `parse_count_expr`, covering digit,
@@ -20466,6 +20509,7 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
             count: bound,
             sides,
             modifier: None,
+            ignore: None,
         });
     }
     // CR 706.1: The remainder must be only the plural/singular die noun
@@ -20486,6 +20530,64 @@ fn try_parse_roll_n_dice(lower: &str) -> Option<ImperativeFamilyAst> {
         // vanishingly rare and parsed via the table path; the bare form has
         // no modifier.
         modifier: None,
+        ignore: None,
+    })
+}
+
+/// CR 706.1 + CR 706.6: a roll whose instruction also names the rolls to
+/// ignore — "roll two d20 and ignore the lower roll" (Berserker's Frenzy),
+/// "roll a d20 for each player being attacked and ignore all but the highest
+/// roll" (Iron Mastiff).
+fn try_parse_roll_dice_and_ignore(lower: &str) -> Option<ImperativeFamilyAst> {
+    use crate::types::ability::DieRollIgnore;
+    let (tail, head) = take_until::<_, _, OracleError<'_>>(" and ignore ")
+        .parse(lower)
+        .ok()?;
+    let (_, (_, ignore, _, _)) = (
+        tag::<_, _, OracleError<'_>>(" and ignore "),
+        alt((
+            value(
+                DieRollIgnore::AllButHighest,
+                tag("all but the highest roll"),
+            ),
+            value(
+                DieRollIgnore::Lowest,
+                alt((tag("the lower roll"), tag("the lowest roll"))),
+            ),
+        )),
+        opt(tag(".")),
+        eof,
+    )
+        .parse(tail)
+        .ok()?;
+    let (count, sides) = match try_parse_roll_die_sides_with_rest(head) {
+        // CR 706.6: a single die leaves nothing to ignore, so "roll a d20 and
+        // ignore the lower roll" is not this instruction.
+        Some((_, rest)) if rest.trim().is_empty() => return None,
+        // "roll a d20 for each <quantity>": one die per counted unit.
+        Some((sides, rest)) => {
+            let (clause, _) = tag::<_, _, OracleError<'_>>(" for each ")
+                .parse(rest)
+                .ok()?;
+            let per_each = crate::parser::oracle_quantity::parse_for_each_clause(clause)?;
+            (QuantityExpr::Ref { qty: per_each }, sides)
+        }
+        // "roll two d20": the multi-dice form.
+        None => match try_parse_roll_n_dice(head)? {
+            ImperativeFamilyAst::RollDie {
+                count,
+                sides,
+                modifier: None,
+                ignore: None,
+            } => (count, sides),
+            _ => return None,
+        },
+    };
+    Some(ImperativeFamilyAst::RollDie {
+        count,
+        sides,
+        modifier: None,
+        ignore: Some(ignore),
     })
 }
 
@@ -20515,6 +20617,7 @@ fn try_parse_roll_die_plus_additional(lower: &str) -> Option<ImperativeFamilyAst
         },
         sides,
         modifier: None,
+        ignore: None,
     })
 }
 
@@ -22451,11 +22554,13 @@ fn lower_imperative_family_effect(ast: ImperativeFamilyAst) -> Effect {
             count,
             sides,
             modifier,
+            ignore,
         } => Effect::RollDie {
             count,
             sides,
             results: vec![],
             modifier,
+            ignore,
         },
         // CR 705.2: the bare imperative lowers with `flipper = Controller`; a
         // player subject ("that player flips a coin") is stamped onto `flipper`
@@ -34602,6 +34707,7 @@ mod tests {
                 sides,
                 modifier,
                 results,
+                ignore: _,
             } => {
                 assert_eq!(*sides, 20);
                 assert_eq!(
@@ -34777,6 +34883,47 @@ mod tests {
             }
             other => panic!("expected RollDie, got {other:?}"),
         }
+    }
+
+    /// CR 706.6: "and ignore all but the highest roll" / "and ignore the lower
+    /// roll" ride the roll instruction itself, for both the per-unit single-die
+    /// form and the multi-dice form.
+    #[test]
+    fn roll_dice_and_ignore_carries_the_printed_ignore() {
+        use crate::types::ability::DieRollIgnore;
+        for (text, sides, ignore) in [
+            (
+                "Roll a d20 for each player being attacked and ignore all but the highest roll.",
+                20,
+                DieRollIgnore::AllButHighest,
+            ),
+            (
+                "Roll two d20 and ignore the lower roll.",
+                20,
+                DieRollIgnore::Lowest,
+            ),
+            (
+                "Roll two six-sided dice and ignore the lowest roll.",
+                6,
+                DieRollIgnore::Lowest,
+            ),
+        ] {
+            let def = super::super::parse_effect_chain(text, AbilityKind::Spell);
+            match &*def.effect {
+                Effect::RollDie {
+                    sides: parsed_sides,
+                    ignore: parsed_ignore,
+                    ..
+                } => {
+                    assert_eq!(*parsed_sides, sides, "{text}");
+                    assert_eq!(*parsed_ignore, Some(ignore), "{text}");
+                }
+                other => panic!("{text}: expected RollDie, got {other:?}"),
+            }
+        }
+        assert_eq!(DieRollIgnore::AllButHighest.ignored_count(3), 2);
+        assert_eq!(DieRollIgnore::AllButHighest.ignored_count(1), 0);
+        assert_eq!(DieRollIgnore::Lowest.ignored_count(2), 1);
     }
 
     /// CR 706.1: The `dN` shorthand also supports a leading count: "Roll two
@@ -38161,22 +38308,27 @@ mod tests {
         ));
     }
 
-    /// PR #10008 round 2 (B3): "pay one or more {E}" is DELIBERATELY declined
-    /// (an honest `unparsed_verb_arguments` downstream) rather than reduced to
-    /// a fixed payment. The five corpus cards carrying the range — Aether
+    /// CR 107.1c + CR 107.14: "pay one or more {E}" is the player-chosen
+    /// energy amount with a floor of 1 — `ClampMin { Variable "X", 1 }`, which
+    /// `pay::resolve` turns into a `PayAmountChoice` whose `min` is 1 (Aether
     /// Refinery, Localized Destruction, Pia Nalaar Chief Mechanic, Rampaging
-    /// Aetherhood, Territorial Aetherkite — all read "you may pay one or more
-    /// {E}. If/When you do, <X is the amount paid>", a min-1 variable payment
-    /// needing prompt-min machinery the engine does not have yet; the old
-    /// `parse_number` rest-discard silently stamped fixed 1, which was wrong.
-    /// The reach-guard pins the neighboring forms so the decline is proven
-    /// deliberate, not a broken extractor.
+    /// Aetherhood, Territorial Aetherkite). It is never reduced to a fixed 1.
+    /// The reach-guard pins the neighboring forms.
     #[test]
-    fn one_or_more_energy_range_declines_while_neighbors_parse() {
+    fn one_or_more_energy_range_is_a_floored_variable_while_neighbors_parse() {
         assert_eq!(
-            parse_pay_residue_cost("one or more {e}", "one or more {E}"),
-            None,
-            "the min-1 range declines honestly instead of reducing to fixed 1"
+            parse_pay_residue_cost("one or more {e}", "one or more {E}").map(|r| r.cost),
+            Some(AbilityCost::PayEnergy {
+                amount: QuantityExpr::ClampMin {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string()
+                        }
+                    }),
+                    minimum: 1,
+                }
+            }),
+            "the min-1 range keeps the chosen amount with its floor"
         );
         // Reach-guard: the neighboring energy forms still parse.
         assert_eq!(

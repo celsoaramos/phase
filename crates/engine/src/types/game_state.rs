@@ -1047,6 +1047,16 @@ pub struct PendingCombatPhaseSkip {
     pub duration: Option<Duration>,
 }
 
+/// CR 614.10 + CR 500.11: one "[player] skips each instance of [a step or
+/// phase] this turn" (Fatespinner). A virtual replacement of every beginning of
+/// that step or phase in `player`'s turn for the rest of the current turn; it is
+/// not used up by a skip, and it ends with the turn (CR 514.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnUnitSkip {
+    pub player: PlayerId,
+    pub unit: crate::types::ability::StepSkipTarget,
+}
+
 /// CR 614.10 + CR 614.10a: Turn-scoped combat-phase skip lifecycle for a single
 /// player. Backs `GameState::combat_phase_skip_next_turn` (False Peace / Empty
 /// City Ruse: "skips all combat phases of their next turn").
@@ -4870,6 +4880,11 @@ pub struct StagedSpellCopy {
 pub struct ResolutionCoinFlip {
     pub flipper: PlayerId,
     pub result: CoinFlipResult,
+    /// CR 705.2: the flips `flipper` has won since the record was last cleared —
+    /// the "flips you won" a later instruction of the same resolution reads
+    /// ("if you win two or more flips", Fiery Gambit).
+    #[serde(default)]
+    pub won_flips: u16,
 }
 
 /// CR 608.2c: a pending "repeat this process" request, written when a looped
@@ -15190,6 +15205,13 @@ impl PendingCast {
     /// before costs are paid, while the activated ability does not exist on
     /// the physical stack until the announcement completes.
     pub(crate) fn begin_activation_trigger_collection(&mut self) {
+        // CR 601.2c + CR 115.9c: the transaction starts before targets are
+        // declared; a later slice re-reads the announced ability so a
+        // becomes-target source filter ("an ability that targets only it")
+        // sees the targets as they were chosen.
+        if let Some(collection) = self.activation_trigger_collection.as_mut() {
+            collection.refresh_prepared_ability(&self.ability);
+        }
         if self.activation_trigger_collection.is_none() {
             let ability_index = self
                 .activation_ability_index
@@ -21628,6 +21650,7 @@ pub(crate) fn validate_or_recover_legacy_damage_each_player_source(
                 DamageSource::Target => has_object_target,
                 DamageSource::EachTarget
                 | DamageSource::Referent { .. }
+                | DamageSource::BlockedAttacker
                 | DamageSource::AmassedArmy => {
                     return Err(format!(
                         "legacy persisted damage trigger cannot carry DamageSource::{expected:?}"
@@ -27021,6 +27044,15 @@ pub enum WaitingFor {
         results: Vec<bool>,
         keep_count: usize,
     },
+    /// CR 705.2: "flip a coin until you lose a flip or choose to stop flipping"
+    /// (Fiery Gambit) — the flipper won a flip and chooses whether to flip again.
+    /// Answered by `GameAction::DecideOptionalEffect { accept }` (accept = keep
+    /// flipping). `wins_so_far` counts this run's won flips, for display.
+    CoinFlipContinueChoice {
+        player: PlayerId,
+        source_id: ObjectId,
+        wins_so_far: u32,
+    },
     /// CR 706.6 + CR 614.1a: A die-roll replacement ("instead roll that many dice
     /// plus one and ignore the lowest roll" — Barbarian Class, Pixie Guide,
     /// Wyll) rolled `results.len()` dice for one instruction, and the roller
@@ -30310,6 +30342,7 @@ impl WaitingFor {
             WaitingFor::ArrangePlanarDeckTopChoice { .. } => "ArrangePlanarDeckTopChoice",
             WaitingFor::RedistributeLifeTotals { .. } => "RedistributeLifeTotals",
             WaitingFor::CoinFlipKeepChoice { .. } => "CoinFlipKeepChoice",
+            WaitingFor::CoinFlipContinueChoice { .. } => "CoinFlipContinueChoice",
             WaitingFor::DieKeepChoice { .. } => "DieKeepChoice",
             WaitingFor::DigChoice { .. } => "DigChoice",
             WaitingFor::DigRestSplitChoice { .. } => "DigRestSplitChoice",
@@ -30555,6 +30588,7 @@ impl WaitingFor {
             | WaitingFor::UnlessPaymentChooseCost { player, .. }
             | WaitingFor::RevealUntilKeptChoice { player, .. }
             | WaitingFor::RepeatDecision { player, .. }
+            | WaitingFor::CoinFlipContinueChoice { player, .. }
             | WaitingFor::TopOrBottomChoice { player, .. }
             | WaitingFor::PopulateChoice { player, .. }
             | WaitingFor::ClashChooseOpponent { player, .. }
@@ -30938,6 +30972,7 @@ impl WaitingFor {
             | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
             | WaitingFor::PopulateChoice { .. }
             | WaitingFor::ClashChooseOpponent { .. }
@@ -31164,6 +31199,7 @@ impl WaitingFor {
             | WaitingFor::HarmonizeTapChoice { .. }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::TopOrBottomChoice { .. }
             | WaitingFor::PopulateChoice { .. }
             | WaitingFor::ClashChooseOpponent { .. }
@@ -34657,6 +34693,13 @@ declare_game_state! {
     ///   bound turn has ended. A turn that was `Active` becomes `None`.
     #[serde(default)]
     pub combat_phase_skip_next_turn: Vec<CombatPhaseSkipState>,
+    /// CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this
+    /// turn" skips, in resolution order (`SkipScope::ThisTurn`). Each is a
+    /// virtual BeginPhase replacement until cleanup ends the turn's effects.
+    /// Boxed and optional (8 B inline): it is populated only for the rest of a
+    /// turn in which such a skip resolved (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_unit_skips: Option<Box<Vec<TurnUnitSkip>>>,
     #[serde(default)]
     pub scheduled_turn_controls: Vec<ScheduledTurnControl>,
 
@@ -38894,6 +38937,7 @@ fn visit_waiting_for_chains<'a>(
         | WaitingFor::ArrangePlanarDeckTopChoice { .. }
         | WaitingFor::RedistributeLifeTotals { .. }
         | WaitingFor::CoinFlipKeepChoice { .. }
+        | WaitingFor::CoinFlipContinueChoice { .. }
         | WaitingFor::DieKeepChoice { .. }
         | WaitingFor::DigChoice { .. }
         | WaitingFor::SurveilChoice { .. }
@@ -46796,6 +46840,7 @@ impl GameState {
                 CombatPhaseSkipState::default();
                 player_count as usize
             ],
+            turn_unit_skips: None,
             scheduled_turn_controls: Vec::new(),
             extra_phases: Vec::new(),
             extra_phase_resume: Vec::new(),
@@ -51117,6 +51162,7 @@ impl GameState {
             steps_to_skip: _,
             pending_combat_phase_skips: _,
             combat_phase_skip_next_turn: _,
+            turn_unit_skips: _,
             scheduled_turn_controls: _,
             extra_phases: _,
             extra_phase_resume: _,
@@ -52783,6 +52829,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         steps_to_skip: _,
         pending_combat_phase_skips: _,
         combat_phase_skip_next_turn: _,
+        turn_unit_skips: _,
         scheduled_turn_controls: _,
         extra_phases: _,
         extra_phase_resume: _,
@@ -53537,6 +53584,7 @@ impl PartialEq for GameState {
             && self.steps_to_skip == other.steps_to_skip
             && self.pending_combat_phase_skips == other.pending_combat_phase_skips
             && self.combat_phase_skip_next_turn == other.combat_phase_skip_next_turn
+            && self.turn_unit_skips == other.turn_unit_skips
             && self.scheduled_turn_controls == other.scheduled_turn_controls
             && self.extra_phases == other.extra_phases
             && self.extra_phase_resume == other.extra_phase_resume

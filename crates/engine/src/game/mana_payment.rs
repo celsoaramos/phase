@@ -9337,6 +9337,7 @@ mod tests {
         let repl = ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
             ManaModification::ReplaceWith {
                 mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             },
         );
         let contamination_id = ObjectId(99);

@@ -226,7 +226,7 @@ pub fn roll_to_visit_attractions(
         keyed_target_incarnations: Vec::new(),
         declared_player: None,
     }));
-    let proposal = roll_die::propose_roll(state, player, 1, 6, events);
+    let proposal = roll_die::propose_roll(state, player, 1, 6, None, events);
     if matches!(proposal, roll_die::RollProposal::Suspended) {
         // CR 616.1: the roller orders the competing replacements first; the parked frame finishes the roll
         // through `complete_roll_to_visit` once they are ordered.

@@ -21,9 +21,9 @@ use crate::types::ability::{
     DelayedTriggerCondition, DelayedTriggerLifetime, Duration, Effect, EffectScope, FilterProp,
     GuardReading, LingeringCastBudget, ModalChoice, ParitySource, ParsedCondition,
     PermissionGrantee, PlayerFilter, QuantityExpr, QuantityRef, ReplacementDefinition,
-    ReplacementMode, ResolutionCastWindow, SolveCondition, SpellCastingOption, StaticCondition,
-    StaticDefinition, SubAbilityLink, TapStateChange, TargetFilter, TriggerCondition,
-    TriggerDefinition, TypeFilter, TypedFilter, UnloweredGuard, VoteSubject,
+    ReplacementMode, ResolutionCastWindow, SkipScope, SolveCondition, SpellCastingOption,
+    StaticCondition, StaticDefinition, SubAbilityLink, TapStateChange, TargetFilter,
+    TriggerCondition, TriggerDefinition, TypeFilter, TypedFilter, UnloweredGuard, VoteSubject,
 };
 use crate::types::ability_visit::{
     granter_symbols, visit_ability_def_scoped, visit_direct_effect_ability_payloads,
@@ -2832,7 +2832,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
@@ -3915,6 +3915,133 @@ fn reconcile_host_bound_phase_outs_in_ability(def: &mut AbilityDefinition) {
     }
 }
 
+// --- CR 614.10 + CR 500.11: labeled step/phase choice → this-turn skips ---
+
+/// CR 614.10 + CR 500.11 + CR 608.2c: "[that player] chooses draw step, main
+/// phase, or combat phase. The player skips each instance of the chosen step or
+/// phase this turn." (Fatespinner). The skip clause names no step itself; it
+/// reads the label the preceding choice picked. Expand its
+/// `CHOSEN_UNIT_SKIP_GAP` gap into one `SkipScope::ThisTurn` skip per option,
+/// each gated by `ChosenLabelIs` on its own label, so exactly the chosen one
+/// applies. "The player" is the chooser. A choice whose options are not all
+/// skippable steps or phases leaves the gap in place.
+/// CR 608.2c: fold every conditional "~ has no effect" marker (Fiery Gambit's
+/// "If you lose a flip, Fiery Gambit has no effect") into the instructions that
+/// follow it: each of them is gated on the marker's condition NOT holding, so
+/// when it holds the spell does nothing more, and the marker itself is dropped.
+fn apply_source_no_effect_gates(result: &mut ParsedAbilities) {
+    for ability in &mut result.abilities {
+        apply_source_no_effect_gates_in_ability(ability);
+    }
+    for trigger in &mut result.triggers {
+        if let Some(execute) = trigger.execute.as_mut() {
+            apply_source_no_effect_gates_in_ability(execute);
+        }
+    }
+}
+
+fn apply_source_no_effect_gates_in_ability(def: &mut AbilityDefinition) {
+    let is_marker = |node: &AbilityDefinition| {
+        matches!(&*node.effect, Effect::Unimplemented { name, .. }
+            if name == super::oracle_effect::SOURCE_NO_EFFECT_GAP)
+            && node.condition.is_some()
+    };
+    if def.sub_ability.as_deref().is_some_and(is_marker) {
+        let marker = *def.sub_ability.take().expect("marker present");
+        let veto = AbilityCondition::Not {
+            condition: Box::new(marker.condition.expect("marker is conditional")),
+        };
+        let mut rest = marker.sub_ability;
+        let mut node = rest.as_deref_mut();
+        while let Some(current) = node {
+            current.condition = Some(match current.condition.take() {
+                Some(existing) => AbilityCondition::And {
+                    conditions: vec![existing, veto.clone()],
+                },
+                None => veto.clone(),
+            });
+            node = current.sub_ability.as_deref_mut();
+        }
+        def.sub_ability = rest;
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        apply_source_no_effect_gates_in_ability(sub);
+    }
+}
+
+fn expand_chosen_unit_skips(result: &mut ParsedAbilities) {
+    for ability in &mut result.abilities {
+        expand_chosen_unit_skips_in_ability(ability);
+    }
+    for trigger in &mut result.triggers {
+        if let Some(execute) = trigger.execute.as_mut() {
+            expand_chosen_unit_skips_in_ability(execute);
+        }
+    }
+}
+
+fn expand_chosen_unit_skips_in_ability(def: &mut AbilityDefinition) {
+    if let Some(branches) = chosen_unit_skip_branches(def) {
+        def.sub_ability = Some(Box::new(branches));
+    }
+    if let Some(sub) = def.sub_ability.as_mut() {
+        expand_chosen_unit_skips_in_ability(sub);
+    }
+}
+
+/// The label-gated skip chain replacing `def`'s gap continuation, or `None`
+/// when `def` is not a labeled step/phase choice followed by that gap.
+fn chosen_unit_skip_branches(def: &AbilityDefinition) -> Option<AbilityDefinition> {
+    let Effect::Choose {
+        choice_type: ChoiceType::Labeled { options },
+        chooser,
+        ..
+    } = &*def.effect
+    else {
+        return None;
+    };
+    let gap = def.sub_ability.as_deref()?;
+    if !matches!(&*gap.effect, Effect::Unimplemented { name, .. }
+        if name == super::oracle_effect::CHOSEN_UNIT_SKIP_GAP)
+    {
+        return None;
+    }
+    // CR 608.2c: "the player" is the one who chose.
+    let player = match chooser {
+        ControllerRef::You => TargetFilter::Controller,
+        ControllerRef::ScopedPlayer => TargetFilter::ScopedPlayer,
+        ControllerRef::TriggeringPlayer => TargetFilter::TriggeringPlayer,
+        _ => return None,
+    };
+    let units = options
+        .iter()
+        .map(|label| {
+            nom_parse_lower(&label.to_lowercase(), |input| {
+                all_consuming(super::oracle_effect::parse_chosen_skip_unit_label).parse(input)
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut chain = gap.sub_ability.clone();
+    for (label, unit) in options.iter().zip(units).rev() {
+        let mut branch = AbilityDefinition::new(
+            gap.kind,
+            Effect::SkipNextStep {
+                target: player.clone(),
+                step: unit,
+                count: QuantityExpr::Fixed { value: 1 },
+                scope: SkipScope::ThisTurn,
+            },
+        )
+        .condition(AbilityCondition::ChosenLabelIs {
+            label: label.clone(),
+        });
+        branch.sub_link = gap.sub_link;
+        branch.sub_ability = chain;
+        chain = Some(Box::new(branch));
+    }
+    chain.map(|branch| *branch)
+}
+
 // --- CR 607.2d + CR 613.1: player choice → durable SourceChosenPlayer reader ---
 
 /// CR 613.1 + CR 608.2c: A `choose a player` / `choose an opponent` instruction
@@ -4242,9 +4369,29 @@ fn trigger_references_source_chosen_player(trigger: &TriggerDefinition) -> bool 
 fn ability_references_source_chosen_player(def: &AbilityDefinition) -> bool {
     effect_targets_source_chosen_player(&def.effect)
         || def
+            .condition
+            .as_ref()
+            .is_some_and(condition_references_source_chosen_player)
+        || def
             .sub_ability
             .as_deref()
             .is_some_and(ability_references_source_chosen_player)
+}
+
+/// CR 607.2d: a gate such as "if it's controlled by the chosen player"
+/// (Stalking Leonin) reads the persisted chosen player through its filter.
+fn condition_references_source_chosen_player(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::TargetMatchesFilter { filter, .. }
+        | AbilityCondition::SourceMatchesFilter { filter } => {
+            filter_references_source_chosen_player(filter)
+        }
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => conditions
+            .iter()
+            .any(condition_references_source_chosen_player),
+        AbilityCondition::Not { condition } => condition_references_source_chosen_player(condition),
+        _ => false,
+    }
 }
 
 /// Whether any target filter carried by `effect` reads the source's persisted
@@ -5697,6 +5844,8 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
         &static_ids,
     );
     reconcile_host_bound_phase_outs(&mut result);
+    expand_chosen_unit_skips(&mut result);
+    apply_source_no_effect_gates(&mut result);
     // CR 116.2a + CR 611.2c: deliver the coordinated "play lands and cast spells
     // from your graveyard" grant through the permission channel the runtime
     // actually reads.
@@ -12739,6 +12888,11 @@ fn parse_oracle_pipeline(
         &mut parsed.abilities,
         &mut parsed.triggers,
     );
+    // MagicFinder: "X can't be greater than <quantity>" after a resolution-time pay {X}.
+    crate::parser::oracle_effect::mf_pay_x_cap::fold_paid_x_caps(
+        &mut parsed.abilities,
+        &mut parsed.triggers,
+    );
     #[cfg(debug_assertions)]
     crate::parser::oracle_effect::debug_assert_exile_top_opponent_sentinel_lifted(
         &parsed, card_name,
@@ -15119,6 +15273,11 @@ fn cost_prefix_is_activated(prefix: &str) -> bool {
     if starts_with_cost_verb {
         return true;
     }
+    // CR 602.1 + CR 607.2d: "Reveal the player you chose" is an activation cost
+    // even though it pays nothing (the reveal is the cost's whole action).
+    if super::oracle_cost::is_reveal_chosen_attribute_noop(trimmed) {
+        return true;
+    }
     !matches!(
         parse_single_cost(trimmed),
         AbilityCost::Unimplemented { .. } | AbilityCost::EffectCost { .. }
@@ -16627,6 +16786,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                     },
                 ],
                 modifier: None,
+                ignore: None,
             },
         );
         assert!(
@@ -16660,7 +16820,7 @@ mod has_unimplemented_wrapper_recursion_tests {
         let until_lose_bad = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(Box::new(failure())),
                 lose_effect: None,
                 flipper: TargetFilter::Controller,
@@ -16922,6 +17082,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                     },
                 ],
                 modifier: None,
+                ignore: None,
             },
             Effect::FlipCoins {
                 flips: CoinFlipRun::single(),
@@ -16938,7 +17099,7 @@ mod has_unimplemented_wrapper_recursion_tests {
                 flipper: TargetFilter::Controller,
             },
             Effect::FlipCoins {
-                flips: CoinFlipRun::UntilLoss,
+                flips: CoinFlipRun::until_loss(),
                 win_effect: Some(payload("until_lose_win")),
                 lose_effect: None,
                 flipper: TargetFilter::Controller,

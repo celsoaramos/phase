@@ -107,6 +107,14 @@ pub struct QuantityContext<'a> {
     /// CR 201.5a: the granter stamped on the definition this quantity is read for,
     /// when no resolving ability is in scope to carry it.
     pub granting_object: Option<ObjectIncarnationRef>,
+    /// CR 508.1c + CR 508.5: the attack under validation when an attack
+    /// restriction's condition is checked against a proposed declaration —
+    /// before CR 508.1k records the creature as an attacker. When bound it is
+    /// AUTHORITATIVE for every `DefendingPlayer` read (its defending player, or
+    /// none for an unprotected battle), exactly as
+    /// `StaticCondition::DefendingPlayerControls` reads it. `None` everywhere
+    /// else.
+    pub declared_attack: Option<crate::game::combat::AttackTarget>,
 }
 
 impl<'a> QuantityContext<'a> {
@@ -125,6 +133,7 @@ impl<'a> QuantityContext<'a> {
             spell: None,
             event_amount: None,
             granting_object: None,
+            declared_attack: None,
         }
     }
 
@@ -1080,6 +1089,10 @@ fn source_defending_player_for_context(
     ctx: &QuantityContext,
     reading: AttackRelationReading,
 ) -> Option<PlayerId> {
+    // CR 508.1c + CR 508.5: a proposed attack under validation is authoritative.
+    if let Some(target) = ctx.declared_attack {
+        return crate::game::combat::defending_player_for_target(state, target);
+    }
     crate::game::combat::attack_defender_cr508(
         state,
         ctx.source,
@@ -2226,6 +2239,61 @@ pub fn resolve_quantity_with_spell(
 /// it is never itself a member of the counted population even while its object
 /// storage still lists its origin zone ("The spell being cast doesn't reduce its
 /// own cost" — Locket of Yesterdays ruling).
+/// CR 508.1c + CR 508.5: lower every `ControllerRef::DefendingPlayer` in a
+/// counted population to the defending player of the proposed attack under
+/// validation — the same lower-to-`SpecificPlayer` contract a resolved
+/// "target player" uses at install time. An attack that names no defending
+/// player (an unprotected battle) counts nothing for that player. Without a
+/// declared attack the filter is returned untouched and the defending player
+/// resolves from live combat as before.
+fn bind_declared_defending_player<'f>(
+    state: &GameState,
+    filter: &'f TargetFilter,
+    declared_attack: Option<crate::game::combat::AttackTarget>,
+) -> std::borrow::Cow<'f, TargetFilter> {
+    let names_defender = |node: &TargetFilter| {
+        matches!(
+            node,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::DefendingPlayer { .. }),
+                ..
+            })
+        )
+    };
+    let Some(target) = declared_attack else {
+        return std::borrow::Cow::Borrowed(filter);
+    };
+    if !crate::types::ability::filter_grammar_any(
+        filter,
+        &|node| matches!(node, crate::types::ability::FilterGrammarNode::Filter(f) if names_defender(f)),
+    ) {
+        return std::borrow::Cow::Borrowed(filter);
+    }
+    let defender = crate::game::combat::defending_player_for_target(state, target);
+    let mut bound = filter.clone();
+    let mut complete = true;
+    crate::types::ability::rewrite_filter_props::<()>(
+        &mut bound,
+        &mut |node, _, _| {
+            if !names_defender(node) {
+                return;
+            }
+            match (defender, &mut *node) {
+                (Some(id), TargetFilter::Typed(typed)) => {
+                    typed.controller = Some(ControllerRef::SpecificPlayer { id });
+                }
+                _ => *node = TargetFilter::None,
+            }
+        },
+        &mut |_| {},
+        &mut |_| {},
+        &mut complete,
+        false,
+        None,
+    );
+    std::borrow::Cow::Owned(bound)
+}
+
 fn bind_casting_spell_referent(
     filter: &TargetFilter,
     spell: Option<ObjectId>,
@@ -2648,6 +2716,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
         | QuantityRef::DieRollResults { .. }
+        | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. }
@@ -3009,7 +3078,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -3343,7 +3412,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -3655,7 +3724,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::LifeLost { .. }
         | QuantityRef::Speed { .. }
         | QuantityRef::EventContextAmount
@@ -4391,6 +4460,27 @@ pub(crate) fn resolve_mana_spent_to_cast_metric(
 /// CR 602.2b + CR 601.2h: a metric over the resolving activation's own payment
 /// record. A copy carries no record (CR 707.10: it wasn't activated), nor does an
 /// activation that spent no mana; both read 0.
+/// CR 602.2a + CR 113.7a: the activated ability an `AbilityActivated` event's
+/// stack object holds — on the stack, or the entry being resolved.
+fn triggering_activation_ability<'a>(
+    state: &'a GameState,
+    event: Option<&GameEvent>,
+) -> Option<&'a ResolvedAbility> {
+    let Some(GameEvent::AbilityActivated {
+        stack_entry: Some(entry_id),
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.as_ref())
+        .find(|entry| entry.id == *entry_id)
+        .and_then(|entry| entry.ability())
+}
+
 fn resolve_activation_mana_spent_metric(
     state: &GameState,
     ability: Option<&ResolvedAbility>,
@@ -4529,6 +4619,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         event_amount: None,
         spell: None,
         granting_object: None,
+        declared_attack: None,
     }
 }
 
@@ -4711,6 +4802,7 @@ pub fn resolve_quantity_with_parked_targets(
                 spell: None,
                 event_amount: None,
                 granting_object: None,
+                declared_attack: None,
             },
             &[],
             None,
@@ -5674,7 +5766,9 @@ fn cast_object_for_scope(
         }),
         // CR 602.2b: an activation's payment record is read by its caller, not
         // through an object.
-        CastManaObjectScope::ResolvingActivation => None,
+        CastManaObjectScope::ResolvingActivation | CastManaObjectScope::TriggeringActivation => {
+            None
+        }
     }
 }
 
@@ -6015,7 +6109,11 @@ fn resolve_ref(
             // members stay in lockstep.
             object_count_matching_ids(
                 state,
-                &bind_casting_spell_referent(filter, ctx.spell),
+                &bind_declared_defending_player(
+                    state,
+                    &bind_casting_spell_referent(filter, ctx.spell),
+                    ctx.declared_attack,
+                ),
                 &filter_ctx,
                 source_id,
             )
@@ -6951,6 +7049,12 @@ fn resolve_ref(
         // CR 706.4 + CR 706.5 + CR 706.6: a count over the surviving results of
         // the die-roll instruction this resolution most recently made.
         QuantityRef::DieRollResults { count } => count.count(state.die_results()),
+        // CR 705.2: only the player who flips wins or loses the flip, so the
+        // count is the controller's won flips on the resolution's coin record.
+        QuantityRef::CoinFlipsWon => state
+            .resolution_coin_flip
+            .filter(|record| record.flipper == controller)
+            .map_or(0, |record| i32::from(record.won_flips)),
         // CR 608.2c: "for each [thing] this way" — read the most recent tracked set size.
         // CR 700.2 + CR 608.2c: "highest id" == "the set the currently-resolving
         // instruction published" — the ordering argument is written once, on
@@ -7116,6 +7220,18 @@ fn resolve_ref(
             // activation, not on any object.
             if matches!(scope, CastManaObjectScope::ResolvingActivation) {
                 return resolve_activation_mana_spent_metric(state, ability, metric, &filter_ctx);
+            }
+            // CR 602.2b + CR 603.2: the activation the trigger event names carries
+            // its own payment record on its stack object.
+            if matches!(scope, CastManaObjectScope::TriggeringActivation) {
+                return DETECTION_TRIGGER_EVENT.with(|slot| {
+                    let detection = slot.borrow();
+                    let activation = triggering_activation_ability(
+                        state,
+                        detection.as_ref().or(state.current_trigger_event.as_ref()),
+                    );
+                    resolve_activation_mana_spent_metric(state, activation, metric, &filter_ctx)
+                });
             }
             cast_object_for_scope(state, *scope, &ctx, targets)
                 .and_then(|id| {
@@ -8275,6 +8391,12 @@ fn scoped_players_matching<'a>(
         CountScope::RecipientController => {
             p.id == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| p.id == player)
+        }
         // CR 104.5 + CR 800.4 + CR 800.4a: a player who has left the game is
         // not part of the live population these two scopes range over, and
         // CR 800.4a takes their owned objects out of the game with them. So
@@ -8379,6 +8501,12 @@ fn count_scope_owner_matches(
         CountScope::RecipientController => {
             owner == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| owner == player)
+        }
         // CR 800.4a: "all objects owned by that player leave the game" — so a
         // departed player's cards are not part of the exile population these
         // two scopes range over, even though this engine models leaving the
@@ -8427,6 +8555,12 @@ fn count_scope_actor_matches(
         }
         CountScope::RecipientController => {
             actor == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
+        }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| actor == player)
         }
         CountScope::All => true,
         CountScope::Opponents => actor != controller,
@@ -8918,6 +9052,7 @@ pub(crate) fn distinct_counter_kinds_among(
             event_amount: None,
             // CR 201.5a: the definition's granter stamp, as every filter-derived read carries it.
             granting_object: filter_ctx.granting_object,
+            declared_attack: None,
         };
         let targets = filter_ctx
             .ability
@@ -11170,6 +11305,10 @@ fn defending_player_for_quantity_context(
     ctx: QuantityContext,
     reading: AttackRelationReading,
 ) -> Option<PlayerId> {
+    // CR 508.1c + CR 508.5: a proposed attack under validation is authoritative.
+    if let Some(target) = ctx.declared_attack {
+        return crate::game::combat::defending_player_for_target(state, target);
+    }
     crate::game::combat::attack_defender_cr508(
         state,
         ctx.source,

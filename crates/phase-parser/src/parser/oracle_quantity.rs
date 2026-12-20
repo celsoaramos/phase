@@ -1870,7 +1870,7 @@ fn parse_hand_size_who_attr_clause(
     ))
 }
 
-/// CR 402.1 + CR 109.5: "who has/have {more|fewer} cards in hand than you" /
+/// CR 402.1 + CR 109.5: "who has/have {more|fewer} cards in [their] hand than you" /
 /// "who has/have as many cards in hand as you" — the comparative-operand form of
 /// the hand-size population predicate (CR 402.1, the hand zone). The reference
 /// operand "you" (CR 109.5; for a triggered ability, the controller when it
@@ -1887,7 +1887,9 @@ fn parse_comparative_hand_size_who_clause(
         value((Comparator::EQ, "as "), tag("as many ")),
     ))
     .parse(input)?;
-    let (input, _) = tag("cards in hand ").parse(input)?;
+    // CR 402.1: "their hand" names the candidate's own hand — the same noun as
+    // the bare "in hand" (Consuming Tide: "more cards in their hand than you").
+    let (input, _) = alt((tag("cards in hand "), tag("cards in their hand "))).parse(input)?;
     let (input, _) = tag(connector).parse(input)?;
     // Reference-operand axis; today only "you" → controller. `value`-ready for future refs.
     let (input, ref_scope) = value(PlayerScope::Controller, tag("you")).parse(input)?;
@@ -4928,6 +4930,19 @@ mod tests {
     /// CR 109.5) ≠ per-candidate attr scope (ScopedPlayer) — swapping them flips it.
     /// Sibling cells (fewer→LT, as many→EQ) and the fixed-arm reach-guard prove the
     /// alt is axis-composed and the numeric backtrack is intact.
+    /// CR 402.1: "their hand" (Consuming Tide) is the candidate's own hand —
+    /// the same predicate as the bare "in hand" form.
+    #[test]
+    fn comparative_hand_size_reads_their_hand_as_the_candidates_hand() {
+        assert_eq!(
+            parse_for_each_clause("opponent who has more cards in their hand than you"),
+            parse_for_each_clause("opponent who has more cards in hand than you"),
+        );
+        assert!(
+            parse_for_each_clause("opponent who has more cards in their hand than you").is_some()
+        );
+    }
+
     #[test]
     fn comparative_hand_size_producer_builds_player_attribute() {
         let gt = parse_for_each_clause("opponent who has more cards in hand than you");

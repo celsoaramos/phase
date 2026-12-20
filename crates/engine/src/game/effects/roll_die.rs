@@ -5,8 +5,8 @@ use std::collections::HashSet;
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::replacement::{self, ReplacementResult};
 use crate::types::ability::{
-    AbilityDefinition, DieRollIgnoreRule, DieRollModifier, Effect, EffectError, EffectKind,
-    ResolvedAbility, TargetFilter, TargetRef,
+    AbilityDefinition, DieRollIgnore, DieRollIgnoreRule, DieRollModifier, Effect, EffectError,
+    EffectKind, ResolvedAbility, TargetFilter, TargetRef,
 };
 use crate::types::events::GameEvent;
 use crate::types::game_state::{GameState, ResolvingTriggerContext, WaitingFor};
@@ -201,13 +201,21 @@ pub(crate) fn propose_roll(
     player_id: PlayerId,
     count: u32,
     sides: u8,
+    printed_ignore: Option<DieRollIgnore>,
     events: &mut Vec<GameEvent>,
 ) -> RollProposal {
+    // CR 706.6: an instruction that itself says to ignore rolls ("roll a d20
+    // for each opponent you attacked and ignore all but the highest roll")
+    // seeds the event with that many lowest-roll ignores, so a replacement that
+    // adds a die plus its own ignore (CR 614.1a) composes with the printed one.
+    let ignore_rules = printed_ignore.map_or_else(Vec::new, |ignore| {
+        vec![DieRollIgnoreRule::Lowest; ignore.ignored_count(count) as usize]
+    });
     let proposed = ProposedEvent::RollDice {
         player_id,
         count,
         sides,
-        ignore_rules: Vec::new(),
+        ignore_rules,
         applied: HashSet::new(),
     };
 
@@ -302,13 +310,14 @@ pub(crate) fn resolve_step(
     ability: &ResolvedAbility,
     events: &mut Vec<GameEvent>,
 ) -> Result<ResolutionProgress, EffectError> {
-    let (count_expr, sides, results, modifier) = match &ability.effect {
+    let (count_expr, sides, results, modifier, printed_ignore) = match &ability.effect {
         Effect::RollDie {
             count,
             sides,
             results,
             modifier,
-        } => (count, *sides, results, modifier.as_ref()),
+            ignore,
+        } => (count, *sides, results, modifier.as_ref(), *ignore),
         _ => return Err(EffectError::MissingParam("RollDie".to_string())),
     };
 
@@ -421,7 +430,14 @@ pub(crate) fn resolve_step(
     // frame is the only thing that carries the results table, the modifier, and
     // the targets to the resume path.
     state.pending_die_roll_instruction = Some(Box::new(instruction));
-    let proposal = propose_roll(state, ability.controller, count, sides, events);
+    let proposal = propose_roll(
+        state,
+        ability.controller,
+        count,
+        sides,
+        printed_ignore,
+        events,
+    );
     if matches!(proposal, RollProposal::Suspended) {
         return Ok(ResolutionProgress::Waiting);
     }
@@ -1129,6 +1145,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             source,
@@ -1292,7 +1309,7 @@ mod tests {
         let mut state = pre_entry_roll_board(false);
         let before = state.clone();
         let mut events = Vec::new();
-        let proposal = propose_roll(&mut state, P0, 1, 6, &mut events);
+        let proposal = propose_roll(&mut state, P0, 1, 6, None, &mut events);
         assert!(
             matches!(
                 proposal,
@@ -1307,7 +1324,7 @@ mod tests {
         // is not among them.
         let mut state = pre_entry_roll_board(true);
         let before = state.clone();
-        let proposal = propose_roll(&mut state, P0, 1, 6, &mut events);
+        let proposal = propose_roll(&mut state, P0, 1, 6, None, &mut events);
         assert!(matches!(proposal, RollProposal::Suspended));
         let WaitingFor::ReplacementChoice { candidates, .. } = &state.waiting_for else {
             panic!("expected the ordering prompt, got {:?}", state.waiting_for);
@@ -1378,6 +1395,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1425,6 +1443,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1448,6 +1467,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1506,6 +1526,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1552,6 +1573,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1583,6 +1605,7 @@ mod tests {
                     sides: 20,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(1),
@@ -1624,6 +1647,7 @@ mod tests {
                     sides,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 vec![],
                 ObjectId(1),
@@ -1661,6 +1685,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1757,6 +1782,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1832,6 +1858,7 @@ mod tests {
                         },
                     },
                 }),
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1869,6 +1896,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -1938,6 +1966,7 @@ mod tests {
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2006,6 +2035,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2074,6 +2104,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2123,6 +2154,7 @@ mod tests {
                 sides: 20,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2154,6 +2186,7 @@ mod tests {
                 sides: 6,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2289,6 +2322,7 @@ mod tests {
                 sides: 6,
                 results: vec![branch],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             ObjectId(1),
@@ -2325,6 +2359,7 @@ mod tests {
                 sides: 20,
                 results: vec![row],
                 modifier: None,
+                ignore: None,
             },
             vec![],
             source,
@@ -2582,6 +2617,7 @@ mod preroll_tests {
                     max: sides,
                     effect: Box::new(branch),
                 }],
+                ignore: None,
             },
             vec![],
             source,
@@ -2838,6 +2874,7 @@ mod preroll_tests {
                 sides: 3,
                 modifier: None,
                 results: instruction.results_table,
+                ignore: None,
             },
             vec![],
             source,

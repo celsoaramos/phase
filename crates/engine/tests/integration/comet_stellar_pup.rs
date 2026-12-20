@@ -531,6 +531,7 @@ fn comet_carries_its_four_rows_on_its_roll_and_nothing_is_left_over() {
         sides,
         results,
         modifier,
+        ignore: _,
     } = &*ability.effect
     else {
         panic!("expected the roll, got {ability:#?}");

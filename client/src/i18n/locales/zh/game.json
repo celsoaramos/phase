@@ -1159,13 +1159,19 @@
   },
   "coinFlip": {
     "buttons": {
-      "keep": "保留这个"
+      "keep": "保留这个",
+      "flipAgain": "再抛一次",
+      "stop": "停止"
     },
     "keep": {
       "heads": "正面",
       "subtitle": "抛两枚硬币并忽略其中一枚 —— 选择要保留哪个结果。",
       "tails": "反面",
       "title": "Krark's Thumb"
+    },
+    "continue": {
+      "title": "继续抛吗？",
+      "subtitle": "目前已赢得的次数：{{count}}。再抛一次，还是停下并保留结果？"
     }
   },
   "combat": {

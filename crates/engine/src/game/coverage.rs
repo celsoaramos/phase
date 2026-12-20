@@ -1423,7 +1423,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
             FilterProp::CouldBeTargetedByTriggeringSpell => {
-                parts.push("that the spell could target".into())
+                parts.push("that the spell or ability could target".into())
             }
         }
     }
@@ -2209,6 +2209,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         },
         QuantityRef::PreviousEffectCount => "count from preceding effect".into(),
         QuantityRef::DieRollResults { .. } => "die results rolled this way".into(),
+        QuantityRef::CoinFlipsWon => "coin flips won this way".into(),
         QuantityRef::TrackedSetSize => "cards moved".into(),
         QuantityRef::FilteredTrackedSetSize { filter, .. } => {
             format!("filtered tracked set ({})", fmt_target(filter))
@@ -2467,6 +2468,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
                 CountScope::ScopedPlayer => "the scoped player has",
                 CountScope::SourceChosenPlayer => "the chosen player has",
                 CountScope::RecipientController => "its controller has",
+                CountScope::DefendingPlayer { .. } => "defending player has",
                 CountScope::Opponents => "each opponent has",
                 CountScope::All => "each player has",
             };
@@ -2506,6 +2508,7 @@ fn fmt_damage_source(source: DamageSource) -> String {
         DamageSource::Target => "target".into(),
         DamageSource::TriggeringSource => "event source".into(),
         DamageSource::EventTarget => "event target".into(),
+        DamageSource::BlockedAttacker => "blocked attacker".into(),
         DamageSource::Referent { .. } => "earlier object".into(),
         DamageSource::EachTarget => "each target".into(),
         DamageSource::AmassedArmy => "amassed Army".into(),
@@ -3180,6 +3183,7 @@ fn fmt_count_scope(scope: &CountScope) -> &'static str {
         CountScope::ScopedPlayer => "their",
         CountScope::SourceChosenPlayer => "the chosen player's",
         CountScope::RecipientController => "its controller's",
+        CountScope::DefendingPlayer { .. } => "defending player's",
         CountScope::All => "all",
         CountScope::Opponents => "opponents'",
     }
@@ -4321,6 +4325,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             sides,
             results,
             modifier,
+            ignore: _,
         } => {
             if !matches!(count, QuantityExpr::Fixed { value: 1 }) {
                 d.push(("count".into(), fmt_quantity(count)));
@@ -4353,7 +4358,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
                 }
             };
             match flips {
-                CoinFlipRun::UntilLoss => {
+                CoinFlipRun::UntilLoss { .. } => {
                     d.push(("mode".into(), "until lose".into()));
                     push_flipper(&mut d);
                 }
@@ -4830,6 +4835,8 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
             // occurrence-scoped default keeps the existing rows unchanged.
             if matches!(scope, crate::types::ability::SkipScope::AllOfNextTurn) {
                 d.push(("scope".into(), "all of next turn".into()));
+            } else if matches!(scope, crate::types::ability::SkipScope::ThisTurn) {
+                d.push(("scope".into(), "each instance this turn".into()));
             } else if !matches!(
                 count,
                 crate::types::ability::QuantityExpr::Fixed { value: 1 }
@@ -12825,7 +12832,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ExiledFromHandThisResolution
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::PartySize { .. }
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::Speed { .. }
@@ -13374,6 +13381,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::PreviousEffectAmount { .. } => ("PreviousEffectAmount", Handled),
         QuantityRef::PreviousEffectCount => ("PreviousEffectCount", Handled),
         QuantityRef::DieRollResults { .. } => ("DieRollResults", Handled),
+        QuantityRef::CoinFlipsWon => ("CoinFlipsWon", Handled),
         QuantityRef::TrackedSetSize => ("TrackedSetSize", Handled),
         QuantityRef::FilteredTrackedSetSize { .. } => ("FilteredTrackedSetSize", Handled),
         QuantityRef::ExiledFromHandThisResolution => ("ExiledFromHandThisResolution", Handled),
@@ -15115,6 +15123,8 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             },
             StaticMode::CantBeCountered => effective_lower.contains("can't be countered"),
             StaticMode::CantBeCopied => effective_lower.contains("can't be copied"),
+            // CR 615.12: "the damage can't be prevented" (Banefire, Demonfire).
+            StaticMode::DamageCantBePrevented => effective_lower.contains("can't be prevented"),
             // CR 701.32a + CR 904.9: "Schemes can't be set in motion"
             // (All in Good Time).
             StaticMode::CantSetSchemeInMotion => {
@@ -21188,7 +21198,7 @@ mod tests {
         );
 
         let until_loss = Effect::FlipCoins {
-            flips: CoinFlipRun::UntilLoss,
+            flips: CoinFlipRun::until_loss(),
             win_effect: branch(),
             lose_effect: None,
             flipper: TargetFilter::Controller,
@@ -25037,6 +25047,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                         },
                     ],
                     modifier: None,
+                    ignore: None,
                 },
             ),
             AbilityDefinition::new(
@@ -25082,7 +25093,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             AbilityDefinition::new(
                 AbilityKind::Spell,
                 Effect::FlipCoins {
-                    flips: CoinFlipRun::UntilLoss,
+                    flips: CoinFlipRun::until_loss(),
                     win_effect: Some(payload("flip_until_lose_win")),
                     lose_effect: None,
                     flipper: TargetFilter::Controller,

@@ -329,6 +329,7 @@ pub(super) fn try_parse_die_roll_table(
                 sides,
                 results: vec![],
                 modifier,
+                ignore: None,
             }),
             None,
             None,

@@ -387,6 +387,12 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
         WardCost::Mana(mana_cost) => AbilityCost::Mana {
             cost: mana_cost.clone(),
         },
+        // CR 702.21b: the unless-pay interceptor resolves the dynamic generic
+        // amount when the ward ability resolves.
+        WardCost::ManaDynamic { quantity } => AbilityCost::ManaDynamic {
+            quantity: (**quantity).clone(),
+            printed: None,
+        },
         WardCost::PayLife(amount) => AbilityCost::PayLife {
             amount: QuantityExpr::Fixed { value: *amount },
         },
@@ -724,6 +730,17 @@ impl TriggerCollectionOverlay {
                 ability_index: Some(ability_index),
                 ability: Some(Box::new(ability.clone())),
             }),
+        }
+    }
+
+    /// CR 601.2c: replaces the projected announced ability with its current
+    /// state (targets declared since the transaction began). A source captured
+    /// without an ability (controller-only overlay) stays as it is.
+    fn refresh_prepared_ability(&mut self, ability: &ResolvedAbility) {
+        if let Some(source) = self.virtual_targeting_source.as_mut() {
+            if let Some(projected) = source.ability.as_mut() {
+                **projected = ability.clone();
+            }
         }
     }
 
@@ -1213,6 +1230,11 @@ impl PendingActivationTriggerCollection {
             operation_journal: Vec::new(),
             pending_contexts: Vec::new(),
         }
+    }
+
+    /// CR 601.2c: see [`TriggerCollectionOverlay::refresh_prepared_ability`].
+    pub(crate) fn refresh_prepared_ability(&mut self, ability: &ResolvedAbility) {
+        self.overlay.refresh_prepared_ability(ability);
     }
 
     /// Collect one event slice emitted while the activation is still pending.
@@ -20731,6 +20753,11 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 // CR 602.2b: the payment record rides on the activation itself,
                 // which neither reader carries.
                 CastManaObjectScope::ResolvingActivation => true,
+                // CR 602.2b + CR 603.2: the activation named by the matched event.
+                CastManaObjectScope::TriggeringActivation => match reader {
+                    BindingReader::DelayedTriggerFireTime => false,
+                    BindingReader::HypotheticalResolution(_) => true,
+                },
                 // CR 603.2: the spell named by the matched event.
                 CastManaObjectScope::TriggeringSpell => match reader {
                     // Resolved from the matched event itself.
@@ -20834,7 +20861,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::TimesCostPaidThisResolution
         // CR 608.2c: the secret-number ledger is populated BY the
         // resolution that ran the choice (Wheel of Misfortune, Menacing Ogre) and
@@ -20868,6 +20895,11 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount => true,
+        // CR 508.5: the defending player is read from live combat state.
+        QuantityRef::PlayerCounter {
+            scope: crate::types::ability::CountScope::DefendingPlayer { .. },
+            ..
+        } => true,
         // ---- Reads that bind IDENTICALLY on both legs ----
         //
         // Global or format-level state (CR 103.4, CR 500, CR 117.1), a
@@ -21580,6 +21612,9 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         CountScope::ScopedPlayer => true,
         // CR 613.4c: the affected object's controller, bound per evaluation.
         CountScope::RecipientController => true,
+        // CR 508.5: read from live combat state, which can differ between fire
+        // time and resolution; fail closed.
+        CountScope::DefendingPlayer { .. } => true,
         // CR 109.5 + CR 108.3 + CR 613.1: controller-, owner- or
         // source-persisted keys the fire-time context carries.
         CountScope::Controller
@@ -23455,7 +23490,9 @@ fn delayed_when_next_event_matches(
         .filter_map(|(idx, event)| {
             for (alternative, t) in alternatives.clone().enumerate() {
                 if let Some(matcher) = super::trigger_matchers::trigger_matcher(t.mode.clone()) {
-                    if matcher(event, t, source_context, state) {
+                    if matcher(event, t, source_context, state)
+                        && when_next_qualifier_holds(state, t, ability, source_context, event)
+                    {
                         return Some((idx, event.clone(), alternative));
                     }
                 }
@@ -23463,6 +23500,61 @@ fn delayed_when_next_event_matches(
             None
         })
         .collect()
+}
+
+/// CR 603.2 + CR 603.7: a "when you next <event>" watcher's event is the whole
+/// printed description, qualifiers included — "an ability that isn't a mana
+/// ability" (CR 605.1a), "by spending four or more mana to activate it" (CR
+/// 602.2b, Dynaheir, Invoker Adept). The definition's condition carries them,
+/// so an occurrence that fails it is not the next such event: it neither fires
+/// nor spends the one-shot watcher.
+fn when_next_qualifier_holds(
+    state: &GameState,
+    trigger: &TriggerDefinition,
+    ability: &ResolvedAbility,
+    source_context: &TriggerSourceContext,
+    event: &GameEvent,
+) -> bool {
+    // CR 603.4: any other condition is an intervening "if" clause; it gates the
+    // matched occurrence (and the resolution) on its own, so it is not read here.
+    trigger.condition.as_ref().is_none_or(|condition| {
+        !condition_describes_activation_event(condition)
+            || check_trigger_condition_with_source(
+                state,
+                condition,
+                ability.controller,
+                Some(source_context),
+                ability.trigger_definition_ref.as_ref(),
+                Some(event),
+            )
+    })
+}
+
+/// CR 603.2 + CR 605.1a + CR 602.2b: whether `condition` describes the
+/// activation itself — "that isn't a mana ability", or the mana spent to
+/// activate it — rather than the game state an intervening "if" tests.
+fn condition_describes_activation_event(condition: &TriggerCondition) -> bool {
+    fn reads_activation_mana(expr: &QuantityExpr) -> bool {
+        matches!(
+            expr,
+            QuantityExpr::Ref {
+                qty: crate::types::ability::QuantityRef::ManaSpentToCast {
+                    scope: crate::types::ability::CastManaObjectScope::TriggeringActivation,
+                    ..
+                },
+            }
+        )
+    }
+    match condition {
+        TriggerCondition::ActivatedAbilityIsNonMana => true,
+        TriggerCondition::QuantityComparison { lhs, rhs, .. } => {
+            reads_activation_mana(lhs) || reads_activation_mana(rhs)
+        }
+        TriggerCondition::And { conditions } => {
+            !conditions.is_empty() && conditions.iter().all(condition_describes_activation_event)
+        }
+        _ => false,
+    }
 }
 
 /// CR 614.12a + CR 603.6d + CR 603.2c: a parked entry is skipped (after

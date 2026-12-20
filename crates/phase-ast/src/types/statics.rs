@@ -2111,6 +2111,12 @@ pub enum StaticMode {
     /// CR 101.2 + CR 707.10: This spell can't be copied by spells or abilities.
     /// Enforced in `copy_spell::resolve` when selecting the spell to copy.
     CantBeCopied,
+    /// CR 615.12: Damage the affected object deals can't be prevented: any
+    /// applicable prevention effect still applies but prevents none of it.
+    /// A spell's own "the damage can't be prevented" (Banefire, Demonfire) is a
+    /// static ability that functions while the spell is on the stack, so its
+    /// gating condition is read as the damage is dealt.
+    DamageCantBePrevented,
     /// CR 604.3: Cards in specified zones can't enter the battlefield.
     CantEnterBattlefieldFrom,
     /// CR 601.3 + CR 101.2 + CR 109.5: The scoped player(s) can't cast spells from
@@ -2375,6 +2381,14 @@ pub enum StaticMode {
     /// ability's controller. Nullary and registry-registered (mirrors [`Goaded`]);
     /// runtime enforcement lives in `combat.rs`.
     MustAttackAwayFromSource,
+    /// CR 508.1d: Conditional attack requirement — each affected creature
+    /// attacks if able in any attack declaration in which a creature its
+    /// controller controls attacks (War's Toll: "If a creature an opponent
+    /// controls attacks, all creatures that opponent controls attack if
+    /// able."). The empty declaration obeys it; any non-empty declaration
+    /// obeys it only by including the creature. Nullary; enforced by the
+    /// CR 508.1d declaration solver in `combat.rs`.
+    MustAttackIfControllerAttacks,
     /// CR 506.5 + CR 508.1c + CR 509.1b: Parameterized "alone" combat
     /// restriction.  `action` selects whether it applies to attacking or
     /// blocking; `requirement` selects the polarity:
@@ -2826,6 +2840,7 @@ pub enum StaticModeKind {
     CountersPersistAcrossZones,
     CantBeCountered,
     CantBeCopied,
+    DamageCantBePrevented,
     CantEnterBattlefieldFrom,
     CantCastFrom,
     CantCastDuring,
@@ -2860,6 +2875,7 @@ pub enum StaticModeKind {
     MustBeBlockedByAll,
     Goaded,
     MustAttackAwayFromSource,
+    MustAttackIfControllerAttacks,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
@@ -3003,6 +3019,7 @@ impl StaticMode {
             }
             StaticMode::CantBeCountered => StaticModeKind::CantBeCountered,
             StaticMode::CantBeCopied => StaticModeKind::CantBeCopied,
+            StaticMode::DamageCantBePrevented => StaticModeKind::DamageCantBePrevented,
             StaticMode::CantEnterBattlefieldFrom => StaticModeKind::CantEnterBattlefieldFrom,
             StaticMode::CantCastFrom { .. } => StaticModeKind::CantCastFrom,
             StaticMode::CantCastDuring { .. } => StaticModeKind::CantCastDuring,
@@ -3037,6 +3054,9 @@ impl StaticMode {
             StaticMode::MustBeBlockedByAll { .. } => StaticModeKind::MustBeBlockedByAll,
             StaticMode::Goaded => StaticModeKind::Goaded,
             StaticMode::MustAttackAwayFromSource => StaticModeKind::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks => {
+                StaticModeKind::MustAttackIfControllerAttacks
+            }
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
@@ -3175,6 +3195,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3198,6 +3219,7 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3571,6 +3593,7 @@ impl StaticMode {
             | StaticMode::CountersPersistAcrossZones { .. }
             | StaticMode::CantBeCountered
             | StaticMode::CantBeCopied
+            | StaticMode::DamageCantBePrevented
             | StaticMode::CantEnterBattlefieldFrom
             | StaticMode::CantCastFrom { .. }
             | StaticMode::CantCastDuring { .. }
@@ -3594,6 +3617,7 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3956,6 +3980,7 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::CantBeCountered => write!(f, "CantBeCountered"),
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
+            StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
             StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
             StaticMode::CantCastDuring { who, when } => {
@@ -4049,6 +4074,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::Goaded => write!(f, "Goaded"),
             StaticMode::MustAttackAwayFromSource => write!(f, "MustAttackAwayFromSource"),
+            StaticMode::MustAttackIfControllerAttacks => {
+                write!(f, "MustAttackIfControllerAttacks")
+            }
             StaticMode::CombatAlone {
                 action,
                 requirement,
@@ -4612,6 +4640,7 @@ impl FromStr for StaticMode {
             }
             "CantBeCountered" => StaticMode::CantBeCountered,
             "CantBeCopied" => StaticMode::CantBeCopied,
+            "DamageCantBePrevented" => StaticMode::DamageCantBePrevented,
             "CantEnterBattlefieldFrom" => StaticMode::CantEnterBattlefieldFrom,
             // Tier 1
             "CantBeBlocked" => StaticMode::CantBeBlocked,
@@ -4640,6 +4669,7 @@ impl FromStr for StaticMode {
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
+            "MustAttackIfControllerAttacks" => StaticMode::MustAttackIfControllerAttacks,
             "CombatAlone(Attack,NeedsCompanion)" => StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
@@ -5556,6 +5586,7 @@ mod tests {
             // `FromStr` must stay symmetric (Kardur, Doomscourge; Maximum
             // Carnage chapter I).
             StaticMode::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks,
             StaticMode::CantCrew,
             StaticMode::MayLookAtTopOfLibrary {
                 library: ControllerRef::You,
@@ -5855,6 +5886,7 @@ mod tests {
             StaticMode::Flying,
             StaticMode::MustBeBlocked { by: None },
             StaticMode::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks,
             StaticMode::GrantsExtraVote,
             // CR 118.9: data-carrying ManaCost — serde must preserve {0} and {WUBRG}.
             StaticMode::CastWithAlternativeCost {

@@ -2471,6 +2471,7 @@ pub(super) fn handles(waiting_for: &WaitingFor) -> bool {
             }
             | WaitingFor::RevealUntilKeptChoice { .. }
             | WaitingFor::RepeatDecision { .. }
+            | WaitingFor::CoinFlipContinueChoice { .. }
             | WaitingFor::CastOffer {
                 kind: CastOfferKind::Cascade { .. },
                 ..
@@ -4025,39 +4026,22 @@ pub(super) fn handle_resolution_choice(
                 }
             }
             let kept: Vec<bool> = keep_indices.iter().map(|&index| results[index]).collect();
-            let pending = state
-                .take_active_coin_flip_frame()
-                .map_err(|error| EngineError::InvalidAction(error.to_string()))?
-                .ok_or_else(|| {
-                    EngineError::InvalidAction("No active coin-flip frame to resume".to_string())
-                })?;
-            let entry_die = state.die_result_this_resolution;
-            let entry_publication = state.die_result_publication;
-            // CR 608.2c + CR 400.7e: replay this owner's scope, including an
-            // explicit empty scope, throughout its branch and continuation drain.
-            let trigger_snapshot = pending.trigger_context.as_ref().map(|context| {
-                crate::game::triggers::push_resolving_trigger_context(state, context)
-            });
-            let next =
-                crate::game::effects::flip_coin::resume_after_keep(state, pending, kept, events);
-            // CR 608.2c: resume the parent only after the coin run completes.
-            let result = next.map(|next| match next {
-                Some(wf) => wf,
-                None => finish_with_continuation(state, player, events),
-            });
-            // A successful coin is a pass-through for a child's published die
-            // value. Errors restore the caller instead of leaking branch input.
-            let exit_die = if result.is_ok() {
-                state.die_result_this_resolution
-            } else {
-                state.die_result_publication = entry_publication;
-                entry_die
-            };
-            if let Some(snapshot) = trigger_snapshot {
-                crate::game::triggers::restore_trigger_event_context(state, snapshot);
-            }
-            state.die_result_this_resolution = exit_die;
-            let wf = result.map_err(|error| EngineError::InvalidAction(error.to_string()))?;
+            let wf = resume_coin_flip_frame(state, player, events, |state, pending, events| {
+                crate::game::effects::flip_coin::resume_after_keep(state, pending, kept, events)
+            })?;
+            ResolutionChoiceOutcome::WaitingFor(wf)
+        }
+        (
+            WaitingFor::CoinFlipContinueChoice { player, .. },
+            GameAction::DecideOptionalEffect { accept },
+        ) => {
+            // CR 705.2: "flip a coin until you lose a flip or choose to stop
+            // flipping" — accept flips again, decline stops with the flips won.
+            let wf = resume_coin_flip_frame(state, player, events, |state, pending, events| {
+                crate::game::effects::flip_coin::resume_after_continue_choice(
+                    state, pending, accept, events,
+                )
+            })?;
             ResolutionChoiceOutcome::WaitingFor(wf)
         }
         (
@@ -12603,6 +12587,54 @@ fn record_own_player_choice(
     }
 }
 
+/// CR 705.1 + CR 705.2 + CR 608.2c: resume the active coin-flip frame with
+/// `resume` (a Krark's Thumb keep, or a stoppable run's continue choice), then
+/// the parent's continuation once the coin run completes.
+fn resume_coin_flip_frame(
+    state: &mut GameState,
+    player: crate::types::player::PlayerId,
+    events: &mut Vec<GameEvent>,
+    resume: impl FnOnce(
+        &mut GameState,
+        crate::types::resolution::PendingCoinFlip,
+        &mut Vec<GameEvent>,
+    ) -> Result<Option<WaitingFor>, crate::types::ability::EffectError>,
+) -> Result<WaitingFor, EngineError> {
+    let pending = state
+        .take_active_coin_flip_frame()
+        .map_err(|error| EngineError::InvalidAction(error.to_string()))?
+        .ok_or_else(|| {
+            EngineError::InvalidAction("No active coin-flip frame to resume".to_string())
+        })?;
+    let entry_die = state.die_result_this_resolution;
+    let entry_publication = state.die_result_publication;
+    // CR 608.2c + CR 400.7e: replay this owner's scope, including an
+    // explicit empty scope, throughout its branch and continuation drain.
+    let trigger_snapshot = pending
+        .trigger_context
+        .as_ref()
+        .map(|context| crate::game::triggers::push_resolving_trigger_context(state, context));
+    let next = resume(state, pending, events);
+    // CR 608.2c: resume the parent only after the coin run completes.
+    let result = next.map(|next| match next {
+        Some(wf) => wf,
+        None => finish_with_continuation(state, player, events),
+    });
+    // A successful coin is a pass-through for a child's published die
+    // value. Errors restore the caller instead of leaking branch input.
+    let exit_die = if result.is_ok() {
+        state.die_result_this_resolution
+    } else {
+        state.die_result_publication = entry_publication;
+        entry_die
+    };
+    if let Some(snapshot) = trigger_snapshot {
+        crate::game::triggers::restore_trigger_event_context(state, snapshot);
+    }
+    state.die_result_this_resolution = exit_die;
+    result.map_err(|error| EngineError::InvalidAction(error.to_string()))
+}
+
 fn finish_with_continuation(
     state: &mut GameState,
     player: crate::types::player::PlayerId,
@@ -19400,6 +19432,7 @@ mod random_result_resolution_context_tests {
                     max: 1,
                     effect: Box::new(branch),
                 }],
+                ignore: None,
             },
             Boundary::DieDrain => Effect::RollDie {
                 count: QuantityExpr::Fixed { value: 2 },
@@ -19425,6 +19458,7 @@ mod random_result_resolution_context_tests {
                         effect: Box::new(branch),
                     },
                 ],
+                ignore: None,
             },
         };
         if matches!(boundary, Boundary::DieDrain) {
@@ -19733,6 +19767,7 @@ mod random_result_resolution_context_tests {
                         },
                     )),
                 }],
+                ignore: None,
             },
         );
         let (mut state, _, _, ambient) = fixture(Boundary::Coin, branch);
@@ -19772,6 +19807,7 @@ mod random_result_resolution_context_tests {
                     max: 1,
                     effect: Box::new(gain(1)),
                 }],
+                ignore: None,
             },
             vec![],
             source,
@@ -19814,6 +19850,7 @@ mod random_result_resolution_context_tests {
                 sides: 0,
                 modifier: None,
                 results: vec![],
+                ignore: None,
             },
             EffectKind::RollDie,
         );
@@ -19978,6 +20015,7 @@ mod random_result_resolution_context_tests {
                                 sides: 1,
                                 modifier: None,
                                 results: vec![DieResultBranch { min: 1, max: 1, effect: Box::new(branch) }],
+                                ignore: None,
                             });
                         }
                         let (mut state, source, owned, ambient) = fixture(boundary, branch);

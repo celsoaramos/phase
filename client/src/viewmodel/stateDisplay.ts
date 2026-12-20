@@ -92,6 +92,7 @@ export const DECISION_BY_VARIANT: Record<WaitingFor["type"], DecisionId> = {
   ArrangePlanarDeckTopChoice: "order",
   RedistributeLifeTotals: "decide",
   CoinFlipKeepChoice: "decide",
+  CoinFlipContinueChoice: "decide",
   DieKeepChoice: "decide",
   DigChoice: "chooseCards",
   DigRestSplitChoice: "chooseCards",

@@ -22,11 +22,13 @@ use super::become_copy_except;
 use crate::parser::oracle_ir::context::ParseContext;
 use crate::parser::oracle_ir::effect_chain::{ClauseDisposition, ClausePlacement, EffectChainIr};
 use crate::parser::oracle_nom::error::OracleError;
+use crate::parser::oracle_nom::primitives as nom_primitives;
 use crate::types::ability::{
     AbilityDefinition, AbilityKind, ChoiceRepetition, ChoiceResultSide, ContinuousModification,
-    ControllerRef, CopyChooseScope, Effect, InstructionResultRead, ObjectSelectionCardinality,
-    PerPlayerScope, PlayerFilter, RelativeTurnOrderAnchor, TargetFilter, TurnOrderAnchor,
-    TypeFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser, ZoneOwner,
+    ControllerRef, CopyChooseScope, Effect, FilterProp, InstructionResultRead,
+    ObjectSelectionCardinality, PerPlayerScope, PlayerFilter, RelativeTurnOrderAnchor,
+    TargetFilter, TurnOrderAnchor, TypeFilter, ZoneChoiceCandidateSource, ZoneChoiceChooser,
+    ZoneOwner,
 };
 use crate::types::identifiers::TrackedSetId;
 use crate::types::zones::Zone;
@@ -304,10 +306,68 @@ enum LocalChoicePair {
     Unbound,
 }
 
+/// CR 608.2c: the complement reader of a shared battlefield choice
+/// ("Return all nonland permanents not chosen this way to their owners'
+/// hands." — Consuming Tide). It acts on every matching permanent OUTSIDE the
+/// chosen set, so the reader is the ordinary mass bounce whose population
+/// excludes the chain's tracked set. Only that exact shape is claimed: any
+/// other "return all" instruction is foreign and keeps its own grammar.
+fn complement_return_reader(tail: &str, ctx: &ParseContext) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, E>("return all ").parse(tail).ok()?;
+    let (filter, remainder) =
+        crate::parser::oracle_target::parse_type_phrase_folding_with_ctx(rest, &mut ctx.clone());
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if typed.type_filters.is_empty() {
+        return None;
+    }
+    all_consuming((
+        tag::<_, _, E>(" not chosen this way to their owners' hands"),
+        opt(tag(".")),
+    ))
+    .parse(remainder)
+    .ok()?;
+    typed.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::InTrackedSet {
+            id: TrackedSetId(0),
+        }),
+    });
+    Some(Effect::BounceAll {
+        target: TargetFilter::Typed(typed),
+        destination: None,
+        count: None,
+    })
+}
+
+/// CR 608.2c: a later instruction can read the chosen set only through an
+/// anaphor that points back at it ("chosen", "those", "them", "that", "it").
+/// A trailing instruction with none of them acts on its own population, so it
+/// cannot be misread as a reader of the shared choice.
+fn refers_back_to_choice(lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(lower, |i| {
+        terminated(
+            alt((
+                tag("chosen"),
+                tag("those"),
+                tag("them"),
+                tag("that"),
+                tag("its"),
+                tag("it"),
+            )),
+            not(alphanumeric1),
+        )
+        .parse(i)
+    })
+    .is_some()
+}
+
 /// Only claim the two instructions together. A foreign reader leaves both
 /// available to their ordinary grammar.
 fn local_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalChoicePair> {
-    let (remaining, (action, (quantity, noun))) = local_reader(tail).ok()?;
+    let Ok((remaining, (action, (quantity, noun)))) = local_reader(tail) else {
+        return complement_pair(head, tail, ctx);
+    };
     use super::imperative::{parse_local_choice, LocalChoiceError};
 
     let (guard, body) = super::strip_leading_general_conditional(head, &mut ctx.clone());
@@ -394,6 +454,31 @@ fn local_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalChoiceP
     })
 }
 
+/// CR 608.2c + CR 608.2d: pair a shared battlefield choice with its
+/// complement reader (`complement_return_reader`). The choice must be the
+/// unguarded per-player battlefield form; anything else leaves both
+/// instructions as an honest gap once the complement reader has claimed them.
+fn complement_pair(head: &str, tail: &str, ctx: &ParseContext) -> Option<LocalChoicePair> {
+    use super::imperative::{parse_local_choice, LocalChoiceError};
+    let reader = complement_return_reader(tail, ctx)?;
+    let (guard, body) = super::strip_leading_general_conditional(head, &mut ctx.clone());
+    let choice = match parse_local_choice(&body, ctx) {
+        Err(LocalChoiceError::Foreign) => return None,
+        Err(LocalChoiceError::Unsupported) => return Some(LocalChoicePair::Unbound),
+        Ok(_) if guard.is_some() => return Some(LocalChoicePair::Unbound),
+        Ok(choice) => choice,
+    };
+    Some(match &choice {
+        Effect::ChooseFromZone {
+            zone: Zone::Battlefield,
+            zone_owner: ZoneOwner::Each(PerPlayerScope::AllPlayers),
+            filter: Some(_),
+            ..
+        } => LocalChoicePair::Bound(Box::new([choice, reader])),
+        _ => LocalChoicePair::Unbound,
+    })
+}
+
 /// CR 608.2c + CR 608.2d: emit a chooser and its immediate reader together.
 /// Keep their owned effects and clause builders off the recursive chain parser's
 /// stack when it parses unrelated instructions.
@@ -403,7 +488,7 @@ pub(super) fn push_local_pair(
     [head, tail]: [&super::ClauseChunk; 2],
     normalized_head: &str,
     starting_with: Option<&TurnOrderAnchor>,
-    is_terminal: bool,
+    trailing: &[super::ClauseChunk],
     ctx: &ParseContext,
 ) -> bool {
     let Some(pair) = local_pair(
@@ -416,7 +501,9 @@ pub(super) fn push_local_pair(
     match pair {
         LocalChoicePair::Bound(effects)
             if head.boundary_after == Some(super::ClauseBoundary::Sentence)
-                && is_terminal
+                && trailing
+                    .iter()
+                    .all(|later| !refers_back_to_choice(&later.text.to_ascii_lowercase()))
                 && admits_choice_anchor(&effects[0], starting_with)
                 && head.leading_duration.is_none()
                 && tail.leading_duration.is_none() =>
@@ -754,13 +841,18 @@ pub(super) fn enforce_local_pairs(ir: &mut EffectChainIr) {
             continue;
         }
         let tail = &mut ir.clauses[i..];
-        let valid = matches!(&*tail, [head, reader] if
+        // CR 608.2c: later instructions may follow the pair only when none of
+        // them points back at the chosen set (`refers_back_to_choice`); an
+        // instruction whose text cannot be read fails closed.
+        let valid = matches!(&*tail, [head, reader, later @ ..] if
             head.boundary == Some(crate::parser::oracle_ir::ast::ClauseBoundary::Sentence)
             && admits_choice_anchor(&head.parsed.effect, head.starting_with.as_ref()) && reader.starting_with.is_none()
             && [head, reader].into_iter().all(|c|
                 super::is_plain_effect_clause(c) && c.placement == ClausePlacement::Sibling &&
                 matches!(c.disposition, ClauseDisposition::Emit {followup: None, intrinsic: None}))
-            && matches!(reader.parsed.effect, Effect::DestroyAll {..} | Effect::ChangeZoneAll {..}));
+            && matches!(reader.parsed.effect, Effect::DestroyAll {..} | Effect::ChangeZoneAll {..} | Effect::BounceAll {..})
+            && later.iter().all(|c| c.source.fragment().is_some_and(|text|
+                !refers_back_to_choice(&text.to_ascii_lowercase()))));
         if !valid {
             for c in tail.iter_mut().take(2) {
                 c.replace_with_gap(LOCAL_PAIR_GAP);
@@ -1124,7 +1216,7 @@ mod tests {
                 continue;
             }
             let expected = [
-                ("Consuming Tide", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Permanent",{"Non":"Land"}]},"type":"TargetOnly"},{"description":"Return all nonland permanents not chosen this way to their owners' hands","name":"unparsed_verb_arguments","type":"Unimplemented"},{"description":"draw a card for each opponent who has more cards in their hand than you","name":"unparsed_quantity","type":"Unimplemented"}])),
+                ("Consuming Tide", json!([{"candidate_source":"Direct","chooser":{"Each":"AllPlayers"},"count":1,"filter":{"controller":null,"properties":[],"type":"Typed","type_filters":["Permanent",{"Non":"Land"}]},"type":"ChooseFromZone","up_to":false,"zone":"Battlefield","zone_owner":{"Each":"AllPlayers"}},{"target":{"controller":null,"properties":[{"prop":{"id":0,"type":"InTrackedSet"},"type":"Not"}],"type":"Typed","type_filters":["Permanent",{"Non":"Land"}]},"type":"BounceAll"},{"count":{"qty":{"filter":{"attr":{"player":{"type":"ScopedPlayer"},"type":"HandSize"},"comparator":"GT","relation":{"type":"Opponent"},"type":"PlayerAttribute","value":{"qty":{"player":{"type":"Controller"},"type":"HandSize"},"type":"Ref"}},"type":"PlayerCount"},"type":"Ref"},"target":{"type":"Controller"},"type":"Draw"}])),
                 ("Divine Reckoning", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"cant_regenerate":false,"target":{"id":0,"type":"TrackedSet"},"type":"Destroy"}])),
                 ("Fell Beast's Shriek", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"scope":{"type":"Single"},"state":{"type":"Tap"},"target":{"type":"ParentTarget"},"type":"SetTapState"},{"target":{"type":"ParentTarget"},"type":"Goad"}])),
                 ("Riches", json!([{"target":{"controller":"ScopedPlayer","properties":[],"type":"Typed","type_filters":["Creature"]},"type":"TargetOnly"},{"target":{"id":0,"type":"TrackedSet"},"type":"GainControl"}])),

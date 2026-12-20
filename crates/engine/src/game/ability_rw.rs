@@ -2427,7 +2427,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount
@@ -3524,7 +3524,11 @@ fn legacy_effect(x: &Effect) -> bool {
         } => {
             matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) || legacy_quantity_expr(amount)
                 || legacy_target_filter(target)
         }
@@ -3702,7 +3706,11 @@ fn legacy_effect(x: &Effect) -> bool {
         } => {
             matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) || legacy_quantity_expr(amount)
                 || legacy_target_filter(target)
                 || player_filter.as_ref().is_some_and(legacy_player_filter)
@@ -3714,7 +3722,11 @@ fn legacy_effect(x: &Effect) -> bool {
         } => {
             matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) || legacy_quantity_expr(amount)
                 || legacy_player_filter(player_filter)
         }
@@ -5370,7 +5382,11 @@ fn rw_effect(
             // damage replacements) at resolution.
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 p.reads_event_live = true;
                 if p.writes_external.player_life {
@@ -5398,7 +5414,11 @@ fn rw_effect(
             flag_source_combat_pairing(&mut p, target);
             let event_bound_dealer = matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             );
             if event_bound_dealer {
                 p.reads_event_live = true;
@@ -5420,7 +5440,11 @@ fn rw_effect(
             let mut p = life_writes();
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 p.reads_event_live = true;
                 p.writes_event_sourced_player_damage = true;
@@ -6865,6 +6889,7 @@ fn rw_effect(
             sides: _,
             results,
             modifier: _,
+            ignore: _,
         } => {
             let mut p = rw_quantity_expr(count);
             for r in results {
@@ -7598,7 +7623,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::TurnsTaken
         | QuantityRef::CrimesCommittedThisTurn
         | QuantityRef::RingTemptCount

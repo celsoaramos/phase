@@ -30369,6 +30369,7 @@ fn pay_ability_mana_cost_with_choices_excluding_and_parent(
             .iter()
             .filter_map(|unit| mana_spent_source_snapshot(state, unit))
             .collect(),
+        spend_triggers: activation_spend_triggers(spent_units),
     };
     if let Some(obj) = state
         .objects
@@ -30388,6 +30389,32 @@ fn pay_ability_mana_cost_with_choices_excluding_and_parent(
             remaining_life_payments,
         },
     })
+}
+
+/// CR 602.2b + CR 603.3: The "when you spend this mana to … activate an ability"
+/// riders (Sunken Palace) carried by the units that paid an activation, each bound
+/// to the permanent that produced its mana. They fire once the activated ability
+/// is on the stack (`push_ability_entry`).
+fn activation_spend_triggers(
+    spent_units: &[crate::types::mana::ManaUnit],
+) -> Vec<crate::types::ability::ActivationSpendTrigger> {
+    spent_units
+        .iter()
+        .flat_map(|unit| {
+            unit.grants.iter().filter_map(move |grant| match grant {
+                ManaSpellGrant::TriggerOnSpend {
+                    ability,
+                    activation: Some(filter),
+                    ..
+                } => Some(crate::types::ability::ActivationSpendTrigger {
+                    source_id: unit.source_id,
+                    filter: filter.clone(),
+                    ability: ability.clone(),
+                }),
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 /// CR 701.67a: How many generic mana of an activation's waterbend cost the
@@ -31434,7 +31461,10 @@ fn apply_mana_spell_grants(
     // target/mode setup stay under the trigger dispatcher.
     for unit in spent_units {
         for grant in &unit.grants {
-            let ManaSpellGrant::TriggerOnSpend { filter, ability } = grant else {
+            let ManaSpellGrant::TriggerOnSpend {
+                filter, ability, ..
+            } = grant
+            else {
                 continue;
             };
             // CR 603.3: Gate the reflexive trigger on its EVENT filter — "which spell,
@@ -31483,6 +31513,15 @@ fn apply_mana_spell_grants(
             // cast THIS spell, so "it"/"that spell" in the effect is the spell
             // (Study Hall's per-commander cast count reads it through the
             // trigger event).
+            //
+            // CR 400.7 + CR 601.2h: the mana is spent while the spell still holds
+            // the incarnation it had before the cast finished putting it on the
+            // stack, so the event carries no incarnation of its own: the trigger
+            // pins the spell when it is placed, after the cast completes
+            // (`triggering_spell_pin` reads the live stack object then). Pinning
+            // the payment-time incarnation would name an object that no longer
+            // exists, and "copy that spell" (Primal Wellspring, Sunken Palace)
+            // would copy nothing.
             let trigger_event = state
                 .objects
                 .get(&spell_id)
@@ -31492,7 +31531,7 @@ fn apply_mana_spell_grants(
                     object_id: spell_id,
                     cast_mana_value: None,
                     cast_mana_spent: None,
-                    cast_incarnation: Some(spell.incarnation),
+                    cast_incarnation: None,
                     linked_exile: Vec::new(),
                 });
             super::triggers::defer_pending_trigger(
@@ -39373,7 +39412,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         }
         | QuantityRef::PreviousEffectAmount { .. }
         | QuantityRef::PreviousEffectCount
-        | QuantityRef::DieRollResults { .. }
+        | QuantityRef::DieRollResults { .. } | QuantityRef::CoinFlipsWon
         | QuantityRef::UnspentMana { .. }
         | QuantityRef::EventContextAmount
         | QuantityRef::EventContextSourceCostX

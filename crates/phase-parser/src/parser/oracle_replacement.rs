@@ -2145,6 +2145,7 @@ fn parse_die_roll_ignore_replacement(text: &str, lower: &str) -> Option<Replacem
                 sides: 0,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             },
         ))
         .description(text.to_string());
@@ -3152,6 +3153,7 @@ fn parse_as_enters_roll_dice_counters(
         sides: _,
         results,
         modifier: None,
+        ignore: _,
     } = &mut *roll.effect
     else {
         return None;
@@ -16037,9 +16039,8 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
     // CR 122.1 + CR 614.1a: also the any-kind form, "If you would get one or
     // more counters, you get that many plus one of each of those kinds of
     // counters instead." (Winding Constrictor's second ability).
-    let (_, energy_only) = all_consuming(alt((
-        value(
-            true,
+    let (_, (energy_only, modification)) = all_consuming(alt((
+        map(
             (
                 tag::<_, _, OracleError<'_>>("if you would get one or more {e}"),
                 // The printed reminder sits mid-sentence (CR 107.14); stripped,
@@ -16049,14 +16050,25 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
                 tag(", "),
                 // Fork (MagicFinder): the current Oracle wording says "that many
                 // plus one {E}"; same replacement as the older "an additional {E}".
+                // CR 614.1a: "twice that many {E}" doubles it (Aether Refinery).
                 alt((
-                    tag("you get an additional {e} instead."),
-                    tag("you get that many plus one {e} instead."),
+                    value(
+                        QuantityModification::Plus { value: 1 },
+                        alt((
+                            tag("you get an additional {e} instead."),
+                            tag("you get that many plus one {e} instead."),
+                        )),
+                    ),
+                    value(
+                        QuantityModification::DOUBLE,
+                        tag("you get twice that many {e} instead."),
+                    ),
                 )),
             ),
+            |(_, _, _, _, modification)| (true, modification),
         ),
         value(
-            false,
+            (false, QuantityModification::Plus { value: 1 }),
             (
                 tag::<_, _, OracleError<'_>>("if you would get one or more counters, "),
                 tag("you get that many plus one of each of those kinds of counters instead."),
@@ -16067,7 +16079,7 @@ fn parse_energy_get_replacement(lower: &str, original_text: &str) -> Option<Repl
     .ok()?;
 
     let mut def = ReplacementDefinition::new(ReplacementEvent::AddCounter)
-        .quantity_modification(QuantityModification::Plus { value: 1 })
+        .quantity_modification(modification)
         .description(original_text.to_string());
     def.valid_player = Some(ReplacementPlayerScope::You);
     def.counter_replacement_subject = CounterReplacementSubject::PlayerRecipient;
@@ -19131,9 +19143,12 @@ fn parse_mana_replacement(norm_lower: &str, original_text: &str) -> Option<Repla
         // color-choice / any-color replacements (not yet wired) retain their
         // parse-only behavior.
         Some(mana_type) => Some(
-            def.mana_modification(ManaModification::ReplaceWith { mana_type })
-                .mana_replacement_scope(scope)
-                .valid_card(TargetFilter::Typed(TypedFilter::land())),
+            def.mana_modification(ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            })
+            .mana_replacement_scope(scope)
+            .valid_card(TargetFilter::Typed(TypedFilter::land())),
         ),
         None => Some(def.mana_replacement_scope(scope)),
     }
@@ -33308,7 +33323,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Black
+                mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
         // Mana source must be a land for the replacement to fire.
@@ -33329,7 +33345,8 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         assert_eq!(
             def.mana_modification,
             Some(ManaModification::ReplaceWith {
-                mana_type: ManaType::Colorless
+                mana_type: ManaType::Colorless,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             })
         );
     }
@@ -35742,6 +35759,29 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
             Some(QuantityModification::Plus { value: 1 })
         );
         assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+    }
+
+    /// CR 614.1a + CR 122.1: Aether Refinery doubles the energy its controller
+    /// would get; the replacement stays energy-only.
+    #[test]
+    fn parses_energy_get_doubling_replacement() {
+        let def = parse_replacement_line(
+            "If you would get one or more {E} (energy counters), you get twice that many {E} instead.",
+            "Aether Refinery",
+        )
+        .expect("energy doubling replacement");
+        assert_eq!(def.event, ReplacementEvent::AddCounter);
+        assert_eq!(
+            def.quantity_modification,
+            Some(QuantityModification::DOUBLE)
+        );
+        assert_eq!(def.valid_player, Some(ReplacementPlayerScope::You));
+        assert_eq!(
+            def.counter_match,
+            Some(CounterMatch::OfType(CounterType::Generic(
+                "energy".to_string()
+            )))
+        );
     }
 
     #[test]
@@ -38409,6 +38449,7 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                     sides: 6,
                     results: vec![],
                     modifier: None,
+                    ignore: None,
                 },
                 "{name}"
             );

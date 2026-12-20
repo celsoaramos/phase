@@ -150,8 +150,9 @@ mod support {
     };
     pub(super) use super::restriction::{
         parse_cant_be_activated_exemption_in_text, parse_cant_draw_cards_or_gain_life,
-        parse_cast_and_activate_only_during, parse_relative_count_typed_cast_prohibitions,
-        parse_temporal_prefix_cant_cast_or_activate, strip_casting_prohibition_subject,
+        parse_cast_and_activate_only_during, parse_gated_uncounterable_unpreventable,
+        parse_relative_count_typed_cast_prohibitions, parse_temporal_prefix_cant_cast_or_activate,
+        strip_casting_prohibition_subject,
     };
     pub(super) use super::shared::*;
     pub(super) use super::static_helpers::*;
@@ -170,7 +171,8 @@ pub(crate) use cost_mod::{
     parse_collect_evidence_alt_cost, parse_spells_alternative_cost, ActivatedAbilityCostHead,
 };
 pub(crate) use evasion::{
-    classify_block_exception, is_extra_blockers_static_candidate, is_forced_block_static_candidate,
+    classify_block_exception, is_conditional_attack_requirement_static_candidate,
+    is_extra_blockers_static_candidate, is_forced_block_static_candidate,
     parse_assign_damage_unblocked_duration_predicate, parse_forced_block_blocker_slot,
 };
 pub(crate) use grammar::cant_block_object_mode;

@@ -4812,6 +4812,13 @@ fn remaining_damage_chain(
                     .map(|pin| pin.incarnation)
                 })
             }
+            // CR 509.3c: the blocked attacker's incarnation stamped on its event.
+            Some(Some(DamageSource::BlockedAttacker)) => state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .filter(|(attacker, _)| *attacker == damage_source_id)
+                .and_then(|(_, incarnation)| incarnation),
             Some(Some(DamageSource::EventTarget)) => {
                 state.current_trigger_event.as_ref().and_then(|ev| {
                     crate::game::targeting::event_target_incarnation_for_state(
@@ -5937,6 +5944,27 @@ fn single_damage_source(
                 })
                 .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
         ),
+        // CR 509.3c + CR 120.1: "Whenever equipped creature becomes blocked, it
+        // deals …" — the attacker of the triggering block event deals the
+        // damage. Its stamped incarnation pins a departed attacker's last known
+        // information (Ib Halfheart sacrifices it first, CR 608.2h).
+        Some(DamageSource::BlockedAttacker) => Some(
+            state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .map(|(attacker, incarnation)| {
+                    let latch = trigger_latch_for_member(&ability.trigger_source, attacker);
+                    damage_context_for_subject(
+                        state,
+                        attacker,
+                        ability.controller,
+                        latch.as_ref(),
+                        incarnation,
+                    )
+                })
+                .unwrap_or_else(|| DamageContext::fallback(ability.source_id, ability.controller)),
+        ),
         Some(DamageSource::Referent { object }) => object.and_then(|pin| {
             filter::read_pinned_permanent(
                 state,
@@ -6001,6 +6029,7 @@ pub fn division_source_has_deathtouch(state: &GameState, scope: &DistributionSco
                     DamageSource::Target
                     | DamageSource::TriggeringSource
                     | DamageSource::EventTarget
+                    | DamageSource::BlockedAttacker
                     | DamageSource::Referent { .. }
                     | DamageSource::AmassedArmy,
                 )

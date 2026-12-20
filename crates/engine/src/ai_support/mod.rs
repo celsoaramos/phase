@@ -778,6 +778,10 @@ fn cheap_reject_candidate(state: &GameState, action: &GameAction) -> bool {
         | (WaitingFor::RevealUntilKeptChoice { .. }, GameAction::DecideOptionalEffect { .. })
         | (WaitingFor::RepeatDecision { .. }, GameAction::DecideOptionalEffect { .. })
         | (
+            WaitingFor::CoinFlipContinueChoice { .. },
+            GameAction::DecideOptionalEffect { .. },
+        )
+        | (
             WaitingFor::CastOffer {
                 kind: CastOfferKind::Cascade { .. },
                 ..

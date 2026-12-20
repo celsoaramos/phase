@@ -3400,6 +3400,37 @@ fn parse_its_a_type_condition(
     }
 }
 
+/// CR 608.2c: "if it's controlled by the chosen player" (Stalking
+/// Leonin) gates the instruction on its target's controller as it resolves.
+/// The target stays legal whoever controls it; only the instruction is skipped
+/// when the controller differs. "The chosen player" / "the player you chose" is
+/// the player persisted on the source (CR 607.2d).
+#[inline(never)]
+fn parse_its_controlled_by_player_condition(condition_text: &str) -> Option<AbilityCondition> {
+    let (_, controller) = all_consuming(delimited(
+        (
+            alt((tag::<_, _, OracleError<'_>>("it's "), tag("it is "))),
+            tag("controlled by "),
+        ),
+        alt((
+            value(
+                ControllerRef::SourceChosenPlayer,
+                alt((tag("the chosen player"), tag("the player you chose"))),
+            ),
+            value(ControllerRef::You, tag("you")),
+        )),
+        (opt(char('.')), multispace0),
+    ))
+    .parse(condition_text.trim())
+    .ok()?;
+    Some(referent_condition(
+        TargetFilter::Typed(TypedFilter::default().controller(controller)),
+        ReferentTense::Present,
+        ObjectScope::Target,
+        None,
+    ))
+}
+
 /// CR 614.1a + CR 608.2c: Parse a target-anaphoric color check used as the
 /// gating condition of an "instead" override. Composes three orthogonal axes:
 ///
@@ -6852,6 +6883,10 @@ pub(super) fn strip_routed_suffix_conditional(
     }
 
     if let Some(cond) = parse_its_a_type_condition(condition_core, ctx) {
+        return (general(cond), effect_text);
+    }
+
+    if let Some(cond) = parse_its_controlled_by_player_condition(condition_core) {
         return (general(cond), effect_text);
     }
 
@@ -11081,6 +11116,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_coin_flip_tally_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     if let Some(condition) = parse_objects_share_quality_condition(text, ctx) {
         return Some(condition);
     }
@@ -12816,6 +12855,44 @@ fn parse_rolled_results_condition(lower: &str) -> Option<AbilityCondition> {
                         value: i32::try_from(times).unwrap_or(i32::MAX),
                     },
                 },
+            ),
+        )),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(condition)
+}
+
+/// CR 705.2: conditions over the coin flips this resolution has settled —
+/// "if you win N or more flips" counts the controller's won flips (Fiery
+/// Gambit), and "if you lose a flip" reads the latest flip: a run that flips
+/// "until you lose a flip" lost a flip exactly when its last flip was lost.
+#[inline(never)]
+fn parse_coin_flip_tally_condition(lower: &str) -> Option<AbilityCondition> {
+    let (_, condition) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("you "),
+        alt((
+            map(
+                delimited(
+                    alt((tag("win "), tag("won "))),
+                    nom_primitives::parse_number,
+                    alt((tag(" or more flips"), tag(" or more coin flips"))),
+                ),
+                |n| AbilityCondition::QuantityCheck {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::CoinFlipsWon,
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed {
+                        value: i32::try_from(n).unwrap_or(i32::MAX),
+                    },
+                },
+            ),
+            value(
+                AbilityCondition::CoinFlipOutcome {
+                    result: crate::types::ability::CoinFlipResult::Lost,
+                },
+                alt((tag("lose a flip"), tag("lost a flip"))),
             ),
         )),
     ))

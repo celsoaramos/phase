@@ -2,7 +2,9 @@ use crate::game::costs::{self, PaymentFailure, PaymentOutcome};
 use crate::game::quantity::resolve_quantity_with_targets;
 use crate::game::targeting::resolve_effect_player_ref;
 use crate::game::{casting, casting_costs};
-use crate::types::ability::{is_pay_any_amount, AbilityCost, Effect};
+use crate::types::ability::{
+    is_pay_any_amount, pay_any_amount_floor, AbilityCost, Effect, QuantityExpr,
+};
 use crate::types::events::GameEvent;
 use crate::types::game_state::{
     GameState, ManaAmountComposition, PayableResource, ResolutionPaymentOrigin, WaitingFor,
@@ -150,8 +152,22 @@ pub fn resolve(
         // base.scaled(n) on submit (engine_resolution_choices). A scale without X
         // (TrackedSetSize: Thelon's Curse, Magnetic Mountain, Mudslide, Dream Tides)
         // was already chosen by an earlier instruction and stays on the direct path below.
-        if times.contains_x() {
-            let max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+        //
+        // CR 107.3f + CR 107.1c + CR 608.2d: an `UpTo { max }` scale is the same
+        // player-chosen multiplier with an upper bound ("you may pay {X} … X can't
+        // be greater than the amount of life you gained this turn": Shanna,
+        // Purifying Blade) — the offered range stops at that bound.
+        let chosen_times_cap = match times {
+            QuantityExpr::UpTo { max } => Some(Some(max.as_ref())),
+            _ if times.contains_x() => Some(None),
+            _ => None,
+        };
+        if let Some(cap) = chosen_times_cap {
+            let mut max = resolution_mana_per_unit_max(state, payer, ability.source_id, base);
+            if let Some(cap) = cap {
+                let cap = resolve_quantity_with_targets(state, cap, &payment_ability).max(0);
+                max = max.min(u32::try_from(cap).unwrap_or(0));
+            }
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Mana {
@@ -228,7 +244,7 @@ pub fn resolve(
         // continuation so the subsequent "that much damage" effect reads the
         // player's chosen value. This X-prompt stays adapter-side; the authority
         // pays a concrete `PayEnergy` amount only.
-        AbilityCost::PayEnergy { amount } if is_pay_any_amount(amount) => {
+        AbilityCost::PayEnergy { amount } if pay_any_amount_floor(amount).is_some() => {
             // CR 107.14: the maximum is what one CHECKED payment can remove — the reserve AND
             // the per-turn paid-or-lost tally's remaining room — not the bare reserve, so the
             // prompt never offers an amount its own settlement would refuse.
@@ -238,10 +254,17 @@ pub fn resolve(
                 .find(|p| p.id == payer)
                 .map(crate::game::effects::life::max_representable_energy_spend)
                 .unwrap_or(0);
+            // CR 107.1c + CR 118.3: "pay one or more {E}" offers only amounts from
+            // its floor up; a player who can't reach the floor can't pay at all.
+            let min = pay_any_amount_floor(amount).unwrap_or(0);
+            if max < min {
+                state.cost_payment_failed_flag = true;
+                return Ok(());
+            }
             state.waiting_for = WaitingFor::PayAmountChoice {
                 player: payer,
                 resource: PayableResource::Energy,
-                min: 0,
+                min,
                 max,
                 accumulated: 0,
                 source_id: ability.source_id,

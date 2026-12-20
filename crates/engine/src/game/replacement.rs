@@ -26,7 +26,7 @@ use super::filter::{
     matches_target_filter_on_damage_record_source, matches_target_filter_on_event_snapshot,
     FilterContext,
 };
-use crate::types::ability::{DamageGuardReading, SettledDamageGuard};
+use crate::types::ability::{DamageGuardReading, ReplacedMana, SettledDamageGuard, StepSkipTarget};
 use crate::types::events::GameEvent;
 use crate::types::game_state::DamageBatchLedger;
 use crate::types::game_state::{
@@ -86,6 +86,12 @@ const TURN_SCOPED_COMBAT_SKIP_INDEX: u64 = u64::MAX - 4;
 /// `GameState::pending_combat_phase_skips` (encoded into the sentinel `source`
 /// `ObjectId`), which applying it uses up.
 const PENDING_COMBAT_PHASE_SKIP_INDEX: u64 = u64::MAX - 10;
+/// CR 614.10 + CR 500.11: "skips each instance of [a step or phase] this turn"
+/// (Fatespinner). The skip leaves no battlefield object, so it is a virtual
+/// BeginPhase replacement keyed on its position in `GameState::turn_unit_skips`
+/// (encoded into the sentinel `source` `ObjectId`). Applying it does not use it
+/// up: it replaces each instance until the turn ends.
+const TURN_UNIT_SKIP_INDEX: u64 = u64::MAX - 12;
 /// CR 122.1h: Finality-counter redirect — a virtual `ZoneChange{BF→GY}`
 /// replacement keyed on the dying permanent. Intrinsic to the counter (persists
 /// past cleanup, like shield counters), so a reserved candidate id lets the
@@ -275,6 +281,32 @@ fn pending_combat_phase_skip_replacement_id(position: usize) -> ReplacementId {
 
 fn is_pending_combat_phase_skip_replacement(rid: ReplacementId) -> bool {
     rid.index == PENDING_COMBAT_PHASE_SKIP_INDEX
+}
+
+/// CR 614.10 + CR 500.11: virtual replacement id for the this-turn skip at
+/// `position` in `GameState::turn_unit_skips`.
+fn turn_unit_skip_replacement_id(position: usize) -> ReplacementId {
+    ReplacementId {
+        source: ObjectId(position as u64),
+        index: TURN_UNIT_SKIP_INDEX,
+    }
+}
+
+fn is_turn_unit_skip_replacement(rid: ReplacementId) -> bool {
+    rid.index == TURN_UNIT_SKIP_INDEX
+}
+
+/// CR 500.11 + CR 505.1 + CR 614.10: whether skipping `unit` replaces the
+/// beginning of `phase`. "The main phase" names each main phase (CR 505.1). A
+/// combat phase is skipped as one unit, decided at its first step, so a combat
+/// already in progress is never skipped (CR 614.10).
+fn turn_unit_skip_covers(unit: StepSkipTarget, phase: crate::types::phase::Phase) -> bool {
+    use crate::types::phase::Phase;
+    match unit {
+        StepSkipTarget::Step(step) => step == phase,
+        StepSkipTarget::MainPhase => matches!(phase, Phase::PreCombatMain | Phase::PostCombatMain),
+        StepSkipTarget::CombatPhase => phase == Phase::BeginCombat,
+    }
 }
 
 /// The position of the pending skip `rid` names.
@@ -2342,7 +2374,9 @@ fn replacement_choice_definition(
 fn replacement_choice_display_source(state: &GameState, rid: ReplacementId) -> ObjectId {
     // CR 614.10: a combat skip has no host, and its `rid.source` encodes a player
     // or a list position, which must not name whichever object has that id.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return ObjectId(0);
     }
@@ -2376,6 +2410,19 @@ fn replacement_choice_label_for_rid(state: &GameState, rid: ReplacementId) -> St
     // affected player's choice.
     if is_turn_scoped_combat_skip_replacement(rid) {
         return "Skip all combat phases this turn".to_string();
+    }
+    if is_turn_unit_skip_replacement(rid) {
+        let unit = state
+            .turn_unit_skips
+            .as_deref()
+            .and_then(|skips| skips.get(rid.source.0 as usize))
+            .map(|skip| skip.unit);
+        return match unit {
+            Some(StepSkipTarget::MainPhase) => "Skip each main phase this turn".to_string(),
+            Some(StepSkipTarget::CombatPhase) => "Skip each combat phase this turn".to_string(),
+            Some(StepSkipTarget::Step(step)) => format!("Skip each {step:?} step this turn"),
+            None => "Skip this step this turn".to_string(),
+        };
     }
     if is_pending_combat_phase_skip_replacement(rid) {
         let limited = state
@@ -7166,17 +7213,42 @@ fn produce_mana_matcher(event: &ProposedEvent, _source: ObjectId, _state: &GameS
     matches!(event, ProposedEvent::ProduceMana { .. })
 }
 
+/// CR 106.12b + CR 614.1a: the production gates of a mana replacement, shared by
+/// the object-hosted and floating candidate scans. A tapped-for-mana scope only
+/// matches mana from activating a mana ability with a tap cost, and a rewrite
+/// of colored mana only (CR 106.1a: "instead of any other color") does not
+/// apply to colorless mana. Any other event passes.
+fn produce_mana_gates_hold(repl_def: &ReplacementDefinition, event: &ProposedEvent) -> bool {
+    use crate::types::ability::{ManaModification, ManaReplacementScope};
+    let ProposedEvent::ProduceMana {
+        mana_type,
+        tapped_for_mana,
+        ..
+    } = event
+    else {
+        return true;
+    };
+    if repl_def.mana_replacement_scope == ManaReplacementScope::TappedForMana && !tapped_for_mana {
+        return false;
+    }
+    match &repl_def.mana_modification {
+        Some(ManaModification::ReplaceWith { replaces, .. })
+        | Some(ManaModification::ReplaceWithChosenColor { replaces }) => {
+            replaces.covers(*mana_type)
+        }
+        Some(ManaModification::Multiply { .. }) | None => true,
+    }
+}
+
 /// CR 614.1a: the `ManaModification` the replacement `rid` makes, if any. A
 /// parse-only definition (`mana_modification: None`) passes production through.
+/// Read from whichever store hosts `rid`, so a floating replacement a resolved
+/// ability installed (Hall of Gemstone's "until end of turn") applies too.
 fn produce_mana_modification(
     state: &GameState,
     rid: ReplacementId,
 ) -> Option<crate::types::ability::ManaModification> {
-    state
-        .objects
-        .get(&rid.source)
-        .and_then(|obj| obj.replacement_definitions.get_by_rid(rid))
-        .and_then(|def| def.mana_modification.clone())
+    stored_replacement_definition(state, rid).and_then(|def| def.mana_modification.clone())
 }
 
 /// CR 106.3 + CR 614.1a: the type and amount a production of `count` mana of
@@ -7191,11 +7263,17 @@ fn apply_mana_modification(
 ) -> (ManaType, u32) {
     use crate::types::ability::ManaModification;
     match modification {
+        // CR 106.1a + CR 106.1b: only the mana `replaces` names is rewritten;
+        // "instead of any other color" leaves colorless mana unchanged.
         Some(ManaModification::ReplaceWith {
             mana_type: replacement,
-        }) => (*replacement, count),
+            replaces,
+        }) if replaces.covers(mana_type) => (*replacement, count),
+        Some(ManaModification::ReplaceWith { .. }) => (mana_type, count),
         Some(ManaModification::Multiply { factor }) => (mana_type, count.saturating_mul(*factor)),
-        None => (mana_type, count),
+        // CR 608.2d: the installing resolution freezes the chosen color into
+        // `ReplaceWith`; an unfrozen form changes nothing.
+        Some(ManaModification::ReplaceWithChosenColor { .. }) | None => (mana_type, count),
     }
 }
 
@@ -7342,22 +7420,36 @@ fn produced_mana_types_applying_all(
     use crate::types::ability::ManaModification;
 
     let mut amount = count;
-    let mut rewritten_types = ManaTypeSet::EMPTY;
+    let mut every_type_rewrites = ManaTypeSet::EMPTY;
+    let mut color_rewrites = ManaTypeSet::EMPTY;
     for rid in find_applicable_replacements(state, event, replacement_registry()) {
         match produce_mana_modification(state, rid) {
             Some(ManaModification::ReplaceWith {
                 mana_type: rewritten,
-            }) => rewritten_types = rewritten_types.with(rewritten),
+                replaces: ReplacedMana::AnyType,
+            }) => every_type_rewrites = every_type_rewrites.with(rewritten),
+            Some(ManaModification::ReplaceWith {
+                mana_type: rewritten,
+                replaces: ReplacedMana::AnyColor,
+            }) => color_rewrites = color_rewrites.with(rewritten),
             Some(ManaModification::Multiply { factor }) => {
                 amount = amount.saturating_mul(factor);
             }
-            // A parse-only definition passes production through.
-            None => {}
+            // A parse-only or unfrozen definition passes production through.
+            Some(ManaModification::ReplaceWithChosenColor { .. }) | None => {}
         }
     }
     // CR 106.7: a production of no mana gives no type the source could produce.
     if amount == 0 {
         return ManaTypeSet::EMPTY;
+    }
+    // CR 616.1e: the last rewrite applied names the type. An every-type rewrite
+    // can always be last; a color-only rewrite (CR 106.1a) can be last only
+    // when the mana is colored by then — as produced, or after an every-type
+    // rewrite to a color.
+    let mut rewritten_types = every_type_rewrites;
+    if mana_type != ManaType::Colorless || !every_type_rewrites.colors().is_empty() {
+        rewritten_types = rewritten_types.union(color_rewrites);
     }
     if rewritten_types.is_empty() {
         return ManaTypeSet::of(mana_type);
@@ -8721,6 +8813,20 @@ fn is_prevention_disabled(state: &GameState, proposed: &ProposedEvent) -> bool {
         TargetRef::Player(_) => None,
     };
     has_damage_prevention_restriction(state, *source_id, recipient)
+        || source_damage_cant_be_prevented(state, *source_id)
+}
+
+/// CR 615.12 + CR 113.6: the source's own functioning static says the damage it deals
+/// can't be prevented (Banefire, Demonfire: a static of the spell that functions
+/// on the stack, CR 113.6). Its condition is read now, as the damage would be
+/// dealt.
+fn source_damage_cant_be_prevented(state: &GameState, source: ObjectId) -> bool {
+    state.objects.get(&source).is_some_and(|object| {
+        crate::game::functioning_abilities::active_static_definitions(state, object).any(|def| {
+            def.mode == crate::types::statics::StaticMode::DamageCantBePrevented
+                && matches!(def.affected, None | Some(TargetFilter::SelfRef))
+        })
+    })
 }
 
 /// CR 615.12: the proportional, mandatory self-removal class reads the damage
@@ -10107,6 +10213,9 @@ fn apply_state_level_gates(
             return false;
         }
     }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
+    }
     // CR 614.1d: Evaluate the replacement condition (e.g. EnteredFromZone).
     if let Some(ref cond) = repl_def.condition {
         if !evaluate_replacement_condition(
@@ -10939,17 +11048,8 @@ fn object_replacement_candidate_applies_on_entry_board(
             }
         }
     }
-    if repl_def.mana_replacement_scope == crate::types::ability::ManaReplacementScope::TappedForMana
-    {
-        // CR 106.12b + CR 614.1a: tapped-for-mana scopes only match mana from
-        // activating a mana ability with a tap cost.
-        match event {
-            ProposedEvent::ProduceMana {
-                tapped_for_mana, ..
-            } if *tapped_for_mana => {}
-            ProposedEvent::ProduceMana { .. } => return false,
-            _ => {}
-        }
+    if !produce_mana_gates_hold(repl_def, event) {
+        return false;
     }
     // CR 120.8: a source that would deal 0 damage deals no damage, so a substitution has no
     // event to replace. Urza's Armor applied first leaves a ping at 0, and Nefarious Lich's
@@ -12402,6 +12502,24 @@ fn find_applicable_replacements_for_batch(
                 {
                     durations.push(&skip.duration);
                     candidates.push(pending_combat_phase_skip_replacement_id(position));
+                }
+            }
+        }
+
+        // CR 614.10 + CR 500.11: a "skips each instance of [a step or phase]
+        // this turn" of the active player's team (CR 805.8) replaces each
+        // beginning of that step or phase. None is used up, so the first such
+        // skip stands for every identical one and CR 616.1 has no choice to
+        // offer between them.
+        if let Some(skips) = state.turn_unit_skips.as_deref() {
+            let team = super::topology::normalize_shared_turn_recipient(state, *player_id);
+            if let Some(position) = skips.iter().position(|skip| {
+                turn_unit_skip_covers(skip.unit, *phase)
+                    && super::topology::normalize_shared_turn_recipient(state, skip.player) == team
+            }) {
+                let rid = turn_unit_skip_replacement_id(position);
+                if !event.already_applied(&rid) {
+                    candidates.push(rid);
                 }
             }
         }
@@ -14416,7 +14534,8 @@ fn rule_derived_candidate_executes(
         || is_commander_hand_or_library_return_replacement(rid)
         || is_finality_counter_replacement(rid)
         || is_umbra_armor_replacement(rid)
-        || is_turn_scoped_combat_skip_replacement(rid))
+        || is_turn_scoped_combat_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid))
     .then_some(true)
 }
 
@@ -14547,6 +14666,12 @@ fn apply_single_replacement(
     // phase that turn (including extra combat phases) is prevented; it is cleared
     // at the start of the player's following turn in `start_next_turn`.
     if is_turn_scoped_combat_skip_replacement(rid) {
+        return Err(ApplyResult::Prevented);
+    }
+
+    // CR 614.10 + CR 500.11: a this-turn skip prevents the beginning and stays,
+    // so every later instance of the step or phase this turn is skipped too.
+    if is_turn_unit_skip_replacement(rid) {
         return Err(ApplyResult::Prevented);
     }
 
@@ -17031,7 +17156,9 @@ fn mana_commute_class(modification: &crate::types::ability::ManaModification) ->
     use crate::types::ability::ManaModification;
     match modification {
         ManaModification::Multiply { .. } => CommuteClass::Multiplicative,
-        ManaModification::ReplaceWith { .. } => CommuteClass::NonCommuting,
+        ManaModification::ReplaceWith { .. } | ManaModification::ReplaceWithChosenColor { .. } => {
+            CommuteClass::NonCommuting
+        }
     }
 }
 
@@ -17217,7 +17344,9 @@ fn candidate_materiality(
     // CR 614.10: a combat skip fully prevents the BeginPhase event, so it is
     // unconditional like the umbra-armor / shield-counter destroy. Which one
     // applies decides which is left, so competing skips are the CR 616.1e choice.
-    if is_turn_scoped_combat_skip_replacement(rid) || is_pending_combat_phase_skip_replacement(rid)
+    if is_turn_scoped_combat_skip_replacement(rid)
+        || is_pending_combat_phase_skip_replacement(rid)
+        || is_turn_unit_skip_replacement(rid)
     {
         return CandidateMateriality::Unconditional;
     }
@@ -27029,6 +27158,7 @@ mod tests {
             ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
                 ManaModification::ReplaceWith {
                     mana_type: ManaType::Black,
+                    replaces: crate::types::ability::ReplacedMana::AnyType,
                 },
             )
         };
@@ -27157,8 +27287,12 @@ mod tests {
     }
 
     fn rewrite(mana_type: ManaType) -> ReplacementDefinition {
-        ReplacementDefinition::new(ReplacementEvent::ProduceMana)
-            .mana_modification(crate::types::ability::ManaModification::ReplaceWith { mana_type })
+        ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
+            crate::types::ability::ManaModification::ReplaceWith {
+                mana_type,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
+            },
+        )
     }
 
     fn multiply(factor: u32) -> ReplacementDefinition {
@@ -34117,6 +34251,7 @@ mod tests {
         let repl = ReplacementDefinition::new(ReplacementEvent::ProduceMana).mana_modification(
             ManaModification::ReplaceWith {
                 mana_type: ManaType::Black,
+                replaces: crate::types::ability::ReplacedMana::AnyType,
             },
         );
         let mut state = test_state_with_object(contamination_id, Zone::Battlefield, vec![repl]);

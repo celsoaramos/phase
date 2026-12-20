@@ -33780,26 +33780,29 @@ fn cant_be_blocked_fallback_arm_defers_unenforceable_payment_gate() {
     );
 }
 
-/// Chained Throatseeker's defending-player poison gate is preserved as an
-/// undecomposed unless rider until attack legality can evaluate the candidate
-/// defending player before attackers are committed. CR 508.5 defines the
-/// defending player in the context of a specific attack, which does not exist
-/// at static-ability evaluation time.
+/// CR 508.1c + CR 508.5 + CR 122.1f: Chained Throatseeker's "can't attack
+/// unless defending player is poisoned" gates the restriction on the defending
+/// player of each proposed attack (anchored at declaration by
+/// `StaticCondition::needs_defending_player_anchor`).
 #[test]
-fn chained_throatseeker_defending_player_poisoned_preserved_not_decomposed() {
+fn chained_throatseeker_defending_player_poisoned_gates_the_attack() {
     let def = parse_static_line("This creature can't attack unless defending player is poisoned.")
         .expect("Chained Throatseeker should parse");
     assert_eq!(def.mode, StaticMode::CantAttack);
-    let Some(StaticCondition::Not { condition }) = def.condition.as_ref() else {
-        panic!("expected Not(Unrecognized), got {:?}", def.condition);
-    };
-    let StaticCondition::Unrecognized { text } = condition.as_ref() else {
-        panic!("expected Unrecognized, got {condition:?}");
-    };
     assert_eq!(
-        text, "unless defending player is poisoned",
-        "the unless rider must be preserved verbatim"
+        def.condition,
+        Some(StaticCondition::Not {
+            condition: Box::new(StaticCondition::PlayerIsPoisoned {
+                player: PlayerScope::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            }),
+        })
     );
+    assert!(def
+        .condition
+        .as_ref()
+        .is_some_and(StaticCondition::needs_defending_player_anchor));
 }
 
 /// Arboria's turn-history rider is preserved in the AST, but not yet decomposed
@@ -45012,7 +45015,7 @@ fn leading_if_gates_this_spell_cant_be_countered_or_fails_closed() {
 
     for text in [
         "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered.",
-        "If X is 5 or more, this spell can't be countered and the damage can't be prevented.",
+        "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered and the damage can't be prevented.",
     ] {
         let def = parse_static_line(text).unwrap_or_else(|| panic!("{text}: no static"));
         assert_eq!(def.mode, StaticMode::CantBeCountered, "{text}");
@@ -45028,6 +45031,60 @@ fn leading_if_gates_this_spell_cant_be_countered_or_fails_closed() {
     let bare = parse_static_line("This spell can't be countered.").expect("bare form");
     assert_eq!(bare.mode, StaticMode::CantBeCountered);
     assert_eq!(bare.condition, None);
+}
+
+/// CR 101.2 + CR 615.12 + CR 113.6: "If <cond>, this spell can't be countered and
+/// the damage can't be prevented." is two gated statics of the spell: the
+/// typed condition (the announced X, hellbent) gates both, and the damage
+/// static functions on the stack. An untyped condition declines.
+#[test]
+fn leading_if_uncounterable_and_unpreventable_is_two_gated_statics() {
+    let x_five = StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::CostXPaid,
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: 5 },
+    };
+    let hellbent = StaticCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::HandSize {
+                player: PlayerScope::Controller,
+            },
+        },
+        comparator: Comparator::EQ,
+        rhs: QuantityExpr::Fixed { value: 0 },
+    };
+    for (text, condition) in [
+        (
+            "If X is 5 or more, this spell can't be countered and the damage can't be prevented.",
+            x_five,
+        ),
+        (
+            // Hellbent's body; the card pipeline strips the ability word first.
+            "If you have no cards in hand, this spell can't be countered and the damage can't be prevented.",
+            hellbent,
+        ),
+    ] {
+        let defs = parse_static_line_multi(text);
+        let modes: Vec<_> = defs.iter().map(|def| def.mode.clone()).collect();
+        assert_eq!(
+            modes,
+            vec![StaticMode::CantBeCountered, StaticMode::DamageCantBePrevented],
+            "{text}"
+        );
+        for def in &defs {
+            assert_eq!(def.affected, Some(TargetFilter::SelfRef), "{text}");
+            assert_eq!(def.condition.as_ref(), Some(&condition), "{text}");
+        }
+        assert_eq!(defs[1].active_zones, vec![Zone::Stack], "{text}");
+    }
+
+    assert!(parse_static_line_multi(
+        "If you revealed a Dragon card or controlled a Dragon as you cast this spell, this spell can't be countered and the damage can't be prevented.",
+    )
+    .iter()
+    .all(|def| def.mode != StaticMode::DamageCantBePrevented));
 }
 
 /// CR 510.1c + CR 609.4 + CR 611.3a: "[As long as <cond>, ]for each <creature class>
@@ -47500,4 +47557,91 @@ fn your_team_controls_scopes_a_keyword_grant_to_the_team() {
             def.modifications
         );
     }
+}
+
+/// CR 508.1d: War's Toll's conditional attack requirement is a static whose
+/// affected creatures are the conditioning player's; each controller pairing
+/// must name the same player on both sides.
+#[test]
+fn conditional_attack_requirement_static_pairs_both_controller_phrases() {
+    let def = parse_static_line(
+        "If a creature an opponent controls attacks, all creatures that opponent controls attack if able.",
+    )
+    .expect("War's Toll line parses");
+    assert_eq!(def.mode, StaticMode::MustAttackIfControllerAttacks);
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent)
+        ))
+    );
+
+    let mine = parse_static_line(
+        "If a creature you control attacks, all creatures you control attack if able.",
+    )
+    .expect("you-control pairing parses");
+    assert_eq!(mine.mode, StaticMode::MustAttackIfControllerAttacks);
+    assert_eq!(
+        mine.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::You)
+        ))
+    );
+
+    let anyone = super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature a player controls attacks, all creatures that player controls attack if able.",
+    )
+    .expect("any-player pairing parses");
+    assert_eq!(
+        anyone.affected,
+        Some(TargetFilter::Typed(TypedFilter::creature()))
+    );
+
+    // Mismatched players are not this requirement.
+    assert!(super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature you control attacks, all creatures that opponent controls attack if able.",
+    )
+    .is_none());
+    // A trailing rider is not consumed.
+    assert!(super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature an opponent controls attacks, all creatures that opponent controls attack if able this turn.",
+    )
+    .is_none());
+}
+
+/// CR 702.21a + CR 702.21b: "~ has ward {X}, where X is <quantity>" grants a
+/// ward whose X stays a quantity read when the ward ability resolves
+/// (Minthara, Merciless Soul), not a fixed {X} mana cost.
+#[test]
+fn ward_x_where_x_is_grants_a_dynamic_ward() {
+    let s = super::shared::parse_static_line_multi(
+        "~ has ward {X}, where X is the number of experience counters you have.",
+    );
+    assert_eq!(s.len(), 1, "{s:?}");
+    assert_eq!(
+        s[0].modifications,
+        vec![ContinuousModification::AddKeyword {
+            keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
+                quantity: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::PlayerCounter {
+                        kind: crate::types::player::PlayerCounterKind::Experience,
+                        scope: CountScope::Controller,
+                    },
+                }),
+            }),
+        }]
+    );
+    // A plain printed ward {2} keeps its fixed mana cost.
+    let fixed = super::shared::parse_static_line_multi("~ has ward {2}.");
+    assert!(
+        fixed
+            .iter()
+            .all(|d| d.modifications.iter().all(|m| !matches!(
+                m,
+                ContinuousModification::AddKeyword {
+                    keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic { .. })
+                }
+            ))),
+        "{fixed:?}"
+    );
 }

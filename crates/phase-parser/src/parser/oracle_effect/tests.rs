@@ -61085,7 +61085,7 @@ fn single_flip_does_not_absorb_a_following_clause() {
         AbilityKind::Spell,
     );
     let Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::UntilLoss { .. },
         win_effect: Some(win),
         ..
     } = &*def.effect
@@ -88049,7 +88049,7 @@ fn counter_gate_rebind_reaches_flip_coin_and_flip_coins_both_branches() {
 fn counter_gate_rebind_reaches_flip_coin_until_lose() {
     let gate_qty = gate_qty_fixture();
     let mut effect = Effect::FlipCoins {
-        flips: CoinFlipRun::UntilLoss,
+        flips: CoinFlipRun::until_loss(),
         win_effect: Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             event_context_put_counter(TargetFilter::Any),
@@ -88083,6 +88083,7 @@ fn counter_gate_rebind_reaches_roll_die_branches() {
             )),
         }],
         modifier: None,
+        ignore: None,
     };
     rebind_event_context_amount_counts(&mut effect, &gate_qty);
     let Effect::RollDie { results, .. } = &effect else {
@@ -121106,6 +121107,7 @@ fn terminal_roll_die_chain_and_spell_following_table_forward_pending_tracked_set
                 sides: 20,
                 results: vec![],
                 modifier: None,
+                ignore: None,
             }),
             None,
             None,

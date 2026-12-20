@@ -2838,7 +2838,13 @@
       "tails": "Tails"
     },
     "buttons": {
-      "keep": "Keep this"
+      "keep": "Keep this",
+      "flipAgain": "Lancer encore",
+      "stop": "Arrêter"
+    },
+    "continue": {
+      "title": "Continuer à lancer ?",
+      "subtitle": "Lancers gagnés jusqu'ici : {{count}}. Lancer encore, ou s'arrêter et les garder ?"
     }
   },
   "dieRoll": {

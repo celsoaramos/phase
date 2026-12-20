@@ -1616,6 +1616,22 @@ pub struct ActivationManaSpend {
     pub types: Vec<ManaType>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mana_spent_source_snapshots: Vec<ManaSpentSourceSnapshot>,
+    /// CR 602.2b + CR 603.3: the "when you spend this mana to … activate an
+    /// ability" riders carried by the units that paid this activation (Sunken
+    /// Palace). `push_ability_entry` drains them and fires each one whose filter
+    /// matches the activated ability once it is on the stack.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spend_triggers: Vec<ActivationSpendTrigger>,
+}
+
+/// CR 602.2b + CR 603.3: one mana-spend rider bound to an activation — the
+/// permanent that produced the mana (the trigger's source), the activated-ability
+/// event filter and the triggered ability it puts on the stack.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivationSpendTrigger {
+    pub source_id: ObjectId,
+    pub filter: TargetFilter,
+    pub ability: Box<AbilityDefinition>,
 }
 
 impl<'de> Deserialize<'de> for ActivationManaSpend {
@@ -1625,6 +1641,8 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
             types: Vec<ManaType>,
             #[serde(default)]
             mana_spent_source_snapshots: Vec<ManaSpentSourceSnapshot>,
+            #[serde(default)]
+            spend_triggers: Vec<ActivationSpendTrigger>,
         }
         #[derive(Deserialize)]
         #[serde(untagged)]
@@ -1636,13 +1654,16 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
             Wire::Legacy(types) => Self {
                 types,
                 mana_spent_source_snapshots: Vec::new(),
+                spend_triggers: Vec::new(),
             },
             Wire::Current(Current {
                 types,
                 mana_spent_source_snapshots,
+                spend_triggers,
             }) => Self {
                 types,
                 mana_spent_source_snapshots,
+                spend_triggers,
             },
         })
     }
@@ -1650,7 +1671,9 @@ impl<'de> Deserialize<'de> for ActivationManaSpend {
 
 impl ActivationManaSpend {
     pub fn is_empty(&self) -> bool {
-        self.types.is_empty() && self.mana_spent_source_snapshots.is_empty()
+        self.types.is_empty()
+            && self.mana_spent_source_snapshots.is_empty()
+            && self.spend_triggers.is_empty()
     }
 }
 
