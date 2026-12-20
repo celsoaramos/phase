@@ -3049,6 +3049,14 @@ fn definition_reads_player_chosen_number(def: &AbilityDefinition) -> bool {
     if found {
         return true;
     }
+    // CR 607.2d + CR 608.2c: an object filter compared against the chosen number
+    // ("destroy all creatures with power greater than or equal to the chosen
+    // number" — Expel the Interlopers; Void's "mana value equal to that number")
+    // reads it off the resolving source. Unpersisted, the read found no number
+    // and compared against 0, so every creature was destroyed.
+    if effect_filter_reads_chosen_number(&def.effect) {
+        return true;
+    }
     // CR 120.3: `DamageEachPlayer`'s recipient set is a `PlayerFilter` rather
     // than a quantity, so it is not reached by `for_each_quantity_expr`.
     if let Effect::DamageEachPlayer { player_filter, .. } = def.effect.as_ref() {
@@ -3094,6 +3102,39 @@ fn definition_reads_player_chosen_number(def: &AbilityDefinition) -> bool {
             .else_ability
             .as_deref()
             .is_some_and(definition_reads_player_chosen_number)
+}
+
+/// The effect's object filter — the announced target or a mass selection —
+/// compares a characteristic against `QuantityRef::ChosenNumber`.
+fn effect_filter_reads_chosen_number(effect: &Effect) -> bool {
+    let filter = match effect {
+        Effect::DestroyAll { target, .. } | Effect::DamageAll { target, .. } => Some(target),
+        other => crate::types::ability::extract_target_filter_from_effect(other),
+    };
+    filter.is_some_and(filter_reads_chosen_number)
+}
+
+fn filter_reads_chosen_number(filter: &TargetFilter) -> bool {
+    let reads = |expr: &QuantityExpr| {
+        matches!(
+            expr,
+            QuantityExpr::Ref {
+                qty: QuantityRef::ChosenNumber
+            }
+        )
+    };
+    match filter {
+        TargetFilter::Typed(typed) => typed.properties.iter().any(|prop| match prop {
+            FilterProp::Cmc { value, .. } | FilterProp::PtComparison { value, .. } => reads(value),
+            FilterProp::Counters { count, .. } => reads(count),
+            _ => false,
+        }),
+        TargetFilter::And { filters } | TargetFilter::Or { filters } => {
+            filters.iter().any(filter_reads_chosen_number)
+        }
+        TargetFilter::Not { filter } => filter_reads_chosen_number(filter),
+        _ => false,
+    }
 }
 
 /// CR 608.2c: Does this condition read a secretly-chosen number? Recurses
@@ -4445,6 +4486,31 @@ fn extract_when_next_spell_filter(payload: &str) -> Option<TargetFilter> {
     })
 }
 
+/// CR 603.7 + CR 606.3: "<A> spell, cast a[n] <B> spell, or activate a loyalty
+/// ability" — the payload of Repeated Reverberation's "when you next cast …"
+/// condition (the opening "cast a[n] " is already consumed). Each spell leg goes
+/// through the shared `extract_when_next_spell_filter`; the two fold into one
+/// `Or`. Anything else declines.
+fn try_parse_when_next_spell_pair_or_loyalty(fragment: &str) -> Option<TargetFilter> {
+    let parsed: nom::IResult<&str, (&str, &str), OracleError<'_>> = (
+        terminated(take_until(", cast a"), tag(", cast ")),
+        preceded(
+            alt((tag("an "), tag("a "))),
+            terminated(
+                take_until(", or activate a loyalty ability"),
+                (tag(", or activate a loyalty ability"), eof),
+            ),
+        ),
+    )
+        .parse(fragment.trim());
+    let (_, (first, second)) = parsed.ok()?;
+    let first = extract_when_next_spell_filter(first)?;
+    let second = extract_when_next_spell_filter(second)?;
+    Some(TargetFilter::Or {
+        filters: vec![first, second],
+    })
+}
+
 /// CR 603.7: Parse a disjunctive delayed-trigger condition of the form
 /// "cast a <spell-qualifier> or activate an ability <activation-qualifier>".
 /// The disjunction is located by the detector shared with the printed
@@ -4537,14 +4603,14 @@ fn build_when_next_delayed_trigger(
     valid_card: TargetFilter,
     event_player: Option<TargetFilter>,
     inner: AbilityDefinition,
-    or_branch: Option<(crate::types::triggers::TriggerMode, TargetFilter)>,
+    or_branch: Option<(crate::types::triggers::TriggerMode, Option<TargetFilter>)>,
 ) -> ParsedEffectClause {
     let mut trigger_def = crate::types::ability::TriggerDefinition::new(mode);
     trigger_def.valid_card = Some(valid_card);
     trigger_def.valid_target = event_player.clone();
     let or_trigger = or_branch.map(|(or_mode, or_filter)| {
         let mut alt = crate::types::ability::TriggerDefinition::new(or_mode);
-        alt.valid_card = Some(or_filter);
+        alt.valid_card = or_filter;
         alt.valid_target = event_player;
         Box::new(alt)
     });
@@ -4936,7 +5002,26 @@ fn try_parse_when_next_event(tp: TextPair) -> Option<ParsedEffectClause> {
             spell_filter,
             Some(TargetFilter::Controller),
             inner,
-            Some((TriggerMode::AbilityActivated, ability_filter)),
+            Some((TriggerMode::AbilityActivated, Some(ability_filter))),
+        );
+        clause.history = history;
+        clause.head_text = Some(tp.original[..tp.original.len() - effect_text.len()].to_string());
+        return Some(clause);
+    }
+
+    // CR 603.7 + CR 606.3: "when you next cast an instant spell, cast a sorcery
+    // spell, or activate a loyalty ability this turn" (Repeated Reverberation) —
+    // two spell legs folded into one SpellCast filter plus a loyalty-activation
+    // alternative. Without this arm the whole line fell through to a printed
+    // trigger with `TriggerMode::Unknown` and the spell did nothing.
+    if let Some(spell_filter) = try_parse_when_next_spell_pair_or_loyalty(condition_fragment) {
+        let mut clause = build_when_next_delayed_trigger(
+            TriggerMode::SpellCast,
+            spell_filter,
+            Some(TargetFilter::Controller),
+            inner,
+            // Any loyalty ability: no object qualifier on the activation leg.
+            Some((TriggerMode::LoyaltyAbilityActivated, None)),
         );
         clause.history = history;
         clause.head_text = Some(tp.original[..tp.original.len() - effect_text.len()].to_string());
@@ -37871,7 +37956,25 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
         .is_some()
     }
 
+    /// "each of those creatures" / "each of the chosen creatures".
+    fn reads_plural_group_anaphor(text: &str) -> bool {
+        let lower = text.to_ascii_lowercase();
+        nom_primitives::scan_at_word_boundaries(&lower, |input| {
+            let (input, _) = alt((tag("those "), tag("the chosen "))).parse(input)?;
+            let (input, _) = alt((
+                tag("artifacts"),
+                tag("creatures"),
+                tag("lands"),
+                tag("permanents"),
+            ))
+            .parse(input)?;
+            Ok((input, ()))
+        })
+        .is_some()
+    }
+
     let mut nearest_declaration = None;
+    let mut nearest_is_target_only = false;
     let mut graveyard_declaration = None;
     for clause in clauses.iter_mut() {
         if let Some((group, per_player_fanout)) = nearest_declaration {
@@ -37885,6 +37988,44 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
                 && reads_plural_chosen_object(clause.source.fragment().unwrap_or_default());
             if reads_group {
                 clause.reads_chosen_clause = Some(group);
+            }
+            // CR 608.2c + CR 115.1: "deals X damage to each of those creatures"
+            // (Shellshock) after a per-opponent "choose up to one target creature
+            // that player controls" names exactly the announced group. The damage
+            // clause lowered to a mass `DamageAll` over an unbound tracked set, so
+            // no creature was ever hit; bind it to the group's targets.
+            if nearest_is_target_only && clause.reads_chosen_clause.is_none() {
+                let fragment = clause.source.fragment().unwrap_or_default();
+                if let Effect::DamageAll {
+                    amount,
+                    target,
+                    player_filter: None,
+                    damage_source,
+                } = &clause.parsed.effect
+                {
+                    // Only the unbound tracked-set shape. Mega Flare's "each of the
+                    // chosen creatures" lowers to an empty `Typed` behind a kicker
+                    // head, and rebinding it breaks that chain's slot assignment —
+                    // left for a separate fix.
+                    let unbound = matches!(
+                        target,
+                        TargetFilter::TrackedSet {
+                            id: TrackedSetId(0),
+                        }
+                    );
+                    if unbound && reads_plural_group_anaphor(fragment) {
+                        // `DamageAll` never concretizes a parent leg (its mixed
+                        // player/object population), so the group reader is a
+                        // `DealDamage` to each of the group's targets.
+                        clause.parsed.effect = Effect::DealDamage {
+                            amount: amount.clone(),
+                            target: TargetFilter::ParentTarget,
+                            damage_source: *damage_source,
+                            excess: None,
+                        };
+                        clause.reads_chosen_clause = Some(group);
+                    }
+                }
             }
         }
         // CR 608.2c: "those cards" names the preceding chosen cards unless
@@ -37938,6 +38079,7 @@ fn bind_chosen_target_list_readers(clauses: &mut [ClauseIr]) {
                     })
                 );
             nearest_declaration = Some((group, per_player_fanout));
+            nearest_is_target_only = matches!(clause.parsed.effect, Effect::TargetOnly { .. });
             graveyard_declaration = match &clause.parsed.effect {
                 Effect::TargetOnly { target }
                     if clause.declared_target_choice_timing.unwrap_or_default()
