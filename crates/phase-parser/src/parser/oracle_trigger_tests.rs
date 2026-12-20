@@ -23587,16 +23587,42 @@ fn trigger_skophos_maze_warden_of_an_ability_stays_unknown() {
 }
 
 #[test]
-fn trigger_agrus_kos_of_an_ability_stays_unknown() {
-    // §8.0-neg (F1). "...of an ability THAT TARGETS ONLY IT" has no controller
-    // clause, so the non-empty remainder trips the guard → Unknown.
+fn trigger_agrus_kos_ability_that_targets_only_it() {
+    // CR 115.9c: "...of an ability THAT TARGETS ONLY IT" is a modeled source
+    // restriction: the ability leg narrowed by `TargetsOnly(SelfRef)`.
     let def = parse_trigger_line(
-            "Whenever Agrus Kos, Eternal Soldier becomes the target of an ability that targets only it, you may pay {1}{R/W}. If you do, copy that ability. You may choose new targets for the copy.",
+            "Whenever Agrus Kos, Eternal Soldier becomes the target of an ability that targets only it, you may pay {1}{R/W}. If you do, copy that ability for each other creature you control that ability could target. Each copy targets a different one of those creatures.",
             "Agrus Kos, Eternal Soldier",
         );
+    assert_eq!(def.mode, TriggerMode::BecomesTarget);
+    let Some(TargetFilter::And { filters }) = &def.valid_source else {
+        panic!("expected an And source filter, got {:?}", def.valid_source);
+    };
+    assert!(matches!(
+        filters.as_slice(),
+        [
+            TargetFilter::StackAbility {
+                controller: None,
+                tag: None,
+                kind: None
+            },
+            TargetFilter::Typed(TypedFilter { properties, .. })
+        ] if properties == &vec![FilterProp::TargetsOnly {
+            filter: Box::new(TargetFilter::SelfRef)
+        }]
+    ));
+}
+
+#[test]
+fn trigger_ability_that_targets_unmodeled_tail_stays_unknown() {
+    // A relative clause that is not a targets restriction is still rejected.
+    let def = parse_trigger_line(
+        "Whenever this creature becomes the target of an ability that you control named Foo, draw a card.",
+        "Foo Holder",
+    );
     assert!(
         matches!(def.mode, TriggerMode::Unknown(_)),
-        "Agrus Kos, Eternal Soldier must NOT parse to a BecomesTarget trigger; got {:?}",
+        "got {:?}",
         def.mode
     );
 }

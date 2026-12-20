@@ -1422,7 +1422,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             FilterProp::HasManaAbility => parts.push("with a mana ability".into()),
             FilterProp::HasNoAbilities => parts.push("with no abilities".into()),
             FilterProp::CouldBeTargetedByTriggeringSpell => {
-                parts.push("that the spell could target".into())
+                parts.push("that the spell or ability could target".into())
             }
         }
     }

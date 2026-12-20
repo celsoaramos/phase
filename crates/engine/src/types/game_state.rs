@@ -15205,6 +15205,13 @@ impl PendingCast {
     /// before costs are paid, while the activated ability does not exist on
     /// the physical stack until the announcement completes.
     pub(crate) fn begin_activation_trigger_collection(&mut self) {
+        // CR 601.2c + CR 115.9c: the transaction starts before targets are
+        // declared; a later slice re-reads the announced ability so a
+        // becomes-target source filter ("an ability that targets only it")
+        // sees the targets as they were chosen.
+        if let Some(collection) = self.activation_trigger_collection.as_mut() {
+            collection.refresh_prepared_ability(&self.ability);
+        }
         if self.activation_trigger_collection.is_none() {
             let ability_index = self
                 .activation_ability_index

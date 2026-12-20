@@ -892,7 +892,9 @@ pub fn check_fizzle(original_targets: &[TargetRef], legal_targets: &[TargetRef])
 }
 
 /// CR 115.1 + CR 707.10: True when `candidate_id` could be chosen as a target of
-/// the spell that triggered the current `SpellCast` event (Zada copy-count filter).
+/// the spell that triggered the current `SpellCast` event (Zada copy-count
+/// filter), or of the ability whose targeting triggered the current
+/// `BecomesTarget` event (Agrus Kos, Eternal Soldier).
 pub(crate) fn object_could_be_targeted_by_triggering_spell(
     state: &GameState,
     candidate_id: ObjectId,
@@ -903,12 +905,17 @@ pub(crate) fn object_could_be_targeted_by_triggering_spell(
     let Some(spell_id) = extract_source_from_event(event) else {
         return false;
     };
-    let spell_controller = match event {
-        GameEvent::SpellCast { controller, .. } => *controller,
-        _ => return false,
+    let spell_ability = match event {
+        GameEvent::SpellCast { controller, .. } => {
+            triggering_spell_resolved_ability(state, spell_id, *controller)
+        }
+        GameEvent::BecomesTarget {
+            targeter: Some(crate::types::events::Targeter::Ability(_)),
+            ..
+        } => targeting_ability_on_stack(state, spell_id).cloned(),
+        _ => None,
     };
-    let Some(spell_ability) = triggering_spell_resolved_ability(state, spell_id, spell_controller)
-    else {
+    let Some(spell_ability) = spell_ability else {
         return false;
     };
     let Ok(slots) = crate::game::ability_utils::build_target_slots(state, &spell_ability) else {
@@ -918,6 +925,22 @@ pub(crate) fn object_could_be_targeted_by_triggering_spell(
         slot.legal_targets
             .contains(&TargetRef::Object(candidate_id))
     })
+}
+
+/// CR 113.8 + CR 115.1: The ability on the stack whose targeting produced a
+/// `BecomesTarget` event naming `source_id` — the newest non-spell entry the
+/// event's source announced (the same id-or-source match the becomes-target
+/// matcher uses for an ability targeter).
+fn targeting_ability_on_stack(state: &GameState, source_id: ObjectId) -> Option<&ResolvedAbility> {
+    state
+        .stack
+        .iter()
+        .rev()
+        .find(|entry| {
+            !matches!(entry.kind, StackEntryKind::Spell { .. })
+                && (entry.id == source_id || entry.source_id == source_id)
+        })
+        .and_then(|entry| entry.ability())
 }
 
 /// CR 608.2h + CR 400.7: What a spell-cast trigger's "that spell" / self-cast

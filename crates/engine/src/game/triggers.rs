@@ -727,6 +727,17 @@ impl TriggerCollectionOverlay {
         }
     }
 
+    /// CR 601.2c: replaces the projected announced ability with its current
+    /// state (targets declared since the transaction began). A source captured
+    /// without an ability (controller-only overlay) stays as it is.
+    fn refresh_prepared_ability(&mut self, ability: &ResolvedAbility) {
+        if let Some(source) = self.virtual_targeting_source.as_mut() {
+            if let Some(projected) = source.ability.as_mut() {
+                **projected = ability.clone();
+            }
+        }
+    }
+
     fn targeting_source_controller(&self, source_id: ObjectId) -> Option<PlayerId> {
         self.virtual_targeting_source
             .as_ref()
@@ -1213,6 +1224,11 @@ impl PendingActivationTriggerCollection {
             operation_journal: Vec::new(),
             pending_contexts: Vec::new(),
         }
+    }
+
+    /// CR 601.2c: see [`TriggerCollectionOverlay::refresh_prepared_ability`].
+    pub(crate) fn refresh_prepared_ability(&mut self, ability: &ResolvedAbility) {
+        self.overlay.refresh_prepared_ability(ability);
     }
 
     /// Collect one event slice emitted while the activation is still pending.

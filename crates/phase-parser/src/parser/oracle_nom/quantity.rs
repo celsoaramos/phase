@@ -10064,11 +10064,16 @@ fn parse_for_each_object_spell_could_target(input: &str) -> OracleResult<'_, Qua
     )))
     .parse(rest)?;
     let (rest, _) = opt(tag(" on the battlefield")).parse(rest)?;
-    let (rest, _) = alt((
-        tag(" that the spell could target"),
-        tag(" that spell could target"),
-    ))
-    .parse(rest)?;
+    // CR 115.1 + CR 707.10: "that [the] spell could target" (Zada) and "that
+    // [the] ability could target" (Agrus Kos, Eternal Soldier) both name the
+    // triggering stack object whose target requirements the count re-reads.
+    let (rest, _) = (
+        tag(" that "),
+        opt(tag("the ")),
+        alt((tag("spell"), tag("ability"))),
+        tag(" could target"),
+    )
+        .parse(rest)?;
     let mut properties = vec![FilterProp::CouldBeTargetedByTriggeringSpell];
     if has_other.is_some() {
         properties.push(FilterProp::Another);
@@ -11111,6 +11116,30 @@ mod tests {
                 && properties.contains(&FilterProp::Another)
                 && properties.contains(&FilterProp::CouldBeTargetedByTriggeringSpell)
         ));
+
+        // CR 115.1 + CR 707.10: Agrus Kos, Eternal Soldier names an ability.
+        for text in [
+            "other creature you control that ability could target",
+            "other creature you control that the ability could target",
+        ] {
+            let (rest, agrus) =
+                parse_for_each_object_spell_could_target(text).expect("agrus for-each count");
+            assert!(rest.is_empty());
+            assert!(matches!(
+                agrus,
+                QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(TypedFilter {
+                        controller: Some(ControllerRef::You),
+                        properties,
+                        ..
+                    }),
+                } if properties.contains(&FilterProp::CouldBeTargetedByTriggeringSpell)
+            ));
+        }
+        assert!(parse_for_each_object_spell_could_target(
+            "other creature that the ability targets"
+        )
+        .is_err());
     }
 
     /// CR 400.7 + CR 700.4 + CR 109.5: the shared death-suffix combinator returns
