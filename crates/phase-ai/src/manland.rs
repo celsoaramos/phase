@@ -464,6 +464,11 @@ fn left_only_its_effects(
     // Reset before every top-level resolution, so on `activated` they may
     // still hold an earlier resolution's values.
     activated.player_actions_this_way = without.player_actions_this_way.clone();
+    // Same reset group (`effects::mod`, top-level resolution entry): between
+    // resolutions it still points at the previous resolution's tracked set
+    // ("those lands" of Tatyova's trigger), and `normalize_for_loop` drops it
+    // as non-positional for the same reason.
+    activated.chain_tracked_set_id = without.chain_tracked_set_id;
     activated.last_effect_amount = without.last_effect_amount;
     activated.last_zone_changed_ids = without.last_zone_changed_ids.clone();
     // CR 608.2c: advanced by the instruction boundaries of the repeat's own
