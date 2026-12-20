@@ -12879,6 +12879,14 @@ pub(crate) fn is_for_each_opponent_choose_controlled(lower: &str) -> bool {
     imperative::is_for_each_opponent_choose_controlled(lower)
 }
 
+/// CR 101.4 + CR 102.3 + CR 608.2c: Is this clause an untargeted per-player
+/// exile choice ("for each other player, exile up to one creature that player
+/// controls")? Like `is_for_each_opponent_choose_controlled`, the two `for each`
+/// repeat peels keep its population on the text.
+pub(crate) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
+    imperative::is_for_each_player_exile_controlled(lower)
+}
+
 /// CR 701.34a + CR 122.1 + CR 608.2d: Is this clause a per-kind iteration over
 /// the counters on one declared target ("for each kind of counter on target
 /// permanent or player, give that permanent or player another counter of that
@@ -61177,6 +61185,7 @@ fn parse_effect_chain_ir_body(
             // controls" is a per-opponent choice, not a repeat count; peeling
             // the prefix would lose the population "that player" refers to.
             || is_for_each_opponent_choose_controlled(&text.to_lowercase())
+            || is_for_each_player_exile_controlled(&text.to_lowercase())
             // CR 608.2c: "for each card exiled this way, the player who
             // exiled it may play it" is one per-card grant.
             || is_object_exiler_play_grant(&text.to_lowercase())

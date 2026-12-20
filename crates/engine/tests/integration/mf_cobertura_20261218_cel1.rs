@@ -9257,3 +9257,134 @@ fn sekki_creates_tokens_for_the_damage_not_the_counters() {
     assert_eq!(sekki(2, 3).1, 0);
     assert_eq!(sekki(2, 3).2, 3);
 }
+
+// ---------------------------------------------------------------------------
+// Kaya, Spirits' Justice
+// ---------------------------------------------------------------------------
+
+const KAYA_SPIRITS_JUSTICE: &str = "Whenever one or more creatures you control and/or creature cards in your graveyard are put into exile, you may choose a creature card from among them. Until end of turn, target token you control becomes a copy of it, except it has flying.\n[+2]: Surveil 2, then exile a card from a graveyard.\n[+1]: Create a 1/1 white and black Spirit creature token with flying.\n[−2]: Exile target creature you control. For each other player, exile up to one target creature that player controls.";
+
+/// P0 ativa o −2 de Kaya com dois Ursos seus e dois de P1, escolhendo os alvos
+/// de `picks` na ordem em que forem legais (o resto é recusado). Devolve as
+/// zonas de [meu Urso 1, meu Urso 2, Urso de P1 1, Urso de P1 2] e se algum
+/// pedido de alvo ofereceu ao mesmo tempo o meu Urso 2 e um Urso de P1.
+fn kaya_minus_two(pick_theirs: bool) -> (Vec<Zone>, bool) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let kaya = s
+        .add_planeswalker_from_oracle(
+            P0,
+            "Kaya, Spirits' Justice",
+            "Kaya",
+            5,
+            KAYA_SPIRITS_JUSTICE,
+        )
+        .id();
+    let mine = s.add_creature(P0, "Urso A", 2, 2).id();
+    let mine2 = s.add_creature(P0, "Urso B", 2, 2).id();
+    let theirs = s.add_creature(P1, "Urso C", 2, 2).id();
+    let theirs2 = s.add_creature(P1, "Urso D", 2, 2).id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: kaya,
+            ability_index: 2,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o −2");
+    let picks: Vec<ObjectId> = if pick_theirs {
+        vec![mine, theirs]
+    } else {
+        vec![mine]
+    };
+    let mut chosen = Vec::new();
+    let mut mixed = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                if legal.contains(&TargetRef::Object(mine2))
+                    && legal.contains(&TargetRef::Object(theirs))
+                {
+                    mixed = true;
+                }
+                // CR 115.1c: o −2 anuncia, para cada outro jogador, o jogador e
+                // depois até uma criatura dele.
+                let target = if legal.contains(&TargetRef::Player(P1)) {
+                    Some(TargetRef::Player(P1))
+                } else {
+                    let pick = picks
+                        .iter()
+                        .find(|id| {
+                            !chosen.contains(*id) && legal.contains(&TargetRef::Object(**id))
+                        })
+                        .copied();
+                    if let Some(id) = pick {
+                        chosen.push(id);
+                    }
+                    pick.map(TargetRef::Object)
+                };
+                runner
+                    .act(GameAction::ChooseTarget { target })
+                    .expect("escolhe alvo");
+            }
+            // O gatilho da própria Kaya ("you may choose a creature card from
+            // among them") não tem ficha para virar cópia: recusa.
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: false })
+                    .expect("recusa o gatilho");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    (
+        [mine, mine2, theirs, theirs2]
+            .iter()
+            .map(|id| st.objects[id].zone)
+            .collect(),
+        mixed,
+    )
+}
+
+/// CR 102.3 + CR 115.1: o −2 exila o Urso escolhido de P0 e, pelo outro
+/// jogador, um Urso de P1; os outros dois ficam.
+#[test]
+fn kaya_exiles_one_creature_for_each_other_player() {
+    assert_eq!(
+        kaya_minus_two(true),
+        (
+            vec![
+                Zone::Exile,
+                Zone::Battlefield,
+                Zone::Exile,
+                Zone::Battlefield
+            ],
+            false
+        )
+    );
+}
+
+/// Controle: recusando o alvo do outro jogador ("up to one"), só o Urso de P0
+/// sai; e nenhum pedido mistura criatura de P0 com a de P1.
+#[test]
+fn kaya_other_player_slot_is_optional() {
+    assert_eq!(
+        kaya_minus_two(false),
+        (
+            vec![
+                Zone::Exile,
+                Zone::Battlefield,
+                Zone::Battlefield,
+                Zone::Battlefield
+            ],
+            false
+        )
+    );
+}

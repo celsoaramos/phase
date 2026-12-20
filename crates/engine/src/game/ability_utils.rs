@@ -10145,14 +10145,13 @@ pub(crate) fn per_player_target_fanout_population(
     if let (
         Some(ControllerRef::TargetPlayer),
         Some(QuantityExpr::Ref {
-            qty:
-                QuantityRef::PlayerCount {
-                    filter: population @ (PlayerFilter::All | PlayerFilter::Opponent),
-                },
+            qty: QuantityRef::PlayerCount { filter: population },
         }),
     ) = (&controller, maximum)
     {
-        return Some(population);
+        if is_target_fanout_population(population) {
+            return Some(population);
+        }
     }
 
     // Shape B preserves the legacy opponent-only repeat with an implicit controller.
@@ -10168,6 +10167,20 @@ pub(crate) fn per_player_target_fanout_population(
             }),
         ) if is_opponent_fanout_population(population) => Some(population),
         _ => None,
+    }
+}
+
+/// CR 102.2 + CR 102.3: a Shape A fanout seats every player, every opponent, or
+/// every player other than the controller ("for each other player, exile up to
+/// one target creature that player controls" — Kaya, Spirits' Justice).
+fn is_target_fanout_population(population: &PlayerFilter) -> bool {
+    match population {
+        PlayerFilter::All | PlayerFilter::Opponent => true,
+        PlayerFilter::AllExcept { exclude, relation } => {
+            **exclude == PlayerFilter::Controller
+                && *relation == crate::types::ability::PlayerRelation::All
+        }
+        _ => false,
     }
 }
 

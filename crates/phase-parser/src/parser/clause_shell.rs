@@ -319,6 +319,7 @@ fn peel_inner(text: String, mut ctx: ClauseContext) -> (String, ClauseContext) {
     // target's counters (CR 701.34a + CR 122.1).
     if ctx.repeat_for.is_none()
         && !super::oracle_effect::is_for_each_opponent_choose_controlled(&text.to_lowercase())
+        && !super::oracle_effect::is_for_each_player_exile_controlled(&text.to_lowercase())
         && !super::oracle_effect::is_targeted_counter_kind_iteration(&text)
         && !super::oracle_effect::is_object_exiler_play_grant(&text.to_lowercase())
     {

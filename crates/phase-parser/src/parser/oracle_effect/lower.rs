@@ -7572,6 +7572,18 @@ fn is_optional_single_target(spec: &MultiTargetSpec) -> bool {
     spec.min_is_fixed_zero() && spec.max == Some(QuantityExpr::Fixed { value: 1 })
 }
 
+/// CR 102.2 + CR 102.3: the opponents, or every player other than the
+/// controller.
+fn is_opponent_or_other_players(population: &PlayerFilter) -> bool {
+    match population {
+        PlayerFilter::Opponent => true,
+        PlayerFilter::AllExcept { exclude, relation } => {
+            **exclude == PlayerFilter::Controller && *relation == PlayerRelation::All
+        }
+        _ => false,
+    }
+}
+
 fn player_target_fanout_spec(min: QuantityExpr, population: PlayerFilter) -> MultiTargetSpec {
     MultiTargetSpec::bounded_expr(
         min,
@@ -7587,18 +7599,15 @@ pub(super) fn parse_for_each_opponent_target_fanout_clause(
     stripped_multi_target: Option<&MultiTargetSpec>,
     ctx: &ParseContext,
 ) -> Option<(ParsedEffectClause, MultiTargetSpec, ParseContext)> {
-    if !matches!(
-        repeat_for,
+    // CR 102.2 + CR 102.3: the fanout seats every opponent, or every other
+    // player ("for each other player, …" — Kaya, Spirits' Justice), which in a
+    // team game also seats the controller's teammates.
+    let population = match repeat_for {
         Some(QuantityExpr::Ref {
-            qty: QuantityRef::PlayerCount {
-                filter: PlayerFilter::Opponent
-            }
-        })
-    ) {
-        return None;
-    }
-
-    let population = PlayerFilter::Opponent;
+            qty: QuantityRef::PlayerCount { filter: population },
+        }) if is_opponent_or_other_players(population) => population.clone(),
+        _ => return None,
+    };
     let (clause, scoped_ctx) = parse_per_player_target_fanout_clause(
         text,
         &population,

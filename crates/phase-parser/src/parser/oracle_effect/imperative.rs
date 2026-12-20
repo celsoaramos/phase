@@ -8414,6 +8414,15 @@ pub(super) fn parse_for_each_player_exile_controlled(
     Some(clause)
 }
 
+/// Recognizer for [`parse_for_each_player_exile_controlled`], probed on a
+/// throwaway context. The `for each` repeat peels consult it so the untargeted
+/// per-player choice keeps its population instead of becoming a repeat count
+/// (the printed-`target` form is not claimed and reaches the target fanout).
+pub(super) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_exile_controlled(lower, &mut probe).is_some()
+}
+
 /// CR 608.2c: an "exile a card from each graveyard" sentence with a qualifier
 /// [`parse_exile_one_card_from_each_graveyard`] doesn't model.
 pub(super) const PER_GRAVEYARD_EXILE_QUALIFIER_GAP: &str = "per_graveyard_exile_qualifier";
