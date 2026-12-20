@@ -385,6 +385,7 @@ fn pia_nalaar_without_energy_makes_nothing() {
 // ── "you may pay {X} … X can't be greater than <life this turn>" ────────────
 
 const SHANNA: &str = "Lifelink\nAt the beginning of your end step, you may pay {X}. If you do, draw X cards. X can't be greater than the amount of life you gained this turn.";
+const MORTARION: &str = "Flying\nPrimarch of the Death Guard — At the beginning of your end step, you may pay {X}. If you do, create X 2/2 black Astartes Warrior creature tokens with menace. X can't be greater than the amount of life you lost this turn.";
 
 /// Criatura com o gatilho de fim de turno, `lands` terrenos e o histórico de
 /// vida do turno já registrado.
@@ -405,6 +406,22 @@ fn x_cap_board(name: &str, oracle: &str, lands: usize, gained: u32, lost: u32) -
 
 fn hand_len(state: &GameState) -> usize {
     state.players[0].hand.len()
+}
+
+fn astartes(state: &GameState) -> Vec<ObjectId> {
+    state
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            state.objects.get(id).is_some_and(|o| {
+                o.name == "Astartes Warrior"
+                    && o.power == Some(2)
+                    && o.toughness == Some(2)
+                    && o.has_keyword(&engine::types::keywords::Keyword::Menace)
+            })
+        })
+        .collect()
 }
 
 #[test]
@@ -435,4 +452,25 @@ fn shanna_without_life_gained_draws_nothing() {
     let offered = settle(&mut runner, Some(0));
     assert_eq!(offered, Some((0, 0)));
     assert_eq!(hand_len(runner.state()), before);
+}
+
+#[test]
+fn mortarion_creates_x_astartes_capped_by_life_lost_this_turn() {
+    let mut runner = x_cap_board("Mortarion, Daemon Primarch", MORTARION, 6, 4, 3);
+    runner.advance_to_end_step();
+    let offered = settle(&mut runner, Some(3));
+    assert_eq!(
+        offered,
+        Some((0, 3)),
+        "life lost (3) caps X, not life gained"
+    );
+    assert_eq!(astartes(runner.state()).len(), 3);
+}
+
+#[test]
+fn mortarion_declined_creates_nothing() {
+    let mut runner = x_cap_board("Mortarion, Daemon Primarch", MORTARION, 6, 0, 3);
+    runner.advance_to_end_step();
+    assert_eq!(settle(&mut runner, None), None);
+    assert!(astartes(runner.state()).is_empty());
 }
