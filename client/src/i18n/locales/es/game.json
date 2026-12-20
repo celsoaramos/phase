@@ -614,6 +614,7 @@
     "pendingHasKeyword": "El próximo hechizo tiene {{keyword}}",
     "pendingFlash": "El próximo hechizo puede lanzarse como si tuviera destello",
     "pendingFree": "El próximo hechizo sin pagar su coste de maná",
+    "pendingEntersWithCounter": "El próximo hechizo entra con un contador {{counter}} adicional",
     "pendingCheaper": "El próximo hechizo cuesta {{amount}} menos",
     "companion": "Compañero",
     "unboundedTooltip": "{{resource}} ilimitado (∞)",

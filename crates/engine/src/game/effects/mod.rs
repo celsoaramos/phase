@@ -13446,7 +13446,10 @@ fn effect_fields_read_filter_population(
                     }
                     crate::types::game_state::NextSpellModifier::CantBeCountered
                     | crate::types::game_state::NextSpellModifier::CastAsThoughFlash
-                    | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost => false,
+                    | crate::types::game_state::NextSpellModifier::WithoutPayingManaCost
+                    | crate::types::game_state::NextSpellModifier::EntersWithCounter { .. } => {
+                        false
+                    }
                 }
         }
         // The boon's trigger matchers are matched when its event fires; its

@@ -614,6 +614,7 @@
     "pendingHasKeyword": "Le prochain sort a {{keyword}}",
     "pendingFlash": "Le prochain sort peut être lancé comme s'il avait la flash",
     "pendingFree": "Le prochain sort sans payer son coût de mana",
+    "pendingEntersWithCounter": "Le prochain sort arrive avec un marqueur {{counter}} supplémentaire",
     "pendingCheaper": "Le prochain sort coûte {{amount}} de moins",
     "companion": "Compagnon",
     "unboundedTooltip": "{{resource}} illimité (∞)",

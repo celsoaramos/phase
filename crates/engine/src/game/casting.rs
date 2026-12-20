@@ -9340,7 +9340,8 @@ fn apply_pending_next_spell_keyword_grants(
             // `as_though_flash_permission`, not a keyword the spell gains.
             NextSpellModifier::CastAsThoughFlash
             | NextSpellModifier::CantBeCountered
-            | NextSpellModifier::WithoutPayingManaCost => {}
+            | NextSpellModifier::WithoutPayingManaCost
+            | NextSpellModifier::EntersWithCounter { .. } => {}
         }
     }
 }
@@ -9358,6 +9359,29 @@ pub(super) fn apply_pending_next_spell_stack_grants(
             && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
             && matches!(entry.modifier, NextSpellModifier::CantBeCountered)
     });
+    // CR 614.1c + CR 122.6: "That creature enters with an additional <counter>
+    // counter on it" (Savage Summoning) — the spell the modifier applies to
+    // enters with that counter when it resolves into a permanent, through the
+    // same pending entry-counter registration a cast-this-way rider uses.
+    let entry_counters: Vec<crate::types::counter::CounterType> = state
+        .pending_next_spell_modifiers
+        .iter()
+        .filter(|entry| {
+            entry.player == caster
+                // CR 702.102b: stamped post-finalization (marker set), as above.
+                && spell_matches_pending_next_spell_filter(state, caster, spell_id, entry, false)
+        })
+        .filter_map(|entry| match &entry.modifier {
+            NextSpellModifier::EntersWithCounter { counter_type } => Some(counter_type.clone()),
+            NextSpellModifier::CantBeCountered
+            | NextSpellModifier::HasKeyword { .. }
+            | NextSpellModifier::CastAsThoughFlash
+            | NextSpellModifier::WithoutPayingManaCost => None,
+        })
+        .collect();
+    for counter_type in entry_counters {
+        state.pending_etb_counters.push((spell_id, counter_type, 1));
+    }
     if stamp_cant_be_countered {
         if let Some(obj) = state.objects.get_mut(&spell_id) {
             if !obj

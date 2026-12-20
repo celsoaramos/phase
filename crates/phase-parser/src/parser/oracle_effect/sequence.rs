@@ -8895,6 +8895,31 @@ pub(super) fn apply_clause_continuation(
                 *effect_enters_under = enters_under;
             }
         }
+        ContinuationAst::NextSpellRider { modifier } => {
+            // CR 601.2f + CR 608.2c: the rider modifies the spell the latest
+            // next-spell grant waits for, so it carries that grant's player and
+            // spell filter and is consumed by the same cast.
+            let Some((player, spell_filter)) =
+                defs.iter().rev().find_map(|def| match &*def.effect {
+                    Effect::GrantNextSpellAbility {
+                        player,
+                        spell_filter,
+                        ..
+                    } => Some((player.clone(), spell_filter.clone())),
+                    _ => None,
+                })
+            else {
+                return;
+            };
+            defs.push(AbilityDefinition::new(
+                kind,
+                Effect::GrantNextSpellAbility {
+                    modifier,
+                    player,
+                    spell_filter,
+                },
+            ));
+        }
         ContinuationAst::GrantExtraTurnAfterControlledTurn => {
             let Some(previous) = defs.last_mut() else {
                 return;
@@ -9833,6 +9858,7 @@ pub(super) fn continuation_absorbs_current(
         // `ChangeZoneAll`; lowering patches it or fails closed.
         ContinuationAst::ChangeZoneHostRestriction { .. } => true,
         ContinuationAst::GrantExtraTurnAfterControlledTurn => true,
+        ContinuationAst::NextSpellRider { .. } => true,
         ContinuationAst::RevealUntilKept { .. } => true,
         ContinuationAst::RevealUntilAllToZone { .. } => true,
         ContinuationAst::RevealUntilConditionalKept { .. } => true,
@@ -11758,6 +11784,23 @@ fn is_bare_revealed_this_way_choice(lower: &str) -> bool {
     .is_ok()
 }
 
+/// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
+/// enters with an additional +1/+1 counter on it." — an anaphoric sentence
+/// naming the spell of the preceding next-spell grant, read through the grant's
+/// own modifier grammar.
+pub(super) fn parse_next_spell_anaphoric_rider(
+    lower: &str,
+) -> Option<crate::types::game_state_kinds::NextSpellModifier> {
+    let (ability_text, _) = alt((
+        tag::<_, _, OracleError<'_>>("that spell "),
+        tag("that creature "),
+        tag("that permanent "),
+    ))
+    .parse(lower.trim())
+    .ok()?;
+    super::parse_next_spell_modifier(ability_text)
+}
+
 pub(super) fn parse_followup_continuation_ast(
     text: &str,
     previous_effect: &Effect,
@@ -12860,6 +12903,13 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 try_parse_choice_assignment_gains_control(&lower, choice_type) =>
         {
             Some(continuation)
+        }
+        // CR 601.2f + CR 608.2c: a further modification of the spell a "the
+        // next … spell" grant waits for (Savage Summoning).
+        Effect::GrantNextSpellAbility { .. }
+            if let Some(modifier) = parse_next_spell_anaphoric_rider(&lower) =>
+        {
+            Some(ContinuationAst::NextSpellRider { modifier })
         }
         Effect::ControlNextTurn { .. }
             if nom_primitives::scan_contains(&lower, "after that turn")

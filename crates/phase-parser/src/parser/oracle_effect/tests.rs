@@ -122948,3 +122948,79 @@ fn amassed_army_subject_deals_damage_equal_to_its_power() {
         sub.effect
     );
 }
+
+/// CR 601.2f + CR 608.2c: anaphoric sentences after a "the next … spell" grant
+/// ("That spell can't be countered." / "That creature enters with an additional
+/// +1/+1 counter on it.") are further modifications of the same next spell —
+/// each a grant with the first grant's player and spell filter (Savage
+/// Summoning). CR 614.1c + CR 122.6: the entry counter is a modifier of its own.
+#[test]
+fn next_spell_grant_anaphoric_riders_share_the_grant_spell_filter() {
+    use crate::types::counter::CounterType;
+    let def = parse_effect_chain(
+        "The next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.",
+        AbilityKind::Spell,
+    );
+    let mut modifiers = Vec::new();
+    let mut node = Some(&def);
+    while let Some(current) = node {
+        match &*current.effect {
+            Effect::GrantNextSpellAbility {
+                modifier,
+                player,
+                spell_filter,
+            } => {
+                assert_eq!(player, &PlayerScope::Controller);
+                assert_eq!(
+                    spell_filter,
+                    &Some(TargetFilter::Typed(TypedFilter::creature()))
+                );
+                modifiers.push(modifier.clone());
+            }
+            other => panic!("expected only next-spell grants, got {other:?}"),
+        }
+        node = current.sub_ability.as_deref();
+    }
+    assert_eq!(
+        modifiers,
+        vec![
+            NextSpellModifier::CastAsThoughFlash,
+            NextSpellModifier::CantBeCountered,
+            NextSpellModifier::EntersWithCounter {
+                counter_type: CounterType::Plus1Plus1
+            },
+        ]
+    );
+}
+
+/// CR 614.1c + CR 122.6: the entry-counter modifier is part of the next-spell
+/// modifier grammar, so the direct form reads too; a trailing rider declines.
+#[test]
+fn next_spell_modifier_reads_an_additional_entry_counter() {
+    use crate::types::counter::CounterType;
+    assert_eq!(
+        parse_next_spell_modifier("enters with an additional +1/+1 counter on it."),
+        Some(NextSpellModifier::EntersWithCounter {
+            counter_type: CounterType::Plus1Plus1
+        })
+    );
+    assert_eq!(
+        parse_next_spell_modifier("enters with an additional +1/+1 counter on it and haste."),
+        None
+    );
+    let def = parse_effect_chain(
+        "The next creature spell you cast this turn enters with an additional +1/+1 counter on it.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*def.effect,
+            Effect::GrantNextSpellAbility {
+                modifier: NextSpellModifier::EntersWithCounter { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        def.effect
+    );
+}

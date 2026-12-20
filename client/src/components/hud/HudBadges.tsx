@@ -31,6 +31,7 @@ import {
 import { usePlayerId } from "../../hooks/usePlayerId.ts";
 import { useSpectatorMode } from "../../hooks/useSpectatorMode.ts";
 import { getKeywordDisplayText } from "../../viewmodel/keywordProps.ts";
+import { formatCounterType } from "../../viewmodel/cardProps.ts";
 
 /**
  * Every badge whose explanation shows in a `BadgeTip` takes this. The host
@@ -800,6 +801,10 @@ function describeNextSpellModifier(
       return t("badges.pendingFlash");
     case "WithoutPayingManaCost":
       return t("badges.pendingFree");
+    case "EntersWithCounter":
+      return t("badges.pendingEntersWithCounter", {
+        counter: formatCounterType(modifier.counter_type),
+      });
   }
 }
 

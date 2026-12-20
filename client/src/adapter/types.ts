@@ -5312,7 +5312,8 @@ export type NextSpellModifier =
   | { type: "CantBeCountered" }
   | { type: "HasKeyword"; keyword: Keyword }
   | { type: "CastAsThoughFlash" }
-  | { type: "WithoutPayingManaCost" };
+  | { type: "WithoutPayingManaCost" }
+  | { type: "EntersWithCounter"; counter_type: CounterType };
 
 /** CR 601.2f: a one-shot modifier applied to a player's next qualifying spell.
  *  Mirrors `engine::types::game_state::PendingNextSpellModifier`. */

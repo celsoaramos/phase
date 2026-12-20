@@ -6984,16 +6984,28 @@ pub(crate) fn parse_cast_this_way_enters_with_counter(lower: &str) -> Option<(Co
 /// "additional" form (Mikey & Don, Party Planners) is the same single counter,
 /// put on in addition to any others the permanent enters with.
 fn parse_enters_with_one_counter_on_it(rest: &str) -> Option<(CounterType, &str)> {
+    let (rest, counter_type) = preceded(
+        tag::<_, _, OracleError<'_>>(" "),
+        enters_with_one_counter_on_it,
+    )
+    .parse(rest)
+    .ok()?;
+    Some((counter_type, rest))
+}
+
+/// CR 614.1c + CR 122.6: "enters with a/an [additional] <counter> counter on
+/// it" — the single-counter entry predicate shared by the cast-this-way rider
+/// and the next-spell modifier.
+fn enters_with_one_counter_on_it(input: &str) -> OracleResult<'_, CounterType> {
     let (rest, (_, _, _, counter_type, _)) = (
-        tag::<_, _, OracleError<'_>>(" enters with "),
+        tag("enters with "),
         alt((tag("a "), tag("an "))),
         opt(tag("additional ")),
         nom_primitives::parse_counter_type_typed,
         tag(" counter on it"),
     )
-        .parse(rest)
-        .ok()?;
-    Some((counter_type, rest))
+        .parse(input)?;
+    Ok((rest, counter_type))
 }
 
 /// CR 614.1c + CR 122.6 + CR 608.2c: the entry-counter rider of a cast
@@ -8300,17 +8312,48 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         (!filter_text.is_empty() && !matches!(filter, TargetFilter::Any)).then_some(filter);
     let spell_filter = compose_chosen_type_next_spell_filter(type_prefix, chosen_type_subject);
 
-    // Now parse the ability: "can't be countered", "has convoke", "can be cast as though it had flash"
+    let modifier = parse_next_spell_modifier(ability_text)?;
+    Some(parsed_clause(Effect::GrantNextSpellAbility {
+        modifier,
+        player: scope,
+        spell_filter,
+    }))
+}
+
+/// CR 614.1c + CR 122.6: the entry counter a sentence gives a next spell, in
+/// either voice the next-spell grammar reads — the grant itself ("The next
+/// creature spell you cast this turn enters with an additional +1/+1 counter on
+/// it") or its anaphoric follow-up ("That creature enters with an additional
+/// +1/+1 counter on it", Savage Summoning). Used by the swallow detector to tie
+/// a `NextSpellModifier::EntersWithCounter` carrier to its own sentence.
+pub(crate) fn parse_next_spell_entry_counter_sentence(lower: &str) -> Option<CounterType> {
+    let modifier = sequence::parse_next_spell_anaphoric_rider(lower).or_else(|| {
+        match try_parse_grant_next_spell_ability(TextPair::new(lower, lower))?.effect {
+            Effect::GrantNextSpellAbility { modifier, .. } => Some(modifier),
+            _ => None,
+        }
+    })?;
+    match modifier {
+        NextSpellModifier::EntersWithCounter { counter_type } => Some(counter_type),
+        NextSpellModifier::CantBeCountered
+        | NextSpellModifier::HasKeyword { .. }
+        | NextSpellModifier::CastAsThoughFlash
+        | NextSpellModifier::WithoutPayingManaCost => None,
+    }
+}
+
+/// CR 601.2f: the modification a "the next … spell" grant gives the spell —
+/// the predicate after the spell's subject ("can't be countered", "can be cast
+/// as though it had flash", "has convoke", …). Shared by the grant itself and by
+/// the anaphoric follow-up sentences that add more modifications to the same
+/// spell ("That spell can't be countered.", Savage Summoning).
+pub(crate) fn parse_next_spell_modifier(ability_text: &str) -> Option<NextSpellModifier> {
     // CR 601.2f: "can't be countered"
     if tag::<_, _, OracleError<'_>>("can't be countered")
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::CantBeCountered,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::CantBeCountered);
     }
 
     // CR 601.2f: "can be cast as though it had flash"
@@ -8318,11 +8361,7 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::CastAsThoughFlash,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::CastAsThoughFlash);
     }
 
     // CR 118.9a: "can be cast without paying its mana cost"
@@ -8330,11 +8369,17 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         .parse(ability_text)
         .is_ok()
     {
-        return Some(parsed_clause(Effect::GrantNextSpellAbility {
-            modifier: NextSpellModifier::WithoutPayingManaCost,
-            player: scope,
-            spell_filter,
-        }));
+        return Some(NextSpellModifier::WithoutPayingManaCost);
+    }
+
+    // CR 614.1c + CR 122.6: "enters with an additional +1/+1 counter on it" —
+    // the permanent the spell becomes enters with that counter. The whole
+    // predicate must be read: a trailing rider declines the modifier.
+    if let Ok((_, counter_type)) =
+        all_consuming(terminated(enters_with_one_counter_on_it, opt(tag("."))))
+            .parse(ability_text.trim())
+    {
+        return Some(NextSpellModifier::EntersWithCounter { counter_type });
     }
 
     // CR 601.2f: "has [keyword]"
@@ -8355,11 +8400,7 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
             keyword_text.parse::<Keyword>().ok()
         };
         if let Some(kw) = keyword {
-            return Some(parsed_clause(Effect::GrantNextSpellAbility {
-                modifier: NextSpellModifier::HasKeyword { keyword: kw },
-                player: scope,
-                spell_filter,
-            }));
+            return Some(NextSpellModifier::HasKeyword { keyword: kw });
         }
     }
 

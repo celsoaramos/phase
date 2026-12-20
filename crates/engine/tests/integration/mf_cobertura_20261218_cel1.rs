@@ -10453,3 +10453,84 @@ fn ian_the_reckless_deals_its_power_to_you_and_any_target_when_modified() {
 fn ian_the_reckless_does_nothing_when_not_modified() {
     assert_eq!(ian_the_reckless(false), (20, 20));
 }
+
+// Savage Summoning (verbatim Oracle text):
+// "This spell can't be countered.
+// The next creature spell you cast this turn can be cast as though it had
+// flash. That spell can't be countered. That creature enters with an additional
+// +1/+1 counter on it."
+//
+// CR 601.2f + CR 608.2c: the three modifications apply to the same next creature
+// spell. CR 614.1c + CR 122.6: the permanent it becomes enters with the counter.
+const SAVAGE_SUMMONING: &str = "This spell can't be countered.\nThe next creature spell you cast this turn can be cast as though it had flash. That spell can't be countered. That creature enters with an additional +1/+1 counter on it.";
+
+struct SummonedBear {
+    /// The creature spell could be cast during the beginning of combat step.
+    cast_at_instant_speed: bool,
+    /// The creature spell on the stack had "can't be countered".
+    uncounterable_on_stack: bool,
+    /// +1/+1 counters on the permanent it became.
+    counters: u32,
+}
+
+/// P0 is in its beginning of combat step, where a creature spell needs flash.
+/// With `summon`, P0 first casts and resolves Savage Summoning; then P0 tries to
+/// cast a 2/2 creature.
+fn savage_summoning_bear(summon: bool) -> SummonedBear {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::BeginCombat);
+    let summoning = scenario
+        .add_spell_to_hand_from_oracle(P0, "Savage Summoning", true, SAVAGE_SUMMONING)
+        .with_mana_cost(free())
+        .id();
+    let bear = scenario
+        .add_creature_to_hand(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = scenario.build();
+    if summon {
+        let outcome = runner.cast(summoning).resolve();
+        assert_eq!(outcome.zone_of(summoning), Zone::Graveyard);
+        assert_eq!(runner.state().phase, Phase::BeginCombat);
+    }
+    if !try_cast(&mut runner, bear) {
+        return SummonedBear {
+            cast_at_instant_speed: false,
+            uncounterable_on_stack: false,
+            counters: 0,
+        };
+    }
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Stack);
+    let uncounterable_on_stack = runner.state().objects[&bear]
+        .static_definitions
+        .iter_all()
+        .any(|sd| sd.mode == engine::types::statics::StaticMode::CantBeCountered);
+    runner.resolve_top();
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Battlefield);
+    SummonedBear {
+        cast_at_instant_speed: true,
+        uncounterable_on_stack,
+        counters: runner.state().objects[&bear]
+            .counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+    }
+}
+
+#[test]
+fn savage_summoning_next_creature_has_flash_cant_be_countered_and_a_counter() {
+    let bear = savage_summoning_bear(true);
+    assert!(bear.cast_at_instant_speed, "the creature spell has flash");
+    assert!(bear.uncounterable_on_stack, "that spell can't be countered");
+    assert_eq!(
+        bear.counters, 1,
+        "that creature enters with a +1/+1 counter"
+    );
+}
+
+#[test]
+fn savage_summoning_absent_creature_cannot_be_cast_in_combat() {
+    let bear = savage_summoning_bear(false);
+    assert!(!bear.cast_at_instant_speed);
+}

@@ -845,6 +845,13 @@ pub(crate) enum ContinuationAst {
     TokenSourcePowerToughness { power: PtValue, toughness: PtValue },
     /// "After that turn, that player takes an extra turn." after a controlled-turn effect.
     GrantExtraTurnAfterControlledTurn,
+    /// CR 601.2f + CR 608.2c: "That spell can't be countered." / "That creature
+    /// enters with an additional +1/+1 counter on it." after a "the next … spell"
+    /// grant (Savage Summoning) — one more modification of the same next spell,
+    /// for the same player and spell filter.
+    NextSpellRider {
+        modifier: crate::types::game_state_kinds::NextSpellModifier,
+    },
     /// CR 701.20a: "Put that card [onto the battlefield / into your hand]" after RevealUntil —
     /// overrides kept_destination on the preceding RevealUntil effect.
     /// When the compound sentence also includes "and the rest [into zone]",

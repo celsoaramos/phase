@@ -39,6 +39,12 @@ pub enum NextSpellModifier {
     /// CR 118.9a: "The next [filter] spell you cast this turn can be cast without
     /// paying its mana cost." Additional costs still apply (CR 118.8).
     WithoutPayingManaCost,
+    /// CR 614.1c + CR 122.6: "That creature enters with an additional <counter>
+    /// counter on it" (Savage Summoning) — the permanent the next qualifying
+    /// spell becomes enters with one more counter of this kind.
+    EntersWithCounter {
+        counter_type: crate::types::counter::CounterType,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

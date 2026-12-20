@@ -614,6 +614,7 @@
     "pendingHasKeyword": "Następny czar ma {{keyword}}",
     "pendingFlash": "Następny czar można rzucić tak, jakby miał błysk",
     "pendingFree": "Następny czar bez płacenia jego kosztu many",
+    "pendingEntersWithCounter": "Następny czar wchodzi z dodatkowym żetonem {{counter}}",
     "pendingCheaper": "Następny czar kosztuje {{amount}} mniej",
     "companion": "Towarzysz",
     "unboundedTooltip": "Nieograniczone: {{resource}} (∞)",

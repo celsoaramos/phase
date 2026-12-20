@@ -614,6 +614,7 @@
     "pendingHasKeyword": "La prossima magia ha {{keyword}}",
     "pendingFlash": "La prossima magia può essere lanciata come se avesse lampo",
     "pendingFree": "La prossima magia senza pagare il suo costo di mana",
+    "pendingEntersWithCounter": "La prossima magia entra con un segnalino {{counter}} aggiuntivo",
     "pendingCheaper": "La prossima magia costa {{amount}} in meno",
     "companion": "Compagno",
     "unboundedTooltip": "{{resource}} illimitato (∞)",
