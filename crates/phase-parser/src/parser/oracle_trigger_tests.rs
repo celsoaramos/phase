@@ -52678,6 +52678,58 @@ fn wrathful_triggers_parse_subtype_exclusion_and_damage_source() {
     }
 }
 
+/// CR 303.4b + CR 608.2c: in an Aura's "upkeep of enchanted creature's
+/// controller" trigger whose head reveals a library card, "destroy that
+/// creature" and "it gets +3/+3" name the enchanted creature (Paroxysm), while
+/// a head that acts on "that creature" itself keeps its `ParentTarget`
+/// (Slow Motion).
+#[test]
+fn aura_upkeep_host_anaphor_after_a_reveal_binds_the_enchanted_creature() {
+    let parsed = parse_oracle_text(
+        "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player reveals the top card of their library. If that card is a land card, destroy that creature. Otherwise, it gets +3/+3 until end of turn.",
+        "Paroxysm",
+        &[],
+        &["Enchantment".into()],
+        &["Aura".into()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("upkeep body");
+    let destroy = execute.sub_ability.as_deref().expect("destroy branch");
+    assert!(matches!(
+        &*destroy.effect,
+        Effect::Destroy {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    ));
+    let pump = destroy.else_ability.as_deref().expect("otherwise branch");
+    assert!(matches!(
+        &*pump.effect,
+        Effect::Pump {
+            target: TargetFilter::AttachedTo,
+            ..
+        }
+    ));
+
+    let slow_motion = parse_oracle_text(
+        "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player sacrifices that creature unless they pay {2}.",
+        "Slow Motion",
+        &[],
+        &["Enchantment".into()],
+        &["Aura".into()],
+    );
+    let head = slow_motion.triggers[0]
+        .execute
+        .as_deref()
+        .expect("upkeep body");
+    assert!(matches!(
+        &*head.effect,
+        Effect::Sacrifice {
+            target: TargetFilter::ParentTarget,
+            ..
+        }
+    ));
+}
+
 #[test]
 fn intervening_kicker_etb_payment_grammar() {
     let blue = ManaCost::Cost {

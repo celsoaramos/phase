@@ -1,10 +1,16 @@
 //! Cobertura 20/12/2026 (mec12): cards played through production entry points.
 
 use engine::game::combat::AttackTarget;
+use engine::game::effects::attach::attach_to;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::game::triggers::process_triggers;
+use engine::types::ability::{TargetFilter, TypedFilter};
 use engine::types::actions::GameAction;
+use engine::types::events::GameEvent;
+use engine::types::keywords::Keyword;
 use engine::types::mana::ManaType;
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 
 const CONDUIT_OF_STORMS: &str = "Whenever this creature attacks, add {R} at the beginning of your next main phase this turn.\n{3}{R}{R}: Transform this creature.";
 
@@ -85,4 +91,65 @@ fn conduit_of_storms_adds_red_at_the_next_main_phase() {
 #[test]
 fn conduit_of_storms_adds_nothing_without_attacking() {
     assert_eq!(conduit_turn(false), (0, 0));
+}
+
+const PAROXYSM: &str = "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player reveals the top card of their library. If that card is a land card, destroy that creature. Otherwise, it gets +3/+3 until end of turn.";
+
+/// Paroxysm enchants the opponent's 2/2. At that player's upkeep the top card
+/// of their library is a land or not. Returns the enchanted creature's zone and
+/// power/toughness, and the revealed card's zone.
+fn paroxysm_upkeep(top_is_land: bool) -> (Zone, (i32, i32), Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Upkeep);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let revealed = if top_is_land {
+        sc.add_land_to_library_top(P1, "Revealed Land").id()
+    } else {
+        sc.add_creature_to_library_top(P1, "Revealed Creature", 1, 1)
+            .id()
+    };
+    let victim = sc.add_creature(P1, "Enchanted Bear", 2, 2).id();
+    let aura = sc
+        .add_enchantment_from_oracle(P0, "Paroxysm", PAROXYSM)
+        .with_subtypes(vec!["Aura"])
+        .with_keyword(Keyword::Enchant(TargetFilter::Typed(
+            TypedFilter::creature(),
+        )))
+        .id();
+    let mut runner = sc.build();
+    attach_to(runner.state_mut(), aura, victim);
+    runner.state_mut().active_player = P1;
+    process_triggers(
+        runner.state_mut(),
+        &[GameEvent::PhaseChanged {
+            phase: Phase::Upkeep,
+        }],
+    );
+    assert!(!runner.state().stack.is_empty(), "Paroxysm triggers");
+    runner.advance_until_stack_empty();
+    let state = runner.state();
+    let bear = &state.objects[&victim];
+    (
+        bear.zone,
+        (bear.power.unwrap_or(0), bear.toughness.unwrap_or(0)),
+        state.objects[&revealed].zone,
+    )
+}
+
+/// A revealed land destroys the enchanted creature; the land stays on top.
+#[test]
+fn paroxysm_destroys_the_enchanted_creature_on_a_land() {
+    let (zone, _, revealed) = paroxysm_upkeep(true);
+    assert_eq!(zone, Zone::Graveyard);
+    assert_eq!(revealed, Zone::Library);
+}
+
+/// Otherwise the enchanted creature gets +3/+3 and survives.
+#[test]
+fn paroxysm_pumps_the_enchanted_creature_on_a_nonland() {
+    assert_eq!(
+        paroxysm_upkeep(false),
+        (Zone::Battlefield, (5, 5), Zone::Library)
+    );
 }

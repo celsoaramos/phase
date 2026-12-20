@@ -4314,6 +4314,7 @@ pub(crate) fn lower_trigger_ir_with_provenance(
             }
         }
     }
+    rebind_aura_host_anaphor_after_player_head(&mut def);
 
     // CR 603.10a + CR 608.2k: a departure trigger whose subject is described by
     // its own counters ("Whenever a creature you control with a +1/+1 counter on
@@ -5005,6 +5006,66 @@ fn rebind_can_enchant_parent_target(filter: &mut TargetFilter, rebound: &mut boo
             }
         }
         _ => {}
+    }
+}
+
+/// CR 303.4b + CR 608.2c: "At the beginning of the upkeep of enchanted
+/// creature's controller, that player reveals the top card of their library.
+/// If that card is a land card, destroy that creature. Otherwise, it gets
+/// +3/+3" (Paroxysm). The trigger chooses no target, so "that creature" / "it"
+/// on an instruction that acts on a permanent can only name the enchanted
+/// creature — never the card revealed from the library (CR 701.20a), which is
+/// not on the battlefield. Rebind those `ParentTarget` anaphors to the
+/// attachment host. A head that itself acts on "that creature" (Slow Motion's
+/// "sacrifices that creature") already binds the host, and its continuations
+/// inherit it.
+#[inline(never)]
+fn rebind_aura_host_anaphor_after_player_head(def: &mut TriggerDefinition) {
+    if def.mode != TriggerMode::Phase
+        || !matches!(def.valid_target, Some(TargetFilter::ParentTargetController))
+    {
+        return;
+    }
+    let Some(head) = def.execute.as_deref_mut() else {
+        return;
+    };
+    if matches!(
+        head.effect.target_filter(),
+        Some(TargetFilter::ParentTarget)
+    ) {
+        return;
+    }
+    rebind_parent_target_to_host_in_continuations(head);
+}
+
+fn rebind_parent_target_to_host_in_continuations(node: &mut AbilityDefinition) {
+    for child in [
+        node.sub_ability.as_deref_mut(),
+        node.else_ability.as_deref_mut(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Some(target) = battlefield_permanent_target_mut(child.effect.as_mut()) {
+            if matches!(target, TargetFilter::ParentTarget) {
+                *target = TargetFilter::AttachedTo;
+            }
+        }
+        rebind_parent_target_to_host_in_continuations(child);
+    }
+}
+
+/// The object operand of an instruction that can only act on a permanent on
+/// the battlefield (CR 701.8a destroy, CR 701.21a sacrifice, CR 613.4c
+/// +N/+N, CR 122.1 counters, CR 701.26a tap/untap).
+fn battlefield_permanent_target_mut(effect: &mut Effect) -> Option<&mut TargetFilter> {
+    match effect {
+        Effect::Destroy { target, .. }
+        | Effect::Sacrifice { target, .. }
+        | Effect::Pump { target, .. }
+        | Effect::PutCounter { target, .. }
+        | Effect::SetTapState { target, .. } => Some(target),
+        _ => None,
     }
 }
 
