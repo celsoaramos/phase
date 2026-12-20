@@ -12418,18 +12418,19 @@ fn try_extract_attackers_to_controller_min(
     ))
 }
 
-fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
-    let (rest, _) = tag("if ").parse(input)?;
-    let (rest, minimum) = nom_primitives::parse_number.parse(rest)?;
-    let (rest, _) = tag(" or more of those creatures are attacking ").parse(rest)?;
-    let (rest, attacked) = alt((
+/// The defender phrase of an attack-batch condition: "you", "planeswalkers
+/// you control", or the combined "you and/or (a planeswalker | planeswalkers)
+/// you control" (CR 506.2 + CR 508.1b).
+fn parse_attacked_you_or_your_planeswalkers(input: &str) -> OracleResult<'_, AttackTargetFilter> {
+    alt((
         value(
             AttackTargetFilter::PlayerOrPlaneswalker,
-            tag("you and/or planeswalkers you control"),
-        ),
-        value(
-            AttackTargetFilter::PlayerOrPlaneswalker,
-            tag("you or planeswalkers you control"),
+            (
+                tag("you "),
+                alt((tag("and/or "), tag("or "))),
+                alt((tag("a planeswalker"), tag("planeswalkers"))),
+                tag(" you control"),
+            ),
         ),
         value(
             AttackTargetFilter::Planeswalker { subtype: None },
@@ -12437,7 +12438,28 @@ fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, 
         ),
         value(AttackTargetFilter::Player, tag("you")),
     ))
+    .parse(input)
+}
+
+fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, minimum) = alt((
+        terminated(
+            nom_primitives::parse_number,
+            tag(" or more of those creatures are attacking "),
+        ),
+        // CR 508.3d + CR 603.4: after a player-led attack head ("Whenever an
+        // opponent attacks"), "if they attacked you and/or a planeswalker you
+        // control" asks that at least one of that declaration's attackers is
+        // attacking you or a planeswalker you control (Ever-Watching
+        // Threshold).
+        value(
+            1,
+            (alt((tag("they"), tag("that player"))), tag(" attacked ")),
+        ),
+    ))
     .parse(rest)?;
+    let (rest, attacked) = parse_attacked_you_or_your_planeswalkers(rest)?;
     Ok((
         rest,
         TriggerCondition::AttackersDeclaredCount {

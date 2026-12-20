@@ -10335,3 +10335,54 @@ fn souls_of_the_faultless_drains_the_attacking_player_when_blocking() {
 fn souls_of_the_faultless_does_nothing_when_it_is_not_dealt_damage() {
     assert_eq!(souls_of_the_faultless(false), (17, 20));
 }
+
+// ---------------------------------------------------------------------------
+// Ever-Watching Threshold — "if they attacked you and/or a planeswalker you
+// control" depois de um cabeçalho de ataque de jogador.
+// ---------------------------------------------------------------------------
+
+const EVER_WATCHING_THRESHOLD: &str = "Whenever an opponent attacks, if they attacked you and/or a planeswalker you control, draw a card.";
+
+/// Três jogadores; P1 ataca `defender` com dois 2/2. Devolve quantas cartas
+/// P0 (o controlador do encantamento) comprou.
+fn ever_watching_threshold(defender: PlayerId) -> usize {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Ever-Watching Threshold", EVER_WATCHING_THRESHOLD);
+    s.add_card_to_library_top(P0, "Island");
+    s.add_card_to_library_top(P0, "Island");
+    let a = s.add_creature(P1, "Urso A", 2, 2).id();
+    let b = s.add_creature(P1, "Urso B", 2, 2).id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    let before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (a, AttackTarget::Player(defender)),
+            (b, AttackTarget::Player(defender)),
+        ])
+        .expect("ataca");
+    for _ in 0..6 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner.act(GameAction::PassPriority).expect("passa");
+    }
+    hand_size(&runner, P0) - before
+}
+
+/// CR 508.3d + CR 603.4: um adversário ataca você com duas criaturas; o
+/// gatilho é um só por declaração e compra uma carta.
+#[test]
+fn ever_watching_threshold_draws_once_when_an_opponent_attacks_you() {
+    assert_eq!(ever_watching_threshold(P0), 1);
+}
+
+/// Controle: o adversário ataca outro jogador; a condição falha e nada é
+/// comprado.
+#[test]
+fn ever_watching_threshold_ignores_attacks_on_another_player() {
+    assert_eq!(ever_watching_threshold(PlayerId(2)), 0);
+}
