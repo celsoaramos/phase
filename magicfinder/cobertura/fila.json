@@ -175,10 +175,10 @@
   },
   {
    "carta": "Widespread Brutality",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 4,
-   "motivo": "o dano precisa vir do Exército que o amass criou ou escolheu; a fonte de dano não aceita esse objeto e é a única carta da classe, então pede refatorar DamageSource/ObjectScope em vez de mais uma variante.",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "motivo": "depois de amassar, o Exército amassado (novo ou já existente) causa dano igual ao próprio poder a cada criatura não-Exército; antes o dano não vinha do Exército e o poder lido era o do feitiço.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Earthshape",
@@ -1972,8 +1972,8 @@
    "carta": "Shackles of Treachery",
    "estado": "bloqueada",
    "grupo": 259,
-   "motivo": "\"destroy target Equipment attached to it\" pede alvo restrito ao objeto específico do gatilho, que a rota de destruição com alvo não vincula",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "na habilidade concedida \"Whenever this creature deals damage, destroy target Equipment attached to it\", o qualificador \"attached to it\" fica sem ligação: o parser recusa de propósito o \"it\" anafórico em qualificadores de anexo (precisa de ligação por cláusula ao objeto que ganhou a habilidade), e o alvo cai em Unimplemented.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Oblivious Bookworm",
@@ -2007,8 +2007,8 @@
    "carta": "Biomantic Mastery",
    "estado": "bloqueada",
    "grupo": 264,
-   "motivo": "\"draw a card for each creature another target player controls\" precisa de um segundo alvo de jogador distinto do primeiro, que o parser não abre",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "a segunda contagem (\"for each creature another target player controls\") precisa de um segundo alvo de jogador, distinto do primeiro, ligado à própria contagem. O motor só lê o primeiro alvo de jogador (ControllerRef::TargetPlayer) e o parser deixa a segunda frase como unparsed_quantity.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Mindstorm Crown",
@@ -2641,8 +2641,8 @@
    "carta": "Encircling Fissure",
    "estado": "bloqueada",
    "grupo": 366,
-   "motivo": "\"Prevent all combat damage that would be dealt this turn by creatures target opponent controls\": a prevenção não liga a fonte \"criaturas que o oponente-alvo controla\" (só \"by target <fonte>\"); cai na lacuna prevent_damage_recipient_target_role",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a fonte da prevenção é \"criaturas que o oponente alvo controla\"; o motor só abre alvo a partir do filtro de fonte quando ele nomeia um objeto escolhido, não um jogador dono das fontes. Precisa de um slot de jogador alvo ligado ao filtro de fonte da prevenção.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Soul Parry",
@@ -2863,10 +2863,10 @@
   },
   {
    "carta": "Khorvath Brightflame",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 403,
-   "motivo": "\"Knights your team controls have flying and haste\": não há escopo de controlador para \"your team\" (ControllerRef não tem equipe), e a linha estática falha",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Knights your team controls have …\" agora vale para as criaturas do controlador e do parceiro de time (Two-Headed Giant); fora de jogo em times, \"seu time\" é só você. Antes a linha não era lida.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "The Wedding of River Song",
@@ -4888,9 +4888,10 @@
   },
   {
    "carta": "Mikey & Don, Party Planners",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 282,
-   "motivo": "\"If you cast a creature spell this way, that creature enters with an additional +1/+1 counter\": a permissão de jogar do topo do grimório (TopOfLibraryCastPermission) não tem o campo de marcador ao entrar nem o registro no anúncio que as permissões de cemitério e exílio têm; o marcador não é colocado"
+   "motivo": "a mágica de criatura conjurada do topo do grimório pela permissão entra com um marcador +1/+1 adicional; da mão, ou se não for criatura, não ganha marcador.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Narset Transcendent",
@@ -5338,7 +5339,8 @@
    "carta": "Horn of Deafening",
    "estado": "bloqueada",
    "grupo": 144,
-   "motivo": "a forma contínua \"prevent all combat damage that would be dealt by target creature this turn\" usa o mesmo filtro que o motor trata como prevenção de uma vez só (Awe Strike); precisa de uma marca explícita de \"só a próxima vez\" no PreventDamage"
+   "motivo": "\"prevenir todo dano de combate que seria causado pela criatura alvo neste turno\" tem o mesmo formato interno do escudo de uso único \"da próxima vez\" (Awe Strike); o motor distingue os dois só pela forma do filtro, e o parser recusa a linha para não virar escudo de um uso. Precisa de um campo explícito (uso único x contínuo) no efeito de prevenção.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "General Tazri",
@@ -6200,9 +6202,10 @@
   },
   {
    "carta": "Aeve, Progenitor Ooze",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 107,
-   "motivo": "\"Aeve isn't legendary if it's a token\": falta modificação contínua que tire um supertipo (não existe RemoveSupertype) com condição \"a fonte é ficha\"."
+   "motivo": "\"Aeve isn't legendary if it's a token\" vira estática de camada 4 que tira o supertipo lendário quando Aeve é ficha (cópias do storm); a regra das lendas não pega a ficha, e duas Aeve de carta continuam sujeitas a ela.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Trickbind",
@@ -6224,15 +6227,17 @@
   },
   {
    "carta": "Sylvia Brightspear",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 155,
-   "motivo": "\"Dragons your team controls\": o upstream recusa \"your team\" de propósito (CR 810, time ≠ controlador) para não errar em 2HG."
+   "motivo": "\"Dragons your team controls have …\" agora vale para as criaturas do controlador e do parceiro de time (Two-Headed Giant); fora de jogo em times, \"seu time\" é só você. Antes a linha não era lida.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Rushblade Commander",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 156,
-   "motivo": "\"Warriors your team controls\": mesma recusa deliberada do upstream de \"your team\" (CR 810)."
+   "motivo": "\"Warriors your team controls have …\" agora vale para as criaturas do controlador e do parceiro de time (Two-Headed Giant); fora de jogo em times, \"seu time\" é só você. Antes a linha não era lida.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Razorfield Ripper",
@@ -6518,9 +6523,10 @@
   },
   {
    "carta": "Ian the Reckless",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 58,
-   "motivo": "\"deal damage equal to its power to you and any target\" não tem a forma de um valor só com dois destinatários (você + alvo), e o \"if it's modified\" do gatilho se perde."
+   "motivo": "ao atacar modificado, você pode fazê-lo causar dano igual ao seu poder a você e a qualquer alvo; sem modificação, nada acontece.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "See the Unwritten",
@@ -6612,22 +6618,22 @@
    "carta": "Savage Summoning",
    "estado": "bloqueada",
    "grupo": 173,
-   "motivo": "\"That creature enters with an additional +1/+1 counter on it\" depende da próxima mágica de criatura do turno: falta guardar um contador de entrada na permissão da próxima mágica (a mesma que dá flash e \"can't be countered\").",
-   "branch": "card/mf-cobertura-20261215-21"
+   "motivo": "\"That spell can't be countered\" vira um efeito sobre um alvo pai inexistente em vez de valer para a próxima mágica de criatura, e \"That creature enters with an additional +1/+1 counter on it\" não tem modificador de próxima mágica (NextSpellModifier só tem não-pode-ser-anulada, palavra-chave, lampejo e sem pagar custo).",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Vigor Mortis",
    "estado": "bloqueada",
    "grupo": 173,
-   "motivo": "\"If {G} was spent to cast this spell, that creature enters with an additional +1/+1 counter on it\": o contador de entrada do ChangeZone (conditional_enter_with_counters) só aceita um filtro sobre o objeto movido, não uma condição da conjuração; falta um portão por AbilityCondition no próprio mover (subir os contadores depois de entrar mudaria o \"enters with\").",
-   "branch": "card/mf-cobertura-20261215-21"
+   "motivo": "\"se {G} foi gasto, aquela criatura entra com um marcador +1/+1 adicional\" é marcador de entrada condicionado a estado da mágica; o motor só tem marcadores de entrada condicionados pelo objeto movido. Mesmo bloco que falta para Necromantic Summons.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Necromantic Summons",
    "estado": "bloqueada",
    "grupo": 321,
-   "motivo": "\"Spell mastery — If …, that creature enters with two additional +1/+1 counters on it\": mesma peça que falta da Vigor Mortis (contador de entrada condicionado a uma condição que não é do objeto movido).",
-   "branch": "card/mf-cobertura-20261215-21"
+   "motivo": "a linha de spell mastery vira uma habilidade separada e o motor só aplica marcadores extras de entrada filtrados pelo objeto movido, não por uma condição de estado do jogo (duas ou mais mágicas instantâneas/feitiços no cemitério). Precisa de marcadores de entrada condicionais por estado, ligados ao \"colocar no campo de batalha\" da primeira frase.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Backslide",
@@ -7167,10 +7173,10 @@
   },
   {
    "carta": "Ever-Watching Threshold",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 299,
-   "motivo": "reescrever como \"attacks you and/or a planeswalker you control\" acerta o gatilho, mas falta representar a condição do ataque (o detector de if engolido segue)",
-   "branch": "card/mf-cobertura-20261215-04"
+   "motivo": "quando um oponente ataca você ou um planeswalker seu, você compra uma carta (uma vez por declaração); se ele ataca outro jogador, nada acontece.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Mishra's Domination",
@@ -7623,7 +7629,9 @@
   },
   {
    "carta": "Elspeth Conquers Death",
-   "estado": "parcial"
+   "estado": "corrigida",
+   "motivo": "Corrigida (já jogava, faltava o teste): o capítulo I exila só permanente do oponente com valor de mana 3 ou mais; o imposto de {2} do capítulo II vale no turno do oponente e acaba no começo do próximo turno do controlador; o capítulo III devolve a criatura com o marcador escolhido.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Kambal, Profiteering Mayor",
@@ -8241,8 +8249,9 @@
   },
   {
    "carta": "Needle Drop",
-   "estado": "bloqueada",
-   "motivo": "o filtro \"was dealt damage this turn\" só vale para objetos; \"any target\" inclui jogadores"
+   "estado": "corrigida",
+   "motivo": "\"any target that was dealt damage this turn\" agora restringe o alvo a jogador ou criatura/planeswalker/batalha que sofreu dano neste turno (antes a restrição sumia e qualquer alvo era legal); o feitiço causa 1 de dano e compra.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Sentinel's Mark",
@@ -8541,8 +8550,9 @@
   },
   {
    "carta": "Souls of the Faultless",
-   "estado": "bloqueada",
-   "motivo": "'attacking player' sem artigo perde o sujeito; corrigir só a frase faria o DONO perder vida (erro calado)"
+   "estado": "corrigida",
+   "motivo": "ao receber dano de combate, você ganha essa quantidade de vida e o jogador atacante perde a mesma quantidade; sem receber dano, nada acontece.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Stiltzkin, Moogle Merchant",
@@ -8671,8 +8681,9 @@
   },
   {
    "carta": "Gibbering Descent",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20261211-l"
+   "estado": "corrigida",
+   "motivo": "o hellbent \"Skip your upkeep step if you have no cards in hand\" passou a ser lido com a condição; com a mão vazia a manutenção (e o gatilho) é pulada, com carta na mão o jogador perde 1 de vida e descarta.",
+   "branch": "card/mf-cobertura-20261220-cel13"
   },
   {
    "carta": "Gladewalker Ritualist",
