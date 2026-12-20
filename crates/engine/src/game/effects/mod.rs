@@ -22798,6 +22798,22 @@ fn strip_sibling_tail_before_last_member(
 /// complete object list with its one current member while retaining independent
 /// player targets. Ordinary member loops retain the established first-slot
 /// binding for their independent target slots.
+/// CR 608.2c + CR 109.4: a token whose recipient is derived from the parent
+/// OBJECT ("For each creature destroyed this way, its controller creates a 2/2
+/// … token" — The Phasing of Zhalfir) reads the iteration member through its
+/// `owner`, which is not one of the effect's target slots. Without this the
+/// member-driven loop binds nothing and every token goes to the ability's
+/// controller.
+fn token_owner_reads_parent_object(effect: &Effect) -> bool {
+    matches!(
+        effect,
+        Effect::Token {
+            owner: TargetFilter::ParentTargetController | TargetFilter::ParentTargetOwner,
+            ..
+        }
+    )
+}
+
 fn rebind_member_driven_parent_target(ability: &mut ResolvedAbility, member: ObjectId) {
     // The member is this iteration's object, not an announced target: it is
     // written unpinned, while every retained (player) occurrence keeps its own
@@ -23001,6 +23017,19 @@ fn bind_iteration_member(ability: &mut ResolvedAbility, member: ObjectId) {
             sub.targets.clear();
             sub.push_target(TargetRef::Object(member));
         }
+        return;
+    }
+    // CR 608.2c + CR 109.4: "its controller creates a … token" reads the member
+    // through the token's `owner`. The parent anaphor takes the FIRST target, so
+    // an inherited player slot (the Saga's controller on a chapter trigger)
+    // would shadow the member: put the member first.
+    if token_owner_reads_parent_object(&ability.effect)
+        && !ability
+            .targets
+            .iter()
+            .any(|target| matches!(target, TargetRef::Object(_)))
+    {
+        ability.insert_target(0, TargetRef::Object(member), None);
         return;
     }
     if effect_iterates_over_parent_target(&ability.effect)
@@ -33511,7 +33540,9 @@ fn resolve_chain_body(
                             caused_by,
                             destination,
                         },
-                }) if effect_refs_parent_target(&effective.effect) => {
+                }) if effect_refs_parent_target(&effective.effect)
+                    || token_owner_reads_parent_object(&effective.effect) =>
+                {
                     crate::game::quantity::filtered_tracked_set_member_ids(
                         state,
                         filter,
