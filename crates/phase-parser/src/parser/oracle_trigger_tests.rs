@@ -21192,8 +21192,12 @@ fn trigger_unless_they_pay_disjunctive_mana_builds_one_of() {
             "At the beginning of your upkeep, for each player, this enchantment deals 1 damage to that player unless they pay {B} or {3}.",
             "Lim-Dul's Hex",
         );
-    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
-    assert_eq!(unless_pay.payer, TargetFilter::TriggeringPlayer);
+    let execute = def.execute.as_ref().expect("should have execute");
+    let unless_pay = execute
+        .unless_pay
+        .as_ref()
+        .expect("the scoped clause should carry unless_pay");
+    assert_eq!(unless_pay.payer, TargetFilter::ScopedPlayer);
     let AbilityCost::OneOf { costs } = &unless_pay.cost else {
         panic!("cost should be OneOf, got {:?}", unless_pay.cost);
     };
@@ -21685,21 +21689,26 @@ fn trigger_prepositional_for_each_opponent_unless_still_hoists() {
     );
 }
 
-/// NEGATIVE, CR 118.12a: Lim-Dûl's Hex is refused one arm EARLIER than the
-/// scope-subject scan — `effect_references_that_player` matches "to that
-/// player" in "deals 1 damage to that player" and returns `TriggeringPlayer`.
-/// This pins that arm ordering. It does not assert the resulting payer is the
-/// right one for this card: `TriggeringPlayer` is unresolvable on a phase
-/// trigger, so the payment is skipped — a known residual; no follow-up issue filed yet.
+/// CR 608.2c + CR 118.12a: under a "for each player," head, Lim-Dûl's Hex's
+/// "that player … unless they pay" names the iterated player, so the payment
+/// stays on the scoped clause (not hoisted to the trigger) with each player
+/// paying for themselves.
 #[test]
-fn trigger_that_player_anaphor_unless_still_hoists_triggering_player() {
+fn trigger_for_each_player_that_player_unless_binds_scoped_player() {
     let def = parse_trigger_line(
             "At the beginning of your upkeep, for each player, this enchantment deals 1 damage to that player unless they pay {B} or {3}.",
             "Lim-Dûl's Hex",
         );
 
-    let unless_pay = def.unless_pay.as_ref().expect("should have unless_pay");
-    assert_eq!(unless_pay.payer, TargetFilter::TriggeringPlayer);
+    assert!(
+        def.unless_pay.is_none(),
+        "not hoisted: {:?}",
+        def.unless_pay
+    );
+    let execute = def.execute.as_ref().expect("should have execute");
+    assert_eq!(execute.player_scope, Some(PlayerFilter::All));
+    let unless_pay = execute.unless_pay.as_ref().expect("should have unless_pay");
+    assert_eq!(unless_pay.payer, TargetFilter::ScopedPlayer);
     let AbilityCost::OneOf { costs } = &unless_pay.cost else {
         panic!("cost should be OneOf, got {:?}", unless_pay.cost);
     };

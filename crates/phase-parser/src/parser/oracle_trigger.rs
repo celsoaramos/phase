@@ -7176,10 +7176,36 @@ fn parse_scoped_player_subject(input: &str) -> OracleResult<'_, TargetFilter> {
     .parse(input)
 }
 
+/// CR 608.2c: a "for each player," / "for each opponent," per-player
+/// iteration head.
+fn parse_for_each_player_iteration_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("for each "),
+            alt((tag("player"), tag("opponent"))),
+            tag(","),
+        ),
+    )
+    .parse(input)
+}
+
 fn infer_pronoun_unless_payer(
     effect_before_unless: &str,
     condition_lower: &str,
 ) -> Option<TargetFilter> {
+    // CR 608.2c + CR 118.12a: under a "for each player/opponent, …" head,
+    // "that player … unless they pay" names the player the iteration is on
+    // (Lim-Dûl's Hex), so each player pays for themselves.
+    if effect_references_that_player(effect_before_unless)
+        && nom_primitives::scan_at_word_boundaries(
+            effect_before_unless,
+            parse_for_each_player_iteration_head,
+        )
+        .is_some()
+    {
+        return Some(TargetFilter::ScopedPlayer);
+    }
     // CR 503.1a + CR 603.2: "At the beginning of each player's upkeep, that
     // player ... unless they pay" refers to the active player for that phase.
     if condition_introduces_scoped_phase_player(condition_lower)

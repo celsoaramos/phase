@@ -4598,8 +4598,22 @@ fn def_tree_co_scoped_parent_target_iteration_count(
             1 + iteration_count_below(def, pop, None)
                 + iteration_count_below(consumer, pop, consumer.sub_ability.as_deref())
         }
+        // CR 608.2c: one printed iteration can also be a single def scoped to
+        // `pop` whose instruction names the iterated player itself ("for each
+        // player, ~ deals 1 damage to that player" — Lim-Dûl's Hex).
+        None if scoped_player_iteration(def, pop) => {
+            1 + iteration_count_below(def, pop, def.sub_ability.as_deref())
+        }
         None => iteration_count_below(def, pop, def.sub_ability.as_deref()),
     }
+}
+
+/// CR 608.2c: `def` is scoped to `pop` and acts on the iterated player
+/// (`ScopedPlayer`), so it realises one printed "For each <population>,"
+/// iteration on its own.
+fn scoped_player_iteration(def: &AbilityDefinition, pop: &PlayerFilter) -> bool {
+    def.player_scope.as_ref() == Some(pop)
+        && matches!(def.effect.target_filter(), Some(TargetFilter::ScopedPlayer))
 }
 
 /// CR 608.2c: the number of distinct printed per-player iterations of `pop`

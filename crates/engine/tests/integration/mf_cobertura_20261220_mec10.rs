@@ -2,12 +2,12 @@
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::ability::AbilityCost;
-use engine::types::actions::GameAction;
+use engine::types::actions::{GameAction, UnlessCostBranch};
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::mana::{ManaColor, ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
-use engine::types::player::PlayerCounterKind;
+use engine::types::player::{PlayerCounterKind, PlayerId};
 use engine::types::zones::Zone;
 
 // ---------------------------------------------------------------- Minthara, Merciless Soul
@@ -99,4 +99,91 @@ fn minthara_ward_reads_experience_when_it_resolves() {
     runner.cast(shock).target_object(minthara).commit();
     runner.state_mut().players[1].add_player_counters(&PlayerCounterKind::Experience, 3);
     assert_eq!(ward_prompt(&mut runner), Some(generic(4)));
+}
+
+// ---------------------------------------------------------------- Lim-Dûl's Hex
+
+const LIM_DULS_HEX: &str = "At the beginning of your upkeep, for each player, this enchantment deals 1 damage to that player unless they pay {B} or {3}.";
+
+/// P0 controls the Hex; P1 has a Swamp to pay {B}. Both have library cards.
+fn hex_board() -> GameRunner {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::Untap);
+    sc.add_enchantment_from_oracle(P0, "Lim-Dûl's Hex", LIM_DULS_HEX);
+    sc.add_basic_land(P1, ManaColor::Black);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let mut runner = sc.build();
+    runner.advance_to_upkeep();
+    runner.advance_until_stack_empty();
+    runner
+}
+
+fn unless_prompt(runner: &GameRunner) -> (PlayerId, usize) {
+    match &runner.state().waiting_for {
+        WaitingFor::UnlessPaymentChooseCost { player, costs, .. } => (*player, costs.len()),
+        WaitingFor::UnlessPayment { player, .. } => (*player, 1),
+        other => panic!("expected an unless prompt, got {other:?}"),
+    }
+}
+
+/// CR 608.2c + CR 118.12a: "for each player, … that player unless they pay"
+/// asks every player in turn (APNAP), each paying for themselves.
+#[test]
+fn lim_duls_hex_asks_each_player_for_themselves() {
+    let mut runner = hex_board();
+    assert_eq!(
+        unless_prompt(&runner),
+        (P0, 2),
+        "the active player answers first, {{B}} or {{3}}"
+    );
+    runner
+        .act(GameAction::ChooseUnlessCostBranch {
+            choice: UnlessCostBranch::Decline,
+        })
+        .expect("P0 declines");
+    assert_eq!(
+        unless_prompt(&runner).0,
+        P1,
+        "then the other player answers"
+    );
+    runner
+        .act(GameAction::ChooseUnlessCostBranch {
+            choice: UnlessCostBranch::Pay { index: 0 },
+        })
+        .expect("P1 pays {B}");
+    finish_payment(&mut runner);
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P0), 19, "P0 declined and took 1");
+    assert_eq!(runner.life(P1), 20, "P1 paid {{B}} and took nothing");
+}
+
+/// Control: nobody pays, so every player takes 1.
+#[test]
+fn lim_duls_hex_hits_every_player_who_declines() {
+    let mut runner = hex_board();
+    for _ in 0..2 {
+        runner
+            .act(GameAction::ChooseUnlessCostBranch {
+                choice: UnlessCostBranch::Decline,
+            })
+            .expect("decline");
+    }
+    runner.advance_until_stack_empty();
+    assert_eq!(runner.life(P0), 19);
+    assert_eq!(runner.life(P1), 19);
+}
+
+/// Completes a chosen mana branch of an unless prompt.
+fn finish_payment(runner: &mut GameRunner) {
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::UnlessPayment { .. } => {
+                runner
+                    .act(GameAction::PayUnlessCost { pay: true })
+                    .expect("pay the chosen branch");
+            }
+            _ => return,
+        }
+    }
 }
