@@ -2499,7 +2499,27 @@ fn parse_attached_predicate_filter<'a>(
     }
 
     let (rest, first) = parse_attached_predicate_single(input, subject)?;
+    // CR 110.5: a tapped/untapped status conjoined to the characteristic
+    // ("enchanted creature is white and untapped" — Nature's Chosen) narrows
+    // the same attached object, so it joins the one merged filter.
+    let (rest, statuses) = many0(preceded(tag(" and "), parse_tap_status_prop)).parse(rest)?;
+    let first = match first {
+        TargetFilter::Typed(mut typed) if !statuses.is_empty() => {
+            typed.properties.extend(statuses);
+            TargetFilter::Typed(typed)
+        }
+        first => first,
+    };
     Ok((rest, first))
+}
+
+/// CR 110.5: the tapped/untapped status of a permanent as a filter property.
+fn parse_tap_status_prop(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        value(FilterProp::Untapped, tag("untapped")),
+        value(FilterProp::Tapped, tag("tapped")),
+    ))
+    .parse(input)
 }
 
 fn attached_filter_condition(filter: TargetFilter) -> StaticCondition {
@@ -21831,6 +21851,21 @@ mod tests {
         let tf = typed_presence(&c);
         assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
         assert_has_color(tf, ManaColor::Red);
+    }
+
+    #[test]
+    fn attached_object_characteristic_and_tap_status_merge_into_one_filter() {
+        let (rest, c) = parse_inner_condition("enchanted creature is white and untapped").unwrap();
+        assert_eq!(rest, "");
+        let tf = typed_presence(&c);
+        assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
+        assert_has_color(tf, ManaColor::White);
+        assert!(tf.properties.contains(&FilterProp::Untapped));
+
+        let (rest, c) = parse_inner_condition("equipped creature is red and tapped").unwrap();
+        assert_eq!(rest, "");
+        let tf = typed_presence(&c);
+        assert!(tf.properties.contains(&FilterProp::Tapped));
     }
 
     #[test]

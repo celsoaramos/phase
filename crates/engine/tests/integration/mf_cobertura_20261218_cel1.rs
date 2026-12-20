@@ -10831,3 +10831,79 @@ fn outmuscle_without_adamant_your_creature_dies_in_the_fight() {
         Zone::Graveyard
     );
 }
+
+// ---------------------------------------------------------------------------
+// Nature's Chosen — "Tap enchanted creature: Untap target artifact, creature,
+// or land. Activate only if enchanted creature is white and untapped and only
+// once each turn."
+// ---------------------------------------------------------------------------
+
+const NATURES_CHOSEN: &str = "Enchant creature you control\n{0}: Untap enchanted creature. Activate only during your turn and only once each turn.\nTap enchanted creature: Untap target artifact, creature, or land. Activate only if enchanted creature is white and untapped and only once each turn.";
+
+/// A aura encanta uma criatura de P0 (branca se `white`); P0 tenta ativar a
+/// segunda habilidade para desvirar o próprio terreno virado. Devolve se a
+/// ativação foi aceita e se o terreno terminou desvirado.
+fn natures_chosen(white: bool) -> (bool, bool) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Nature's Chosen", NATURES_CHOSEN)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let color = if white {
+        ManaColor::White
+    } else {
+        ManaColor::Green
+    };
+    let host = s
+        .add_creature(P0, "Escudeiro", 2, 2)
+        .with_color(vec![color])
+        .id();
+    let land = s.add_land(P0, "Floresta").id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+    runner.state_mut().objects.get_mut(&land).unwrap().tapped = true;
+    flush_layers(&mut runner);
+    let activated = runner
+        .act(GameAction::ActivateAbility {
+            source_id: aura,
+            ability_index: 1,
+            payment_mode: Default::default(),
+        })
+        .is_ok();
+    if activated {
+        for _ in 0..30 {
+            let st = runner.state();
+            if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+                break;
+            }
+            let action = match &st.waiting_for {
+                WaitingFor::Priority { .. } => GameAction::PassPriority,
+                WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                    target: Some(TargetRef::Object(land)),
+                },
+                _ => engine::ai_support::legal_actions(st)
+                    .into_iter()
+                    .next()
+                    .expect("ação"),
+            };
+            runner.act(action).expect("ação aceita");
+        }
+    }
+    (activated, !runner.state().objects[&land].tapped)
+}
+
+/// CR 602.1b: com a criatura encantada branca e desvirada, a habilidade é
+/// ativada e desvira o terreno.
+#[test]
+fn natures_chosen_untaps_a_land_when_the_creature_is_white_and_untapped() {
+    assert_eq!(natures_chosen(true), (true, true));
+}
+
+/// CR 602.1b + CR 602.5: com a criatura não branca, a restrição impede a ativação.
+#[test]
+fn natures_chosen_cannot_activate_on_a_nonwhite_creature() {
+    assert_eq!(natures_chosen(false), (false, false));
+}
