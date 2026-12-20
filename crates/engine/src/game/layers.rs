@@ -2972,6 +2972,8 @@ fn evaluate_condition_inner(
             comparator,
             rhs,
         } => {
+            // CR 508.1c + CR 508.5: a proposed attack under validation anchors
+            // every defending-player read in the operands.
             let resolve = |expr: &QuantityExpr| -> i32 {
                 crate::game::quantity::resolve_quantity_with_ctx(
                     state,
@@ -2979,6 +2981,7 @@ fn evaluate_condition_inner(
                     controller,
                     QuantityContext {
                         recipient: context.recipient,
+                        declared_attack: context.declared_attack,
                         ..QuantityContext::new(source_id)
                     },
                 )
@@ -2993,6 +2996,7 @@ fn evaluate_condition_inner(
                 controller,
                 QuantityContext {
                     recipient: context.recipient,
+                    declared_attack: context.declared_attack,
                     ..QuantityContext::new(source_id)
                 },
             );

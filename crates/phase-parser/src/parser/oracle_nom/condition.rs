@@ -597,6 +597,7 @@ fn parse_remaining_state_presence_conditions(input: &str) -> OracleResult<'_, St
             alt((
                 parse_that_player_unique_lead_condition,
                 parse_you_control_unique_lead,
+                parse_you_control_more_than_combat_player,
             ))
             .parse(i)
         },
@@ -12919,6 +12920,56 @@ fn parse_defending_player_comparison_conditions(input: &str) -> OracleResult<'_,
     ))
 }
 
+/// CR 506.2 + CR 508.5: "you control more `<type>` than defending player" /
+/// "... than attacking player" (Goblin Goon, Mogg Toady, Monstrous Hound) —
+/// the mirror of [`parse_defending_player_comparison_conditions`]. The
+/// combat-role subject is the RHS population's controller: the defending
+/// player of the creature's attack (CR 508.5), or the attacking player, who
+/// is the active player during combat (CR 506.2).
+fn parse_you_control_more_than_combat_player(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, type_text) = preceded(
+        tag("you control more "),
+        take_until::<_, _, OracleError<'_>>(" than "),
+    )
+    .parse(input)?;
+    let (rest, role) = preceded(
+        tag(" than "),
+        alt((
+            value(
+                ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+                tag("defending player"),
+            ),
+            value(ControllerRef::ActivePlayer, tag("attacking player")),
+        )),
+    )
+    .parse(rest)?;
+    let (TargetFilter::Typed(typed), remainder) = parse_type_phrase_folding(type_text.trim())
+    else {
+        return Err(oracle_err(input));
+    };
+    if !remainder.trim().is_empty() || typed.type_filters.is_empty() {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed.clone().controller(ControllerRef::You)),
+                },
+            },
+            comparator: Comparator::GT,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(typed.controller(role)),
+                },
+            },
+        },
+    ))
+}
+
 /// Parse "no opponent has more life than that/defending player".
 ///
 /// This is the negated form of the cross-player life comparison used on attack
@@ -22673,6 +22724,48 @@ mod tests {
                 assert_eq!(rhs.controller, Some(ControllerRef::You));
             }
             other => panic!("expected ObjectCount GT ObjectCount, got {other:?}"),
+        }
+    }
+
+    /// CR 506.2 + CR 508.5: "you control more <type> than defending/attacking
+    /// player" compares your count against the combat player's count, for any
+    /// type phrase.
+    #[test]
+    fn test_you_control_more_than_combat_player() {
+        for (text, role) in [
+            (
+                "you control more creatures than defending player",
+                ControllerRef::DefendingPlayer {
+                    reading: AttackRelationReading::Current,
+                },
+            ),
+            (
+                "you control more lands than attacking player",
+                ControllerRef::ActivePlayer,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let StaticCondition::QuantityComparison {
+                lhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: lhs },
+                    },
+                comparator: Comparator::GT,
+                rhs:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::ObjectCount { filter: rhs },
+                    },
+            } = c
+            else {
+                panic!("expected ObjectCount GT ObjectCount for {text}, got {c:?}");
+            };
+            let (TargetFilter::Typed(lhs), TargetFilter::Typed(rhs)) = (lhs, rhs) else {
+                panic!("expected typed filters for {text}");
+            };
+            assert_eq!(lhs.controller, Some(ControllerRef::You), "{text}");
+            assert_eq!(rhs.controller, Some(role), "{text}");
+            assert_eq!(lhs.type_filters, rhs.type_filters, "{text}");
         }
     }
 

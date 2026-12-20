@@ -16700,6 +16700,32 @@ impl LetterQuery {
 }
 
 impl QuantityRef {
+    /// CR 508.5: true when this reference reads the defending player — its
+    /// player axis is `PlayerScope::DefendingPlayer`, or it counts objects a
+    /// filter assigns to `ControllerRef::DefendingPlayer`. These are the reads
+    /// a proposed attack (CR 508.1c) must anchor before an attack restriction
+    /// can be answered.
+    pub fn reads_defending_player(&self) -> bool {
+        if matches!(
+            self.player_scope(),
+            Some(PlayerScope::DefendingPlayer { .. })
+        ) {
+            return true;
+        }
+        match self {
+            QuantityRef::ObjectCount { filter } => filter_grammar_any(filter, &|node| {
+                matches!(
+                    node,
+                    FilterGrammarNode::Filter(TargetFilter::Typed(TypedFilter {
+                        controller: Some(ControllerRef::DefendingPlayer { .. }),
+                        ..
+                    }))
+                )
+            }),
+            _ => false,
+        }
+    }
+
     /// Borrows the same single player-relativity axis as `player_scope_mut`.
     pub fn player_scope(&self) -> Option<&PlayerScope> {
         match self {
@@ -18805,6 +18831,12 @@ impl<'de> serde::Deserialize<'de> for QuantityExpr {
 }
 
 impl QuantityExpr {
+    /// CR 508.5: true when any reference in this expression reads the
+    /// defending player (see [`QuantityRef::reads_defending_player`]).
+    pub fn reads_defending_player(&self) -> bool {
+        self.any_ref(&mut |qty| qty.reads_defending_player())
+    }
+
     /// Whether this expression is a printed literal rather than a game-state
     /// read. Exhaustive over [`QuantityExpr`] so a new expression form is
     /// reconsidered rather than silently admitted as a constant.
@@ -20357,6 +20389,9 @@ impl StaticCondition {
     ///   CR 506.3): needs THE ATTACK TARGET AS A PLAYER — strictly NARROWER, and
     ///   deliberately kind-preserving, since a planeswalker or battle attack has
     ///   no attacked player at all.
+    /// - `QuantityComparison` / `QuantityQuality` whose operands read the
+    ///   defending player (`QuantityExpr::reads_defending_player`): like
+    ///   `DefendingPlayerControls`, they need THE DEFENDING PLAYER.
     ///
     /// Reporting both from one predicate is right BECAUSE the deferral sites ask
     /// the broader question; matching on variant identity instead of on the
@@ -20379,6 +20414,18 @@ impl StaticCondition {
                     | StaticCondition::IsMonarch {
                         player: PlayerScope::DefendingPlayer { .. }
                     }
+            ) || matches!(
+                leaf,
+                // CR 508.5: a comparison that counts or reads the defending
+                // player's side ("unless you control more creatures than
+                // defending player", "unless defending player has seven or
+                // more cards in their graveyard").
+                StaticCondition::QuantityComparison { lhs, rhs, .. }
+                    if lhs.reads_defending_player() || rhs.reads_defending_player()
+            ) || matches!(
+                leaf,
+                StaticCondition::QuantityQuality { quantity, .. }
+                    if quantity.reads_defending_player()
             )
         })
     }

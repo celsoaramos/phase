@@ -39834,6 +39834,7 @@ pub fn evaluate_condition(
                 spell: None,
                 event_amount: None,
                 granting_object: None,
+                declared_attack: None,
             };
             let (Some(attacker_id), Some(defender_id)) = (
                 crate::game::quantity::resolve_single_player_scope(

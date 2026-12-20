@@ -107,6 +107,14 @@ pub struct QuantityContext<'a> {
     /// CR 201.5a: the granter stamped on the definition this quantity is read for,
     /// when no resolving ability is in scope to carry it.
     pub granting_object: Option<ObjectIncarnationRef>,
+    /// CR 508.1c + CR 508.5: the attack under validation when an attack
+    /// restriction's condition is checked against a proposed declaration —
+    /// before CR 508.1k records the creature as an attacker. When bound it is
+    /// AUTHORITATIVE for every `DefendingPlayer` read (its defending player, or
+    /// none for an unprotected battle), exactly as
+    /// `StaticCondition::DefendingPlayerControls` reads it. `None` everywhere
+    /// else.
+    pub declared_attack: Option<crate::game::combat::AttackTarget>,
 }
 
 impl<'a> QuantityContext<'a> {
@@ -125,6 +133,7 @@ impl<'a> QuantityContext<'a> {
             spell: None,
             event_amount: None,
             granting_object: None,
+            declared_attack: None,
         }
     }
 
@@ -1080,6 +1089,10 @@ fn source_defending_player_for_context(
     ctx: &QuantityContext,
     reading: AttackRelationReading,
 ) -> Option<PlayerId> {
+    // CR 508.1c + CR 508.5: a proposed attack under validation is authoritative.
+    if let Some(target) = ctx.declared_attack {
+        return crate::game::combat::defending_player_for_target(state, target);
+    }
     crate::game::combat::attack_defender_cr508(
         state,
         ctx.source,
@@ -2226,6 +2239,61 @@ pub fn resolve_quantity_with_spell(
 /// it is never itself a member of the counted population even while its object
 /// storage still lists its origin zone ("The spell being cast doesn't reduce its
 /// own cost" — Locket of Yesterdays ruling).
+/// CR 508.1c + CR 508.5: lower every `ControllerRef::DefendingPlayer` in a
+/// counted population to the defending player of the proposed attack under
+/// validation — the same lower-to-`SpecificPlayer` contract a resolved
+/// "target player" uses at install time. An attack that names no defending
+/// player (an unprotected battle) counts nothing for that player. Without a
+/// declared attack the filter is returned untouched and the defending player
+/// resolves from live combat as before.
+fn bind_declared_defending_player<'f>(
+    state: &GameState,
+    filter: &'f TargetFilter,
+    declared_attack: Option<crate::game::combat::AttackTarget>,
+) -> std::borrow::Cow<'f, TargetFilter> {
+    let names_defender = |node: &TargetFilter| {
+        matches!(
+            node,
+            TargetFilter::Typed(TypedFilter {
+                controller: Some(ControllerRef::DefendingPlayer { .. }),
+                ..
+            })
+        )
+    };
+    let Some(target) = declared_attack else {
+        return std::borrow::Cow::Borrowed(filter);
+    };
+    if !crate::types::ability::filter_grammar_any(
+        filter,
+        &|node| matches!(node, crate::types::ability::FilterGrammarNode::Filter(f) if names_defender(f)),
+    ) {
+        return std::borrow::Cow::Borrowed(filter);
+    }
+    let defender = crate::game::combat::defending_player_for_target(state, target);
+    let mut bound = filter.clone();
+    let mut complete = true;
+    crate::types::ability::rewrite_filter_props::<()>(
+        &mut bound,
+        &mut |node, _, _| {
+            if !names_defender(node) {
+                return;
+            }
+            match (defender, &mut *node) {
+                (Some(id), TargetFilter::Typed(typed)) => {
+                    typed.controller = Some(ControllerRef::SpecificPlayer { id });
+                }
+                _ => *node = TargetFilter::None,
+            }
+        },
+        &mut |_| {},
+        &mut |_| {},
+        &mut complete,
+        false,
+        None,
+    );
+    std::borrow::Cow::Owned(bound)
+}
+
 fn bind_casting_spell_referent(
     filter: &TargetFilter,
     spell: Option<ObjectId>,
@@ -4551,6 +4619,7 @@ fn ability_quantity_context(ability: &ResolvedAbility) -> QuantityContext<'_> {
         event_amount: None,
         spell: None,
         granting_object: None,
+        declared_attack: None,
     }
 }
 
@@ -4733,6 +4802,7 @@ pub fn resolve_quantity_with_parked_targets(
                 spell: None,
                 event_amount: None,
                 granting_object: None,
+                declared_attack: None,
             },
             &[],
             None,
@@ -6039,7 +6109,11 @@ fn resolve_ref(
             // members stay in lockstep.
             object_count_matching_ids(
                 state,
-                &bind_casting_spell_referent(filter, ctx.spell),
+                &bind_declared_defending_player(
+                    state,
+                    &bind_casting_spell_referent(filter, ctx.spell),
+                    ctx.declared_attack,
+                ),
                 &filter_ctx,
                 source_id,
             )
@@ -8954,6 +9028,7 @@ pub(crate) fn distinct_counter_kinds_among(
             event_amount: None,
             // CR 201.5a: the definition's granter stamp, as every filter-derived read carries it.
             granting_object: filter_ctx.granting_object,
+            declared_attack: None,
         };
         let targets = filter_ctx
             .ability
@@ -11206,6 +11281,10 @@ fn defending_player_for_quantity_context(
     ctx: QuantityContext,
     reading: AttackRelationReading,
 ) -> Option<PlayerId> {
+    // CR 508.1c + CR 508.5: a proposed attack under validation is authoritative.
+    if let Some(target) = ctx.declared_attack {
+        return crate::game::combat::defending_player_for_target(state, target);
+    }
     crate::game::combat::attack_defender_cr508(
         state,
         ctx.source,
