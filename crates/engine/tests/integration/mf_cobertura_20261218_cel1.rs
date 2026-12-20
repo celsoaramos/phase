@@ -8450,3 +8450,61 @@ fn alaundo_exiles_with_counters_and_ticks_only_the_other_exiled_cards() {
         (1, 2)
     );
 }
+
+// ---------------------------------------------------------------------------
+// Intercessor's Arrest
+// ---------------------------------------------------------------------------
+
+const INTERCESSORS_ARREST: &str = "Enchant permanent\nEnchanted permanent can't attack, block, or crew Vehicles. Its activated abilities can't be activated unless they're mana abilities.";
+
+const PUMPER: &str = "{T}: Add {G}.\n{1}: This creature gets +1/+1 until end of turn.";
+
+/// P0 controla "Bombeador" ({T}: Add {G}; {1}: +1/+1), com {1} na reserva;
+/// quando `arrested`, a Aura de P1 o encanta.
+fn intercessors_arrest(arrested: bool) -> (ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P1, "Intercessor's Arrest", INTERCESSORS_ARREST)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let host = s.add_creature_from_oracle(P0, "Pumper", 1, 1, PUMPER).id();
+    let mut runner = s.build();
+    if arrested {
+        engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+        flush_layers(&mut runner);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    (host, runner)
+}
+
+fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+/// CR 602.5 + CR 605.1a: encantado, o Bombeador não ativa o +1/+1, mas a
+/// habilidade de mana continua livre; e ele não pode atacar (CR 508.1c).
+#[test]
+fn intercessors_arrest_stops_non_mana_abilities_and_attacks() {
+    use engine::game::combat::AttackTarget;
+    let (host, mut runner) = intercessors_arrest(true);
+    assert!(!activate(&mut runner, host, 1), "o +1/+1 está proibido");
+    assert!(activate(&mut runner, host, 0), "a habilidade de mana, não");
+    runner.advance_to_combat();
+    assert!(runner
+        .declare_attackers(&[(host, AttackTarget::Player(P1))])
+        .is_err());
+}
+
+/// Controle: sem a Aura, o mesmo +1/+1 é ativado.
+#[test]
+fn intercessors_arrest_absent_the_pump_activates() {
+    let (host, mut runner) = intercessors_arrest(false);
+    assert!(activate(&mut runner, host, 1), "sem a Aura, ativa");
+}

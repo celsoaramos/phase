@@ -3251,7 +3251,12 @@ pub(crate) fn parse_static_line_inner(
         })
         .affected(TargetFilter::SelfRef)
         .description(text.to_string());
-        if let Some(condition) = parse_unless_static_condition(&tp, def.affected.as_ref()) {
+        // CR 605.1a: "unless they're mana abilities" is the exemption read
+        // above, not a gate on the prohibition.
+        let unless_is_exemption = exemption != ActivationExemption::None;
+        if let Some(condition) = parse_unless_static_condition(&tp, def.affected.as_ref())
+            .filter(|_| !unless_is_exemption)
+        {
             // CR 602.5 + CR 118.12a: the prohibition is enforced when a player
             // "can't begin to activate an ability that's prohibited from being
             // activated" — a legality check at activation, which runs no

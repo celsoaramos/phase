@@ -1993,9 +1993,7 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
         if let Some(scope) = &attached_scope {
             if segment_subject_is_pronoun_it(segment) {
                 for def in &mut segment_defs {
-                    if def.affected.as_ref() == Some(&TargetFilter::SelfRef) {
-                        def.affected = Some(scope.clone());
-                    }
+                    rebind_self_ref_to_attached_scope(def, scope);
                 }
             }
         } else {
@@ -2036,9 +2034,27 @@ fn parse_multi_sentence_statics(text: &str) -> Option<Vec<StaticDefinition>> {
     Some(defs)
 }
 
-/// CR 608.2c: True iff the sentence's subject is the bare pronoun "It" — an
-/// Aura/Equipment continuation referring to the enchanted/equipped creature,
-/// distinct from a self-name (`~`) or a typed subject.
+/// CR 608.2c: rebind a pronoun continuation's self-reference to the attached
+/// object the first sentence named — the static's affected set and, for an
+/// activation prohibition, whose abilities it names ("Enchanted permanent
+/// can't attack, block, or crew Vehicles. Its activated abilities can't be
+/// activated unless they're mana abilities." — Intercessor's Arrest).
+fn rebind_self_ref_to_attached_scope(def: &mut StaticDefinition, scope: &TargetFilter) {
+    if def.affected.as_ref() == Some(&TargetFilter::SelfRef) {
+        def.affected = Some(scope.clone());
+    }
+    if let StaticMode::CantBeActivated { source_filter, .. } = &mut def.mode {
+        if *source_filter == TargetFilter::SelfRef {
+            *source_filter = scope.clone();
+        }
+    }
+}
+
+/// CR 608.2c: True iff the sentence's subject is the bare pronoun "It", or
+/// the possessive "Its" naming one of that object's own attributes ("Its
+/// activated abilities …") — an Aura/Equipment continuation referring to the
+/// enchanted/equipped creature, distinct from a self-name (`~`) or a typed
+/// subject. "Its controller"/"its owner" name a player and are excluded.
 fn segment_subject_is_pronoun_it(segment: &str) -> bool {
     // `trim_start` normalizes leading whitespace on the pre-split sentence chunk
     // and `to_lowercase` builds the TextPair lower half — both structural, not
@@ -2047,6 +2063,15 @@ fn segment_subject_is_pronoun_it(segment: &str) -> bool {
     let trimmed = segment.trim_start();
     let lower = trimmed.to_lowercase();
     if nom_tag_tp(&TextPair::new(trimmed, &lower), "it ").is_some() {
+        return true;
+    }
+    let possessive_attribute = preceded(
+        tag::<_, _, OracleError<'_>>("its "),
+        not(alt((tag("controller"), tag("owner")))),
+    )
+    .parse(lower.as_str())
+    .is_ok();
+    if possessive_attribute {
         return true;
     }
     // CR 611.3a: a leading "As long as <condition>," clause does not change the
