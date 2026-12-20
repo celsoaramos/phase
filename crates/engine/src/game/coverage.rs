@@ -2505,6 +2505,7 @@ fn fmt_damage_source(source: DamageSource) -> String {
         DamageSource::EventTarget => "event target".into(),
         DamageSource::Referent { .. } => "earlier object".into(),
         DamageSource::EachTarget => "each target".into(),
+        DamageSource::AmassedArmy => "amassed Army".into(),
     }
 }
 

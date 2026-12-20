@@ -24084,6 +24084,11 @@ pub enum DamageSource {
     /// preserved (`stash_remaining_each_source_damage`, no flattening to a single
     /// source id).
     EachTarget,
+    /// CR 701.47c + CR 120.1 + CR 608.2h: "the Army you amassed deals damage …"
+    /// (Widespread Brutality) — the Army the current amass instruction chose deals
+    /// the damage, read from the resolving ability's amassed-army binding; once
+    /// that Army has left the battlefield, its last known information is used.
+    AmassedArmy,
 }
 
 /// Reject `DamageSource::EachTarget` during deserialization of single-source

@@ -3498,6 +3498,7 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         if starts_clause_text_or_conjugated(after_then)
             || starts_you_control_subject_predicate(after_then_lower)
             || starts_with_damage_clause(after_then_lower)
+            || starts_amassed_army_subject_clause(after_then_lower)
             || starts_target_players_subject_clause(after_then_lower)
             || starts_up_to_n_target_clause(after_then_lower)
         {
@@ -5888,6 +5889,17 @@ fn next_token_is_player_action_count(s: &str) -> bool {
     ));
     let noun = alt((tag("cards"), tag("card"), tag("life")));
     (count, multispace1, noun).parse(trimmed).is_ok()
+}
+
+/// CR 701.47c + CR 608.2c: "…, then the Army you amassed <verb> …" (Widespread
+/// Brutality) opens its own instruction whose subject is the amassed Army.
+pub(super) fn starts_amassed_army_subject_clause(lower: &str) -> bool {
+    (
+        crate::parser::oracle_target::parse_amassed_army_phrase,
+        multispace1,
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 /// Checks if text starts with a subject-prefixed damage verb.

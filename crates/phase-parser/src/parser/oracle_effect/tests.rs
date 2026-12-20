@@ -122874,3 +122874,38 @@ fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
             .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
     );
 }
+
+/// CR 701.47c + CR 120.1: "Amass N, then the Army you amassed deals damage equal
+/// to its power to each non-Army creature" — the follow-up instruction is a
+/// separate sub-ability whose damage source and power scope are both the
+/// amassed Army, never the spell itself.
+#[test]
+fn amassed_army_subject_deals_damage_equal_to_its_power() {
+    let def = parse_effect_chain(
+        "Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(*def.effect, Effect::Amass { .. }),
+        "{:?}",
+        def.effect
+    );
+    let sub = def.sub_ability.as_ref().expect("damage sub-ability");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::DamageAll {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope: ObjectScope::AmassedArmy,
+                        ..
+                    },
+                },
+                damage_source: Some(DamageSource::AmassedArmy),
+                ..
+            }
+        ),
+        "{:?}",
+        sub.effect
+    );
+}

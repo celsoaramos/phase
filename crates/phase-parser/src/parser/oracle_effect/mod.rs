@@ -41880,6 +41880,19 @@ fn wrap_target_subject_damage(
         }
         return None;
     }
+    if matches!(subject_target, TargetFilter::AmassedArmy) {
+        // CR 701.47c + CR 120.1: "the Army you amassed deals damage equal to its
+        // power …" (Widespread Brutality) — the amassed Army deals the damage,
+        // and "its power" is that Army's power.
+        if bind_damage_clause_source(
+            &mut clause.effect,
+            DamageSource::AmassedArmy,
+            ObjectScope::AmassedArmy,
+        ) {
+            return Some(clause);
+        }
+        return None;
+    }
 
     // CR 120.1 + CR 601.2c: "up to N / any number of target creatures you
     // control each deal damage equal to their power..." — the parser already
@@ -63541,6 +63554,17 @@ fn parse_effect_chain_ir_body(
         // Ancestral Katana ("Whenever a Samurai or Warrior … attach ~ to it")
         // attach to the triggering creature, not the parent target.
         let text_lower = text.to_lowercase();
+        // CR 701.47c + CR 120.1: "the Army you amassed deals damage equal to its
+        // power …" (Widespread Brutality) — the damage parser reads only the
+        // predicate, so the amassed-Army subject binds here: that Army deals
+        // the damage, and "its power" is the Army's power.
+        if sequence::starts_amassed_army_subject_clause(&text_lower) {
+            bind_damage_clause_source(
+                &mut clause.effect,
+                DamageSource::AmassedArmy,
+                ObjectScope::AmassedArmy,
+            );
+        }
         // CR 107.3i + CR 608.2c: a trailing "where X is …" clause DEFINES a
         // quantity; its "that card"/"that creature" referent never names this
         // clause's recipient. Anaphor detection for the recipient rewrites below

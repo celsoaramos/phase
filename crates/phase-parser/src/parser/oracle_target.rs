@@ -1339,10 +1339,7 @@ fn parse_target_with_referent<'a>(
             // resolution-local reference (mirrors `CostPaidObject` above),
             // used by "amass Goblins 1, then attach this Equipment to the
             // amassed Army" (Goblin Plate Mail).
-            value(
-                TargetFilter::AmassedArmy,
-                alt((tag("the amassed army"), tag("the army you amassed"))),
-            ),
+            value(TargetFilter::AmassedArmy, parse_amassed_army_phrase),
             parse_assimilated_with_source_reference,
             value(
                 TargetFilter::TriggeringSource,
@@ -13482,6 +13479,17 @@ fn parse_that_isnt_subtype_suffix(text: &str) -> Option<(Vec<TypeFilter>, usize)
             .collect(),
         total,
     ))
+}
+
+/// CR 701.47c: "the amassed Army" / "the Army you amassed" — the creature the
+/// current amass instruction chose. The one recognizer of the phrase, shared by
+/// the target grammar and the clause splitter.
+pub(crate) fn parse_amassed_army_phrase(input: &str) -> OracleResult<'_, &str> {
+    alt((
+        tag::<_, _, OracleError<'_>>("the amassed army"),
+        tag("the army you amassed"),
+    ))
+    .parse(input)
 }
 
 #[inline(never)]

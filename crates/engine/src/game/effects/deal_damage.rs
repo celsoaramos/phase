@@ -5945,6 +5945,22 @@ fn single_damage_source(
                 |lki| Some(latched_damage_context(pin.object_id, pin.incarnation, lki)),
             )
         }),
+        // CR 701.47c + CR 608.2h: the Army the current amass instruction chose,
+        // read live while it is still that object, otherwise through its last
+        // known information. No amass binding means no Army deals damage.
+        Some(DamageSource::AmassedArmy) => ability.amassed_army_object.as_ref().and_then(|snap| {
+            match snap
+                .live_object_id(state)
+                .and_then(|live| state.objects.get(&live))
+            {
+                Some(live) => Some(exact_live_damage_context(state, live)),
+                None => Some(latched_damage_context(
+                    snap.object_id,
+                    snap.incarnation,
+                    &snap.lki,
+                )),
+            }
+        }),
         None => Some(damage_context_from_ability(state, ability)),
         // CR 120.1: multi-source per-power damage is dispatched to
         // `resolve_each_target_power_damage` (each source has its own
@@ -5985,7 +6001,8 @@ pub fn division_source_has_deathtouch(state: &GameState, scope: &DistributionSco
                     DamageSource::Target
                     | DamageSource::TriggeringSource
                     | DamageSource::EventTarget
-                    | DamageSource::Referent { .. },
+                    | DamageSource::Referent { .. }
+                    | DamageSource::AmassedArmy,
                 )
                 | None => single_damage_source(state, pending_effect, *damage_source)
                     .is_some_and(|ctx| ctx.has_deathtouch),

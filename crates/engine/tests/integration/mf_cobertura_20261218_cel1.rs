@@ -10119,3 +10119,88 @@ fn needle_drop_has_no_target_when_nothing_was_dealt_damage() {
     assert!(legal.is_empty(), "no legal target: {legal:?}");
     assert_eq!(runner.state().objects[&needle].zone, Zone::Hand);
 }
+
+// ---------------------------------------------------------------------------
+// Widespread Brutality
+// ---------------------------------------------------------------------------
+
+const WIDESPREAD_BRUTALITY: &str = "Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature. (To amass Zombies 2, put two +1/+1 counters on an Army you control. It's also a Zombie. If you don't control an Army, create a 0/0 black Zombie Army creature token first.)";
+
+fn add_brutality(scenario: &mut GameScenario) -> ObjectId {
+    scenario
+        .add_spell_to_hand_from_oracle(P0, "Widespread Brutality", false, WIDESPREAD_BRUTALITY)
+        .with_mana_cost(ManaCost::zero())
+        .id()
+}
+
+fn armies_of(runner: &GameRunner, player: PlayerId) -> Vec<ObjectId> {
+    runner
+        .state()
+        .battlefield
+        .iter()
+        .copied()
+        .filter(|id| {
+            runner.state().objects.get(id).is_some_and(|o| {
+                o.controller == player && o.card_types.subtypes.iter().any(|s| s == "Army")
+            })
+        })
+        .collect()
+}
+
+/// CR 701.47a + CR 701.47c + CR 120.1: with no Army, amass creates a 0/0 Zombie
+/// Army that gets two +1/+1 counters; that Army then deals 2 damage to each
+/// non-Army creature (both players' creatures), and takes none itself.
+#[test]
+fn widespread_brutality_new_army_deals_its_power_to_each_non_army_creature() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let my_elf = scenario.add_creature(P0, "My Elf", 1, 1).id();
+    let bear = scenario.add_creature(P1, "Bear", 2, 2).id();
+    let ogre = scenario.add_creature(P1, "Ogre", 3, 3).id();
+    let spell = add_brutality(&mut scenario);
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+
+    let armies = armies_of(&runner, P0);
+    assert_eq!(armies.len(), 1, "one Army token created");
+    let army = &runner.state().objects[&armies[0]];
+    assert_eq!(army.power, Some(2), "0/0 Army with two +1/+1 counters");
+    assert_eq!(army.damage_marked, 0, "the Army is not a non-Army creature");
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&my_elf].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&ogre].damage_marked, 2);
+}
+
+/// CR 701.47a + CR 701.47c: control — an Army already on the battlefield gets the
+/// counters and deals its own (larger) power; Armies, including an opponent's,
+/// take no damage.
+#[test]
+fn widespread_brutality_existing_army_grows_and_spares_other_armies() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let army = scenario
+        .add_creature(P0, "Old Army", 1, 1)
+        .with_subtypes(vec!["Zombie", "Army"])
+        .id();
+    let their_army = scenario
+        .add_creature(P1, "Their Army", 1, 1)
+        .with_subtypes(vec!["Orc", "Army"])
+        .id();
+    let ogre = scenario.add_creature(P1, "Ogre", 3, 3).id();
+    let wall = scenario.add_creature(P1, "Wall", 0, 4).id();
+    let spell = add_brutality(&mut scenario);
+    let mut runner = scenario.build();
+    runner.cast(spell).resolve();
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+
+    assert_eq!(armies_of(&runner, P0), vec![army], "no new Army token");
+    assert_eq!(runner.state().objects[&army].power, Some(3));
+    assert_eq!(runner.state().objects[&army].damage_marked, 0);
+    assert_eq!(runner.state().objects[&their_army].damage_marked, 0);
+    assert_eq!(runner.state().objects[&ogre].zone, Zone::Graveyard);
+    assert_eq!(runner.state().objects[&wall].damage_marked, 3);
+}

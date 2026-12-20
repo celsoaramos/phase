@@ -4005,6 +4005,24 @@ fn parse_subject_application_for(
         });
     }
 
+    // CR 701.47c + CR 608.2c: "the Army you amassed <verb>s …" (Widespread
+    // Brutality) names the Army the current amass instruction chose — a
+    // resolution-local referent like the `TriggeringSource` anaphor, never an
+    // announced target.
+    if all_consuming(crate::parser::oracle_target::parse_amassed_army_phrase)
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(SubjectApplication {
+            affected: TargetFilter::AmassedArmy,
+            target: Some(TargetFilter::AmassedArmy),
+            multi_target: None,
+            inherits_parent: false,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
+
     // CR 108.3 + CR 115.1: the owner is the actor, while the printed object
     // (including its optional cardinality) is the only announced target.
     if let Some(((), object_text)) = nom_on_lower(subject, &lower, |i| {
