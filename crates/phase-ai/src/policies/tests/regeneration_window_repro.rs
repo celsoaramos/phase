@@ -192,3 +192,98 @@ fn welding_jar_shields_a_blocked_artifact_creature_before_combat_damage() {
     let board = build(true);
     assert_eq!(reject_kind(&verdict(&board)), None);
 }
+
+// ---------------------------------------------------------------------------
+// Report 2026-12-20: Stroke of Midnight on the AI's commander (a creature, not
+// an artifact). The AI answered by sacrificing Welding Jar to regenerate
+// Springleaf Drum, which nothing on the stack could destroy.
+// ---------------------------------------------------------------------------
+
+/// Puts a destroy spell controlled by OPP on the stack, aimed at `target`
+/// (`mass`: "Destroy all artifacts" instead, with no target).
+fn push_destroy(board: &mut Board, target: Option<ObjectId>) {
+    use engine::types::ability::{Effect, ResolvedAbility, TargetFilter, TargetRef, TypeFilter, TypedFilter};
+    use engine::types::game_state::{StackEntry, StackEntryKind};
+    let state = &mut board.state;
+    let source = create_object(
+        state,
+        CardId(9310),
+        OPP,
+        "Destroy Spell".to_string(),
+        Zone::Stack,
+    );
+    let (effect, targets) = match target {
+        Some(id) => (
+            Effect::Destroy {
+                target: TargetFilter::Typed(TypedFilter::permanent()),
+                cant_regenerate: false,
+            },
+            vec![TargetRef::Object(id)],
+        ),
+        None => (
+            Effect::DestroyAll {
+                target: TargetFilter::Typed(TypedFilter::new(TypeFilter::Artifact)),
+                cant_regenerate: false,
+            },
+            vec![],
+        ),
+    };
+    state.stack.push_back(StackEntry {
+        id: source,
+        source_id: source,
+        controller: OPP,
+        kind: StackEntryKind::Spell {
+            card_id: CardId(9310),
+            ability: Some(Box::new(ResolvedAbility::new(effect, targets, source, OPP))),
+            casting_variant: Default::default(),
+            actual_mana_spent: 0,
+        },
+    });
+}
+
+fn add_ai_creature(board: &mut Board) -> ObjectId {
+    let id = create_object(
+        &mut board.state,
+        CardId(9311),
+        AI,
+        "Magda".to_string(),
+        Zone::Battlefield,
+    );
+    let obj = board.state.objects.get_mut(&id).unwrap();
+    obj.card_types.core_types.push(CoreType::Creature);
+    obj.power = Some(2);
+    obj.toughness = Some(2);
+    id
+}
+
+#[test]
+fn welding_jar_is_not_spent_when_the_destroy_aims_at_a_non_artifact() {
+    let mut board = build(false);
+    let commander = add_ai_creature(&mut board);
+    push_destroy(&mut board, Some(commander));
+    assert_eq!(
+        reject_kind(&verdict(&board)),
+        Some("regeneration_window_threat_elsewhere")
+    );
+}
+
+#[test]
+fn welding_jar_answers_a_destroy_aimed_at_an_artifact() {
+    let mut board = build(false);
+    let golem = board
+        .state
+        .battlefield
+        .iter()
+        .copied()
+        .find(|id| board.state.objects[id].name == "Test Golem")
+        .unwrap();
+    push_destroy(&mut board, Some(golem));
+    assert_eq!(reject_kind(&verdict(&board)), None);
+}
+
+#[test]
+fn welding_jar_answers_a_sweeper() {
+    let mut board = build(false);
+    push_destroy(&mut board, None);
+    assert_eq!(reject_kind(&verdict(&board)), None);
+}
