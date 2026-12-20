@@ -159,3 +159,94 @@ fn blood_lust_leaves_a_smaller_creature_at_toughness_one() {
 fn blood_lust_on_a_one_toughness_creature_only_adds_power() {
     assert_eq!(blood_lust_on((1, 1)), Some((5, 1)));
 }
+
+// ---------------------------------------------------------------- Dragon's Disciple
+
+const DRAGONS_DISCIPLE: &str = "As this creature enters, you may reveal a Dragon card from your hand. If you do or if you control a Dragon, this creature enters with a +1/+1 counter on it.\nDragons you control have ward {1}.";
+
+/// Where P0's Dragon is when Dragon's Disciple is cast.
+#[derive(Clone, Copy)]
+enum DragonAt {
+    Hand,
+    Battlefield,
+    Nowhere,
+}
+
+/// Casts a free Dragon's Disciple for P0, answering its "you may reveal" with
+/// `reveal`, and returns the Disciple's +1/+1 counters once it has entered.
+fn disciple_counters(dragon: DragonAt, reveal: bool) -> u32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A"]);
+    sc.with_library_top(P1, &["Filler B"]);
+    match dragon {
+        DragonAt::Hand => {
+            sc.add_creature_to_hand(P0, "Shivan Dragon", 5, 5)
+                .with_subtypes(vec!["Dragon"]);
+        }
+        DragonAt::Battlefield => {
+            sc.add_creature(P0, "Shivan Dragon", 5, 5)
+                .with_subtypes(vec!["Dragon"]);
+        }
+        DragonAt::Nowhere => {
+            sc.add_creature_to_hand(P0, "Grizzly Bears", 2, 2)
+                .with_subtypes(vec!["Bear"]);
+        }
+    }
+    let disciple = sc
+        .add_creature_to_hand_from_oracle(P0, "Dragon's Disciple", 1, 3, DRAGONS_DISCIPLE)
+        .with_subtypes(vec!["Human", "Monk"])
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    runner.cast(disciple).commit();
+    for _ in 0..24 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                assert_eq!(player, P0);
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept: reveal })
+                    .expect("answer the may");
+            }
+            WaitingFor::RevealChoice { player, cards, .. } => {
+                assert_eq!(player, P0);
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![cards[0]],
+                    })
+                    .expect("reveal the Dragon");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass priority");
+            }
+            other => panic!("unexpected prompt: {other:?}"),
+        }
+    }
+    let obj = &runner.state().objects[&disciple];
+    assert_eq!(obj.zone, Zone::Battlefield);
+    obj.counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 614.1c + CR 608.2c: revealing a Dragon card from hand adds the counter.
+#[test]
+fn dragons_disciple_enters_with_a_counter_after_revealing_a_dragon() {
+    assert_eq!(disciple_counters(DragonAt::Hand, true), 1);
+}
+
+/// CR 608.2c: the "or if you control a Dragon" branch adds the counter
+/// without a reveal.
+#[test]
+fn dragons_disciple_enters_with_a_counter_while_you_control_a_dragon() {
+    assert_eq!(disciple_counters(DragonAt::Battlefield, false), 1);
+}
+
+/// Control: no reveal and no Dragon on the battlefield, no counter.
+#[test]
+fn dragons_disciple_without_a_dragon_enters_without_a_counter() {
+    assert_eq!(disciple_counters(DragonAt::Hand, false), 0);
+    assert_eq!(disciple_counters(DragonAt::Nowhere, true), 0);
+}

@@ -23530,6 +23530,11 @@ fn optional_instruction_is_infeasible(
         // "When you do" rider still fires (Cornered Crook with only a Treasure
         // token Quark bars). Suppress the prompt so it resolves as the no-op.
         Effect::Sacrifice { .. } => sacrifice::optional_sacrifice_is_infeasible(state, ability),
+        // CR 608.2d + CR 701.20a: "you may reveal a <filter> card from your
+        // hand" with no matching card is an impossible option.
+        Effect::RevealHand { .. } => {
+            reveal_hand::optional_reveal_from_hand_is_infeasible(state, ability)
+        }
         // CR 608.2d + CR 122.1: an optional exact counter-removal selection
         // cannot be accepted unless every required permanent is selectable.
         Effect::ChooseObjectsIntoTrackedSet { .. } => {

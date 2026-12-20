@@ -44582,3 +44582,31 @@ fn dynaheir_next_activation_trigger_reads_the_mana_spent_threshold() {
         }
     ));
 }
+
+/// CR 614.1c + CR 608.2c: "If you do or if <condition>, it enters with …"
+/// widens the as-enters performance gate to a disjunction (Dragon's
+/// Disciple).
+#[test]
+fn as_enters_optional_reveal_counter_gate_accepts_an_or_if_condition() {
+    let parsed = parse_oracle_text(
+        "As this creature enters, you may reveal a Dragon card from your hand. If you do or if you control a Dragon, this creature enters with a +1/+1 counter on it.",
+        "Dragon's Disciple",
+        &[],
+        &["Creature".to_string()],
+        &["Human".to_string(), "Monk".to_string()],
+    );
+    assert_eq!(parsed.replacements.len(), 1);
+    let execute = parsed.replacements[0].execute.as_deref().expect("execute");
+    assert!(execute.optional);
+    assert!(matches!(&*execute.effect, Effect::RevealHand { .. }));
+    let counters = execute.sub_ability.as_deref().expect("counter rider");
+    let Some(AbilityCondition::Or { conditions }) = &counters.condition else {
+        panic!("expected an or-gate, got {:?}", counters.condition);
+    };
+    assert_eq!(conditions.len(), 2);
+    assert!(conditions[0].is_optional_effect_performed());
+    assert!(matches!(
+        conditions[1],
+        AbilityCondition::QuantityCheck { .. }
+    ));
+}
