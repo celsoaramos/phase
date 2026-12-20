@@ -478,6 +478,7 @@ fn mortarion_declined_creates_nothing() {
 // ── "Whenever equipped creature becomes blocked, it deals N damage …" ───────
 
 const TORMENTORS_HELM: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature becomes blocked, it deals 1 damage to defending player.\nEquip {1}";
+const TRAILBLAZERS_TORCH: &str = "When this Equipment enters, you take the initiative.\nWhenever equipped creature becomes blocked, it deals 2 damage to each creature blocking it.\nEquip {1}";
 
 fn combat_drive(r: &mut GameRunner, stop: impl Fn(&GameRunner) -> bool) {
     for _ in 0..300 {
@@ -582,6 +583,39 @@ fn tormentors_helm_unblocked_attacker_does_not_trigger() {
     let (mut r, attacker, _, _) = equipped_board(("Tormentor's Helm", TORMENTORS_HELM), 1);
     attack_and_block(&mut r, attacker, &[]);
     assert_eq!(life(r.state(), P1), 20);
+    assert_eq!(life(r.state(), P0), 20);
+}
+
+fn on_bf(state: &GameState, id: ObjectId) -> bool {
+    state.battlefield.contains(&id)
+}
+
+#[test]
+fn trailblazers_torch_deals_two_to_each_blocker_only() {
+    let (mut r, attacker, walls, bystander) =
+        equipped_board(("Trailblazer's Torch", TRAILBLAZERS_TORCH), 2);
+    attack_and_block(&mut r, attacker, &walls);
+    for wall in &walls {
+        assert!(!on_bf(r.state(), *wall), "each blocker took 2 and died");
+    }
+    assert!(
+        on_bf(r.state(), bystander),
+        "a creature not blocking is untouched"
+    );
+    assert_eq!(
+        life(r.state(), P0),
+        24,
+        "2 + 2, dealt by the lifelinked attacker"
+    );
+    assert_eq!(life(r.state(), P1), 20);
+}
+
+#[test]
+fn trailblazers_torch_unblocked_deals_nothing() {
+    let (mut r, attacker, _, bystander) =
+        equipped_board(("Trailblazer's Torch", TRAILBLAZERS_TORCH), 0);
+    attack_and_block(&mut r, attacker, &[]);
+    assert!(on_bf(r.state(), bystander));
     assert_eq!(life(r.state(), P0), 20);
 }
 
