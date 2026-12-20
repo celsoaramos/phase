@@ -25032,6 +25032,270 @@ fn activated_target_player_cant_play_lands_pardic_miner() {
             def.modifications
         );
 }
+/// The execute body of the first trigger of `text` on an enchantment.
+#[cfg(test)]
+fn first_trigger_body(text: &str) -> AbilityDefinition {
+    let parsed = parse_oracle_text(text, "X", &[], &["Enchantment".to_string()], &[]);
+    parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has a body")
+        .clone()
+}
+
+/// CR 406.3: "You may look at it/them [for as long as … remain(s) exiled]"
+/// after a face-down library exile nests a conceal on that exile that admits
+/// the ability's controller, with the lifetime stated before, after, or not at
+/// all. A face-up exile (public) chains no look.
+#[test]
+fn face_down_look_clause_binds_a_look_to_the_published_exile() {
+    for look in [
+        "You may look at it for as long as it remains exiled.",
+        "You may look at that card for as long as it remains exiled.",
+        "You may look at those cards for as long as they remain exiled.",
+        "For as long as those cards remain exiled, you may look at them.",
+        "You may look at them.",
+    ] {
+        let body = first_trigger_body(&format!(
+            "At the beginning of your upkeep, exile the top two cards of your library face down. {look}"
+        ));
+        assert!(
+            matches!(
+                *body.effect,
+                Effect::ExileTop {
+                    face_down: true,
+                    ..
+                }
+            ),
+            "{look}: {:?}",
+            body.effect
+        );
+        let sub = body.sub_ability.as_deref().expect("the look nests a sub");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::HideawayConceal {
+                    target: TargetFilter::TrackedSet { id },
+                    grantee: Some(PermissionGrantee::AbilityController),
+                } if id.0 == 0
+            ),
+            "{look}: {:?}",
+            sub.effect
+        );
+    }
+    let face_up = first_trigger_body(
+        "At the beginning of your upkeep, exile the top card of your library. You may look at it.",
+    );
+    assert!(!format!("{face_up:?}").contains("HideawayConceal"));
+}
+
+/// CR 401.2 + CR 701.13a: "exile the bottom card(s) of <player>'s library" reads the bottom
+/// edge through the same owner grammar as the top edge.
+#[test]
+fn exile_from_the_library_bottom_reads_the_bottom_edge() {
+    for (text, edge) in [
+        (
+            "At the beginning of your end step, exile the bottom card of each opponent's library face down.",
+            crate::types::ability::LibraryPosition::Bottom,
+        ),
+        (
+            "At the beginning of your end step, exile the bottom two cards of your library.",
+            crate::types::ability::LibraryPosition::Bottom,
+        ),
+        (
+            "At the beginning of your end step, exile the top card of each opponent's library face down.",
+            crate::types::ability::LibraryPosition::Top,
+        ),
+    ] {
+        let body = first_trigger_body(text);
+        let Effect::ExileTop { position, .. } = &*body.effect else {
+            panic!("{text}: {:?}", body.effect);
+        };
+        assert_eq!(*position, edge, "{text}");
+    }
+}
+
+/// CR 406.3b + CR 601.2a + CR 609.4b: "you may cast <type> spells from among
+/// them" after a face-down exile grants a cast permission over the exiled set
+/// restricted to the printed quality, and the following mana rider folds onto it.
+#[test]
+fn typed_cast_from_among_them_restricts_the_exile_grant() {
+    let body = first_trigger_body(
+        "At the beginning of your end step, exile the top card of each opponent's library face down. For as long as those cards remain exiled, you may look at them, you may cast creature spells from among them, and you may spend mana as though it were mana of any color to cast those spells.",
+    );
+    let conceal = body.sub_ability.as_deref().expect("look");
+    assert!(matches!(&*conceal.effect, Effect::HideawayConceal { .. }));
+    let grant = conceal.sub_ability.as_deref().expect("grant");
+    let Effect::GrantCastingPermission {
+        permission:
+            CastingPermission::PlayFromExile {
+                mode,
+                card_filter: Some(TargetFilter::Typed(typed)),
+                mana_spend_permission: Some(_),
+                single_use: false,
+                ..
+            },
+        target: TargetFilter::TrackedSet { .. },
+        ..
+    } = &*grant.effect
+    else {
+        panic!("{:?}", grant.effect);
+    };
+    assert_eq!(*mode, CardPlayMode::Cast);
+    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
+}
+
+/// CR 611.3a: "~ isn't a <type> unless <condition>" is a static type removal
+/// gated on the negated condition.
+#[test]
+fn isnt_a_type_unless_is_a_negated_static_type_removal() {
+    let parsed = parse_oracle_text(
+        "Arvinox isn't a creature unless you control three or more permanents you don't own.",
+        "Arvinox, the Mind Flail",
+        &[],
+        &["Enchantment".to_string(), "Creature".to_string()],
+        &[],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    let def = &parsed.statics[0];
+    assert_eq!(
+        def.modifications,
+        vec![ContinuousModification::RemoveType {
+            core_type: CoreType::Creature
+        }]
+    );
+    assert!(
+        matches!(def.condition, Some(StaticCondition::Not { .. })),
+        "{:?}",
+        def.condition
+    );
+}
+
+/// CR 406.3: "exile a card from your hand face down. You may look at that card
+/// for as long as it remains exiled" nests a look on the face-down move for the
+/// ability's controller, with no swallowed-clause warning; the same move face
+/// up takes no look.
+#[test]
+fn face_down_hand_exile_takes_the_look_clause() {
+    let look = " You may look at that card for as long as it remains exiled.";
+    let parsed = parse_oracle_text(
+        &format!("{{T}}: Draw a card, then exile a card from your hand face down.{look}"),
+        "X",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        parsed
+            .parse_warnings
+            .iter()
+            .all(|warning| !matches!(warning, OracleDiagnostic::SwallowedClause { .. })),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let exile = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the exile follows the draw");
+    assert!(
+        matches!(
+            &*exile.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        ),
+        "{:?}",
+        exile.effect
+    );
+    let conceal = exile.sub_ability.as_deref().expect("the look nests a sub");
+    assert!(
+        matches!(
+            &*conceal.effect,
+            Effect::HideawayConceal {
+                grantee: Some(PermissionGrantee::AbilityController),
+                ..
+            }
+        ),
+        "{:?}",
+        conceal.effect
+    );
+    let face_up = parse_oracle_text(
+        &format!("{{T}}: Draw a card, then exile a card from your hand.{look}"),
+        "X",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(!format!("{:?}", face_up.abilities).contains("HideawayConceal"));
+}
+
+/// CR 601.2a + CR 305.1 + CR 118.9: "Once during each of your turns, you may
+/// play a land or cast a spell from among the cards exiled with ~ without
+/// paying its mana cost" is a once-per-turn, your-turn-only, free play
+/// permission over the source's lifetime exile pool.
+#[test]
+fn once_per_turn_free_play_from_cards_exiled_with_self() {
+    let parsed = parse_oracle_text(
+        "Once during each of your turns, you may play a land or cast a spell from among the cards exiled with this permanent without paying its mana cost.",
+        "Hauken's Insight",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert!(
+        matches!(
+            parsed.statics[0].mode,
+            StaticMode::ExileCastPermission {
+                frequency: CastFrequency::OncePerTurn,
+                play_mode: CardPlayMode::Play,
+                cost: crate::types::statics::ExileCastCost::WithoutPayingManaCost,
+                pool: crate::types::statics::ExileCardPool::Persistent,
+                timing: crate::types::statics::ExileCastTiming::YourTurnOnly,
+                ..
+            }
+        ),
+        "{:?}",
+        parsed.statics[0].mode
+    );
+}
+
+/// CR 400.7i + CR 601.2a: "You may cast spells from among those cards for as
+/// long as they remain exiled" after an exile grants a lasting cast permission
+/// over the exiled set; without the exile-lifetime window the bare "those
+/// cards" is left to the inline cast grammar.
+#[test]
+fn cast_from_among_those_cards_needs_the_exile_lifetime() {
+    let body = first_trigger_body(
+        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards for as long as they remain exiled.",
+    );
+    let grant = body.sub_ability.as_deref().expect("grant");
+    assert!(
+        matches!(
+            &*grant.effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    mode: CardPlayMode::Cast,
+                    ..
+                },
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        grant.effect
+    );
+    let inline = first_trigger_body(
+        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards.",
+    );
+    let sub = inline.sub_ability.as_deref().expect("cast");
+    assert!(
+        matches!(&*sub.effect, Effect::CastFromZone { .. }),
+        "{:?}",
+        sub.effect
+    );
+}
 
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
@@ -43854,270 +44118,5 @@ fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
         !matches!(gate(&player), Some(AbilityCondition::QuantityCheck { .. })),
         "{:?}",
         player.abilities[0]
-    );
-}
-
-/// The execute body of the first trigger of `text` on an enchantment.
-#[cfg(test)]
-fn first_trigger_body(text: &str) -> AbilityDefinition {
-    let parsed = parse_oracle_text(text, "X", &[], &["Enchantment".to_string()], &[]);
-    parsed.triggers[0]
-        .execute
-        .as_deref()
-        .expect("the trigger has a body")
-        .clone()
-}
-
-/// CR 406.3: "You may look at it/them [for as long as … remain(s) exiled]"
-/// after a face-down library exile nests a conceal on that exile that admits
-/// the ability's controller, with the lifetime stated before, after, or not at
-/// all. A face-up exile (public) chains no look.
-#[test]
-fn face_down_look_clause_binds_a_look_to_the_published_exile() {
-    for look in [
-        "You may look at it for as long as it remains exiled.",
-        "You may look at that card for as long as it remains exiled.",
-        "You may look at those cards for as long as they remain exiled.",
-        "For as long as those cards remain exiled, you may look at them.",
-        "You may look at them.",
-    ] {
-        let body = first_trigger_body(&format!(
-            "At the beginning of your upkeep, exile the top two cards of your library face down. {look}"
-        ));
-        assert!(
-            matches!(
-                *body.effect,
-                Effect::ExileTop {
-                    face_down: true,
-                    ..
-                }
-            ),
-            "{look}: {:?}",
-            body.effect
-        );
-        let sub = body.sub_ability.as_deref().expect("the look nests a sub");
-        assert!(
-            matches!(
-                &*sub.effect,
-                Effect::HideawayConceal {
-                    target: TargetFilter::TrackedSet { id },
-                    grantee: Some(PermissionGrantee::AbilityController),
-                } if id.0 == 0
-            ),
-            "{look}: {:?}",
-            sub.effect
-        );
-    }
-    let face_up = first_trigger_body(
-        "At the beginning of your upkeep, exile the top card of your library. You may look at it.",
-    );
-    assert!(!format!("{face_up:?}").contains("HideawayConceal"));
-}
-
-/// CR 401.2 + CR 701.13a: "exile the bottom card(s) of <player>'s library" reads the bottom
-/// edge through the same owner grammar as the top edge.
-#[test]
-fn exile_from_the_library_bottom_reads_the_bottom_edge() {
-    for (text, edge) in [
-        (
-            "At the beginning of your end step, exile the bottom card of each opponent's library face down.",
-            crate::types::ability::LibraryPosition::Bottom,
-        ),
-        (
-            "At the beginning of your end step, exile the bottom two cards of your library.",
-            crate::types::ability::LibraryPosition::Bottom,
-        ),
-        (
-            "At the beginning of your end step, exile the top card of each opponent's library face down.",
-            crate::types::ability::LibraryPosition::Top,
-        ),
-    ] {
-        let body = first_trigger_body(text);
-        let Effect::ExileTop { position, .. } = &*body.effect else {
-            panic!("{text}: {:?}", body.effect);
-        };
-        assert_eq!(*position, edge, "{text}");
-    }
-}
-
-/// CR 406.3b + CR 601.2a + CR 609.4b: "you may cast <type> spells from among
-/// them" after a face-down exile grants a cast permission over the exiled set
-/// restricted to the printed quality, and the following mana rider folds onto it.
-#[test]
-fn typed_cast_from_among_them_restricts_the_exile_grant() {
-    let body = first_trigger_body(
-        "At the beginning of your end step, exile the top card of each opponent's library face down. For as long as those cards remain exiled, you may look at them, you may cast creature spells from among them, and you may spend mana as though it were mana of any color to cast those spells.",
-    );
-    let conceal = body.sub_ability.as_deref().expect("look");
-    assert!(matches!(&*conceal.effect, Effect::HideawayConceal { .. }));
-    let grant = conceal.sub_ability.as_deref().expect("grant");
-    let Effect::GrantCastingPermission {
-        permission:
-            CastingPermission::PlayFromExile {
-                mode,
-                card_filter: Some(TargetFilter::Typed(typed)),
-                mana_spend_permission: Some(_),
-                single_use: false,
-                ..
-            },
-        target: TargetFilter::TrackedSet { .. },
-        ..
-    } = &*grant.effect
-    else {
-        panic!("{:?}", grant.effect);
-    };
-    assert_eq!(*mode, CardPlayMode::Cast);
-    assert_eq!(typed.type_filters, vec![TypeFilter::Creature]);
-}
-
-/// CR 611.3a: "~ isn't a <type> unless <condition>" is a static type removal
-/// gated on the negated condition.
-#[test]
-fn isnt_a_type_unless_is_a_negated_static_type_removal() {
-    let parsed = parse_oracle_text(
-        "Arvinox isn't a creature unless you control three or more permanents you don't own.",
-        "Arvinox, the Mind Flail",
-        &[],
-        &["Enchantment".to_string(), "Creature".to_string()],
-        &[],
-    );
-    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
-    let def = &parsed.statics[0];
-    assert_eq!(
-        def.modifications,
-        vec![ContinuousModification::RemoveType {
-            core_type: CoreType::Creature
-        }]
-    );
-    assert!(
-        matches!(def.condition, Some(StaticCondition::Not { .. })),
-        "{:?}",
-        def.condition
-    );
-}
-
-/// CR 406.3: "exile a card from your hand face down. You may look at that card
-/// for as long as it remains exiled" nests a look on the face-down move for the
-/// ability's controller, with no swallowed-clause warning; the same move face
-/// up takes no look.
-#[test]
-fn face_down_hand_exile_takes_the_look_clause() {
-    let look = " You may look at that card for as long as it remains exiled.";
-    let parsed = parse_oracle_text(
-        &format!("{{T}}: Draw a card, then exile a card from your hand face down.{look}"),
-        "X",
-        &[],
-        &["Creature".to_string()],
-        &[],
-    );
-    assert!(
-        parsed
-            .parse_warnings
-            .iter()
-            .all(|warning| !matches!(warning, OracleDiagnostic::SwallowedClause { .. })),
-        "{:?}",
-        parsed.parse_warnings
-    );
-    let exile = parsed.abilities[0]
-        .sub_ability
-        .as_deref()
-        .expect("the exile follows the draw");
-    assert!(
-        matches!(
-            &*exile.effect,
-            Effect::ChangeZone {
-                destination: Zone::Exile,
-                ..
-            }
-        ),
-        "{:?}",
-        exile.effect
-    );
-    let conceal = exile.sub_ability.as_deref().expect("the look nests a sub");
-    assert!(
-        matches!(
-            &*conceal.effect,
-            Effect::HideawayConceal {
-                grantee: Some(PermissionGrantee::AbilityController),
-                ..
-            }
-        ),
-        "{:?}",
-        conceal.effect
-    );
-    let face_up = parse_oracle_text(
-        &format!("{{T}}: Draw a card, then exile a card from your hand.{look}"),
-        "X",
-        &[],
-        &["Creature".to_string()],
-        &[],
-    );
-    assert!(!format!("{:?}", face_up.abilities).contains("HideawayConceal"));
-}
-
-/// CR 601.2a + CR 305.1 + CR 118.9: "Once during each of your turns, you may
-/// play a land or cast a spell from among the cards exiled with ~ without
-/// paying its mana cost" is a once-per-turn, your-turn-only, free play
-/// permission over the source's lifetime exile pool.
-#[test]
-fn once_per_turn_free_play_from_cards_exiled_with_self() {
-    let parsed = parse_oracle_text(
-        "Once during each of your turns, you may play a land or cast a spell from among the cards exiled with this permanent without paying its mana cost.",
-        "Hauken's Insight",
-        &[],
-        &["Enchantment".to_string()],
-        &[],
-    );
-    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
-    assert!(
-        matches!(
-            parsed.statics[0].mode,
-            StaticMode::ExileCastPermission {
-                frequency: CastFrequency::OncePerTurn,
-                play_mode: CardPlayMode::Play,
-                cost: crate::types::statics::ExileCastCost::WithoutPayingManaCost,
-                pool: crate::types::statics::ExileCardPool::Persistent,
-                timing: crate::types::statics::ExileCastTiming::YourTurnOnly,
-                ..
-            }
-        ),
-        "{:?}",
-        parsed.statics[0].mode
-    );
-}
-
-/// CR 400.7i + CR 601.2a: "You may cast spells from among those cards for as
-/// long as they remain exiled" after an exile grants a lasting cast permission
-/// over the exiled set; without the exile-lifetime window the bare "those
-/// cards" is left to the inline cast grammar.
-#[test]
-fn cast_from_among_those_cards_needs_the_exile_lifetime() {
-    let body = first_trigger_body(
-        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards for as long as they remain exiled.",
-    );
-    let grant = body.sub_ability.as_deref().expect("grant");
-    assert!(
-        matches!(
-            &*grant.effect,
-            Effect::GrantCastingPermission {
-                permission: CastingPermission::PlayFromExile {
-                    mode: CardPlayMode::Cast,
-                    ..
-                },
-                target: TargetFilter::TrackedSet { .. },
-                ..
-            }
-        ),
-        "{:?}",
-        grant.effect
-    );
-    let inline = first_trigger_body(
-        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards.",
-    );
-    let sub = inline.sub_ability.as_deref().expect("cast");
-    assert!(
-        matches!(&*sub.effect, Effect::CastFromZone { .. }),
-        "{:?}",
-        sub.effect
     );
 }
