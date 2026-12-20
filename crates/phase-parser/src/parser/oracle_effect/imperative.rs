@@ -16434,6 +16434,24 @@ fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
     .parse(i)
 }
 
+/// CR 107.1c + CR 107.14: "one or more {E}" — the player-chosen energy amount
+/// with a floor of 1 (`ClampMin { Variable "X", 1 }`), so choosing to pay
+/// can never pay nothing (Aether Refinery, Pia Nalaar, Territorial Aetherkite).
+fn parse_one_or_more_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
+    map(preceded(tag("one or more "), tag("{e}")), |_| {
+        PayResidueCost {
+            cost: AbilityCost::PayEnergy {
+                amount: QuantityExpr::ClampMin {
+                    inner: Box::new(any_amount_variable_x()),
+                    minimum: 1,
+                },
+            },
+            scale: None,
+        }
+    })
+    .parse(i)
+}
+
 /// CR 118.1 + CR 119.4 + CR 107.1c: parse the residue after a `pay ` prefix
 /// into a [`PayResidueCost`] — mana+life combos, `pay <amount> life`,
 /// any-amount energy/life/mana/mana-symbol payments
@@ -16480,8 +16498,11 @@ pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayR
             scale: None,
         });
     }
-    // CR 107.1c + CR 107.3f + CR 118.1: "pay any amount of <life|mana|{E}|mana symbols>".
-    if let Ok((_, residue)) = parse_any_amount_of_payment(rest) {
+    // CR 107.1c + CR 107.3f + CR 118.1: "pay any amount of <life|mana|{E}|mana symbols>"
+    // and "pay one or more {E}".
+    if let Ok((_, residue)) =
+        alt((parse_any_amount_of_payment, parse_one_or_more_payment)).parse(rest)
+    {
         return Some(residue);
     }
     // "pay an amount of {e} equal to ..." → dynamic energy payment.
@@ -38145,22 +38166,27 @@ mod tests {
         ));
     }
 
-    /// PR #10008 round 2 (B3): "pay one or more {E}" is DELIBERATELY declined
-    /// (an honest `unparsed_verb_arguments` downstream) rather than reduced to
-    /// a fixed payment. The five corpus cards carrying the range — Aether
+    /// CR 107.1c + CR 107.14: "pay one or more {E}" is the player-chosen
+    /// energy amount with a floor of 1 — `ClampMin { Variable "X", 1 }`, which
+    /// `pay::resolve` turns into a `PayAmountChoice` whose `min` is 1 (Aether
     /// Refinery, Localized Destruction, Pia Nalaar Chief Mechanic, Rampaging
-    /// Aetherhood, Territorial Aetherkite — all read "you may pay one or more
-    /// {E}. If/When you do, <X is the amount paid>", a min-1 variable payment
-    /// needing prompt-min machinery the engine does not have yet; the old
-    /// `parse_number` rest-discard silently stamped fixed 1, which was wrong.
-    /// The reach-guard pins the neighboring forms so the decline is proven
-    /// deliberate, not a broken extractor.
+    /// Aetherhood, Territorial Aetherkite). It is never reduced to a fixed 1.
+    /// The reach-guard pins the neighboring forms.
     #[test]
-    fn one_or_more_energy_range_declines_while_neighbors_parse() {
+    fn one_or_more_energy_range_is_a_floored_variable_while_neighbors_parse() {
         assert_eq!(
-            parse_pay_residue_cost("one or more {e}", "one or more {E}"),
-            None,
-            "the min-1 range declines honestly instead of reducing to fixed 1"
+            parse_pay_residue_cost("one or more {e}", "one or more {E}").map(|r| r.cost),
+            Some(AbilityCost::PayEnergy {
+                amount: QuantityExpr::ClampMin {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Variable {
+                            name: "X".to_string()
+                        }
+                    }),
+                    minimum: 1,
+                }
+            }),
+            "the min-1 range keeps the chosen amount with its floor"
         );
         // Reach-guard: the neighboring energy forms still parse.
         assert_eq!(

@@ -18686,6 +18686,19 @@ pub fn is_pay_any_amount(amount: &QuantityExpr) -> bool {
     )
 }
 
+/// CR 107.1c + CR 107.14: the lowest amount a player-chosen payment allows.
+/// "Pay any amount of …" is the bare `Variable "X"` (floor 0); "pay one or more
+/// …" is that X under `ClampMin { minimum: 1 }` — the chosen amount can't be
+/// below the clamp. `None` for every amount that is not chosen at payment.
+pub fn pay_any_amount_floor(amount: &QuantityExpr) -> Option<u32> {
+    match amount {
+        QuantityExpr::ClampMin { inner, minimum } if is_pay_any_amount(inner) => {
+            u32::try_from(*minimum).ok()
+        }
+        _ => is_pay_any_amount(amount).then_some(0),
+    }
+}
+
 /// CR 107: Back-compatible `Deserialize` for [`QuantityExpr`]. Accepts BOTH the
 /// canonical tagged form (`{"type":"Fixed","value":2}`) and the legacy bare
 /// integer (`2`, `-1`) that pre-`QuantityExpr` card-data.json and committed

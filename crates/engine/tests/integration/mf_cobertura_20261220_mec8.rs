@@ -1,0 +1,383 @@
+//! Cobertura do motor, bloco mec8 (sessão manual de 20/12/2026): área de mana
+//! e custos. Cada correção tem um teste que joga a carta e um caso de controle.
+#![allow(dead_code, unused_imports)]
+
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
+use engine::types::game_state::{GameState, WaitingFor};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+use engine::types::zones::Zone;
+
+// ── "pay one or more {E}" ───────────────────────────────────────────────────
+
+fn colorless() -> ManaUnit {
+    ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![])
+}
+
+fn energy(state: &GameState, player: PlayerId) -> u32 {
+    state.players[player.0 as usize].energy
+}
+
+fn set_energy(runner: &mut GameRunner, player: PlayerId, amount: u32) {
+    runner.state_mut().players[player.0 as usize].energy = amount;
+}
+
+fn library(s: &mut GameScenario) {
+    let cards: Vec<&str> = vec!["Island"; 10];
+    s.with_library_top(P0, &cards);
+    s.with_library_top(P1, &cards);
+}
+
+/// Responde os prompts de uma resolução: "you may" aceita quando `pay` é
+/// `Some`, o valor de energia é `pay`, e a pilha é resolvida até esvaziar.
+/// Devolve o (min, max) do prompt de pagamento, se apareceu.
+fn settle(runner: &mut GameRunner, pay: Option<u32>) -> Option<(u32, u32)> {
+    let mut offered = None;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalEffect {
+                        accept: pay.is_some(),
+                    })
+                    .expect("answer the optional");
+            }
+            WaitingFor::PayAmountChoice { min, max, .. } => {
+                offered = Some((min, max));
+                runner
+                    .act(GameAction::SubmitPayAmount {
+                        amount: pay.expect("payment prompt only after accepting"),
+                    })
+                    .expect("submit the energy payment");
+            }
+            WaitingFor::Priority { .. } if !runner.state().stack.is_empty() => {
+                runner.pass_both_players();
+            }
+            _ => break,
+        }
+    }
+    offered
+}
+
+fn pump(mana: u32) -> Vec<ManaUnit> {
+    (0..mana).map(|_| colorless()).collect()
+}
+
+const LOCALIZED_DESTRUCTION: &str = "You get {E} (an energy counter), then you may pay one or more {E}. If you do, each creature you control with power equal to the amount of {E} paid this way gains indestructible until end of turn.\nDestroy all creatures.";
+
+struct DestructionBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    one: ObjectId,
+    two: ObjectId,
+    three: ObjectId,
+    theirs_two: ObjectId,
+}
+
+fn destruction_board() -> DestructionBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Localized Destruction", false, LOCALIZED_DESTRUCTION)
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    s.with_mana_pool(P0, pump(2));
+    let one = s.add_creature(P0, "One", 1, 1).id();
+    let two = s.add_creature(P0, "Two", 2, 2).id();
+    let three = s.add_creature(P0, "Three", 3, 3).id();
+    let theirs_two = s.add_creature(P1, "Their Two", 2, 2).id();
+    let mut runner = s.build();
+    set_energy(&mut runner, P0, 1);
+    DestructionBoard {
+        runner,
+        spell,
+        one,
+        two,
+        three,
+        theirs_two,
+    }
+}
+
+fn on_battlefield(state: &GameState, id: ObjectId) -> bool {
+    state
+        .objects
+        .get(&id)
+        .is_some_and(|o| o.zone == Zone::Battlefield)
+}
+
+#[test]
+fn localized_destruction_saves_only_your_creatures_with_power_equal_to_the_energy_paid() {
+    let mut b = destruction_board();
+    b.runner
+        .act(GameAction::CastSpell {
+            object_id: b.spell,
+            card_id: b.runner.state().objects[&b.spell].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    let offered = settle(&mut b.runner, Some(2));
+    // CR 107.1c: "one or more" oferece 1..=2 (1 que tinha + 1 que ganhou).
+    assert_eq!(offered, Some((1, 2)));
+    let st = b.runner.state();
+    assert_eq!(energy(st, P0), 0);
+    assert!(
+        on_battlefield(st, b.two),
+        "power 2 = 2 paid: indestructible"
+    );
+    assert!(!on_battlefield(st, b.one));
+    assert!(!on_battlefield(st, b.three));
+    assert!(
+        !on_battlefield(st, b.theirs_two),
+        "only creatures you control"
+    );
+}
+
+#[test]
+fn localized_destruction_declined_destroys_everything() {
+    let mut b = destruction_board();
+    b.runner
+        .act(GameAction::CastSpell {
+            object_id: b.spell,
+            card_id: b.runner.state().objects[&b.spell].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    assert_eq!(settle(&mut b.runner, None), None);
+    let st = b.runner.state();
+    assert_eq!(energy(st, P0), 2);
+    for id in [b.one, b.two, b.three, b.theirs_two] {
+        assert!(!on_battlefield(st, id));
+    }
+}
+
+#[test]
+fn paying_zero_is_not_one_or_more() {
+    let mut b = destruction_board();
+    b.runner
+        .act(GameAction::CastSpell {
+            object_id: b.spell,
+            card_id: b.runner.state().objects[&b.spell].card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    for _ in 0..10 {
+        match b.runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                b.runner
+                    .act(GameAction::DecideOptionalEffect { accept: true })
+                    .unwrap();
+            }
+            WaitingFor::PayAmountChoice { .. } => break,
+            WaitingFor::Priority { .. } => b.runner.pass_both_players(),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert!(b
+        .runner
+        .act(GameAction::SubmitPayAmount { amount: 0 })
+        .is_err());
+}
+
+const AETHER_REFINERY: &str = "If you would get one or more {E} (energy counters), you get twice that many {E} instead.\n{T}: You get {E}, then you may pay one or more {E}. If you do, create an X/X black Aetherborn creature token, where X is the amount of {E} paid this way.";
+
+fn aetherborn(state: &GameState) -> Vec<(i32, i32)> {
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|o| o.name == "Aetherborn")
+        .map(|o| (o.power.unwrap_or(0), o.toughness.unwrap_or(0)))
+        .collect()
+}
+
+fn refinery_board() -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s);
+    let refinery = s
+        .add_creature_from_oracle(P0, "Aether Refinery", 0, 0, AETHER_REFINERY)
+        .as_artifact()
+        .id();
+    let runner = s.build();
+    (runner, refinery)
+}
+
+#[test]
+fn aether_refinery_doubles_energy_and_makes_an_aetherborn_of_the_paid_size() {
+    let (mut runner, refinery) = refinery_board();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: refinery,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate");
+    let offered = settle(&mut runner, Some(2));
+    // CR 614.1a: o {E} da habilidade vira {E}{E} pela substituição.
+    assert_eq!(offered, Some((1, 2)));
+    assert_eq!(energy(runner.state(), P0), 0);
+    assert_eq!(aetherborn(runner.state()), vec![(2, 2)]);
+}
+
+#[test]
+fn aether_refinery_declined_keeps_the_doubled_energy() {
+    let (mut runner, refinery) = refinery_board();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: refinery,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate");
+    assert_eq!(settle(&mut runner, None), None);
+    assert_eq!(energy(runner.state(), P0), 2);
+    assert!(aetherborn(runner.state()).is_empty());
+}
+
+const TERRITORIAL_AETHERKITE: &str = "Flying, haste\nWhen this creature enters, you get {E}{E} (two energy counters). Then you may pay one or more {E}. When you do, this creature deals that much damage to each other creature.";
+
+fn aetherkite_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s);
+    let kite = s
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Territorial Aetherkite",
+            6,
+            5,
+            TERRITORIAL_AETHERKITE,
+        )
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    s.with_mana_pool(P0, pump(2));
+    let small = s.add_creature(P1, "Small", 1, 1).id();
+    let big = s.add_creature(P1, "Big", 3, 3).id();
+    (s.build(), kite, small, big)
+}
+
+#[test]
+fn territorial_aetherkite_deals_the_energy_paid_to_each_other_creature() {
+    let (mut runner, kite, small, big) = aetherkite_board();
+    let card_id = runner.state().objects[&kite].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kite,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    let offered = settle(&mut runner, Some(2));
+    assert_eq!(offered, Some((1, 2)));
+    let st = runner.state();
+    assert!(!on_battlefield(st, small));
+    assert!(on_battlefield(st, big));
+    assert_eq!(st.objects[&big].damage_marked, 2);
+    assert_eq!(st.objects[&kite].damage_marked, 0, "each OTHER creature");
+}
+
+#[test]
+fn territorial_aetherkite_declined_deals_no_damage() {
+    let (mut runner, kite, small, _) = aetherkite_board();
+    let card_id = runner.state().objects[&kite].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: kite,
+            card_id,
+            targets: vec![],
+            payment_mode: Default::default(),
+        })
+        .expect("cast");
+    assert_eq!(settle(&mut runner, None), None);
+    assert!(on_battlefield(runner.state(), small));
+    assert_eq!(energy(runner.state(), P0), 2);
+}
+
+const RAMPAGING_AETHERHOOD: &str = "Trample, ward {2}\nAt the beginning of your upkeep, you get an amount of {E} (energy counters) equal to this creature's power. Then you may pay one or more {E}. If you do, put that many +1/+1 counters on this creature.";
+
+fn hydra_board() -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Untap);
+    library(&mut s);
+    let hydra = s
+        .add_creature_from_oracle(P0, "Rampaging Aetherhood", 4, 4, RAMPAGING_AETHERHOOD)
+        .id();
+    (s.build(), hydra)
+}
+
+fn plus_counters(state: &GameState, id: ObjectId) -> u32 {
+    state.objects[&id]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn rampaging_aetherhood_turns_paid_energy_into_counters() {
+    let (mut runner, hydra) = hydra_board();
+    runner.advance_to_upkeep();
+    let offered = settle(&mut runner, Some(3));
+    assert_eq!(offered, Some((1, 4)), "power 4 gives four energy");
+    assert_eq!(plus_counters(runner.state(), hydra), 3);
+    assert_eq!(energy(runner.state(), P0), 1);
+}
+
+#[test]
+fn rampaging_aetherhood_declined_keeps_the_energy() {
+    let (mut runner, hydra) = hydra_board();
+    runner.advance_to_upkeep();
+    assert_eq!(settle(&mut runner, None), None);
+    assert_eq!(plus_counters(runner.state(), hydra), 0);
+    assert_eq!(energy(runner.state(), P0), 4);
+}
+
+const PIA_NALAAR: &str = "Whenever one or more artifact creatures you control deal combat damage to a player, you get {E}{E} (two energy counters).\nAt the beginning of your end step, you may pay one or more {E}. If you do, create an X/X colorless Vehicle artifact token named Nalaar Aetherjet with flying and crew 2, where X is the amount of {E} paid this way.";
+
+fn aetherjets(state: &GameState) -> Vec<(i32, i32)> {
+    state
+        .battlefield
+        .iter()
+        .filter_map(|id| state.objects.get(id))
+        .filter(|o| o.name == "Nalaar Aetherjet")
+        .map(|o| (o.power.unwrap_or(0), o.toughness.unwrap_or(0)))
+        .collect()
+}
+
+fn pia_board(start_energy: u32) -> GameRunner {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    library(&mut s);
+    s.add_creature_from_oracle(P0, "Pia Nalaar, Chief Mechanic", 2, 4, PIA_NALAAR);
+    let mut runner = s.build();
+    set_energy(&mut runner, P0, start_energy);
+    runner
+}
+
+#[test]
+fn pia_nalaar_end_step_makes_an_aetherjet_of_the_paid_size() {
+    let mut runner = pia_board(3);
+    runner.advance_to_end_step();
+    let offered = settle(&mut runner, Some(3));
+    assert_eq!(offered, Some((1, 3)));
+    assert_eq!(aetherjets(runner.state()), vec![(3, 3)]);
+    assert_eq!(energy(runner.state(), P0), 0);
+}
+
+#[test]
+fn pia_nalaar_without_energy_makes_nothing() {
+    // Controle: sem {E} não há como pagar "one or more"; nenhuma ficha 0/0.
+    let mut runner = pia_board(0);
+    runner.advance_to_end_step();
+    settle(&mut runner, Some(1));
+    assert!(aetherjets(runner.state()).is_empty());
+}
