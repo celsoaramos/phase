@@ -3550,7 +3550,7 @@ pub(super) fn subject_player_antecedent(subject: &SubjectPhraseAst) -> Option<Co
         TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => match tf.controller.as_ref()? {
             // "target creature you control": the caster is not a third-person
             // "that player" / "they" antecedent, so the subject seeds nothing.
-            ControllerRef::You => None,
+            ControllerRef::You | ControllerRef::YourTeam => None,
             // "target creature an opponent controls": the targeted object's
             // controller.
             ControllerRef::Opponent => Some(ControllerRef::ParentTargetController),
@@ -3998,6 +3998,24 @@ fn parse_subject_application_for(
         return Some(SubjectApplication {
             affected: filter,
             target: None,
+            multi_target: None,
+            inherits_parent: false,
+            is_optional: false,
+            player_anaphor: None,
+        });
+    }
+
+    // CR 701.47c + CR 608.2c: "the Army you amassed <verb>s …" (Widespread
+    // Brutality) names the Army the current amass instruction chose — a
+    // resolution-local referent like the `TriggeringSource` anaphor, never an
+    // announced target.
+    if all_consuming(crate::parser::oracle_target::parse_amassed_army_phrase)
+        .parse(lower.as_str())
+        .is_ok()
+    {
+        return Some(SubjectApplication {
+            affected: TargetFilter::AmassedArmy,
+            target: Some(TargetFilter::AmassedArmy),
             multi_target: None,
             inherits_parent: false,
             is_optional: false,
@@ -4633,6 +4651,16 @@ fn parse_subject_application_for(
                 PlayerSubjectAnaphor::AttackingPlayer,
             ),
             tag("the attacking player"),
+        ),
+        // CR 506.2: the article is optional ("attacking player loses that much
+        // life", Souls of the Faultless).
+        value(
+            (
+                "attacking player",
+                false,
+                PlayerSubjectAnaphor::AttackingPlayer,
+            ),
+            tag("attacking player"),
         ),
         value(
             ("that player", false, PlayerSubjectAnaphor::Player),
@@ -5875,7 +5903,8 @@ fn relative_player_scope_anaphor_filter(ctx: &ParseContext) -> Option<TargetFilt
         // refers to the chosen player — a player-only `Typed` filter carrying the
         // chosen scope (Gluntch's "choose a player. They put two +1/+1 counters …").
         scope @ ControllerRef::ChosenPlayer { .. } => chosen_player_anaphor_filter(Some(scope)),
-        ControllerRef::You
+        ControllerRef::YourTeam
+        | ControllerRef::You
         | ControllerRef::Opponent
         | ControllerRef::TargetOpponent
         | ControllerRef::EventTargetController
@@ -10701,7 +10730,9 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             // subject on a DamageReceived trigger (Contested Game Ball) — the
             // controller of the creature that dealt combat damage. Longest-match
             // before the bare "the player " arm.
-            value((), tag("the attacking player ")),
+            // The article is optional (Souls of the Faultless: "attacking
+            // player loses that much life").
+            value((), (opt(tag("the ")), tag("attacking player "))),
             value((), tag("the player ")),
             value((), tag("the owner of ")),
             // CR 102.2 + CR 608.2c: "the opponent with/who has the most

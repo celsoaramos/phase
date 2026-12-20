@@ -8414,6 +8414,15 @@ pub(super) fn parse_for_each_player_exile_controlled(
     Some(clause)
 }
 
+/// Recognizer for [`parse_for_each_player_exile_controlled`], probed on a
+/// throwaway context. The `for each` repeat peels consult it so the untargeted
+/// per-player choice keeps its population instead of becoming a repeat count
+/// (the printed-`target` form is not claimed and reaches the target fanout).
+pub(super) fn is_for_each_player_exile_controlled(lower: &str) -> bool {
+    let mut probe = ParseContext::default();
+    parse_for_each_player_exile_controlled(lower, &mut probe).is_some()
+}
+
 /// CR 608.2c: an "exile a card from each graveyard" sentence with a qualifier
 /// [`parse_exile_one_card_from_each_graveyard`] doesn't model.
 pub(super) const PER_GRAVEYARD_EXILE_QUALIFIER_GAP: &str = "per_graveyard_exile_qualifier";
@@ -14804,7 +14813,9 @@ fn filter_targets_stack(filter: &TargetFilter) -> bool {
 /// "<quantity> cards from <possessive graveyard>". The complete noun,
 /// connective, possessor, and zone phrase remains for `parse_target_with_ctx`,
 /// the target grammar's single authority. `"that many"` preserves the dynamic
-/// event-context amount; a number word becomes `Fixed`.
+/// event-context amount; a number word becomes `Fixed`. A singular "a card"
+/// also binds here, but the counted caller requires a "for each" multiplier
+/// for it.
 fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityExpr, &'a str)> {
     nom_on_lower(text, lower, |input| {
         let (input, quantity) = alt((
@@ -14820,7 +14831,7 @@ fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityE
         ))
         .parse(input)?;
         let (input, _) = space1.parse(input)?;
-        let (input, _) = peek(tag("cards")).parse(input)?;
+        let (input, _) = peek(alt((tag("cards"), tag("card")))).parse(input)?;
         Ok((input, quantity))
     })
 }
@@ -15739,11 +15750,35 @@ pub(super) fn parse_exile_ast(
             &target,
             TargetFilter::Typed(filter) if filter.type_filters == vec![TypeFilter::Card]
         );
-        if is_card_filter && terminal_punctuation_only(remainder) {
+        // CR 107.1 + CR 608.2c: "exile a card from your graveyard for each 1
+        // damage prevented this way" (Immortal Coil) scales the printed count
+        // by the trailing "for each" clause. A singular "a card" with no
+        // multiplier is the plain single exile, which other arms own.
+        let multiplied = match (
+            &count,
+            super::lower::parse_for_each_multiplier_prefix(remainder),
+        ) {
+            (QuantityExpr::Fixed { .. }, Some(per_each)) => Some(
+                crate::parser::oracle_ir::ast::replace_fixed_quantity(count.clone(), per_each),
+            ),
+            _ => None,
+        };
+        let target_lower = target_text.to_lowercase();
+        let plural_noun = tag::<_, _, OracleError<'_>>("cards")
+            .parse(target_lower.as_str())
+            .is_ok();
+        let (count, counted) = match multiplied {
+            Some(scaled) => (scaled, true),
+            None => (count, plural_noun && terminal_punctuation_only(remainder)),
+        };
+        if is_card_filter && counted {
             if let Some(origin @ (Zone::Graveyard | Zone::Hand)) = target.extract_in_zone() {
                 // CR 608.2c: mirror of the Entry-35 return-verb guard — a "this
                 // way" the filter doesn't bind must refuse, not sweep.
-                if super::target_span_dropped_this_way_anaphor(target_text, &target) {
+                // Only the target span: a "for each … this way" multiplier
+                // tail is the count, not the target's anaphor.
+                let target_span = &target_text[..target_text.len() - remainder.len()];
+                if super::target_span_dropped_this_way_anaphor(target_span, &target) {
                     return None;
                 }
                 return Some(ZoneCounterImperativeAst::Exile {
@@ -20282,6 +20317,18 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         }
     }
 
+    // CR 107.1: a trailing "for each <clause>" multiplier scales the count
+    // ("give each player a rad counter for each +1/+1 counter removed this
+    // way" — Bloatfly Swarm). The shared multiplier authority must read the
+    // whole tail, or the clause declines.
+    let (rest, per_each) = match take_until::<_, _, OracleError<'_>>(" for each ").parse(rest) {
+        Ok((tail, base)) => (
+            base,
+            Some(super::lower::parse_for_each_multiplier_prefix(tail)?),
+        ),
+        Err(_) => (rest, None),
+    };
+
     // Must end with "counter" or "counters"
     let (before_counter, plural) = if let Some(s) = rest.strip_suffix(" counters") {
         (s, true)
@@ -20342,6 +20389,16 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         .ok()?;
 
     let _ = plural; // plural is just grammatical, doesn't affect semantics
+
+    // The multiplier scales a printed literal count only; a dynamic base with
+    // a "for each" tail is not a printed shape this branch can carry.
+    let count = match (count, per_each) {
+        (count @ QuantityExpr::Fixed { .. }, Some(per_each)) => {
+            crate::parser::oracle_ir::ast::replace_fixed_quantity(count, per_each)
+        }
+        (_, Some(_)) => return None,
+        (count, None) => count,
+    };
     Some(ImperativeFamilyAst::GivePlayerCounter {
         counter_kind: kind,
         count,
@@ -23461,7 +23518,8 @@ pub(super) fn try_parse_attack_if_able(
         // carries one, and the parse must not fail for it.
         None
         | Some(
-            ControllerRef::You
+            ControllerRef::YourTeam
+            | ControllerRef::You
             | ControllerRef::Opponent
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
@@ -26354,6 +26412,53 @@ mod tests {
     }
 
     #[test]
+    fn counted_graveyard_exile_scales_by_a_for_each_clause() {
+        use crate::types::ability::{QuantityExpr, QuantityRef};
+        assert_eq!(
+            crate::parser::oracle_quantity::parse_for_each_clause_expr(
+                "1 damage prevented this way"
+            ),
+            Some(QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            })
+        );
+        // Immortal Coil: one card per prevented damage.
+        let input = "exile a card from your graveyard for each 1 damage prevented this way";
+        let lower = input.to_lowercase();
+        let result = parse_zone_counter_ast(input, &lower, &mut ParseContext::default())
+            .map(|result| result.expect("complete zone/counter clause"));
+        let Some(ZoneCounterImperativeAst::Exile {
+            origin: Some(Zone::Graveyard),
+            multi_target: Some(spec),
+            ..
+        }) = result
+        else {
+            panic!("{input}: expected a counted graveyard exile, got {result:?}");
+        };
+        assert_eq!(
+            spec.min,
+            QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount
+            }
+        );
+        // A singular "a card" with no multiplier is not this counted arm.
+        let input = "exile a card from your graveyard";
+        let lower = input.to_lowercase();
+        let result = parse_zone_counter_ast(input, &lower, &mut ParseContext::default())
+            .map(|result| result.expect("complete zone/counter clause"));
+        assert!(
+            !matches!(
+                result,
+                Some(ZoneCounterImperativeAst::Exile {
+                    multi_target: Some(_),
+                    ..
+                })
+            ),
+            "got {result:?}"
+        );
+    }
+
+    #[test]
     fn parse_exile_from_hand_with_dynamic_counter_suffix() {
         use crate::types::ability::{ObjectScope, QuantityExpr, QuantityRef, TypeFilter};
         use crate::types::counter::CounterType;
@@ -28422,6 +28527,35 @@ mod tests {
             }
             other => panic!("Expected GivePlayerCounter, got {other:?}"),
         }
+    }
+
+    /// CR 107.1 + CR 122.1: a trailing "for each" multiplier scales a printed
+    /// player-counter count; a tail the shared multiplier grammar can't read
+    /// declines the clause instead of dropping the multiplier.
+    #[test]
+    fn player_counter_for_each_multiplier_scales_the_count() {
+        match try_parse_player_counter("get a rad counter for each +1/+1 counter removed this way")
+        {
+            Some(ImperativeFamilyAst::GivePlayerCounter {
+                counter_kind: PlayerCounterKind::Rad,
+                count:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::PreviousEffectAmount { .. },
+                    },
+            }) => {}
+            other => panic!("expected a per-removed-counter rad grant, got {other:?}"),
+        }
+        match try_parse_player_counter("gets two poison counters for each creature you control") {
+            Some(ImperativeFamilyAst::GivePlayerCounter {
+                counter_kind: PlayerCounterKind::Poison,
+                count: QuantityExpr::Multiply { factor: 2, .. },
+            }) => {}
+            other => panic!("expected a doubled per-creature poison grant, got {other:?}"),
+        }
+        assert!(try_parse_player_counter("get a rad counter for each glorp of the zorp").is_none());
+        assert!(
+            try_parse_player_counter("get x rad counters for each creature you control").is_none()
+        );
     }
 
     #[test]
@@ -36830,7 +36964,15 @@ mod tests {
                 "cards from your graveyard".to_string()
             ))
         );
-        assert_eq!(parse("a card from their graveyard"), None);
+        // A singular count binds here; the counted branch downstream accepts it
+        // only with a "for each" multiplier ("a card ... for each", Immortal Coil).
+        assert_eq!(
+            parse("a card from their graveyard"),
+            Some((
+                QuantityExpr::Fixed { value: 1 },
+                "card from their graveyard".to_string()
+            ))
+        );
         assert_eq!(
             parse("five target cards from an opponent's graveyard"),
             None

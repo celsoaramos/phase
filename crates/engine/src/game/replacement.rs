@@ -9364,6 +9364,10 @@ fn replacement_active_player_matches(
     match active_player_req {
         Some(ControllerRef::You) => state.active_player == controller,
         Some(ControllerRef::Opponent) => state.active_player != controller,
+        // CR 102.4 + CR 805.4: the active player is you or a teammate.
+        Some(ControllerRef::YourTeam) => {
+            crate::game::players::is_on_team_of(state, controller, state.active_player)
+        }
         Some(ControllerRef::ScopedPlayer) => false,
         Some(
             ControllerRef::TargetPlayer
@@ -9651,6 +9655,10 @@ fn evaluate_replacement_condition(
             let turn_ok = match active_player_req {
                 Some(ControllerRef::You) => state.active_player == controller,
                 Some(ControllerRef::Opponent) => state.active_player != controller,
+                // CR 102.4 + CR 805.4: the active player is you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    crate::game::players::is_on_team_of(state, controller, state.active_player)
+                }
                 // CR 109.4: TargetPlayer / TargetOpponent active-player gate is
                 // nonsensical at replacement-check time (no ability context). Fail closed.
                 Some(ControllerRef::ScopedPlayer) => false,
@@ -9711,6 +9719,10 @@ fn evaluate_replacement_condition(
             let turn_ok = match active_player_req {
                 Some(ControllerRef::You) => state.active_player == controller,
                 Some(ControllerRef::Opponent) => state.active_player != controller,
+                // CR 102.4 + CR 805.4: the active player is you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    crate::game::players::is_on_team_of(state, controller, state.active_player)
+                }
                 // CR 109.4: TargetPlayer / TargetOpponent active-player gate is
                 // nonsensical at replacement-check time (no ability context). Fail closed.
                 Some(ControllerRef::ScopedPlayer) => false,
@@ -9919,6 +9931,10 @@ fn evaluate_replacement_condition(
                 // CR 102.3: a teammate is not an opponent.
                 ControllerRef::Opponent => {
                     super::topology::is_opponent(state, controller, event_source_controller)
+                }
+                // CR 102.4: you or a teammate.
+                ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, controller, event_source_controller)
                 }
                 ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
@@ -10229,6 +10245,10 @@ fn apply_state_level_gates(
                 // opponent-scoped redirect is no longer applicable.
                 crate::types::ability::ControllerRef::Opponent => {
                     *owner != source_controller && crate::game::players::is_alive(state, *owner)
+                }
+                // CR 102.4: you or a teammate.
+                crate::types::ability::ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, source_controller, *owner)
                 }
                 crate::types::ability::ControllerRef::ScopedPlayer
                 | crate::types::ability::ControllerRef::TargetPlayer
@@ -11058,6 +11078,10 @@ fn object_replacement_candidate_applies_on_entry_board(
                 // earlier replacement settled under them.
                 crate::types::ability::ControllerRef::Opponent => {
                     *owner != replacement_player && crate::game::players::is_alive(state, *owner)
+                }
+                // CR 102.4: you or a teammate.
+                crate::types::ability::ControllerRef::YourTeam => {
+                    crate::game::players::is_on_team_of(state, replacement_player, *owner)
                 }
                 crate::types::ability::ControllerRef::ScopedPlayer
                 | crate::types::ability::ControllerRef::TargetPlayer

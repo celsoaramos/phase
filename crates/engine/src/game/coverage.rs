@@ -1229,6 +1229,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 let scope_str = match scope {
                     ControllerRef::You => "your",
                     ControllerRef::Opponent => "opponent's",
+                    ControllerRef::YourTeam => "your team's",
                     ControllerRef::ScopedPlayer => "that player's",
                     ControllerRef::TargetPlayer => "target player's",
                     ControllerRef::TargetOpponent => "target opponent's",
@@ -1432,6 +1433,7 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
             let label = match ctrl {
                 ControllerRef::You => "you",
                 ControllerRef::Opponent => "opponent",
+                ControllerRef::YourTeam => "your team",
                 ControllerRef::ScopedPlayer => "scoped player",
                 ControllerRef::TargetPlayer => "target player",
                 ControllerRef::TargetOpponent => "target opponent",
@@ -1519,6 +1521,7 @@ fn fmt_controller(ctrl: &ControllerRef) -> String {
     match ctrl {
         ControllerRef::You => "you control",
         ControllerRef::Opponent => "opponent controls",
+        ControllerRef::YourTeam => "your team controls",
         ControllerRef::ScopedPlayer => "scoped player controls",
         ControllerRef::TargetPlayer => "target player controls",
         ControllerRef::TargetOpponent => "target opponent controls",
@@ -2508,6 +2511,7 @@ fn fmt_damage_source(source: DamageSource) -> String {
         DamageSource::BlockedAttacker => "blocked attacker".into(),
         DamageSource::Referent { .. } => "earlier object".into(),
         DamageSource::EachTarget => "each target".into(),
+        DamageSource::AmassedArmy => "amassed Army".into(),
     }
 }
 
@@ -6030,6 +6034,7 @@ fn fmt_static_condition(cond: &StaticCondition) -> String {
             let endpoint = |scope: &ControllerRef| match scope {
                 ControllerRef::You => "you",
                 ControllerRef::Opponent => "an opponent",
+                ControllerRef::YourTeam => "your team",
                 ControllerRef::ScopedPlayer => "the scoped player",
                 ControllerRef::TargetPlayer | ControllerRef::TargetOpponent => "target player",
                 ControllerRef::ParentTargetController => "the parent target's controller",

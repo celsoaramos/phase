@@ -461,7 +461,9 @@ fn detect_replacement(
     // carrier's own recognized sentence before re-checking for a residual "enters
     // with" marker, mirroring the identical technique the sibling Condition_If
     // detector already uses for this exact carrier shape.
-    if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence) {
+    if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+        || library_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+    {
         return;
     }
     if evidence.any_static_mode(|m| {
@@ -599,6 +601,47 @@ fn enters_with_counter_carrier_is_only_enters_with_marker(
         // allow-noncombinator: swallow detector marker scan on classified text
         !sentence.contains("enters with ") || enters_with_is_trigger_filter(sentence)
     })
+}
+
+/// CR 614.1c + CR 122.6: the top-of-library sibling of
+/// [`enters_with_counter_carrier_is_only_enters_with_marker`] — a
+/// `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` carrier (Mikey &
+/// Don, Party Planners) represents its own "If you cast a creature spell this way,
+/// that creature enters with an additional +1/+1 counter on it" sentence. The
+/// exemption needs exactly one sentence of that shape, and the carrier's rider
+/// must equal the sentence's own reading, printed quality gate included, so a
+/// carrier that dropped the gate never clears the warning. Every other sentence
+/// must still be free of an "enters with" marker.
+fn library_entry_counter_carrier_is_only_enters_with_marker(
+    cleaned: &str,
+    evidence: &UnitEvidence,
+) -> bool {
+    let sentences = crate::parser::oracle_nom::primitives::split_sentence_units(cleaned);
+    let mut riders = sentences.iter().filter_map(|sentence| {
+        crate::parser::oracle_effect::parse_cast_this_way_gated_enters_with_counter(sentence)
+            .map(|(rider, _)| (*sentence, rider))
+    });
+    let (Some((rider_sentence, rider)), None) = (riders.next(), riders.next()) else {
+        return false;
+    };
+    if !evidence.any_static_mode(|mode| {
+        matches!(
+            mode,
+            StaticMode::TopOfLibraryCastPermission {
+                enters_with_counter: Some(carried),
+                ..
+            } if *carried == rider
+        )
+    }) {
+        return false;
+    }
+    sentences
+        .into_iter()
+        .filter(|sentence| *sentence != rider_sentence)
+        .all(|sentence| {
+            // allow-noncombinator: swallow detector marker scan on classified text
+            !sentence.contains("enters with ") || enters_with_is_trigger_filter(sentence)
+        })
 }
 
 /// CR 106.6a + CR 614.1c: a mana unit's "that creature enters with an additional
@@ -10330,6 +10373,11 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
         // below stays at nine — a detector that stops firing here needs a different corpus
         // card, never a shrunken set (the `DamageSubjectConjunction` removal above is
         // the branch's guard stance, not a stop-firing: see its note).
+        // The `Replacement` fixture is Worldheart Phoenix, not the former Mikey & Don
+        // fixture: Mikey & Don's top-of-library rider is now carried as
+        // `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` (CR 614.1c), so it
+        // no longer fires this detector. Worldheart Phoenix's two-counter rider has no
+        // carrier (the cast-this-way rider grammar reads exactly one counter).
         let fixtures: &[(&str, &str, &[&str])] = &[
             ("Protection Racket", "At the beginning of your upkeep, repeat the following process for each opponent in turn order. Reveal the top card of your library. That player may pay life equal to that card's mana value. If they do, exile that card. Otherwise, put it into your hand.", &["Enchantment"]),
             ("Dementia Sliver", "All Slivers have \"{T}: Choose a card name. Target opponent reveals a card at random from their hand. If that card has the chosen name, that player discards it. Activate only during your turn.\"", &["Creature"]),
@@ -10339,7 +10387,7 @@ For              each kind of counter on Blue, Loyal Raptor, each other Dinosaur
             ("The Legend of Yangchen", "(As this Saga enters and after your draw step, add a lore counter.)\nI — Starting with you, each player chooses up to one permanent with mana value 3 or greater from among permanents your opponents control. Exile those permanents.\nII — You may have target opponent draw three cards. If you do, draw three cards.\nIII — Exile this Saga, then return it to the battlefield transformed under your control.", &["Enchantment"]),
             ("Ballot Broker", "While voting, you may vote an additional time. (The votes can be for different choices or for the same choice.)", &["Creature"]),
             ("Unbound Pairing Test", "{U}: Return each creature blocking or blocked by it to its owner's hand.", &["Creature"]),
-            ("Mikey & Don, Party Planners", "Ward {2}\nYou may look at the top card of your library any time.\nYou may play lands and cast Mutant, Ninja, or Turtle spells from the top of your library. If you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.", &["Creature"]),
+            ("Worldheart Phoenix", "Flying\nYou may cast this card from your graveyard by paying {W}{U}{B}{R}{G} rather than paying its mana cost. If you do, it enters with two +1/+1 counters on it.", &["Creature"]),
         ];
 
         let mut observed: BTreeSet<String> = BTreeSet::new();
@@ -17307,15 +17355,14 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
         );
 
         // POSITIVE CONTROL: the same "enters with" marker with NO carrier the parser can
-        // build. `StaticMode::TopOfLibraryCastPermission` has no `enters_with_counter`
-        // field at all (unlike its Graveyard/Exile siblings), so a rider clause
-        // attached to it has nowhere to land and the whole sentence collapses into
-        // the static's `description` with no typed carrier — a MEASURED true
-        // positive, structurally guaranteed to remain unrepresented (not merely an
-        // arm this fix happened to skip). The detector MUST still fire on it, or the
+        // build. `StaticMode::TopOfLibraryCastPermission` carries a single-counter rider
+        // (`PendingEntersCounter` holds one counter of one kind), so a rider that puts
+        // TWO counters has nowhere to land and the whole sentence collapses into the
+        // static's `description` with no typed carrier — the same unrepresented shape
+        // Worldheart Phoenix prints. The detector MUST still fire on it, or the
         // assertions above prove nothing.
         let uncarried = parse_named(
-            "You may cast creature spells from the top of your library. If you cast a spell this way, it enters with a +1/+1 counter on it.",
+            "You may cast creature spells from the top of your library. If you cast a spell this way, it enters with two +1/+1 counters on it.",
             "Probe Prospector",
             &["Creature"],
         );
@@ -17336,7 +17383,7 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
     /// unrepresented clause must not retroactively flag the represented one.
     #[test]
     fn replacement_carrier_acceptance_is_per_clause_not_per_card() {
-        let text = "You may cast this card from your graveyard. If you do, it enters with a finality counter on it.\nYou may cast creature spells from the top of your library. If you cast a spell this way, it enters with a +1/+1 counter on it.";
+        let text = "You may cast this card from your graveyard. If you do, it enters with a finality counter on it.\nYou may cast creature spells from the top of your library. If you cast a spell this way, it enters with two +1/+1 counters on it.";
         let parsed = parse_named(text, "Split-Rider Chimera", &["Creature"]);
 
         let replacement_swallows: Vec<_> = parsed

@@ -25302,6 +25302,31 @@ fn skip_upkeep_step() {
     assert_eq!(def.affected, Some(TargetFilter::Controller));
 }
 
+/// CR 614.1b + CR 614.10: a trailing " if <condition>" gates the skip through
+/// the shared condition authority (Gibbering Descent's hellbent line), the same
+/// reading as the leading "As long as <condition>, skip …" form; an unreadable
+/// condition declines the line instead of skipping unconditionally.
+#[test]
+fn skip_upkeep_step_if_condition_is_gated() {
+    let def = parse_static_line("Skip your upkeep step if you have no cards in hand.").unwrap();
+    assert_eq!(
+        def.mode,
+        StaticMode::SkipStep {
+            step: Phase::Upkeep
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Controller));
+    let leading =
+        parse_static_line("As long as you have no cards in hand, skip your upkeep step.").unwrap();
+    assert!(def.condition.is_some());
+    assert_eq!(def.condition, leading.condition);
+    assert!(
+        parse_static_line("Skip your upkeep step if the moon is full.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::SkipStep { .. })),
+        "an unreadable gate must not become an unconditional skip"
+    );
+}
+
 #[test]
 fn players_skip_their_upkeep_steps() {
     let def = parse_static_line("Players skip their upkeep steps.").unwrap();
@@ -27857,6 +27882,53 @@ fn static_subject_are_supertype_adds_and_removes() {
             .unwrap_or(false),
         "a subtype predicate must not be parsed as a supertype static"
     );
+}
+
+/// CR 205.4b + CR 604.3a(1) + CR 613.1d: a source's own supertype loss is a
+/// Layer-4 static (supertypes are not CDA characteristics), with the contracted
+/// negation "isn't" and an optional trailing "if <condition>" read by the shared
+/// condition authority.
+#[test]
+fn self_supertype_loss_with_trailing_condition() {
+    assert!(crate::parser::oracle_classifier::is_static_pattern(
+        "~ isn't legendary if it's a token."
+    ));
+    let aeve = parse_static_line("~ isn't legendary if it's a token.").unwrap();
+    assert_eq!(aeve.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        aeve.modifications,
+        vec![ContinuousModification::RemoveSupertype {
+            supertype: Supertype::Legendary
+        }]
+    );
+    let Some(StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(ref tf),
+    }) = aeve.condition
+    else {
+        panic!(
+            "expected an 'it's a token' recipient gate, got {:?}",
+            aeve.condition
+        );
+    };
+    assert_eq!(tf.properties, vec![FilterProp::Token]);
+
+    // The unconditional contracted form keeps no condition.
+    let bare = parse_static_line("~ isn't snow.").unwrap();
+    assert_eq!(
+        bare.modifications,
+        vec![ContinuousModification::RemoveSupertype {
+            supertype: Supertype::Snow
+        }]
+    );
+    assert_eq!(bare.condition, None);
+
+    // A trailing tail the condition authority can't read leaves the line unclaimed.
+    assert!(parse_static_line("~ isn't legendary if blorp.")
+        .map(|d| !d
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::RemoveSupertype { .. })))
+        .unwrap_or(true));
 }
 
 #[test]
@@ -31908,6 +31980,41 @@ fn cant_be_activated_compound_aura_with_cant_crew_and_activation_clause() {
     assert!(defs
         .iter()
         .all(|def| def.affected == Some(expected_affected.clone())));
+}
+
+/// CR 608.2c + CR 605.1a: the same Aura printed as two sentences — "Its" in the
+/// second names the enchanted permanent, and "unless they're mana abilities"
+/// is the exemption, never a gate. The self-reference sentence alone keeps
+/// naming the source.
+#[test]
+fn cant_be_activated_second_sentence_its_names_the_enchanted_permanent() {
+    let defs = parse_static_line_multi(
+        "Enchanted permanent can't attack, block, or crew Vehicles. Its activated abilities can't be activated unless they're mana abilities.",
+    );
+    let expected_affected =
+        TargetFilter::Typed(TypedFilter::permanent().properties(vec![FilterProp::EnchantedBy]));
+    let cant_be_activated = defs
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::CantBeActivated { .. }))
+        .expect("the second sentence should emit CantBeActivated");
+    assert_eq!(
+        cant_be_activated.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::AllPlayers,
+            source_filter: expected_affected.clone(),
+            exemption: ActivationExemption::ManaAbilities,
+            kind: None,
+        }
+    );
+    assert_eq!(cant_be_activated.affected, Some(expected_affected));
+    assert_eq!(cant_be_activated.condition, None);
+
+    let alone = parse_static_line(
+        "Its activated abilities can't be activated unless they're mana abilities.",
+    )
+    .expect("the self-reference form parses");
+    assert_eq!(alone.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(alone.condition, None);
 }
 
 #[test]
@@ -38159,6 +38266,7 @@ fn top_of_library_frequency_display_roundtrip() {
         frequency: CastFrequency::Unlimited,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -38167,6 +38275,7 @@ fn top_of_library_frequency_display_roundtrip() {
         frequency: CastFrequency::OncePerTurn,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -38280,8 +38389,9 @@ fn top_of_library_permission_carries_gains_rider() {
 
 /// CR 614.1c / CR 601.3b / CR 603.2 + CR 118.9: the class siblings whose
 /// "this way" riders are NOT gains riders keep their current lowering: no gains
-/// rider is attached (Mikey & Don's enters-with counter, Elsha's flash timing),
-/// and Bolas's Citadel keeps its alternative cost. Galea's "When you cast an
+/// rider is attached (Mikey & Don's enters-with counter, carried instead as the
+/// permission's entry-counter rider; Elsha's flash timing), and Bolas's Citadel
+/// keeps its alternative cost. Galea's "When you cast an
 /// Equipment spell this way, it gains …" IS a gains rider (see
 /// `galea_cast_this_way_rider_grants_the_attach_trigger`).
 #[test]
@@ -38338,18 +38448,37 @@ fn top_of_library_non_gains_riders_stay_unclaimed() {
             name == "Bolas's Citadel",
             "only Bolas's Citadel carries the alternative-cost rider ({name})"
         );
+        // CR 614.1c + CR 122.6 + CR 608.2c: Mikey & Don's counter rider is carried
+        // on the permission with its "creature spell" gate, so the clause is
+        // represented and no longer flagged.
+        let StaticMode::TopOfLibraryCastPermission {
+            enters_with_counter,
+            ..
+        } = &permission.mode
+        else {
+            unreachable!("matched above");
+        };
         if name == "Mikey & Don, Party Planners" {
+            assert_eq!(
+                enters_with_counter.as_ref(),
+                Some(&crate::types::ability::PendingEntersCounter {
+                    counter_type: crate::types::counter::CounterType::Plus1Plus1,
+                    cast_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+                })
+            );
             assert!(
-                parsed.parse_warnings.iter().any(|warning| matches!(
+                !parsed.parse_warnings.iter().any(|warning| matches!(
                     warning,
                     crate::parser::oracle_ir::diagnostic::OracleDiagnostic::SwallowedClause {
                         detector,
                         ..
                     } if detector == "Replacement"
                 )),
-                "Mikey & Don's unrepresented counter rider stays honestly flagged, got {:?}",
+                "Mikey & Don's counter rider is represented, got {:?}",
                 parsed.parse_warnings
             );
+        } else {
+            assert!(enters_with_counter.is_none(), "{name} has no counter rider");
         }
     }
 }
@@ -38374,6 +38503,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
         },
+        enters_with_counter: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -38388,6 +38518,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         frequency: CastFrequency::Unlimited,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.
@@ -47385,6 +47516,47 @@ fn galea_cast_this_way_rider_grants_the_attach_trigger() {
         "Galea's cast-this-way rider must be attached, got {:?}",
         permission.mode
     );
+}
+
+/// CR 102.4: "<type>s your team controls have <keyword>" scopes the grant to the
+/// source controller's team (Khorvath Brightflame, Sylvia Brightspear, Rushblade
+/// Commander); "your team" is never collapsed to "you" or "opponents".
+#[test]
+fn your_team_controls_scopes_a_keyword_grant_to_the_team() {
+    for (line, subtype, keyword) in [
+        (
+            "Knights your team controls have flying and haste.",
+            "Knight",
+            Keyword::Flying,
+        ),
+        (
+            "Dragons your team controls have double strike.",
+            "Dragon",
+            Keyword::DoubleStrike,
+        ),
+        (
+            "Warriors your team controls have haste.",
+            "Warrior",
+            Keyword::Haste,
+        ),
+    ] {
+        let def = parse_static_line(line).unwrap_or_else(|| panic!("{line}"));
+        let Some(TargetFilter::Typed(ref tf)) = def.affected else {
+            panic!("{line}: {:?}", def.affected);
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::YourTeam), "{line}");
+        assert!(
+            tf.type_filters
+                .contains(&TypeFilter::Subtype(subtype.to_string())),
+            "{line}: {tf:?}"
+        );
+        assert!(
+            def.modifications
+                .contains(&ContinuousModification::AddKeyword { keyword }),
+            "{line}: {:?}",
+            def.modifications
+        );
+    }
 }
 
 /// CR 508.1d: War's Toll's conditional attack requirement is a static whose

@@ -149,11 +149,14 @@ fn effect_damage_source(
         // CR 120.1 (EachTarget) / triggering-event source or recipient: the
         // source is not resolvable from interactive target selection — see the
         // enum doc.
+        // CR 701.47c: the amassed Army is chosen while the ability resolves, so
+        // it is not known during target selection either.
         Some(
             DamageSource::EachTarget
             | DamageSource::TriggeringSource
             | DamageSource::EventTarget
-            | DamageSource::BlockedAttacker,
+            | DamageSource::BlockedAttacker
+            | DamageSource::AmassedArmy,
         ) => EffectDamageSource::Unresolved,
     }
 }

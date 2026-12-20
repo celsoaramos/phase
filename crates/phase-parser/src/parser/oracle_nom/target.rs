@@ -302,6 +302,12 @@ fn singular_controller_subject(input: &str) -> OracleResult<'_, ControllerSubjec
             ControllerSubject::Direct(ControllerRef::Opponent),
             tag("each opponent"),
         ),
+        // CR 102.4: "your team" — you and/or your teammates; a collective
+        // noun, so it takes the singular verb ("Knights your team controls").
+        value(
+            ControllerSubject::Direct(ControllerRef::YourTeam),
+            tag("your team"),
+        ),
         // CR 109.4 + CR 115.1: "target player controls" names the player chosen
         // as a target of the enclosing ability; the consumer surfaces a
         // companion `TargetFilter::Player` slot (`collect_target_slots` in
@@ -562,7 +568,8 @@ pub(crate) fn admits_type_phrase_controller(controller: &ControllerRef) -> bool 
         // `admits_suffix_controller`.
         ControllerRef::SourceChosenPlayer => false,
         // The grammar never yields these as a direct subject.
-        ControllerRef::ScopedPlayer
+        ControllerRef::YourTeam
+        | ControllerRef::ScopedPlayer
         | ControllerRef::ParentTargetController
         | ControllerRef::EventTargetController
         | ControllerRef::ParentTargetOwner
@@ -969,9 +976,11 @@ pub fn parse_event_context_ref(input: &str) -> OracleResult<'_, TargetFilter> {
         // attack-declared referent → TriggeringPlayer): the wanted player here
         // is the controller of the triggering damage *source*, not the
         // damaged player. Ordered before the bare "the player" arm.
+        // The article is optional ("attacking player loses that much life",
+        // Souls of the Faultless).
         value(
             TargetFilter::TriggeringSourceController,
-            tag("the attacking player"),
+            preceded(opt(tag("the ")), tag("attacking player")),
         ),
         // CR 608.2c: "the player" in trigger context is synonymous with
         // "that player" — anaphoric reference to the triggering player.

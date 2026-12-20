@@ -240,7 +240,8 @@ fn map_relative_player_scope(scope: &ControllerRef) -> Option<ControllerRef> {
         // CR 102.2 / CR 102.3: `Opponent` is a CLASS of players,
         // not a player. `controller_ref_player` yields `None` for it, which
         // surfaces at runtime as an `InvalidParam` rather than a controller.
-        ControllerRef::Opponent => None,
+        // CR 102.4: "your team" is a class of players too.
+        ControllerRef::Opponent | ControllerRef::YourTeam => None,
         // No Population-A card exercises the remainder; each becomes a one-line
         // arm the moment printed evidence for it exists. Enumerated rather than
         // wildcarded so adding a `ControllerRef` variant breaks the build here.

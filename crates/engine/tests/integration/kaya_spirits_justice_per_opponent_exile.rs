@@ -7,12 +7,12 @@
 //! per-iterated-player set of permanents. CR 115.1c + CR 601.2c require those
 //! targets to be announced as the ability is activated and chosen through the
 //! targeting machinery (legality / hexproof / shroud / protection enforced). The
-//! engine has no machinery for a per-iterated-player set of announced target
-//! slots (`collect_target_slots` is fixed-count; `repeat_for` resolves at
-//! resolution time, not announcement), so the printed-`target` clause is
-//! honestly `Effect::unimplemented` rather than silently routed through a
-//! resolution-time choose (which would bypass targeting). This is asserted by
-//! `printed_target_form_is_unimplemented`.
+//! printed-`target` clause lowers to the per-player target fanout: one optional
+//! announced target slot per other player (`multi_target` bounded by the
+//! other-player count, `controller: TargetPlayer`), so the targets are chosen
+//! through the targeting machinery rather than a resolution-time choose (which
+//! would bypass targeting). This is asserted by
+//! `printed_target_form_is_a_per_player_target_fanout`.
 //!
 //! The NON-target form ("…exile up to one creature that player controls") IS a
 //! resolution-time choice (CR 115.10a + CR 608.2c: the affected permanent is
@@ -149,13 +149,11 @@ fn scan_minus_two_chain(parsed: &engine::parser::oracle::ParsedAbilities) -> (bo
 /// honestly `Effect::unimplemented`: NO `ChooseFromZone { EachOpponent }` is
 /// reachable through the sub_ability chain, and an `Unimplemented` node IS.
 ///
-/// REVERT PROBE: undo the `tag("target ")` rejection guard in
-/// `parse_controlled_battlefield_body` (re-swallowing the printed `target`) and
-/// the clause again lowers to `ChooseFromZone { EachOpponent }` — then
-/// `reaches_each_opponent` becomes `true` and the first assertion fails (and
-/// `reaches_unimplemented` becomes `false`, failing the second).
+/// CR 115.1c + CR 601.2c: the printed-`target` clause is announced as one
+/// optional target slot per other player (the per-player target fanout), never
+/// a resolution-time `ChooseFromZone { EachOpponent }`, and never unimplemented.
 #[test]
-fn printed_target_form_is_unimplemented() {
+fn printed_target_form_is_a_per_player_target_fanout() {
     let oracle = "\u{2212}2: Exile target creature you control. For each other player, \
          exile up to one target creature that player controls.";
     let parsed = parse_oracle_text(
@@ -173,9 +171,13 @@ fn printed_target_form_is_unimplemented() {
          ChooseFromZone {{ EachOpponent }} (it would bypass targeting);\n{dbg}"
     );
     assert!(
-        reaches_unimplemented,
-        "the printed-`target` per-other-player clause must be honestly \
-         Effect::unimplemented;\n{dbg}"
+        !reaches_unimplemented,
+        "the printed-`target` per-other-player clause lowers to the target fanout;\n{dbg}"
+    );
+    assert!(
+        dbg.contains("TargetPlayer") && dbg.contains("AllExcept"),
+        "the fanout slot is controlled by its player and bounded by the \
+         other-player count;\n{dbg}"
     );
 }
 

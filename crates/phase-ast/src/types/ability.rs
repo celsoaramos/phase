@@ -7848,6 +7848,11 @@ impl AttackRelationReading {
 pub enum ControllerRef {
     You,
     Opponent,
+    /// CR 102.4: "your team" — you and/or your teammates. In a game that isn't a
+    /// multiplayer game between teams it means the same thing as "you". Team
+    /// membership is read from the game topology (a player is on your team when
+    /// they are not your opponent, CR 102.3).
+    YourTeam,
     /// CR 115.10 + CR 608.2c: Filter controller is the current player being
     /// affected by an "each player/opponent" instruction during resolution.
     ScopedPlayer,
@@ -14523,6 +14528,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
         | ControllerRef::ChosenPlayer { .. } => true,
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::DefendingPlayer { .. }
         | ControllerRef::SourceChosenPlayer
@@ -24213,6 +24219,11 @@ pub enum DamageSource {
     /// preserved (`stash_remaining_each_source_damage`, no flattening to a single
     /// source id).
     EachTarget,
+    /// CR 701.47c + CR 120.1 + CR 608.2h: "the Army you amassed deals damage …"
+    /// (Widespread Brutality) — the Army the current amass instruction chose deals
+    /// the damage, read from the resolving ability's amassed-army binding; once
+    /// that Army has left the battlefield, its last known information is used.
+    AmassedArmy,
 }
 
 /// Reject `DamageSource::EachTarget` during deserialization of single-source
@@ -25668,6 +25679,21 @@ pub struct PendingEntersModifications {
     /// `Duration::Permanent`). `Some(d)` = "… until end of turn" (Thundermane Dragon).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration: Option<Box<Duration>>,
+}
+
+/// CR 614.1c + CR 122.6: a cast permission's "If you cast <quality> spell
+/// this way, that creature enters with an additional <counter> counter on it"
+/// rider (Mikey & Don, Party Planners): the counter the permanent the spell
+/// becomes enters with, plus the printed spell-quality gate.
+///
+/// CR 608.2c: the gate is evaluated against the elected spell at cast
+/// finalization, the same way `PendingEntersModifications::cast_filter` is;
+/// `cast_filter: None` is the ungated form ("if you cast a spell this way").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingEntersCounter {
+    pub counter_type: CounterType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_filter: Option<TargetFilter>,
 }
 
 impl PendingEntersModifications {
@@ -32589,7 +32615,8 @@ impl TypedFilter {
             // uses), so a Two-Headed Giant teammate is no opponent.
             Some(ControllerRef::Opponent) => ProtectionSourceRead::SourceIntrinsic,
             Some(
-                ControllerRef::ScopedPlayer
+                ControllerRef::YourTeam
+                | ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
                 | ControllerRef::TargetOpponent
                 | ControllerRef::ParentTargetController

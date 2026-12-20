@@ -3498,6 +3498,7 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         if starts_clause_text_or_conjugated(after_then)
             || starts_you_control_subject_predicate(after_then_lower)
             || starts_with_damage_clause(after_then_lower)
+            || starts_amassed_army_subject_clause(after_then_lower)
             || starts_target_players_subject_clause(after_then_lower)
             || starts_up_to_n_target_clause(after_then_lower)
         {
@@ -3883,6 +3884,18 @@ mod r2_shuffle_boundary_tests {
             assert!(!starts_clause_text_or_conjugated(text), "{text}");
         }
     }
+
+    /// CR 122.1: the dative player-counter instruction starts a clause, so
+    /// "…, then give each player a rad counter …" splits off (Bloatfly Swarm);
+    /// other "give …" phrasings do not.
+    #[test]
+    fn dative_player_counter_starts_a_clause() {
+        assert!(starts_clause_text("give each player a rad counter"));
+        assert!(starts_clause_text("give each opponent two poison counters"));
+        assert!(!starts_clause_text(
+            "give that permanent another counter of that kind"
+        ));
+    }
 }
 
 /// Check whether `text` begins with a conjugated (third-person) verb form that,
@@ -3998,23 +4011,18 @@ fn starts_you_control_subject_predicate(s: &str) -> bool {
 /// starter; the "up to N" prefix hid the same shape, so the tail either vanished (no
 /// "for each") or swallowed the token clause before it (with "for each"). Only consulted
 /// at the ", then" boundary, where a fresh "up to N target …" is never a noun-phrase
-/// continuation of the prior conjunct.
+/// continuation of the prior conjunct. The count is read by the shared target-count
+/// grammar, so a variable count splits too (Primal Adversary: "…, then up to that many
+/// target lands you control become 3/3 Wolf creatures …").
 fn starts_up_to_n_target_clause(s: &str) -> bool {
-    preceded(
+    (
         tag::<_, _, OracleError<'_>>("up to "),
-        preceded(
-            alt((
-                tag("one "),
-                tag("two "),
-                tag("three "),
-                tag("four "),
-                tag("five "),
-            )),
-            tag("target "),
-        ),
+        super::lower::parse_multi_target_count_expr,
+        multispace0,
+        tag("target "),
     )
-    .parse(s)
-    .is_ok()
+        .parse(s)
+        .is_ok()
 }
 
 /// CR 115.1d + CR 608.2c: True when `s` is a distributive "any number of target
@@ -4252,6 +4260,16 @@ fn starts_clause_text_lower(s: &str) -> bool {
         // start a chained clause ("Draw two cards, then amass Zombies X, where X
         // is the number of cards in your hand." — Commence the Endgame).
         value((), tag("amass ")),
+        // CR 122.1: "give each player <count> <kind> counter(s)" — the dative
+        // player-counter instruction ("…, then give each player a rad counter
+        // …" — Bloatfly Swarm) is its own clause.
+        value(
+            (),
+            (
+                tag("give "),
+                alt((tag("each player "), tag("each opponent "))),
+            ),
+        ),
     )))
     .or(alt((
         value((), tag("conjure ")),
@@ -4940,6 +4958,13 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 506.2 + CR 119.3: "you gain that much life and attacking player loses
+    // that much life" (Souls of the Faultless) — the attacking player's life
+    // loss is its own instruction.
+    .or(value(
+        (),
+        (opt(tag("the ")), tag("attacking player loses ")),
+    ))
     // CR 608.2c: "mill a card and choose an opponent at random" (Ursine
     // Monstrosity) — the random choice is its own instruction; narrow to the
     // random-opponent shape so "choose" noun continuations stay intact.
@@ -5871,6 +5896,17 @@ fn next_token_is_player_action_count(s: &str) -> bool {
     ));
     let noun = alt((tag("cards"), tag("card"), tag("life")));
     (count, multispace1, noun).parse(trimmed).is_ok()
+}
+
+/// CR 701.47c + CR 608.2c: "…, then the Army you amassed <verb> …" (Widespread
+/// Brutality) opens its own instruction whose subject is the amassed Army.
+pub(super) fn starts_amassed_army_subject_clause(lower: &str) -> bool {
+    (
+        crate::parser::oracle_target::parse_amassed_army_phrase,
+        multispace1,
+    )
+        .parse(lower)
+        .is_ok()
 }
 
 /// Checks if text starts with a subject-prefixed damage verb.
@@ -10032,6 +10068,42 @@ fn parse_dig_keep_lead(input: &str) -> OracleResult<'_, (Option<&str>, DigKeepVe
 /// - "you may reveal a creature card from among them and put it into your hand"
 /// - "put two of them into your hand and the rest on the bottom of your library in any order"
 /// - "put two of those cards into your hand"
+/// CR 701.17a + CR 608.2c: the text before the marker naming the preceding
+/// mill batch — "milled this way", or, when the chain's latest card publisher
+/// is a mill (`batch_cause == Milled`), the landing-zone wording "put into
+/// graveyards / a graveyard / your graveyard / their graveyard this way"
+/// (Stitcher Geralf: "Each player mills three cards. Exile up to two creature
+/// cards put into graveyards this way."). To mill is to put cards from a
+/// library into a graveyard, so over a mill both phrases name the same batch;
+/// over any other producer the landing-zone wording is not this marker.
+fn milled_this_way_marker(
+    lower: &str,
+    batch_cause: Option<crate::types::ability::ThisWayCause>,
+) -> Option<&str> {
+    if let Ok((_, before)) = take_until::<_, _, OracleError<'_>>("milled this way").parse(lower) {
+        return Some(before);
+    }
+    if batch_cause != Some(crate::types::ability::ThisWayCause::Milled) {
+        return None;
+    }
+    let (after, before) = take_until::<_, _, OracleError<'_>>("put into ")
+        .parse(lower)
+        .ok()?;
+    (
+        tag::<_, _, OracleError<'_>>("put into "),
+        alt((
+            tag("graveyards"),
+            tag("a graveyard"),
+            tag("your graveyard"),
+            tag("their graveyard"),
+        )),
+        tag(" this way"),
+    )
+        .parse(after)
+        .ok()?;
+    Some(before)
+}
+
 pub(super) fn parse_dig_from_among(
     lower: &str,
     original: &str,
@@ -10075,9 +10147,7 @@ pub(super) fn parse_dig_from_among(
     // is the same tracked-set continuation as "from among the milled cards",
     // but its filter appears before the "milled this way" marker rather than
     // before "from among".
-    if let Ok((_, before_milled)) =
-        take_until::<_, _, OracleError<'_>>("milled this way").parse(lower)
-    {
+    if let Some(before_milled) = milled_this_way_marker(lower, ctx.bare_cast_batch_cause) {
         let before_milled = before_milled.trim();
         // CR 701.20a vs 701.20e: capture whether the stripped verb is "reveal"
         // (public) so the patch arm promotes the Dig to `reveal: true`.
@@ -12713,8 +12783,10 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
         // CR 701.17c + CR 406.1: "[you may] exile a <filter> card from among the
         // cards milled this way" (Shadow Kin) — the same milled-set
         // continuation, routed to exile.
+        // Stitcher Geralf's "exile up to two creature cards put into
+        // graveyards this way" names the same batch (`milled_this_way_marker`).
         Effect::Mill { .. }
-            if nom_primitives::scan_contains(&lower, "milled this way")
+            if milled_this_way_marker(&lower, ctx.bare_cast_batch_cause).is_some()
                 && matches!(
                     parse_dig_keep_lead(lower.trim_start()),
                     Ok((_, (_, DigKeepVerb::Exile)))
@@ -22652,6 +22724,22 @@ mod loyalty_symbol_clause_start_tests {
     /// ", then [−2]" is a clause boundary: the damage clause and the symbol are two
     /// chunks. The paired positive is the same sentence ending in a verb clause,
     /// which splits the same way, so the symbol is no special case of the splitter.
+    /// CR 601.2c + CR 608.2c: ", then up to <count> target …" starts its own
+    /// clause whatever the count — a word number, X, or "that many" (Primal
+    /// Adversary) — while a bare "up to" phrase without a target article does not.
+    #[test]
+    fn then_up_to_a_variable_count_of_targets_is_its_own_chunk() {
+        for count in ["two", "x", "that many"] {
+            let text = format!(
+                "put that many +1/+1 counters on ~, then up to {count} target lands you control become 3/3 Wolf creatures."
+            );
+            assert_eq!(split_clause_sequence(&text).len(), 2, "{count}");
+        }
+        assert!(!starts_up_to_n_target_clause(
+            "up to that many lands you control"
+        ));
+    }
+
     #[test]
     fn then_a_loyalty_symbol_is_its_own_chunk() {
         let verb = split_clause_sequence(

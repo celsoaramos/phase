@@ -18923,12 +18923,20 @@ fn finalize_cast_with_phyrexian_choices_inner(
         .context
         .top_of_library_cast_latch
         .take()
-        .map(|latch| (latch.source, latch.frequency, latch.enters_modifications))
+        .map(|latch| {
+            (
+                latch.source,
+                latch.frequency,
+                latch.enters_modifications,
+                latch.enters_with_counter,
+            )
+        })
         .or_else(|| {
             // Older saved announcements predate the latch. This lookup recovers
             // only the permission's source and frequency. It reads the board at
             // finalization, so it can't tell which permission the cast was
-            // announced through (CR 400.7h) and must not supply a gains rider.
+            // announced through (CR 400.7h) and must not supply a gains or
+            // entry-counter rider.
             if origin_zone != Zone::Library || casting_permission_index.is_some() {
                 return None;
             }
@@ -18943,6 +18951,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
                     grant.source,
                     grant.frequency,
                     crate::types::ability::PendingEntersModifications::default(),
+                    None,
                 )
             })
         });
@@ -19243,6 +19252,30 @@ fn finalize_cast_with_phyrexian_choices_inner(
             .pending_etb_counters
             .push((object_id, counter_type, 1));
     }
+    // CR 614.1c + CR 122.6 + CR 608.2c: a top-of-library permission's "If you
+    // cast a creature spell this way, that creature enters with an additional
+    // +1/+1 counter on it" rider (Mikey & Don, Party Planners), read from the
+    // elected permission's latch only (CR 400.7h: only a spell cast "this way"
+    // gets it). The printed spell quality is checked against the elected spell,
+    // which has all the characteristics of its card (CR 601.2a).
+    if let Some(rider) = elected_library_grant
+        .as_ref()
+        .and_then(|(_, _, _, counter)| counter.as_ref())
+        .filter(|rider| {
+            rider.cast_filter.as_ref().is_none_or(|filter| {
+                crate::game::filter::matches_target_filter(
+                    state,
+                    object_id,
+                    filter,
+                    &crate::game::filter::FilterContext::neutral(),
+                )
+            })
+        })
+    {
+        state
+            .pending_etb_counters
+            .push((object_id, rider.counter_type.clone(), 1));
+    }
     // CR 614.1d + CR 607.1c: "If you cast a spell this way, that artifact
     // enters tapped" (Edgar, Master Machinist) — recorded on the spell itself,
     // which `replacement::find_applicable_replacements` offers as a CR 616.1
@@ -19289,7 +19322,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
         .unwrap_or_default();
     let library_enters_mods = elected_library_grant
         .as_ref()
-        .map(|(_, _, enters_modifications)| enters_modifications.clone())
+        .map(|(_, _, enters_modifications, _)| enters_modifications.clone())
         .unwrap_or_default();
     let mut rider_installed = false;
     for rider in [
@@ -19608,7 +19641,7 @@ fn finalize_cast_with_phyrexian_choices_inner(
     // Sight, Bolas's Citadel) authorized the cast — even if a OncePerTurn
     // permission also matched the top card — no bounded slot is spent, so a
     // second matching top spell remains castable this turn.
-    if let Some((source, crate::types::statics::CastFrequency::OncePerTurn, _)) =
+    if let Some((source, crate::types::statics::CastFrequency::OncePerTurn, _, _)) =
         elected_library_grant
     {
         crate::game::ledger::consume_once_per_turn_permission(

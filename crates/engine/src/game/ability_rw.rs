@@ -2578,6 +2578,7 @@ fn legacy_controller_ref(x: &ControllerRef) -> bool {
         | ControllerRef::TriggeringPlayer => true,
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         // CR 109.4 + CR 102.2/102.3: runtime-read-identical to `TargetPlayer` (first
@@ -3001,6 +3002,7 @@ fn member_bound_controller_ref(x: &ControllerRef) -> bool {
         | ControllerRef::TriggeringPlayer
         | ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         // CR 109.4: runtime-read-identical to `TargetPlayer` — closed by the
@@ -8681,6 +8683,7 @@ fn rw_controller_ref(x: &ControllerRef) -> RwProfile {
         ControllerRef::SourceChosenPlayer | ControllerRef::EnchantedPlayer => member_bound_read(),
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         // CR 109.4: runtime-read-identical to `TargetPlayer` (declared-target read,

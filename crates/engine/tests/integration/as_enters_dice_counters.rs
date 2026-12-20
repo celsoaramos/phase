@@ -5249,7 +5249,10 @@ fn a_single_pick_replayed_entry_choice_is_collected_once() {
     settle(&mut runner, &mut events, DEFAULT_ANSWERS);
     let state = runner.state();
     assert_eq!(zone(state, denry), Zone::Battlefield);
-    assert_eq!(plus_counters(state, denry), 1);
+    // CR 603.6a: the newcomer is checked for its own "Whenever a nontoken
+    // creature you control enters" trigger, so Denry copies its chosen counter
+    // onto itself — the entry choice's one plus the trigger's one.
+    assert_eq!(plus_counters(state, denry), 2);
     assert_eq!(life(state, P0), p0_before + 1, "Warden once");
     assert_eq!(
         returns_installed_by(state, ilharg),
@@ -5363,7 +5366,10 @@ fn an_owner_held_replayed_entry_choice_is_collected_once() {
     settle(&mut runner, &mut events, DEFAULT_ANSWERS);
     let state = runner.state();
     assert_eq!(zone(state, denry), Zone::Battlefield);
-    assert_eq!(plus_counters(state, denry), 1);
+    // CR 603.6a: the newcomer is checked for its own "Whenever a nontoken
+    // creature you control enters" trigger, so Denry copies its chosen counter
+    // onto itself — the entry choice's one plus the trigger's one.
+    assert_eq!(plus_counters(state, denry), 2);
     assert_eq!(life(state, P0), p0_before + 1, "Warden once");
     assert_eq!(change_zone_resolved_for(&events, zombify), 1);
     assert!(

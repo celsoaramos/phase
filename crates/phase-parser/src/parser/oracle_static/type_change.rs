@@ -2742,17 +2742,25 @@ pub(crate) fn parse_subject_is_supertype(
     tp: &TextPair<'_>,
     description: &str,
 ) -> Option<StaticDefinition> {
-    let (subject_tp, predicate_tp) = tp
-        .split_around(" is ")
-        .or_else(|| tp.split_around(" are "))?;
+    // CR 205.4b: a contracted negative copula ("isn't" / "aren't") states the
+    // same supertype loss as "is not" / "are not".
+    let (subject_tp, predicate_tp, contracted_negation) = tp
+        .split_around(" isn't ")
+        .or_else(|| tp.split_around(" aren't "))
+        .map(|(subject, predicate)| (subject, predicate, true))
+        .or_else(|| {
+            tp.split_around(" is ")
+                .or_else(|| tp.split_around(" are "))
+                .map(|(subject, predicate)| (subject, predicate, false))
+        })?;
     let subject = subject_tp.original.trim();
     let predicate = predicate_tp.original.trim().trim_end_matches('.').trim();
 
+    // CR 604.3a(1): a characteristic-defining ability defines only colors,
+    // subtypes, power, or toughness, so a line about the object's own SUPERTYPE
+    // ("Aeve isn't legendary if it's a token") is a plain Layer-4 static that
+    // affects its source, not a CDA.
     let affected = parse_continuous_subject_filter(subject)?;
-    // CR 604.3: a self-referential line would be a CDA, not a Layer-4 static.
-    if matches!(affected, TargetFilter::SelfRef) {
-        return None;
-    }
     // CR 613 dispatch ownership: the attached "Enchanted/Equipped [type] is
     // [supertype]" Aura/Equipment form is owned by the predicate seam
     // (`parse_supertype_grant` via `parse_continuous_gets_has` — Glittering Frost,
@@ -2779,24 +2787,46 @@ pub(crate) fn parse_subject_is_supertype(
     )))
     .parse(predicate_lower.as_str())
     {
-        Ok((rest, negation)) => (rest, negation.is_some()),
-        Err(_) => (predicate_lower.as_str(), false),
+        Ok((rest, negation)) => (rest, contracted_negation || negation.is_some()),
+        Err(_) => (predicate_lower.as_str(), contracted_negation),
     };
-    let (_, supertype) = all_consuming(nom_target::parse_supertype_word)
-        .parse(supertype_input)
-        .ok()?;
+    // CR 604.1 + CR 611.3a: an optional trailing "if <condition>" scopes when the
+    // static's statement is true (Aeve, Progenitor Ooze: "… if it's a token");
+    // the condition reads the affected object through the shared condition
+    // authority.
+    let (_, (supertype, condition)) = all_consuming((
+        nom_target::parse_supertype_word,
+        opt(preceded(tag(" if "), nom_condition::parse_inner_condition)),
+    ))
+    .parse(supertype_input)
+    .ok()?;
 
     let modification = if is_remove {
         ContinuousModification::RemoveSupertype { supertype }
     } else {
         ContinuousModification::AddSupertype { supertype }
     };
-    Some(
-        StaticDefinition::continuous()
-            .affected(affected)
-            .modifications(vec![modification])
-            .description(description.to_string()),
+    let mut def = StaticDefinition::continuous()
+        .affected(affected)
+        .modifications(vec![modification])
+        .description(description.to_string());
+    def.condition = condition;
+    Some(def)
+}
+
+/// CR 205.4b + CR 613.1d: routing gate for a source's own supertype loss
+/// ("~ isn't legendary if it's a token" — Aeve, Progenitor Ooze). The line has no
+/// verb the static classifier keys on, so without this it reaches the effect
+/// parser and stays unimplemented. Routes only; `parse_subject_is_supertype`
+/// decides whether the whole line parses.
+pub(crate) fn is_self_supertype_loss_static(lower: &str) -> bool {
+    (
+        tag::<_, _, OracleError<'_>>("~ "),
+        alt((tag("isn't "), tag("is not "), tag("is no longer "))),
+        nom_target::parse_supertype_word,
     )
+        .parse(lower)
+        .is_ok()
 }
 
 /// CR 305.7: Decompose the predicate of a land type-changing static into layer-4

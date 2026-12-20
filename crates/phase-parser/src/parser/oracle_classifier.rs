@@ -702,6 +702,12 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 205.4b + CR 613.1d: a source's own supertype loss ("~ isn't legendary
+    // if it's a token") is a Layer-4 static.
+    if super::oracle_static::is_self_supertype_loss_static(lower) {
+        return true;
+    }
+
     if super::oracle_static::is_unspent_mana_loss_causes_life_loss_static(lower) {
         return true;
     }

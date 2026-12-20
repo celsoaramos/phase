@@ -4909,6 +4909,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
     ) {
         let alt_cost = parse_top_of_library_alt_cost_rider(rest, text);
         let enters_modifications = top_of_library_gains_rider(rest);
+        let enters_with_counter = top_of_library_counter_rider(rest);
         let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
             library: crate::types::ability::ControllerRef::You,
             mana_spend_permission: None,
@@ -4918,6 +4919,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             frequency,
             alt_cost,
             enters_modifications,
+            enters_with_counter,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -4971,6 +4973,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
             // The object form's fail-closed trailing validator admits no gains
             // rider (no printed object-form card carries one).
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         })
         .affected(TargetFilter::Any)
         .description(text.to_string());
@@ -5007,6 +5010,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
     let enters_modifications = top_of_library_gains_rider(trailing);
+    let enters_with_counter = top_of_library_counter_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -5015,6 +5019,7 @@ pub(crate) fn try_parse_top_of_library_cast_permission(
         frequency,
         alt_cost,
         enters_modifications,
+        enters_with_counter,
     })
     .affected(filter)
     .description(text.to_string());
@@ -5141,6 +5146,24 @@ fn is_bare_sentence_end(text: &str) -> bool {
 /// `oracle_effect::parse_cast_this_way_gains_rider` authority's; this helper
 /// only peels the leading sentence period and requires the rider to end the
 /// line.
+/// CR 614.1c + CR 122.6: the perimeter forms' entry-counter rider tail —
+/// "If you cast a creature spell this way, that creature enters with an
+/// additional +1/+1 counter on it." (Mikey & Don, Party Planners) — stamped into
+/// `StaticMode::TopOfLibraryCastPermission.enters_with_counter`. Like the gains
+/// rider, it must be the tail's whole remaining sentence.
+fn top_of_library_counter_rider(
+    trailing: &str,
+) -> Option<crate::types::ability::PendingEntersCounter> {
+    opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
+        .parse(trailing)
+        .ok()
+        .and_then(|(body, _)| {
+            super::oracle_effect::parse_cast_this_way_gated_enters_with_counter(body)
+        })
+        .filter(|(_, rest)| is_bare_sentence_end(rest))
+        .map(|(rider, _)| rider)
+}
+
 fn top_of_library_gains_rider(trailing: &str) -> crate::types::ability::PendingEntersModifications {
     opt(terminated(tag::<_, _, OracleError<'_>>("."), space0))
         .parse(trailing)
@@ -5332,6 +5355,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
 
     let alt_cost = parse_top_of_library_alt_cost_rider(trailing, text);
     let enters_modifications = top_of_library_gains_rider(trailing);
+    let enters_with_counter = top_of_library_counter_rider(trailing);
 
     let mut def = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -5340,6 +5364,7 @@ fn try_parse_disjunctive_top_of_library_cast_permission(
         frequency,
         alt_cost,
         enters_modifications,
+        enters_with_counter,
     })
     .affected(affected)
     .description(text.to_string());

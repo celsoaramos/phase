@@ -687,7 +687,9 @@ fn resolve_copier_player(
         // CR 707.10: "that player copies that spell" — the player whose action
         // fired the trigger (the caster of the triggering spell).
         ControllerRef::TriggeringPlayer => crate::game::quantity::triggering_event_player(state),
-        ControllerRef::ScopedPlayer
+        // CR 102.4: "your team" is a class of players, not one copier.
+        ControllerRef::YourTeam
+        | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::DeclaredPlayer { .. }

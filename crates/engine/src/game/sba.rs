@@ -815,6 +815,9 @@ fn static_affects_player(
         Some(TargetFilter::Typed(TypedFilter { controller, .. })) => match controller {
             Some(ControllerRef::You) => source_controller == player_id,
             Some(ControllerRef::Opponent) => source_controller != player_id,
+            // CR 102.4: team membership needs game state this check is not
+            // given; fail closed.
+            Some(ControllerRef::YourTeam) => false,
             // CR 109.4: TargetPlayer has no meaning for static-ability scoping
             // against a player. Fail closed.
             Some(ControllerRef::ScopedPlayer) => false,

@@ -11083,7 +11083,8 @@ fn extract_if_condition_with_card_name(
     IfExtraction::absent(text)
 }
 
-/// Leading "if it's enchanted [or equipped], <effect>" guard on a self trigger.
+/// Leading "if it's enchanted [or equipped], <effect>" / "if it's exiled,
+/// <effect>" guard on a self trigger.
 fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtraction> {
     let (rest, condition) = preceded(
         tag::<_, _, OracleError<'_>>("if it's "),
@@ -11099,6 +11100,13 @@ fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtr
             ),
             value(StaticCondition::SourceIsEquipped, tag("equipped")),
             value(StaticCondition::SourceIsEnchanted, tag("enchanted")),
+            // CR 603.4 + CR 113.6b: "if it's exiled" on a self trigger checks
+            // that the source is still in exile (Uvilda, Alaundo the Seer: the
+            // last-counter cast trigger they grant to an exiled card).
+            value(
+                StaticCondition::SourceInZone { zone: Zone::Exile },
+                tag("exiled"),
+            ),
         )),
     )
     .parse(lower)
@@ -12458,18 +12466,19 @@ fn try_extract_attackers_to_controller_min(
     ))
 }
 
-fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
-    let (rest, _) = tag("if ").parse(input)?;
-    let (rest, minimum) = nom_primitives::parse_number.parse(rest)?;
-    let (rest, _) = tag(" or more of those creatures are attacking ").parse(rest)?;
-    let (rest, attacked) = alt((
+/// The defender phrase of an attack-batch condition: "you", "planeswalkers
+/// you control", or the combined "you and/or (a planeswalker | planeswalkers)
+/// you control" (CR 506.2 + CR 508.1b).
+fn parse_attacked_you_or_your_planeswalkers(input: &str) -> OracleResult<'_, AttackTargetFilter> {
+    alt((
         value(
             AttackTargetFilter::PlayerOrPlaneswalker,
-            tag("you and/or planeswalkers you control"),
-        ),
-        value(
-            AttackTargetFilter::PlayerOrPlaneswalker,
-            tag("you or planeswalkers you control"),
+            (
+                tag("you "),
+                alt((tag("and/or "), tag("or "))),
+                alt((tag("a planeswalker"), tag("planeswalkers"))),
+                tag(" you control"),
+            ),
         ),
         value(
             AttackTargetFilter::Planeswalker { subtype: None },
@@ -12477,7 +12486,28 @@ fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, 
         ),
         value(AttackTargetFilter::Player, tag("you")),
     ))
+    .parse(input)
+}
+
+fn parse_attackers_to_controller_min_condition(input: &str) -> OracleResult<'_, TriggerCondition> {
+    let (rest, _) = tag("if ").parse(input)?;
+    let (rest, minimum) = alt((
+        terminated(
+            nom_primitives::parse_number,
+            tag(" or more of those creatures are attacking "),
+        ),
+        // CR 508.3d + CR 603.4: after a player-led attack head ("Whenever an
+        // opponent attacks"), "if they attacked you and/or a planeswalker you
+        // control" asks that at least one of that declaration's attackers is
+        // attacking you or a planeswalker you control (Ever-Watching
+        // Threshold).
+        value(
+            1,
+            (alt((tag("they"), tag("that player"))), tag(" attacked ")),
+        ),
+    ))
     .parse(rest)?;
+    let (rest, attacked) = parse_attacked_you_or_your_planeswalkers(rest)?;
     Ok((
         rest,
         TriggerCondition::AttackersDeclaredCount {
@@ -12805,6 +12835,10 @@ fn source_state_contraction_tail(input: &str, source_is_self: bool) -> Option<&s
         tag(" in exile"),
         tag(" exiled"),
         tag(" enchanted"),
+        // CR 700.9: "if it's modified" (Ian the Reckless) — the source has a
+        // counter, is equipped, or is enchanted by an Aura its controller
+        // controls; the shared "this creature is modified" grammar owns it.
+        tag(" modified"),
     ))
     .parse(tail)
     .ok()?;
@@ -16626,6 +16660,14 @@ fn extract_trigger_subject_for_context(
             .parse(lower.as_str())
             .map(|(_, head)| head)
             .unwrap_or(lower.as_str());
+    // CR 122.1 + CR 608.2k: a counter-removal head whose recipient is the
+    // source ("the last time counter is removed from this card") makes the
+    // source the antecedent of a body "it" (Uvilda, Alaundo the Seer).
+    if try_parse_counter_removed(lower_no_trailing_comma)
+        .is_some_and(|(_, def)| matches!(def.valid_card, Some(TargetFilter::SelfRef)))
+    {
+        return TargetFilter::SelfRef;
+    }
     if let Ok((rem, (Some(ControllerRef::You), subject_text, _))) =
         parse_taps_for_mana_actor_line(lower_no_trailing_comma)
     {
@@ -23000,7 +23042,8 @@ fn subject_attack_scope(subject_scope: Option<&ControllerRef>) -> Option<Subject
         // (fire on every attacking player) or never fire on the count. Decline
         // at every quantifier so coverage stays honest.
         Some(
-            ControllerRef::ScopedPlayer
+            ControllerRef::YourTeam
+            | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
             | ControllerRef::DeclaredPlayer { .. }

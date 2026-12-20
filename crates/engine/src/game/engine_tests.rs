@@ -11291,6 +11291,7 @@ fn once_per_turn_library_land_play_consumes_slot_and_blocks_second_play() {
             frequency: CastFrequency::OncePerTurn,
             alt_cost: None,
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         })
         .affected(TargetFilter::Any);
         let obj = state.objects.get_mut(&perm_src).unwrap();

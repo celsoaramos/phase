@@ -7425,6 +7425,7 @@ fn scan_controller_ref(x: &ControllerRef) -> Axes<'_> {
     match x {
         ControllerRef::You => Axes::NONE,
         ControllerRef::Opponent => Axes::NONE,
+        ControllerRef::YourTeam => Axes::NONE,
         ControllerRef::ScopedPlayer => Axes::THAT_PLAYER,
         ControllerRef::TargetPlayer => Axes::NONE,
         // CR 109.4: TargetOpponent is a target-player slot with opponent-only

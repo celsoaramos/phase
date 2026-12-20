@@ -610,6 +610,7 @@ fn protection_filter_text(filter: &TargetFilter) -> Option<String> {
         None => {}
         Some(ControllerRef::You) => words.push("you control".to_string()),
         Some(ControllerRef::Opponent) => words.push("your opponents control".to_string()),
+        Some(ControllerRef::YourTeam) => words.push("your team controls".to_string()),
         Some(
             ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer

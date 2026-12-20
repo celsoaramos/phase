@@ -1890,6 +1890,12 @@ pub enum StaticMode {
             skip_serializing_if = "crate::types::ability::PendingEntersModifications::is_empty"
         )]
         enters_modifications: crate::types::ability::PendingEntersModifications,
+        /// CR 614.1c + CR 122.6: "If you cast a creature spell this way, that
+        /// creature enters with an additional +1/+1 counter on it" (Mikey & Don,
+        /// Party Planners). Latched at announcement beside `enters_modifications`
+        /// and registered at finalization when the elected spell matches the gate.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
     },
     /// CR 702.170a + CR 702.170f: GRANT half of plot-from-library — "The top
     /// card of your library has plot." The top card of the controller's library
@@ -3863,6 +3869,7 @@ impl fmt::Display for StaticMode {
                 // Display round-trip (mirrors `GraveyardCastPermission`'s
                 // `enters_modifications`); FromStr defaults it to empty.
                 enters_modifications: _,
+                enters_with_counter: _,
             } => {
                 if *library != ControllerRef::You || mana_spend_permission.is_some() {
                     let payload = serde_json::to_string(&(
@@ -4469,6 +4476,7 @@ impl FromStr for StaticMode {
                 frequency: CastFrequency::Unlimited,
                 alt_cost: None,
                 enters_modifications: Default::default(),
+                enters_with_counter: None,
             },
             s if s.starts_with("TopOfLibraryCastPermission(") => {
                 // Display form: "TopOfLibraryCastPermission(<play_mode>
@@ -4491,6 +4499,7 @@ impl FromStr for StaticMode {
                                 mana_spend_permission,
                                 alt_cost,
                                 enters_modifications: Default::default(),
+                                enters_with_counter: None,
                             }
                         },
                     ));
@@ -4514,6 +4523,7 @@ impl FromStr for StaticMode {
                     // not the FromStr round-trip, so FromStr defaults to None.
                     alt_cost: None,
                     enters_modifications: Default::default(),
+                    enters_with_counter: None,
                 }
             }
             // CR 702.170a grant + CR 702.170f permission markers; both nullary —
@@ -5222,6 +5232,7 @@ mod tests {
             alt_cost: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         };
         assert_eq!(play.to_string().parse::<StaticMode>().unwrap(), play);
     }

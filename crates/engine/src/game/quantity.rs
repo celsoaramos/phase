@@ -8134,6 +8134,10 @@ fn resolve_ref(
                         None => true,
                         Some(ControllerRef::You) => snap.controller == controller,
                         Some(ControllerRef::Opponent) => snap.controller != controller,
+                        // CR 102.4: you or a teammate.
+                        Some(ControllerRef::YourTeam) => {
+                            crate::game::players::is_on_team_of(state, controller, snap.controller)
+                        }
                         Some(ControllerRef::ScopedPlayer) => {
                             snap.controller
                                 == scoped_player_or_controller(
@@ -8243,6 +8247,8 @@ fn damage_source_controller_matches(
     match expected {
         ControllerRef::You => actual == controller,
         ControllerRef::Opponent => actual != controller,
+        // CR 102.4: you or a teammate.
+        ControllerRef::YourTeam => crate::game::players::is_on_team_of(state, controller, actual),
         ControllerRef::ScopedPlayer => {
             actual == scoped_player_or_controller(ctx.scoped_player, ability, controller)
         }

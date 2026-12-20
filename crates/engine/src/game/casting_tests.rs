@@ -43767,6 +43767,7 @@ mod top_of_library_cast_permission_runtime {
             frequency: CastFrequency::Unlimited,
             alt_cost: None,
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         })
         .affected(TargetFilter::Typed(TypedFilter {
             type_filters: vec![
@@ -44053,6 +44054,7 @@ mod top_of_library_cast_permission_runtime {
             frequency: CastFrequency::OncePerTurn,
             alt_cost: None,
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         })
         .affected(TargetFilter::Typed(TypedFilter {
             type_filters: vec![TypeFilter::Creature],

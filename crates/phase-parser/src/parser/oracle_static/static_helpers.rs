@@ -517,6 +517,9 @@ pub(crate) fn try_parse_impose_additional_cost(
             Some(ControllerRef::Opponent) => {
                 TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::Opponent))
             }
+            Some(ControllerRef::YourTeam) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::YourTeam))
+            }
             Some(ControllerRef::ScopedPlayer) => TargetFilter::Typed(TypedFilter::card()),
             Some(ControllerRef::TargetPlayer) => TargetFilter::Typed(TypedFilter::card()),
             // CR 109.4: TargetOpponent, like TargetPlayer, has no cost-static
@@ -1045,6 +1048,9 @@ pub(crate) fn try_parse_cost_modification(
             }
             Some(ControllerRef::Opponent) => {
                 TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::Opponent))
+            }
+            Some(ControllerRef::YourTeam) => {
+                TargetFilter::Typed(TypedFilter::card().controller(ControllerRef::YourTeam))
             }
             // CR 109.4: TargetPlayer has no defined semantics here (cost-modification
             // static scoping). Fall back to an untyped filter; the parser should not

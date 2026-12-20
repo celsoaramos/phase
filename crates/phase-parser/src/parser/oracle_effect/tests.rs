@@ -7950,6 +7950,43 @@ fn try_parse_damage_declines_on_unconsumed_compound_connector() {
     }
 }
 
+/// CR 120.1 + CR 608.2c: "deal N damage to you and <target>" — the target
+/// tail shares the fronted amount, so it becomes a second DealDamage leg; a
+/// descriptor tail without a target declines.
+#[test]
+fn shared_amount_damage_to_you_and_a_target_builds_a_second_leg() {
+    for (tail, leg_target) in [
+        ("deals 2 damage to you and any target.", TargetFilter::Any),
+        (
+            "deals 2 damage to you and target creature.",
+            TargetFilter::Typed(TypedFilter::creature()),
+        ),
+    ] {
+        let clause = try_split_damage_compound(tail, &mut ParseContext::default())
+            .unwrap_or_else(|| panic!("splits: {tail}"));
+        assert!(
+            matches!(
+                clause.effect,
+                Effect::DealDamage {
+                    target: TargetFilter::Controller,
+                    amount: QuantityExpr::Fixed { value: 2 },
+                    ..
+                }
+            ),
+            "{tail}: {:?}",
+            clause.effect
+        );
+        let sub = clause.sub_ability.as_deref().expect("second leg");
+        match &*sub.effect {
+            Effect::DealDamage { target, amount, .. } => {
+                assert_eq!(target, &leg_target, "{tail}");
+                assert_eq!(amount, &QuantityExpr::Fixed { value: 2 }, "{tail}");
+            }
+            other => panic!("{tail}: expected DealDamage leg, got {other:?}"),
+        }
+    }
+}
+
 /// CR 608.2c: verb-led "and <instruction>" tails accept (upstream parity) —
 /// the splitter owns conjunct splitting, and complement-anaphor binding ("the
 /// other") is out of scope, so the wrapper keeps the primary and drops the
@@ -22742,16 +22779,15 @@ fn keyword_anaphor_rebinds_to_cost_paid_object_after_cost_paid_parent() {
 
 /// CR 608.2d + CR 115.10a: when the anaphor's referent is a RESOLUTION-TIME PICK
 /// (The Eleventh Doctor, Amy's Home), it never reaches `ResolvedAbility.targets`
-/// — the gate would silently fall back to the trigger source and re-grant the
-/// keyword onto a card that already has it, clobbering its printed parameters,
-/// while `cargo coverage` reported the card fully supported. The clause
-/// strict-fails to `Effect::Unimplemented` instead, so the gap is visible.
+/// — a target-reading gate would silently fall back to the trigger source and
+/// re-grant the keyword onto a card that already has it. CR 608.2c: when the
+/// pick's instruction MOVES the card, the gate reads the card moved this way
+/// (`ZoneChangedThisWay`), which the zone-change ledger records.
 ///
-/// Revert-fail: without
-/// `keyword_anaphor_referent_is_unpublished_resolution_pick` the gated grant
-/// parses as a supported `GenericEffect` carrying `WithoutKeywordKind`.
+/// Revert-fail: without `rewrite_keyword_anaphor_for_resolution_pick_move` the
+/// gated grant strict-fails to `Effect::Unimplemented`.
 #[test]
-fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
+fn keyword_anaphor_after_resolution_time_pick_reads_the_moved_card() {
     // Verbatim The Eleventh Doctor Oracle text (ability-word prefix elided; it
     // is stripped before dispatch).
     let doctor = parse_oracle_text(
@@ -22776,10 +22812,20 @@ fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
         .sub_ability
         .as_deref()
         .expect("the suspend grant is the gated sub-ability");
+    let moved_without_suspend = Some(AbilityCondition::ZoneChangedThisWay {
+        filter: without_keyword_kind_filter(crate::types::keywords::KeywordKind::Suspend),
+        destination: None,
+        arrival_controller: None,
+    });
+    assert_eq!(
+        gated.condition, moved_without_suspend,
+        "the gate must read the card exiled this way, got {:?}",
+        gated.condition
+    );
     assert_eq!(
         gated.effect.unimplemented_description(),
-        Some("If it doesn't have suspend, it gains suspend"),
-        "the unbindable gate must surface as a coverage gap, got {:?}",
+        None,
+        "the suspend grant must be supported, got {:?}",
         gated.effect
     );
 
@@ -22796,9 +22842,9 @@ fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
         amys_home
             .sub_ability
             .as_deref()
-            .and_then(|sub| sub.effect.unimplemented_description()),
-        Some("If it doesn't have suspend, it gains suspend"),
-        "the same pick→anaphor pair must strict-fail for Amy's Home, got {:?}",
+            .and_then(|sub| sub.condition.clone()),
+        moved_without_suspend,
+        "the same pick→anaphor pair must read the moved card for Amy's Home, got {:?}",
         amys_home.sub_ability
     );
 
@@ -68427,6 +68473,42 @@ fn cast_this_way_enters_with_counter_accepts_stacked_type_anaphor() {
     .is_none());
 }
 
+/// CR 614.1c + CR 122.6 + CR 608.2c: the gated entry-counter rider carries the
+/// printed spell quality as a typed gate, reads "an additional" as the same
+/// single counter, keeps the ungated forms gate-free, and declines a quality
+/// phrase that is not a type phrase rather than dropping it.
+#[test]
+fn cast_this_way_gated_enters_with_counter_carries_the_quality_gate() {
+    use crate::types::ability::{PendingEntersCounter, TypedFilter};
+    let (rider, rest) = parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.",
+    )
+    .expect("quality-gated rider should parse");
+    assert_eq!(
+        rider,
+        PendingEntersCounter {
+            counter_type: CounterType::Plus1Plus1,
+            cast_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+        }
+    );
+    assert_eq!(rest, ".");
+    let (rider, _) = parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a spell this way, that creature enters with a finality counter on it.",
+    )
+    .expect("ungated rider should parse");
+    assert_eq!(
+        rider,
+        PendingEntersCounter {
+            counter_type: CounterType::Finality,
+            cast_filter: None,
+        }
+    );
+    assert!(parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a blorp spell this way, that creature enters with a +1/+1 counter on it."
+    )
+    .is_none());
+}
+
 /// CR 607.1c + CR 614.1d (C5p): the enters-tapped rider shares the counter
 /// rider's gate and subject grammar (one authority): every gate ("if you cast a
 /// spell this way", "if you cast it this way", "if you do", none) and every
@@ -69365,13 +69447,12 @@ fn unclassifiable_gains_rider_stays_unimplemented() {
 }
 
 /// CR 611.2a (row 3.6): Alaundo the Seer's duration-bound rider sits inside its
-/// quoted granted trigger, whose intervening-if head stays an honest
-/// `Unimplemented` clause (reach guard), so no gains-modifications carrier is
-/// carved out of its base representation. The block is upstream of the rider
-/// recognizer: the recognizer itself now reads the same sentence with its
-/// carried duration (CR 611.2a), documented by the discriminator below.
+/// quoted granted trigger. Now that the trigger's intervening-if head ("if it's
+/// exiled", CR 603.4) is read, the quoted body reaches the rider recognizer, so
+/// the rider lowers there with its stated duration and no honest
+/// `Unimplemented` clause is left holding it.
 #[test]
-fn alaundo_rider_stays_inside_unimplemented_trigger() {
+fn alaundo_rider_lowers_inside_its_granted_trigger() {
     const ALAUNDO: &str = "{T}: Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains \"When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.\" Then remove a time counter from each other card you own in exile.";
     let parsed = parse_oracle_text(
         ALAUNDO,
@@ -69381,15 +69462,12 @@ fn alaundo_rider_stays_inside_unimplemented_trigger() {
         &["Human".to_string(), "Shaman".to_string()],
     );
     assert!(
-        !has_gains_rider_carrier(&parsed),
-        "the duration-bound rider must not be claimed by the gains rider"
+        has_gains_rider_carrier(&parsed),
+        "the rider must lower inside the granted trigger"
     );
-    // Reach guard: the duration-bound rider sentence is present in the tree
-    // (inside the honest `Unimplemented` clause covering the quoted ability), so
-    // the negative above is not vacuous.
     let nodes = parsed_ability_nodes(&parsed);
     assert!(
-        nodes.iter().any(|node| {
+        !nodes.iter().any(|node| {
             matches!(
                 &*node.effect,
                 Effect::Unimplemented { description, .. }
@@ -69398,15 +69476,12 @@ fn alaundo_rider_stays_inside_unimplemented_trigger() {
                         .is_some_and(|text| text.contains("gains haste until end of turn"))
             )
         }),
-        "the duration-bound rider sentence must remain represented, got {:?}",
+        "no Unimplemented clause may still hold the rider, got {:?}",
         nodes
             .iter()
             .map(|node| format!("{:?}", node.effect))
             .collect::<Vec<_>>()
     );
-    // Discriminator: the recognizer itself accepts the sentence with its
-    // stated duration, so the negative above holds because the quoted trigger
-    // never reaches the recognizer — not because the recognizer declines.
     assert_eq!(
         parse_cast_this_way_gains_rider(
             "if you cast a creature spell this way, it gains haste until end of turn"
@@ -122972,5 +123047,40 @@ fn trailing_it_has_power_rider_gates_the_counter() {
     assert!(
         !std::iter::successors(Some(&chain), |node| node.sub_ability.as_deref())
             .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
+    );
+}
+
+/// CR 701.47c + CR 120.1: "Amass N, then the Army you amassed deals damage equal
+/// to its power to each non-Army creature" — the follow-up instruction is a
+/// separate sub-ability whose damage source and power scope are both the
+/// amassed Army, never the spell itself.
+#[test]
+fn amassed_army_subject_deals_damage_equal_to_its_power() {
+    let def = parse_effect_chain(
+        "Amass Zombies 2, then the Army you amassed deals damage equal to its power to each non-Army creature.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(*def.effect, Effect::Amass { .. }),
+        "{:?}",
+        def.effect
+    );
+    let sub = def.sub_ability.as_ref().expect("damage sub-ability");
+    assert!(
+        matches!(
+            &*sub.effect,
+            Effect::DamageAll {
+                amount: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope: ObjectScope::AmassedArmy,
+                        ..
+                    },
+                },
+                damage_source: Some(DamageSource::AmassedArmy),
+                ..
+            }
+        ),
+        "{:?}",
+        sub.effect
     );
 }

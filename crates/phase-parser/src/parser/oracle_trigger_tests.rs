@@ -8006,6 +8006,44 @@ fn opponent_attacks_that_player_library_binds_to_triggering_player() {
     );
 }
 
+/// CR 508.3d + CR 603.4: a player-led attack head keeps its intervening-if
+/// "if they attacked you and/or a planeswalker you control" as an
+/// attack-target count of at least one, for each defender phrase.
+#[test]
+fn player_led_attack_they_attacked_you_intervening_if() {
+    for (defender, attacked) in [
+        (
+            "you and/or a planeswalker you control",
+            AttackTargetFilter::PlayerOrPlaneswalker,
+        ),
+        ("you", AttackTargetFilter::Player),
+    ] {
+        let line =
+            format!("Whenever an opponent attacks, if they attacked {defender}, draw a card.");
+        let def = parse_trigger_line(&line, "Threshold Probe");
+        assert_eq!(def.mode, TriggerMode::Attacks, "{line}");
+        assert_eq!(
+            def.condition,
+            Some(TriggerCondition::AttackersDeclaredCount {
+                subject: AttackersDeclaredCountSubject::AttackTarget {
+                    controller: ControllerRef::You,
+                    attacked,
+                    filter: None,
+                },
+                comparator: Comparator::GE,
+                count: 1,
+            }),
+            "{line}"
+        );
+        let execute = def.execute.as_ref().expect("trigger body");
+        assert!(
+            matches!(execute.effect.as_ref(), Effect::Draw { .. }),
+            "{line}: {:?}",
+            execute.effect
+        );
+    }
+}
+
 #[test]
 fn opponent_attacks_you_uses_attackers_declared() {
     let def = parse_trigger_line(

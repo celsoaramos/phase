@@ -2809,6 +2809,10 @@ fn matches_relative_blocker(
                 Some(ControllerRef::Opponent) => {
                     players::is_opponent(state, creator, blocker.controller)
                 }
+                // CR 102.4: you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    players::is_on_team_of(state, creator, blocker.controller)
+                }
                 Some(
                     ControllerRef::You
                     | ControllerRef::ScopedPlayer

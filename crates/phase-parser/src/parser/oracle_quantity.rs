@@ -4448,6 +4448,22 @@ fn parse_for_each_clause_with_they_controller(
         });
     }
 
+    // CR 102.3: "other player" — every player except the controller, so it is
+    // teammate-inclusive in team games, unlike "opponent" (Kaya, Spirits'
+    // Justice: "For each other player, exile up to one target creature that
+    // player controls").
+    if all_consuming(tag::<_, _, OracleError<'_>>("other player"))
+        .parse(clause)
+        .is_ok()
+    {
+        return Some(QuantityRef::PlayerCount {
+            filter: PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::Controller),
+                relation: PlayerRelation::All,
+            },
+        });
+    }
+
     // "[counter type] counter(s) on that creature/permanent" — anaphoric.
     // CR 122.1: counter counts bind to the object the text names; the nom
     // source/target/population arms are the authority. An unrecognized object
@@ -4765,6 +4781,24 @@ mod tests {
         RoundingMode, SubtypeExclusion, TypeFilter, TypedFilter,
     };
     use crate::types::mana::ManaColor;
+
+    #[test]
+    fn for_each_other_player_counts_every_player_but_the_controller() {
+        assert_eq!(
+            parse_for_each_clause("other player"),
+            Some(QuantityRef::PlayerCount {
+                filter: PlayerFilter::AllExcept {
+                    exclude: Box::new(PlayerFilter::Controller),
+                    relation: PlayerRelation::All,
+                },
+            })
+        );
+        // "other players" plural and longer heads are not this count.
+        assert_ne!(
+            parse_for_each_clause("other player you attacked"),
+            parse_for_each_clause("other player")
+        );
+    }
 
     #[test]
     fn event_context_mana_produced_by_self() {
