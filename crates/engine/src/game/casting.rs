@@ -8201,6 +8201,9 @@ pub(crate) struct TopOfLibraryGrant<'a> {
     /// CR 611.3d: the permission's "this way" gains rider (Thundermane Dragon),
     /// part of the elected terms the latch keeps.
     pub(crate) enters_modifications: &'a crate::types::ability::PendingEntersModifications,
+    /// CR 614.1c + CR 122.6: the permission's "this way" entry-counter rider
+    /// (Mikey & Don, Party Planners), part of the elected terms the latch keeps.
+    pub(crate) enters_with_counter: Option<&'a crate::types::ability::PendingEntersCounter>,
 }
 
 impl TopOfLibraryGrant<'_> {
@@ -8229,6 +8232,7 @@ impl TopOfLibraryGrant<'_> {
             alt_cost: self.alt_cost.cloned(),
             mana_spend_permission: self.mana_spend_permission,
             enters_modifications: self.enters_modifications.clone(),
+            enters_with_counter: self.enters_with_counter.cloned(),
         }
     }
 
@@ -8238,6 +8242,7 @@ impl TopOfLibraryGrant<'_> {
         self.alt_cost == other.alt_cost
             && self.mana_spend_permission == other.mana_spend_permission
             && self.enters_modifications == other.enters_modifications
+            && self.enters_with_counter == other.enters_with_counter
     }
 
     /// CR 118.9a + CR 601.2b: whether this grant can authorize casting the card
@@ -8296,6 +8301,7 @@ fn top_of_library_grants(
                 alt_cost,
                 mana_spend_permission,
                 enters_modifications,
+                enters_with_counter,
             } = mode
             else {
                 return None;
@@ -8323,6 +8329,7 @@ fn top_of_library_grants(
                 alt_cost: alt_cost.as_ref(),
                 mana_spend_permission: *mana_spend_permission,
                 enters_modifications,
+                enters_with_counter: enters_with_counter.as_ref(),
             })
         })
 }
@@ -43246,6 +43253,7 @@ mod castable_zone_authority_tests {
             frequency: CastFrequency::Unlimited,
             alt_cost: None,
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         });
         def.affected = Some(crate::types::ability::TargetFilter::Any);
         def

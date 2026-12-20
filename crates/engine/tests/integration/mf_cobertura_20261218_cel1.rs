@@ -9576,3 +9576,92 @@ fn kaya_other_player_slot_is_optional() {
         )
     );
 }
+
+// Mikey & Don, Party Planners (verbatim Oracle text):
+// "Ward {2}
+// You may look at the top card of your library any time.
+// You may play lands and cast Mutant, Ninja, or Turtle spells from the top of
+// your library. If you cast a creature spell this way, that creature enters
+// with an additional +1/+1 counter on it."
+//
+// CR 614.1c + CR 122.6: the "enters with" rider gives the permanent the counter
+// as it enters. CR 608.2c: the "creature spell" gate is checked against the
+// spell cast this way; CR 400.7h: a spell cast from hand isn't cast "this way".
+const MIKEY_AND_DON: &str = "Ward {2}\nYou may look at the top card of your library any time.\nYou may play lands and cast Mutant, Ninja, or Turtle spells from the top of your library. If you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.";
+
+enum MikeySpell {
+    TurtleCreatureFromTop,
+    TurtleCreatureFromHand,
+    TurtleArtifactFromTop,
+}
+
+/// Casts a {1}{G} Turtle from where `spell` puts it with Mikey & Don on P0's
+/// battlefield; returns the +1/+1 counters on the permanent it becomes.
+fn mikey_and_don_counters(spell: MikeySpell) -> u32 {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Mikey & Don, Party Planners", 3, 3, MIKEY_AND_DON);
+    let cost = ManaCost::Cost {
+        shards: vec![engine::types::mana::ManaCostShard::Green],
+        generic: 1,
+    };
+    let turtle = match spell {
+        MikeySpell::TurtleCreatureFromTop => scenario
+            .add_creature_to_library_top(P0, "Snapping Turtle", 2, 2)
+            .with_subtypes(vec!["Turtle"])
+            .with_mana_cost(cost)
+            .id(),
+        MikeySpell::TurtleCreatureFromHand => scenario
+            .add_creature_to_hand(P0, "Snapping Turtle", 2, 2)
+            .with_subtypes(vec!["Turtle"])
+            .with_mana_cost(cost)
+            .id(),
+        MikeySpell::TurtleArtifactFromTop => scenario
+            .add_creature_to_library_top(P0, "Turtle Shell", 0, 0)
+            .as_artifact()
+            .with_subtypes(vec!["Turtle"])
+            .with_mana_cost(cost)
+            .id(),
+    };
+    scenario.with_mana_pool(
+        P0,
+        (0..2)
+            .map(|_| ManaUnit::new(ManaType::Green, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    let mut runner = scenario.build();
+    let outcome = runner.cast(turtle).resolve();
+    assert_eq!(
+        outcome.zone_of(turtle),
+        Zone::Battlefield,
+        "the Turtle spell resolves onto the battlefield"
+    );
+    assert!(runner.state().stack.is_empty());
+    assert!(matches!(
+        runner.state().waiting_for,
+        WaitingFor::Priority { .. }
+    ));
+    runner.state().objects[&turtle]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[test]
+fn mikey_and_don_creature_cast_from_top_enters_with_a_counter() {
+    assert_eq!(mikey_and_don_counters(MikeySpell::TurtleCreatureFromTop), 1);
+}
+
+#[test]
+fn mikey_and_don_creature_cast_from_hand_gets_no_counter() {
+    assert_eq!(
+        mikey_and_don_counters(MikeySpell::TurtleCreatureFromHand),
+        0
+    );
+}
+
+#[test]
+fn mikey_and_don_noncreature_turtle_cast_from_top_gets_no_counter() {
+    assert_eq!(mikey_and_don_counters(MikeySpell::TurtleArtifactFromTop), 0);
+}

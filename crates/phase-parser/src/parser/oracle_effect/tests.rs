@@ -68436,6 +68436,42 @@ fn cast_this_way_enters_with_counter_accepts_stacked_type_anaphor() {
     .is_none());
 }
 
+/// CR 614.1c + CR 122.6 + CR 608.2c: the gated entry-counter rider carries the
+/// printed spell quality as a typed gate, reads "an additional" as the same
+/// single counter, keeps the ungated forms gate-free, and declines a quality
+/// phrase that is not a type phrase rather than dropping it.
+#[test]
+fn cast_this_way_gated_enters_with_counter_carries_the_quality_gate() {
+    use crate::types::ability::{PendingEntersCounter, TypedFilter};
+    let (rider, rest) = parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a creature spell this way, that creature enters with an additional +1/+1 counter on it.",
+    )
+    .expect("quality-gated rider should parse");
+    assert_eq!(
+        rider,
+        PendingEntersCounter {
+            counter_type: CounterType::Plus1Plus1,
+            cast_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+        }
+    );
+    assert_eq!(rest, ".");
+    let (rider, _) = parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a spell this way, that creature enters with a finality counter on it.",
+    )
+    .expect("ungated rider should parse");
+    assert_eq!(
+        rider,
+        PendingEntersCounter {
+            counter_type: CounterType::Finality,
+            cast_filter: None,
+        }
+    );
+    assert!(parse_cast_this_way_gated_enters_with_counter(
+        "if you cast a blorp spell this way, that creature enters with a +1/+1 counter on it."
+    )
+    .is_none());
+}
+
 /// CR 607.1c + CR 614.1d (C5p): the enters-tapped rider shares the counter
 /// rider's gate and subject grammar (one authority): every gate ("if you cast a
 /// spell this way", "if you cast it this way", "if you do", none) and every

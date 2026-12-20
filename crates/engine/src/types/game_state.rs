@@ -18435,6 +18435,10 @@ pub struct TopOfLibraryCastLatch {
         skip_serializing_if = "crate::types::ability::PendingEntersModifications::is_empty"
     )]
     pub enters_modifications: crate::types::ability::PendingEntersModifications,
+    /// CR 614.1c + CR 122.6: the elected permission's entry-counter rider,
+    /// kept from announcement (Mikey & Don, Party Planners).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enters_with_counter: Option<crate::types::ability::PendingEntersCounter>,
 }
 
 /// CR 601.2f + CR 601.2h + CR 614.1c: a graveyard permission's terms as they

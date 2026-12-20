@@ -6770,18 +6770,63 @@ fn try_parse_enters_with_additional_counters(lower: &str) -> Option<AbilityDefin
 /// `StaticMode::{Graveyard,Exile}CastPermission.enters_with_counter`.
 pub(crate) fn parse_cast_this_way_enters_with_counter(lower: &str) -> Option<(CounterType, &str)> {
     let rest = parse_cast_this_way_rider_subject(lower)?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" enters with ")
-        .parse(rest)
-        .ok()?;
-    // CR 122.1: the printed rider is always a single counter ("a [counter]").
-    let (rest, _) = alt((tag::<_, _, OracleError<'_>>("a "), tag("an ")))
-        .parse(rest)
-        .ok()?;
-    let (rest, counter_type) = nom_primitives::parse_counter_type_typed(rest).ok()?;
-    let (rest, _) = tag::<_, _, OracleError<'_>>(" counter on it")
+    parse_enters_with_one_counter_on_it(rest)
+}
+
+/// CR 614.1c + CR 122.6: " enters with a[n] [additional] <counter> counter on
+/// it" — the verb phrase of a cast-this-way entry-counter rider, after its
+/// subject. CR 122.1: the printed rider is always a single counter; the
+/// "additional" form (Mikey & Don, Party Planners) is the same single counter,
+/// put on in addition to any others the permanent enters with.
+fn parse_enters_with_one_counter_on_it(rest: &str) -> Option<(CounterType, &str)> {
+    let (rest, (_, _, _, counter_type, _)) = (
+        tag::<_, _, OracleError<'_>>(" enters with "),
+        alt((tag("a "), tag("an "))),
+        opt(tag("additional ")),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counter on it"),
+    )
         .parse(rest)
         .ok()?;
     Some((counter_type, rest))
+}
+
+/// CR 614.1c + CR 122.6 + CR 608.2c: the entry-counter rider of a cast
+/// permission with its optional printed spell-quality gate — "If you cast a
+/// creature spell this way, that creature enters with an additional +1/+1
+/// counter on it." (Mikey & Don, Party Planners). The quality phrase is
+/// parsed by the shared `parse_spell_quality_filter` (the gains rider's
+/// authority), so the gate is carried as the typed predicate evaluated against
+/// the elected spell at finalization; an unrecognized quality phrase declines
+/// the rider rather than dropping its printed condition. Without a quality
+/// ("if you cast a spell this way" / "if you do"), the ungated subject grammar
+/// of [`parse_cast_this_way_enters_with_counter`] applies.
+pub(crate) fn parse_cast_this_way_gated_enters_with_counter(
+    lower: &str,
+) -> Option<(crate::types::ability::PendingEntersCounter, &str)> {
+    let lower = lower.trim_start();
+    let (rest, cast_filter) = opt(delimited(
+        tag::<_, _, OracleError<'_>>("if you cast "),
+        map_opt(
+            verify(
+                take_until::<_, _, OracleError<'_>>(" spell this way, "),
+                |quality: &&str| !matches!(quality.trim(), "a" | "an"),
+            ),
+            parse_spell_quality_filter,
+        ),
+        tag(" spell this way, "),
+    ))
+    .parse(lower)
+    .ok()?;
+    let rest = parse_cast_this_way_rider_subject(rest)?;
+    let (counter_type, rest) = parse_enters_with_one_counter_on_it(rest)?;
+    Some((
+        crate::types::ability::PendingEntersCounter {
+            counter_type,
+            cast_filter,
+        },
+        rest,
+    ))
 }
 
 /// CR 614.1d + CR 110.5b + CR 607.1c: Shared recognizer for the linked "if you
@@ -8816,6 +8861,7 @@ fn parse_standing_top_library_permission(input: &str) -> OracleResult<'_, Effect
                         alt_cost: None,
                         mana_spend_permission: None,
                         enters_modifications: Default::default(),
+                        enters_with_counter: None,
                     },
                     target,
                 )

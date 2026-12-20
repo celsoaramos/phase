@@ -38191,6 +38191,7 @@ fn top_of_library_frequency_display_roundtrip() {
         frequency: CastFrequency::Unlimited,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     let once = StaticMode::TopOfLibraryCastPermission {
         library: crate::types::ability::ControllerRef::You,
@@ -38199,6 +38200,7 @@ fn top_of_library_frequency_display_roundtrip() {
         frequency: CastFrequency::OncePerTurn,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     // Unlimited keeps the historical compact form (no freq= segment).
     assert_eq!(unlimited.to_string(), "TopOfLibraryCastPermission(Cast)");
@@ -38312,8 +38314,9 @@ fn top_of_library_permission_carries_gains_rider() {
 
 /// CR 614.1c / CR 601.3b / CR 603.2 + CR 118.9: the class siblings whose
 /// "this way" riders are NOT gains riders keep their current lowering: no gains
-/// rider is attached (Mikey & Don's enters-with counter, Elsha's flash timing),
-/// and Bolas's Citadel keeps its alternative cost. Galea's "When you cast an
+/// rider is attached (Mikey & Don's enters-with counter, carried instead as the
+/// permission's entry-counter rider; Elsha's flash timing), and Bolas's Citadel
+/// keeps its alternative cost. Galea's "When you cast an
 /// Equipment spell this way, it gains …" IS a gains rider (see
 /// `galea_cast_this_way_rider_grants_the_attach_trigger`).
 #[test]
@@ -38370,18 +38373,37 @@ fn top_of_library_non_gains_riders_stay_unclaimed() {
             name == "Bolas's Citadel",
             "only Bolas's Citadel carries the alternative-cost rider ({name})"
         );
+        // CR 614.1c + CR 122.6 + CR 608.2c: Mikey & Don's counter rider is carried
+        // on the permission with its "creature spell" gate, so the clause is
+        // represented and no longer flagged.
+        let StaticMode::TopOfLibraryCastPermission {
+            enters_with_counter,
+            ..
+        } = &permission.mode
+        else {
+            unreachable!("matched above");
+        };
         if name == "Mikey & Don, Party Planners" {
+            assert_eq!(
+                enters_with_counter.as_ref(),
+                Some(&crate::types::ability::PendingEntersCounter {
+                    counter_type: crate::types::counter::CounterType::Plus1Plus1,
+                    cast_filter: Some(TargetFilter::Typed(TypedFilter::creature())),
+                })
+            );
             assert!(
-                parsed.parse_warnings.iter().any(|warning| matches!(
+                !parsed.parse_warnings.iter().any(|warning| matches!(
                     warning,
                     crate::parser::oracle_ir::diagnostic::OracleDiagnostic::SwallowedClause {
                         detector,
                         ..
                     } if detector == "Replacement"
                 )),
-                "Mikey & Don's unrepresented counter rider stays honestly flagged, got {:?}",
+                "Mikey & Don's counter rider is represented, got {:?}",
                 parsed.parse_warnings
             );
+        } else {
+            assert!(enters_with_counter.is_none(), "{name} has no counter rider");
         }
     }
 }
@@ -38406,6 +38428,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
             )),
             duration: Some(Box::new(Duration::UntilEndOfTurn)),
         },
+        enters_with_counter: None,
     };
     let encoded = serde_json::to_value(&with_rider).unwrap();
     assert_eq!(
@@ -38420,6 +38443,7 @@ fn top_of_library_gains_rider_serde_round_trip() {
         frequency: CastFrequency::Unlimited,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     };
     let encoded = serde_json::to_value(&without_rider).unwrap();
     // Reach guard: the variant payload object is where the key would live.

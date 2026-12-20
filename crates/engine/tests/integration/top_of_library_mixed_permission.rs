@@ -75,6 +75,7 @@ fn install_top_of_library_creature_static(
         frequency,
         alt_cost: None,
         enters_modifications: Default::default(),
+        enters_with_counter: None,
     })
     .affected(TargetFilter::Typed(TypedFilter {
         type_filters: vec![TypeFilter::Creature],

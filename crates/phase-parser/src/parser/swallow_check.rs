@@ -461,7 +461,9 @@ fn detect_replacement(
     // carrier's own recognized sentence before re-checking for a residual "enters
     // with" marker, mirroring the identical technique the sibling Condition_If
     // detector already uses for this exact carrier shape.
-    if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence) {
+    if enters_with_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+        || library_entry_counter_carrier_is_only_enters_with_marker(cleaned, evidence)
+    {
         return;
     }
     if evidence.any_static_mode(|m| {
@@ -599,6 +601,47 @@ fn enters_with_counter_carrier_is_only_enters_with_marker(
         // allow-noncombinator: swallow detector marker scan on classified text
         !sentence.contains("enters with ") || enters_with_is_trigger_filter(sentence)
     })
+}
+
+/// CR 614.1c + CR 122.6: the top-of-library sibling of
+/// [`enters_with_counter_carrier_is_only_enters_with_marker`] — a
+/// `TopOfLibraryCastPermission { enters_with_counter: Some(_) }` carrier (Mikey &
+/// Don, Party Planners) represents its own "If you cast a creature spell this way,
+/// that creature enters with an additional +1/+1 counter on it" sentence. The
+/// exemption needs exactly one sentence of that shape, and the carrier's rider
+/// must equal the sentence's own reading, printed quality gate included, so a
+/// carrier that dropped the gate never clears the warning. Every other sentence
+/// must still be free of an "enters with" marker.
+fn library_entry_counter_carrier_is_only_enters_with_marker(
+    cleaned: &str,
+    evidence: &UnitEvidence,
+) -> bool {
+    let sentences = crate::parser::oracle_nom::primitives::split_sentence_units(cleaned);
+    let mut riders = sentences.iter().filter_map(|sentence| {
+        crate::parser::oracle_effect::parse_cast_this_way_gated_enters_with_counter(sentence)
+            .map(|(rider, _)| (*sentence, rider))
+    });
+    let (Some((rider_sentence, rider)), None) = (riders.next(), riders.next()) else {
+        return false;
+    };
+    if !evidence.any_static_mode(|mode| {
+        matches!(
+            mode,
+            StaticMode::TopOfLibraryCastPermission {
+                enters_with_counter: Some(carried),
+                ..
+            } if *carried == rider
+        )
+    }) {
+        return false;
+    }
+    sentences
+        .into_iter()
+        .filter(|sentence| *sentence != rider_sentence)
+        .all(|sentence| {
+            // allow-noncombinator: swallow detector marker scan on classified text
+            !sentence.contains("enters with ") || enters_with_is_trigger_filter(sentence)
+        })
 }
 
 /// CR 106.6a + CR 614.1c: a mana unit's "that creature enters with an additional

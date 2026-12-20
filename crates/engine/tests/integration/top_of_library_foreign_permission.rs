@@ -89,6 +89,7 @@ fn foreign_top_plays_land_and_repeatedly_casts_only_with_its_own_spend_rider() {
             alt_cost: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
             enters_modifications: Default::default(),
+            enters_with_counter: None,
         },
     );
     install_foreign_library_grant(

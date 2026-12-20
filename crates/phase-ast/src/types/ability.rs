@@ -25531,6 +25531,21 @@ pub struct PendingEntersModifications {
     pub duration: Option<Box<Duration>>,
 }
 
+/// CR 614.1c + CR 122.6: a cast permission's "If you cast <quality> spell
+/// this way, that creature enters with an additional <counter> counter on it"
+/// rider (Mikey & Don, Party Planners): the counter the permanent the spell
+/// becomes enters with, plus the printed spell-quality gate.
+///
+/// CR 608.2c: the gate is evaluated against the elected spell at cast
+/// finalization, the same way `PendingEntersModifications::cast_filter` is;
+/// `cast_filter: None` is the ungated form ("if you cast a spell this way").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingEntersCounter {
+    pub counter_type: CounterType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cast_filter: Option<TargetFilter>,
+}
+
 impl PendingEntersModifications {
     /// True when no modifications would apply — the rider is absent. Used as
     /// the serde skip predicate so an absent rider keeps the wire shape of a
