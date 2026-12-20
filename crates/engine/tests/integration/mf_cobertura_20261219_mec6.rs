@@ -197,3 +197,135 @@ fn fiery_gambit_losing_the_first_flip_offers_no_choice_and_does_nothing() {
     assert!(r.creature_in_play);
     assert_eq!(r.p1_life, 20);
 }
+
+// ── Consuming Tide ──────────────────────────────────────────────────────────
+
+const CONSUMING_TIDE: &str = "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Then you draw a card for each opponent who has more cards in their hand than you.";
+
+struct TideBoard {
+    runner: GameRunner,
+    p0_keep: ObjectId,
+    p0_other: ObjectId,
+    p1_keep: ObjectId,
+    p1_other: ObjectId,
+    lands: Vec<ObjectId>,
+}
+
+/// P0 conjura Consuming Tide com duas criaturas de cada lado; P1 começa com
+/// `p1_hand` cards na mão.
+fn tide_board(p1_hand: usize) -> TideBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let library: Vec<&str> = vec!["Island"; 12];
+    s.with_library_top(P0, &library);
+    s.with_library_top(P1, &library);
+    let tide = s
+        .add_spell_to_hand_from_oracle(P0, "Consuming Tide", false, CONSUMING_TIDE)
+        .id();
+    let p0_keep = s.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let p0_other = s.add_creature(P0, "Hill Giant", 3, 3).id();
+    let p1_keep = s.add_creature(P1, "Gray Ogre", 2, 2).id();
+    let p1_other = s.add_creature(P1, "Craw Wurm", 6, 4).id();
+    let lands = vec![
+        s.add_basic_land(P0, ManaColor::Blue),
+        s.add_basic_land(P1, ManaColor::Green),
+    ];
+    for _ in 0..p1_hand {
+        s.add_card_to_hand(P1, "Island");
+    }
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&tide].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: tide,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("Consuming Tide é conjurada");
+    TideBoard {
+        runner,
+        p0_keep,
+        p0_other,
+        p1_keep,
+        p1_other,
+        lands,
+    }
+}
+
+/// Passa a prioridade até a primeira escolha de permanente (ou o fim).
+fn tide_until_choice(runner: &mut GameRunner) {
+    for _ in 0..8 {
+        if matches!(
+            runner.state().waiting_for,
+            WaitingFor::ChooseFromZoneChoice { .. }
+        ) || runner.state().stack.is_empty()
+        {
+            return;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("passa a prioridade");
+    }
+}
+
+fn tide_pick(runner: &mut GameRunner, seat: PlayerId, keep: ObjectId) {
+    let WaitingFor::ChooseFromZoneChoice { player, cards, .. } = &runner.state().waiting_for else {
+        panic!(
+            "esperava a escolha de {seat:?}, veio {:?}",
+            runner.state().waiting_for
+        );
+    };
+    assert_eq!(*player, seat);
+    assert!(cards.contains(&keep), "{keep:?} é escolhível");
+    engine::game::engine::apply(
+        runner.state_mut(),
+        seat,
+        GameAction::SelectCards { cards: vec![keep] },
+    )
+    .expect("a escolha é aceita");
+}
+
+#[test]
+fn consuming_tide_returns_every_unchosen_nonland_permanent_and_draws_per_bigger_hand() {
+    let mut board = tide_board(3);
+    let runner = &mut board.runner;
+    tide_until_choice(runner);
+    tide_pick(runner, P0, board.p0_keep);
+    tide_pick(runner, P1, board.p1_keep);
+    let state = runner.state();
+    assert!(state.stack.is_empty(), "{:?}", state.waiting_for);
+    for kept in [board.p0_keep, board.p1_keep] {
+        assert_eq!(state.objects[&kept].zone, Zone::Battlefield);
+    }
+    for land in &board.lands {
+        assert_eq!(
+            state.objects[land].zone,
+            Zone::Battlefield,
+            "terrenos ficam"
+        );
+    }
+    for (bounced, owner) in [(board.p0_other, 0usize), (board.p1_other, 1)] {
+        assert_eq!(state.objects[&bounced].zone, Zone::Hand);
+        assert!(state.players[owner].hand.contains(&bounced));
+    }
+    // P0: Hill Giant voltou (1) e P1 tem 4 > 1: compra um card.
+    assert_eq!(state.players[1].hand.len(), 4);
+    assert_eq!(state.players[0].hand.len(), 2);
+}
+
+#[test]
+fn consuming_tide_draws_nothing_when_no_opponent_has_more_cards() {
+    let mut board = tide_board(0);
+    let runner = &mut board.runner;
+    tide_until_choice(runner);
+    tide_pick(runner, P0, board.p0_keep);
+    tide_pick(runner, P1, board.p1_keep);
+    let state = runner.state();
+    assert!(state.stack.is_empty());
+    // Cada um recebe uma criatura de volta: 1 contra 1, ninguém tem mais.
+    assert_eq!(state.players[0].hand.len(), 1);
+    assert_eq!(state.players[1].hand.len(), 1);
+    assert_eq!(state.objects[&board.p0_keep].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&board.p1_other].zone, Zone::Hand);
+}

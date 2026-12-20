@@ -44119,3 +44119,60 @@ fn flip_until_loss_without_a_stop_clause_keeps_the_loss_only_run() {
     };
     assert_eq!(flips, &CoinFlipRun::until_loss());
 }
+
+/// CR 608.2c: Consuming Tide. Each player's battlefield choice is one shared
+/// selection; the next sentence bounces every nonland permanent OUTSIDE it, and
+/// the trailing draw names no chosen permanent, so the pair is not the last
+/// instruction and still binds.
+#[test]
+fn consuming_tide_pairs_each_players_choice_with_the_unchosen_bounce() {
+    let tide = parse(
+        "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Then you draw a card for each opponent who has more cards in their hand than you.",
+        "Consuming Tide",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &tide.abilities[0];
+    let Effect::ChooseFromZone {
+        zone, zone_owner, ..
+    } = &*spell.effect
+    else {
+        panic!("expected the shared choice, got {:?}", spell.effect);
+    };
+    assert_eq!(*zone, Zone::Battlefield);
+    assert_eq!(
+        serde_json::json!(zone_owner),
+        serde_json::json!({"Each": "AllPlayers"})
+    );
+    let bounce = spell.sub_ability.as_deref().expect("the bounce");
+    let Effect::BounceAll { target, .. } = &*bounce.effect else {
+        panic!("expected the unchosen bounce, got {:?}", bounce.effect);
+    };
+    assert!(target.references_tracked_set(), "{target:?}");
+    let draw = bounce.sub_ability.as_deref().expect("the draw");
+    assert!(
+        matches!(&*draw.effect, Effect::Draw { .. }),
+        "{:?}",
+        draw.effect
+    );
+}
+
+/// CR 608.2c: a trailing instruction that points back at the chosen set keeps
+/// the pair an honest gap — the positional reader rule still governs readers.
+#[test]
+fn shared_choice_pair_with_a_trailing_reader_of_the_chosen_set_stays_a_gap() {
+    let parsed = parse(
+        "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Tap the chosen permanents.",
+        "Test Tide",
+        &[],
+        &["Sorcery"],
+        &[],
+    );
+    let spell = &parsed.abilities[0];
+    assert!(
+        matches!(&*spell.effect, Effect::Unimplemented { name, .. } if name == "unbound_local_choice"),
+        "{:?}",
+        spell.effect
+    );
+}

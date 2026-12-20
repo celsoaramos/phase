@@ -58689,7 +58689,7 @@ fn parse_effect_chain_ir_body(
                 [chunk, next],
                 normalized_text,
                 starting_with.as_ref(),
-                chunk_idx + 2 == chunks.len(),
+                &chunks[chunk_idx + 2..],
                 ctx,
             ) {
                 swallowed_chunk_indices.push(chunk_idx + 1);
