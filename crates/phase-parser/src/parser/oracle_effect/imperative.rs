@@ -14813,7 +14813,9 @@ fn filter_targets_stack(filter: &TargetFilter) -> bool {
 /// "<quantity> cards from <possessive graveyard>". The complete noun,
 /// connective, possessor, and zone phrase remains for `parse_target_with_ctx`,
 /// the target grammar's single authority. `"that many"` preserves the dynamic
-/// event-context amount; a number word becomes `Fixed`.
+/// event-context amount; a number word becomes `Fixed`. A singular "a card"
+/// also binds here, but the counted caller requires a "for each" multiplier
+/// for it.
 fn parse_exile_count_prefix<'a>(text: &'a str, lower: &str) -> Option<(QuantityExpr, &'a str)> {
     nom_on_lower(text, lower, |input| {
         let (input, quantity) = alt((
@@ -36814,7 +36816,15 @@ mod tests {
                 "cards from your graveyard".to_string()
             ))
         );
-        assert_eq!(parse("a card from their graveyard"), None);
+        // A singular count binds here; the counted branch downstream accepts it
+        // only with a "for each" multiplier ("a card ... for each", Immortal Coil).
+        assert_eq!(
+            parse("a card from their graveyard"),
+            Some((
+                QuantityExpr::Fixed { value: 1 },
+                "card from their graveyard".to_string()
+            ))
+        );
         assert_eq!(
             parse("five target cards from an opponent's graveyard"),
             None
