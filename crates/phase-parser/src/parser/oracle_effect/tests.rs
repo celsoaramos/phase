@@ -122515,6 +122515,50 @@ fn coin_flip_outcome_choosing_a_player_absorbs_the_that_player_sentence() {
     );
 }
 
+/// CR 115.7d + CR 608.2d + CR 109.4: "<the|that> spell's controller may choose
+/// new targets for it" is a retarget whose new targets — and whose "may" — belong
+/// to the spell's controller, not to the resolving ability's controller.
+#[test]
+fn possessive_controller_may_choose_new_targets_binds_the_chooser() {
+    for text in [
+        "Exchange control of target noncreature spell and target creature. Then the spell's controller may choose new targets for it.",
+        "Gain control of target spell. That spell's controller may choose new targets for it.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let sub = def.sub_ability.as_deref().expect("retarget sub-ability");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::ChangeTargets {
+                    target: TargetFilter::ParentTarget,
+                    forced_to: None,
+                    ..
+                }
+            ),
+            "{text}: {sub:#?}"
+        );
+        assert_eq!(
+            sub.target_chooser,
+            Some(TargetFilter::ParentTargetController),
+            "{text}"
+        );
+        assert!(sub.optional, "{text}");
+        assert_eq!(
+            sub.optional_player,
+            Some(TargetFilter::ParentTargetController),
+            "{text}"
+        );
+    }
+    // Control: the caster's own "you may" keeps the default chooser.
+    let def = parse_effect_chain(
+        "Gain control of target spell. You may choose new targets for it.",
+        AbilityKind::Spell,
+    );
+    let sub = def.sub_ability.as_deref().expect("retarget sub-ability");
+    assert!(matches!(&*sub.effect, Effect::ChangeTargets { .. }));
+    assert_eq!(sub.target_chooser, None);
+}
+
 /// CR 115.1 + CR 608.2c: "choose <targets> and <instruction> each of them" is
 /// the instruction acting on the announced targets — the land filter and the
 /// count survive (Liege of the Tangle).

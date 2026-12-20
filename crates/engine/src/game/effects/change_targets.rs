@@ -38,9 +38,6 @@ pub fn resolve(
     // whose chosen-targets tier preserves the prior declared-target behavior
     // (ability.targets[0] is still the TargetRef::Object(id) of the stack entry
     // being retargeted for a declared subject).
-    // CR 115.7 (Class D, OUT OF RUN): a non-`you` chooser ("the spell's
-    // controller may choose new targets") needs a chooser slot on
-    // `Effect::ChangeTargets`; the chooser here is `ability.controller`.
     let stack_entry_id = targeting::resolved_targets(ability, target, state)
         .into_iter()
         .find_map(|t| match t {
@@ -61,7 +58,16 @@ pub fn resolve(
         })?;
 
     if forced_to.is_none() {
-        if let Some(prompt) = retarget_prompt(state, stack_entry_index, scope, ability.controller) {
+        // CR 115.7d + CR 608.2d: the player the effect names chooses the new
+        // targets — the ability node's `target_chooser` ("the spell's controller
+        // may choose new targets for it", read after any control change earlier
+        // in the resolution), else the ability's controller.
+        let chooser = ability
+            .target_chooser
+            .as_ref()
+            .and_then(|filter| targeting::resolve_effect_player_ref(state, ability, filter))
+            .unwrap_or(ability.controller);
+        if let Some(prompt) = retarget_prompt(state, stack_entry_index, scope, chooser) {
             state.waiting_for = prompt;
         } else {
             events.push(GameEvent::EffectResolved {

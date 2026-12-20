@@ -38624,10 +38624,15 @@ fn target_announcer_from_subject(
     predicate_lower: &str,
     affected: &TargetFilter,
 ) -> Option<TargetFilter> {
-    if !matches!(effect, Effect::TargetOnly { .. }) {
-        return None;
-    }
-    if !nom_primitives::scan_contains(predicate_lower, "target ") {
+    let announces_choice = match effect {
+        Effect::TargetOnly { .. } => nom_primitives::scan_contains(predicate_lower, "target "),
+        // CR 115.7d + CR 608.2d: "<player> may choose new targets for it" — the
+        // subject, not the resolving ability's controller, picks the new targets
+        // (Sudden Substitution's "the spell's controller").
+        Effect::ChangeTargets { forced_to, .. } => forced_to.is_none(),
+        _ => false,
+    };
+    if !announces_choice {
         return None;
     }
     match affected {

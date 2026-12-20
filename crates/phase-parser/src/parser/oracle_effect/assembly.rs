@@ -4342,6 +4342,21 @@ pub(crate) fn assemble_effect_chain_with_provenance(
                 // no player slot, so the subject-anchored classifier below would
                 // read the OBJECT anaphor and leave the may with the controller.
                 def.optional_player = Some(TargetFilter::ParentTargetController);
+            } else if def.optional_for.is_none()
+                && def.optional_player.is_none()
+                && matches!(
+                    &*def.effect,
+                    Effect::ChangeTargets {
+                        forced_to: None,
+                        ..
+                    }
+                )
+                && def.target_chooser.is_some()
+            {
+                // CR 115.7d + CR 608.2d: "<player> may choose new targets for it"
+                // — the player who chooses the new targets (the node's
+                // `target_chooser`) is the one the may offers the choice to.
+                def.optional_player = def.target_chooser.clone();
             } else if def.optional_for.is_none() && def.optional_player.is_none() {
                 def.optional_player =
                     subject_anchored_optional_actor(&def, ActorBindingWindow::ThisResolution)

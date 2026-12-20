@@ -6952,6 +6952,23 @@ pub(super) fn parse_choose_ast(
             return Some(ast);
         }
 
+        // CR 115.7d: "choose new target(s) for <spell>" is a retarget, not a
+        // target declaration. A subject-led form ("the spell's controller may
+        // choose new targets for it") reaches here with its subject stripped;
+        // hand it to the retarget grammar (`try_parse_change_targets`) instead of
+        // `is_choose_as_targeting`, which would read "targets" as a fresh target.
+        if peek(alt((
+            tag::<_, _, OracleError<'_>>("new targets for "),
+            tag("new target for "),
+        )))
+        .parse(rest_lower)
+        .is_ok()
+        {
+            return Some(ChooseImperativeAst::Reparse {
+                text: format!("choose {rest}"),
+            });
+        }
+
         if super::is_choose_as_targeting(rest_lower) {
             // CR 115.1 + CR 115.9b/c: a choose-target instruction can qualify
             // the stack object by both kind and the objects/players it targets.

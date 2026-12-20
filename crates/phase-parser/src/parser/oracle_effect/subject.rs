@@ -10722,8 +10722,20 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             // generic "[the|that] <noun>'s controller" path and emits
             // `TargetFilter::ParentTargetController`; the prevention call site
             // then rewrites that to `PostReplacementSourceController`.
-            value((), tag("the source's controller ")),
-            value((), tag("the source's owner ")),
+            // CR 608.2c + CR 109.4: the general "the <noun>'s controller|owner"
+            // form, covering "the source's …" above and any other previously
+            // named object ("Then the spell's controller may choose new targets
+            // for it" — Sudden Substitution). `parse_subject_application`'s
+            // generic "[the|that] <noun>'s controller" arm resolves the subject.
+            value(
+                (),
+                (
+                    tag("the "),
+                    nom::character::complete::alpha1,
+                    tag("'s "),
+                    alt((tag("controller "), tag("owner "))),
+                ),
+            ),
             value((), tag("they ")),
             value((), tag("this ")),
             value((), tag("those ")),

@@ -7643,3 +7643,125 @@ fn wild_shape_elephant_mode_ends_at_end_of_turn() {
     assert_eq!(wild_shape(2, false), (3, 3, false, true, true));
     assert_eq!(wild_shape(2, true), (2, 2, true, false, false));
 }
+
+const SUDDEN_SUBSTITUTION: &str = "Split second (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nExchange control of target noncreature spell and target creature. Then the spell's controller may choose new targets for it.";
+
+/// O Raio de P1 (3 de dano a qualquer alvo) está na pilha mirando o Urso de P0.
+/// P0 conjura Sudden Substitution mirando o Raio e o Urso (`own_creature`) ou o
+/// Lobo de P1. Quem receber a escolha aceita e redireciona o Raio para P1.
+/// Devolve (quem decide o "may", quem escolhe os novos alvos, vida de P1,
+/// controlador do Urso, zona do Urso).
+fn sudden_substitution(own_creature: bool) -> (PlayerId, Option<PlayerId>, i32, PlayerId, Zone) {
+    use engine::game::zones::create_object;
+    use engine::parser::oracle::parse_oracle_text;
+    use engine::types::ability::{ResolvedAbility, TargetRef};
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastingVariant, StackEntry, StackEntryKind};
+    use engine::types::identifiers::CardId;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = s.add_creature(P1, "Lobo", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Sudden Substitution", true)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Split second"], SUDDEN_SUBSTITUTION)
+        .id();
+    let mut runner = s.build();
+    let bolt = parse_oracle_text(
+        "Lightning Bolt deals 3 damage to any target.",
+        "Lightning Bolt",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let bolt_id = create_object(
+        runner.state_mut(),
+        CardId(77),
+        P1,
+        "Lightning Bolt".to_string(),
+        Zone::Stack,
+    );
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bolt_id)
+        .unwrap()
+        .card_types
+        .core_types = vec![CoreType::Instant];
+    let bolt_ability = ResolvedAbility::new(
+        bolt.abilities[0].effect.as_ref().clone(),
+        vec![TargetRef::Object(bear)],
+        bolt_id,
+        P1,
+    );
+    runner.state_mut().stack.push_back(StackEntry {
+        id: bolt_id,
+        source_id: bolt_id,
+        controller: P1,
+        kind: StackEntryKind::Spell {
+            card_id: CardId(77),
+            ability: Some(Box::new(bolt_ability)),
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+    let creature = if own_creature { bear } else { wolf };
+    assert!(try_cast(&mut runner, spell), "conjura Sudden Substitution");
+    let mut picks = vec![bolt_id, creature].into_iter();
+    let mut may_player = None;
+    let mut retarget_player = None;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                may_player = Some(*player);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { player, .. } => {
+                retarget_player = Some(*player);
+                GameAction::RetargetSpell {
+                    new_targets: vec![Some(TargetRef::Player(P1))],
+                }
+            }
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: picks.next().map(TargetRef::Object),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("estado inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        may_player.expect("o \"may\" é oferecido"),
+        retarget_player,
+        st.players[1].life,
+        st.objects[&bear].controller,
+        st.objects[&bear].zone,
+    )
+}
+
+/// CR 701.12a + CR 115.7d + CR 608.2d: P0 passa a controlar o Raio e P1 o Urso;
+/// o novo controlador do Raio (P0) decide e escolhe o novo alvo, P1 (3 de dano).
+#[test]
+fn sudden_substitution_new_spell_controller_chooses_new_targets() {
+    assert_eq!(
+        sudden_substitution(true),
+        (P0, Some(P0), 17, P1, Zone::Battlefield)
+    );
+}
+
+/// CR 701.12b — controle: Raio e Lobo já são de P1, nada é trocado; o
+/// controlador do Raio continua sendo P1, então é P1 quem recebe a escolha.
+#[test]
+fn sudden_substitution_same_controller_keeps_the_choice_with_that_player() {
+    let (may_player, retarget_player, _, bear_controller, _) = sudden_substitution(false);
+    assert_eq!(
+        (may_player, retarget_player, bear_controller),
+        (P1, Some(P1), P0)
+    );
+}
