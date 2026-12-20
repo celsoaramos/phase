@@ -3011,18 +3011,15 @@ fn parse_its_a_card_type_gate_body<'a>(
                 &mut ctx.clone_player_antecedents(),
             );
         if !matches!(filter, TargetFilter::Any) && leftover.trim().is_empty() {
-            let (after_type, chosen_type) = if let Ok((rest_after_chosen, _)) =
-                tag::<_, _, OracleError<'_>>(" of the chosen type").parse(after_type)
-            {
-                (rest_after_chosen, true)
-            } else {
-                (after_type, false)
-            };
-            if chosen_type {
+            // CR 110.4a + CR 202.3: the same property suffixes as the card-type
+            // arms ("permanent card with mana value 3 or less" — Matter
+            // Reshaper; "of the chosen type").
+            let (after_type, suffix) = parse_revealed_card_gate_suffix(after_type, ctx);
+            if let Some(prop) = suffix {
                 let TargetFilter::Typed(typed) = &mut filter else {
                     return None;
                 };
-                typed.properties.push(FilterProp::IsChosenCreatureType);
+                typed.properties.push(prop);
             }
             return Some((
                 maybe_negate(

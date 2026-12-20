@@ -122838,3 +122838,38 @@ fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
             .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
     );
 }
+
+/// CR 110.4a + CR 202.3: the "permanent card" gate of a revealed card takes
+/// the same mana-value suffix as the card-type gates (Matter Reshaper), and
+/// the "Otherwise" sentence is its else branch.
+#[test]
+fn revealed_permanent_card_gate_takes_a_mana_value_suffix() {
+    let chain = parse_effect_chain(
+        "reveal the top card of your library. You may put that card onto the battlefield if it's a permanent card with mana value 3 or less. Otherwise, put that card into your hand.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let put = chain.sub_ability.as_deref().expect("gated put");
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &put.condition
+    else {
+        panic!("expected a typed permanent gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::Cmc {
+            comparator: Comparator::LE,
+            value: QuantityExpr::Fixed { value: 3 },
+        }]
+    );
+    assert!(put.optional);
+    let otherwise = put.else_ability.as_deref().expect("otherwise branch");
+    assert!(matches!(
+        &*otherwise.effect,
+        Effect::ChangeZone {
+            destination: Zone::Hand,
+            ..
+        }
+    ));
+}
