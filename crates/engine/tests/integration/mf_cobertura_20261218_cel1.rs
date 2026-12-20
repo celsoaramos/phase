@@ -9935,3 +9935,73 @@ fn gibbering_descent_hellbent_skips_your_upkeep_with_an_empty_hand() {
 fn gibbering_descent_upkeep_trigger_drains_and_discards_with_cards_in_hand() {
     assert_eq!(gibbering_descent_p0_upkeep(1), (1, 1));
 }
+
+// ── Aeve, Progenitor Ooze ────────────────────────────────────────────────────
+
+const AEVE: &str = "Storm (When you cast this spell, copy it for each spell cast before it this turn. Copies become tokens.)\nAeve isn't legendary if it's a token.\nAeve enters with a +1/+1 counter on it for each other Ooze you control.";
+
+fn add_aeve(scenario: &mut GameScenario) -> ObjectId {
+    scenario
+        .add_creature_from_oracle(P0, "Aeve, Progenitor Ooze", 2, 2, AEVE)
+        .as_legendary()
+        .id()
+}
+
+fn is_legendary(runner: &GameRunner, id: ObjectId) -> bool {
+    runner.state().objects[&id]
+        .card_types
+        .supertypes
+        .contains(&engine::types::card_type::Supertype::Legendary)
+}
+
+/// CR 205.4b + CR 613.1d: a token Aeve (a storm copy) loses the legendary
+/// supertype, so CR 704.5j never asks its controller to choose between it and the
+/// card Aeve.
+#[test]
+fn aeve_token_is_not_legendary_and_escapes_the_legend_rule() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let card = add_aeve(&mut scenario);
+    let token = add_aeve(&mut scenario);
+    let mut runner = scenario.build();
+    runner.state_mut().objects.get_mut(&token).unwrap().is_token = true;
+
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(is_legendary(&runner, card), "the card Aeve stays legendary");
+    assert!(
+        !is_legendary(&runner, token),
+        "the token Aeve isn't legendary"
+    );
+
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+    assert!(
+        !matches!(runner.state().waiting_for, WaitingFor::ChooseLegend { .. }),
+        "no legend-rule choice: {:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&card].zone, Zone::Battlefield);
+    assert_eq!(runner.state().objects[&token].zone, Zone::Battlefield);
+}
+
+/// CR 704.5j: control — two card Aeves are both legendary, so the legend rule
+/// still applies to them.
+#[test]
+fn aeve_two_nontoken_copies_still_face_the_legend_rule() {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let first = add_aeve(&mut scenario);
+    let second = add_aeve(&mut scenario);
+    let mut runner = scenario.build();
+
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    assert!(is_legendary(&runner, first) && is_legendary(&runner, second));
+
+    let mut events = Vec::new();
+    engine::game::sba::check_state_based_actions(runner.state_mut(), &mut events);
+    assert!(
+        matches!(runner.state().waiting_for, WaitingFor::ChooseLegend { .. }),
+        "two legendary Aeves must face the legend rule: {:?}",
+        runner.state().waiting_for
+    );
+}

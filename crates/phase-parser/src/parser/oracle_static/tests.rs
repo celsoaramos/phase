@@ -27884,6 +27884,53 @@ fn static_subject_are_supertype_adds_and_removes() {
     );
 }
 
+/// CR 205.4b + CR 604.3a(1) + CR 613.1d: a source's own supertype loss is a
+/// Layer-4 static (supertypes are not CDA characteristics), with the contracted
+/// negation "isn't" and an optional trailing "if <condition>" read by the shared
+/// condition authority.
+#[test]
+fn self_supertype_loss_with_trailing_condition() {
+    assert!(crate::parser::oracle_classifier::is_static_pattern(
+        "~ isn't legendary if it's a token."
+    ));
+    let aeve = parse_static_line("~ isn't legendary if it's a token.").unwrap();
+    assert_eq!(aeve.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(
+        aeve.modifications,
+        vec![ContinuousModification::RemoveSupertype {
+            supertype: Supertype::Legendary
+        }]
+    );
+    let Some(StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(ref tf),
+    }) = aeve.condition
+    else {
+        panic!(
+            "expected an 'it's a token' recipient gate, got {:?}",
+            aeve.condition
+        );
+    };
+    assert_eq!(tf.properties, vec![FilterProp::Token]);
+
+    // The unconditional contracted form keeps no condition.
+    let bare = parse_static_line("~ isn't snow.").unwrap();
+    assert_eq!(
+        bare.modifications,
+        vec![ContinuousModification::RemoveSupertype {
+            supertype: Supertype::Snow
+        }]
+    );
+    assert_eq!(bare.condition, None);
+
+    // A trailing tail the condition authority can't read leaves the line unclaimed.
+    assert!(parse_static_line("~ isn't legendary if blorp.")
+        .map(|d| !d
+            .modifications
+            .iter()
+            .any(|m| matches!(m, ContinuousModification::RemoveSupertype { .. })))
+        .unwrap_or(true));
+}
+
 #[test]
 fn static_all_permanents_are_colorless() {
     // CR 613.1e + CR 105.2c: Thran Lens — "All permanents are colorless."
