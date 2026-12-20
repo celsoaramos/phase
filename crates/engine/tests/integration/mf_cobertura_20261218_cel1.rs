@@ -11264,3 +11264,91 @@ fn flywheel_racer_taps_for_mana_once_crewed() {
 fn flywheel_racer_cannot_tap_for_mana_uncrewed() {
     assert_eq!(flywheel_racer_mana(false), (false, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Sandstalker Moloch — "Flash / When this creature enters, if an opponent cast
+// a blue and/or black spell this turn, look at the top four cards of your
+// library. You may reveal a permanent card from among them and put it into
+// your hand. Put the rest on the bottom of your library in a random order."
+// ---------------------------------------------------------------------------
+
+const SANDSTALKER_MOLOCH: &str = "Flash\nWhen this creature enters, if an opponent cast a blue and/or black spell this turn, look at the top four cards of your library. You may reveal a permanent card from among them and put it into your hand. Put the rest on the bottom of your library in a random order.";
+
+/// P1 conjura um instantâneo (azul com `blue`, incolor sem) e P0 responde com
+/// o Moloch (flash). Devolve (a escolha do topo foi oferecida, zona do Urso que
+/// estava entre as quatro cartas do topo).
+fn sandstalker_moloch(blue: bool) -> (bool, Zone) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cost = if blue {
+        ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 0,
+        }
+    } else {
+        free()
+    };
+    let theirs = s
+        .add_spell_to_hand(P1, "Pesquisa", true)
+        .with_mana_cost(cost)
+        .from_oracle_text("Draw a card.")
+        .id();
+    let moloch = s
+        .add_creature_to_hand_from_oracle(P0, "Sandstalker Moloch", 4, 2, SANDSTALKER_MOLOCH)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let bear = s.add_creature_to_library_top(P0, "Urso", 2, 2).id();
+    for i in 0..3 {
+        s.add_spell_to_library_top(P0, &format!("Instante {i}"), true);
+    }
+    let mut runner = s.build();
+    runner.act(GameAction::PassPriority).expect("P0 passa");
+    if blue {
+        give_mana(&mut runner, 1, &[ManaType::Blue]);
+    }
+    let mut commit = runner.cast(theirs).commit();
+    commit.act(GameAction::PassPriority).expect("P1 passa");
+    commit.cast(moloch).commit();
+    let mut offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DigChoice {
+                selectable_cards, ..
+            } => {
+                offered = true;
+                assert!(
+                    selectable_cards.contains(&bear),
+                    "o Urso é uma carta de permanente"
+                );
+                GameAction::SelectCards { cards: vec![bear] }
+            }
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (offered, runner.state().objects[&bear].zone)
+}
+
+/// CR 105.2 + CR 603.4: o oponente conjurou uma mágica azul neste turno, então
+/// o Moloch olha o topo e o Urso vai para a mão.
+#[test]
+fn sandstalker_moloch_digs_after_an_opponents_blue_spell() {
+    assert_eq!(sandstalker_moloch(true), (true, Zone::Hand));
+}
+
+/// Controle: a mágica do oponente é incolor, a condição falha e nada acontece.
+#[test]
+fn sandstalker_moloch_does_nothing_after_a_colorless_spell() {
+    assert_eq!(sandstalker_moloch(false), (false, Zone::Library));
+}

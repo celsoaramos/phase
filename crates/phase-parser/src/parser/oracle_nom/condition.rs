@@ -11416,7 +11416,15 @@ pub(crate) fn parse_spell_history_filter(type_text: &str) -> Option<TargetFilter
     if leftover.trim().is_empty() && filter != TargetFilter::Any {
         return Some(filter);
     }
-    if let Ok((rest, (first, _, second))) = (parse_color, tag(" or "), parse_color).parse(type_text)
+    // CR 105.2: an object can be more than one color, so "a blue and/or black
+    // spell" is one that is blue, black, or both — the same either-color union
+    // as "a blue or black spell".
+    if let Ok((rest, (first, _, second))) = (
+        parse_color,
+        alt((tag(" and/or "), tag(" or "))),
+        parse_color,
+    )
+        .parse(type_text)
     {
         if rest.trim().is_empty() {
             return Some(TargetFilter::Or {
@@ -24792,6 +24800,19 @@ mod tests {
             } => assert_eq!(filters.len(), 2),
             other => panic!("expected opponent scoped filtered SpellsCast, got {other:?}"),
         }
+    }
+
+    /// CR 105.2: "and/or" between two colors reads the same either-color union
+    /// as "or".
+    #[test]
+    fn color_and_or_color_spell_history_is_the_either_color_union() {
+        let (rest, and_or) =
+            parse_inner_condition("an opponent cast a blue and/or black spell this turn").unwrap();
+        assert_eq!(rest, "");
+        let (_, or) =
+            parse_inner_condition("an opponent cast a blue or black spell this turn").unwrap();
+        assert_eq!(and_or, or);
+        assert!(parse_spell_history_filter("blue and/or frob spell").is_none());
     }
 
     #[test]
