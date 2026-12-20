@@ -479,6 +479,7 @@ fn mortarion_declined_creates_nothing() {
 
 const TORMENTORS_HELM: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature becomes blocked, it deals 1 damage to defending player.\nEquip {1}";
 const TRAILBLAZERS_TORCH: &str = "When this Equipment enters, you take the initiative.\nWhenever equipped creature becomes blocked, it deals 2 damage to each creature blocking it.\nEquip {1}";
+const SIMIAN_SLING: &str = "Equipped creature gets +1/+1.\nWhenever this creature or equipped creature becomes blocked, it deals 1 damage to defending player.\nReconfigure {2}";
 
 fn combat_drive(r: &mut GameRunner, stop: impl Fn(&GameRunner) -> bool) {
     for _ in 0..300 {
@@ -619,3 +620,26 @@ fn trailblazers_torch_unblocked_deals_nothing() {
     assert_eq!(life(r.state(), P0), 20);
 }
 
+#[test]
+fn simian_sling_blocked_itself_deals_one_to_defending_player() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s);
+    let sling = s
+        .add_creature_from_oracle(P0, "Simian Sling", 1, 1, SIMIAN_SLING)
+        .as_artifact_creature()
+        .with_subtypes(vec!["Equipment", "Monkey"])
+        .id();
+    let wall = s.add_creature(P1, "Wall", 0, 4).id();
+    let mut r = s.build();
+    attack_and_block(&mut r, sling, &[wall]);
+    assert_eq!(life(r.state(), P1), 19);
+}
+
+#[test]
+fn simian_sling_equipped_creature_blocked_deals_one() {
+    let (mut r, attacker, walls, _) = equipped_board(("Simian Sling", SIMIAN_SLING), 1);
+    attack_and_block(&mut r, attacker, &walls);
+    assert_eq!(life(r.state(), P1), 19);
+    assert_eq!(life(r.state(), P0), 21, "the equipped attacker deals it");
+}
