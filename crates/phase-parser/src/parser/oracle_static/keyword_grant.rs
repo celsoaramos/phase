@@ -2136,7 +2136,7 @@ fn dynamic_ward_grant(part_lower: &str, where_expr: &str) -> Option<ContinuousMo
     let (_, qty) = super::oracle_nom::quantity::parse_quantity_ref_complete(where_expr).ok()?;
     Some(ContinuousModification::AddKeyword {
         keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
-            quantity: QuantityExpr::Ref { qty },
+            quantity: Box::new(QuantityExpr::Ref { qty }),
         }),
     })
 }

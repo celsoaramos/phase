@@ -47396,12 +47396,12 @@ fn ward_x_where_x_is_grants_a_dynamic_ward() {
         s[0].modifications,
         vec![ContinuousModification::AddKeyword {
             keyword: Keyword::Ward(crate::types::keywords::WardCost::ManaDynamic {
-                quantity: QuantityExpr::Ref {
+                quantity: Box::new(QuantityExpr::Ref {
                     qty: QuantityRef::PlayerCounter {
                         kind: crate::types::player::PlayerCounterKind::Experience,
                         scope: CountScope::Controller,
                     },
-                },
+                }),
             }),
         }]
     );

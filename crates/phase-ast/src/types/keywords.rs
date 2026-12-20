@@ -1230,7 +1230,7 @@ pub enum WardCost {
     /// locked in as it triggers, so the quantity rides into the counter's
     /// unless-cost and is read at resolution.
     ManaDynamic {
-        quantity: crate::types::ability::QuantityExpr,
+        quantity: Box<crate::types::ability::QuantityExpr>,
     },
     Blight(u32),
     PayLife(i32),
