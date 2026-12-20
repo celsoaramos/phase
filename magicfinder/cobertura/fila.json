@@ -177,8 +177,8 @@
    "carta": "Widespread Brutality",
    "estado": "bloqueada",
    "grupo": 4,
-   "motivo": "A cláusula \"the Army you amassed deals damage equal to its power\" some depois do Amass: DamageSource não tem a variante \"Exército amassado\" como fonte do dano.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o dano precisa vir do Exército que o amass criou ou escolheu; a fonte de dano não aceita esse objeto e é a única carta da classe, então pede refatorar DamageSource/ObjectScope em vez de mais uma variante.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Earthshape",
@@ -916,10 +916,10 @@
   },
   {
    "carta": "Kaya, Spirits' Justice",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 103,
-   "motivo": "O −2 \"For each other player, exile up to one target creature that player controls\" não é reconhecido: o leque de alvos por jogador só aceita \"for each opponent\".",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o −2 escolhe, para cada outro jogador, até uma criatura dele como alvo e exila as escolhidas junto com a sua.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Drain Life",
@@ -1098,10 +1098,10 @@
   },
   {
    "carta": "Primal Adversary",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 132,
-   "motivo": "o trecho \"put that many +1/+1 counters on ~, then up to that many target lands you control become…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "', then up to that many target lands you control become 3/3 Wolf creatures with haste that are still lands' agora é uma cláusula própria com até N alvos e a ímpeto não se perde; testado no motor (pago 2 vezes anima 2 terrenos com ímpeto; controle sem pagar).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Denry Klin, Editor in Chief",
@@ -1184,8 +1184,8 @@
    "carta": "Vault 112: Sadistic Simulation",
    "estado": "bloqueada",
    "grupo": 144,
-   "motivo": "o trecho \"shuffle your library, then exile that many cards from the top\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o capítulo III precisa levar a quantidade de energia paga através do embaralhar até \"exile that many cards from the top\" (topo sem dono explícito) e abrir uma janela de jogar um desses cards de graça que também aceite terreno; nenhuma dessas três peças existe ligada hoje.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Valgavoth, the Lifeline",
@@ -1198,8 +1198,8 @@
    "carta": "Olórin's Searing Light",
    "estado": "bloqueada",
    "grupo": 148,
-   "motivo": "o trecho \"deal damage to each opponent equal to the power of the creature they exiled\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o dano a cada oponente igual ao poder da criatura que aquele jogador exilou pede um vínculo por oponente entre o exilado e o dano, que o motor não tem.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Arcanum Wings",
@@ -1296,8 +1296,8 @@
    "carta": "Medomai's Prophecy",
    "estado": "bloqueada",
    "grupo": 163,
-   "motivo": "o trecho \"When you cast a spell with the chosen name for the first time this turn, draw two cards\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o capítulo III é um gatilho atrasado 'When you cast a spell with the chosen name for the first time this turn'; falta o filtro de mágica com o nome escolhido e a condição de primeira vez no turno.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Reyhan, Last of the Abzan",
@@ -1317,8 +1317,8 @@
    "carta": "Fall of Cair Andros",
    "estado": "bloqueada",
    "grupo": 166,
-   "motivo": "o trecho \"where X is that excess damage\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'where X is that excess damage' num gatilho de dano excedente precisa ler o excesso do evento que disparou; a quantidade de contexto do evento só lê o dano total (o mesmo bloqueia Toralf).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Alexander, Ship's Fool",
@@ -1889,8 +1889,8 @@
    "carta": "Rumbling Ruin",
    "estado": "bloqueada",
    "grupo": 247,
-   "motivo": "Contar marcadores +1/+1 ao entrar e impedir bloqueio de criaturas com poder ≤ esse número não é representável.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o número contado na resolução precisa ficar fixo, mas \"não podem bloquear\" é efeito de regra (CR 611.2c) que vale também para criaturas cujo poder caia depois; o motor ou congela o conjunto de criaturas ou relê a quantidade, e não tem a combinação número fixo + conjunto dinâmico.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Grip of Amnesia",
@@ -1959,8 +1959,8 @@
    "carta": "Convert to Slime",
    "estado": "bloqueada",
    "grupo": 257,
-   "motivo": "'X is the total mana value of permanents destroyed this way' não tem referência.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"o valor de mana total das permanentes destruídas desta forma\" não se liga ao conjunto publicado pelo Destroy de três alvos opcionais; o X do token Ooze vira variável sem valor. Falta o agregado de valor de mana sobre o conjunto de destruídas (CR 608.2c + CR 701.8a).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Rakdos, the Showstopper",
@@ -2001,8 +2001,8 @@
    "carta": "Sudden Salvation",
    "estado": "bloqueada",
    "grupo": 263,
-   "motivo": "'draw a card for each opponent who controls one or more of those permanents' não tem contagem.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'each opponent who controls one or more of those permanents' precisa ligar o conjunto devolvido ao predicado de controle por jogador; a contagem por jogador não avalia esse conjunto.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Biomantic Mastery",
@@ -2139,10 +2139,10 @@
   },
   {
    "carta": "Stitcher Geralf",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 283,
-   "motivo": "'Exile up to two creature cards put into graveyards this way' depois do mill não é reconhecido (só a forma 'milled this way' é), então o exílio não acontece e o X da ficha (poder total das cartas exiladas dessa forma) não tem de onde vir.",
-   "branch": "card/mf-cobertura-20261220-cel11"
+   "motivo": "depois que cada jogador mói três, exila até duas criaturas moídas e cria um Zombie X/X com o poder total delas.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Niv-Mizzet Reborn",
@@ -2190,15 +2190,15 @@
    "carta": "Reckless Crew",
    "estado": "bloqueada",
    "grupo": 290,
-   "motivo": "o trecho \"For each of those tokens, you may attach an Equipment you control to it\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'For each of those tokens, you may attach an Equipment you control to it' — o parser exclui de propósito um corpo de anexar na população das fichas (CR 701.3a), e o anexar por ficha com escolha opcional de Equipamento não existe.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Smoke Spirits' Aid",
    "estado": "bloqueada",
    "grupo": 291,
-   "motivo": "o trecho \"For each of up to X target creatures, create a red Aura enchantment token named Smoke…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'For each of up to X target creatures, create a red Aura enchantment token ... attached to that creature' — criar uma ficha de Aura anexada a cada alvo, com habilidades concedidas às fichas, não existe.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Unstable Glyphbridge",
@@ -2327,17 +2327,17 @@
   },
   {
    "carta": "Bloatfly Swarm",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 310,
-   "motivo": "o trecho \"If damage would be dealt to ~ while it has a +1/+1 counter on it, prevent that damage,…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "os efeitos listados depois de 'prevent that damage,' viram o efeito adicional do escudo, e 'give each player a rad counter for each +1/+1 counter removed this way' é lido; testado no motor (3 de dano: tira 3 marcadores e cada jogador ganha 3 de radiação; 7 de dano: só 5 removidos, 5 de radiação).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Immortal Coil",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 311,
-   "motivo": "o trecho \"Exile a card from your graveyard for each 1 damage prevented this way\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "cada 1 de dano prevenido exila um card do seu cemitério; com cemitério curto, exila todos e você perde o jogo.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Artificer's Hex",
@@ -2348,17 +2348,17 @@
   },
   {
    "carta": "The Eleventh Doctor",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 314,
-   "motivo": "o trecho \"If it doesn't have suspend, it gains suspend\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'If it doesn't have suspend, it gains suspend' agora lê a carta exilada pela escolha na resolução, e os marcadores de tempo contam o valor de mana dela; testado no motor (exila, ganha suspender com 3 marcadores; controle recusando).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Ochre Jelly",
    "estado": "bloqueada",
    "grupo": 315,
-   "motivo": "o trecho \"if it had two or more +1/+1 counters on it, create a token that's a copy of it at the…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a ficha cópia atrasada 'with half that many counters' perde a contagem de marcadores do momento da morte dentro do gatilho atrasado.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Meticulous Excavation",
@@ -2682,10 +2682,10 @@
   },
   {
    "carta": "Lily Bowen, Raging Grandma",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 373,
-   "motivo": "\"remove all but one\" dos marcadores não tem representação; ficaria removendo todos",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "'remove all but one +1/+1 counter from it' agora deixa um marcador e o ganho de vida conta os removidos; testado no motor (poder 17: fica com 1 e ganha 16; controle com poder 2 dobra).",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Galloping Lizrog",
@@ -3090,8 +3090,8 @@
    "carta": "Gluttonous Hellkite",
    "estado": "bloqueada",
    "grupo": 436,
-   "motivo": "o trecho \"When you cast this spell, each player sacrifices X creatures. ~ enters with two +1/+1…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o número de criaturas sacrificadas pelo gatilho de conjurar precisa chegar à substituição \"entra com marcadores\" quando a criatura entra; o motor não liga o resultado de uma habilidade de gatilho a uma substituição posterior.",
+   "branch": "card/mf-cobertura-20261220-cel12"
   },
   {
    "carta": "Argentum Masticore",
