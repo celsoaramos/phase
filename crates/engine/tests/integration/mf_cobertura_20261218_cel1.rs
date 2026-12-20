@@ -8075,3 +8075,108 @@ fn intet_unpaid_exiles_nothing() {
     let (before, _, _, after) = intet(false);
     assert_eq!((before, after), (Zone::Library, Zone::Library));
 }
+
+// ---------------------------------------------------------------------------
+// Dire Fleet Daredevil
+// ---------------------------------------------------------------------------
+
+const DIRE_FLEET_DAREDEVIL: &str = "First strike\nWhen this creature enters, exile target instant or sorcery card from an opponent's graveyard. You may cast it this turn, and mana of any type can be spent to cast that spell. If that spell would be put into a graveyard, exile it instead.";
+
+/// P0 conjura o Daredevil (grátis), cuja entrada exila o Shock do cemitério de
+/// P1. Com `cast_shock`, P0 conjura o Shock pagando {U} e mira P1. Devolve
+/// (zona do Shock após o gatilho, vida de P1, zona final do Shock).
+fn dire_fleet_daredevil(cast_shock: bool) -> (Zone, i32, Zone) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let daredevil = s
+        .add_creature_to_hand_from_oracle(P0, "Dire Fleet Daredevil", 2, 1, DIRE_FLEET_DAREDEVIL)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_graveyard(P1, "Shock", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, daredevil));
+    resolve_stack(&mut runner);
+    let after_trigger = runner.state().objects[&shock].zone;
+    if cast_shock {
+        give_mana(&mut runner, 0, &[ManaType::Blue]);
+        assert!(
+            try_cast(&mut runner, shock),
+            "o Shock exilado pode ser conjurado"
+        );
+        for _ in 0..10 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => {
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Player(P1)),
+                        })
+                        .expect("mira P1");
+                }
+                _ => break,
+            }
+        }
+        resolve_stack(&mut runner);
+    }
+    (
+        after_trigger,
+        life(&runner, P1),
+        runner.state().objects[&shock].zone,
+    )
+}
+
+/// CR 609.4b + CR 614.1a: o Shock exilado é conjurado com mana azul, causa 2 de
+/// dano e, em vez de ir ao cemitério, volta ao exílio.
+#[test]
+fn dire_fleet_daredevil_casts_the_stolen_spell_and_exiles_it_after() {
+    assert_eq!(dire_fleet_daredevil(true), (Zone::Exile, 18, Zone::Exile));
+}
+
+/// Controle: sem conjurar, o Shock só fica exilado e P1 não perde vida.
+#[test]
+fn dire_fleet_daredevil_without_casting_only_exiles() {
+    assert_eq!(dire_fleet_daredevil(false), (Zone::Exile, 20, Zone::Exile));
+}
+
+/// Controle (CR 611.2a): a permissão vale só "neste turno"; no turno seguinte de
+/// P0 o Shock exilado já não pode ser conjurado.
+#[test]
+fn dire_fleet_daredevil_permission_ends_with_the_turn() {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let daredevil = s
+        .add_creature_to_hand_from_oracle(P0, "Dire Fleet Daredevil", 2, 1, DIRE_FLEET_DAREDEVIL)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_graveyard(P1, "Shock", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, daredevil));
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&shock].zone, Zone::Exile);
+    to_next_main_of_p0(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Red]);
+    assert!(
+        !try_cast(&mut runner, shock),
+        "a permissão terminou com o turno"
+    );
+}
