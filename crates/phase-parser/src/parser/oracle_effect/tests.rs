@@ -69365,13 +69365,12 @@ fn unclassifiable_gains_rider_stays_unimplemented() {
 }
 
 /// CR 611.2a (row 3.6): Alaundo the Seer's duration-bound rider sits inside its
-/// quoted granted trigger, whose intervening-if head stays an honest
-/// `Unimplemented` clause (reach guard), so no gains-modifications carrier is
-/// carved out of its base representation. The block is upstream of the rider
-/// recognizer: the recognizer itself now reads the same sentence with its
-/// carried duration (CR 611.2a), documented by the discriminator below.
+/// quoted granted trigger. Now that the trigger's intervening-if head ("if it's
+/// exiled", CR 603.4) is read, the quoted body reaches the rider recognizer, so
+/// the rider lowers there with its stated duration and no honest
+/// `Unimplemented` clause is left holding it.
 #[test]
-fn alaundo_rider_stays_inside_unimplemented_trigger() {
+fn alaundo_rider_lowers_inside_its_granted_trigger() {
     const ALAUNDO: &str = "{T}: Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains \"When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.\" Then remove a time counter from each other card you own in exile.";
     let parsed = parse_oracle_text(
         ALAUNDO,
@@ -69381,15 +69380,12 @@ fn alaundo_rider_stays_inside_unimplemented_trigger() {
         &["Human".to_string(), "Shaman".to_string()],
     );
     assert!(
-        !has_gains_rider_carrier(&parsed),
-        "the duration-bound rider must not be claimed by the gains rider"
+        has_gains_rider_carrier(&parsed),
+        "the rider must lower inside the granted trigger"
     );
-    // Reach guard: the duration-bound rider sentence is present in the tree
-    // (inside the honest `Unimplemented` clause covering the quoted ability), so
-    // the negative above is not vacuous.
     let nodes = parsed_ability_nodes(&parsed);
     assert!(
-        nodes.iter().any(|node| {
+        !nodes.iter().any(|node| {
             matches!(
                 &*node.effect,
                 Effect::Unimplemented { description, .. }
@@ -69398,15 +69394,12 @@ fn alaundo_rider_stays_inside_unimplemented_trigger() {
                         .is_some_and(|text| text.contains("gains haste until end of turn"))
             )
         }),
-        "the duration-bound rider sentence must remain represented, got {:?}",
+        "no Unimplemented clause may still hold the rider, got {:?}",
         nodes
             .iter()
             .map(|node| format!("{:?}", node.effect))
             .collect::<Vec<_>>()
     );
-    // Discriminator: the recognizer itself accepts the sentence with its
-    // stated duration, so the negative above holds because the quoted trigger
-    // never reaches the recognizer — not because the recognizer declines.
     assert_eq!(
         parse_cast_this_way_gains_rider(
             "if you cast a creature spell this way, it gains haste until end of turn"

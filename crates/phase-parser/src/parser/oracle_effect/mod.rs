@@ -45060,8 +45060,25 @@ enum CastAnaphor {
     /// published by the current resolution, while this form reads a durable
     /// linked-exile pool.
     OneOfLinked,
+    /// The bare pronoun "it". Behaves as `Other`, except that in a trigger
+    /// with no earlier object referent it names the trigger's source (see
+    /// `cast_pronoun_names_trigger_source`).
+    It,
     /// Every other anaphor; keeps `TargetFilter::ParentTarget`.
     Other,
+}
+
+/// CR 608.2k + CR 608.2g: in a triggered ability whose chain has no earlier
+/// clause, a bare "cast it" names the trigger's own source, cast while the
+/// ability resolves ("When the last time counter is removed from this card,
+/// if it's exiled, you may cast it" — Alaundo the Seer, Uvilda). Any earlier
+/// clause may have named the card "it" means ("choose one of them at random.
+/// You may cast it" — River Song's Diary), so the source reading needs none.
+fn cast_pronoun_names_trigger_source(ctx: &ParseContext) -> bool {
+    ctx.in_trigger
+        && matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent)
+        && !ctx.parent_target_available
+        && resolve_it_pronoun(ctx) == TargetFilter::SelfRef
 }
 
 /// CR 707.10 + CR 608.2c: "copy each of those spells [twice]" (Finale of
@@ -45387,7 +45404,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("that spell")),
                 value(CastAnaphor::Other, tag("the copy")),
                 value(CastAnaphor::Other, tag("them")),
-                value(CastAnaphor::Other, tag("it")),
+                value(CastAnaphor::It, tag("it")),
             ))
             .parse(rest)
             .ok()
@@ -45475,9 +45492,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         let mode_resolves_now = match mode {
             CardPlayMode::Cast => true,
             CardPlayMode::Play => match matched_anaphor {
-                CastAnaphor::SingularExiledCard | CastAnaphor::Other | CastAnaphor::OneOfLinked => {
-                    without_paying
-                }
+                CastAnaphor::SingularExiledCard
+                | CastAnaphor::Other
+                | CastAnaphor::It
+                | CastAnaphor::OneOfLinked => without_paying,
                 CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
             },
         };
@@ -45485,18 +45503,20 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // than paying its mana cost" with no duration (Amped Raptor, The Infamous
         // Cruelclaw, Bismuth Mindrender) is cast as the ability resolves too:
         // "You can't wait to cast it later in the turn."
+        let names_trigger_source =
+            matches!(matched_anaphor, CastAnaphor::It) && cast_pronoun_names_trigger_source(ctx);
         let resolves_now = mode_resolves_now
             && duration.is_none()
             && match &alt_ability_cost {
                 None => {
                     (constraint.is_none() || without_paying)
-                        && (without_paying || ctx.parent_target_is_chosen)
+                        && (without_paying || ctx.parent_target_is_chosen || names_trigger_source)
                 }
                 Some(_) => {
                     constraint.is_none()
                         && !without_paying
                         && mode == CardPlayMode::Cast
-                        && matches!(matched_anaphor, CastAnaphor::Other)
+                        && matches!(matched_anaphor, CastAnaphor::Other | CastAnaphor::It)
                 }
             };
         let one_cast_window = resolves_now && without_paying;
@@ -45596,10 +45616,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CastAnaphor::PluralCardsExiled => {
                 parse_host_anchored_exiled_cards_tail(after_anaphor).is_ok()
             }
-            CastAnaphor::OneOfBatch | CastAnaphor::Other => false,
+            CastAnaphor::OneOfBatch | CastAnaphor::Other | CastAnaphor::It => false,
             CastAnaphor::OneOfLinked => true,
         };
-        let target = if anchors_to_source_exile_ledger {
+        let target = if names_trigger_source {
+            TargetFilter::SelfRef
+        } else if anchors_to_source_exile_ledger {
             linked_one_of_target.unwrap_or_else(|| {
                 resolve_singular_exiled_card_target(
                     ctx.chain_prior_publishers,

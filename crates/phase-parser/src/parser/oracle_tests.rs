@@ -25297,6 +25297,61 @@ fn cast_from_among_those_cards_needs_the_exile_lifetime() {
     );
 }
 
+/// CR 603.4 + CR 608.2k + CR 608.2g: "When the last time counter is removed
+/// from this card, if it's exiled, you may cast it" checks that the source is
+/// still in exile and casts the source itself as the trigger resolves. When an
+/// earlier instruction names a card, "cast it" keeps naming that card instead.
+#[test]
+fn last_counter_self_trigger_casts_its_exiled_source() {
+    let parsed = parse_oracle_text(
+        "When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost.",
+        "X",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    let trigger = &parsed.triggers[0];
+    assert_eq!(trigger.mode, TriggerMode::CounterRemoved);
+    assert_eq!(trigger.trigger_zones, vec![Zone::Exile]);
+    assert_eq!(
+        trigger.condition,
+        Some(crate::types::ability::TriggerCondition::SourceInZone { zone: Zone::Exile })
+    );
+    let execute = trigger.execute.as_deref().expect("the trigger casts");
+    assert!(
+        matches!(
+            &*execute.effect,
+            Effect::CastFromZone {
+                target: TargetFilter::SelfRef,
+                driver: crate::types::ability::CastFromZoneDriver::DuringResolution,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
+
+    let control = parse_oracle_text(
+        "Whenever you cycle a card, exile the top card of your library. You may cast it without paying its mana cost.",
+        "X",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    let mut node = control.triggers[0].execute.as_deref();
+    let mut cast_target = None;
+    while let Some(ability) = node {
+        if let Effect::CastFromZone { target, .. } = &*ability.effect {
+            cast_target = Some(target.clone());
+        }
+        node = ability.sub_ability.as_deref();
+    }
+    assert!(
+        cast_target.is_some_and(|target| target != TargetFilter::SelfRef),
+        "{control:#?}"
+    );
+}
+
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
     // Skullcrack: "Players can't gain life this turn. Damage can't be prevented this turn.

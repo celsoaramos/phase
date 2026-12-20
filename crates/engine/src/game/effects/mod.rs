@@ -457,9 +457,27 @@ pub(crate) fn resolved_battlefield_population_ids(
     ability: &ResolvedAbility,
     filter: &TargetFilter,
 ) -> Vec<ObjectId> {
+    resolved_zone_population_ids(
+        state,
+        ability,
+        filter,
+        crate::types::zones::Zone::Battlefield,
+    )
+}
+
+/// CR 400.1: [`resolved_battlefield_population_ids`] over any one zone — every
+/// object in `zone` the filter matches, determined once. A non-targeted
+/// population ("each other card you own in exile") never reads
+/// `ability.targets`.
+pub(crate) fn resolved_zone_population_ids(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    filter: &TargetFilter,
+    zone: crate::types::zones::Zone,
+) -> Vec<ObjectId> {
     let effective_filter = resolved_object_filter(state, ability, filter);
     let ctx = crate::game::filter::FilterContext::from_ability(ability);
-    crate::game::targeting::zone_object_ids(state, crate::types::zones::Zone::Battlefield)
+    crate::game::targeting::zone_object_ids(state, zone)
         .into_iter()
         .filter(|id| {
             crate::game::filter::matches_target_filter(state, *id, &effective_filter, &ctx)

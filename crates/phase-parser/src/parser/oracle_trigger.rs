@@ -11035,7 +11035,8 @@ fn extract_if_condition_with_card_name(
     IfExtraction::absent(text)
 }
 
-/// Leading "if it's enchanted [or equipped], <effect>" guard on a self trigger.
+/// Leading "if it's enchanted [or equipped], <effect>" / "if it's exiled,
+/// <effect>" guard on a self trigger.
 fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtraction> {
     let (rest, condition) = preceded(
         tag::<_, _, OracleError<'_>>("if it's "),
@@ -11051,6 +11052,13 @@ fn try_extract_source_attachment_guard(text: &str, lower: &str) -> Option<IfExtr
             ),
             value(StaticCondition::SourceIsEquipped, tag("equipped")),
             value(StaticCondition::SourceIsEnchanted, tag("enchanted")),
+            // CR 603.4 + CR 113.6b: "if it's exiled" on a self trigger checks
+            // that the source is still in exile (Uvilda, Alaundo the Seer: the
+            // last-counter cast trigger they grant to an exiled card).
+            value(
+                StaticCondition::SourceInZone { zone: Zone::Exile },
+                tag("exiled"),
+            ),
         )),
     )
     .parse(lower)
@@ -16578,6 +16586,14 @@ fn extract_trigger_subject_for_context(
             .parse(lower.as_str())
             .map(|(_, head)| head)
             .unwrap_or(lower.as_str());
+    // CR 122.1 + CR 608.2k: a counter-removal head whose recipient is the
+    // source ("the last time counter is removed from this card") makes the
+    // source the antecedent of a body "it" (Uvilda, Alaundo the Seer).
+    if try_parse_counter_removed(lower_no_trailing_comma)
+        .is_some_and(|(_, def)| matches!(def.valid_card, Some(TargetFilter::SelfRef)))
+    {
+        return TargetFilter::SelfRef;
+    }
     if let Ok((rem, (Some(ControllerRef::You), subject_text, _))) =
         parse_taps_for_mana_actor_line(lower_no_trailing_comma)
     {

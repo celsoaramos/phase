@@ -1360,7 +1360,7 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
             Some(Effect::RemoveCounter {
                 counter_type,
                 count,
-                target,
+                target: other_than_chain_referent(target, ctx),
                 scope: EffectScope::All,
             })
         }
@@ -1440,7 +1440,9 @@ fn classify_removal_source(text: &str) -> RemovalSource {
 ///    or "each suspended card");
 ///  * the population phrase was consumed whole: a dropped tail such as "and
 ///    each suspended card" would silently halve the instruction;
-///  * the population is on the battlefield, the zone the resolver enumerates;
+///  * the population lives in ONE zone, the zone the resolver enumerates
+///    (the battlefield by default; CR 122.1: cards in other zones carry
+///    counters too — "each other card you own in exile", Alaundo the Seer);
 ///  * the count is "all" (`Fixed(-1)`, any kind) or a fixed positive number of a
 ///    NAMED kind. An untyped finite count ("remove a counter from each
 ///    creature") is a per-object choice of kind (CR 608.2d), and "up to" or a
@@ -1468,7 +1470,7 @@ fn mass_removal_is_admissible(
     target.names_enumerable_population()
         && !target.is_context_ref()
         && remainder.trim().is_empty()
-        && recipient_zone_is_battlefield(target)
+        && population_names_at_most_one_zone(target)
         && count_is_supported
 }
 
@@ -1856,13 +1858,45 @@ fn counter_recipient_is_resolvable(target: &TargetFilter) -> bool {
 /// resolves to nothing there. Refuse it at the parser so the clause stays an
 /// honest `Effect::unimplemented` instead of lowering to an effect that silently
 /// does nothing. Every zone the filter names must be the battlefield; naming
-/// none is the battlefield default and is admissible. The mass counter removal
-/// gate (`mass_removal_is_admissible`) applies the same test, since its resolver
-/// (`effects::resolved_battlefield_population_ids`) also enumerates only the
-/// battlefield. The multiplication resolver's gate carries the same
-/// conjunct as an independent second guard; the mass removal resolver relies on
-/// this parser gate alone. Widening this to a zone-aware enumeration must move
-/// every consumer.
+/// none is the battlefield default and is admissible. The multiplication
+/// resolver's gate carries the same conjunct as an independent second guard.
+/// The mass counter removal gate is zone-aware instead
+/// (`population_names_at_most_one_zone`), matching its resolver.
+/// CR 608.2c: "each other card you own in exile" after an instruction that
+/// exiled a card ("exile a card from your hand and put … time counters on it
+/// … Then remove a time counter from each other card you own in exile" —
+/// Alaundo the Seer) is "other" than that card. A population in a zone other
+/// than the battlefield cannot hold the permanent whose ability this is, so
+/// when the chain has an earlier object referent, "other" names it: the
+/// source-relative `Another` becomes `DistinctFrom { ParentTarget }`.
+fn other_than_chain_referent(target: TargetFilter, ctx: &ParseContext) -> TargetFilter {
+    let TargetFilter::Typed(mut typed) = target else {
+        return target;
+    };
+    let off_battlefield = matches!(
+        TargetFilter::Typed(typed.clone()).population_zones().as_slice(),
+        [zone] if *zone != crate::types::zones::Zone::Battlefield
+    );
+    if off_battlefield
+        && ctx.parent_target_available
+        && typed.properties.contains(&FilterProp::Another)
+    {
+        typed.properties.retain(|prop| *prop != FilterProp::Another);
+        typed.properties.push(FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        });
+    }
+    TargetFilter::Typed(typed)
+}
+
+/// CR 400.1 + CR 122.1: the mass counter removal resolver
+/// (`counters::counter_removal_targets`) enumerates the single zone its
+/// population names, the battlefield when it names none. A population spread
+/// over several zones has no single zone to scan and is refused.
+fn population_names_at_most_one_zone(target: &TargetFilter) -> bool {
+    matches!(target.population_zones().as_slice(), [] | [_])
+}
+
 fn recipient_zone_is_battlefield(target: &TargetFilter) -> bool {
     // Every zone the filter names, not only the first `InZone` it finds: an
     // `InAnyZone` set or a later disjunct can name another zone.
@@ -5386,6 +5420,26 @@ mod tests {
         assert_eq!(scope_of(&typed), EffectScope::All);
     }
 
+    /// CR 122.1 + CR 400.1: a population in one zone other than the battlefield
+    /// ("each card you own in exile") is a mass removal over that zone.
+    #[test]
+    fn single_zone_exile_population_is_mass() {
+        let effect = remove_counter("remove a time counter from each card you own in exile")
+            .expect("the exile population parses");
+        let Effect::RemoveCounter {
+            target,
+            scope: EffectScope::All,
+            ..
+        } = &effect
+        else {
+            panic!("expected mass removal, got {effect:?}");
+        };
+        assert_eq!(
+            target.population_zones(),
+            vec![crate::types::zones::Zone::Exile]
+        );
+    }
+
     /// N3: anaphors and self references stay single-scope context references.
     #[test]
     fn anaphoric_recipients_stay_single_scope() {
@@ -5482,11 +5536,6 @@ mod tests {
             (
                 "Remove two time counters from each permanent and each suspended card.",
                 "Remove two time counters from each permanent.",
-            ),
-            // Non-battlefield zone (Alaundo the Seer).
-            (
-                "Remove a time counter from each other card you own in exile.",
-                "Remove a time counter from each other creature you control.",
             ),
         ] {
             let refused_def = super::super::parse_effect_chain(

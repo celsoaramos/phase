@@ -8374,3 +8374,79 @@ fn dead_mans_chest_does_not_let_a_land_be_played() {
         .is_err());
     assert_eq!(runner.state().objects[&forest].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Alaundo the Seer
+// ---------------------------------------------------------------------------
+
+const ALAUNDO: &str = "{T}: Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains \"When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.\" Then remove a time counter from each other card you own in exile.";
+
+fn one_green() -> ManaCost {
+    use engine::types::mana::ManaCostShard;
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 0,
+    }
+}
+
+fn time_counters(runner: &GameRunner, object: ObjectId) -> u32 {
+    use engine::types::counter::CounterType;
+    runner.state().objects[&object]
+        .counters
+        .get(&CounterType::Time)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn activate_alaundo(runner: &mut GameRunner, alaundo: ObjectId, exiled: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: alaundo,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Alaundo");
+    drive_preferring(runner, exiled);
+}
+
+/// P0 controla Alaundo e tem no exílio uma carta "Velha" com 3 marcadores de
+/// tempo. O grimório de P0 (de cima para baixo): Urso A ({G}), enchimento,
+/// Elfo B ({G}), enchimento.
+fn alaundo_scenario() -> (ObjectId, ObjectId, ObjectId, ObjectId, GameRunner) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let alaundo = s
+        .add_creature_from_oracle(P0, "Alaundo the Seer", 3, 5, ALAUNDO)
+        .id();
+    let old = s.add_creature_to_exile(P0, "Old", 1, 1).id();
+    s.with_counter(old, CounterType::Time, 3);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let elf = s
+        .add_creature_to_library_top(P0, "Elf B", 1, 1)
+        .with_mana_cost(one_green())
+        .id();
+    s.add_card_to_library_top(P0, "Drawn");
+    let bear = s
+        .add_creature_to_library_top(P0, "Bear A", 2, 2)
+        .with_mana_cost(one_green())
+        .id();
+    (alaundo, old, bear, elf, s.build())
+}
+
+/// CR 122.1 + CR 608.2c: Alaundo exila o Urso comprado com 1 marcador (seu
+/// valor de mana) e tira um marcador de cada OUTRA carta de P0 no exílio — a
+/// Velha vai a 2, o Urso fica com 1.
+#[test]
+fn alaundo_exiles_with_counters_and_ticks_only_the_other_exiled_cards() {
+    let (alaundo, old, bear, _, mut runner) = alaundo_scenario();
+    activate_alaundo(&mut runner, alaundo, bear);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(
+        (time_counters(&runner, bear), time_counters(&runner, old)),
+        (1, 2)
+    );
+}

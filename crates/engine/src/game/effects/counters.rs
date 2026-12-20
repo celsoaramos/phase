@@ -2863,11 +2863,20 @@ pub(super) fn counter_removal_targets(
         // determined once, before any counter is removed. Chain-propagated object
         // targets never narrow it (`resolved_battlefield_population_ids` does not
         // read `ability.targets`): Oblivion Stone's removal follows a Destroy node.
+        //
+        // CR 122.1 + CR 400.1: cards in other zones carry counters too; a
+        // population naming one zone ("each other card you own in exile" —
+        // Alaundo the Seer) is enumerated there. The parser admits no
+        // population spread over several zones.
         Effect::RemoveCounter {
             scope: EffectScope::All,
             target,
             ..
-        } => super::resolved_battlefield_population_ids(state, ability, target),
+        } => match target.population_zones().as_slice() {
+            [] => super::resolved_battlefield_population_ids(state, ability, target),
+            [zone] => super::resolved_zone_population_ids(state, ability, target, *zone),
+            _ => Vec::new(),
+        },
         Effect::RemoveCounter {
             target:
                 target @ (TargetFilter::TrackedSet { .. } | TargetFilter::TrackedSetFiltered { .. }),
