@@ -8508,3 +8508,64 @@ fn intercessors_arrest_absent_the_pump_activates() {
     let (host, mut runner) = intercessors_arrest(false);
     assert!(activate(&mut runner, host, 1), "sem a Aura, ativa");
 }
+
+// ---------------------------------------------------------------------------
+// Soul Separator
+// ---------------------------------------------------------------------------
+
+const SOUL_SEPARATOR: &str = "{5}, {T}, Sacrifice this artifact: Exile target creature card from your graveyard. Create a token that's a copy of that card, except it's 1/1, it's a Spirit in addition to its other types, and it has flying. Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness.";
+
+/// P0 ativa Soul Separator mirando "Morto" (P/T dados) no cemitério. Devolve
+/// (P/T da ficha Zumbi, P/T e voar da cópia Espírito, zona do Morto).
+fn soul_separator(power: i32, toughness: i32) -> ((i32, i32), (i32, i32, bool), Zone) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let separator = s
+        .add_artifact_from_oracle(P0, "Soul Separator", SOUL_SEPARATOR)
+        .id();
+    let dead = s
+        .add_creature_to_graveyard(P0, "Dead", power, toughness)
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 5]);
+    assert!(activate(&mut runner, separator, 0), "ativa Soul Separator");
+    drive_preferring(&mut runner, dead);
+    flush_layers(&mut runner);
+    let tokens: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.controller == P0)
+        .collect();
+    let zombie = tokens
+        .iter()
+        .find(|o| o.name == "Zombie")
+        .expect("ficha Zumbi");
+    let spirit = tokens
+        .iter()
+        .find(|o| o.name == "Dead")
+        .expect("cópia Espírito");
+    (
+        (zombie.power.unwrap_or(-1), zombie.toughness.unwrap_or(-1)),
+        (
+            spirit.power.unwrap_or(-1),
+            spirit.toughness.unwrap_or(-1),
+            spirit.has_keyword(&Keyword::Flying),
+        ),
+        runner.state().objects[&dead].zone,
+    )
+}
+
+/// CR 111.3 + CR 707.9b: o Zumbi copia P/T da carta exilada (3/2); a cópia
+/// vira 1/1 com voar.
+#[test]
+fn soul_separator_zombie_takes_the_exiled_cards_power_and_toughness() {
+    assert_eq!(soul_separator(3, 2), ((3, 2), (1, 1, true), Zone::Exile));
+}
+
+/// Controle: outra carta (5/1) dá outro Zumbi — o P/T não é fixo.
+#[test]
+fn soul_separator_zombie_follows_a_different_card() {
+    assert_eq!(soul_separator(5, 1).0, (5, 1));
+}
