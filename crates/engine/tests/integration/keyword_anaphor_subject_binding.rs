@@ -456,48 +456,18 @@ mod declared_stack_target {
 }
 
 /// Binding class 4 — the referent is picked DURING RESOLUTION (Amy's Home, The
-/// Eleventh Doctor). The keyword gate is UNBINDABLE for this shape, so the
-/// parser strict-fails it to `Effect::Unimplemented` and coverage reports the
-/// gap instead of reporting the card supported.
+/// Eleventh Doctor). CR 608.2d makes the pick an untargeted choice made while
+/// the ability resolves, so it is never written into `ResolvedAbility.targets`;
+/// a target-reading gate would fall through to the trigger source. The pick's
+/// instruction MOVES the card, though, so the gate reads the card moved this
+/// way (`AbilityCondition::ZoneChangedThisWay`, CR 608.2c), and the grant's
+/// recipient (`TargetFilter::ParentTarget`) binds the chosen card.
 ///
-/// Why unbindable: the pick reaches the grant's RECIPIENT correctly
-/// (`TargetFilter::ParentTarget` resolves to the chosen card at effect-apply
-/// time), but CR 608.2d makes it an untargeted choice made while the ability
-/// resolves, so it is never written into `ResolvedAbility.targets` — which is
-/// what the condition reads. `TargetMatchesFilter { subject_slot: None }` would
-/// therefore find no object target and fall through to its `TriggeringSource`
-/// fallback: for a combat-damage trigger that is The Eleventh Doctor itself, the
-/// very object the old `SourceLacksKeyword` lowering read. Shipping that gate
-/// would re-grant suspend onto a card that already has it and clobber its
-/// printed `Suspend 4—{U}` down to `{0}`, while `cargo coverage` reported the
-/// card fully supported — the coverage-honesty contract the plural form
-/// (`try_parse_exiled_this_way_keyword_grant`) already respects.
-///
-/// Two separate upstream defects remain, each its own unit of work:
-///   1. **The resolution-time pick is not published into the sub-chain's
-///      `targets`.** Repairing that is what lifts the strict failure: the
-///      predicate to relax is
-///      `keyword_anaphor_referent_is_unpublished_resolution_pick`
-///      (`parser/oracle_effect/mod.rs`).
-///   2. **`change_zone.rs` resolves `enter_with_counters` EAGERLY.** The parser
-///      is NOT at fault here: "with a number of time counters on it equal to its
-///      mana value" lowers correctly to
-///      `enter_with_counters: [(Time, Ref(ObjectManaValue { scope: Recipient }))]`
-///      — pinned by `parse_exile_from_hand_with_dynamic_counter_suffix` in
-///      `parser/oracle_effect/imperative.rs`.
-///      `game/effects/change_zone.rs` (`resolve_quantity_with_targets` at
-///      resolver entry) resolves it BEFORE the interactive `EffectZoneChoice`
-///      pick binds the recipient, and `resolve_quantity_with_targets` passes
-///      `recipient: None`. `ObjectScope::Recipient`'s fallback ladder
-///      (`game/quantity.rs`, `object_for_scope`) then walks recipient → first
-///      object target (empty for a resolution pick) → `ctx.entering` (unset
-///      outside ETB replacement) → the ability SOURCE, so the count becomes the
-///      SOURCE's mana value, never the chosen card's. In the fixture below the
-///      source is a scenario-built creature with no mana cost, so that is 0.
-///
-/// This module pins both so a future fix has a baseline and so the class cannot
-/// silently look repaired.
-mod resolution_time_choice_disclosed_gap {
+/// "with a number of time counters on it equal to its mana value" lowers to
+/// `enter_with_counters: [(Time, Ref(ObjectManaValue { scope: Recipient }))]`.
+/// The chosen card is unknown when the resolver starts, so `change_zone.rs`
+/// resolves that count per member, with the moved card bound as the recipient.
+mod resolution_time_choice {
     use super::*;
     use crate::rules::run_combat;
     use engine::parser::parse_oracle_text;
@@ -593,16 +563,10 @@ mod resolution_time_choice_disclosed_gap {
         (runner, hand_card)
     }
 
-    /// DISCLOSED GAP #1, pinned at the PARSE seam: the unbindable gate must be
-    /// visible to coverage as `Effect::Unimplemented`, not hidden behind a green
-    /// card whose only warning lives in a test comment.
-    ///
-    /// Revert-fail: without
-    /// `keyword_anaphor_referent_is_unpublished_resolution_pick`, the gated
-    /// clause parses as a supported `GenericEffect` suspend grant and
-    /// `is_ability_supported` reports the card fully supported.
+    /// CR 608.2c: the gate reads the card exiled this way, so the grant is a
+    /// supported clause.
     #[test]
-    fn the_unbindable_gate_is_disclosed_as_a_coverage_gap() {
+    fn the_gate_reads_the_card_exiled_this_way() {
         let parsed = parse_oracle_text(
             ELEVENTH_DOCTOR,
             "The Eleventh Doctor",
@@ -625,19 +589,26 @@ mod resolution_time_choice_disclosed_gap {
             .sub_ability
             .as_deref()
             .expect("the suspend grant is the gated sub-ability");
+        assert!(
+            matches!(
+                gated.condition,
+                Some(engine::types::ability::AbilityCondition::ZoneChangedThisWay { .. })
+            ),
+            "the gate must read the card exiled this way, got {:?}",
+            gated.condition
+        );
         assert_eq!(
             gated.effect.unimplemented_description(),
-            Some("If it doesn't have suspend, it gains suspend"),
-            "the unbindable gate must surface as a coverage gap, got {:?}",
+            None,
+            "the suspend grant must be supported, got {:?}",
             gated.effect
         );
     }
 
-    /// The half that DOES work, and the reach-guard for the two runtime pins
-    /// below: the optional trigger, the resolution-time pick and the exile all
-    /// happen. Only the gated grant is deferred.
+    /// CR 702.62a: the optional trigger, the resolution-time pick and the exile
+    /// all happen, and the chosen card without suspend gains it.
     #[test]
-    fn chosen_card_is_exiled_and_the_deferred_grant_does_not_fire() {
+    fn chosen_card_is_exiled_and_gains_suspend() {
         let (runner, card) = drive(false);
 
         assert_eq!(
@@ -646,26 +617,15 @@ mod resolution_time_choice_disclosed_gap {
             "the chosen hand card must be exiled"
         );
         assert!(
-            !object_has_effective_keyword_kind(runner.state(), card, KeywordKind::Suspend),
-            "KNOWN GAP #1: the grant is deferred to `Unimplemented` until the \
-             resolution-time pick is published into the sub-chain's `targets`"
+            object_has_effective_keyword_kind(runner.state(), card, KeywordKind::Suspend),
+            "CR 702.62a: the exiled card without suspend gains suspend"
         );
     }
 
-    /// DISCLOSED GAP #2, pinned: the chosen MV-3 card enters exile with ZERO time
-    /// counters instead of three (CR 122.1).
-    ///
-    /// The defect is in the RUNTIME, not the parser: the AST carries
-    /// `ObjectManaValue { scope: Recipient }`, but `change_zone.rs` resolves
-    /// `enter_with_counters` at resolver entry — before the `EffectZoneChoice`
-    /// pick binds the recipient — with `recipient: None`, so `object_for_scope`
-    /// walks its fallback ladder down to the ability SOURCE and reports the
-    /// SOURCE's mana value. This scenario's Doctor is built with no mana cost, so
-    /// that is 0; on a real board it would be the Doctor's mana value (3), which
-    /// is just as wrong. Flip this to 3 when `change_zone.rs` resolves the count
-    /// AFTER the pick binds the recipient.
+    /// CR 122.1: the chosen MV-3 card enters exile with three time counters —
+    /// its own mana value, not the source's.
     #[test]
-    fn mana_value_time_counters_read_the_source_not_the_chosen_card() {
+    fn mana_value_time_counters_read_the_chosen_card() {
         let (runner, card) = drive(false);
 
         // Reach-guard: a card still in hand also has zero time counters, so the
@@ -681,23 +641,15 @@ mod resolution_time_choice_disclosed_gap {
                 .get(&CounterType::Time)
                 .copied()
                 .unwrap_or(0),
-            0,
-            "KNOWN GAP #2: the eager `enter_with_counters` resolution reads the \
-             SOURCE's mana value (0 here), not the chosen card's 3"
+            3,
+            "CR 122.1: the time counters equal the chosen card's mana value"
         );
     }
 
-    /// The observable payoff of disclosing gap #1 instead of shipping the
-    /// misbinding gate: a card that already has printed `Suspend 4—{U}` keeps its
-    /// parameters. The old lowering (and the unbindable `TriggeringSource`
-    /// fallback) re-granted suspend here and `upsert_keyword_contribution`
-    /// clobbered the printed contribution down to `Suspend 0—{}`.
-    ///
-    /// Revert-fail: with the strict failure removed, the gate reads the trigger
-    /// source (which never has suspend), the grant fires, and this reads
-    /// `Some({0})`.
+    /// CR 702.62a: a card that already has printed `Suspend 4—{U}` fails the
+    /// gate, so no redundant grant clobbers its parameters.
     #[test]
-    fn printed_suspend_parameters_survive_the_deferred_grant() {
+    fn printed_suspend_parameters_survive() {
         let (runner, card) = drive(true);
 
         assert_eq!(

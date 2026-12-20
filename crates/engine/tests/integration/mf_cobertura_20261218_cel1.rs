@@ -8871,3 +8871,84 @@ fn denry_klin_copies_the_counts_it_has() {
 fn denry_klin_without_counters_gives_nothing() {
     assert_eq!(denry_klin(0, 0), (0, 0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// The Eleventh Doctor — "Whenever The Eleventh Doctor deals combat damage to a
+// player, you may exile a card from your hand with a number of time counters
+// on it equal to its mana value. If it doesn't have suspend, it gains suspend."
+// ---------------------------------------------------------------------------
+
+const THE_ELEVENTH_DOCTOR: &str = "Whenever The Eleventh Doctor deals combat damage to a player, you may exile a card from your hand with a number of time counters on it equal to its mana value. If it doesn't have suspend, it gains suspend.\n{2}: Target creature with power 3 or less can't be blocked this turn.";
+
+/// O Doctor ataca sem bloqueio; P0 aceita (ou recusa) o gatilho e escolhe a
+/// carta de valor de mana 3 da mão (há outra, de valor 1). Devolve (zona da
+/// carta, marcadores de tempo nela, se ela tem suspend).
+fn eleventh_doctor(accept: bool) -> (Zone, u32, bool) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::KeywordKind;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let doctor = s
+        .add_creature_from_oracle(P0, "The Eleventh Doctor", 3, 2, THE_ELEVENTH_DOCTOR)
+        .id();
+    let chosen = s
+        .add_spell_to_hand(P0, "Feitiço Escolhido", false)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    s.add_spell_to_hand(P0, "Feitiço Isca", false)
+        .with_mana_cost(ManaCost::generic(1));
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(doctor, AttackTarget::Player(P1))])
+        .expect("ataca");
+    let mut offered = false;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueios");
+            }
+            WaitingFor::OptionalEffectChoice { .. } => {
+                offered = true;
+                runner
+                    .act(GameAction::DecideOptionalEffect { accept })
+                    .expect("decide o gatilho");
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: vec![chosen],
+                    })
+                    .expect("escolhe a carta");
+            }
+            // Antes do gatilho, passar avança o combate até o dano.
+            WaitingFor::Priority { .. } if offered && runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pedido inesperado: {other:?}"),
+        }
+    }
+    assert!(offered, "o gatilho opcional do Doctor é oferecido");
+    let st = runner.state();
+    let card = &st.objects[&chosen];
+    (
+        card.zone,
+        card.counters.get(&CounterType::Time).copied().unwrap_or(0),
+        engine::game::keywords::object_has_effective_keyword_kind(st, chosen, KeywordKind::Suspend),
+    )
+}
+
+/// CR 122.1 + CR 702.62a: a carta escolhida vai para o exílio com 3 marcadores
+/// de tempo (o valor de mana dela) e, sem suspend, ganha suspend.
+#[test]
+fn the_eleventh_doctor_suspends_the_chosen_card() {
+    assert_eq!(eleventh_doctor(true), (Zone::Exile, 3, true));
+}
+
+/// Controle: recusado o gatilho, a carta fica na mão, sem marcadores.
+#[test]
+fn the_eleventh_doctor_declined_leaves_the_card_in_hand() {
+    assert_eq!(eleventh_doctor(false), (Zone::Hand, 0, false));
+}

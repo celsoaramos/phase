@@ -22742,16 +22742,15 @@ fn keyword_anaphor_rebinds_to_cost_paid_object_after_cost_paid_parent() {
 
 /// CR 608.2d + CR 115.10a: when the anaphor's referent is a RESOLUTION-TIME PICK
 /// (The Eleventh Doctor, Amy's Home), it never reaches `ResolvedAbility.targets`
-/// — the gate would silently fall back to the trigger source and re-grant the
-/// keyword onto a card that already has it, clobbering its printed parameters,
-/// while `cargo coverage` reported the card fully supported. The clause
-/// strict-fails to `Effect::Unimplemented` instead, so the gap is visible.
+/// — a target-reading gate would silently fall back to the trigger source and
+/// re-grant the keyword onto a card that already has it. CR 608.2c: when the
+/// pick's instruction MOVES the card, the gate reads the card moved this way
+/// (`ZoneChangedThisWay`), which the zone-change ledger records.
 ///
-/// Revert-fail: without
-/// `keyword_anaphor_referent_is_unpublished_resolution_pick` the gated grant
-/// parses as a supported `GenericEffect` carrying `WithoutKeywordKind`.
+/// Revert-fail: without `rewrite_keyword_anaphor_for_resolution_pick_move` the
+/// gated grant strict-fails to `Effect::Unimplemented`.
 #[test]
-fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
+fn keyword_anaphor_after_resolution_time_pick_reads_the_moved_card() {
     // Verbatim The Eleventh Doctor Oracle text (ability-word prefix elided; it
     // is stripped before dispatch).
     let doctor = parse_oracle_text(
@@ -22776,10 +22775,20 @@ fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
         .sub_ability
         .as_deref()
         .expect("the suspend grant is the gated sub-ability");
+    let moved_without_suspend = Some(AbilityCondition::ZoneChangedThisWay {
+        filter: without_keyword_kind_filter(crate::types::keywords::KeywordKind::Suspend),
+        destination: None,
+        arrival_controller: None,
+    });
+    assert_eq!(
+        gated.condition, moved_without_suspend,
+        "the gate must read the card exiled this way, got {:?}",
+        gated.condition
+    );
     assert_eq!(
         gated.effect.unimplemented_description(),
-        Some("If it doesn't have suspend, it gains suspend"),
-        "the unbindable gate must surface as a coverage gap, got {:?}",
+        None,
+        "the suspend grant must be supported, got {:?}",
         gated.effect
     );
 
@@ -22796,9 +22805,9 @@ fn keyword_anaphor_after_resolution_time_pick_strict_fails_to_unimplemented() {
         amys_home
             .sub_ability
             .as_deref()
-            .and_then(|sub| sub.effect.unimplemented_description()),
-        Some("If it doesn't have suspend, it gains suspend"),
-        "the same pick→anaphor pair must strict-fail for Amy's Home, got {:?}",
+            .and_then(|sub| sub.condition.clone()),
+        moved_without_suspend,
+        "the same pick→anaphor pair must read the moved card for Amy's Home, got {:?}",
         amys_home.sub_ability
     );
 

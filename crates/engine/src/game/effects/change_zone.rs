@@ -1862,16 +1862,14 @@ pub(super) fn resolve_with_arrivals(
             // CR 122.1 + CR 614.1c: Resolve `QuantityExpr` counts to concrete
             // u32 values up front so the zone-move pipeline carries fully-
             // resolved counts (matches the Token resolver pattern at
-            // `effects/token.rs:400`).
-            let resolved_counters: Vec<(CounterType, u32)> = enter_with_counters
-                .iter()
-                .map(|(ct, qty)| {
-                    let n =
-                        crate::game::quantity::resolve_quantity_with_targets(state, qty, ability)
-                            .max(0) as u32;
-                    (ct.clone(), n)
-                })
-                .collect();
+            // `effects/token.rs:400`); a count that reads the moved object is
+            // resolved per member instead (`split_entry_counter_counts`).
+            let (resolved_counters, conditional_enter_with_counters) = split_entry_counter_counts(
+                state,
+                ability,
+                enter_with_counters,
+                conditional_enter_with_counters,
+            );
             // CR 110.2a: Resolve the controller-override `ControllerRef` to a
             // concrete `PlayerId` exactly once at resolver entry, then carry
             // the resolved `Option<PlayerId>` through the iteration ctx and
@@ -1893,7 +1891,7 @@ pub(super) fn resolve_with_arrivals(
                 *enters_attacking,
                 *up_to,
                 resolved_counters,
-                conditional_enter_with_counters.clone(),
+                conditional_enter_with_counters,
                 face_down_profile.clone(),
                 enters_modified_if.clone(),
                 *library_shuffle,
@@ -3289,6 +3287,36 @@ pub(crate) fn enter_with_counters_for_object(
     enter_with_counters_for_entry(state, ability, obj_id, entry, base, conditional)
 }
 
+/// CR 122.1 + CR 608.2c: resolve an instruction's unconditional entry-counter
+/// counts once, at resolver entry, except a count that reads the moved object
+/// itself ("exile a card from your hand with a number of time counters on it
+/// equal to its mana value"). That object is not known until the member is
+/// picked, so such a count joins the per-member list with an always-true gate
+/// and is resolved against each member as it moves
+/// ([`enter_with_counters_for_entry`] binds the member as the recipient).
+fn split_entry_counter_counts(
+    state: &GameState,
+    ability: &ResolvedAbility,
+    enter_with_counters: &[(CounterType, QuantityExpr)],
+    conditional: &[(TargetFilter, CounterType, QuantityExpr)],
+) -> (
+    Vec<(CounterType, u32)>,
+    Vec<(TargetFilter, CounterType, QuantityExpr)>,
+) {
+    let mut per_member = conditional.to_vec();
+    let mut resolved = Vec::with_capacity(enter_with_counters.len());
+    for (counter_type, count) in enter_with_counters {
+        if crate::types::ability::quantity_expr_uses_recipient(count) {
+            per_member.push((TargetFilter::Any, counter_type.clone(), count.clone()));
+        } else {
+            let n = crate::game::quantity::resolve_quantity_with_targets(state, count, ability)
+                .max(0) as u32;
+            resolved.push((counter_type.clone(), n));
+        }
+    }
+    (resolved, per_member)
+}
+
 /// CR 614.12: the entry-counter merge with the entry descriptor supplied by the
 /// caller; `None` keeps the pre-move read. `ability` binds the gate filters and
 /// the counter quantities.
@@ -3308,8 +3336,11 @@ fn enter_with_counters_for_entry(
     let projection = entry.and_then(|entry| entry_gate_projection(state, obj_id, entry));
     for (filter, counter_type, count) in conditional {
         if entry_gate_matches(state, obj_id, projection.as_ref(), filter, &ctx) {
-            let n = crate::game::quantity::resolve_quantity_with_targets(state, count, ability)
-                .max(0) as u32;
+            // CR 608.2c: "its" in a per-member count names the entering member.
+            let n = crate::game::quantity::resolve_quantity_with_targets_and_recipient(
+                state, count, ability, obj_id,
+            )
+            .max(0) as u32;
             counters.push((counter_type.clone(), n));
         }
     }
@@ -4626,16 +4657,14 @@ pub(super) fn resolve_all_with_arrivals(
             // CR 122.1 + CR 122.1h: Resolve each `QuantityExpr` counter count
             // to a concrete u32 once, mirroring the single-object `ChangeZone`
             // arm. Every entering object receives these counters (e.g. a
-            // finality counter on Shilgengar's mass return).
-            let resolved_counters: Vec<(CounterType, u32)> = enter_with_counters
-                .iter()
-                .map(|(ct, qty)| {
-                    let n =
-                        crate::game::quantity::resolve_quantity_with_targets(state, qty, ability)
-                            .max(0) as u32;
-                    (ct.clone(), n)
-                })
-                .collect();
+            // finality counter on Shilgengar's mass return); a count that
+            // reads the moved object is resolved per member.
+            let (resolved_counters, conditional_enter_with_counters) = split_entry_counter_counts(
+                state,
+                ability,
+                enter_with_counters,
+                conditional_enter_with_counters,
+            );
             (
                 scan_zones,
                 *destination,
@@ -4643,7 +4672,7 @@ pub(super) fn resolve_all_with_arrivals(
                 *enter_tapped,
                 *enters_attacking,
                 resolved_counters,
-                conditional_enter_with_counters.clone(),
+                conditional_enter_with_counters,
                 library_position.clone(),
                 *library_shuffle,
                 *random_order,

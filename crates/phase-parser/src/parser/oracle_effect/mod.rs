@@ -2668,6 +2668,44 @@ fn rewrite_keyword_anaphor_for_cost_paid_parent(
     condition
 }
 
+/// CR 608.2c + CR 608.2d + CR 702.62a: re-anchor a keyword-presence anaphor
+/// ("if it doesn't have suspend") to the card the preceding instruction MOVED
+/// when that instruction's subject is a resolution-time pick (The Eleventh
+/// Doctor, Amy's Home: "you may exile a card from your hand with a number of
+/// time counters on it equal to its mana value. If it doesn't have suspend, it
+/// gains suspend.").
+///
+/// The pick never reaches `ResolvedAbility.targets` (see
+/// [`keyword_anaphor_referent_is_unpublished_resolution_pick`]), but a zone
+/// change records the moved card in `state.last_zone_changed_ids`, which is
+/// exactly what `AbilityCondition::ZoneChangedThisWay` reads. One card is
+/// moved, so "it doesn't have suspend" is "a card without suspend was exiled
+/// this way"; a declined optional move moves nothing and the gate is false.
+/// Cause-bound ("exiled"), so `destination` stays `None`.
+fn rewrite_keyword_anaphor_for_resolution_pick_move(
+    condition: Option<AbilityCondition>,
+    clauses: &[ClauseIr],
+) -> Option<AbilityCondition> {
+    if !keyword_anaphor_referent_is_unpublished_resolution_pick(condition.as_ref(), clauses) {
+        return condition;
+    }
+    let parent_moves_the_pick = clauses
+        .iter()
+        .rev()
+        .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))
+        .is_some_and(|clause| matches!(clause.parsed.effect, Effect::ChangeZone { .. }));
+    match condition {
+        Some(AbilityCondition::TargetMatchesFilter { filter, .. }) if parent_moves_the_pick => {
+            Some(AbilityCondition::ZoneChangedThisWay {
+                filter,
+                destination: None,
+                arrival_controller: None,
+            })
+        }
+        other => other,
+    }
+}
+
 /// CR 608.2k + CR 608.2d + CR 115.10a: True when the keyword-presence anaphor
 /// ("if it doesn't have suspend") has NO runtime slot to bind to, because the
 /// preceding clause introduces its subject through a RESOLUTION-TIME PICK
@@ -60296,13 +60334,19 @@ fn parse_effect_chain_ir_body(
         // from the two rewrites above, so the order within this family is only a
         // reading convention.
         let condition = rewrite_keyword_anaphor_for_cost_paid_parent(condition, builder.clauses());
+        // CR 608.2c + CR 608.2d: after a resolution-time pick that MOVES the
+        // picked card ("you may exile a card from your hand …"), the anaphor
+        // reads the card that instruction moved (The Eleventh Doctor).
+        let condition =
+            rewrite_keyword_anaphor_for_resolution_pick_move(condition, builder.clauses());
         // CR 608.2k + CR 608.2d: the same anaphor after a RESOLUTION-TIME PICK
         // parent has no slot to bind to at all — the pick never reaches
         // `targets`, so the gate would silently read the trigger source. Runs
         // after the cost-paid rewrite so a re-anchored (cost-paid) condition is
         // already out of this shape. Strict-fail to `Unimplemented` instead of
-        // shipping a misbinding gate, so coverage reports the gap (The Eleventh
-        // Doctor, Amy's Home) — see the predicate for the full rationale.
+        // shipping a misbinding gate, so coverage reports the gap. A pick the
+        // parent moved was re-anchored just above (The Eleventh Doctor) — see
+        // the predicate for the full rationale.
         if keyword_anaphor_referent_is_unpublished_resolution_pick(
             condition.as_ref(),
             builder.clauses(),
