@@ -1105,10 +1105,10 @@
   },
   {
    "carta": "Denry Klin, Editor in Chief",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 133,
-   "motivo": "o trecho \"put the same number of each kind of counter on that creature\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "quando uma criatura não ficha entra (inclusive o próprio Denry, que copia para si o marcador escolhido), ela recebe o mesmo número de cada tipo de marcador que o Denry tem; sem marcadores no Denry, nada acontece.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Smelting Vat",
@@ -1273,10 +1273,10 @@
   },
   {
    "carta": "Vivien's Invocation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 160,
-   "motivo": "o trecho \"When a creature is put onto the battlefield this way, it deals damage equal to its…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a criatura posta no campo causa dano igual ao seu poder à criatura alvo do oponente, como fonte do dano (vínculo com a vida conta); sem criatura entre as sete, nada acontece.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Saruman of Many Colors",
@@ -1474,10 +1474,10 @@
   },
   {
    "carta": "Tarmogoyf Nest",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 186,
-   "motivo": "o trecho \"Create a Tarmogoyf token\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a habilidade concedida ao terreno cria a ficha Tarmogoyf com P/T igual aos tipos de card nos cemitérios (e +1 de resistência); testado no motor com um e dois tipos.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Cephalid Illusionist",
@@ -1901,10 +1901,10 @@
   },
   {
    "carta": "Soul Separator",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 249,
-   "motivo": "Ficha Zumbi com P/T iguais aos da carta exilada ('that card's power') não tem referência.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a ficha Zumbi recebe poder e resistência da carta exilada ('power equal to that card's power and toughness equal to that card's toughness'); testado no motor com duas cartas diferentes.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Spiny Starfish",
@@ -1922,10 +1922,10 @@
   },
   {
    "carta": "Disa the Restless",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 252,
-   "motivo": "Criar um token Tarmogoyf (definição de ficha nomeada) não existe.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o dano de combate cria a ficha Tarmogoyf, com poder e resistência definidos pelos tipos de card nos cemitérios; testado no motor.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Hazezon Tamar",
@@ -2141,8 +2141,8 @@
    "carta": "Stitcher Geralf",
    "estado": "bloqueada",
    "grupo": 283,
-   "motivo": "Ficha X/X com X = poder total das cartas exiladas dessa forma não tem referência.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "'Exile up to two creature cards put into graveyards this way' depois do mill não é reconhecido (só a forma 'milled this way' é), então o exílio não acontece e o X da ficha (poder total das cartas exiladas dessa forma) não tem de onde vir.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Niv-Mizzet Reborn",
@@ -2385,8 +2385,8 @@
    "carta": "Alaundo the Seer",
    "estado": "bloqueada",
    "grupo": 319,
-   "motivo": "o trecho \"if it's exiled, you may cast it without paying its mana cost. If you cast a creature…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "A condição 'if it's exiled' e o 'cast it' do gatilho concedido agora são lidos, e a remoção de marcadores das outras cartas no exílio funciona (testado); mas o motor não instala gatilhos concedidos a uma carta que está no exílio, então a conjuração grátis nunca dispara.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Jason Bright, Glowing Prophet",
@@ -2698,8 +2698,8 @@
    "carta": "Sensational Spider-Man",
    "estado": "bloqueada",
    "grupo": 375,
-   "motivo": "o trecho \"remove up to three stun counters from among all permanents\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"remove up to three stun counters from among all permanents\" distribui a remoção entre várias permanentes na resolução; o motor só remove marcadores de uma fonte por vez, falta a primitiva de remoção distribuída.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Plague of Vermin",
@@ -2719,8 +2719,8 @@
    "carta": "Avatar Destiny",
    "estado": "bloqueada",
    "grupo": 378,
-   "motivo": "o trecho \"Return this card to its owner's hand and up to one creature card milled this way to the…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Return this card to its owner's hand and up to one creature card milled this way to the battlefield\" junta dois destinos numa frase sem repetir o verbo; o parser só divide a conjunção quando o destino é o mesmo, e esta é a única carta com essa forma.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Danse Macabre",
@@ -2892,10 +2892,10 @@
   },
   {
    "carta": "The Aesir Escape Valhalla",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 407,
-   "motivo": "o trecho \"the exiled card\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o capítulo III 'Return this Saga and the exiled card to their owner's hand' agora devolve também a carta exilada no capítulo I; testado no motor do capítulo I ao III, com dois valores de mana.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Housemeld",
@@ -3069,8 +3069,8 @@
    "carta": "Uvilda, Dean of Perfection",
    "estado": "bloqueada",
    "grupo": 433,
-   "motivo": "o gatilho concedido 'When the last refine counter is removed from this card, if it's exiled, you may cast it' tem a condição não reconhecida, então o card nunca é conjurado.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "O gatilho concedido à carta no exílio não é instalado pelo motor (mesma lacuna de Alaundo); além disso, a redução 'It costs {4} less to cast this way' numa conjuração durante a resolução e o marcador 'refine' no gatilho passivo não são lidos.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Yes Man, Personal Securitron",
@@ -7985,8 +7985,9 @@
   },
   {
    "carta": "Intercessor's Arrest",
-   "estado": "bloqueada",
-   "motivo": "'Its activated abilities can't be activated unless they're mana abilities' sai com a fonte = a própria Aura (SelfRef), não a permanente encantada, e o 'unless they're mana abilities' fica como condição não lida. O leitor de estática não sabe o sujeito da frase anterior."
+   "estado": "corrigida",
+   "motivo": "'Its activated abilities can't be activated unless they're mana abilities' agora proíbe as habilidades da permanente encantada (não da Aura), liberando as de mana; testado no motor.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   },
   {
    "carta": "Lifecraft Engine",
@@ -8820,7 +8821,8 @@
   {
    "carta": "Paroxysm",
    "estado": "bloqueada",
-   "motivo": "A condição 'if that card is a land card' confere a criatura encantada, não a carta revelada, e o +3/+3 não chega a ela. Não tinha lacuna; registrada para não passar por suportada."
+   "motivo": "A condição 'if that card is a land card' agora confere a carta revelada; mas 'destroy that creature' e 'it gets +3/+3' na sub-habilidade apontam para o alvo herdado, que depois da revelação é a carta revelada, não a criatura encantada.",
+   "branch": "card/mf-cobertura-20261220-cel11"
   }
  ]
 }
