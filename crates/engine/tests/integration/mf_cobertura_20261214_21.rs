@@ -994,13 +994,13 @@ fn fire_lord_ozai_mana_lasts_until_end_of_combat() {
 // ── Cartas bloqueadas nesta rodada ────────────────────────────────────────
 
 /// "Whenever equipped creature becomes blocked, it deals N damage …" names the
-/// blocked attacker as the damage source; no `DamageSource` value can name it
-/// (the triggering source of a declared block is the blocker), so these keep
-/// their gap.
+/// blocked attacker as the damage source (`DamageSource::BlockedAttacker`,
+/// CR 509.3c); the card now parses without gaps and is played in
+/// `mf_cobertura_20261220_mec8`.
 #[test]
-fn blocked_attacker_damage_cards_keep_their_gaps() {
+fn blocked_attacker_damage_cards_parse_without_gaps() {
     const HELM: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature becomes blocked, it deals 1 damage to defending player.";
-    assert_ne!(
+    assert_eq!(
         gaps_with_subtypes("Tormentor's Helm", &[], &["Artifact"], &["Equipment"], HELM),
         Vec::<String>::new()
     );
