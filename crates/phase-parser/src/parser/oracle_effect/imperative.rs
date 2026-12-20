@@ -273,6 +273,10 @@ fn parse_library_owner_phrase<'a>(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
         ),
         ("target player's library", TargetFilter::Player),
+        // CR 108.3 + CR 608.2c: "its owner's library" names the owner of the
+        // object the instruction refers back to (the triggering creature for
+        // Dead Man's Chest), read at resolution.
+        ("its owner's library", TargetFilter::ParentTargetOwner),
         // CR 401.1: each player's deck becomes their library, so "each player's
         // library" names ONE library per player — the per-player scope sentinel.
         ("each player's library", TargetFilter::ScopedPlayer),
@@ -14894,14 +14898,6 @@ fn parse_from_top_of_library_owner<'a>(
     // scope sentinel is deliberately NOT available here: this surface has no
     // `lift_distributive_exile_top_scope` pass, so an "each opponent's library"
     // row would leave an unlifted `TargetFilter::Opponent` in `ExileTop.player`.
-    //
-    // DEFERRED (honest gap): "its owner's library" (Dead Man's Chest — "exile cards
-    // equal to its power from the top of its owner's library") needs an
-    // anaphoric-object-owner → player `TargetFilter` that does not exist yet
-    // (add-engine-variant Stage-2/3). ROOT CAUSE: the shared owner table has no
-    // "its owner" possessive, so this recognizer declines and Dead Man's Chest
-    // stays a count-less `ChangeZone`. Pinned by the `dead_mans_chest_*` tripwire;
-    // adding the owner variant flips it to `ExileTop`.
     parse_library_owner_phrase(after_prefix, ctx)
 }
 

@@ -44085,3 +44085,39 @@ fn once_per_turn_free_play_from_cards_exiled_with_self() {
         parsed.statics[0].mode
     );
 }
+
+/// CR 400.7i + CR 601.2a: "You may cast spells from among those cards for as
+/// long as they remain exiled" after an exile grants a lasting cast permission
+/// over the exiled set; without the exile-lifetime window the bare "those
+/// cards" is left to the inline cast grammar.
+#[test]
+fn cast_from_among_those_cards_needs_the_exile_lifetime() {
+    let body = first_trigger_body(
+        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards for as long as they remain exiled.",
+    );
+    let grant = body.sub_ability.as_deref().expect("grant");
+    assert!(
+        matches!(
+            &*grant.effect,
+            Effect::GrantCastingPermission {
+                permission: CastingPermission::PlayFromExile {
+                    mode: CardPlayMode::Cast,
+                    ..
+                },
+                target: TargetFilter::TrackedSet { .. },
+                ..
+            }
+        ),
+        "{:?}",
+        grant.effect
+    );
+    let inline = first_trigger_body(
+        "At the beginning of your upkeep, exile the top two cards of your library. You may cast spells from among those cards.",
+    );
+    let sub = inline.sub_ability.as_deref().expect("cast");
+    assert!(
+        matches!(&*sub.effect, Effect::CastFromZone { .. }),
+        "{:?}",
+        sub.effect
+    );
+}

@@ -8295,3 +8295,82 @@ fn haukens_insight_allows_only_one_free_play_per_turn() {
     );
     assert_eq!(runner.state().objects[&bear_b].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Dead Man's Chest
+// ---------------------------------------------------------------------------
+
+const DEAD_MANS_CHEST: &str = "Enchant creature an opponent controls\nWhen enchanted creature dies, exile cards equal to its power from the top of its owner's library. You may cast spells from among those cards for as long as they remain exiled, and mana of any type can be spent to cast them.";
+
+/// A aura de P0 encanta o Invasor 2/2 de P1; P0 destrói o Invasor. Biblioteca
+/// de P1 (de cima para baixo): Urso, Floresta, Terceira, enchimento. Devolve
+/// (Urso, Floresta, Terceira, runner).
+fn dead_mans_chest() -> (ObjectId, ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let invader = s.add_creature(P1, "Invasor", 2, 2).id();
+    let chest = s
+        .add_enchantment_from_oracle(P0, "Dead Man's Chest", DEAD_MANS_CHEST)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let ruin = s
+        .add_spell_to_hand(P0, "Ruína", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let third = s.add_card_to_library_top(P1, "Terceira");
+    let forest = s.add_land_to_library_top(P1, "Forest").id();
+    let bear = s
+        .add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), chest, invader);
+    assert!(try_cast(&mut runner, ruin));
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&invader].zone, Zone::Graveyard);
+    (bear, forest, third, runner)
+}
+
+/// CR 108.3 + CR 609.4b: morrendo o Invasor (poder 2), as duas cartas do topo
+/// da biblioteca do dono vão ao exílio; P0 conjura o Urso pagando com azul.
+#[test]
+fn dead_mans_chest_exiles_by_power_from_the_owners_library_and_casts_with_any_mana() {
+    let (bear, forest, third, mut runner) = dead_mans_chest();
+    let zones = |r: &GameRunner, id: ObjectId| r.state().objects[&id].zone;
+    assert_eq!(
+        (
+            zones(&runner, bear),
+            zones(&runner, forest),
+            zones(&runner, third)
+        ),
+        (Zone::Exile, Zone::Exile, Zone::Library)
+    );
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue]);
+    assert!(
+        try_cast(&mut runner, bear),
+        "o Urso exilado pode ser conjurado"
+    );
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P0));
+}
+
+/// Controle (CR 305.1): a permissão é de conjurar mágicas — a Floresta exilada
+/// não pode ser jogada.
+#[test]
+fn dead_mans_chest_does_not_let_a_land_be_played() {
+    let (_, forest, _, mut runner) = dead_mans_chest();
+    let card_id = runner.state().objects[&forest].card_id;
+    assert!(runner
+        .act(GameAction::PlayLand {
+            object_id: forest,
+            card_id,
+        })
+        .is_err());
+    assert_eq!(runner.state().objects[&forest].zone, Zone::Exile);
+}

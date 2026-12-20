@@ -21870,7 +21870,7 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
     //     restricted to the typed filter.
     // The singular determiner ("a"/"an"/"one") encodes the single-use cap; the
     // optional type phrase encodes the card filter.
-    let ((card_filter, single_use, explicit_permission), rest_orig) =
+    let ((card_filter, single_use, explicit_permission, bare_anaphor), rest_orig) =
         nom_on_lower(permission_tp.original, permission_tp.lower, |i| {
             let (i, explicit_permission) = alt((
                 value(true, tag("you may cast ")),
@@ -21910,8 +21910,15 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
             let plural = value((None, false), tag("spells"));
             let (i, parsed) = alt((singular, plural)).parse(i)?;
             let (i, _) = tag(" from among ").parse(i)?;
-            let (i, _) = alt((tag("those exiled cards"), tag("the exiled cards"))).parse(i)?;
-            Ok((i, (parsed.0, parsed.1, explicit_permission)))
+            // CR 400.7i: the bare "those cards" names the just-exiled cards only
+            // under the exile-lifetime window (Dead Man's Chest); checked below.
+            let (i, bare_anaphor) = alt((
+                value(false, tag("those exiled cards")),
+                value(false, tag("the exiled cards")),
+                value(true, tag("those cards")),
+            ))
+            .parse(i)?;
+            Ok((i, (parsed.0, parsed.1, explicit_permission, bare_anaphor)))
         })
         .or_else(|| {
             // CR 406.3b + CR 601.2a: plural typed — "you may cast <type> spells
@@ -21925,10 +21932,10 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
                 let (i, _) = (opt(tag("you may ")), tag("cast ")).parse(i)?;
                 let (i, filter) = super::oracle_nom::target::parse_type_phrase.parse(i)?;
                 let (i, _) = tag(" spells from among them").parse(i)?;
-                Ok((i, (Some(filter), false, true)))
+                Ok((i, (Some(filter), false, true, false)))
             })
         })?;
-    if !explicit_permission && !owns_exile_lifetime {
+    if (!explicit_permission || bare_anaphor) && !owns_exile_lifetime {
         return None;
     }
     // Trailing text is not this grant's — reject rather than drop it.

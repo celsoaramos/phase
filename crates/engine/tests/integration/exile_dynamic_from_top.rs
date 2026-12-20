@@ -29,7 +29,7 @@ use engine::game::scenario::{GameScenario, P0, P1};
 use engine::game::zones::create_object;
 use engine::parser::oracle_effect::parse_effect_chain;
 use engine::types::ability::{
-    AbilityKind, CastingPermission, Effect, ManaSpendPermission, TargetRef,
+    AbilityKind, CastingPermission, Effect, ManaSpendPermission, TargetFilter, TargetRef,
 };
 use engine::types::events::GameEvent;
 use engine::types::game_state::{GameState, WaitingFor};
@@ -342,22 +342,25 @@ cast those spells.";
 // NOT yet lowered to `ExileTop`, i.e. that the count remains honestly dropped.
 // ---------------------------------------------------------------------------
 
-/// FOLLOW-UP: Dead Man's Chest — "exile cards equal to its power from the top of
-/// **its owner's** library". The owner recognizer's closed 6-owner table has no
-/// anaphoric-object-owner ("its owner's") entry, so the dynamic arm DECLINES and
-/// the exile stays a count-less `ChangeZone` (the count/library-owner are lost).
-/// When an "its owner" → player `TargetFilter` is added, this clause will lower to
-/// `ExileTop` and this tripwire FLIPS — update it then.
+/// Dead Man's Chest — "exile cards equal to its power from the top of **its
+/// owner's** library": CR 108.3 + CR 608.2c, the owner of the object the
+/// instruction refers back to holds the library, so the clause lowers to a
+/// counted `ExileTop` on that player's library.
 #[test]
-fn dead_mans_chest_owner_gap_still_declines_to_non_exiletop() {
+fn dead_mans_chest_exiles_from_its_owners_library() {
     let def = parse_effect_chain(
         "exile cards equal to its power from the top of its owner's library.",
         AbilityKind::Spell,
     );
     assert!(
-        !matches!(&*def.effect, Effect::ExileTop { .. }),
-        "DEFERRED: \"its owner's library\" must still DECLINE (not ExileTop) until an \
-         anaphoric-object-owner filter exists; got {:?}",
+        matches!(
+            &*def.effect,
+            Effect::ExileTop {
+                player: TargetFilter::ParentTargetOwner,
+                ..
+            }
+        ),
+        "got {:?}",
         def.effect
     );
 }
