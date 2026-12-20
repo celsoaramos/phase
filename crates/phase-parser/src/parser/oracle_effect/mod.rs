@@ -19330,17 +19330,18 @@ fn try_parse_still_a_type(tp: TextPair) -> Option<ParsedEffectClause> {
 enum RetainedTypeDurationBinding {
     Standalone,
     /// CR 205.1b: the retained type belongs to the governing animation, so the
-    /// clause shares that animation's duration and the objects it affects.
+    /// clause shares that animation's duration and the objects it affects —
+    /// carried exactly as the animation's own static states them.
     GoverningAnimation {
         duration: Duration,
-        affected: TargetFilter,
+        affected: Option<TargetFilter>,
     },
 }
 
 impl RetainedTypeDurationBinding {
-    fn into_parts(self) -> (Duration, TargetFilter) {
+    fn into_parts(self) -> (Duration, Option<TargetFilter>) {
         match self {
-            Self::Standalone => (Duration::Permanent, TargetFilter::SelfRef),
+            Self::Standalone => (Duration::Permanent, Some(TargetFilter::SelfRef)),
             Self::GoverningAnimation { duration, affected } => (duration, affected),
         }
     }
@@ -19363,10 +19364,12 @@ impl ParsedRetainedTypeClause {
             unlowered_guard: None,
             linked_exile_return: None,
             effect: Effect::GenericEffect {
-                static_abilities: vec![StaticDefinition::continuous()
-                    .affected(affected)
-                    .modifications(self.modifications)
-                    .description(self.description)],
+                static_abilities: vec![StaticDefinition {
+                    affected,
+                    ..StaticDefinition::continuous()
+                        .modifications(self.modifications)
+                        .description(self.description)
+                }],
                 duration: Some(duration.clone()),
                 target: None,
                 end_cost: None,
@@ -19424,8 +19427,10 @@ fn type_changing_clause_binding(clause: &ClauseIr) -> Option<RetainedTypeDuratio
             // CR 205.1b + CR 608.2c: "it's / they're still a [type]" names the
             // objects the governing animation changed ("Each of those lands is an
             // 8/8 … They're still lands."), never the source by default.
-            let affected = governing.affected.clone().unwrap_or(TargetFilter::SelfRef);
-            Some(RetainedTypeDurationBinding::GoverningAnimation { duration, affected })
+            Some(RetainedTypeDurationBinding::GoverningAnimation {
+                duration,
+                affected: governing.affected.clone(),
+            })
         }
         Effect::Animate { .. } => Some(RetainedTypeDurationBinding::GoverningAnimation {
             duration: clause
@@ -19433,7 +19438,7 @@ fn type_changing_clause_binding(clause: &ClauseIr) -> Option<RetainedTypeDuratio
                 .duration
                 .clone()
                 .unwrap_or(Duration::Permanent),
-            affected: TargetFilter::SelfRef,
+            affected: Some(TargetFilter::SelfRef),
         }),
         _ => None,
     }
