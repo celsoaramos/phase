@@ -47645,3 +47645,50 @@ fn ward_x_where_x_is_grants_a_dynamic_ward() {
         "{fixed:?}"
     );
 }
+
+/// CR 303.4e + CR 611.3a: "As long as <controller> controls enchanted creature,
+/// it <X>. Otherwise, <Y>." — the head binds "it" to the attached object and is
+/// gated on the condition; every Otherwise static is gated on its complement.
+/// An "it" tail stays on the attached object, a self-referential tail on the
+/// source.
+#[test]
+fn inverted_attached_controller_gate_splits_head_and_otherwise() {
+    let attached =
+        TargetFilter::Typed(TypedFilter::creature().properties(vec![FilterProp::EnchantedBy]));
+    let defs = parse_static_line_multi(
+        "As long as you control enchanted creature, it gets +2/+2. Otherwise, it can't block.",
+    );
+    assert_eq!(defs.len(), 2, "{defs:#?}");
+    assert_eq!(defs[0].mode, StaticMode::Continuous);
+    assert_eq!(defs[0].affected, Some(attached.clone()));
+    let Some(StaticCondition::IsPresent {
+        filter: Some(TargetFilter::Typed(gate)),
+    }) = defs[0].condition.clone()
+    else {
+        panic!("head gate: {:?}", defs[0].condition);
+    };
+    assert_eq!(gate.controller, Some(ControllerRef::You));
+    assert_eq!(defs[1].mode, StaticMode::CantBlock);
+    assert_eq!(defs[1].affected, Some(attached.clone()));
+    assert!(matches!(
+        defs[1].condition,
+        Some(StaticCondition::Not { .. })
+    ));
+
+    let defs = parse_static_line_multi(
+        "As long as another player controls enchanted creature, it can't attack or block. Otherwise, ~ has umbra armor.",
+    );
+    assert_eq!(defs.len(), 3, "{defs:#?}");
+    assert!(defs[..2]
+        .iter()
+        .all(|d| d.affected == Some(attached.clone())
+            && matches!(d.condition, Some(StaticCondition::IsPresent { .. }))));
+    let umbra = &defs[2];
+    assert_eq!(umbra.affected, Some(TargetFilter::SelfRef));
+    assert!(umbra
+        .modifications
+        .contains(&ContinuousModification::AddKeyword {
+            keyword: Keyword::TotemArmor
+        }));
+    assert!(matches!(umbra.condition, Some(StaticCondition::Not { .. })));
+}

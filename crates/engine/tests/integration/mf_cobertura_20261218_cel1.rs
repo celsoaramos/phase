@@ -10600,3 +10600,150 @@ fn marcus_draws_when_the_creature_has_a_counter() {
 fn marcus_puts_a_counter_when_the_creature_has_none() {
     assert_eq!(marcus_combat(0), (0, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Mishra's Domination — "As long as you control enchanted creature, it gets
+// +2/+2. Otherwise, it can't block."
+// ---------------------------------------------------------------------------
+
+const MISHRAS_DOMINATION: &str =
+    "Enchant creature\nAs long as you control enchanted creature, it gets +2/+2. Otherwise, it can't block.";
+
+/// A aura, controlada por `aura_controller`, encanta um Urso 2/2 de P1. P0
+/// ataca com um 2/2 e P1 tenta bloquear com o Urso. Devolve o poder do Urso e
+/// se o bloqueio foi aceito.
+fn mishras_domination(aura_controller: PlayerId) -> (i32, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(aura_controller, "Mishra's Domination", MISHRAS_DOMINATION)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    let power = runner.state().objects[&bear].power.unwrap_or(0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    let blocked = runner.declare_blockers(&[(bear, attacker)]).is_ok();
+    (power, blocked)
+}
+
+/// CR 303.4e + CR 611.3a: quem controla a aura controla a criatura, então ela
+/// ganha +2/+2 e bloqueia normalmente.
+#[test]
+fn mishras_domination_pumps_a_creature_its_controller_controls() {
+    assert_eq!(mishras_domination(P1), (4, true));
+}
+
+/// CR 509.1b: na criatura de outro jogador, não há bônus e ela não pode
+/// bloquear.
+#[test]
+fn mishras_domination_on_an_opponents_creature_stops_it_blocking() {
+    assert_eq!(mishras_domination(P0), (2, false));
+}
+
+// ---------------------------------------------------------------------------
+// Dog Umbra — "As long as another player controls enchanted creature, it
+// can't attack or block. Otherwise, this Aura has umbra armor."
+// ---------------------------------------------------------------------------
+
+const DOG_UMBRA: &str = "Flash\nEnchant creature\nAs long as another player controls enchanted creature, it can't attack or block. Otherwise, this Aura has umbra armor. (If enchanted creature would be destroyed, instead remove all damage from it and destroy this Aura.)";
+
+const MURDER: &str = "Destroy target creature.";
+
+/// Dog Umbra de P0 encanta um Urso de `host_controller`; P0 conjura "Destroy
+/// target creature" no Urso. Devolve as zonas finais do Urso e da aura.
+fn dog_umbra_destroy(host_controller: PlayerId) -> (Zone, Zone) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Dog Umbra", DOG_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(host_controller, "Urso", 2, 2).id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(bear)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (st.objects[&bear].zone, st.objects[&aura].zone)
+}
+
+/// CR 702.89a: na criatura do próprio controlador, a aura tem umbra armor: o
+/// Urso fica e a aura vai para o cemitério.
+#[test]
+fn dog_umbra_has_umbra_armor_on_its_controllers_creature() {
+    assert_eq!(dog_umbra_destroy(P0), (Zone::Battlefield, Zone::Graveyard));
+}
+
+/// Controle: na criatura de outro jogador não há umbra armor, e o Urso morre.
+#[test]
+fn dog_umbra_without_umbra_armor_on_an_opponents_creature() {
+    assert_eq!(dog_umbra_destroy(P1).0, Zone::Graveyard);
+}
+
+/// CR 508.1c + CR 509.1b: na criatura de outro jogador, ela não pode bloquear.
+#[test]
+fn dog_umbra_stops_an_opponents_creature_from_blocking() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P0, "Dog Umbra", DOG_UMBRA)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let attacker = s.add_creature(P0, "Atacante", 2, 2).id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, bear);
+    flush_layers(&mut runner);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..8 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => break,
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    assert!(runner.declare_blockers(&[(bear, attacker)]).is_err());
+}

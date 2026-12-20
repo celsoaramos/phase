@@ -2720,6 +2720,31 @@ fn parse_attached_object_is_filter_condition(input: &str) -> OracleResult<'_, St
     Ok((rest, condition))
 }
 
+/// CR 303.4e + CR 611.3a: "you control enchanted creature" / "another player
+/// controls enchanted creature" — the CONTROLLER of the attached object, which
+/// CR 303.4e separates from the Aura's own controller. Lowers to the attached
+/// subject's filter scoped to that controller inside `IsPresent`, so the gate
+/// reads the same from a static hosted on the Aura itself ("this Aura has
+/// umbra armor") and from one hosted on the enchanted creature ("it gets
+/// +2/+2"). "Another player" reads as `Opponent`, the parser-wide convention
+/// for that controller phrase.
+fn parse_controls_attached_object_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, controller) = alt((
+        value(ControllerRef::You, tag("you control ")),
+        value(
+            ControllerRef::Opponent,
+            alt((
+                tag("another player controls "),
+                tag("an opponent controls "),
+            )),
+        ),
+    ))
+    .parse(input)?;
+    let (rest, subject) = parse_attached_condition_subject_core(rest)?;
+    let filter = attached_subject_typed_filter(&subject).controller(controller);
+    Ok((rest, attached_filter_condition(TargetFilter::Typed(filter))))
+}
+
 /// CR 201.5 + CR 611.3a: explicit self-subject vocabulary shared by
 /// [`parse_source_subject`], [`parse_self_source_subject`] and the did/didn't
 /// attacked-this-turn history pair. Excludes the attached-subject prefixes (an
@@ -5999,6 +6024,8 @@ pub(crate) fn parse_control_conditions(input: &str) -> OracleResult<'_, StaticCo
         // colors among your permanents. Before `parse_you_control_a`, which
         // would otherwise read "a permanent" and leave the color clause behind.
         parse_you_control_permanent_of_each_color,
+        // CR 303.4e: "you control / another player controls enchanted creature".
+        parse_controls_attached_object_condition,
         // "you control a/an/another [type]" → IsPresent with filter
         parse_you_control_a,
         // CR 508.1: "a[n] [filter] creature is attacking[ you]" → IsPresent(filter + Attacking).
@@ -21804,6 +21831,36 @@ mod tests {
         let tf = typed_presence(&c);
         assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
         assert_has_color(tf, ManaColor::Red);
+    }
+
+    #[test]
+    fn controller_of_the_attached_object_scopes_the_attached_filter() {
+        for (text, controller, prop, ty) in [
+            (
+                "you control enchanted creature",
+                ControllerRef::You,
+                FilterProp::EnchantedBy,
+                TypeFilter::Creature,
+            ),
+            (
+                "another player controls enchanted creature",
+                ControllerRef::Opponent,
+                FilterProp::EnchantedBy,
+                TypeFilter::Creature,
+            ),
+            (
+                "an opponent controls equipped creature",
+                ControllerRef::Opponent,
+                FilterProp::EquippedBy,
+                TypeFilter::Creature,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let tf = typed_presence(&c);
+            assert_attached_typed(tf, prop, ty);
+            assert_eq!(tf.controller, Some(controller), "{text}");
+        }
     }
 
     #[test]
