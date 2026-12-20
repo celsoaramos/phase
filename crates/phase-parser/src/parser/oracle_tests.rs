@@ -25352,6 +25352,36 @@ fn last_counter_self_trigger_casts_its_exiled_source() {
     );
 }
 
+/// CR 608.2c + CR 109.2: "If that card is a land card" after a reveal gates on
+/// the revealed card, exactly as "If it's a land card" does — never on the
+/// Aura's enchanted creature that "that creature" later names.
+#[test]
+fn that_card_is_a_type_card_gates_on_the_revealed_card() {
+    let gate = |sentence: &str| {
+        let parsed = parse_oracle_text(
+            &format!(
+                "Enchant creature\nAt the beginning of the upkeep of enchanted creature's controller, that player reveals the top card of their library. {sentence} destroy that creature. Otherwise, it gets +3/+3 until end of turn."
+            ),
+            "X",
+            &[],
+            &["Enchantment".to_string()],
+            &["Aura".to_string()],
+        );
+        let reveal = parsed.triggers[0].execute.as_deref().expect("reveal");
+        reveal
+            .sub_ability
+            .as_deref()
+            .and_then(|branch| branch.condition.clone())
+    };
+    let expected = Some(AbilityCondition::RevealedHasCardType {
+        card_types: vec![CoreType::Land],
+        additional_filter: None,
+        subtype_filter: None,
+    });
+    assert_eq!(gate("If that card is a land card,"), expected);
+    assert_eq!(gate("If it's a land card,"), expected);
+}
+
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
     // Skullcrack: "Players can't gain life this turn. Damage can't be prevented this turn.

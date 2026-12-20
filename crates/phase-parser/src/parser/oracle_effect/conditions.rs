@@ -10840,6 +10840,21 @@ fn try_routed_nom_condition_in_scope(
         return Some(routed);
     }
 
+    // CR 608.2c + CR 109.2: "that card is a <type> card" names a card outside
+    // the battlefield — the one just revealed or moved ("that player reveals
+    // the top card of their library. If that card is a land card, …" —
+    // Paroxysm) — the same gate as "it's a <type> card", never a target.
+    if let Ok((rest, _)) = alt((
+        tag::<_, _, OracleError<'_>>("that card is a "),
+        tag("that card is an "),
+    ))
+    .parse(lower.as_str())
+    {
+        if let Some((condition, "")) = parse_its_a_card_type_gate_body(rest, false, ctx) {
+            return Some((condition, LeadingConditionRoute::General));
+        }
+    }
+
     // A leading token-result guard outside the ordinary chain registration
     // must stop before the generic "you didn't" fallback can claim it.
     if !matches!(scope, ConditionScope::General)
