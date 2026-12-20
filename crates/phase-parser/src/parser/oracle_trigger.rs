@@ -24550,6 +24550,32 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         return Some((TriggerMode::Phase, def));
     }
 
+    // CR 513.1a: the pre-errata "at end of turn" trigger condition means "at
+    // the beginning of the end step"; "at the end of your turn" (Fruitcake
+    // Elemental) is the same moment restricted to its controller's turn.
+    if let Ok(("", constraint)) = alt((
+        value(None, tag::<_, _, OracleError<'_>>("at end of turn")),
+        preceded(
+            tag("at the end of "),
+            alt((
+                value(
+                    Some(TriggerConstraint::OnlyDuringYourTurn),
+                    tag("your turn"),
+                ),
+                value(None, tag("each turn")),
+                value(None, tag("the turn")),
+            )),
+        ),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::Phase;
+        def.phase = Some(Phase::End);
+        def.constraint = constraint;
+        return Some((TriggerMode::Phase, def));
+    }
+
     let (stripped, ()) = value((), tag::<_, _, OracleError<'_>>("at the beginning of"))
         .parse(lower)
         .ok()?;

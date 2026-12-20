@@ -62,6 +62,12 @@ fn try_parse_inverted_self_restriction(
     Some(def)
 }
 
+/// CR 702.12a: "<self-ref> is indestructible".
+fn parse_self_is_indestructible(input: &str) -> OracleResult<'_, ()> {
+    let (input, ()) = parse_self_reference_subject(input)?;
+    value((), tag(" is indestructible")).parse(input)
+}
+
 /// CR 613.1f + CR 611.3a: a self-referential keyword grant with a trailing
 /// "as long as" gate — `"<self-ref> has <keyword> as long as <condition>"`.
 /// Returns `(keyword_text, condition_text)`, both slices of `input`.
@@ -2601,6 +2607,22 @@ pub(crate) fn parse_static_line_inner(
 
     if let Some(def) = parse_contextual_continuous_subject_static(&tp, &text) {
         return Some(def);
+    }
+
+    // CR 702.12a + CR 702.12b: the pre-keyword adjective form "<self-ref> is
+    // indestructible" (Fruitcake Elemental) states the indestructible static
+    // ability of the object itself.
+    if let Ok((rest, ())) = parse_self_is_indestructible(tp.lower) {
+        if rest.trim_end_matches('.').trim().is_empty() {
+            return Some(
+                StaticDefinition::continuous()
+                    .affected(TargetFilter::SelfRef)
+                    .modifications(vec![ContinuousModification::AddKeyword {
+                        keyword: Keyword::Indestructible,
+                    }])
+                    .description(text.to_string()),
+            );
+        }
     }
 
     // --- "<self-ref> has [keyword] as long as ..." (must be before generic self-ref "has") ---

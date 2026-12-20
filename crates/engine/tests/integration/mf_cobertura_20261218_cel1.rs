@@ -11088,3 +11088,87 @@ fn shadow_urchin_exiles_as_many_cards_as_the_dying_creature_had_counters() {
 fn shadow_urchin_ignores_a_creature_without_counters() {
     assert_eq!(shadow_urchin_exiles(0), (0, 0));
 }
+
+const FRUITCAKE_ELEMENTAL: &str = "Fruitcake Elemental is indestructible.\nAt the end of your turn, Fruitcake Elemental deals 7 damage to you.\n{3}: Target player gains control of Fruitcake Elemental.";
+
+/// Fruitcake Elemental sob o controle de `owner`, no turno de P0: vai da
+/// segunda fase principal até a etapa final de P0 resolvida. Devolve (vida de
+/// P0, vida de P1).
+fn fruitcake_end_of_turn(owner: PlayerId) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    s.add_creature_from_oracle(owner, "Fruitcake Elemental", 7, 7, FRUITCAKE_ELEMENTAL);
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::End && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.phase, Phase::End, "chegou à etapa final");
+    (st.players[0].life, st.players[1].life)
+}
+
+/// CR 513.1a: "At the end of your turn" é o começo da etapa final do turno do
+/// controlador: ele leva 7.
+#[test]
+fn fruitcake_elemental_deals_seven_to_its_controller_at_their_end_step() {
+    assert_eq!(fruitcake_end_of_turn(P0), (13, 20));
+}
+
+/// Controle: na etapa final de outro jogador, não acontece nada.
+#[test]
+fn fruitcake_elemental_does_nothing_at_an_opponents_end_step() {
+    assert_eq!(fruitcake_end_of_turn(P1), (20, 20));
+}
+
+/// CR 702.12b: "is indestructible" — destruir não o tira do campo.
+#[test]
+fn fruitcake_elemental_is_indestructible() {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let cake = s
+        .add_creature_from_oracle(P1, "Fruitcake Elemental", 7, 7, FRUITCAKE_ELEMENTAL)
+        .id();
+    let murder = s
+        .add_spell_to_hand_from_oracle(P0, "Assassinato", true, MURDER)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    flush_layers(&mut runner);
+    assert!(try_cast(&mut runner, murder), "conjura a remoção");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(TargetRef::Object(cake)),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    assert_eq!(
+        runner.state().objects[&murder].zone,
+        Zone::Graveyard,
+        "resolveu"
+    );
+    assert_eq!(runner.state().objects[&cake].zone, Zone::Battlefield);
+}

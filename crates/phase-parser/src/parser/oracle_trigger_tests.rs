@@ -52917,3 +52917,21 @@ fn dying_subject_counter_threshold_is_per_object_and_names_that_many() {
         }
     );
 }
+
+/// CR 513.1a: the pre-errata "at end of turn" family is the beginning of the
+/// end step; "your turn" restricts it to the controller's turn.
+#[test]
+fn end_of_turn_trigger_wording_is_the_end_step() {
+    for (text, constraint) in [
+        (
+            "At the end of your turn, you lose 1 life.",
+            Some(TriggerConstraint::OnlyDuringYourTurn),
+        ),
+        ("At end of turn, you lose 1 life.", None),
+    ] {
+        let trigger = parse_trigger_line(text, "Foo");
+        assert_eq!(trigger.mode, TriggerMode::Phase, "{text}");
+        assert_eq!(trigger.phase, Some(Phase::End), "{text}");
+        assert_eq!(trigger.constraint, constraint, "{text}");
+    }
+}
