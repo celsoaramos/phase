@@ -65,6 +65,12 @@ fn resolve_stack(runner: &mut GameRunner) {
     }
 }
 
+/// CR 406.3: se `viewer` enxerga o nome de `object` na sua visão do estado.
+fn seen_by(runner: &GameRunner, viewer: PlayerId, object: ObjectId) -> bool {
+    use engine::game::visibility::{filter_state_for_viewer, HIDDEN_CARD_NAME};
+    filter_state_for_viewer(runner.state(), viewer).objects[&object].name != HIDDEN_CARD_NAME
+}
+
 // ---------------------------------------------------------------------------
 // Khorvath's Fury — "For each player, choose friend or foe. Each friend discards
 // all cards from their hand, then draws that many cards plus one. Khorvath's Fury
@@ -7201,4 +7207,1170 @@ fn blim_damaged_player_loses_and_discards_per_foreign_permanent() {
 #[test]
 fn blim_each_player_counts_their_own_foreign_permanents() {
     assert_eq!(blim(true), (19, 1, 18, 1));
+}
+
+const ECSTATIC_BEAUTY: &str = "Exile the top three cards of your library. You may play those cards until end of turn. Put four time counters on each of those cards that has suspend.";
+
+/// P0 conjura Ecstatic Beauty com três cards no topo do grimório; se
+/// `with_suspend`, o do meio ("Suspensa") tem suspender 2—{R}. Devolve, para
+/// cada um dos três, (zona, marcadores de tempo).
+fn ecstatic_beauty(with_suspend: bool) -> Vec<(Zone, u32)> {
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bottom = s.add_spell_to_library_top(P0, "Comum B", false).id();
+    let mut middle = s.add_spell_to_library_top(P0, "Suspensa", false);
+    if with_suspend {
+        middle.with_keyword(Keyword::Suspend {
+            count: 2,
+            cost: ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Red],
+            },
+        });
+    }
+    let middle = middle.id();
+    let top = s.add_spell_to_library_top(P0, "Comum A", false).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Ecstatic Beauty", false)
+        .with_mana_cost(free())
+        .from_oracle_text(ECSTATIC_BEAUTY)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Ecstatic Beauty");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    [top, middle, bottom]
+        .iter()
+        .map(|id| {
+            let obj = &st.objects[id];
+            (
+                obj.zone,
+                obj.counters.get(&CounterType::Time).copied().unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+/// CR 122.1 + CR 702.62b: só o card exilado que tem suspender recebe os quatro
+/// marcadores de tempo (e fica suspenso); os outros dois ficam sem marcador.
+#[test]
+fn ecstatic_beauty_puts_time_counters_on_the_exiled_suspend_card() {
+    assert_eq!(
+        ecstatic_beauty(true),
+        vec![(Zone::Exile, 0), (Zone::Exile, 4), (Zone::Exile, 0)]
+    );
+}
+
+/// Controle: sem card com suspender entre os exilados, nenhum recebe marcador.
+#[test]
+fn ecstatic_beauty_without_suspend_cards_puts_no_counters() {
+    assert_eq!(
+        ecstatic_beauty(false),
+        vec![(Zone::Exile, 0), (Zone::Exile, 0), (Zone::Exile, 0)]
+    );
+}
+
+const LIEGE_OF_THE_TANGLE: &str = "Trample\nWhenever this creature deals combat damage to a player, you may choose any number of target lands you control and put an awakening counter on each of them. Each of those lands is an 8/8 green Elemental creature for as long as it has an awakening counter on it. They're still lands.";
+
+/// P0 ataca P1 com Liege of the Tangle (8/8, atropelar). P0 controla três
+/// Florestas; se `accept`, aceita o gatilho e escolhe as duas primeiras. Devolve,
+/// para cada Floresta, (é criatura, é terreno, ainda é Floresta, é Elemental,
+/// poder, resistência, marcadores de despertar).
+fn liege_of_the_tangle(accept: bool) -> Vec<(bool, bool, bool, bool, i32, i32, u32)> {
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let liege = s
+        .add_creature_from_oracle(P0, "Liege of the Tangle", 8, 8, LIEGE_OF_THE_TANGLE)
+        .id();
+    let forests: Vec<ObjectId> = ["Floresta A", "Floresta B", "Floresta C"]
+        .iter()
+        .map(|name| s.add_land(P0, name).with_subtypes(vec!["Forest"]).id())
+        .collect();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(liege, engine::game::combat::AttackTarget::Player(P1))])
+        .expect("ataca");
+    let mut picks = forests[..2].to_vec().into_iter();
+    for _ in 0..80 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        if matches!(st.waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            runner.declare_blockers(&[]).expect("sem bloqueio");
+            continue;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: picks
+                        .next()
+                        .filter(|_| accept)
+                        .map(engine::types::ability::TargetRef::Object),
+                }
+            }
+            WaitingFor::OptionalEffectChoice { .. } => GameAction::DecideOptionalEffect { accept },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    assert_eq!(st.players[1].life, 12, "P1 sofre 8 de combate");
+    forests
+        .iter()
+        .map(|id| {
+            let obj = &st.objects[id];
+            let has_sub = |name: &str| obj.card_types.subtypes.iter().any(|s| s == name);
+            (
+                obj.card_types.core_types.contains(&CoreType::Creature),
+                obj.card_types.core_types.contains(&CoreType::Land),
+                has_sub("Forest"),
+                has_sub("Elemental"),
+                obj.power.unwrap_or(0),
+                obj.toughness.unwrap_or(0),
+                obj.counters
+                    .get(&CounterType::Generic("awakening".to_string()))
+                    .copied()
+                    .unwrap_or(0),
+            )
+        })
+        .collect()
+}
+
+/// CR 205.1b + CR 611.2b: as duas Florestas escolhidas recebem um marcador de
+/// despertar e viram criaturas Elementais 8/8 que continuam terrenos (e
+/// Florestas); a terceira, não escolhida, segue só terreno.
+#[test]
+fn liege_of_the_tangle_awakens_the_chosen_lands_into_8_8_creatures() {
+    let animated = (true, true, true, true, 8, 8, 1);
+    assert_eq!(
+        liege_of_the_tangle(true),
+        vec![animated, animated, (false, true, true, false, 0, 0, 0)]
+    );
+}
+
+/// Controle: recusando o gatilho, nenhuma Floresta recebe marcador nem vira
+/// criatura.
+#[test]
+fn liege_of_the_tangle_declined_awakens_nothing() {
+    let plain = (false, true, true, false, 0, 0, 0);
+    assert_eq!(liege_of_the_tangle(false), vec![plain, plain, plain]);
+}
+
+const TIMECRAFTING: &str = "Choose one —\n• Remove X time counters from target permanent or suspended card.\n• Put X time counters on target permanent with a time counter on it or suspended card.";
+
+/// P0 conjura Timecrafting com X = 2 no modo `mode`. Há um card suspenso com 3
+/// marcadores de tempo, o "Relógio" (permanente com 1 marcador de tempo) e o
+/// "Comum" (permanente sem marcador). O modo 0 mira o card suspenso; o modo 1, o
+/// Relógio. Devolve (marcadores no suspenso, marcadores no Relógio, o Comum foi
+/// oferecido como alvo).
+fn timecrafting(mode: usize) -> (u32, u32, bool) {
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaCostShard;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let suspended = s
+        .add_spell_to_exile(P0, "Suspensa", false)
+        .with_keyword(Keyword::Suspend {
+            count: 3,
+            cost: ManaCost::Cost {
+                generic: 0,
+                shards: vec![ManaCostShard::Red],
+            },
+        })
+        .id();
+    s.with_counter(suspended, CounterType::Time, 3);
+    let clock = s.add_creature(P0, "Relógio", 1, 1).id();
+    s.with_counter(clock, CounterType::Time, 1);
+    let plain = s.add_creature(P0, "Comum", 1, 1).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Timecrafting", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text(TIMECRAFTING)
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+    );
+    assert!(try_cast(&mut runner, spell), "conjura Timecrafting");
+    let wanted = if mode == 0 { suspended } else { clock };
+    let mut plain_offered = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: 2 },
+            WaitingFor::TargetSelection { .. } => {
+                plain_offered = engine::ai_support::legal_actions(st).iter().any(|a| {
+                    matches!(a, GameAction::ChooseTarget { target: Some(engine::types::ability::TargetRef::Object(id)) } if *id == plain)
+                });
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Object(wanted)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let time = |id: &ObjectId| {
+        st.objects[id]
+            .counters
+            .get(&CounterType::Time)
+            .copied()
+            .unwrap_or(0)
+    };
+    (time(&suspended), time(&clock), plain_offered)
+}
+
+/// CR 107.3a + CR 702.62b: o primeiro modo remove X = 2 dos 3 marcadores de
+/// tempo do card suspenso; qualquer permanente é alvo legal.
+#[test]
+fn timecrafting_removes_x_time_counters_from_a_suspended_card() {
+    assert_eq!(timecrafting(0), (1, 1, true));
+}
+
+/// CR 122.1: o segundo modo põe X = 2 marcadores no Relógio. Controle: uma
+/// permanente sem marcador de tempo não é alvo legal desse modo.
+#[test]
+fn timecrafting_puts_x_time_counters_only_on_a_permanent_with_one() {
+    assert_eq!(timecrafting(1), (3, 3, false));
+}
+
+const UNEXPLAINED_ABSENCE: &str = "For each player, exile up to one target nonland permanent that player controls. For each permanent exiled this way, its controller cloaks the top card of their library. (To cloak a card, put it onto the battlefield face down as a 2/2 creature with ward {2}. Turn it face up any time for its mana cost if it's a creature card.)";
+
+/// P0 conjura Unexplained Absence. P0 controla o "Totem" e P1 a "Fera"; cada
+/// um tem um card no topo do grimório. Se `both`, mira as duas permanentes;
+/// senão só a Fera. Devolve, para P0 e P1, (a permanente foi exilada, o topo do
+/// grimório entrou virado para baixo sob o controle do próprio jogador).
+fn unexplained_absence(both: bool) -> [(bool, bool); 2] {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let totem = s.add_creature(P0, "Totem", 1, 1).id();
+    let beast = s.add_creature(P1, "Fera", 3, 3).id();
+    let tops = [
+        s.add_card_to_library_top(P0, "Topo P0"),
+        s.add_card_to_library_top(P1, "Topo P1"),
+    ];
+    let spell = s
+        .add_spell_to_hand(P0, "Unexplained Absence", true)
+        .with_mana_cost(free())
+        .from_oracle_text(UNEXPLAINED_ABSENCE)
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Unexplained Absence");
+    let picks = if both {
+        vec![totem, beast]
+    } else {
+        vec![beast]
+    };
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            // Cada jogador tem a sua vaga de alvo: escolhe a permanente desejada
+            // que a vaga atual aceitar, ou deixa a vaga vazia.
+            WaitingFor::TargetSelection { .. } => {
+                let legal = engine::ai_support::legal_actions(st);
+                let target = picks.iter().copied().find(|id| {
+                    legal.iter().any(|a| {
+                        matches!(a, GameAction::ChooseTarget { target: Some(TargetRef::Object(o)) } if o == id)
+                    })
+                });
+                GameAction::ChooseTarget {
+                    target: target.map(TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    let cloaked = |id: &ObjectId, player: PlayerId| {
+        let obj = &st.objects[id];
+        obj.zone == Zone::Battlefield && obj.face_down && obj.controller == player
+    };
+    [
+        (
+            st.objects[&totem].zone == Zone::Exile,
+            cloaked(&tops[0], P0),
+        ),
+        (
+            st.objects[&beast].zone == Zone::Exile,
+            cloaked(&tops[1], P1),
+        ),
+    ]
+}
+
+/// CR 701.58a + CR 608.2c: só a Fera de P1 é exilada, e é P1 (o controlador
+/// dela) quem encoberta o topo do próprio grimório; P0 não encoberta nada.
+#[test]
+fn unexplained_absence_exiled_permanents_controller_cloaks() {
+    assert_eq!(unexplained_absence(false), [(false, false), (true, true)]);
+}
+
+/// Controle: mirando uma permanente de cada jogador, cada um encoberta o topo
+/// do próprio grimório.
+#[test]
+fn unexplained_absence_each_controller_cloaks_their_own_top_card() {
+    assert_eq!(unexplained_absence(true), [(true, true), (true, true)]);
+}
+
+const WILD_SHAPE: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.\n• 1/3 Turtle with hexproof.\n• 1/5 Spider with reach.\n• 3/3 Elephant with trample.";
+
+/// P0 conjura Wild Shape no modo `mode` mirando o Urso (2/2 Bear). Devolve, para
+/// o Urso, (poder, resistência, é Bear, tem o tipo do modo, tem a habilidade do
+/// modo) logo após a resolução e, se `next_turn`, na manutenção seguinte.
+fn wild_shape(mode: usize, next_turn: bool) -> (i32, i32, bool, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let (subtype, keyword) = [
+        ("Turtle", Keyword::Hexproof),
+        ("Spider", Keyword::Reach),
+        ("Elephant", Keyword::Trample),
+    ][mode]
+        .clone();
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let spell = s
+        .add_spell_to_hand(P0, "Wild Shape", true)
+        .with_mana_cost(free())
+        .from_oracle_text(WILD_SHAPE)
+        .id();
+    let mut runner = s.build();
+    // O catálogo de tipos de criatura vem do banco de cartas em produção.
+    runner.state_mut().all_creature_types = ["Bear", "Turtle", "Spider", "Elephant"]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    assert!(try_cast(&mut runner, spell), "conjura Wild Shape");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(bear)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    if next_turn {
+        let start = runner.state().turn_number;
+        for _ in 0..80 {
+            let st = runner.state();
+            if st.turn_number > start && st.phase == Phase::Upkeep {
+                break;
+            }
+            match &st.waiting_for {
+                WaitingFor::DeclareAttackers { .. } => {
+                    runner.declare_attackers(&[]).expect("sem ataque");
+                }
+                WaitingFor::DeclareBlockers { .. } => {
+                    runner.declare_blockers(&[]).expect("sem bloqueio");
+                }
+                _ => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+            }
+        }
+        assert!(
+            runner.state().turn_number > start,
+            "chega ao turno seguinte"
+        );
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&bear];
+    (
+        obj.power.unwrap_or_default(),
+        obj.toughness.unwrap_or_default(),
+        obj.card_types.subtypes.iter().any(|t| t == "Bear"),
+        obj.card_types.subtypes.iter().any(|t| t == subtype),
+        obj.has_keyword(&keyword),
+    )
+}
+
+/// CR 700.2 + CR 613.4b + CR 205.3m: o modo escolhido dá ao alvo a força e
+/// resistência base 1/5, o tipo Spider no lugar de Bear e alcance.
+#[test]
+fn wild_shape_spider_mode_sets_base_pt_type_and_reach() {
+    assert_eq!(wild_shape(1, false), (1, 5, false, true, true));
+}
+
+/// CR 700.2: cada modo leva os próprios valores (Elefante 3/3 com atropelar).
+/// Controle: o efeito dura até o fim do turno; no turno seguinte o Urso volta a
+/// ser 2/2 Bear, sem o tipo nem a habilidade do modo.
+#[test]
+fn wild_shape_elephant_mode_ends_at_end_of_turn() {
+    assert_eq!(wild_shape(2, false), (3, 3, false, true, true));
+    assert_eq!(wild_shape(2, true), (2, 2, true, false, false));
+}
+
+const SUDDEN_SUBSTITUTION: &str = "Split second (As long as this spell is on the stack, players can't cast spells or activate abilities that aren't mana abilities.)\nExchange control of target noncreature spell and target creature. Then the spell's controller may choose new targets for it.";
+
+/// O Raio de P1 (3 de dano a qualquer alvo) está na pilha mirando o Urso de P0.
+/// P0 conjura Sudden Substitution mirando o Raio e o Urso (`own_creature`) ou o
+/// Lobo de P1. Quem receber a escolha aceita e redireciona o Raio para P1.
+/// Devolve (quem decide o "may", quem escolhe os novos alvos, vida de P1,
+/// controlador do Urso, zona do Urso).
+fn sudden_substitution(own_creature: bool) -> (PlayerId, Option<PlayerId>, i32, PlayerId, Zone) {
+    use engine::game::zones::create_object;
+    use engine::parser::oracle::parse_oracle_text;
+    use engine::types::ability::{ResolvedAbility, TargetRef};
+    use engine::types::card_type::CoreType;
+    use engine::types::game_state::{CastingVariant, StackEntry, StackEntryKind};
+    use engine::types::identifiers::CardId;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let wolf = s.add_creature(P1, "Lobo", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand(P0, "Sudden Substitution", true)
+        .with_mana_cost(free())
+        .from_oracle_text_with_keywords(&["Split second"], SUDDEN_SUBSTITUTION)
+        .id();
+    let mut runner = s.build();
+    let bolt = parse_oracle_text(
+        "Lightning Bolt deals 3 damage to any target.",
+        "Lightning Bolt",
+        &[],
+        &["Instant".to_string()],
+        &[],
+    );
+    let bolt_id = create_object(
+        runner.state_mut(),
+        CardId(77),
+        P1,
+        "Lightning Bolt".to_string(),
+        Zone::Stack,
+    );
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&bolt_id)
+        .unwrap()
+        .card_types
+        .core_types = vec![CoreType::Instant];
+    let bolt_ability = ResolvedAbility::new(
+        bolt.abilities[0].effect.as_ref().clone(),
+        vec![TargetRef::Object(bear)],
+        bolt_id,
+        P1,
+    );
+    runner.state_mut().stack.push_back(StackEntry {
+        id: bolt_id,
+        source_id: bolt_id,
+        controller: P1,
+        kind: StackEntryKind::Spell {
+            card_id: CardId(77),
+            ability: Some(Box::new(bolt_ability)),
+            casting_variant: CastingVariant::Normal,
+            actual_mana_spent: 0,
+        },
+    });
+    let creature = if own_creature { bear } else { wolf };
+    assert!(try_cast(&mut runner, spell), "conjura Sudden Substitution");
+    let mut picks = vec![bolt_id, creature].into_iter();
+    let mut may_player = None;
+    let mut retarget_player = None;
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::OptionalEffectChoice { player, .. } => {
+                may_player = Some(*player);
+                GameAction::DecideOptionalEffect { accept: true }
+            }
+            WaitingFor::RetargetChoice { player, .. } => {
+                retarget_player = Some(*player);
+                GameAction::RetargetSpell {
+                    new_targets: vec![Some(TargetRef::Player(P1))],
+                }
+            }
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: picks.next().map(TargetRef::Object),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("estado inesperado: {other:?}"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        may_player.expect("o \"may\" é oferecido"),
+        retarget_player,
+        st.players[1].life,
+        st.objects[&bear].controller,
+        st.objects[&bear].zone,
+    )
+}
+
+/// CR 701.12a + CR 115.7d + CR 608.2d: P0 passa a controlar o Raio e P1 o Urso;
+/// o novo controlador do Raio (P0) decide e escolhe o novo alvo, P1 (3 de dano).
+#[test]
+fn sudden_substitution_new_spell_controller_chooses_new_targets() {
+    assert_eq!(
+        sudden_substitution(true),
+        (P0, Some(P0), 17, P1, Zone::Battlefield)
+    );
+}
+
+/// CR 701.12b — controle: Raio e Lobo já são de P1, nada é trocado; o
+/// controlador do Raio continua sendo P1, então é P1 quem recebe a escolha.
+#[test]
+fn sudden_substitution_same_controller_keeps_the_choice_with_that_player() {
+    let (may_player, retarget_player, _, bear_controller, _) = sudden_substitution(false);
+    assert_eq!(
+        (may_player, retarget_player, bear_controller),
+        (P1, Some(P1), P0)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Arvinox, the Mind Flail
+// ---------------------------------------------------------------------------
+
+const ARVINOX: &str = "Arvinox isn't a creature unless you control three or more permanents you don't own.\nAt the beginning of your end step, exile the bottom card of each opponent's library face down. For as long as those cards remain exiled, you may look at them, you may cast permanent spells from among them, and you may spend mana as though it were mana of any color to cast those spells.";
+
+/// O fundo da biblioteca de P1 é `bottom` (um Urso {1}{G} ou um Raio
+/// instantâneo); o topo é outro card. Na etapa final de P0, o Arvinox exila o
+/// fundo virado para baixo. Devolve (id do fundo, id do topo, runner).
+fn arvinox_end_step(bottom_is_creature: bool) -> (ObjectId, ObjectId, GameRunner) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PostCombatMain);
+    let arvinox = s
+        .add_creature(P0, "Arvinox, the Mind Flail", 3, 3)
+        .from_oracle_text(ARVINOX)
+        .id();
+    let bottom = if bottom_is_creature {
+        s.add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Green],
+                generic: 1,
+            })
+            .id()
+    } else {
+        s.add_spell_to_library_top(P1, "Shock", true)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![ManaCostShard::Red],
+                generic: 0,
+            })
+            .id()
+    };
+    let top = s.add_card_to_library_top(P1, "Topo");
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Biblioteca {i}"));
+    }
+    let mut runner = s.build();
+    let _ = arvinox;
+    runner.advance_to_end_step();
+    resolve_stack(&mut runner);
+    (bottom, top, runner)
+}
+
+/// CR 611.3a: com menos de três permanentes de outros donos, o Arvinox não é
+/// criatura.
+#[test]
+fn arvinox_is_not_a_creature_without_three_stolen_permanents() {
+    use engine::types::card_type::CoreType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let arvinox = s
+        .add_creature(P0, "Arvinox, the Mind Flail", 3, 3)
+        .from_oracle_text(ARVINOX)
+        .id();
+    let stolen: Vec<ObjectId> = (0..3)
+        .map(|i| s.add_creature(P1, &format!("Roubado {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let is_creature = |runner: &GameRunner| {
+        runner.state().objects[&arvinox]
+            .card_types
+            .core_types
+            .contains(&CoreType::Creature)
+    };
+    assert!(
+        !is_creature(&runner),
+        "sem permanentes alheios, não é criatura"
+    );
+    for (n, id) in stolen.iter().enumerate() {
+        let obj = runner.state_mut().objects.get_mut(id).unwrap();
+        obj.controller = P0;
+        obj.base_controller = Some(P0);
+        runner.state_mut().layers_dirty.mark_full();
+        engine::game::layers::evaluate_layers(runner.state_mut());
+        assert_eq!(is_creature(&runner), n == 2, "{} roubado(s)", n + 1);
+    }
+}
+
+/// CR 401.2 + CR 406.3: o fundo (não o topo) da biblioteca do oponente vai
+/// para o exílio virado para baixo; P0 pode olhá-lo, o dono não.
+#[test]
+fn arvinox_exiles_the_bottom_card_face_down_and_lets_its_controller_look() {
+    let (bottom, top, runner) = arvinox_end_step(true);
+    let st = runner.state();
+    assert_eq!(st.objects[&bottom].zone, Zone::Exile);
+    assert!(st.objects[&bottom].face_down);
+    assert_eq!(st.objects[&top].zone, Zone::Library);
+    assert!(
+        seen_by(&runner, P0, bottom),
+        "P0 pode olhar a carta exilada"
+    );
+    assert!(
+        !seen_by(&runner, P1, bottom),
+        "o dono não vê a carta virada para baixo"
+    );
+}
+
+/// Leva o jogo até a fase principal do próximo turno de P0.
+fn to_next_main_of_p0(runner: &mut GameRunner) {
+    let start = runner.state().turn_number;
+    for _ in 0..200 {
+        let st = runner.state();
+        if st.turn_number > start + 1
+            && st.active_player == P0
+            && st.phase == Phase::PreCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::PreCombatMain);
+}
+
+/// CR 601.2a + CR 609.4b: no turno seguinte, P0 conjura o Urso exilado pagando
+/// com mana azul (mana como se fosse de qualquer cor).
+#[test]
+fn arvinox_casts_an_exiled_permanent_paying_with_any_color() {
+    let (bottom, _, mut runner) = arvinox_end_step(true);
+    to_next_main_of_p0(&mut runner);
+    assert_eq!(runner.state().objects[&bottom].zone, Zone::Exile);
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue]);
+    assert!(
+        try_cast(&mut runner, bottom),
+        "o Urso exilado pode ser conjurado"
+    );
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bottom];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P0));
+}
+
+/// Controle: um instantâneo exilado pode ser olhado, mas não conjurado (só
+/// mágicas de permanente).
+#[test]
+fn arvinox_cannot_cast_an_exiled_instant() {
+    let (bottom, _, mut runner) = arvinox_end_step(false);
+    assert!(seen_by(&runner, P0, bottom), "P0 olha também o instantâneo");
+    to_next_main_of_p0(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Red]);
+    assert!(
+        !try_cast(&mut runner, bottom),
+        "instantâneo não é mágica de permanente"
+    );
+    assert_eq!(runner.state().objects[&bottom].zone, Zone::Exile);
+}
+
+// ---------------------------------------------------------------------------
+// Rogue Class
+// ---------------------------------------------------------------------------
+
+const ROGUE_CLASS: &str = "(Gain the next level as a sorcery to add its ability.)\nWhenever a creature you control deals combat damage to a player, exile the top card of that player's library face down. You may look at it for as long as it remains exiled.\n{1}{U}{B}: Level 2\nCreatures you control have menace.\n{2}{U}{B}: Level 3\nYou may play cards exiled with this Class, and you may spend mana as though it were mana of any color to cast those spells.";
+
+/// O Urso de P0 ataca P1 sem bloqueio. Com a Rogue Class (`with_class`), o
+/// topo da biblioteca de P1 vai para o exílio virado para baixo. Devolve (zona
+/// do topo, virado, P0 vê, P1 vê).
+fn rogue_class(with_class: bool) -> (Zone, bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_class {
+        s.add_enchantment_from_oracle(P0, "Rogue Class", ROGUE_CLASS)
+            .with_subtypes(vec!["Class"]);
+    }
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let top = s.add_card_to_library_top(P1, "Topo de P1");
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    for _ in 0..10 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&top];
+    (
+        obj.zone,
+        obj.face_down,
+        seen_by(&runner, P0, top),
+        seen_by(&runner, P1, top),
+    )
+}
+
+/// CR 406.3: o dano de combate exila o topo de P1 virado para baixo, e P0 pode
+/// olhá-lo enquanto estiver exilado; P1 não.
+#[test]
+fn rogue_class_lets_its_controller_look_at_the_face_down_card() {
+    assert_eq!(rogue_class(true), (Zone::Exile, true, true, false));
+}
+
+/// Controle: sem a Rogue Class, nada é exilado.
+#[test]
+fn rogue_class_absent_exiles_nothing() {
+    assert_eq!(rogue_class(false).0, Zone::Library);
+}
+
+// ---------------------------------------------------------------------------
+// Intet, the Dreamer
+// ---------------------------------------------------------------------------
+
+const INTET: &str = "Flying\nWhenever Intet deals combat damage to a player, you may pay {2}{U}. If you do, exile the top card of your library face down. You may look at that card for as long as it remains exiled. You may play that card without paying its mana cost for as long as Intet remains on the battlefield.";
+
+/// Intet ataca P1 sem bloqueio; P0 tem três Ilhas e `pay` decide o "may pay".
+/// Depois do combate, P0 tenta jogar de graça o Urso {1}{G} que estava no topo.
+/// Devolve (zona do Urso antes de jogar, P0 o vê, P1 o vê, zona do Urso no fim).
+fn intet(pay: bool) -> (Zone, bool, bool, Zone) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let intet = s
+        .add_creature(P0, "Intet, the Dreamer", 6, 6)
+        .from_oracle_text_with_keywords(&["Flying"], INTET)
+        .id();
+    for _ in 0..3 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    }
+    s.add_card_to_library_top(P0, "Fundo");
+    let bear = s
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(intet, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept } if *accept == pay))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let before = runner.state().objects[&bear].zone;
+    let (p0_sees, p1_sees) = (seen_by(&runner, P0, bear), seen_by(&runner, P1, bear));
+    let _ = try_cast(&mut runner, bear);
+    resolve_stack(&mut runner);
+    (before, p0_sees, p1_sees, runner.state().objects[&bear].zone)
+}
+
+/// CR 406.3 + CR 118.9: pagando {2}{U}, o topo vai para o exílio virado para
+/// baixo, P0 pode olhá-lo (P1 não) e jogá-lo sem pagar o custo de mana.
+#[test]
+fn intet_exiles_face_down_lets_its_controller_look_and_play_it_free() {
+    assert_eq!(intet(true), (Zone::Exile, true, false, Zone::Battlefield));
+}
+
+/// Controle: sem pagar, nada é exilado e o Urso continua na biblioteca.
+#[test]
+fn intet_unpaid_exiles_nothing() {
+    let (before, _, _, after) = intet(false);
+    assert_eq!((before, after), (Zone::Library, Zone::Library));
+}
+
+// ---------------------------------------------------------------------------
+// Dire Fleet Daredevil
+// ---------------------------------------------------------------------------
+
+const DIRE_FLEET_DAREDEVIL: &str = "First strike\nWhen this creature enters, exile target instant or sorcery card from an opponent's graveyard. You may cast it this turn, and mana of any type can be spent to cast that spell. If that spell would be put into a graveyard, exile it instead.";
+
+/// P0 conjura o Daredevil (grátis), cuja entrada exila o Shock do cemitério de
+/// P1. Com `cast_shock`, P0 conjura o Shock pagando {U} e mira P1. Devolve
+/// (zona do Shock após o gatilho, vida de P1, zona final do Shock).
+fn dire_fleet_daredevil(cast_shock: bool) -> (Zone, i32, Zone) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let daredevil = s
+        .add_creature_to_hand_from_oracle(P0, "Dire Fleet Daredevil", 2, 1, DIRE_FLEET_DAREDEVIL)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_graveyard(P1, "Shock", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, daredevil));
+    resolve_stack(&mut runner);
+    let after_trigger = runner.state().objects[&shock].zone;
+    if cast_shock {
+        give_mana(&mut runner, 0, &[ManaType::Blue]);
+        assert!(
+            try_cast(&mut runner, shock),
+            "o Shock exilado pode ser conjurado"
+        );
+        for _ in 0..10 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => {
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Player(P1)),
+                        })
+                        .expect("mira P1");
+                }
+                _ => break,
+            }
+        }
+        resolve_stack(&mut runner);
+    }
+    (
+        after_trigger,
+        life(&runner, P1),
+        runner.state().objects[&shock].zone,
+    )
+}
+
+/// CR 609.4b + CR 614.1a: o Shock exilado é conjurado com mana azul, causa 2 de
+/// dano e, em vez de ir ao cemitério, volta ao exílio.
+#[test]
+fn dire_fleet_daredevil_casts_the_stolen_spell_and_exiles_it_after() {
+    assert_eq!(dire_fleet_daredevil(true), (Zone::Exile, 18, Zone::Exile));
+}
+
+/// Controle: sem conjurar, o Shock só fica exilado e P1 não perde vida.
+#[test]
+fn dire_fleet_daredevil_without_casting_only_exiles() {
+    assert_eq!(dire_fleet_daredevil(false), (Zone::Exile, 20, Zone::Exile));
+}
+
+/// Controle (CR 611.2a): a permissão vale só "neste turno"; no turno seguinte de
+/// P0 o Shock exilado já não pode ser conjurado.
+#[test]
+fn dire_fleet_daredevil_permission_ends_with_the_turn() {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let daredevil = s
+        .add_creature_to_hand_from_oracle(P0, "Dire Fleet Daredevil", 2, 1, DIRE_FLEET_DAREDEVIL)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_graveyard(P1, "Shock", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
+        .from_oracle_text("Shock deals 2 damage to any target.")
+        .id();
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, daredevil));
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&shock].zone, Zone::Exile);
+    to_next_main_of_p0(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Red]);
+    assert!(
+        !try_cast(&mut runner, shock),
+        "a permissão terminou com o turno"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Jacob Hauken, Inspector // Hauken's Insight
+// ---------------------------------------------------------------------------
+
+const JACOB_HAUKEN: &str = "{T}: Draw a card, then exile a card from your hand face down. You may look at that card for as long as it remains exiled. You may pay {4}{U}{U}. If you do, transform Jacob Hauken.";
+
+const HAUKENS_INSIGHT: &str = "At the beginning of your upkeep, exile the top card of your library face down. You may look at that card for as long as it remains exiled.\nOnce during each of your turns, you may play a land or cast a spell from among the cards exiled with this permanent without paying its mana cost.";
+
+fn green_bear_cost() -> ManaCost {
+    use engine::types::mana::ManaCostShard;
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 1,
+    }
+}
+
+/// CR 406.3: Jacob compra o Urso do topo e, com a mão só com ele, o exila virado
+/// para baixo; P0 pode olhá-lo e P1 não.
+#[test]
+fn jacob_hauken_exiles_the_drawn_card_face_down_and_lets_its_controller_look() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jacob = s
+        .add_creature_from_oracle(P0, "Jacob Hauken, Inspector", 0, 2, JACOB_HAUKEN)
+        .id();
+    s.add_card_to_library_top(P0, "Filler");
+    let bear = s
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jacob,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Jacob");
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!(
+        (
+            obj.zone,
+            obj.face_down,
+            seen_by(&runner, P0, bear),
+            seen_by(&runner, P1, bear)
+        ),
+        (Zone::Exile, true, true, false)
+    );
+}
+
+/// Hauken's Insight com P0 na fase principal e, na biblioteca de P0 (de cima
+/// para baixo): Urso A, carta comum, Urso B, carta comum e enchimento. Avança
+/// até a fase principal do próximo turno de P0 (`turns` vezes).
+fn haukens_insight(turns: usize) -> (ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Hauken's Insight", HAUKENS_INSIGHT);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    s.add_card_to_library_top(P1, "Filler");
+    s.add_card_to_library_top(P0, "Drawn Y");
+    let bear_b = s
+        .add_creature_to_library_top(P0, "Bear B", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    s.add_card_to_library_top(P0, "Drawn X");
+    let bear_a = s
+        .add_creature_to_library_top(P0, "Bear A", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    for _ in 0..turns {
+        to_next_main_of_p0(&mut runner);
+    }
+    (bear_a, bear_b, runner)
+}
+
+/// CR 406.3 + CR 118.9: na manutenção o Urso A vai ao exílio virado para baixo,
+/// P0 pode olhá-lo e, na fase principal, conjurá-lo sem pagar o custo.
+#[test]
+fn haukens_insight_exiles_face_down_on_upkeep_and_casts_it_free() {
+    let (bear_a, _, mut runner) = haukens_insight(1);
+    let obj = &runner.state().objects[&bear_a];
+    assert_eq!(
+        (
+            obj.zone,
+            obj.face_down,
+            seen_by(&runner, P0, bear_a),
+            seen_by(&runner, P1, bear_a)
+        ),
+        (Zone::Exile, true, true, false)
+    );
+    assert!(try_cast(&mut runner, bear_a), "conjura o Urso A sem mana");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bear_a].zone, Zone::Battlefield);
+}
+
+/// Controle (CR 601.2a): só uma vez por turno — com dois Ursos exilados, o
+/// segundo não pode ser conjurado no mesmo turno.
+#[test]
+fn haukens_insight_allows_only_one_free_play_per_turn() {
+    let (bear_a, bear_b, mut runner) = haukens_insight(2);
+    assert_eq!(runner.state().objects[&bear_b].zone, Zone::Exile);
+    assert!(try_cast(&mut runner, bear_a), "o primeiro é grátis");
+    resolve_stack(&mut runner);
+    assert!(
+        !try_cast(&mut runner, bear_b),
+        "o segundo no mesmo turno, não"
+    );
+    assert_eq!(runner.state().objects[&bear_b].zone, Zone::Exile);
+}
+
+// ---------------------------------------------------------------------------
+// Dead Man's Chest
+// ---------------------------------------------------------------------------
+
+const DEAD_MANS_CHEST: &str = "Enchant creature an opponent controls\nWhen enchanted creature dies, exile cards equal to its power from the top of its owner's library. You may cast spells from among those cards for as long as they remain exiled, and mana of any type can be spent to cast them.";
+
+/// A aura de P0 encanta o Invasor 2/2 de P1; P0 destrói o Invasor. Biblioteca
+/// de P1 (de cima para baixo): Urso, Floresta, Terceira, enchimento. Devolve
+/// (Urso, Floresta, Terceira, runner).
+fn dead_mans_chest() -> (ObjectId, ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let invader = s.add_creature(P1, "Invasor", 2, 2).id();
+    let chest = s
+        .add_enchantment_from_oracle(P0, "Dead Man's Chest", DEAD_MANS_CHEST)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let ruin = s
+        .add_spell_to_hand(P0, "Ruína", true)
+        .with_mana_cost(free())
+        .from_oracle_text("Destroy target creature.")
+        .id();
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let third = s.add_card_to_library_top(P1, "Terceira");
+    let forest = s.add_land_to_library_top(P1, "Forest").id();
+    let bear = s
+        .add_creature_to_library_top(P1, "Grizzly Bears", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), chest, invader);
+    assert!(try_cast(&mut runner, ruin));
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&invader].zone, Zone::Graveyard);
+    (bear, forest, third, runner)
+}
+
+/// CR 108.3 + CR 609.4b: morrendo o Invasor (poder 2), as duas cartas do topo
+/// da biblioteca do dono vão ao exílio; P0 conjura o Urso pagando com azul.
+#[test]
+fn dead_mans_chest_exiles_by_power_from_the_owners_library_and_casts_with_any_mana() {
+    let (bear, forest, third, mut runner) = dead_mans_chest();
+    let zones = |r: &GameRunner, id: ObjectId| r.state().objects[&id].zone;
+    assert_eq!(
+        (
+            zones(&runner, bear),
+            zones(&runner, forest),
+            zones(&runner, third)
+        ),
+        (Zone::Exile, Zone::Exile, Zone::Library)
+    );
+    give_mana(&mut runner, 0, &[ManaType::Blue, ManaType::Blue]);
+    assert!(
+        try_cast(&mut runner, bear),
+        "o Urso exilado pode ser conjurado"
+    );
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!((obj.zone, obj.controller), (Zone::Battlefield, P0));
+}
+
+/// Controle (CR 305.1): a permissão é de conjurar mágicas — a Floresta exilada
+/// não pode ser jogada.
+#[test]
+fn dead_mans_chest_does_not_let_a_land_be_played() {
+    let (_, forest, _, mut runner) = dead_mans_chest();
+    let card_id = runner.state().objects[&forest].card_id;
+    assert!(runner
+        .act(GameAction::PlayLand {
+            object_id: forest,
+            card_id,
+        })
+        .is_err());
+    assert_eq!(runner.state().objects[&forest].zone, Zone::Exile);
 }

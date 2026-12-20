@@ -273,6 +273,10 @@ fn parse_library_owner_phrase<'a>(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::Opponent)),
         ),
         ("target player's library", TargetFilter::Player),
+        // CR 108.3 + CR 608.2c: "its owner's library" names the owner of the
+        // object the instruction refers back to (the triggering creature for
+        // Dead Man's Chest), read at resolution.
+        ("its owner's library", TargetFilter::ParentTargetOwner),
         // CR 401.1: each player's deck becomes their library, so "each player's
         // library" names ONE library per player — the per-player scope sentinel.
         ("each player's library", TargetFilter::ScopedPlayer),
@@ -6442,6 +6446,79 @@ fn try_parse_choose_controlled_permanent_at_random(
 /// exiles from their OWN permanents (CR 109.5). The verb axis is a single
 /// `alt()`, covering the edict class (exile / sacrifice / destroy) without
 /// proliferating recognizers.
+/// CR 115.1 + CR 601.2c + CR 608.2c: "choose <targets> and <instruction> {it |
+/// them | each of them}" — Liege of the Tangle: "choose any number of target
+/// lands you control and put an awakening counter on each of them". The choose
+/// head only announces the targets the conjoined instruction acts on, so the
+/// clause is the same instruction with its anaphor replaced by the target
+/// phrase ("put an awakening counter on each of any number of target lands you
+/// control"). Declines a second announced target ("… and target …", owned by
+/// `try_parse_two_targets`) and any instruction the effect parser rejects.
+fn try_parse_choose_targets_and_act_on_them(
+    rest: &str,
+    rest_lower: &str,
+) -> Option<ChooseImperativeAst> {
+    type E<'a> = OracleError<'a>;
+    #[derive(Clone, Copy)]
+    enum Anaphor {
+        EachOfThem,
+        Them,
+        It,
+    }
+    let anaphor_end = || {
+        (
+            tag::<_, _, E>(" "),
+            alt((
+                value(Anaphor::EachOfThem, tag::<_, _, E>("each of them")),
+                value(Anaphor::Them, tag("them")),
+                value(Anaphor::It, tag("it")),
+            )),
+            opt(tag::<_, _, E>(".")),
+            eof,
+        )
+    };
+    let (_, (target_lower, _, instruction_lower, (_, anaphor, _, _))) = (
+        recognize(many_till(anychar, peek(tag::<_, _, E>(" and ")))),
+        tag::<_, _, E>(" and "),
+        recognize(many_till(anychar, peek(anaphor_end()))),
+        anaphor_end(),
+    )
+        .parse(rest_lower)
+        .ok()?;
+    // The head must be a complete announced-target phrase: an optional count
+    // ("any number of", "up to two", "one or two") then "target …".
+    nom_primitives::scan_at_word_boundaries(target_lower, |i| tag::<_, _, E>("target ").parse(i))?;
+    if tag::<_, _, E>("target ").parse(instruction_lower).is_ok() {
+        return None;
+    }
+    let target_text = &rest[..target_lower.len()];
+    let instruction_start = target_lower.len() + " and ".len();
+    let instruction_text = &rest[instruction_start..instruction_start + instruction_lower.len()];
+    let (filter, target_rem) = parse_target(target_text);
+    if !target_rem.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+        return None;
+    }
+    // A count already peeled into the clause's `multi_target` ("any number of")
+    // leaves a bare "target <plural>" head, which the instruction names directly;
+    // a count still in the head keeps the distributive "each of <count> target …".
+    let bare_target_head = tag::<_, _, E>("target ").parse(target_lower).is_ok();
+    let rewritten = match anaphor {
+        Anaphor::EachOfThem if !bare_target_head => {
+            format!("{instruction_text} each of {target_text}")
+        }
+        Anaphor::EachOfThem | Anaphor::Them | Anaphor::It => {
+            format!("{instruction_text} {target_text}")
+        }
+    };
+    if matches!(
+        super::parse_effect(&rewritten),
+        Effect::Unimplemented { .. }
+    ) {
+        return None;
+    }
+    Some(ChooseImperativeAst::Reparse { text: rewritten })
+}
+
 fn try_parse_choose_and_verb_it_edict(rest_lower: &str) -> Option<ChooseImperativeAst> {
     let they_control = || {
         (
@@ -6874,6 +6951,27 @@ pub(super) fn parse_choose_ast(
 
         if let Some(ast) = try_parse_choose_object_and_player(rest, rest_lower, ctx) {
             return Some(ast);
+        }
+
+        if let Some(ast) = try_parse_choose_targets_and_act_on_them(rest, rest_lower) {
+            return Some(ast);
+        }
+
+        // CR 115.7d: "choose new target(s) for <spell>" is a retarget, not a
+        // target declaration. A subject-led form ("the spell's controller may
+        // choose new targets for it") reaches here with its subject stripped;
+        // hand it to the retarget grammar (`try_parse_change_targets`) instead of
+        // `is_choose_as_targeting`, which would read "targets" as a fresh target.
+        if peek(alt((
+            tag::<_, _, OracleError<'_>>("new targets for "),
+            tag("new target for "),
+        )))
+        .parse(rest_lower)
+        .is_ok()
+        {
+            return Some(ChooseImperativeAst::Reparse {
+                text: format!("choose {rest}"),
+            });
         }
 
         if super::is_choose_as_targeting(rest_lower) {
@@ -14800,14 +14898,6 @@ fn parse_from_top_of_library_owner<'a>(
     // scope sentinel is deliberately NOT available here: this surface has no
     // `lift_distributive_exile_top_scope` pass, so an "each opponent's library"
     // row would leave an unlifted `TargetFilter::Opponent` in `ExileTop.player`.
-    //
-    // DEFERRED (honest gap): "its owner's library" (Dead Man's Chest — "exile cards
-    // equal to its power from the top of its owner's library") needs an
-    // anaphoric-object-owner → player `TargetFilter` that does not exist yet
-    // (add-engine-variant Stage-2/3). ROOT CAUSE: the shared owner table has no
-    // "its owner" possessive, so this recognizer declines and Dead Man's Chest
-    // stays a count-less `ChangeZone`. Pinned by the `dead_mans_chest_*` tripwire;
-    // adding the owner variant flips it to `ExileTop`.
     parse_library_owner_phrase(after_prefix, ctx)
 }
 
@@ -15150,7 +15240,18 @@ pub(super) fn parse_exile_ast(
         }
     }
 
-    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("exile the top ").parse(lower) {
+    // CR 401.2 + CR 701.13a: the library edge the cards leave from — "the top" or "the
+    // bottom" (Arvinox, the Mind Flail: "exile the bottom card of each
+    // opponent's library face down").
+    if let Ok((rest, position)) = preceded(
+        tag::<_, _, OracleError<'_>>("exile the "),
+        alt((
+            value(LibraryPosition::Top, tag("top ")),
+            value(LibraryPosition::Bottom, tag("bottom ")),
+        )),
+    )
+    .parse(lower)
+    {
         let (remainder, initial_count) = parse_exile_top_count(rest).ok()?;
         // CR 608.2 + CR 400.12 + CR 115.1: Match the "[card|cards] of [a player]'s
         // library" suffix and resolve the library owner via the shared
@@ -15177,7 +15278,7 @@ pub(super) fn parse_exile_ast(
             return Some(ZoneCounterImperativeAst::ExileTop {
                 player,
                 count,
-                position: LibraryPosition::Top,
+                position,
                 face_down,
                 actor: crate::types::ability::LibraryInstructionActor::Controller,
             });
@@ -15226,7 +15327,7 @@ pub(super) fn parse_exile_ast(
                 return Some(ZoneCounterImperativeAst::ExileTop {
                     player: TargetFilter::Controller,
                     count,
-                    position: LibraryPosition::Top,
+                    position,
                     face_down,
                     actor: crate::types::ability::LibraryInstructionActor::Controller,
                 });

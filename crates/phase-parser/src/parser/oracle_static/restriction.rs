@@ -4045,10 +4045,20 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     let permission_lower = permission_text.to_lowercase();
     let lower = permission_lower.as_str();
 
+    // CR 601.2a: an optional "once during each of your turns, " lead caps the
+    // permission at one use per turn, and only on its controller's turns
+    // (Hauken's Insight).
+    let (lower, frequency, turn_gated) =
+        match nom_tag_lower(lower, lower, "once during each of your turns, ") {
+            Some(rest) => (rest, CastFrequency::OncePerTurn, true),
+            None => (lower, CastFrequency::Unlimited, false),
+        };
+
     // Optional leading timing qualifier. CR 117.1c: "during your turn, " gates
     // the permission to the source controller's turn.
     let (rest, timing) = match nom_tag_lower(lower, lower, "during your turn, ") {
         Some(r) => (r, ExileCastTiming::YourTurnOnly),
+        None if turn_gated => (lower, ExileCastTiming::YourTurnOnly),
         None => (lower, ExileCastTiming::AnyTime),
     };
 
@@ -4090,6 +4100,12 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
             CardPlayMode::Play,
             tag::<_, _, OracleError<'_>>("play lands and cast spells from among "),
         ),
+        // CR 305.1: the singular "play a land or cast a spell" of a
+        // once-per-turn grant is the same land-or-spell play.
+        value(
+            CardPlayMode::Play,
+            tag("play a land or cast a spell from among "),
+        ),
         value(CardPlayMode::Cast, tag("cast ")),
         value(CardPlayMode::Play, tag("play ")),
     ))
@@ -4111,6 +4127,14 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
         Some(rest) => (rest, ExileCardPool::ThisTurn),
         None => (after_clause, ExileCardPool::Persistent),
     };
+
+    // CR 118.9: an optional "without paying its mana cost" rider makes the
+    // permitted cast free (Hauken's Insight).
+    let (after_clause, cost) =
+        match nom_tag_lower(after_clause, after_clause, " without paying its mana cost") {
+            Some(rest) => (rest, ExileCastCost::WithoutPayingManaCost),
+            None => (after_clause, ExileCastCost::PayNormalCost),
+        };
 
     // CR 601.3b + CR 609.4b: Optional payment/timing-concession riders that ride
     // alongside the cast permission (Azula, Cunning Usurper). Parse them in
@@ -4143,13 +4167,15 @@ pub(crate) fn try_parse_persistent_exile_play_permission(
     };
 
     let mut definition = StaticDefinition::new(StaticMode::ExileCastPermission {
-        // CR 601.2a: No once-per-turn cap on this class.
-        frequency: CastFrequency::Unlimited,
+        // CR 601.2a: Unlimited unless the "once during each of your turns"
+        // lead capped it.
+        frequency,
         // CR 305.1 / CR 601.2a: `Play` covers lands + non-land cards; `Cast`
         // covers spells only, set by the "you may cast" wording.
         play_mode,
-        // CR 305.1 / CR 601.3: Cards are played/cast at their normal cost.
-        cost: ExileCastCost::PayNormalCost,
+        // CR 305.1 / CR 601.3 / CR 118.9: normal cost, or free with the
+        // "without paying its mana cost" rider.
+        cost,
         // CR 406.6: Lifetime per-source exile-link pool, or the per-turn list
         // when the reference is bounded by "this turn".
         pool,

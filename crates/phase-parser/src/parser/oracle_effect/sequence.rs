@@ -3270,6 +3270,20 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
         return None;
     }
 
+    // CR 406.3 + CR 608.2c: "For as long as those cards remain exiled, you may
+    // look at them, you may cast permanent spells from among them, …" (Arvinox,
+    // the Mind Flail) — a complete face-down look is its own instruction, so the
+    // next "you may …" grant is cut off it even inside a leading duration's body.
+    // The look and the grant each last while the card stays exiled (CR 406.3;
+    // CR 400.7 ends an exile permission when the card leaves exile).
+    if ends_with_face_down_look(&current_lower)
+        && tag::<_, _, OracleError<'_>>("you may ")
+            .parse(trimmed_lower.as_str())
+            .is_ok()
+    {
+        return Some((ClauseBoundary::Comma, whitespace_len));
+    }
+
     if starts_prefix_clause(&current_lower) {
         return None;
     }
@@ -9187,6 +9201,22 @@ pub(super) fn apply_clause_continuation(
             // this the counters rode a discarded sibling `ChangeZone`.
             append_counter_riders_sub_abilities(previous, enter_with_counters);
         }
+        // CR 406.3 + CR 608.2c: the look binds to the face-down cards the
+        // preceding exile just published (the `TrackedSetId(0)` sentinel), for
+        // the ability's controller. The look link outlives nothing it should:
+        // it lapses as each card leaves exile, the stated exile lifetime.
+        ContinuationAst::LookAtFaceDownExiled => {
+            let Some(previous) = defs.last_mut() else {
+                return;
+            };
+            append_conceal_sub_ability(
+                previous,
+                PermissionGrantee::AbilityController,
+                TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+            );
+        }
         ContinuationAst::ChooseAndSacrificeRestFilter { sacrifice_filter } => {
             let Some(filter) = sacrifice_filter else {
                 return;
@@ -9203,6 +9233,76 @@ pub(super) fn apply_clause_continuation(
             }
         }
     }
+}
+
+/// CR 406.3: the exile lifetime of a look — "for as long as it remains
+/// exiled" / "for as long as they remain exiled" (and the "that card" /
+/// "those cards" demonstratives).
+fn parse_face_down_exile_lifetime(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("for as long as "),
+            alt((
+                tag("it remains"),
+                tag("that card remains"),
+                tag("they remain"),
+                tag("those cards remain"),
+            )),
+            tag(" exiled"),
+        ),
+    )
+    .parse(input)
+}
+
+/// CR 406.3: the clause so far ends in a complete look at the just-exiled
+/// cards ("… you may look at them").
+fn ends_with_face_down_look(current_lower: &str) -> bool {
+    nom_primitives::scan_at_word_boundaries(current_lower, |input| {
+        all_consuming((
+            tag::<_, _, OracleError<'_>>("you may look at "),
+            alt((tag("that card"), tag("those cards"), tag("them"), tag("it"))),
+        ))
+        .parse(input)
+    })
+    .is_some()
+}
+
+/// CR 406.3: the look clause after a single-card move into exile that the
+/// clause itself conceals ("exile a card from your hand face down. You may
+/// look at that card …"). The face-down stamp rides on the clause, not on the
+/// `ChangeZone` effect, so the caller passes the previous clause's
+/// concealment; a face-up move never takes the look.
+pub(super) fn parse_look_at_face_down_moved_card(
+    text: &str,
+    previous_effect: &Effect,
+    concealment: ExileConcealment,
+) -> Option<ContinuationAst> {
+    (matches!(
+        previous_effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ) && concealment.is_face_down()
+        && parse_look_at_face_down_exiled(&text.to_lowercase()))
+    .then_some(ContinuationAst::LookAtFaceDownExiled)
+}
+
+/// CR 406.3: "[you may ]look at <it|them|that card|those cards>", with the
+/// look's exile lifetime stated before (", "-separated) or after it, or not
+/// at all. The whole clause must be the look.
+fn parse_look_at_face_down_exiled(lower: &str) -> bool {
+    all_consuming((
+        opt(terminated(parse_face_down_exile_lifetime, tag(", "))),
+        opt(tag("you may ")),
+        tag("look at "),
+        alt((tag("that card"), tag("those cards"), tag("them"), tag("it"))),
+        opt(preceded(tag(" "), parse_face_down_exile_lifetime)),
+        opt(tag(".")),
+    ))
+    .parse(lower.trim())
+    .is_ok()
 }
 
 /// CR 406.3 + CR 608.2c: append at the deepest sub a conceal that flips the just-exiled card(s)
@@ -9708,6 +9808,9 @@ pub(super) fn continuation_absorbs_current(
         // them face down" clause patches that Dig (keep_count: count / Exile) and
         // pushes the conceal sub-ability — it emits no sibling def.
         ContinuationAst::ExileLookedAtCardsFaceDown { .. } => true,
+        // Recognition was gated on a preceding face-down `ExileTop`; the look
+        // nests a conceal under that exile and emits no sibling def.
+        ContinuationAst::LookAtFaceDownExiled => true,
         ContinuationAst::ChooseAndSacrificeRestFilter { .. } => true,
     }
 }
@@ -12393,6 +12496,12 @@ pub(super) fn parse_followup_continuation_ast_with_search_destination(
                 parse_put_chosen_cards_at_library_position(&lower)
                     .map(|position| ContinuationAst::PutChosenCardsAtLibraryPosition { position })
             }),
+        // CR 406.3: "You may look at it/them [for as long as it remains exiled]"
+        // after a face-down exile of library cards lets the controller look at
+        // those face-down cards until they leave exile.
+        Effect::ExileTop {
+            face_down: true, ..
+        } if parse_look_at_face_down_exiled(&lower) => Some(ContinuationAst::LookAtFaceDownExiled),
         // CR 608.2d: "Choose/You choose/An opponent chooses/Target opponent chooses one/two/N
         // of them/those" after ChangeZone, ExileTop, RevealTop, RevealHand, or a search
         // whose found cards wait in the library → ChooseFromZone building block

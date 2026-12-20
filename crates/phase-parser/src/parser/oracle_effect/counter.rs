@@ -21,7 +21,7 @@ use super::super::oracle_nom::quantity as nom_quantity;
 use super::super::oracle_target::{
     parse_target, parse_target_with_ctx, parse_type_phrase_folding_with_ctx,
 };
-use super::super::oracle_util::{parse_count_expr, parse_number};
+use super::super::oracle_util::parse_count_expr;
 use super::lower::{
     parse_bounded_target_cardinality, parse_for_each_multiplier_prefix,
     strip_optional_target_prefix,
@@ -1256,8 +1256,9 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         let (max, r) = parse_count_expr(rest.trim()).ok()??;
         (QuantityExpr::up_to(max), r)
     } else {
-        let (n, r) = parse_number(after_remove)?;
-        (QuantityExpr::Fixed { value: n as i32 }, r)
+        // CR 107.3a: an announced X ("remove X time counters" — Timecrafting)
+        // keeps its value; `parse_number` would read X as 0.
+        parse_count_expr(after_remove).ok()??
     };
 
     // Try matching "counter(s)" directly (untyped: "remove all counters from ...").

@@ -1358,6 +1358,13 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         Effect::Dig { up_to: true, .. }
         | Effect::GrantCastingPermission { .. }
         | Effect::CastFromZone { .. }
+        // CR 406.3: "you may look at that card [for as long as it remains
+        // exiled]" lowers to a look grant bound to a player; the "may" is the
+        // permission to look itself.
+        | Effect::HideawayConceal {
+            grantee: Some(_),
+            ..
+        }
         // Fork (MagicFinder) — CR 609.4b: "You may spend blue mana as though it
         // were mana of any color to activate those abilities" (Grell
         // Philosopher) is the spend permission riding on the granted
@@ -6905,6 +6912,22 @@ fn detect_condition_as_long_as(
         && evidence
             .any::<CastingPermission>(|c| matches!(c, CastingPermission::PlayFromExile { .. }))
         && evidence.any_duration(|d| matches!(d, Duration::Permanent))
+    {
+        return;
+    }
+    // CR 406.3: "you may look at that card for as long as it remains exiled"
+    // is a look grant whose link lapses as the card leaves exile, the stated
+    // lifetime.
+    if exile_duration_clause_recognized
+        && evidence.any_effect(|e| {
+            matches!(
+                e,
+                Effect::HideawayConceal {
+                    grantee: Some(_),
+                    ..
+                }
+            )
+        })
     {
         return;
     }

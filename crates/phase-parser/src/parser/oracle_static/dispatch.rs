@@ -2743,6 +2743,19 @@ pub(crate) fn parse_static_line_inner(
         Some((before, after)) => (before, Some(after)),
         None => (tp, None),
     };
+    // CR 611.3a: "~ isn't a <type> unless <condition>" (Arvinox, the Mind
+    // Flail) removes the type exactly while <condition> is false. The shared
+    // unless-condition authority supplies the negated gate.
+    let (effect_slice_tp, unless_condition) = match trailing_condition_tp {
+        Some(_) => (effect_slice_tp, None),
+        None => match effect_slice_tp.split_around(" unless ") {
+            Some((before, _)) => (
+                before,
+                parse_unless_static_condition(&effect_slice_tp, Some(&TargetFilter::SelfRef)),
+            ),
+            None => (effect_slice_tp, None),
+        },
+    };
     if let Ok((_, (_, type_rest))) =
         nom_primitives::split_once_on(effect_slice_tp.lower, "isn't a ")
     {
@@ -2780,6 +2793,8 @@ pub(crate) fn parse_static_line_inner(
                 let condition = parse_static_condition(cond_text).unwrap_or_else(|| {
                     unparsed_gate_condition(cond_text, ConditionGatePolarity::Positive)
                 });
+                def = def.condition(condition);
+            } else if let Some(condition) = unless_condition {
                 def = def.condition(condition);
             }
             return Some(def);

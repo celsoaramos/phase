@@ -5539,7 +5539,23 @@ fn play_from_exile_permission_source_at_index(
     // filter, evaluated without source/controller context.
     if let Some(filter) = card_filter {
         let ctx = crate::game::filter::FilterContext::neutral();
-        if !crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx) {
+        // CR 406.3a + CR 406.3b: a face-down exiled card has no
+        // characteristics, but it is turned face up just before it is cast, so
+        // a typed grant asks about the spell it becomes — and only a player
+        // allowed to look at the card may cast it that way. A face-down card no
+        // look link admits this player to keeps the characteristic-free reading
+        // (fails closed).
+        let admitted = if obj.zone == Zone::Exile
+            && obj.face_down
+            && crate::game::exile_links::look_link_admits(state, obj.id, player)
+        {
+            let mut face_up = obj.clone();
+            face_up.face_down = false;
+            crate::game::filter::matches_target_filter_on_object(state, &face_up, filter, &ctx)
+        } else {
+            crate::game::filter::matches_target_filter(state, obj.id, filter, &ctx)
+        };
+        if !admitted {
             return None;
         }
     }

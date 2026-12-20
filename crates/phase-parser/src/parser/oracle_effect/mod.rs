@@ -19480,6 +19480,33 @@ fn try_parse_mass_forced_block(tp: TextPair, ctx: &mut ParseContext) -> Option<P
     })
 }
 
+/// CR 701.58a + CR 701.58e: "cloak[s] the top [N] card[s] of their/your library"
+/// after a player subject. Returns the cloak count.
+fn parse_subject_cloaks_library_top(pred_lower: &str) -> Option<QuantityExpr> {
+    let card_noun = || alt((tag::<_, _, OracleError<'_>>("cards"), tag("card")));
+    all_consuming((
+        alt((
+            tag::<_, _, OracleError<'_>>("cloaks the top "),
+            tag("cloak the top "),
+        )),
+        alt((
+            value(QuantityExpr::Fixed { value: 1 }, card_noun()),
+            terminated(
+                map(nom_primitives::parse_number, |n| QuantityExpr::Fixed {
+                    value: n as i32,
+                }),
+                preceded(tag(" "), card_noun()),
+            ),
+        )),
+        alt((tag(" of their library"), tag(" of your library"))),
+        opt(tag(".")),
+    ))
+    .map(|(_, count, _, _)| count)
+    .parse(pred_lower.trim_end())
+    .ok()
+    .map(|(_, count)| count)
+}
+
 fn parse_retained_type_clause(tp: TextPair) -> Option<ParsedRetainedTypeClause> {
     // Match singular "it's still a/an [type]" / "that's still a/an [type]"
     // or plural "they're still [type]s" — CR 205.1b type retention after
@@ -19533,17 +19560,23 @@ fn try_parse_still_a_type(tp: TextPair) -> Option<ParsedEffectClause> {
         .map(|clause| clause.lower(RetainedTypeDurationBinding::Standalone))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum RetainedTypeDurationBinding {
     Standalone,
-    GoverningAnimation(Duration),
+    /// CR 205.1b: the retained type belongs to the governing animation, so the
+    /// clause shares that animation's duration and the objects it affects —
+    /// carried exactly as the animation's own static states them.
+    GoverningAnimation {
+        duration: Duration,
+        affected: Option<TargetFilter>,
+    },
 }
 
 impl RetainedTypeDurationBinding {
-    fn duration(self) -> Duration {
+    fn into_parts(self) -> (Duration, Option<TargetFilter>) {
         match self {
-            Self::Standalone => Duration::Permanent,
-            Self::GoverningAnimation(duration) => duration,
+            Self::Standalone => (Duration::Permanent, Some(TargetFilter::SelfRef)),
+            Self::GoverningAnimation { duration, affected } => (duration, affected),
         }
     }
 }
@@ -19556,7 +19589,7 @@ struct ParsedRetainedTypeClause {
 
 impl ParsedRetainedTypeClause {
     fn lower(self, duration_binding: RetainedTypeDurationBinding) -> ParsedEffectClause {
-        let duration = duration_binding.duration();
+        let (duration, affected) = duration_binding.into_parts();
         ParsedEffectClause {
             history: Vec::new(),
             damage_source_subject: None,
@@ -19565,10 +19598,12 @@ impl ParsedRetainedTypeClause {
             unlowered_guard: None,
             linked_exile_return: None,
             effect: Effect::GenericEffect {
-                static_abilities: vec![StaticDefinition::continuous()
-                    .affected(TargetFilter::SelfRef)
-                    .modifications(self.modifications)
-                    .description(self.description)],
+                static_abilities: vec![StaticDefinition {
+                    affected,
+                    ..StaticDefinition::continuous()
+                        .modifications(self.modifications)
+                        .description(self.description)
+                }],
                 duration: Some(duration.clone()),
                 target: None,
                 end_cost: None,
@@ -19598,36 +19633,47 @@ fn retained_type_duration_binding(clauses: &[ClauseIr]) -> RetainedTypeDurationB
         .iter()
         .rev()
         .find(|clause| !matches!(clause.disposition, ClauseDisposition::Continue { .. }))
-        .and_then(type_changing_clause_duration)
-        .map_or(
-            RetainedTypeDurationBinding::Standalone,
-            RetainedTypeDurationBinding::GoverningAnimation,
-        )
+        .and_then(type_changing_clause_binding)
+        .unwrap_or(RetainedTypeDurationBinding::Standalone)
 }
 
-fn type_changing_clause_duration(clause: &ClauseIr) -> Option<Duration> {
+fn type_changing_clause_binding(clause: &ClauseIr) -> Option<RetainedTypeDurationBinding> {
     match &clause.parsed.effect {
         Effect::GenericEffect {
             static_abilities,
             duration,
             ..
-        } if static_abilities.iter().any(|definition| {
-            definition.modifications.iter().any(|modification| {
-                matches!(
-                    modification,
-                    ContinuousModification::SetCardTypes { .. }
-                        | ContinuousModification::AddType { .. }
-                        | ContinuousModification::AddSubtype { .. }
-                )
-            })
-        }) =>
-        {
-            duration
+        } => {
+            let governing = static_abilities.iter().find(|definition| {
+                definition.modifications.iter().any(|modification| {
+                    matches!(
+                        modification,
+                        ContinuousModification::SetCardTypes { .. }
+                            | ContinuousModification::AddType { .. }
+                            | ContinuousModification::AddSubtype { .. }
+                    )
+                })
+            })?;
+            let duration = duration
                 .clone()
                 .or_else(|| clause.parsed.duration.clone())
-                .or(Some(Duration::Permanent))
+                .unwrap_or(Duration::Permanent);
+            // CR 205.1b + CR 608.2c: "it's / they're still a [type]" names the
+            // objects the governing animation changed ("Each of those lands is an
+            // 8/8 … They're still lands."), never the source by default.
+            Some(RetainedTypeDurationBinding::GoverningAnimation {
+                duration,
+                affected: governing.affected.clone(),
+            })
         }
-        Effect::Animate { .. } => clause.parsed.duration.clone().or(Some(Duration::Permanent)),
+        Effect::Animate { .. } => Some(RetainedTypeDurationBinding::GoverningAnimation {
+            duration: clause
+                .parsed
+                .duration
+                .clone()
+                .unwrap_or(Duration::Permanent),
+            affected: Some(TargetFilter::SelfRef),
+        }),
         _ => None,
     }
 }
@@ -21992,7 +22038,7 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
     //     restricted to the typed filter.
     // The singular determiner ("a"/"an"/"one") encodes the single-use cap; the
     // optional type phrase encodes the card filter.
-    let ((card_filter, single_use, explicit_permission), rest_orig) =
+    let ((card_filter, single_use, explicit_permission, bare_anaphor), rest_orig) =
         nom_on_lower(permission_tp.original, permission_tp.lower, |i| {
             let (i, explicit_permission) = alt((
                 value(true, tag("you may cast ")),
@@ -22032,10 +22078,32 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
             let plural = value((None, false), tag("spells"));
             let (i, parsed) = alt((singular, plural)).parse(i)?;
             let (i, _) = tag(" from among ").parse(i)?;
-            let (i, _) = alt((tag("those exiled cards"), tag("the exiled cards"))).parse(i)?;
-            Ok((i, (parsed.0, parsed.1, explicit_permission)))
+            // CR 400.7i: the bare "those cards" names the just-exiled cards only
+            // under the exile-lifetime window (Dead Man's Chest); checked below.
+            let (i, bare_anaphor) = alt((
+                value(false, tag("those exiled cards")),
+                value(false, tag("the exiled cards")),
+                value(true, tag("those cards")),
+            ))
+            .parse(i)?;
+            Ok((i, (parsed.0, parsed.1, explicit_permission, bare_anaphor)))
+        })
+        .or_else(|| {
+            // CR 406.3b + CR 601.2a: plural typed — "you may cast <type> spells
+            // from among them" (Arvinox, the Mind Flail: "you may cast permanent
+            // spells from among them"), any number of casts, each restricted to
+            // the printed quality. "Them" names the cards the preceding exile
+            // published. A bare "spells from among them" and a form with a
+            // trailing window or "without paying" are left to the cast-effect
+            // grammar.
+            nom_on_lower(permission_tp.original, permission_tp.lower, |i| {
+                let (i, _) = (opt(tag("you may ")), tag("cast ")).parse(i)?;
+                let (i, filter) = super::oracle_nom::target::parse_type_phrase.parse(i)?;
+                let (i, _) = tag(" spells from among them").parse(i)?;
+                Ok((i, (Some(filter), false, true, false)))
+            })
         })?;
-    if !explicit_permission && !owns_exile_lifetime {
+    if (!explicit_permission || bare_anaphor) && !owns_exile_lifetime {
         return None;
     }
     // Trailing text is not this grant's — reject rather than drop it.
@@ -38916,10 +38984,15 @@ fn target_announcer_from_subject(
     predicate_lower: &str,
     affected: &TargetFilter,
 ) -> Option<TargetFilter> {
-    if !matches!(effect, Effect::TargetOnly { .. }) {
-        return None;
-    }
-    if !nom_primitives::scan_contains(predicate_lower, "target ") {
+    let announces_choice = match effect {
+        Effect::TargetOnly { .. } => nom_primitives::scan_contains(predicate_lower, "target "),
+        // CR 115.7d + CR 608.2d: "<player> may choose new targets for it" — the
+        // subject, not the resolving ability's controller, picks the new targets
+        // (Sudden Substitution's "the spell's controller").
+        Effect::ChangeTargets { forced_to, .. } => forced_to.is_none(),
+        _ => false,
+    };
+    if !announces_choice {
         return None;
     }
     match affected {
@@ -39490,6 +39563,20 @@ fn lower_subject_predicate_ast_body(
                     count,
                     object_source: None,
                     profile: None,
+                    enters_under: None,
+                });
+            }
+            // CR 701.58a + CR 701.58e + CR 608.2c: "<player> cloaks the top [N]
+            // card(s) of their library" — the cloak sibling of the manifest arm
+            // above (Unexplained Absence: "its controller cloaks the top card of
+            // their library"). The acting player is the subject (`affected`), and
+            // with no stated controller the face-down card enters under its
+            // owner's control, the player whose library it left.
+            if let Some(count) = parse_subject_cloaks_library_top(&pred_lower) {
+                return parsed_clause(Effect::Cloak {
+                    target: affected,
+                    count,
+                    object_source: None,
                     enters_under: None,
                 });
             }
@@ -64635,6 +64722,16 @@ fn parse_effect_chain_ir_body(
                             return None;
                         }
                         sequence::parse_discard_scoped_search_hand_restatement(normalized_text, eff)
+                    })
+                    .or_else(|| {
+                        // CR 406.3: a face-down single-card exile carries its
+                        // concealment on the clause, so the look clause reads it there.
+                        let previous = *non_absorbed.first()?;
+                        sequence::parse_look_at_face_down_moved_card(
+                            normalized_text,
+                            eff,
+                            previous.exile_concealment,
+                        )
                     })
                 })
                 .or_else(|| {

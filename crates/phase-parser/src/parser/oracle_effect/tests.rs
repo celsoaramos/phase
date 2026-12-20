@@ -122722,3 +122722,119 @@ fn coin_flip_outcome_choosing_a_player_absorbs_the_that_player_sentence() {
         "without a player choice the next sentence stays outside: {flip:#?}"
     );
 }
+
+/// CR 115.7d + CR 608.2d + CR 109.4: "<the|that> spell's controller may choose
+/// new targets for it" is a retarget whose new targets — and whose "may" — belong
+/// to the spell's controller, not to the resolving ability's controller.
+#[test]
+fn possessive_controller_may_choose_new_targets_binds_the_chooser() {
+    for text in [
+        "Exchange control of target noncreature spell and target creature. Then the spell's controller may choose new targets for it.",
+        "Gain control of target spell. That spell's controller may choose new targets for it.",
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let sub = def.sub_ability.as_deref().expect("retarget sub-ability");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::ChangeTargets {
+                    target: TargetFilter::ParentTarget,
+                    forced_to: None,
+                    ..
+                }
+            ),
+            "{text}: {sub:#?}"
+        );
+        assert_eq!(
+            sub.target_chooser,
+            Some(TargetFilter::ParentTargetController),
+            "{text}"
+        );
+        assert!(sub.optional, "{text}");
+        assert_eq!(
+            sub.optional_player,
+            Some(TargetFilter::ParentTargetController),
+            "{text}"
+        );
+    }
+    // Control: the caster's own "you may" keeps the default chooser.
+    let def = parse_effect_chain(
+        "Gain control of target spell. You may choose new targets for it.",
+        AbilityKind::Spell,
+    );
+    let sub = def.sub_ability.as_deref().expect("retarget sub-ability");
+    assert!(matches!(&*sub.effect, Effect::ChangeTargets { .. }));
+    assert_eq!(sub.target_chooser, None);
+}
+
+/// CR 115.1 + CR 608.2c: "choose <targets> and <instruction> each of them" is
+/// the instruction acting on the announced targets — the land filter and the
+/// count survive (Liege of the Tangle).
+#[test]
+fn choose_targets_and_act_on_each_of_them_keeps_the_target_filter() {
+    for (text, max) in [
+        (
+            "Choose any number of target lands you control and put an awakening counter on each of them.",
+            None,
+        ),
+        (
+            "Choose up to two target lands you control and put an awakening counter on each of them.",
+            Some(2),
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        let Effect::PutCounter { target, .. } = &*def.effect else {
+            panic!("expected PutCounter: {def:#?}");
+        };
+        let TargetFilter::Typed(filter) = target else {
+            panic!("expected a typed land target: {target:?}");
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Land], "{text}");
+        assert_eq!(filter.controller, Some(ControllerRef::You), "{text}");
+        let spec = def.multi_target.as_ref().expect("multi target");
+        assert_eq!(spec.min, QuantityExpr::Fixed { value: 0 }, "{text}");
+        assert_eq!(
+            spec.max,
+            max.map(|value| QuantityExpr::Fixed { value }),
+            "{text}"
+        );
+    }
+}
+
+/// CR 205.1a + CR 205.1b + CR 611.2e: "Each of those lands is an 8/8 …" animates
+/// the lands the previous clause acted on, like "becomes", and "They're still
+/// lands" binds to those same lands, never to the source.
+#[test]
+fn anaphoric_copula_animation_and_retained_type_bind_to_the_prior_objects() {
+    let def = parse_effect_chain(
+        "Put an awakening counter on each of up to two target lands you control. Each of those lands is an 8/8 green Elemental creature for as long as it has an awakening counter on it. They're still lands.",
+        AbilityKind::Spell,
+    );
+    let statics: Vec<_> = std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+        .filter_map(|node| match &*node.effect {
+            Effect::GenericEffect {
+                static_abilities, ..
+            } => Some(static_abilities.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(statics.len(), 2, "animation + retained type: {def:#?}");
+    for definition in &statics {
+        assert_eq!(
+            definition.affected,
+            Some(TargetFilter::ParentTarget),
+            "{definition:#?}"
+        );
+    }
+    assert!(statics[0].modifications.iter().any(|m| matches!(
+        m,
+        ContinuousModification::AddType {
+            core_type: CoreType::Creature
+        }
+    )));
+    assert!(
+        !std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
+    );
+}
