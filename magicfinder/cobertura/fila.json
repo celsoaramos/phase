@@ -3625,8 +3625,8 @@
   {
    "carta": "Berserker's Frenzy",
    "estado": "bloqueada",
-   "motivo": "mesmo bloqueio do ignore impresso (\"ignore the lower roll\") e o resultado 15–20 \"you choose which creatures block and how\" exige um jogador controlar a declaração de bloqueio de outro (não modelado).",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "o ignore impresso na instrução (\"roll two d20 and ignore the lower roll\") agora é lido pelo motor; segue bloqueada pelo resultado 15–20, \"you choose which creatures block and how\": um jogador controlar a declaração de bloqueio de outro não é modelado (a declaração de bloqueadores pertence sempre ao jogador defensor).",
+   "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 55
   },
   {
@@ -3638,9 +3638,8 @@
   },
   {
    "carta": "Stalking Leonin",
-   "estado": "bloqueada",
-   "motivo": "\"secretly choose an opponent\" (escolha secreta) e o custo \"Reveal the player you chose\" não existem no motor.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 59
   },
   {
@@ -3902,9 +3901,8 @@
   },
   {
    "carta": "Iron Mastiff",
-   "estado": "bloqueada",
-   "motivo": "\"ignore all but the highest roll\" é um ignore impresso na própria instrução; o motor só tem ignore vindo de substituição (DieRollIgnoreRule via ReplacementDefinition), Effect::RollDie não carrega regra de ignore.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 180
   },
   {
@@ -3916,9 +3914,8 @@
   },
   {
    "carta": "Hall of Gemstone",
-   "estado": "bloqueada",
-   "motivo": "\"lands tapped for mana produce mana of the chosen color instead of any other color\" (cor escolhida por jogador no upkeep) não tem substituição de cor da mana de terrenos no motor.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 211
   },
   {
@@ -4294,9 +4291,8 @@
   },
   {
    "carta": "Fatespinner",
-   "estado": "bloqueada",
-   "motivo": "\"that player chooses draw step, main phase, or combat phase\" e \"skips each instance of the chosen step or phase this turn\": não há escolha de etapa/fase pelo jogador nem pulo de todas as instâncias da etapa/fase escolhida; o sujeito \"The player\" fica sem vínculo.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261219-mec5",
    "grupo": 531
   },
   {
