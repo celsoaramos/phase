@@ -5242,13 +5242,38 @@ fn parse_that_player_has_conditions(input: &str) -> OracleResult<'_, StaticCondi
     // `PlayerScope::ScopedPlayer` / `PlayerScope::Target` already names a
     // single player, so the comparison is a direct scalar (no existential
     // aggregate needed). Canonical card: Ezio Auditore da Firenze.
-    if let Some((rest, cond)) = parse_life_predicate(rest, player) {
+    if let Some((rest, cond)) = parse_life_predicate(rest, player.clone()) {
+        return Ok((rest, cond));
+    }
+    if let Ok((rest, cond)) = parse_their_graveyard_size_predicate(rest, player) {
         return Ok((rest, cond));
     }
     Err(nom::Err::Error(nom::error::Error::new(
         input,
         nom::error::ErrorKind::Fail,
     )))
+}
+
+/// CR 404.1: "N or more / N or fewer cards in their graveyard" after a
+/// single-player "<subject> has " prefix (Vantress Gargoyle: "defending player
+/// has seven or more cards in their graveyard").
+fn parse_their_graveyard_size_predicate(
+    input: &str,
+    player: PlayerScope,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, (n, comparator)) = (
+        parse_number,
+        alt((
+            value(Comparator::GE, tag(" or more")),
+            value(Comparator::LE, tag(" or fewer")),
+        )),
+    )
+        .parse(input)?;
+    let (rest, _) = tag(" cards in their graveyard").parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_comparison(QuantityRef::GraveyardSize { player }, comparator, n),
+    ))
 }
 
 /// Parse a parent target's controller/player life comparison.
@@ -22767,6 +22792,33 @@ mod tests {
             assert_eq!(rhs.controller, Some(role), "{text}");
             assert_eq!(lhs.type_filters, rhs.type_filters, "{text}");
         }
+    }
+
+    /// CR 404.1: "<player> has N or more cards in their graveyard" reads that
+    /// player's graveyard size.
+    #[test]
+    fn test_defending_player_graveyard_size() {
+        let (rest, c) =
+            parse_inner_condition("defending player has seven or more cards in their graveyard")
+                .unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty: QuantityRef::GraveyardSize { player },
+                },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 7 },
+        } = c
+        else {
+            panic!("expected GraveyardSize GE 7, got {c:?}");
+        };
+        assert_eq!(
+            player,
+            PlayerScope::DefendingPlayer {
+                reading: AttackRelationReading::Current
+            }
+        );
     }
 
     #[test]

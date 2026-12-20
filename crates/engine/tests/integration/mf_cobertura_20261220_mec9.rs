@@ -16,6 +16,7 @@ const P2: PlayerId = PlayerId(2);
 
 const GOBLIN_GOON: &str = "This creature can't attack unless you control more creatures than defending player.\nThis creature can't block unless you control more creatures than attacking player.";
 const MONSTROUS_HOUND: &str = "This creature can't attack unless you control more lands than defending player.\nThis creature can't block unless you control more lands than attacking player.";
+const VANTRESS_GARGOYLE: &str = "Flying\nThis creature can't attack unless defending player has seven or more cards in their graveyard.\nThis creature can't block unless you have four or more cards in hand.\n{T}: Each player mills a card.";
 
 fn library(s: &mut GameScenario, players: &[PlayerId]) {
     let cards: Vec<&str> = vec!["Island"; 10];
@@ -196,4 +197,58 @@ fn monstrous_hound_attacks_with_more_lands() {
 fn monstrous_hound_cant_attack_without_more_lands() {
     let (mut runner, hound) = hound_board(3, 3);
     assert!(!attacks(&mut runner, hound, P1));
+}
+
+// ── Vantress Gargoyle ───────────────────────────────────────────────────────
+
+fn gargoyle_board(p1_graveyard: usize) -> (GameRunner, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s, &[P0, P1]);
+    let gargoyle = s
+        .add_creature_from_oracle(P0, "Vantress Gargoyle", 5, 4, VANTRESS_GARGOYLE)
+        .with_keyword(engine::types::keywords::Keyword::Flying)
+        .id();
+    let names: Vec<String> = (0..p1_graveyard).map(|i| format!("Dead {i}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    s.with_graveyard(P1, &names);
+    (s.build(), gargoyle)
+}
+
+/// Seven cards in the defending player's graveyard: the Gargoyle attacks.
+#[test]
+fn vantress_gargoyle_attacks_a_full_graveyard() {
+    let (mut runner, gargoyle) = gargoyle_board(7);
+    assert!(attacks(&mut runner, gargoyle, P1));
+}
+
+/// Control: six cards are not enough.
+#[test]
+fn vantress_gargoyle_cant_attack_a_short_graveyard() {
+    let (mut runner, gargoyle) = gargoyle_board(6);
+    assert!(!attacks(&mut runner, gargoyle, P1));
+}
+
+fn gargoyle_blocker_board(hand: usize) -> (GameRunner, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s, &[P0, P1]);
+    let attacker = s.add_creature(P0, "Raider", 1, 1).id();
+    let gargoyle = s
+        .add_creature_from_oracle(P1, "Vantress Gargoyle", 5, 4, VANTRESS_GARGOYLE)
+        .id();
+    for i in 0..hand {
+        s.add_card_to_hand(P1, &format!("Card {i}"));
+    }
+    (s.build(), attacker, gargoyle)
+}
+
+/// "Can't block unless you have four or more cards in hand": four cards, it
+/// blocks; three, it can't.
+#[test]
+fn vantress_gargoyle_blocks_only_with_four_cards_in_hand() {
+    let (runner, attacker, gargoyle) = gargoyle_blocker_board(4);
+    assert!(blocks(runner, attacker, gargoyle));
+    let (runner, attacker, gargoyle) = gargoyle_blocker_board(3);
+    assert!(!blocks(runner, attacker, gargoyle));
 }
