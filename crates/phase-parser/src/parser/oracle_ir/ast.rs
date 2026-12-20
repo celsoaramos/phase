@@ -945,6 +945,15 @@ pub(crate) enum ContinuationAst {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         enter_with_counters: Vec<(CounterType, QuantityExpr)>,
     },
+    /// CR 406.3: "You may look at it/them/that card/those cards [for as long as
+    /// it remains exiled / they remain exiled]" after a face-down `ExileTop`
+    /// (Rogue Class, Intet, the Dreamer, Arvinox, the Mind Flail). The
+    /// instruction lets the controller look at the face-down cards that exile
+    /// just published, and CR 406.3 keeps that look until each card leaves
+    /// exile, so the stated exile lifetime adds nothing. Lowered as a
+    /// `HideawayConceal` sub-ability on that exile binding the look to the
+    /// ability's controller; it emits no sibling def.
+    LookAtFaceDownExiled,
     /// CR 608.2c + CR 701.21a: absorbs the explicit/bare sacrifice-rest clause
     /// following a choose-and-sacrifice-rest effect, optionally narrowing the
     /// final sacrifice sweep ("all other nonland permanents they control").

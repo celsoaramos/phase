@@ -43856,3 +43856,60 @@ fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
         player.abilities[0]
     );
 }
+
+/// The execute body of the first trigger of `text` on an enchantment.
+#[cfg(test)]
+fn first_trigger_body(text: &str) -> AbilityDefinition {
+    let parsed = parse_oracle_text(text, "X", &[], &["Enchantment".to_string()], &[]);
+    parsed.triggers[0]
+        .execute
+        .as_deref()
+        .expect("the trigger has a body")
+        .clone()
+}
+
+/// CR 406.3: "You may look at it/them [for as long as … remain(s) exiled]"
+/// after a face-down library exile nests a conceal on that exile that admits
+/// the ability's controller, with the lifetime stated before, after, or not at
+/// all. A face-up exile (public) chains no look.
+#[test]
+fn face_down_look_clause_binds_a_look_to_the_published_exile() {
+    for look in [
+        "You may look at it for as long as it remains exiled.",
+        "You may look at that card for as long as it remains exiled.",
+        "You may look at those cards for as long as they remain exiled.",
+        "For as long as those cards remain exiled, you may look at them.",
+        "You may look at them.",
+    ] {
+        let body = first_trigger_body(&format!(
+            "At the beginning of your upkeep, exile the top two cards of your library face down. {look}"
+        ));
+        assert!(
+            matches!(
+                *body.effect,
+                Effect::ExileTop {
+                    face_down: true,
+                    ..
+                }
+            ),
+            "{look}: {:?}",
+            body.effect
+        );
+        let sub = body.sub_ability.as_deref().expect("the look nests a sub");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::HideawayConceal {
+                    target: TargetFilter::TrackedSet { id },
+                    grantee: Some(PermissionGrantee::AbilityController),
+                } if id.0 == 0
+            ),
+            "{look}: {:?}",
+            sub.effect
+        );
+    }
+    let face_up = first_trigger_body(
+        "At the beginning of your upkeep, exile the top card of your library. You may look at it.",
+    );
+    assert!(!format!("{face_up:?}").contains("HideawayConceal"));
+}

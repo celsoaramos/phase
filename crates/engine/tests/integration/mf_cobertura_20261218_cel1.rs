@@ -65,6 +65,12 @@ fn resolve_stack(runner: &mut GameRunner) {
     }
 }
 
+/// CR 406.3: se `viewer` enxerga o nome de `object` na sua visão do estado.
+fn seen_by(runner: &GameRunner, viewer: PlayerId, object: ObjectId) -> bool {
+    use engine::game::visibility::{filter_state_for_viewer, HIDDEN_CARD_NAME};
+    filter_state_for_viewer(runner.state(), viewer).objects[&object].name != HIDDEN_CARD_NAME
+}
+
 // ---------------------------------------------------------------------------
 // Khorvath's Fury — "For each player, choose friend or foe. Each friend discards
 // all cards from their hand, then draws that many cards plus one. Khorvath's Fury
@@ -7764,4 +7770,69 @@ fn sudden_substitution_same_controller_keeps_the_choice_with_that_player() {
         (may_player, retarget_player, bear_controller),
         (P1, Some(P1), P0)
     );
+}
+
+// ---------------------------------------------------------------------------
+// Rogue Class
+// ---------------------------------------------------------------------------
+
+const ROGUE_CLASS: &str = "(Gain the next level as a sorcery to add its ability.)\nWhenever a creature you control deals combat damage to a player, exile the top card of that player's library face down. You may look at it for as long as it remains exiled.\n{1}{U}{B}: Level 2\nCreatures you control have menace.\n{2}{U}{B}: Level 3\nYou may play cards exiled with this Class, and you may spend mana as though it were mana of any color to cast those spells.";
+
+/// O Urso de P0 ataca P1 sem bloqueio. Com a Rogue Class (`with_class`), o
+/// topo da biblioteca de P1 vai para o exílio virado para baixo. Devolve (zona
+/// do topo, virado, P0 vê, P1 vê).
+fn rogue_class(with_class: bool) -> (Zone, bool, bool, bool) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_class {
+        s.add_enchantment_from_oracle(P0, "Rogue Class", ROGUE_CLASS)
+            .with_subtypes(vec!["Class"]);
+    }
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let top = s.add_card_to_library_top(P1, "Topo de P1");
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(bear, AttackTarget::Player(P1))])
+        .expect("ataca");
+    resolve_stack(&mut runner);
+    for _ in 0..10 {
+        if runner.state().phase == Phase::PostCombatMain {
+            break;
+        }
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&top];
+    (
+        obj.zone,
+        obj.face_down,
+        seen_by(&runner, P0, top),
+        seen_by(&runner, P1, top),
+    )
+}
+
+/// CR 406.3: o dano de combate exila o topo de P1 virado para baixo, e P0 pode
+/// olhá-lo enquanto estiver exilado; P1 não.
+#[test]
+fn rogue_class_lets_its_controller_look_at_the_face_down_card() {
+    assert_eq!(rogue_class(true), (Zone::Exile, true, true, false));
+}
+
+/// Controle: sem a Rogue Class, nada é exilado.
+#[test]
+fn rogue_class_absent_exiles_nothing() {
+    assert_eq!(rogue_class(false).0, Zone::Library);
 }
