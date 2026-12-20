@@ -1956,10 +1956,9 @@
   },
   {
    "carta": "Convert to Slime",
-   "estado": "bloqueada",
-   "grupo": 257,
-   "motivo": "\"o valor de mana total das permanentes destruídas desta forma\" não se liga ao conjunto publicado pelo Destroy de três alvos opcionais; o X do token Ooze vira variável sem valor. Falta o agregado de valor de mana sobre o conjunto de destruídas (CR 608.2c + CR 701.8a).",
-   "branch": "card/mf-cobertura-20261220-cel12"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec11",
+   "grupo": 257
   },
   {
    "carta": "Rakdos, the Showstopper",
@@ -4828,9 +4827,9 @@
   },
   {
    "carta": "Dragon's Disciple",
-   "estado": "bloqueada",
-   "grupo": 140,
-   "motivo": "\"If you do or if you control a Dragon, ~ enters with a +1/+1 counter\": testado com a revelação opcional na entrada — recusar também deu o marcador e controlar um Dragão sem revelar não deu; a revelação na entrada não separa o caminho de aceitar do de recusar"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec11",
+   "grupo": 140
   },
   {
    "carta": "Pendant of Prosperity",
@@ -5404,9 +5403,9 @@
   },
   {
    "carta": "Hog-Monkey Rampage",
-   "estado": "bloqueada",
-   "grupo": 256,
-   "motivo": "O \"if it has power 4 or greater\" no fim da instrução (o \"it\" é a criatura escolhida no 1º alvo) não é lido nem em \"Destroy target creature if it has power 4 or greater\"; falta a condição de propriedade do alvo em posição final."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec11",
+   "grupo": 256
   },
   {
    "carta": "Cleansing Meditation",
@@ -6433,9 +6432,9 @@
   },
   {
    "carta": "Blood Lust",
-   "estado": "bloqueada",
-   "grupo": 22,
-   "motivo": "\"If target creature has toughness 5 or greater\": o alvo nasce dentro da condição (não há instrução antes que o escolha), e o Otherwise usa X = resistência − 1."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec11",
+   "grupo": 22
   },
   {
    "carta": "Check for Traps",
@@ -7067,10 +7066,9 @@
   },
   {
    "carta": "Matter Reshaper",
-   "estado": "bloqueada",
-   "grupo": 20,
-   "motivo": "\"if it's a permanent card with mana value 3 or less. Otherwise\" não é lido nem na forma do fim nem na do começo",
-   "branch": "card/mf-cobertura-20261215-04"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec11",
+   "grupo": 20
   },
   {
    "carta": "Netherese Puzzle-Ward",
