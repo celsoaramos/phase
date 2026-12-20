@@ -1,6 +1,6 @@
 {
  "sobre": "Fila da rotina de cobertura do motor (contrato: docs/squad/cobertura.md no magic). Ordem = prioridade: ja_joga (falta só o teste), depois as abertas por grupo de frase (grupos.json) e uso recente. Gerada por scripts/coverage-queue.mjs (magic). Sem números de decks/usuários de propósito.",
- "gerada_em": "2026-12-20T11:55:31.492Z",
+ "gerada_em": "2026-12-20T16:11:40.683Z",
  "cartas": [
   {
    "carta": "Key to the Archive",

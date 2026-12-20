@@ -1,5 +1,5 @@
 {
  "sobre": "Grupos da fila de cobertura: cartas cuja frase não lida tem o mesmo molde (nome → ~, número → N, custo → {M}, tipo → T). Ordem = prioridade. Gerado por scripts/coverage-queue.mjs (magic).",
- "gerada_em": "2026-12-20T11:55:31.492Z",
+ "gerada_em": "2026-12-20T16:11:40.683Z",
  "grupos": []
 }
