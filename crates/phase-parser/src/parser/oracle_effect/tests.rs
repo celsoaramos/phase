@@ -122873,3 +122873,64 @@ fn revealed_permanent_card_gate_takes_a_mana_value_suffix() {
         }
     ));
 }
+
+/// CR 608.2c + CR 208.1: a leading-if that declares its target with a
+/// toughness threshold gates slot 0, and the "Otherwise" pump reads the
+/// target's toughness through the arithmetic where-X tail (Blood Lust).
+#[test]
+fn target_declaring_toughness_gate_keeps_the_target_in_both_branches() {
+    let chain = parse_effect_chain(
+        "If target creature has toughness 5 or greater, it gets +4/-4 until end of turn. Otherwise, it gets +4/-X until end of turn, where X is its toughness minus 1.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        subject_slot: Some(0),
+        ..
+    }) = &chain.condition
+    else {
+        panic!("expected a slot-0 target gate, got {:?}", chain.condition);
+    };
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Toughness,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 5 },
+        }]
+    );
+    assert!(matches!(
+        &*chain.effect,
+        Effect::Pump {
+            target: TargetFilter::Typed(_),
+            ..
+        }
+    ));
+    let otherwise = chain.else_ability.as_deref().expect("otherwise branch");
+    let Effect::Pump {
+        target: TargetFilter::ParentTarget,
+        toughness: PtValue::Quantity(toughness),
+        ..
+    } = &*otherwise.effect
+    else {
+        panic!("expected a parent-target pump, got {:?}", otherwise.effect);
+    };
+    assert_eq!(
+        *toughness,
+        QuantityExpr::Multiply {
+            factor: -1,
+            inner: Box::new(QuantityExpr::ClampMin {
+                inner: Box::new(QuantityExpr::Offset {
+                    inner: Box::new(QuantityExpr::Ref {
+                        qty: QuantityRef::Toughness {
+                            scope: ObjectScope::Target,
+                        },
+                    }),
+                    offset: -1,
+                }),
+                minimum: 0,
+            }),
+        }
+    );
+}

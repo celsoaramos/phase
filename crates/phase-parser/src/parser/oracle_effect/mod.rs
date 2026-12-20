@@ -60462,7 +60462,7 @@ fn parse_effect_chain_ir_body(
         // handler (which would drop the target-hoist). Rewrites the body to
         // declare the target as slot 0.
         let (condition, text) = if condition.is_none() {
-            match conditions::strip_target_declaring_chosen_type_conditional(&text) {
+            match conditions::strip_target_declaring_property_conditional(&text) {
                 Some((cond, body)) => (Some(cond), body),
                 None => (None, text),
             }

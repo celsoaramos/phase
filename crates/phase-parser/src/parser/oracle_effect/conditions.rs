@@ -867,8 +867,9 @@ fn parse_revealed_card_is_chosen_type(i: &str) -> OracleResult<'_, ()> {
 }
 
 /// CR 205.3m + CR 607.2d + CR 608.2h: A leading-if that DECLARES the ability's
-/// target and gates it on the source's chosen creature type — "If target
-/// <filter> is the chosen type, <body>" (A Killer Among Us). This grammar is
+/// target and gates it on one of its characteristics — "If target <filter> is
+/// the chosen type, <body>" (A Killer Among Us), "If target creature has
+/// toughness 5 or greater, <body>" (Blood Lust). This grammar is
 /// novel: the target is introduced INSIDE the condition, not by the body. If the
 /// gate were emitted with `subject_slot: None` and the target left in the
 /// condition, the body would declare no object target and the buff would land on
@@ -878,7 +879,7 @@ fn parse_revealed_card_is_chosen_type(i: &str) -> OracleResult<'_, ()> {
 ///
 /// Returns `(TargetMatchesFilter{ IsChosenCreatureType, subject_slot: Some(0) },
 /// rewritten_body)` or `None` when the leading clause is not this shape.
-pub(super) fn strip_target_declaring_chosen_type_conditional(
+pub(super) fn strip_target_declaring_property_conditional(
     text: &str,
 ) -> Option<(AbilityCondition, String)> {
     let lower = text.to_lowercase();
@@ -892,19 +893,16 @@ pub(super) fn strip_target_declaring_chosen_type_conditional(
     let TargetFilter::Typed(mut typed) = filter else {
         return None;
     };
-    // The copula must be exactly " is the chosen type, " — the present-tense
-    // creature-type gate, distinct from the "of the chosen type" adjectival
-    // suffix — with a trailing comma separating it from the body.
+    // The predicate tests one characteristic of the declared target, with a
+    // trailing comma separating it from the body.
     let rem_lower = remainder.to_lowercase();
-    let ((), body) = nom_on_lower(remainder, &rem_lower, |i| {
-        value((), tag::<_, _, OracleError<'_>>(" is the chosen type, ")).parse(i)
+    let (prop, body) = nom_on_lower(remainder, &rem_lower, |i| {
+        terminated(parse_target_declaring_predicate, tag(", ")).parse(i)
     })?;
     // The literal target phrase consumed by `parse_target` (original case).
     let target_phrase = &after_if[..after_if.len() - remainder.len()];
     let rewritten_body = super::replace_first_object_pronoun(body, target_phrase)?;
-    // CR 205.3e + CR 205.3m + CR 702.73a: gate the declared target on the
-    // source's chosen creature type.
-    typed.properties.push(FilterProp::IsChosenCreatureType);
+    typed.properties.push(prop);
     Some((
         referent_condition(
             TargetFilter::Typed(typed),
@@ -914,6 +912,41 @@ pub(super) fn strip_target_declaring_chosen_type_conditional(
         ),
         rewritten_body,
     ))
+}
+
+/// CR 608.2c: the predicate of a target-declaring leading-if — one branch per
+/// characteristic of the declared target.
+fn parse_target_declaring_predicate(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        // CR 205.3e + CR 205.3m + CR 702.73a: the present-tense creature-type
+        // gate on the source's chosen type, distinct from the "of the chosen
+        // type" adjectival suffix (A Killer Among Us).
+        value(FilterProp::IsChosenCreatureType, tag(" is the chosen type")),
+        // CR 208.1 + CR 202.3: "has toughness 5 or greater" (Blood Lust) — the
+        // same power/toughness/mana-value thresholds as the reflexive leaves.
+        preceded(
+            tag(" has "),
+            alt((
+                map(
+                    preceded(tag("mana value "), parse_or_threshold),
+                    |(comparator, value)| FilterProp::Cmc {
+                        comparator,
+                        value: QuantityExpr::Fixed { value },
+                    },
+                ),
+                map(
+                    (parse_reflexive_pt_stat, parse_or_threshold),
+                    |(stat, (comparator, value))| FilterProp::PtComparison {
+                        stat,
+                        scope: PtValueScope::Current,
+                        comparator,
+                        value: QuantityExpr::Fixed { value },
+                    },
+                ),
+            )),
+        ),
+    ))
+    .parse(input)
 }
 
 /// CR 602.2a + CR 608.2c + CR 113.7a + CR 400.7: An activated ability that opens

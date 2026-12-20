@@ -15917,9 +15917,15 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
             // CR 608.2c: "its power" in the where-clause of "target creature gets
             // +X/…" names the clause subject, the announced target, not the source.
             TargetReferent::DemonstrativeManaValue(_) => false,
-            TargetReferent::SubjectPronoun => {
-                matches!(effect, Effect::Pump { target, .. } if target_filter_names_creature(target))
-            }
+            // A bare "it gets …" subject (`ParentTarget`, Blood Lust's
+            // "Otherwise, it gets +4/-X …, where X is its toughness minus 1")
+            // names the same announced target.
+            TargetReferent::SubjectPronoun => matches!(
+                effect,
+                Effect::Pump { target, .. }
+                    if target_filter_names_creature(target)
+                        || matches!(target, TargetFilter::ParentTarget)
+            ),
         })
         .and_then(|referent| referent.provisional_pt_scope(where_x));
     // CR 107.3c: set when the clause DEFINES X but the definition is not
@@ -16598,9 +16604,15 @@ fn where_x_target_referent(where_x: WhereXBinding<'_>) -> Option<TargetReferent>
         None => {}
     }
     let expression = expression.trim().trim_end_matches('.').to_ascii_lowercase();
-    let parsed = all_consuming(|i| {
-        nom_quantity::parse_pronoun_characteristic_ref_with_scope(i, ObjectScope::Source)
-    })
+    // CR 608.2c: an arithmetic tail ("its toughness minus 1", Blood Lust)
+    // keeps the same antecedent as the bare characteristic.
+    let parsed = all_consuming(terminated(
+        |i| nom_quantity::parse_pronoun_characteristic_ref_with_scope(i, ObjectScope::Source),
+        opt((
+            alt((tag(" plus "), tag(" minus "))),
+            nom_primitives::parse_number,
+        )),
+    ))
     .parse(expression.as_str())
     .ok()
     .map(|(_, qty)| qty);

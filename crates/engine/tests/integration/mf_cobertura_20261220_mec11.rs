@@ -118,3 +118,44 @@ fn matter_reshaper_sends_a_nonpermanent_card_to_hand() {
     assert_eq!(kill_reshaper(&mut runner, reshaper, shock, true), 0);
     assert_eq!(runner.state().objects[&revealed].zone, Zone::Hand);
 }
+
+// ---------------------------------------------------------------- Blood Lust
+
+const BLOOD_LUST: &str = "If target creature has toughness 5 or greater, it gets +4/-4 until end of turn. Otherwise, it gets +4/-X until end of turn, where X is its toughness minus 1.";
+
+/// Casts Blood Lust on a P1 creature of the given P/T and returns its P/T
+/// afterwards, or `None` if it died.
+fn blood_lust_on(pt: (i32, i32)) -> Option<(i32, i32)> {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A"]);
+    sc.with_library_top(P1, &["Filler B"]);
+    let creature = sc.add_creature(P1, "Target Creature", pt.0, pt.1).id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Blood Lust", true, BLOOD_LUST)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let out = runner.cast(spell).target_object(creature).resolve();
+    (out.state().objects[&creature].zone == Zone::Battlefield)
+        .then(|| out.power_toughness(creature))
+}
+
+/// CR 608.2c: toughness 6 meets the gate, so the creature gets +4/-4.
+#[test]
+fn blood_lust_gives_a_tough_creature_plus_four_minus_four() {
+    assert_eq!(blood_lust_on((2, 6)), Some((6, 2)));
+}
+
+/// CR 608.2c + CR 208.1: toughness 4 misses the gate; X is the target's
+/// toughness minus 1, so it survives at toughness 1.
+#[test]
+fn blood_lust_leaves_a_smaller_creature_at_toughness_one() {
+    assert_eq!(blood_lust_on((3, 4)), Some((7, 1)));
+}
+
+/// Control: a 1/1 has X = 0 and keeps its toughness.
+#[test]
+fn blood_lust_on_a_one_toughness_creature_only_adds_power() {
+    assert_eq!(blood_lust_on((1, 1)), Some((5, 1)));
+}
