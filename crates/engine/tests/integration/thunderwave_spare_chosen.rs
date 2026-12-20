@@ -199,22 +199,19 @@ fn other_not_chosen_this_way_cards_keep_their_effect_structure() {
         json!({"name": "Consuming Tide", "manaCost": "{2}{U}{U}", "manaValue": 4.0, "colors": ["U"], "colorIdentity": ["U"], "types": ["Sorcery"], "supertypes": [], "subtypes": [], "type": "Sorcery"}),
         "Each player chooses a nonland permanent they control. Return all nonland permanents not chosen this way to their owners' hands. Then you draw a card for each opponent who has more cards in their hand than you.",
     );
+    // Consuming Tide now pairs each player's choice with the bounce of the
+    // permanents not chosen (CR 608.2c), so its chain is fully supported.
     let [choice] = tide.abilities.as_slice() else {
         panic!("expected one ability, got {:?}", tide.abilities);
     };
-    assert!(matches!(choice.effect.as_ref(), Effect::TargetOnly { .. }));
+    assert!(matches!(
+        choice.effect.as_ref(),
+        Effect::ChooseFromZone { .. }
+    ));
     let bounce = choice.sub_ability.as_deref().expect("return sibling");
-    assert_eq!(bounce.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        bounce.effect.unimplemented_description(),
-        Some("Return all nonland permanents not chosen this way to their owners' hands")
-    );
+    assert!(matches!(bounce.effect.as_ref(), Effect::BounceAll { .. }));
     let draw = bounce.sub_ability.as_deref().expect("draw sibling");
-    assert_eq!(draw.sub_link, SubAbilityLink::SequentialSibling);
-    assert_eq!(
-        draw.effect.unimplemented_description(),
-        Some("draw a card for each opponent who has more cards in their hand than you")
-    );
+    assert!(matches!(draw.effect.as_ref(), Effect::Draw { .. }));
 
     let wanderer = oracle_face(
         json!({"name": "The Eternal Wanderer", "manaCost": "{4}{W}{W}", "manaValue": 6.0, "colors": ["W"], "colorIdentity": ["W"], "types": ["Planeswalker"], "supertypes": ["Legendary"], "loyalty": "5", "subtypes": [], "type": "Legendary Planeswalker"}),
