@@ -29189,11 +29189,15 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // target ..." is the only verbless head that lowers structurally to
     // TargetOnly; the other carry-forward prefixes below ("up to", "all/each",
     // "~", possessives) fall back as Unimplemented when the verb is omitted.
+    // CR 607.2a: the linked-exile anaphor "the exiled card(s)" is likewise a
+    // verbless object conjunct ("Return this Saga and the exiled card to their
+    // owner's hand", The Aesir Escape Valhalla).
     if (matches!(sub_clause.effect, Effect::Unimplemented { .. })
         || matches!(sub_clause.effect, Effect::TargetOnly { .. }))
         && alt((
             tag::<_, _, OracleError<'_>>("target "),
             tag("another target "),
+            tag("the exiled card"),
         ))
         .parse(sub_lower.as_str())
         .is_ok()
@@ -29533,6 +29537,9 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // CR 611.2e: the continuation's verb form decides when its effect starts
     // relative to an entry of the same resolution.
     sub_ability.entry_onset = sub_clause.entry_onset;
+    // CR 607.2a: keep a "the exiled card(s)" conjunct's linked-exile mark so the
+    // finished-tree pass binds it like the same return written alone.
+    sub_ability.linked_exile_return = sub_clause.linked_exile_return;
     // CR 119.3 + CR 109.5: Install the iterating player scope lifted from an
     // "each of your opponents" subject conjunct so the resolver iterates each
     // opponent and the inner effect drains the scoped player (not the source's
@@ -35231,6 +35238,52 @@ fn bind_self_ref_damage_subject(effect: &mut Effect) -> bool {
         return false;
     }
     bind_anaphoric_damage_subject_keep_recipient(effect)
+}
+
+/// CR 603.12 + CR 120.1 + CR 608.2c: "When a creature is put onto the
+/// battlefield this way, it deals damage equal to its power to target creature
+/// an opponent controls" (Vivien's Invocation). "It" is the object the "this
+/// way" head names — the one the preceding instruction moved — not a parent
+/// target, and the recipient is the reflexive's own target, chosen as it is put
+/// on the stack (CR 603.3d). The moved object deals the damage, so the source
+/// is that earlier instruction's object (`DamageSource::Referent`, pinned when
+/// the reflexive is created) and "its power" reads the same object
+/// (`ObjectScope::Demonstrative`, rebound to that pin at creation). Returns
+/// whether the clause was bound, so the caller skips the parent-target rewrite.
+fn bind_zone_change_reflexive_damage_subject(
+    condition: Option<&AbilityCondition>,
+    lower: &str,
+    effect: &mut Effect,
+) -> bool {
+    let Some(condition) = condition else {
+        return false;
+    };
+    if !condition.has_when_you_do_marker() || condition.zone_changed_this_way_head().is_none() {
+        return false;
+    }
+    if tag::<_, _, OracleError<'_>>("it deals ")
+        .parse(lower)
+        .is_err()
+    {
+        return false;
+    }
+    let Effect::DealDamage {
+        amount: QuantityExpr::Ref {
+            qty: QuantityRef::Power { scope, .. },
+        },
+        target,
+        damage_source: damage_source @ None,
+        ..
+    } = effect
+    else {
+        return false;
+    };
+    if !target_filter_is_distinct_recipient(target) {
+        return false;
+    }
+    *scope = ObjectScope::Demonstrative;
+    *damage_source = Some(DamageSource::Referent { object: None });
+    true
 }
 
 /// CR 120.1 + CR 608.2c: For a "one-sided fight" anaphoric damage clause
@@ -45270,8 +45323,25 @@ enum CastAnaphor {
     /// published by the current resolution, while this form reads a durable
     /// linked-exile pool.
     OneOfLinked,
+    /// The bare pronoun "it". Behaves as `Other`, except that in a trigger
+    /// with no earlier object referent it names the trigger's source (see
+    /// `cast_pronoun_names_trigger_source`).
+    It,
     /// Every other anaphor; keeps `TargetFilter::ParentTarget`.
     Other,
+}
+
+/// CR 608.2k + CR 608.2g: in a triggered ability whose chain has no earlier
+/// clause, a bare "cast it" names the trigger's own source, cast while the
+/// ability resolves ("When the last time counter is removed from this card,
+/// if it's exiled, you may cast it" — Alaundo the Seer, Uvilda). Any earlier
+/// clause may have named the card "it" means ("choose one of them at random.
+/// You may cast it" — River Song's Diary), so the source reading needs none.
+fn cast_pronoun_names_trigger_source(ctx: &ParseContext) -> bool {
+    ctx.in_trigger
+        && matches!(ctx.chain_prior_publishers, ChainPriorPublishers::Absent)
+        && !ctx.parent_target_available
+        && resolve_it_pronoun(ctx) == TargetFilter::SelfRef
 }
 
 /// CR 707.10 + CR 608.2c: "copy each of those spells [twice]" (Finale of
@@ -45597,7 +45667,7 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
                 value(CastAnaphor::Other, tag("that spell")),
                 value(CastAnaphor::Other, tag("the copy")),
                 value(CastAnaphor::Other, tag("them")),
-                value(CastAnaphor::Other, tag("it")),
+                value(CastAnaphor::It, tag("it")),
             ))
             .parse(rest)
             .ok()
@@ -45685,9 +45755,10 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         let mode_resolves_now = match mode {
             CardPlayMode::Cast => true,
             CardPlayMode::Play => match matched_anaphor {
-                CastAnaphor::SingularExiledCard | CastAnaphor::Other | CastAnaphor::OneOfLinked => {
-                    without_paying
-                }
+                CastAnaphor::SingularExiledCard
+                | CastAnaphor::Other
+                | CastAnaphor::It
+                | CastAnaphor::OneOfLinked => without_paying,
                 CastAnaphor::PluralCardsExiled | CastAnaphor::OneOfBatch => false,
             },
         };
@@ -45695,18 +45766,20 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
         // than paying its mana cost" with no duration (Amped Raptor, The Infamous
         // Cruelclaw, Bismuth Mindrender) is cast as the ability resolves too:
         // "You can't wait to cast it later in the turn."
+        let names_trigger_source =
+            matches!(matched_anaphor, CastAnaphor::It) && cast_pronoun_names_trigger_source(ctx);
         let resolves_now = mode_resolves_now
             && duration.is_none()
             && match &alt_ability_cost {
                 None => {
                     (constraint.is_none() || without_paying)
-                        && (without_paying || ctx.parent_target_is_chosen)
+                        && (without_paying || ctx.parent_target_is_chosen || names_trigger_source)
                 }
                 Some(_) => {
                     constraint.is_none()
                         && !without_paying
                         && mode == CardPlayMode::Cast
-                        && matches!(matched_anaphor, CastAnaphor::Other)
+                        && matches!(matched_anaphor, CastAnaphor::Other | CastAnaphor::It)
                 }
             };
         let one_cast_window = resolves_now && without_paying;
@@ -45806,10 +45879,12 @@ fn try_parse_cast_effect(lower: &str, ctx: &ParseContext) -> Option<Effect> {
             CastAnaphor::PluralCardsExiled => {
                 parse_host_anchored_exiled_cards_tail(after_anaphor).is_ok()
             }
-            CastAnaphor::OneOfBatch | CastAnaphor::Other => false,
+            CastAnaphor::OneOfBatch | CastAnaphor::Other | CastAnaphor::It => false,
             CastAnaphor::OneOfLinked => true,
         };
-        let target = if anchors_to_source_exile_ledger {
+        let target = if names_trigger_source {
+            TargetFilter::SelfRef
+        } else if anchors_to_source_exile_ledger {
             linked_one_of_target.unwrap_or_else(|| {
                 resolve_singular_exiled_card_target(
                     ctx.chain_prior_publishers,
@@ -63700,6 +63775,11 @@ fn parse_effect_chain_ir_body(
                 &mut clause.effect,
             )
             && !bind_self_ref_damage_subject(&mut clause.effect)
+            && !bind_zone_change_reflexive_damage_subject(
+                condition.as_ref(),
+                &text_lower,
+                &mut clause.effect,
+            )
             && !bind_demonstrative_subject_damage_to_fresh_target(
                 &mut clause.effect,
                 &recipient_anaphor_lower,

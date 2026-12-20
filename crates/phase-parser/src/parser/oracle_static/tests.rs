@@ -31910,6 +31910,41 @@ fn cant_be_activated_compound_aura_with_cant_crew_and_activation_clause() {
         .all(|def| def.affected == Some(expected_affected.clone())));
 }
 
+/// CR 608.2c + CR 605.1a: the same Aura printed as two sentences — "Its" in the
+/// second names the enchanted permanent, and "unless they're mana abilities"
+/// is the exemption, never a gate. The self-reference sentence alone keeps
+/// naming the source.
+#[test]
+fn cant_be_activated_second_sentence_its_names_the_enchanted_permanent() {
+    let defs = parse_static_line_multi(
+        "Enchanted permanent can't attack, block, or crew Vehicles. Its activated abilities can't be activated unless they're mana abilities.",
+    );
+    let expected_affected =
+        TargetFilter::Typed(TypedFilter::permanent().properties(vec![FilterProp::EnchantedBy]));
+    let cant_be_activated = defs
+        .iter()
+        .find(|def| matches!(def.mode, StaticMode::CantBeActivated { .. }))
+        .expect("the second sentence should emit CantBeActivated");
+    assert_eq!(
+        cant_be_activated.mode,
+        StaticMode::CantBeActivated {
+            who: ProhibitionScope::AllPlayers,
+            source_filter: expected_affected.clone(),
+            exemption: ActivationExemption::ManaAbilities,
+            kind: None,
+        }
+    );
+    assert_eq!(cant_be_activated.affected, Some(expected_affected));
+    assert_eq!(cant_be_activated.condition, None);
+
+    let alone = parse_static_line(
+        "Its activated abilities can't be activated unless they're mana abilities.",
+    )
+    .expect("the self-reference form parses");
+    assert_eq!(alone.affected, Some(TargetFilter::SelfRef));
+    assert_eq!(alone.condition, None);
+}
+
 #[test]
 fn cant_be_activated_compound_aura_with_crew_only_activation_clause() {
     let defs = parse_static_line_multi(

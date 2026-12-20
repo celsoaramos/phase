@@ -340,6 +340,30 @@ pub fn known_token_body_by_name_for_source(
     })
 }
 
+/// CR 111.3 + CR 604.3: The printed text of the registry-defined named token
+/// whose body [`known_token_body_by_name_for_source`] resolves, when that
+/// token's power and toughness are defined by its own text (Tarmogoyf: "*" /
+/// "1+*") rather than fixed in the body. `None` unless every preset with that
+/// body agrees on the text.
+pub fn known_token_dynamic_pt_rules_text_by_name_for_source(
+    name: &str,
+    source_name: Option<&str>,
+) -> Option<&'static str> {
+    let body = known_token_body_by_name_for_source(name, source_name)?;
+    let mut texts = known_token_presets()
+        .iter()
+        .filter(|preset| &preset.body == body)
+        .map(|preset| {
+            preset
+                .pt_provenance
+                .is_source_defined_or_dynamic()
+                .then_some(preset.rules_text.as_deref())
+                .flatten()
+        });
+    let first = texts.next()??;
+    texts.all(|text| text == Some(first)).then_some(first)
+}
+
 fn source_scoped_body_by_name(
     name: &str,
     source_name: &str,

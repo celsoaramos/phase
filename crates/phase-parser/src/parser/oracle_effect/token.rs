@@ -1105,6 +1105,22 @@ fn parse_token_description_with_context(
                 keywords.push(keyword.clone());
             }
         }
+        // CR 111.3 + CR 604.3: a named token whose own text defines its power
+        // and toughness ("Tarmogoyf's power is equal to …") has no fixed body
+        // P/T; read both from that characteristic-defining ability. The engine
+        // grants the catalog text itself when the token is created.
+        if power.is_none() || toughness.is_none() {
+            if let Some((cda_power, cda_toughness)) =
+                crate::types::token_presets::known_token_dynamic_pt_rules_text_by_name_for_source(
+                    descriptor,
+                    ctx.card_name.as_deref(),
+                )
+                .and_then(|text| catalog_token_cda_power_toughness(text, &body.display_name))
+            {
+                power.get_or_insert(PtValue::Quantity(cda_power));
+                toughness.get_or_insert(PtValue::Quantity(cda_toughness));
+            }
+        }
     }
 
     if let Some(name_override) = leading_name.or(name_override) {
@@ -1183,6 +1199,28 @@ fn parse_token_description_with_context(
             )?;
             power = Some(PtValue::Quantity(parsed.clone()));
             toughness = Some(PtValue::Quantity(parsed));
+        }
+    }
+
+    if power.is_none() || toughness.is_none() {
+        // CR 111.3: "with power equal to <X> and toughness equal to
+        // <Y>" defines each characteristic by its own expression (Soul
+        // Separator's Zombie). Both must bind to typed quantities; otherwise
+        // the clause does not lower, as for the shared-expression form above.
+        if let Some((power_expression, toughness_expression)) =
+            extract_token_split_pt_expressions(suffix)
+        {
+            // Same quantity authority as the "where X is …" token form above.
+            let parse = |expression: &str| {
+                super::parse_where_x_quantity_expression(expression).or_else(|| {
+                    crate::parser::oracle_quantity::parse_cda_quantity_with_context(
+                        expression,
+                        &mut ctx.clone_player_antecedents(),
+                    )
+                })
+            };
+            power = Some(PtValue::Quantity(parse(&power_expression)?));
+            toughness = Some(PtValue::Quantity(parse(&toughness_expression)?));
         }
     }
 
@@ -1971,6 +2009,25 @@ fn token_cda_power_toughness(statics: &[StaticDefinition]) -> Option<(QuantityEx
     Some((power?, toughness?))
 }
 
+/// CR 604.3: the power and toughness a catalog token's printed text defines
+/// with a characteristic-defining ability. Reminder lines ("(This token's mana
+/// cost is …)") carry no ability and are skipped.
+fn catalog_token_cda_power_toughness(
+    rules_text: &str,
+    token_name: &str,
+) -> Option<(QuantityExpr, QuantityExpr)> {
+    let statics: Vec<StaticDefinition> = rules_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && tag::<_, _, OracleError<'_>>("(").parse(*line).is_err())
+        .flat_map(|line| {
+            let (normalized, _) = normalize_card_name_refs_reporting(line, token_name);
+            parse_static_line_multi(&normalized)
+        })
+        .collect();
+    token_cda_power_toughness(&statics)
+}
+
 fn extract_token_pt_expression(text: &str) -> Option<String> {
     let lower = text.to_lowercase();
     // SCAN (not anchor) to the "power and toughness" P/T marker anywhere in the
@@ -1994,6 +2051,29 @@ fn extract_token_pt_expression(text: &str) -> Option<String> {
             .trim_end_matches('.')
             .to_string(),
     )
+}
+
+/// CR 111.3: the two expressions of a token suffix that defines power and
+/// toughness separately — "with power equal to <X> and toughness equal to
+/// <Y>". Scans to the power leg so a leading color/type descriptor is skipped.
+fn extract_token_split_pt_expressions(text: &str) -> Option<(String, String)> {
+    let lower = text.to_lowercase();
+    let ((power, toughness), _) = nom_on_lower(text, &lower, |i| {
+        let (i, _) = take_until::<_, _, OracleError<'_>>("power equal to ").parse(i)?;
+        let (i, _) = tag("power equal to ").parse(i)?;
+        let (i, power) = take_until(" and toughness equal to ").parse(i)?;
+        let (i, _) = tag(" and toughness equal to ").parse(i)?;
+        let (i, toughness) = rest.parse(i)?;
+        Ok((i, (power.to_string(), toughness.to_string())))
+    })?;
+    let clean = |expression: String| {
+        expression
+            .trim()
+            .trim_matches('"')
+            .trim_end_matches('.')
+            .to_string()
+    };
+    Some((clean(power), clean(toughness)))
 }
 
 fn parse_token_identity(
@@ -2317,6 +2397,44 @@ mod tests {
                 "full-suffix P/T marker must be scanned, not anchored: {suffix:?}"
             );
         }
+    }
+
+    #[test]
+    fn split_power_and_toughness_expressions_lower_each_leg() {
+        // CR 111.3: "with power equal to <X> and toughness equal to <Y>" binds
+        // each characteristic to its own quantity (Soul Separator). A token
+        // with only one of the two legs keeps no split reading.
+        let txt = "Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness.";
+        let effect = try_parse_token(&txt.to_lowercase(), txt, &mut ParseContext::default())
+            .expect("split P/T token must parse");
+        let Effect::Token {
+            power, toughness, ..
+        } = effect
+        else {
+            panic!("expected Token, got {effect:?}");
+        };
+        assert!(
+            matches!(
+                power,
+                PtValue::Quantity(QuantityExpr::Ref {
+                    qty: QuantityRef::Power { .. }
+                })
+            ),
+            "power leg: {power:?}"
+        );
+        assert!(
+            matches!(
+                toughness,
+                PtValue::Quantity(QuantityExpr::Ref {
+                    qty: QuantityRef::Toughness { .. }
+                })
+            ),
+            "toughness leg: {toughness:?}"
+        );
+        assert_eq!(
+            extract_token_split_pt_expressions("green Ooze creature token with power equal to 2"),
+            None
+        );
     }
 
     #[test]

@@ -8374,3 +8374,500 @@ fn dead_mans_chest_does_not_let_a_land_be_played() {
         .is_err());
     assert_eq!(runner.state().objects[&forest].zone, Zone::Exile);
 }
+
+// ---------------------------------------------------------------------------
+// Alaundo the Seer
+// ---------------------------------------------------------------------------
+
+const ALAUNDO: &str = "{T}: Draw a card, then exile a card from your hand and put a number of time counters on it equal to its mana value. It gains \"When the last time counter is removed from this card, if it's exiled, you may cast it without paying its mana cost. If you cast a creature spell this way, it gains haste until end of turn.\" Then remove a time counter from each other card you own in exile.";
+
+fn one_green() -> ManaCost {
+    use engine::types::mana::ManaCostShard;
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 0,
+    }
+}
+
+fn time_counters(runner: &GameRunner, object: ObjectId) -> u32 {
+    use engine::types::counter::CounterType;
+    runner.state().objects[&object]
+        .counters
+        .get(&CounterType::Time)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn activate_alaundo(runner: &mut GameRunner, alaundo: ObjectId, exiled: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: alaundo,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Alaundo");
+    drive_preferring(runner, exiled);
+}
+
+/// P0 controla Alaundo e tem no exílio uma carta "Velha" com 3 marcadores de
+/// tempo. O grimório de P0 (de cima para baixo): Urso A ({G}), enchimento,
+/// Elfo B ({G}), enchimento.
+fn alaundo_scenario() -> (ObjectId, ObjectId, ObjectId, ObjectId, GameRunner) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let alaundo = s
+        .add_creature_from_oracle(P0, "Alaundo the Seer", 3, 5, ALAUNDO)
+        .id();
+    let old = s.add_creature_to_exile(P0, "Old", 1, 1).id();
+    s.with_counter(old, CounterType::Time, 3);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let elf = s
+        .add_creature_to_library_top(P0, "Elf B", 1, 1)
+        .with_mana_cost(one_green())
+        .id();
+    s.add_card_to_library_top(P0, "Drawn");
+    let bear = s
+        .add_creature_to_library_top(P0, "Bear A", 2, 2)
+        .with_mana_cost(one_green())
+        .id();
+    (alaundo, old, bear, elf, s.build())
+}
+
+/// CR 122.1 + CR 608.2c: Alaundo exila o Urso comprado com 1 marcador (seu
+/// valor de mana) e tira um marcador de cada OUTRA carta de P0 no exílio — a
+/// Velha vai a 2, o Urso fica com 1.
+#[test]
+fn alaundo_exiles_with_counters_and_ticks_only_the_other_exiled_cards() {
+    let (alaundo, old, bear, _, mut runner) = alaundo_scenario();
+    activate_alaundo(&mut runner, alaundo, bear);
+    assert_eq!(runner.state().objects[&bear].zone, Zone::Exile);
+    assert_eq!(
+        (time_counters(&runner, bear), time_counters(&runner, old)),
+        (1, 2)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Intercessor's Arrest
+// ---------------------------------------------------------------------------
+
+const INTERCESSORS_ARREST: &str = "Enchant permanent\nEnchanted permanent can't attack, block, or crew Vehicles. Its activated abilities can't be activated unless they're mana abilities.";
+
+const PUMPER: &str = "{T}: Add {G}.\n{1}: This creature gets +1/+1 until end of turn.";
+
+/// P0 controla "Bombeador" ({T}: Add {G}; {1}: +1/+1), com {1} na reserva;
+/// quando `arrested`, a Aura de P1 o encanta.
+fn intercessors_arrest(arrested: bool) -> (ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let aura = s
+        .add_enchantment_from_oracle(P1, "Intercessor's Arrest", INTERCESSORS_ARREST)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let host = s.add_creature_from_oracle(P0, "Pumper", 1, 1, PUMPER).id();
+    let mut runner = s.build();
+    if arrested {
+        engine::game::effects::attach::attach_to(runner.state_mut(), aura, host);
+        flush_layers(&mut runner);
+    }
+    give_mana(&mut runner, 0, &[ManaType::Colorless]);
+    (host, runner)
+}
+
+fn activate(runner: &mut GameRunner, source: ObjectId, index: usize) -> bool {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .is_ok()
+}
+
+/// CR 602.5 + CR 605.1a: encantado, o Bombeador não ativa o +1/+1, mas a
+/// habilidade de mana continua livre; e ele não pode atacar (CR 508.1c).
+#[test]
+fn intercessors_arrest_stops_non_mana_abilities_and_attacks() {
+    use engine::game::combat::AttackTarget;
+    let (host, mut runner) = intercessors_arrest(true);
+    assert!(!activate(&mut runner, host, 1), "o +1/+1 está proibido");
+    assert!(activate(&mut runner, host, 0), "a habilidade de mana, não");
+    runner.advance_to_combat();
+    assert!(runner
+        .declare_attackers(&[(host, AttackTarget::Player(P1))])
+        .is_err());
+}
+
+/// Controle: sem a Aura, o mesmo +1/+1 é ativado.
+#[test]
+fn intercessors_arrest_absent_the_pump_activates() {
+    let (host, mut runner) = intercessors_arrest(false);
+    assert!(activate(&mut runner, host, 1), "sem a Aura, ativa");
+}
+
+// ---------------------------------------------------------------------------
+// Soul Separator
+// ---------------------------------------------------------------------------
+
+const SOUL_SEPARATOR: &str = "{5}, {T}, Sacrifice this artifact: Exile target creature card from your graveyard. Create a token that's a copy of that card, except it's 1/1, it's a Spirit in addition to its other types, and it has flying. Create a black Zombie creature token with power equal to that card's power and toughness equal to that card's toughness.";
+
+/// P0 ativa Soul Separator mirando "Morto" (P/T dados) no cemitério. Devolve
+/// (P/T da ficha Zumbi, P/T e voar da cópia Espírito, zona do Morto).
+fn soul_separator(power: i32, toughness: i32) -> ((i32, i32), (i32, i32, bool), Zone) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let separator = s
+        .add_artifact_from_oracle(P0, "Soul Separator", SOUL_SEPARATOR)
+        .id();
+    let dead = s
+        .add_creature_to_graveyard(P0, "Dead", power, toughness)
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Colorless; 5]);
+    assert!(activate(&mut runner, separator, 0), "ativa Soul Separator");
+    drive_preferring(&mut runner, dead);
+    flush_layers(&mut runner);
+    let tokens: Vec<_> = runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.controller == P0)
+        .collect();
+    let zombie = tokens
+        .iter()
+        .find(|o| o.name == "Zombie")
+        .expect("ficha Zumbi");
+    let spirit = tokens
+        .iter()
+        .find(|o| o.name == "Dead")
+        .expect("cópia Espírito");
+    (
+        (zombie.power.unwrap_or(-1), zombie.toughness.unwrap_or(-1)),
+        (
+            spirit.power.unwrap_or(-1),
+            spirit.toughness.unwrap_or(-1),
+            spirit.has_keyword(&Keyword::Flying),
+        ),
+        runner.state().objects[&dead].zone,
+    )
+}
+
+/// CR 111.3 + CR 707.9b: o Zumbi copia P/T da carta exilada (3/2); a cópia
+/// vira 1/1 com voar.
+#[test]
+fn soul_separator_zombie_takes_the_exiled_cards_power_and_toughness() {
+    assert_eq!(soul_separator(3, 2), ((3, 2), (1, 1, true), Zone::Exile));
+}
+
+/// Controle: outra carta (5/1) dá outro Zumbi — o P/T não é fixo.
+#[test]
+fn soul_separator_zombie_follows_a_different_card() {
+    assert_eq!(soul_separator(5, 1).0, (5, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Tarmogoyf token (Tarmogoyf Nest, Disa the Restless)
+// ---------------------------------------------------------------------------
+
+const TARMOGOYF_NEST: &str = "Enchant land\nEnchanted land has \"{1}{G}, {T}: Create a Tarmogoyf token.\" (It's a {1}{G} Lhurgoyf creature with \"Tarmogoyf's power is equal to the number of card types among cards in all graveyards and its toughness is equal to that number plus 1.\")";
+
+const DISA_THE_RESTLESS: &str = "Whenever a Lhurgoyf permanent card is put into your graveyard from anywhere other than the battlefield, put it onto the battlefield.\nWhenever one or more creatures you control deal combat damage to a player, create a Tarmogoyf token.";
+
+/// P/T das fichas Tarmogoyf de P0 no campo.
+fn tarmogoyf_tokens(runner: &mut GameRunner) -> Vec<(i32, i32)> {
+    flush_layers(runner);
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.is_token && o.zone == Zone::Battlefield && o.name == "Tarmogoyf")
+        .map(|o| (o.power.unwrap_or(-1), o.toughness.unwrap_or(-1)))
+        .collect()
+}
+
+/// P0 tem uma Floresta com Tarmogoyf Nest e paga {1}{G} para criar a ficha. No
+/// cemitério de P1 há uma criatura e, se `with_land`, também um terreno.
+fn tarmogoyf_nest(with_land: bool) -> Vec<(i32, i32)> {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let nest = s
+        .add_enchantment_from_oracle(P0, "Tarmogoyf Nest", TARMOGOYF_NEST)
+        .with_subtypes(vec!["Lhurgoyf", "Aura"])
+        .id();
+    let forest = s.add_basic_land(P0, ManaColor::Green);
+    s.add_creature_to_graveyard(P1, "Dead", 1, 1);
+    if with_land {
+        s.add_land_to_graveyard(P1, "Wasteland");
+    }
+    let mut runner = s.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), nest, forest);
+    flush_layers(&mut runner);
+    give_mana(&mut runner, 0, &[ManaType::Green, ManaType::Colorless]);
+    let index = runner.state().objects[&forest]
+        .abilities
+        .iter()
+        .position(|a| format!("{a:?}").contains("Tarmogoyf"))
+        .expect("a Floresta ganha a habilidade da Aura");
+    assert!(activate(&mut runner, forest, index), "ativa a habilidade");
+    resolve_stack(&mut runner);
+    tarmogoyf_tokens(&mut runner)
+}
+
+/// CR 111.3 + CR 604.3: com só uma criatura nos cemitérios (um tipo), a ficha
+/// é 1/2.
+#[test]
+fn tarmogoyf_nest_token_counts_card_types_in_graveyards() {
+    assert_eq!(tarmogoyf_nest(false), vec![(1, 2)]);
+}
+
+/// Controle: criatura e terreno nos cemitérios (dois tipos) dão 2/3.
+#[test]
+fn tarmogoyf_nest_token_grows_with_another_card_type() {
+    assert_eq!(tarmogoyf_nest(true), vec![(2, 3)]);
+}
+
+/// CR 510.2 + CR 603.2: Disa causa dano de combate a P1 e cria uma ficha
+/// Tarmogoyf; com criatura e terreno nos cemitérios, ela é 2/3.
+#[test]
+fn disa_creates_a_tarmogoyf_token_on_combat_damage() {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let disa = s
+        .add_creature_from_oracle(P0, "Disa the Restless", 5, 6, DISA_THE_RESTLESS)
+        .id();
+    s.add_creature_to_graveyard(P1, "Dead", 1, 1);
+    s.add_land_to_graveyard(P1, "Wasteland");
+    let mut runner = s.build();
+    assert!(tarmogoyf_tokens(&mut runner).is_empty());
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(disa, AttackTarget::Player(P1))])
+        .expect("ataca");
+    // P1 não tem criaturas: o combate segue até o segundo principal.
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain && st.stack.is_empty() {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().phase, Phase::PostCombatMain);
+    assert_eq!(tarmogoyf_tokens(&mut runner), vec![(2, 3)]);
+}
+
+// ---------------------------------------------------------------------------
+// The Aesir Escape Valhalla
+// ---------------------------------------------------------------------------
+
+const AESIR_ESCAPE_VALHALLA: &str = "(As this Saga enters and after your draw step, add a lore counter.)\nI — Exile a permanent card from your graveyard. You gain life equal to its mana value.\nII — Put a number of +1/+1 counters on target creature you control equal to the mana value of the exiled card.\nIII — Return this Saga and the exiled card to their owner's hand.";
+
+/// P0 tem a Saga no campo (sem marcadores), "Grande" (valor de mana `mv`) no
+/// cemitério e um Urso. Cada etapa de compra de P0 põe um marcador de saga:
+/// joga três turnos de P0. Devolve (vida ganha no I, marcadores +1/+1 no Urso
+/// após o II, zona do Grande e da Saga após o III).
+fn aesir_escape_valhalla(mv: u32) -> (i32, u32, Zone, Zone) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_creature(P0, "The Aesir Escape Valhalla", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(AESIR_ESCAPE_VALHALLA)
+        .id();
+    let big = s
+        .add_creature_to_graveyard(P0, "Big", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: mv,
+        })
+        .id();
+    let bear = s.add_creature(P0, "Bear", 2, 2).id();
+    for _ in 0..8 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let mut runner = s.build();
+    let life = runner.state().players[0].life;
+    to_next_main_of_p0(&mut runner);
+    assert_eq!(
+        runner.state().objects[&big].zone,
+        Zone::Exile,
+        "capítulo I exila"
+    );
+    let gained = runner.state().players[0].life - life;
+    to_next_main_of_p0(&mut runner);
+    let counters = runner.state().objects[&bear]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    to_next_main_of_p0(&mut runner);
+    (
+        gained,
+        counters,
+        runner.state().objects[&big].zone,
+        runner.state().objects[&saga].zone,
+    )
+}
+
+/// CR 714.2b + CR 607.2a: o capítulo I exila o Grande (valor 4) e dá 4 de vida,
+/// o II põe 4 marcadores no Urso e o III devolve a Saga e o Grande à mão.
+#[test]
+fn aesir_escape_valhalla_returns_the_saga_and_the_exiled_card() {
+    assert_eq!(aesir_escape_valhalla(4), (4, 4, Zone::Hand, Zone::Hand));
+}
+
+/// Controle: com valor de mana 2, vida e marcadores acompanham o valor.
+#[test]
+fn aesir_escape_valhalla_follows_the_exiled_cards_mana_value() {
+    let (gained, counters, _, _) = aesir_escape_valhalla(2);
+    assert_eq!((gained, counters), (2, 2));
+}
+
+// ---------------------------------------------------------------------------
+// Vivien's Invocation — "Look at the top seven cards of your library. You may
+// put a creature card from among them onto the battlefield. Put the rest on the
+// bottom of your library in a random order. When a creature is put onto the
+// battlefield this way, it deals damage equal to its power to target creature
+// an opponent controls."
+// ---------------------------------------------------------------------------
+
+const VIVIENS_INVOCATION: &str = "Look at the top seven cards of your library. You may put a creature card from among them onto the battlefield. Put the rest on the bottom of your library in a random order. When a creature is put onto the battlefield this way, it deals damage equal to its power to target creature an opponent controls.";
+
+/// P0 conjura Vivien's Invocation; entre as sete do topo há uma criatura com
+/// vínculo com a vida de poder `power` (ou nenhuma, com `None`). P1 controla
+/// uma 1/9. Devolve (dano na criatura de P1, vida de P0, zona da criatura).
+fn viviens_invocation(power: Option<i32>) -> (u32, i32, Option<Zone>) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Vivien's Invocation", false, VIVIENS_INVOCATION)
+        .with_mana_cost(free())
+        .id();
+    let wall = s.add_creature(P1, "Muralha", 1, 9).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let beast = power.map(|power| {
+        s.add_creature_to_library_top(P0, "Fera", power, power)
+            .with_keyword(engine::types::keywords::Keyword::Lifelink)
+            .id()
+    });
+    for i in 0..3 {
+        s.add_card_to_library_top(P0, &format!("Topo {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "conjura Vivien's Invocation");
+    drive_preferring(&mut runner, beast.unwrap_or(wall));
+    let st = runner.state();
+    (
+        st.objects[&wall].damage_marked,
+        st.players[0].life,
+        beast.map(|beast| st.objects[&beast].zone),
+    )
+}
+
+/// CR 603.12 + CR 120.1: a criatura posta no campo causa dano igual ao seu
+/// poder à criatura do oponente; ela é a fonte, então o vínculo com a vida conta.
+#[test]
+fn viviens_invocation_creature_deals_damage_equal_to_its_power() {
+    assert_eq!(
+        viviens_invocation(Some(4)),
+        (4, 24, Some(Zone::Battlefield))
+    );
+}
+
+/// Controle: outro poder, outro dano.
+#[test]
+fn viviens_invocation_damage_follows_the_creatures_power() {
+    assert_eq!(
+        viviens_invocation(Some(2)),
+        (2, 22, Some(Zone::Battlefield))
+    );
+}
+
+/// Controle: sem criatura entre as sete, nada entra e o gatilho não dispara.
+#[test]
+fn viviens_invocation_without_a_creature_deals_no_damage() {
+    assert_eq!(viviens_invocation(None), (0, 20, None));
+}
+
+// ---------------------------------------------------------------------------
+// Denry Klin, Editor in Chief — "Whenever a nontoken creature you control
+// enters, if Denry Klin has counters on it, put the same number of each kind of
+// counter on that creature."
+// ---------------------------------------------------------------------------
+
+const DENRY_KLIN: &str = "Denry Klin enters with your choice of a +1/+1, first strike, or vigilance counter on it.\nWhenever a nontoken creature you control enters, if Denry Klin has counters on it, put the same number of each kind of counter on that creature.";
+
+/// Denry Klin está no campo com `plus` marcadores +1/+1 e `stun` de atordoamento;
+/// P0 conjura um Urso 2/2. Devolve (+1/+1 no Urso, atordoamento no Urso,
+/// +1/+1 no Denry).
+fn denry_klin(plus: u32, stun: u32) -> (u32, u32, u32) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let denry = s
+        .add_creature_from_oracle(P0, "Denry Klin, Editor in Chief", 2, 2, DENRY_KLIN)
+        .id();
+    s.with_counter(denry, CounterType::Plus1Plus1, plus);
+    s.with_counter(denry, CounterType::Stun, stun);
+    let bear = s
+        .add_creature_to_hand(P0, "Urso", 2, 2)
+        .with_mana_cost(free())
+        .id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, bear), "conjura o Urso");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    let count =
+        |id: ObjectId, kind: CounterType| st.objects[&id].counters.get(&kind).copied().unwrap_or(0);
+    (
+        count(bear, CounterType::Plus1Plus1),
+        count(bear, CounterType::Stun),
+        count(denry, CounterType::Plus1Plus1),
+    )
+}
+
+/// CR 122.8: o Urso recebe o mesmo número de cada tipo de marcador do Denry,
+/// e o Denry fica com os dele.
+#[test]
+fn denry_klin_copies_each_kind_of_counter_onto_the_entering_creature() {
+    assert_eq!(denry_klin(2, 1), (2, 1, 2));
+}
+
+/// Controle: outra quantidade, outra cópia.
+#[test]
+fn denry_klin_copies_the_counts_it_has() {
+    assert_eq!(denry_klin(1, 0), (1, 0, 1));
+}
+
+/// Controle: CR 603.4 — sem marcadores no Denry, o gatilho não resolve nada.
+#[test]
+fn denry_klin_without_counters_gives_nothing() {
+    assert_eq!(denry_klin(0, 0), (0, 0, 0));
+}
