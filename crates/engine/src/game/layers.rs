@@ -12509,6 +12509,20 @@ fn depends_on(a: &ActiveContinuousEffect, b: &ActiveContinuousEffect, _state: &G
         return true;
     }
 
+    // CR 613.8a + CR 611.3a: b adds/removes abilities and a's own enabling
+    // condition reads abilities ("has indestructible as long as it has
+    // defender" — Manor Gargoyle). Applying b changes whether a applies at all,
+    // so a waits for b. An unparsed condition reads every kind by
+    // over-approximation and states no real dependency.
+    if b_changes_abilities
+        && a.condition.as_ref().is_some_and(|condition| {
+            let reads = static_condition_characteristic_reads(condition);
+            !reads.is_all() && reads.intersects(CharacteristicKinds::ABILITIES)
+        })
+    {
+        return true;
+    }
+
     // CR 613.8a: b modifies power/toughness and a's filter compares P/T.
     let b_changes_pt = matches!(
         &b.modification,

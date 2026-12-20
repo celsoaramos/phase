@@ -1102,6 +1102,21 @@ fn parse_singular_pronoun_rewrite(input: &str) -> OracleResult<'_, String> {
             preceded((tag("it attacked "), space0), exact_tail("this turn")),
             |tail: &str| format!("~ attacked {tail}"),
         ),
+        // CR 702.1 + CR 611.3a: "it has <keyword>" — the keyword-presence
+        // sibling (Manor Gargoyle's "has indestructible as long as it has
+        // defender"). Same SelfRef-only contract: re-emit the canonical
+        // "~ has <keyword>" the grammar types as `SourceMatchesFilter(WithKeyword)`,
+        // which reads the source's current abilities, not its printed ones.
+        map(
+            preceded(
+                (tag("it has "), space0),
+                terminated(
+                    super::super::oracle_nom::primitives::parse_keyword_name,
+                    (space0, eof),
+                ),
+            ),
+            |keyword: &str| format!("~ has {keyword}"),
+        ),
     ))
     .parse(input)
 }

@@ -9,7 +9,7 @@ use engine::types::actions::GameAction;
 use engine::types::events::GameEvent;
 use engine::types::identifiers::ObjectId;
 use engine::types::keywords::Keyword;
-use engine::types::mana::{ManaType, ManaUnit};
+use engine::types::mana::{ManaCost, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -293,4 +293,53 @@ fn doom_foretold_stops_after_a_sacrifice() {
     assert_eq!(out.p0_life_gained, 0);
     assert_eq!(out.knights, 0);
     assert_eq!(out.doom, Zone::Battlefield);
+}
+
+const MANOR_GARGOYLE: &str = "Defender\nThis creature has indestructible as long as it has defender.\n{1}: Until end of turn, this creature loses defender and gains flying.";
+
+/// Manor Gargoyle, optionally after its `{1}` ability, hit by "Destroy target
+/// creature." Returns the Gargoyle's zone.
+fn manor_gargoyle_after_destroy(activate_first: bool) -> Zone {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let gargoyle = sc
+        .add_creature(P0, "Manor Gargoyle", 4, 4)
+        .from_oracle_text_with_keywords(&["Defender"], MANOR_GARGOYLE)
+        .id();
+    let doom = sc
+        .add_spell_to_hand_from_oracle(P0, "Doom Blade", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    if activate_first {
+        let seat = runner
+            .state_mut()
+            .players
+            .iter_mut()
+            .find(|seat| seat.id == P0)
+            .expect("P0 is seated");
+        seat.mana_pool.add(ManaUnit::new(
+            ManaType::Colorless,
+            ObjectId(0),
+            false,
+            Vec::new(),
+        ));
+        runner.activate(gargoyle, 0).resolve();
+    }
+    runner.cast(doom).target_objects(&[gargoyle]).resolve();
+    runner.state().objects[&gargoyle].zone
+}
+
+/// CR 702.12b + CR 611.3a: with defender, the Gargoyle is indestructible.
+#[test]
+fn manor_gargoyle_with_defender_survives_destroy() {
+    assert_eq!(manor_gargoyle_after_destroy(false), Zone::Battlefield);
+}
+
+/// Once its ability removes defender, the gate is false and it is destroyed.
+#[test]
+fn manor_gargoyle_without_defender_is_destroyed() {
+    assert_eq!(manor_gargoyle_after_destroy(true), Zone::Graveyard);
 }
