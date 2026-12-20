@@ -31104,23 +31104,31 @@ fn definite_exile_copy_preserves_independent_operands_and_copy_modifiers() {
     );
 }
 
+/// CR 607.2a + CR 110.5b: a linked return's "tapped" entry status rides on
+/// the promoted `ExiledBySource` return (Realm Razer) instead of a gap.
 #[test]
-fn linked_exile_return_with_an_entry_rider_preserves_the_unsupported_marker() {
+fn linked_exile_return_with_a_tapped_entry_carries_it() {
     let text = "When this creature enters, exile all lands.\nWhen this creature leaves the battlefield, return the exiled cards to the battlefield tapped under their owners' control.";
     let parsed = parse(text, "Realm Razer", &[], &["Creature"], &[]);
+    assert_ltb_returns_exiled_by_source(&parsed, "Realm Razer");
     let ltb = parsed
         .triggers
         .iter()
         .find(|trigger| trigger.mode == TriggerMode::LeavesBattlefield)
         .expect("LTB");
-    let gap = ltb
-        .execute
-        .as_deref()
-        .unwrap()
-        .sub_ability
-        .as_deref()
-        .expect("entry rider gap");
-    assert!(gap.effect.unimplemented_description().is_some());
+    let execute = ltb.execute.as_deref().unwrap();
+    assert!(execute.sub_ability.is_none(), "{execute:?}");
+    assert!(
+        matches!(
+            execute.effect.as_ref(),
+            Effect::ChangeZoneAll {
+                enter_tapped: crate::types::zones::EtbTapState::Tapped,
+                ..
+            }
+        ),
+        "{:?}",
+        execute.effect
+    );
 }
 
 fn assert_ltb_returns_exiled_by_source(result: &ParsedAbilities, name: &str) {
@@ -39172,8 +39180,8 @@ fn unreadable_any_number_reveal_filter_is_an_unimplemented_gap() {
 #[test]
 fn ir_facade_demotes_a_refused_granter_name() {
     let mut ir = parse_oracle_ir(
-        "Equipped creature gets +2/+1 and has \"{T}, Unattach Heartseeker: Destroy target creature.\"\nEquip {5}",
-        "Heartseeker",
+        "Equipped creature has \"{T}, Unattach Razor Boomerang: It deals 1 damage to any target. Return Razor Boomerang to its owner's hand.\"\nEquip {2}",
+        "Razor Boomerang",
         &[],
         &["Artifact".to_string()],
         &["Equipment".to_string()],
@@ -43894,5 +43902,146 @@ fn land_mana_rewrite_instead_of_any_other_type_covers_colorless() {
         Some(ManaModification::ReplaceWithChosenColor {
             replaces: ReplacedMana::AnyType
         })
+    );
+}
+
+/// CR 107.3c: a trailing "X is <quantity>." prices the activation's printed {X};
+/// the definition sentence is consumed, never left as an unrecognized clause.
+#[test]
+fn activated_cost_x_defined_by_trailing_sentence_binds_the_printed_x() {
+    let parse_card = |oracle: &str, name: &str| {
+        parse_oracle_text(oracle, name, &[], &["Artifact".to_string()], &[])
+    };
+    // {X}{X}: both printed X symbols stay on the bound cost.
+    let doll = parse_card(
+        "{X}{X}, {T}: This artifact deals damage equal to the number of pin counters on it to any target. X is the number of pin counters on this artifact.",
+        "Voodoo Doll",
+    );
+    let ability = &doll.abilities[0];
+    assert!(ability.sub_ability.is_none(), "{ability:?}");
+    let AbilityCost::Composite { costs } = ability.cost.as_ref().expect("cost") else {
+        panic!("expected {{X}}, {{T}}: {:?}", ability.cost);
+    };
+    assert!(
+        matches!(
+            &costs[0],
+            AbilityCost::ManaDynamic {
+                printed: Some(printed),
+                quantity: QuantityExpr::Ref { .. },
+            } if printed.has_x()
+        ),
+        "{costs:?}"
+    );
+
+    // Control: an instruction the parser cannot read keeps the plain {X}, so
+    // a half-understood ability is never priced.
+    let unread = parse_card(
+        "{X}, {T}: Frobnicate the exiled card. X is the number of pin counters on this artifact.",
+        "Probe",
+    );
+    assert!(
+        matches!(
+            unread.abilities[0].cost.as_ref(),
+            Some(AbilityCost::Composite { costs })
+                if matches!(&costs[0], AbilityCost::Mana { cost } if cost.has_x())
+        ),
+        "{:?}",
+        unread.abilities[0].cost
+    );
+
+    // Control: an X the controller chooses stays a plain {X}.
+    let free_x = parse_card("{X}, {T}: Draw X cards.", "Mind Spring Engine");
+    assert!(
+        matches!(
+            free_x.abilities[0].cost.as_ref(),
+            Some(AbilityCost::Composite { costs })
+                if matches!(&costs[0], AbilityCost::Mana { cost } if cost.has_x())
+        ),
+        "{:?}",
+        free_x.abilities[0].cost
+    );
+}
+
+/// CR 611.3a + CR 615.1a: an Otherwise tail that is a prevention shield
+/// becomes a replacement under the complement of the head's gate, with a
+/// recipient-relative gate re-anchored on the attached object.
+#[test]
+fn gated_static_otherwise_prevention_tail_is_a_complement_gated_shield() {
+    let parse_aura = |oracle: &str, name: &str| {
+        parse_oracle_text(
+            oracle,
+            name,
+            &["Enchant".to_string()],
+            &["Enchantment".to_string()],
+            &["Aura".to_string()],
+        )
+    };
+    let parsed = parse_aura(
+        "Enchant creature\nEnchanted creature has double strike as long as it's an enchantment. Otherwise, prevent all damage that would be dealt by enchanted creature.",
+        "Armament of Nyx",
+    );
+    assert_eq!(parsed.statics.len(), 1, "{:?}", parsed.statics);
+    assert!(matches!(
+        parsed.statics[0].condition,
+        Some(StaticCondition::RecipientMatchesFilter { .. })
+    ));
+    assert_eq!(parsed.replacements.len(), 1, "{:?}", parsed.replacements);
+    let Some(crate::types::ability::ReplacementCondition::OnlyIfStatic { condition }) =
+        &parsed.replacements[0].condition
+    else {
+        panic!("expected a gated shield, got {:?}", parsed.replacements[0]);
+    };
+    assert!(
+        matches!(
+            condition.as_ref(),
+            StaticCondition::Not { condition }
+                if matches!(condition.as_ref(), StaticCondition::IsPresent { filter: Some(TargetFilter::And { .. }) })
+        ),
+        "{condition:?}"
+    );
+
+    // Control: an Otherwise tail that is a static stays two statics.
+    let infusion = parse_aura(
+        "Enchant creature\nEnchanted creature gets +2/+2 as long as it's an enchantment. Otherwise, it gets -2/-2.",
+        "Nyx Infusion",
+    );
+    assert_eq!(infusion.statics.len(), 2, "{:?}", infusion.statics);
+    assert!(
+        infusion.replacements.is_empty(),
+        "{:?}",
+        infusion.replacements
+    );
+}
+
+/// CR 115.1 + CR 608.2c: a disjunctive demonstrative ("that permanent or
+/// card") names a declared target that spans two kinds of object, so the
+/// counter gate binds to it.
+#[test]
+fn disjunctive_demonstrative_counter_gate_binds_an_object_disjunction_target() {
+    let parse_artifact =
+        |oracle: &str| parse_oracle_text(oracle, "Probe", &[], &["Artifact".to_string()], &[]);
+    let gate = |parsed: &ParsedAbilities| {
+        parsed.abilities[0]
+            .sub_ability
+            .as_ref()
+            .and_then(|sub| sub.condition.clone())
+    };
+    let timebug = parse_artifact(
+        "{T}: Choose target permanent you control or suspended card you own. If that permanent or card has a time counter on it, you may remove a time counter from it or put another time counter on it.",
+    );
+    assert!(
+        matches!(gate(&timebug), Some(AbilityCondition::QuantityCheck { .. })),
+        "{:?}",
+        timebug.abilities[0]
+    );
+
+    // Control: a player target is no object antecedent of the demonstrative.
+    let player = parse_artifact(
+        "{T}: Choose target player. If that permanent or card has a time counter on it, you may remove a time counter from it.",
+    );
+    assert!(
+        !matches!(gate(&player), Some(AbilityCondition::QuantityCheck { .. })),
+        "{:?}",
+        player.abilities[0]
     );
 }

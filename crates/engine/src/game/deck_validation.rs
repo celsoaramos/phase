@@ -12873,7 +12873,8 @@ mod tests {
             .expect("coverage present");
         assert_eq!(coverage.total_unique, 2);
         assert_eq!(
-            coverage.supported_unique, 2,
+            coverage.supported_unique,
+            2,
             "unsupported: {:?}",
             coverage
                 .unsupported_cards

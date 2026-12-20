@@ -745,7 +745,8 @@ pub(crate) fn parse_quantity_ref_with_context(
         if let Some(qty) = parse_filtered_tapped_this_way(&rest.to_ascii_lowercase()) {
             return Some(qty);
         }
-        if let Some(qty) = parse_filtered_put_into_graveyards_this_turn(&rest.to_ascii_lowercase()) {
+        if let Some(qty) = parse_filtered_put_into_graveyards_this_turn(&rest.to_ascii_lowercase())
+        {
             return Some(qty);
         }
         // CR 205.2a + CR 608.2c: "the number of card types the discarded card

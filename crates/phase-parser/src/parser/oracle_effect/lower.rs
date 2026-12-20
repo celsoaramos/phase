@@ -127,6 +127,15 @@ pub(super) fn definition_targets_self_source(def: &AbilityDefinition) -> bool {
     matches!(def.effect.target_filter(), Some(TargetFilter::SelfRef))
 }
 
+/// CR 608.2c: True when some instruction of an ability chain chooses a player
+/// (`Effect::Choose` over a player-valued choice) — the antecedent a following
+/// "that player" names.
+pub(super) fn definition_chooses_player(def: &AbilityDefinition) -> bool {
+    std::iter::successors(Some(def), |node| node.sub_ability.as_deref()).any(|node| {
+        matches!(&*node.effect, Effect::Choose { choice_type, .. } if choice_type.chooses_player())
+    })
+}
+
 /// CR 608.2c: True when a `QuantityExpr` is a bare reference to the
 /// immediately-preceding instruction's amount (`EventContextAmount`) — the
 /// runtime binding for the "that much" / "that many" anaphor. Used to detect a
@@ -13131,17 +13140,17 @@ pub(super) fn try_parse_bidirectional_prevent(
     };
 
     // CR 601.2c + CR 608.2c: a declared "target <X>" recipient is chosen once,
-    // when the ability is put on the stack, and both halves must be scoped to
-    // that one object. The "to" half now scopes to it (`recipient_scope: Single` hosts the
-    // shield on the chosen object), but the "by" half's `damage_source_filter`
-    // is still the bare `Typed` filter, which is not bound to the chosen object.
-    // Fail closed until the source half binds to the declared object.
-    if parse_declared_target_prefix(anaphor_tp.lower).is_ok() {
-        return Some(parsed_clause(Effect::unimplemented(
-            super::imperative::BIDIRECTIONAL_PREVENT_DECLARED_TARGET_GAP,
-            text,
-        )));
-    }
+    // when the ability is put on the stack, and both halves are scoped to that
+    // one object. The "to" half hosts its shield on the chosen object
+    // (`recipient_scope: Single`); the "by" half reads that same chosen object
+    // through `ParentTarget`, exactly as an anaphoric recipient ("that
+    // creature") does. A bare `Typed` source filter would instead match every
+    // object of the type.
+    let by_source_filter = if parse_declared_target_prefix(anaphor_tp.lower).is_ok() {
+        TargetFilter::ParentTarget
+    } else {
+        anaphor_filter
+    };
 
     // CR 615: the source-only ("by") shield — scoped to the chosen creature as
     // the damage SOURCE (target: Any, damage_source_filter: ParentTarget). A
@@ -13155,7 +13164,7 @@ pub(super) fn try_parse_bidirectional_prevent(
             target: TargetFilter::Any,
             recipient_scope: EffectScope::Single,
             scope,
-            damage_source_filter: Some(anaphor_filter),
+            damage_source_filter: Some(by_source_filter),
             prevention_duration,
         },
     );

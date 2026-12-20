@@ -101,18 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Syrix, Carrier of the Flame — "At the beginning of each end step, if a
@@ -144,7 +138,9 @@ fn syrix_end_step(raise: bool) -> (i32, bool) {
     scenario
         .add_creature_from_oracle(P0, "Syrix, Carrier of the Flame", 3, 3, SYRIX)
         .with_subtypes(vec!["Phoenix"]);
-    let dead = scenario.add_creature_to_graveyard(P0, "Dead Bear", 2, 2).id();
+    let dead = scenario
+        .add_creature_to_graveyard(P0, "Dead Bear", 2, 2)
+        .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Raise the Bear", false, RAISE)
         .with_mana_cost(free())
@@ -178,7 +174,11 @@ fn syrix_end_step(raise: bool) -> (i32, bool) {
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    assert_eq!(runner.state().phase, Phase::End, "reach guard: still in the end step");
+    assert_eq!(
+        runner.state().phase,
+        Phase::End,
+        "reach guard: still in the end step"
+    );
     (runner.state().players[1].life, saw_trigger)
 }
 
@@ -321,7 +321,10 @@ fn elder_brain_attack_with(hand: usize, text: &str) -> (usize, usize, usize) {
         let action = actions.first().cloned().expect("a legal action");
         runner.act(action).expect("act");
     }
-    assert!(saw_trigger, "reach guard: the attack trigger went on the stack");
+    assert!(
+        saw_trigger,
+        "reach guard: the attack trigger went on the stack"
+    );
     let exiled = held
         .iter()
         .filter(|id| {
@@ -348,7 +351,6 @@ fn elder_brain_exiles_the_attacked_players_hand_and_they_redraw() {
 fn elder_brain_with_an_empty_hand_draws_nothing() {
     assert_eq!(elder_brain_attack(0), (0, 0, 5));
 }
-
 
 // ---------------------------------------------------------------------------
 // Cleansing Meditation — "Destroy all enchantments. Threshold — If there are
@@ -399,7 +401,10 @@ fn cleansing_meditation(graveyard: usize) -> (Zone, Zone) {
 /// opponent's stays in their graveyard.
 #[test]
 fn cleansing_meditation_with_threshold_returns_my_enchantment() {
-    assert_eq!(cleansing_meditation(7), (Zone::Battlefield, Zone::Graveyard));
+    assert_eq!(
+        cleansing_meditation(7),
+        (Zone::Battlefield, Zone::Graveyard)
+    );
 }
 
 /// Control: no threshold — both stay destroyed.
@@ -418,7 +423,13 @@ const COMBUSTION_MAN: &str = "Whenever Combustion Man attacks, destroy target pe
 
 #[test]
 fn combustion_man_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Combustion Man", &[], &["Creature"], &["Human", "Assassin"], COMBUSTION_MAN);
+    let gaps = gaps_with_subtypes(
+        "Combustion Man",
+        &[],
+        &["Creature"],
+        &["Human", "Assassin"],
+        COMBUSTION_MAN,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -461,9 +472,12 @@ fn combustion_man(take: bool) -> (Zone, i32, bool) {
         };
         runner.act(action).expect("act");
     }
-    (runner.state().objects[&victim].zone, runner.state().players[1].life, asked)
+    (
+        runner.state().objects[&victim].zone,
+        runner.state().players[1].life,
+        asked,
+    )
 }
-
 
 /// CR 118.12a: P1 takes 4 (Combustion Man's power) and keeps the creature.
 #[test]

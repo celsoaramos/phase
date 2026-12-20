@@ -34,7 +34,8 @@ use super::oracle_ir::static_ir::StaticIr;
 use super::oracle_nom::bridge::{nom_on_lower, nom_parse_lower, split_once_on_lower};
 use super::oracle_nom::condition::{
     parse_attached_subject_target_filter, parse_inner_condition,
-    parse_opponent_who_controls_at_least_as_many, parse_you_cast_another_spell_filter_this_turn,
+    parse_opponent_who_controls_at_least_as_many, parse_paid_x_comparison,
+    parse_you_cast_another_spell_filter_this_turn,
 };
 use super::oracle_nom::duration::parse_duration;
 use super::oracle_nom::filter as nom_filter;
@@ -516,6 +517,12 @@ fn parse_replacement_line_inner(
     if let Some(def) = parse_creature_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
         return Some(def);
     }
+    // CR 614.1a + CR 614.12 + CR 601.2h: the self-referential form (Primeval
+    // Spawn): "If this creature would enter and it wasn't cast [or no mana was
+    // spent to cast it], exile it instead."
+    if let Some(def) = parse_self_enter_wasnt_cast_exile_replacement(&norm_lower, &normalized) {
+        return Some(def);
+    }
 
     // CR 614.1a + CR 120.6: Wolverine, Fierce Fighter — heal-prior-damage
     // replacement ("instead that damage is dealt, but all other damage already
@@ -915,6 +922,8 @@ fn parse_replacement_line_inner(
         || nom_primitives::scan_contains(&lower, "counter would be put on")
         || nom_primitives::scan_contains(&lower, "would put one or more counters")
         || nom_primitives::scan_contains(&lower, "would put a counter")
+        || nom_primitives::scan_at_word_boundaries(&lower, parse_actor_typed_counter_put_head)
+            .is_some()
     {
         if let Some(def) = parse_counter_replacement(&lower, &text) {
             return Some(def);
@@ -7200,6 +7209,26 @@ fn extract_enters_with_leading_if_gate(text: &str) -> (&str, EntersWithGate) {
         return (text, EntersWithGate::Absent);
     };
 
+    // CR 107.3m + CR 614.1c: "if X is N or more, it enters with …" (Apocalypse
+    // Hydra) gates the replacement on the X paid for the spell that became this
+    // permanent — the entering object's `cost_x_paid`, as the counter amount's
+    // own X reads.
+    if let Ok((body, (comparator, amount))) =
+        terminated(parse_paid_x_comparison, tag(", ")).parse(condition_text)
+    {
+        return (
+            body,
+            EntersWithGate::Parsed(GatePolarity::OnlyIf.quantity(
+                QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator,
+                QuantityExpr::Fixed {
+                    value: amount as i32,
+                },
+            )),
+        );
+    }
     // `parse_inner_condition` is self-delimiting (not `all_consuming`), so it
     // stops at the comma that separates the gate from the payload.
     let Ok((rest, condition)) = parse_inner_condition(condition_text) else {
@@ -9377,6 +9406,94 @@ fn parse_creature_enter_wasnt_cast_exile_replacement(
     )
 }
 
+/// CR 614.1a + CR 614.12 + CR 601.2h: "If this creature | ~ would enter and it
+/// wasn't cast [or no mana was spent to cast it], exile it instead." (Primeval
+/// Spawn) — a self-replacement of the card's own entry. The gate reads the
+/// ENTERING object (the replacement source itself): `CastFromZone { None }`
+/// ("it was cast", from any zone) and, for the long form, the total mana spent
+/// to cast it (`ManaSpentToCast { SelfObject }` >= 1). The exile applies unless
+/// it was cast AND mana was spent: `Not(And[cast, mana >= 1])`.
+fn parse_self_enter_wasnt_cast_exile_replacement(
+    norm_lower: &str,
+    original_text: &str,
+) -> Option<ReplacementDefinition> {
+    let apostrophe =
+        |i| alt((tag::<_, _, OracleError<'_>>("wasn't"), tag("wasn\u{2019}t"))).parse(i);
+    let (_, (_, _, _, _, _, no_mana, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("if "),
+        alt((tag("this creature"), tag("this permanent"), tag("~"))),
+        tag(" would enter"),
+        opt(tag(" the battlefield")),
+        preceded(tag(" and it "), apostrophe),
+        preceded(
+            tag(" cast"),
+            opt(alt((
+                tag(" or no mana was spent to cast it"),
+                tag(" or no mana was spent to cast ~"),
+            ))),
+        ),
+        tag(", exile it instead"),
+        opt(tag(".")),
+        multispace0,
+    ))
+    .parse(norm_lower)
+    .ok()?;
+
+    let was_cast = ReplacementCondition::CastFromZone { zone: None };
+    let cast_and_paid = if no_mana.is_some() {
+        ReplacementCondition::And {
+            conditions: vec![
+                was_cast,
+                ReplacementCondition::OnlyIfQuantity {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::ManaSpentToCast {
+                            scope: crate::types::ability::CastManaObjectScope::SelfObject,
+                            metric: crate::types::ability::CastManaSpentMetric::Total,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                    active_player_req: None,
+                },
+            ],
+        }
+    } else {
+        was_cast
+    };
+
+    let exile_self = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::ChangeZone {
+            actor: crate::types::ability::LibraryInstructionActor::Controller,
+            destination: Zone::Exile,
+            origin: None,
+            target: TargetFilter::SelfRef,
+            owner_library: false,
+            library_shuffle: Default::default(),
+            enter_transformed: false,
+            enters_under: None,
+            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            enters_attacking: false,
+            up_to: false,
+            enter_with_counters: vec![],
+            conditional_enter_with_counters: vec![],
+            face_down_profile: None,
+            enters_modified_if: None,
+        },
+    );
+
+    Some(
+        ReplacementDefinition::new(ReplacementEvent::ChangeZone)
+            .execute(exile_self)
+            .valid_card(TargetFilter::SelfRef)
+            .destination_zone(Zone::Battlefield)
+            .condition(ReplacementCondition::Not {
+                condition: Box::new(cast_and_paid),
+            })
+            .description(original_text.to_string()),
+    )
+}
+
 /// CR 611.2a + CR 614.1a + CR 614.12: the RESOLUTION-INSTALL front door for the
 /// "if a [filter] would enter and it wasn't cast, exile it instead" family
 /// ("Until end of turn, ..." — Mistcaller, Hallowed Moonlight) — the mirror
@@ -9453,7 +9570,11 @@ pub(crate) fn parse_damage_history_source(input: &str) -> Option<(&str, TargetFi
             tag::<_, _, OracleError<'_>>("this creature"),
         ),
         value(TargetFilter::SelfRef, tag("~")),
-        value(TargetFilter::AttachedTo, tag("enchanted creature")),
+        // CR 303.4b + CR 301.5a: the host of the Aura / Equipment source.
+        value(
+            TargetFilter::AttachedTo,
+            alt((tag("enchanted creature"), tag("equipped creature"))),
+        ),
         value(
             TargetFilter::Typed(TypedFilter::default().controller(ControllerRef::You)),
             alt((
@@ -11015,6 +11136,7 @@ fn parse_other_oneshot_damage_replacement(norm_lower: &str) -> Option<Effect> {
     // from the "the next time" spine below, so ordering here is for readability,
     // not for disambiguation.
     if let Some(effect) = parse_continuous_source_damage_redirect(norm_lower)
+        .or_else(|| parse_continuous_chosen_source_target_redirect(norm_lower))
         .or_else(|| parse_continuous_all_damage_redirect(norm_lower))
     {
         return Some(effect);
@@ -11866,11 +11988,24 @@ pub(crate) fn parse_planar_die_planeswalk_replacement(norm_lower: &str) -> Optio
 /// recipient is a chosen target ("target creature you control", or "any target"
 /// — Zhalfirin Crusader). The amount N is retained as a depletion-style
 /// redirection cap so only that much damage is moved to the chosen recipient.
+///
+/// CR 303.4m + CR 301.5a: the original recipient may instead be the source's
+/// attached host — "enchanted creature" / "equipped creature" (Ward of Piety) —
+/// encoded as the context-ref `recipient_object_filter: AttachedTo`, which the
+/// resolver binds to the host at resolution and hosts the shield on.
 fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effect> {
-    let (rest, (_, amount, _)) = (
+    let (rest, (_, amount, _, recipient, _)) = (
         tag::<_, _, OracleError<'_>>("the next "),
         nom_primitives::parse_number,
-        tag::<_, _, OracleError<'_>>(" damage that would be dealt to ~ this turn is dealt to "),
+        tag::<_, _, OracleError<'_>>(" damage that would be dealt to "),
+        alt((
+            value(TargetFilter::SelfRef, tag::<_, _, OracleError<'_>>("~")),
+            value(
+                TargetFilter::AttachedTo,
+                alt((tag("enchanted creature"), tag("equipped creature"))),
+            ),
+        )),
+        tag::<_, _, OracleError<'_>>(" this turn is dealt to "),
     )
         .parse(norm_lower)
         .ok()?;
@@ -11911,7 +12046,7 @@ fn parse_oneshot_next_n_damage_to_self_redirect(norm_lower: &str) -> Option<Effe
         redirect_to: Some(DamageRedirectTarget::ChosenTarget),
         redirect_amount: Some(PreventionAmount::Next(amount)),
         redirect_object_filter: Some(redirect_object_filter),
-        recipient_object_filter: Some(TargetFilter::SelfRef),
+        recipient_object_filter: Some(recipient),
         // CR 615.7: a depleting "next N damage" shield is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
     })
@@ -12110,6 +12245,69 @@ fn parse_oneshot_next_n_source_damage_redirect(norm_lower: &str) -> Option<Effec
         recipient_object_filter: None,
         // CR 614.5: a depleting "next N damage" redirection is spent as it depletes.
         redirect_lifetime: RedirectionLifetime::OneOpportunity,
+    })
+}
+
+/// CR 611.2a + CR 614.9 + CR 609.7a: the continuous redirection whose ORIGINAL
+/// recipient is a chosen TARGET and whose damage source is "a source of your
+/// choice" — "all damage that would be dealt this turn to target creature you
+/// control by a source of your choice is dealt to another target creature
+/// instead" (Kor Chant, Kor Dirge). The target recipient and the "another
+/// target" destination are the slots of Razia's next-N form
+/// ([`parse_oneshot_next_n_damage_to_target_redirect`]); the source is the
+/// chosen damage source of Harm's Way; nothing is spent (continuous, all).
+fn parse_continuous_chosen_source_target_redirect(norm_lower: &str) -> Option<Effect> {
+    let (rest, _) = tag::<_, _, OracleError<'_>>("all damage that would be dealt this turn to ")
+        .parse(norm_lower)
+        .ok()?;
+    let (rest, recipient_text) = take_until::<_, _, OracleError<'_>>(" by ")
+        .parse(rest)
+        .ok()?;
+    if tag::<_, _, OracleError<'_>>("target ")
+        .parse(recipient_text)
+        .is_err()
+    {
+        return None;
+    }
+    let (recipient_filter, leftover) = crate::parser::oracle_target::parse_target(recipient_text);
+    if !leftover.trim().is_empty() {
+        return None;
+    }
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" by ").parse(rest).ok()?;
+    let (rest, subject) = take_until::<_, _, OracleError<'_>>(" is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let source_filter = parse_chosen_damage_source_subject(subject)?;
+    let (rest, _) = tag::<_, _, OracleError<'_>>(" is dealt to ")
+        .parse(rest)
+        .ok()?;
+    let (rest, destination) = take_until::<_, _, OracleError<'_>>(" instead")
+        .parse(rest)
+        .ok()?;
+    let (_, (redirect_to, redirect_object_filter)) =
+        all_consuming(parse_next_n_redirect_destination)
+            .parse(destination)
+            .ok()?;
+    // Only a fresh chosen destination: "~" / "you" are not this card class.
+    redirect_object_filter.as_ref()?;
+    let _ = (
+        tag::<_, _, OracleError<'_>>(" instead"),
+        opt(char('.')),
+        eof,
+    )
+        .parse(rest)
+        .ok()?;
+
+    Some(Effect::CreateDamageReplacement {
+        source_filter: Some(source_filter),
+        combat_scope: None,
+        target_filter: None,
+        modification: None,
+        redirect_to: Some(redirect_to),
+        redirect_amount: None,
+        redirect_object_filter,
+        recipient_object_filter: Some(recipient_filter),
+        redirect_lifetime: RedirectionLifetime::Continuous,
     })
 }
 
@@ -16002,7 +16200,31 @@ fn parse_counter_replacement_scope_anchor(input: &str) -> OracleResult<'_, Count
             CounterScopeAnchor::EffectWorded,
             tag("an effect would put a counter on "),
         ),
+        // CR 614.1a + CR 122.6: the actor-worded form naming a counter kind,
+        // "you would put one or more +1/+1 counters on <permanent>" (Prairie
+        // Dog). The actor scope is stamped from "you would put" by the caller;
+        // the placement's cause is not restricted.
+        value(
+            CounterScopeAnchor::Bare,
+            preceded(tag("you "), parse_actor_typed_counter_put_head),
+        ),
     ))
+    .parse(input)
+}
+
+/// CR 122.6: "would put one or more <kind> counters on " / "would put a <kind>
+/// counter on " — the actor-worded counter-placement head that names a counter
+/// kind ("you would put one or more +1/+1 counters on a creature you control").
+fn parse_actor_typed_counter_put_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("would put "),
+            alt((tag("one or more "), tag("a "), tag("an "))),
+            nom_primitives::parse_counter_type_typed,
+            alt((tag(" counters on "), tag(" counter on "))),
+        ),
+    )
     .parse(input)
 }
 
@@ -16015,6 +16237,10 @@ fn parse_counter_replacement_scope_tail(input: &str) -> OracleResult<'_, ()> {
                 tag::<_, _, OracleError<'_>>(", that many"),
                 tag(", twice that many"),
                 tag(", it puts"),
+                // CR 614.1a: the actor-worded instead clause, "…, put that
+                // many plus one +1/+1 counters on it instead" (Prairie Dog).
+                tag(", put that many"),
+                tag(", put twice that many"),
             )),
         ),
     )
@@ -37329,6 +37555,52 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
                 ..
             }
         )));
+    }
+
+    /// CR 107.3m + CR 614.1c: a leading "if X is N or more" gate reads the X
+    /// paid for the spell that became the permanent (Apocalypse Hydra), and the
+    /// two-sentence line keeps both placements.
+    #[test]
+    fn paid_x_leading_gate_on_additional_enters_with() {
+        let gated = parse_replacement_line(
+            "If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .expect("the gated enters-with replacement must parse");
+        assert_eq!(
+            gated.condition,
+            Some(ReplacementCondition::OnlyIfQuantity {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::CostXPaid,
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 5 },
+                active_player_req: None,
+            })
+        );
+        let card = parse_oracle_text(
+            "This creature enters with X +1/+1 counters on it. If X is 5 or more, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+            &[],
+            &["Creature".to_string()],
+            &["Hydra".to_string()],
+        );
+        assert_eq!(card.replacements.len(), 2, "{:?}", card.replacements);
+        assert!(card.replacements[0].condition.is_none());
+        assert_eq!(card.replacements[1].condition, gated.condition);
+        assert!(
+            card.abilities
+                .iter()
+                .all(|a| a.effect.unimplemented_description().is_none()),
+            "{:?}",
+            card.abilities
+        );
+        // Control: an unreadable leading gate still fails closed.
+        assert!(parse_replacement_line(
+            "If the moon is full, it enters with an additional X +1/+1 counters on it.",
+            "Apocalypse Hydra",
+        )
+        .is_none());
     }
 
     /// CR 614.1c: an unparseable trailing gate fails closed — no replacement,

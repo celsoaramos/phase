@@ -3455,6 +3455,62 @@ fn parse_free_cast_with_flash_rider(tp: &TextPair<'_>) -> Option<Vec<StaticDefin
     Some(vec![free.description(tp.original.to_string()), flash])
 }
 
+/// CR 401.5 + CR 601.2a + CR 611.3a: "As long as the top card of your library
+/// is <quality>, you may look at it any time and you may cast|play it" (Oura,
+/// the Imitator; Chittering Illuminator) — two statics sharing ONE top-card
+/// gate: a look-at-top permission and a top-of-library cast permission, each
+/// carrying the `TopOfLibraryMatches` condition. "It" binds to the top card the
+/// condition names, so the gate is restricted to that condition shape; any
+/// other "as long as" subject is left to the single-static path.
+fn parse_gated_top_card_look_and_cast(tp: &TextPair<'_>) -> Option<Vec<StaticDefinition>> {
+    let (rest, cond_text) = preceded(
+        tag::<_, _, OracleError<'_>>("as long as "),
+        take_until(", you may look at it any time"),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (_, play_mode) = terminated(
+        preceded(
+            nom::sequence::pair(
+                tag::<_, _, OracleError<'_>>(", you may look at it any time"),
+                alt((tag(", and you may "), tag(" and you may "))),
+            ),
+            alt((
+                value(CardPlayMode::Cast, tag("cast it")),
+                value(CardPlayMode::Play, tag("play it")),
+            )),
+        ),
+        nom::sequence::pair(opt(tag(".")), eof),
+    )
+    .parse(rest)
+    .ok()?;
+    let condition = parse_static_condition(cond_text)?;
+    let StaticCondition::TopOfLibraryMatches { filter } = &condition else {
+        return None;
+    };
+    let description = tp.original.to_string();
+    let look = StaticDefinition::new(StaticMode::MayLookAtTopOfLibrary {
+        library: ControllerRef::You,
+    })
+    .affected(TargetFilter::Typed(
+        TypedFilter::default().controller(ControllerRef::You),
+    ))
+    .condition(condition.clone())
+    .description(description.clone());
+    let cast = StaticDefinition::new(StaticMode::TopOfLibraryCastPermission {
+        library: ControllerRef::You,
+        mana_spend_permission: None,
+        play_mode,
+        frequency: CastFrequency::Unlimited,
+        alt_cost: None,
+        enters_modifications: Default::default(),
+    })
+    .affected(filter.clone())
+    .condition(condition)
+    .description(description);
+    Some(vec![look, cast])
+}
+
 fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
     let stripped = strip_reminder_text(text);
     let lower = stripped.to_lowercase();
@@ -3479,6 +3535,10 @@ fn parse_static_line_multi_dispatch(text: &str) -> Vec<StaticDefinition> {
         ) {
             return vec![a, b];
         }
+    }
+
+    if let Some(defs) = parse_gated_top_card_look_and_cast(&tp) {
+        return defs;
     }
 
     // CR 601.2b + CR 601.3b: "<subject> may cast <filter> without paying their
@@ -4262,6 +4322,42 @@ pub(crate) fn parse_soulbond_paired_condition_nom(input: &str) -> OracleResult<'
     .parse(input)
 }
 
+/// CR 702.95b + CR 702.95e: "it's paired with a creature with soulbond"
+/// (Flowering Lumberknot). Pairing survives the partner losing soulbond
+/// (CR 702.95e lists every way a pair ends), so the gate is the presence of
+/// another creature in the source's pair that has soulbond now, not bare
+/// pairing.
+pub(crate) fn parse_paired_with_soulbond_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = (
+        alt((
+            tag("~ is"),
+            tag("this creature is"),
+            tag("it is"),
+            tag("it's"),
+        )),
+        tag(" paired with a creature with soulbond"),
+    )
+        .parse(input)?;
+    Ok((
+        rest,
+        StaticCondition::IsPresent {
+            filter: Some(TargetFilter::And {
+                filters: vec![
+                    TargetFilter::SourceOrPaired,
+                    TargetFilter::Typed(TypedFilter::creature().properties(vec![
+                        FilterProp::Another,
+                        FilterProp::WithKeyword {
+                            value: Keyword::Soulbond,
+                        },
+                    ])),
+                ],
+            }),
+        },
+    ))
+}
+
 /// Parse a condition clause (the text between "As long as" and the comma).
 ///
 /// Returns a typed `StaticCondition` for known patterns, or `None` if the
@@ -4374,6 +4470,10 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
 
     if matches_soulbond_paired_condition(tp.lower) {
         return Some(StaticCondition::SourceIsPaired);
+    }
+    if let Ok((_, condition)) = all_consuming(parse_paired_with_soulbond_condition).parse(tp.lower)
+    {
+        return Some(condition);
     }
 
     // Note: "you have at least N life more than your starting life total"

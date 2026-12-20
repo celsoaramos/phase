@@ -1192,6 +1192,10 @@ fn grant_source_noun_phrase(input: &str) -> OracleResult<'_, crate::types::abili
         // CR 613.1f + CR 108.3: "all <type> cards in your graveyard | all
         // graveyards" (Necrotic Ooze, Thranduil, the Elvenking).
         grant_graveyard_source,
+        // CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on
+        // them" (Rex, Cyber-Hound) — every exiled card carrying that counter,
+        // whoever owns it and whatever exiled it.
+        grant_exile_counter_source,
         // CR 613.1f: "all lands on the battlefield" (Manascape Refractor)
         // — zone is explicit in the phrase; encode it so graveyard/hand land
         // cards are excluded from the runtime provider scan.
@@ -1350,6 +1354,31 @@ fn grant_graveyard_source(input: &str) -> OracleResult<'_, TargetFilter> {
         .parse(input)
 }
 
+/// CR 613.1f + CR 122.1: "all cards in exile with <kind> counters on them" —
+/// the source set of an ability-grant-by-reference static that reads exiled
+/// cards by the counter on them (Rex, Cyber-Hound's brain counters). The set
+/// is pinned to `Zone::Exile` and to at least one counter of that kind; it is
+/// not linked to the host, so a card another effect exiled with that counter
+/// counts too, as the printed text says.
+fn grant_exile_counter_source(input: &str) -> OracleResult<'_, TargetFilter> {
+    (
+        tag("all cards in exile with "),
+        nom_primitives::parse_counter_type_typed,
+        tag(" counters on them"),
+    )
+        .map(|(_, counter, _)| {
+            TargetFilter::Typed(TypedFilter::default().properties(vec![
+                FilterProp::InZone { zone: Zone::Exile },
+                FilterProp::Counters {
+                    counters: crate::types::counter::CounterMatch::OfType(counter),
+                    comparator: Comparator::GE,
+                    count: QuantityExpr::Fixed { value: 1 },
+                },
+            ]))
+        })
+        .parse(input)
+}
+
 /// CR 108.3 + CR 109.5: the graveyard owner axis of [`grant_graveyard_source`].
 /// "your graveyard" names the graveyard of the player who controls the object
 /// with the ability (`ControllerRef::You` resolves against the recipient's
@@ -1385,6 +1414,26 @@ fn parse_isnt_a_core_type(lower: &str) -> Option<CoreType> {
     }
     nom_primitives::scan_split_at_phrase(lower, |i| predicate(i))
         .and_then(|(_, clause)| predicate(clause).ok().map(|(_, ct)| ct))
+}
+
+/// CR 205.3g + CR 205.3h: Recognize an "isn't a/an <attachment subtype>"
+/// predicate — the artifact subtypes Equipment, Fortification and Vehicle and
+/// the enchantment subtype Aura — and return the canonical subtype name.
+fn parse_isnt_an_attachment_subtype(lower: &str) -> Option<&'static str> {
+    fn subtype_word(input: &str) -> OracleResult<'_, &'static str> {
+        alt((
+            value("Equipment", tag("equipment")),
+            value("Fortification", tag("fortification")),
+            value("Vehicle", tag("vehicle")),
+            value("Aura", tag("aura")),
+        ))
+        .parse(input)
+    }
+    fn predicate(input: &str) -> OracleResult<'_, &'static str> {
+        preceded(alt((tag("isn't an "), tag("isn't a "))), subtype_word).parse(input)
+    }
+    nom_primitives::scan_split_at_phrase(lower, |i| predicate(i))
+        .and_then(|(_, clause)| predicate(clause).ok().map(|(_, st)| st))
 }
 
 /// CR 305.6 + CR 305.7 + CR 205.3i: Recognize a "gain all basic land types" /
@@ -1645,6 +1694,14 @@ pub(super) fn parse_continuous_modifications_for(
     // so the same removal works as a one-shot continuous effect on a token.
     if let Some(core_type) = parse_isnt_a_core_type(unquoted_tp.lower) {
         modifications.push(ContinuousModification::RemoveType { core_type });
+    }
+    // CR 205.3g + CR 205.3h + CR 613.1d: subtype removal — "isn't an
+    // Equipment" (Dancing Sword: "If you do, it isn't an Equipment"), the
+    // subtype twin of the core-type removal above.
+    if let Some(subtype) = parse_isnt_an_attachment_subtype(unquoted_tp.lower) {
+        modifications.push(ContinuousModification::RemoveSubtype {
+            subtype: subtype.to_string(),
+        });
     }
 
     // CR 510.1c: Aura/Equipment-style compound statics can attach the

@@ -1563,7 +1563,13 @@ pub enum ChoiceType {
     /// (CR 608.2c) governs whether this pick must exclude players already
     /// chosen by an earlier `Opponent`/`Player` choice in the same
     /// resolution — see [`PlayerChoiceDistinctness`].
+    ///
+    /// `restriction`, when present, narrows the eligible players to those
+    /// matching the embedded `PlayerFilter` (CR 102.1 + CR 608.2d): "choose
+    /// another player" excludes the chooser (`AllExcept { Controller }`),
+    /// teammates included, unlike `Opponent`.
     Player {
+        restriction: Option<Box<PlayerFilter>>,
         distinctness: PlayerChoiceDistinctness,
     },
     /// "Choose two colors" — selects two distinct mana colors.
@@ -1740,6 +1746,19 @@ impl ChoiceType {
     /// resolution.
     pub fn player() -> Self {
         Self::Player {
+            restriction: None,
+            distinctness: PlayerChoiceDistinctness::Independent,
+        }
+    }
+
+    /// "Choose another player" (CR 102.1 + CR 608.2d): any player other than
+    /// the chooser — a teammate is eligible, so this is not `Opponent`.
+    pub fn another_player() -> Self {
+        Self::Player {
+            restriction: Some(Box::new(PlayerFilter::AllExcept {
+                exclude: Box::new(PlayerFilter::Controller),
+                relation: PlayerRelation::All,
+            })),
             distinctness: PlayerChoiceDistinctness::Independent,
         }
     }
@@ -1748,6 +1767,7 @@ impl ChoiceType {
     /// must exclude players already chosen earlier in this resolution.
     pub fn player_distinct_from_prior() -> Self {
         Self::Player {
+            restriction: None,
             distinctness: PlayerChoiceDistinctness::DistinctFromPriorChoices,
         }
     }
@@ -2044,13 +2064,29 @@ impl Serialize for ChoiceType {
             // variant "Player" so existing card-data JSON stays byte-stable;
             // only emit the struct form when `distinctness` is non-default
             // (Gluntch, the Bestower's ordinal-cued picks).
-            Self::Player { distinctness } => {
-                if *distinctness == PlayerChoiceDistinctness::Independent {
+            Self::Player {
+                restriction,
+                distinctness,
+            } => {
+                let non_default_distinctness =
+                    *distinctness != PlayerChoiceDistinctness::Independent;
+                if restriction.is_none() && !non_default_distinctness {
                     serializer.serialize_unit_variant("ChoiceType", 10, "Player")
                 } else {
-                    let mut variant =
-                        serializer.serialize_struct_variant("ChoiceType", 10, "Player", 1)?;
-                    variant.serialize_field("distinctness", distinctness)?;
+                    let field_count =
+                        restriction.is_some() as usize + non_default_distinctness as usize;
+                    let mut variant = serializer.serialize_struct_variant(
+                        "ChoiceType",
+                        10,
+                        "Player",
+                        field_count,
+                    )?;
+                    if restriction.is_some() {
+                        variant.serialize_field("restriction", restriction)?;
+                    }
+                    if non_default_distinctness {
+                        variant.serialize_field("distinctness", distinctness)?;
+                    }
                     variant.end()
                 }
             }
@@ -2150,6 +2186,8 @@ impl<'de> Deserialize<'de> for ChoiceType {
                 distinctness: PlayerChoiceDistinctness,
             },
             Player {
+                #[serde(default)]
+                restriction: Option<Box<PlayerFilter>>,
                 #[serde(default)]
                 distinctness: PlayerChoiceDistinctness,
             },
@@ -2253,7 +2291,13 @@ impl<'de> Deserialize<'de> for ChoiceType {
                     restriction,
                     distinctness,
                 }),
-                ChoiceTypeData::Player { distinctness } => Ok(Self::Player { distinctness }),
+                ChoiceTypeData::Player {
+                    restriction,
+                    distinctness,
+                } => Ok(Self::Player {
+                    restriction,
+                    distinctness,
+                }),
                 ChoiceTypeData::Keyword { options, count } => Ok(Self::Keyword { options, count }),
                 ChoiceTypeData::CounterKind { options } => Ok(Self::CounterKind { options }),
             },
@@ -21052,6 +21096,10 @@ pub enum CastVariantPaid {
     /// modal (Sandman's Quicksand); the on-stack marker is stamped at cast
     /// finalize because a resolving sorcery never enters the battlefield.
     Mayhem,
+    /// CR 702.173a + CR 608.2c: Freerunning alternative cast cost was paid.
+    /// Read by "if this spell's freerunning cost was paid, … instead"
+    /// (Monastery Raid); stamped on the spell at cast finalize, like Mayhem.
+    Freerunning,
 }
 
 /// CR 601.3b + CR 702.8a: A timing permission actually used to cast a spell.
@@ -41397,6 +41445,7 @@ pub fn chosen_player_mana_production(ability: &AbilityDefinition) -> Option<&Abi
         Effect::Choose {
             chooser: ControllerRef::You,
             choice_type: ChoiceType::Player {
+                restriction: None,
                 distinctness: PlayerChoiceDistinctness::Independent,
             },
             persist: false,
@@ -43307,7 +43356,10 @@ pub enum AbilityCondition {
         /// CR 205.3m: Optional subtype constraint on the revealed card (e.g.
         /// Kenessos: "If it's a Kraken, Leviathan, Octopus, or Serpent
         /// creature card"). Evaluated against `last_revealed_ids` alongside
-        /// `card_types`.
+        /// `card_types`. Any object filter reads here; CR 201.4 + CR 201.2a: with no
+        /// `card_types`, `HasChosenName` checks the revealed card's name
+        /// against the name chosen earlier ("if that card has the chosen
+        /// name" — Dementia Sliver).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         subtype_filter: Option<Box<TargetFilter>>,
     },

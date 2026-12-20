@@ -2160,7 +2160,7 @@ fn apply_actor_default(filter: &mut TargetFilter, ctx: &mut ParseContext) {
 /// what to sacrifice; it is not part of the sacrificed-object filter. Preserve
 /// trailing relative clauses so `parse_target` can consume predicates like
 /// "that shares a card type with it".
-fn strip_sacrifice_choice_marker(target_text: &str) -> String {
+pub(super) fn strip_sacrifice_choice_marker(target_text: &str) -> String {
     let lower = target_text.to_lowercase();
 
     if let Some((_, rest)) = nom_on_lower(target_text, &lower, |input| {
@@ -2956,6 +2956,30 @@ pub(super) fn parse_targeted_action_ast(
         {
             return Some(TargetedImperativeAst::DiscardCard {
                 target: TargetFilter::ParentTarget,
+            });
+        }
+        // CR 701.9a + CR 608.2c: "discard one of them" after an instruction that
+        // put cards into the hand ("draw three cards, then discard one of them")
+        // names the cards that instruction moved: the discarding player chooses
+        // N of those cards still in their hand. The pool is the moved cards
+        // (`LastZoneChanged`), narrowed by the discard to the hand.
+        if let Ok((_, count)) = all_consuming(terminated(
+            nom_primitives::parse_number,
+            alt((
+                tag::<_, _, OracleError<'_>>(" of them"),
+                tag(" of those cards"),
+            )),
+        ))
+        .parse(after_discard.trim_end_matches(['.', ',']).trim_end())
+        {
+            return Some(TargetedImperativeAst::Discard {
+                count: QuantityExpr::Fixed {
+                    value: count as i32,
+                },
+                random: false,
+                up_to: false,
+                unless_filter: None,
+                filter: Some(TargetFilter::LastZoneChanged),
             });
         }
         let random = discard_is_random(after_discard);
@@ -6266,31 +6290,39 @@ fn try_parse_choose_counter_on_target(rest: &str) -> Option<ChooseImperativeAst>
 /// to rewrite to the discarding player, exactly as the sibling "discard their
 /// hand" path does.
 fn parse_choose_discard_rest_of_hand(text: &str, lower: &str) -> Option<TargetedImperativeAst> {
-    let (hand_owner, _) = nom_on_lower(text, lower, |input| {
-        let (input, _) = tag("choose").parse(input)?;
-        let (input, _) = opt(tag("s")).parse(input)?;
-        let (input, _) = tag(" a card in ").parse(input)?;
-        let (input, hand_owner) = alt((
-            value(PlayerScope::Controller, tag("your hand")),
-            value(PlayerScope::Target, tag("their hand")),
-            value(PlayerScope::Target, tag("his or her hand")),
-        ))
-        .parse(input)?;
+    let ((kept, hand_owner), _) = nom_on_lower(text, lower, |input| {
+        let (input, keepers) = parse_choose_hand_keepers(input)?;
         let (input, _) = tag(" and discard").parse(input)?;
         let (input, _) = opt(tag("s")).parse(input)?;
         let (input, _) = tag(" the rest").parse(input)?;
         let (input, _) = opt(tag(".")).parse(input)?;
         let (input, _) = eof.parse(input)?;
-        Ok((input, hand_owner))
+        Ok((input, keepers))
     })?;
+    let hand_size = QuantityExpr::Ref {
+        qty: QuantityRef::HandSize { player: hand_owner },
+    };
+    // CR 107.1b: the cards not kept, floored at 0 — a printed count keeps the
+    // canonical `Offset` form; a variable count ("X cards") subtracts the
+    // resolved amount.
+    let discarded = match kept {
+        QuantityExpr::Fixed { value } => QuantityExpr::Offset {
+            inner: Box::new(hand_size),
+            offset: -value,
+        },
+        kept => QuantityExpr::Sum {
+            exprs: vec![
+                hand_size,
+                QuantityExpr::Multiply {
+                    factor: -1,
+                    inner: Box::new(kept),
+                },
+            ],
+        },
+    };
     Some(TargetedImperativeAst::Discard {
         count: QuantityExpr::ClampMin {
-            inner: Box::new(QuantityExpr::Offset {
-                inner: Box::new(QuantityExpr::Ref {
-                    qty: QuantityRef::HandSize { player: hand_owner },
-                }),
-                offset: -1,
-            }),
+            inner: Box::new(discarded),
             minimum: 0,
         },
         random: false,
@@ -6298,6 +6330,36 @@ fn parse_choose_discard_rest_of_hand(text: &str, lower: &str) -> Option<Targeted
         unless_filter: None,
         filter: None,
     })
+}
+
+/// CR 701.9a + CR 107.1b: the keeper head of a "choose … in <hand> and discard
+/// the rest" instruction — "choose[s] a card" (Monomania) or "choose[s] <N|X>
+/// cards" (Breakthrough) "in your|their hand". Returns the number of cards
+/// kept and whose hand it is. Shared with the clause splitter, which keeps the
+/// "and discard the rest" tail on this head so the instruction reaches
+/// [`parse_choose_discard_rest_of_hand`] whole.
+pub(super) fn parse_choose_hand_keepers(
+    input: &str,
+) -> OracleResult<'_, (QuantityExpr, PlayerScope)> {
+    let (input, _) = tag("choose").parse(input)?;
+    let (input, _) = opt(tag("s")).parse(input)?;
+    let (input, _) = tag(" ").parse(input)?;
+    let (input, kept) = alt((
+        value(
+            QuantityExpr::Fixed { value: 1 },
+            alt((tag("a card"), tag("one card"))),
+        ),
+        terminated(nom_quantity::parse_quantity_expr_number, tag(" cards")),
+    ))
+    .parse(input)?;
+    let (input, _) = tag(" in ").parse(input)?;
+    let (input, hand_owner) = alt((
+        value(PlayerScope::Controller, tag("your hand")),
+        value(PlayerScope::Target, tag("their hand")),
+        value(PlayerScope::Target, tag("his or her hand")),
+    ))
+    .parse(input)?;
+    Ok((input, (kept, hand_owner)))
 }
 
 /// CR 608.2d (override): "a[n] <type> they control at random" — a random pick
@@ -7465,6 +7527,26 @@ fn try_parse_choose_exiled_anaphor(
     //   (oracle_target.rs). Lower to the same `FromZone { Exile, AllOwners,
     //   And { Typed, ExiledBySource } }` shape as the Koh arm so the runtime
     //   scans the shared exile zone (CR 400.1) and linkage does all scoping.
+    // CR 701.20a + CR 608.2c: the untyped "a card [they|that player] revealed
+    // this way" (Mind Spike) names exactly the cards the preceding reveal
+    // published — the chain's tracked set, the same referent as "one of those
+    // cards". A typed object keeps the reveal-choice binder's path.
+    if card_type.is_none()
+        && selection == CardSelectionMode::Chosen
+        && all_consuming((
+            opt(alt((tag::<_, _, E>(" they"), tag(" that player")))),
+            tag(" revealed this way"),
+        ))
+        .parse(rest_after)
+        .is_ok()
+    {
+        return Some(ChooseImperativeAst::FromTrackedSet {
+            count: 1,
+            chooser,
+            selection,
+            candidate_source: crate::types::ability::ZoneChoiceCandidateSource::Legacy,
+        });
+    }
     if let Ok((tail, _)) = tag::<_, _, E>(" exiled this way").parse(rest_after) {
         match card_type {
             None if tail.is_empty() => {
@@ -11289,12 +11371,6 @@ pub(crate) const PREVENT_RECIPIENT_TARGET_ROLE_GAP: &str = "prevent_damage_recip
 /// (the shared count grammar left an operand such as "plus X" unconsumed). Held on the
 /// spell route so a weaker priority cannot re-read the line with X as 0.
 pub(crate) const PREVENT_UNCONSUMED_QUANTITY_GAP: &str = "prevent_damage_unconsumed_quantity";
-
-/// Gap for a bidirectional prevent whose "to" half names a declared "target
-/// <X>" recipient; no representation scopes both halves to the one chosen
-/// object yet.
-pub(crate) const BIDIRECTIONAL_PREVENT_DECLARED_TARGET_GAP: &str =
-    "bidirectional_prevent_declared_target";
 
 /// CR 609.7 + CR 615.2: Recognize the passive source-scoped prevent wording
 /// "... that would be dealt [this turn] by target `<source>` [this turn]"
@@ -16267,6 +16343,29 @@ fn parse_any_amount_of_payment(i: &str) -> OracleResult<'_, PayResidueCost> {
 /// builder (`parse_as_enters_pay`, which requires the unscaled any-amount-life
 /// shape). `rest` is the lowercased remainder, `rest_orig` the original-case
 /// remainder for case-sensitive mana parsing.
+/// CR 118.1 + CR 608.2c: "<mana cost> for each <population>" after "pay " —
+/// the mana cost scaled by a counted population ("pay {1} for each artifact
+/// they control"). The whole remainder must be consumed (an optional final
+/// period aside): a population the "for each" grammar cannot read declines,
+/// so the clause is never paid as a bare single "{1}".
+fn parse_pay_mana_for_each(
+    rest_orig: &str,
+    ctx: &ParseContext,
+) -> Option<(AbilityCost, QuantityExpr)> {
+    let (cost, after_cost) = parse_mana_symbols(rest_orig.trim())?;
+    if cost.has_x() {
+        return None;
+    }
+    let after_lower = after_cost.to_lowercase();
+    let (population, _) = tag::<_, _, OracleError<'_>>(" for each ")
+        .parse(after_lower.as_str())
+        .ok()?;
+    let population = population.trim_end().trim_end_matches('.');
+    let scale =
+        crate::parser::oracle_quantity::parse_for_each_clause_expr_with_context(population, ctx)?;
+    Some((AbilityCost::Mana { cost }, scale))
+}
+
 pub(crate) fn parse_pay_residue_cost(rest: &str, rest_orig: &str) -> Option<PayResidueCost> {
     if let Some(cost) = parse_mana_and_life_payment(rest_orig) {
         return Some(PayResidueCost { cost, scale: None });
@@ -16399,6 +16498,17 @@ pub(super) fn parse_cost_resource_ast(
         nom_on_lower(text, lower, |input| value((), tag("pay ")).parse(input))
     {
         let rest = &lower[lower.len() - rest_orig.len()..];
+        // CR 118.1 + CR 608.2c: "pay {1} for each artifact they control"
+        // (Overencumbered) — the printed mana cost is paid once per counted
+        // object. The count goes through the shared context-aware "for each"
+        // grammar, so "they control" binds the paying player. Tried before the
+        // plain-mana residue, which would otherwise read only "{1}".
+        if let Some((cost, scale)) = parse_pay_mana_for_each(rest_orig, ctx) {
+            return Some(CostResourceImperativeAst::Pay {
+                cost,
+                scale: Some(scale),
+            });
+        }
         if let Some(PayResidueCost { cost, scale }) = parse_pay_residue_cost(rest, rest_orig) {
             return Some(CostResourceImperativeAst::Pay { cost, scale });
         }
@@ -17739,6 +17849,13 @@ fn parse_attached_set_clause_body(
         return Some(attached_set_head_clause(primary, mass, leading_multi));
     }
 
+    // Family E: a described, untargeted head object, then " and " + mass
+    // quantifier ("return enchanted creature and all Auras attached to that
+    // creature", Mark of Eviction).
+    if parse_mass_quantifier(&lower[base..]).is_err() {
+        return parse_described_head_attached_set(lower, after_verb, verb, leading_multi, ctx);
+    }
+
     // Families A / B / C′ / D: a mass quantifier opens the clause.
     let (after_quant_lower, _) = parse_mass_quantifier(&lower[base..]).ok()?;
     let after_quant = &after_verb[after_verb.len() - after_quant_lower.len()..];
@@ -17830,6 +17947,71 @@ fn parse_attached_set_clause_body(
     let mut clause = parsed_clause(effect);
     clause.multi_target = leading_multi;
     Some(clause)
+}
+
+/// CR 303.4 + CR 301.5 + CR 608.2c: family E — "<verb> <described object> and
+/// all/each <filter> attached to <it/that creature>", where the head names the
+/// object this ability's source enchants or equips ("enchanted creature",
+/// "equipped creature"). No target is announced, so the head is a described
+/// filter rather than a `TargetOnly` slot, and the attachment host is that same
+/// described object. One instruction, one population: the head object and the
+/// set attached to it, moved together.
+fn parse_described_head_attached_set(
+    lower: &str,
+    after_verb: &str,
+    verb: AttachedSetVerb,
+    leading_multi: Option<MultiTargetSpec>,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let (head, rest) = parse_target_with_ctx(after_verb, ctx);
+    if !is_source_attachee_filter(&head) {
+        return None;
+    }
+    let rest_lower = &lower[lower.len() - rest.len()..];
+    let (after_and_lower, _) = tag::<_, _, OracleError<'_>>(" and ")
+        .parse(rest_lower)
+        .ok()?;
+    let after_and = &rest[rest.len() - after_and_lower.len()..];
+    let (after_quant_lower, _) = parse_mass_quantifier(after_and_lower).ok()?;
+    let after_quant = &after_and[after_and.len() - after_quant_lower.len()..];
+    let (attachment, rest) = parse_target_with_ctx(after_quant, ctx);
+    if !attachment_phrase_admits(&after_quant[..after_quant.len() - rest.len()])
+        || !legs_admit_attachment_prop(&attachment)
+    {
+        return None;
+    }
+    let rest_lower = &lower[lower.len() - rest.len()..];
+    let (after_rel_lower, _) = parse_attachment_relation(rest_lower).ok()?;
+    let after_rel = &rest[rest.len() - after_rel_lower.len()..];
+    // The anaphor names this instruction's head; its host is the described
+    // head object, not an announced slot.
+    let (_, tail) =
+        parse_attached_set_referent(after_rel, ctx, AttachedSetRefSite::SameInstruction)?;
+    let referent = AttachmentReferent::Host {
+        filter: Box::new(head.clone()),
+    };
+    let population = TargetFilter::Or {
+        filters: vec![head, distribute_attached_set(attachment, referent)?],
+    };
+    parse_attached_set_tail(verb, tail, ctx)?;
+    let effect = attached_set_mass_effect(verb, population)?;
+    let mut clause = parsed_clause(effect);
+    clause.multi_target = leading_multi;
+    Some(clause)
+}
+
+/// CR 303.4 + CR 301.5: a described head naming the object this ability's
+/// source is attached to ("enchanted creature" / "equipped creature") — a
+/// single, determined object, so it can stand as an attachment host.
+fn is_source_attachee_filter(filter: &TargetFilter) -> bool {
+    matches!(
+        filter,
+        TargetFilter::Typed(typed)
+            if typed
+                .properties
+                .iter()
+                .any(|prop| matches!(prop, FilterProp::EnchantedBy | FilterProp::EquippedBy))
+    )
 }
 
 /// CR 701.3a: push the referent's `AttachedTo` prop onto every typed leg of an
@@ -22348,7 +22530,7 @@ fn rebind_costpaid_scope_to_recipient(expr: QuantityExpr) -> QuantityExpr {
 /// CR 122.1 + CR 608.2d: the " or remove one from it" tail of a single-counter
 /// placement — the removal leg reuses the placement's kind ("one") and object
 /// ("it").
-fn is_remove_one_from_same_object(remainder: &str) -> bool {
+pub(super) fn is_remove_one_from_same_object(remainder: &str) -> bool {
     let remainder = remainder.to_ascii_lowercase();
     let parsed = (
         tag::<_, _, OracleError<'_>>(" or remove one from "),
@@ -29656,18 +29838,19 @@ mod tests {
     }
 
     /// Whole-clause anchoring guard: near-miss clauses that share the "choose"
-    /// / "the rest" tokens must NOT be captured by the Monomania recognizer.
-    /// A bare "choose a card in their hand" (no disposal), a "discard it"
-    /// back-reference, a plain targeting clause, a "two cards" cardinality
-    /// mismatch, and the Balance-family "a number of ... they control ...
-    /// discards the rest" equalization clause all return `None`.
+    /// / "the rest" tokens must NOT be captured by the keep-and-discard
+    /// recognizer. A bare "choose a card in their hand" (no disposal), a
+    /// "discard it" back-reference, a plain targeting clause, a zone other than
+    /// the hand, and the Balance-family "a number of ... they control ...
+    /// discards the rest" equalization clause all return `None`. A count of
+    /// kept cards ("choose X cards in your hand", Breakthrough) is the class.
     #[test]
     fn parse_choose_discard_rest_of_hand_rejects_near_misses() {
         for s in [
             "choose a card in their hand",
             "choose a card in their hand and discard it",
             "choose a creature",
-            "choose two cards in their hand and discard the rest",
+            "choose two cards in their graveyard and discard the rest",
             "choose a number of lands they control equal to the number of lands controlled by the player who controls the fewest, then discards the rest",
         ] {
             assert!(
@@ -29697,6 +29880,47 @@ mod tests {
                 })
             ),
             "expected DiscardCard(ParentTarget) for 'discard it', got {result:?}"
+        );
+    }
+
+    /// CR 701.9a + CR 608.2c: "discard N of them" chooses among the cards the
+    /// preceding instruction moved, not any card in hand.
+    #[test]
+    fn parse_discard_n_of_them_reads_the_moved_cards() {
+        for (text, n) in [
+            ("discard one of them", 1),
+            ("discard two of them.", 2),
+            ("discard one of those cards", 1),
+        ] {
+            let lower = text.to_lowercase();
+            let result = parse_targeted_action_ast(text, &lower, &mut ParseContext::default());
+            assert!(
+                matches!(
+                    &result,
+                    Some(TargetedImperativeAst::Discard {
+                        count: QuantityExpr::Fixed { value },
+                        random: false,
+                        up_to: false,
+                        unless_filter: None,
+                        filter: Some(TargetFilter::LastZoneChanged),
+                    }) if *value == n
+                ),
+                "{text}: got {result:?}"
+            );
+        }
+        // Control: a plain count discard keeps the whole hand as its pool.
+        let text = "discard one card";
+        let lower = text.to_lowercase();
+        let result = parse_targeted_action_ast(text, &lower, &mut ParseContext::default());
+        assert!(
+            !matches!(
+                &result,
+                Some(TargetedImperativeAst::Discard {
+                    filter: Some(TargetFilter::LastZoneChanged),
+                    ..
+                })
+            ),
+            "got {result:?}"
         );
     }
 

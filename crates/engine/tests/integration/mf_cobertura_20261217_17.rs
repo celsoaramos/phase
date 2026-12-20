@@ -101,16 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
-
 
 // ---------------------------------------------------------------------------
 // Spirit of Resistance — "As long as you control a permanent of each color,
@@ -122,7 +118,13 @@ const SPIRIT_OF_RESISTANCE: &str = "As long as you control a permanent of each c
 #[test]
 fn spirit_of_resistance_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Spirit of Resistance", &[], &["Enchantment"], &[], SPIRIT_OF_RESISTANCE),
+        gaps_with_subtypes(
+            "Spirit of Resistance",
+            &[],
+            &["Enchantment"],
+            &[],
+            SPIRIT_OF_RESISTANCE
+        ),
         Vec::<String>::new()
     );
 }
@@ -160,7 +162,10 @@ fn spirit_life_after_burn(colors: &[engine::types::mana::ManaColor]) -> i32 {
 #[test]
 fn spirit_of_resistance_prevents_damage_with_all_five_colors() {
     use engine::types::mana::ManaColor::*;
-    assert_eq!(spirit_life_after_burn(&[White, Blue, Black, Red, Green]), 20);
+    assert_eq!(
+        spirit_life_after_burn(&[White, Blue, Black, Red, Green]),
+        20
+    );
 }
 
 /// Four colors only — the damage is dealt.
@@ -169,7 +174,6 @@ fn spirit_of_resistance_lets_damage_through_with_four_colors() {
     use engine::types::mana::ManaColor::*;
     assert_eq!(spirit_life_after_burn(&[White, Blue, Black, Red]), 17);
 }
-
 
 // ---------------------------------------------------------------------------
 // Urdnan, Dromoka Warrior — "Whenever you attack, target attacking creature
@@ -232,7 +236,10 @@ fn urdnan_grant(counters: u32) -> (bool, bool) {
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    assert!(saw_trigger, "reach guard: Urdnan's attack trigger went on the stack");
+    assert!(
+        saw_trigger,
+        "reach guard: Urdnan's attack trigger went on the stack"
+    );
     let obj = &runner.state().objects[&bear];
     (
         obj.has_keyword(&Keyword::FirstStrike),

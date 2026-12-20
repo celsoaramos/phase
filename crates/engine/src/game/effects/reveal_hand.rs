@@ -251,6 +251,14 @@ pub fn resolve(
             state.last_parent_target_missing_reason =
                 Some(ParentTargetMissingReason::RevealHandChoice);
         }
+        if chosen_by_chain_choose_from_zone {
+            // CR 701.20a + CR 608.2c: no card matched, so this reveal published
+            // an EMPTY set. Publish it: the chain's `ChooseFromZone` ("you choose
+            // one of those cards") then has nothing to choose, and a later "if
+            // they didn't reveal a card this way" reads this reveal, never an
+            // earlier instruction's set.
+            super::publish_reveal_result(state, Vec::new());
+        }
         if choice_optional && ability.sub_ability.is_some() {
             state.waiting_for = WaitingFor::RevealChoice {
                 player: chooser,

@@ -101,19 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Daredevil Dragster — "At end of combat, if this Vehicle attacked or blocked
@@ -173,17 +166,26 @@ fn dragster(role: Role, before: u32) -> (Zone, usize, u32) {
             .declare_attackers(&[(theirs, AttackTarget::Player(P0))])
             .expect("the Bear attacks");
         for _ in 0..10 {
-            if matches!(runner.state().waiting_for, WaitingFor::DeclareBlockers { .. }) {
+            if matches!(
+                runner.state().waiting_for,
+                WaitingFor::DeclareBlockers { .. }
+            ) {
                 break;
             }
-            runner.act(GameAction::PassPriority).expect("pass to blocks");
+            runner
+                .act(GameAction::PassPriority)
+                .expect("pass to blocks");
         }
         runner
             .declare_blockers(&[(dragster, theirs)])
             .expect("the Dragster blocks");
     } else {
         runner.advance_to_combat();
-        let attacker = if role == Role::Attacks { dragster } else { mine };
+        let attacker = if role == Role::Attacks {
+            dragster
+        } else {
+            mine
+        };
         runner
             .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
             .expect("attack");
@@ -197,10 +199,16 @@ fn dragster(role: Role, before: u32) -> (Zone, usize, u32) {
             continue;
         }
         let actions = engine::ai_support::legal_actions(runner.state());
-        let Some(action) = actions.first().cloned() else { break };
+        let Some(action) = actions.first().cloned() else {
+            break;
+        };
         runner.act(action).expect("act");
     }
-    assert_eq!(runner.state().phase, Phase::PostCombatMain, "reach guard: combat ended");
+    assert_eq!(
+        runner.state().phase,
+        Phase::PostCombatMain,
+        "reach guard: combat ended"
+    );
     let obj = &runner.state().objects[&dragster];
     (
         obj.zone,
@@ -246,7 +254,13 @@ const GIVE_TRAMPLE: &str = "Target creature gains trample until end of turn.";
 
 #[test]
 fn floodgate_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Floodgate", &["Defender"], &["Creature"], &["Wall"], FLOODGATE);
+    let gaps = gaps_with_subtypes(
+        "Floodgate",
+        &["Defender"],
+        &["Creature"],
+        &["Wall"],
+        FLOODGATE,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -290,7 +304,13 @@ const LEGIONS_INITIATIVE: &str = "Red creatures you control get +1/+0.\nWhite cr
 
 #[test]
 fn legions_initiative_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Legion's Initiative", &[], &["Enchantment"], &[], LEGIONS_INITIATIVE);
+    let gaps = gaps_with_subtypes(
+        "Legion's Initiative",
+        &[],
+        &["Enchantment"],
+        &[],
+        LEGIONS_INITIATIVE,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -330,10 +350,15 @@ fn legions_initiative() -> (Zone, Zone, bool) {
             continue;
         }
         let actions = engine::ai_support::legal_actions(runner.state());
-        let Some(action) = actions.first().cloned() else { break };
+        let Some(action) = actions.first().cloned() else {
+            break;
+        };
         runner.act(action).expect("act");
     }
-    assert!(saw_return, "reach guard: reached the beginning of combat with the bear back");
+    assert!(
+        saw_return,
+        "reach guard: reached the beginning of combat with the bear back"
+    );
     let obj = &runner.state().objects[&bear];
     (after_exile, obj.zone, obj.has_keyword(&Keyword::Haste))
 }
@@ -353,7 +378,13 @@ const SPHINX_OF_FORESIGHT: &str = "You may reveal this card from your opening ha
 
 #[test]
 fn sphinx_of_foresight_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Sphinx of Foresight", &["Flying"], &["Creature"], &["Sphinx"], SPHINX_OF_FORESIGHT);
+    let gaps = gaps_with_subtypes(
+        "Sphinx of Foresight",
+        &["Flying"],
+        &["Creature"],
+        &["Sphinx"],
+        SPHINX_OF_FORESIGHT,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -388,7 +419,11 @@ fn sphinx_scry_with(reveal: bool, text: &str) -> usize {
         for i in 0..12 {
             let card_id = CardId(state.next_object_id);
             let sphinx = player == PlayerId(0) && i == 0;
-            let name = if sphinx { "Sphinx of Foresight".to_string() } else { format!("Filler {i}") };
+            let name = if sphinx {
+                "Sphinx of Foresight".to_string()
+            } else {
+                format!("Filler {i}")
+            };
             let id = create_object(&mut state, card_id, player, name, Zone::Library);
             if sphinx {
                 let obj = state.objects.get_mut(&id).unwrap();
@@ -404,14 +439,24 @@ fn sphinx_scry_with(reveal: bool, text: &str) -> usize {
         match state.waiting_for.clone() {
             WaitingFor::MulliganDecision { pending, .. } => {
                 let player = pending.first().expect("a pending player").player;
-                let result = apply(&mut state, player, GameAction::MulliganDecision { choice: MulliganChoice::Keep })
-                    .expect("keep");
+                let result = apply(
+                    &mut state,
+                    player,
+                    GameAction::MulliganDecision {
+                        choice: MulliganChoice::Keep,
+                    },
+                )
+                .expect("keep");
                 state.waiting_for = result.waiting_for;
             }
             WaitingFor::OptionalEffectChoice { player, .. } => {
                 saw_offer = true;
-                let result = apply(&mut state, player, GameAction::DecideOptionalEffect { accept: reveal })
-                    .expect("answer the reveal");
+                let result = apply(
+                    &mut state,
+                    player,
+                    GameAction::DecideOptionalEffect { accept: reveal },
+                )
+                .expect("answer the reveal");
                 state.waiting_for = result.waiting_for;
             }
             WaitingFor::ScryChoice { cards, .. } => {
@@ -444,7 +489,6 @@ fn sphinx_of_foresight_not_revealed_scries_nothing() {
     assert_eq!(sphinx_first_upkeep_scry(false), 0);
 }
 
-
 // ---------------------------------------------------------------------------
 // Intrepid Adversary — "When this creature enters, you may pay {1}{W} any
 // number of times. When you pay this cost one or more times, put that many
@@ -455,7 +499,13 @@ const INTREPID_ADVERSARY: &str = "Lifelink\nWhen this creature enters, you may p
 
 #[test]
 fn intrepid_adversary_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Intrepid Adversary", &["Lifelink"], &["Creature"], &["Human", "Soldier"], INTREPID_ADVERSARY);
+    let gaps = gaps_with_subtypes(
+        "Intrepid Adversary",
+        &["Lifelink"],
+        &["Creature"],
+        &["Human", "Soldier"],
+        INTREPID_ADVERSARY,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -474,7 +524,15 @@ fn intrepid_adversary(times: Option<u32>) -> (u32, i32, usize) {
         .id();
     let bear = scenario.add_creature(P0, "My Bear", 2, 2).id();
     let mut runner = scenario.build();
-    give_mana(&mut runner, &[ManaType::White, ManaType::White, ManaType::Colorless, ManaType::Colorless]);
+    give_mana(
+        &mut runner,
+        &[
+            ManaType::White,
+            ManaType::White,
+            ManaType::Colorless,
+            ManaType::Colorless,
+        ],
+    );
     assert!(try_cast(&mut runner, adversary), "cast");
     for _ in 0..40 {
         let waiting = runner.state().waiting_for.clone();
@@ -496,9 +554,9 @@ fn intrepid_adversary(times: Option<u32>) -> (u32, i32, usize) {
             _ => actions
                 .iter()
                 .find(|a| {
-                    times.is_some_and(|t| {
-                        matches!(a, GameAction::SubmitPayAmount { amount } if *amount == t)
-                    })
+                    times.is_some_and(
+                        |t| matches!(a, GameAction::SubmitPayAmount { amount } if *amount == t),
+                    )
                 })
                 .or_else(|| actions.first())
                 .cloned()
@@ -514,7 +572,6 @@ fn intrepid_adversary(times: Option<u32>) -> (u32, i32, usize) {
     let pool = runner.state().players[0].mana_pool.total();
     (counters, power_of(&runner, bear), pool)
 }
-
 
 /// CR 107.1c: paid twice — two valor counters, the Bear is 4/4, all mana spent.
 #[test]
@@ -548,7 +605,13 @@ const BLOODTHIRSTY_ADVERSARY: &str = "Haste\nWhen this creature enters, you may 
 
 #[test]
 fn bloodthirsty_adversary_reports_only_the_copy_cast_gap() {
-    let gaps = gaps_with_subtypes("Bloodthirsty Adversary", &["Haste"], &["Creature"], &["Vampire"], BLOODTHIRSTY_ADVERSARY);
+    let gaps = gaps_with_subtypes(
+        "Bloodthirsty Adversary",
+        &["Haste"],
+        &["Creature"],
+        &["Vampire"],
+        BLOODTHIRSTY_ADVERSARY,
+    );
     assert_eq!(
         gaps,
         vec!["ResolverFeature:structural:targeted_exile_copy_casts_original".to_string()]
@@ -569,7 +632,10 @@ fn copy_cast(spell_text: &str, with_bombardment: bool) -> (Zone, i32) {
     let zap = scenario
         .add_spell_to_graveyard(P0, "Zap", true)
         .from_oracle_text(ZAP)
-        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Red], generic: 0 })
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
         .id();
     let spell = scenario
         .add_spell_to_hand(P0, "Spell", true)
@@ -582,7 +648,10 @@ fn copy_cast(spell_text: &str, with_bombardment: bool) -> (Zone, i32) {
         let waiting = runner.state().waiting_for.clone();
         let actions = engine::ai_support::legal_actions(runner.state());
         if let WaitingFor::Priority { .. } = waiting {
-            if let Some(cast) = actions.iter().find(|a| matches!(a, GameAction::CastSpell { .. })) {
+            if let Some(cast) = actions
+                .iter()
+                .find(|a| matches!(a, GameAction::CastSpell { .. }))
+            {
                 runner.act(cast.clone()).expect("cast");
                 continue;
             }
@@ -601,14 +670,23 @@ fn copy_cast(spell_text: &str, with_bombardment: bool) -> (Zone, i32) {
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    (runner.state().objects[&zap].zone, runner.state().players[1].life)
+    (
+        runner.state().objects[&zap].zone,
+        runner.state().players[1].life,
+    )
 }
 
 /// Control: Arcane Bombardment casts a COPY — 2 damage, Zap stays exiled.
 #[test]
 fn arcane_bombardment_casts_the_copy_and_keeps_the_card_exiled() {
     assert_eq!(copy_cast("You gain 1 life.", true), (Zone::Exile, 18));
-    let gaps = gaps_with_subtypes("Arcane Bombardment", &[], &["Enchantment"], &[], ARCANE_BOMBARDMENT);
+    let gaps = gaps_with_subtypes(
+        "Arcane Bombardment",
+        &[],
+        &["Enchantment"],
+        &[],
+        ARCANE_BOMBARDMENT,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -620,22 +698,37 @@ fn bloodthirsty_adversary_copy_cast_casts_the_original() {
     let mut scenario = GameScenario::new();
     scenario.at_phase(Phase::PreCombatMain);
     let adversary = scenario
-        .add_creature_to_hand_from_oracle(P0, "Bloodthirsty Adversary", 2, 2, BLOODTHIRSTY_ADVERSARY)
+        .add_creature_to_hand_from_oracle(
+            P0,
+            "Bloodthirsty Adversary",
+            2,
+            2,
+            BLOODTHIRSTY_ADVERSARY,
+        )
         .with_mana_cost(free())
         .id();
     let zap = scenario
         .add_spell_to_graveyard(P0, "Zap", true)
         .from_oracle_text(ZAP)
-        .with_mana_cost(ManaCost::Cost { shards: vec![ManaCostShard::Red], generic: 0 })
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Red],
+            generic: 0,
+        })
         .id();
     let mut runner = scenario.build();
-    give_mana(&mut runner, &[ManaType::Red, ManaType::Colorless, ManaType::Colorless]);
+    give_mana(
+        &mut runner,
+        &[ManaType::Red, ManaType::Colorless, ManaType::Colorless],
+    );
     assert!(try_cast(&mut runner, adversary), "cast");
     for _ in 0..60 {
         let waiting = runner.state().waiting_for.clone();
         let actions = engine::ai_support::legal_actions(runner.state());
         if let WaitingFor::Priority { .. } = waiting {
-            if let Some(cast) = actions.iter().find(|a| matches!(a, GameAction::CastSpell { .. })) {
+            if let Some(cast) = actions
+                .iter()
+                .find(|a| matches!(a, GameAction::CastSpell { .. }))
+            {
                 runner.act(cast.clone()).expect("cast");
                 continue;
             }
@@ -648,7 +741,11 @@ fn bloodthirsty_adversary_copy_cast_casts_the_original() {
         let action = actions
             .iter()
             .find(|a| matches!(a, GameAction::SubmitPayAmount { amount: 1 }))
-            .or_else(|| actions.iter().find(|a| format!("{a:?}").contains(&format!("{zap:?}"))))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(&format!("{zap:?}")))
+            })
             .or_else(|| actions.iter().find(|a| format!("{a:?}").contains("true")))
             .or_else(|| actions.first())
             .cloned()
@@ -674,7 +771,13 @@ const COMMAND_THE_STAGE: &str = "Create a 2/2 colorless Wizard Soldier creature 
 
 #[test]
 fn command_the_stage_has_no_coverage_gaps() {
-    let gaps = gaps_with_subtypes("Command the Stage", &[], &["Sorcery"], &[], COMMAND_THE_STAGE);
+    let gaps = gaps_with_subtypes(
+        "Command the Stage",
+        &[],
+        &["Sorcery"],
+        &[],
+        COMMAND_THE_STAGE,
+    );
     assert!(gaps.is_empty(), "{gaps:?}");
 }
 
@@ -697,9 +800,7 @@ fn command_the_stage_after(spell_text: &str) -> Zone {
     answer_prompts(&mut runner);
     let turn = runner.state().turn_number;
     for _ in 0..80 {
-        if runner.state().turn_number > turn
-            && runner.state().phase > Phase::Upkeep
-        {
+        if runner.state().turn_number > turn && runner.state().phase > Phase::Upkeep {
             break;
         }
         if let WaitingFor::Priority { .. } = runner.state().waiting_for {
@@ -707,27 +808,41 @@ fn command_the_stage_after(spell_text: &str) -> Zone {
             continue;
         }
         let actions = engine::ai_support::legal_actions(runner.state());
-        let Some(action) = actions.first().cloned() else { break };
+        let Some(action) = actions.first().cloned() else {
+            break;
+        };
         runner.act(action).expect("act");
     }
-    assert!(runner.state().turn_number > turn, "reach guard: the next turn began");
+    assert!(
+        runner.state().turn_number > turn,
+        "reach guard: the next turn began"
+    );
     runner.state().objects[&stage].zone
 }
 
 /// Noncombat damage to the opponent this turn: back to hand at the next upkeep.
 #[test]
 fn command_the_stage_returns_after_noncombat_damage() {
-    assert_eq!(command_the_stage_after("Zap deals 2 damage to each opponent."), Zone::Hand);
+    assert_eq!(
+        command_the_stage_after("Zap deals 2 damage to each opponent."),
+        Zone::Hand
+    );
 }
 
 /// Control: life LOSS is not damage — the card stays in the graveyard.
 #[test]
 fn command_the_stage_stays_after_life_loss_only() {
-    assert_eq!(command_the_stage_after("Each opponent loses 2 life."), Zone::Graveyard);
+    assert_eq!(
+        command_the_stage_after("Each opponent loses 2 life."),
+        Zone::Graveyard
+    );
 }
 
 /// Control: damage to the caster's own face is not an opponent's.
 #[test]
 fn command_the_stage_stays_when_only_you_are_dealt_damage() {
-    assert_eq!(command_the_stage_after("Zap deals 2 damage to you."), Zone::Graveyard);
+    assert_eq!(
+        command_the_stage_after("Zap deals 2 damage to you."),
+        Zone::Graveyard
+    );
 }

@@ -101,7 +101,6 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
@@ -139,7 +138,12 @@ fn manticore_damage(discard: Option<bool>) -> i32 {
                 .as_artifact_creature();
         }
         _ => {
-            scenario.add_spell_to_hand_from_oracle(P0, "Shock", true, "Shock deals 2 damage to any target.");
+            scenario.add_spell_to_hand_from_oracle(
+                P0,
+                "Shock",
+                true,
+                "Shock deals 2 damage to any target.",
+            );
         }
     }
     let mut runner = scenario.build();
@@ -171,7 +175,11 @@ fn manticore_damage(discard: Option<bool>) -> i32 {
 /// CR 205.2a: X is the number of card types of the discarded card.
 #[test]
 fn mount_velus_manticore_deals_damage_equal_to_the_discarded_cards_types() {
-    assert_eq!(manticore_damage(Some(true)), 2, "artifact creature = 2 types");
+    assert_eq!(
+        manticore_damage(Some(true)),
+        2,
+        "artifact creature = 2 types"
+    );
     assert_eq!(manticore_damage(Some(false)), 1, "instant = 1 type");
 }
 
@@ -179,7 +187,6 @@ fn mount_velus_manticore_deals_damage_equal_to_the_discarded_cards_types() {
 fn without_discarding_the_manticore_deals_no_damage() {
     assert_eq!(manticore_damage(None), 0);
 }
-
 
 // ---------------------------------------------------------------------------
 // Bane's Contingency — "Counter target spell. If that spell targets a
@@ -192,7 +199,13 @@ const BANES_CONTINGENCY: &str = "Counter target spell. If that spell targets a c
 #[test]
 fn banes_contingency_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Bane's Contingency", &[], &["Instant"], &[], BANES_CONTINGENCY),
+        gaps_with_subtypes(
+            "Bane's Contingency",
+            &[],
+            &["Instant"],
+            &[],
+            BANES_CONTINGENCY
+        ),
         Vec::<String>::new()
     );
 }
@@ -205,7 +218,10 @@ fn banes_contingency_vs_shock(at_commander: bool) -> (bool, usize, bool) {
     for n in 0..4 {
         scenario.add_card_to_library_top(P0, &format!("Library card {n}"));
     }
-    let commander = scenario.add_creature(P0, "My Commander", 3, 3).commander().id();
+    let commander = scenario
+        .add_creature(P0, "My Commander", 3, 3)
+        .commander()
+        .id();
     let other = scenario.add_creature(P0, "Plain Bear", 2, 2).id();
     let shock = scenario
         .add_spell_to_hand_from_oracle(P1, "Shock", true, "Shock deals 2 damage to any target.")
@@ -231,7 +247,10 @@ fn banes_contingency_vs_shock(at_commander: bool) -> (bool, usize, bool) {
         state.priority_player = P0;
         state.waiting_for = WaitingFor::Priority { player: P0 };
     }
-    let mut banes_commit = shock_commit.cast(banes).target_object(shock_stack_id).commit();
+    let mut banes_commit = shock_commit
+        .cast(banes)
+        .target_object(shock_stack_id)
+        .commit();
     let mut scry_asked = false;
     for _ in 0..24 {
         let waiting = banes_commit.state().waiting_for.clone();
@@ -271,14 +290,14 @@ fn banes_contingency_only_counters_when_the_spell_targets_another_creature() {
     assert_eq!(banes_contingency_vs_shock(false), (true, 0, false));
 }
 
-
 // ---------------------------------------------------------------------------
 // Nahiri, the Unforgiving — "[+1]: Until your next turn, up to one target
 // creature attacks a player each combat if able." (CR 508.1d + CR 508.1b)
 // ---------------------------------------------------------------------------
 
 const NAHIRI_THE_UNFORGIVING: &str = "Compleated ({R/W/P} can be paid with {R}, {W}, or 2 life. If life was paid, this planeswalker enters with two fewer loyalty counters.)\n[+1]: Until your next turn, up to one target creature attacks a player each combat if able.\n[+1]: Discard a card, then draw a card.\n[0]: Exile target creature or Equipment card with mana value less than Nahiri's loyalty from your graveyard. Create a token that's a copy of it. That token gains haste. Exile it at the beginning of the next end step.";
-const NAHIRI_PLUS_ONE: &str = "Until your next turn, up to one target creature attacks a player each combat if able.";
+const NAHIRI_PLUS_ONE: &str =
+    "Until your next turn, up to one target creature attacks a player each combat if able.";
 
 #[test]
 fn nahiri_the_unforgiving_has_no_coverage_gaps() {
@@ -310,7 +329,13 @@ fn nahiri_accepts(effect: bool, attack: BearAttack) -> bool {
     scenario.at_phase(Phase::PreCombatMain);
     let bear = scenario.add_creature(P1, "Opponent Bear", 2, 2).id();
     let walker = scenario
-        .add_planeswalker_from_oracle(P0, "Practice Walker", "Practice", 5, "[+1]: You gain 1 life.")
+        .add_planeswalker_from_oracle(
+            P0,
+            "Practice Walker",
+            "Practice",
+            5,
+            "[+1]: You gain 1 life.",
+        )
         .id();
     let spell = scenario
         .add_spell_to_hand_from_oracle(P0, "Nahiri Plus One", true, NAHIRI_PLUS_ONE)
@@ -355,7 +380,6 @@ fn without_nahiri_the_creature_may_attack_anything_or_nothing() {
     assert!(nahiri_accepts(false, BearAttack::Planeswalker));
     assert!(nahiri_accepts(false, BearAttack::Player));
 }
-
 
 // ---------------------------------------------------------------------------
 // O-Kagachi, Vengeful Kami — "Whenever O-Kagachi deals combat damage to a
@@ -405,7 +429,8 @@ fn o_kagachi_exiles_the_relic(opponent_attacked_last_turn: bool) -> bool {
         .declare_attackers(&[(kami, AttackTarget::Player(P1))])
         .expect("O-Kagachi attacks P1");
     for _ in 0..40 {
-        if runner.state().players[1].life < 20 && runner.state().stack.is_empty()
+        if runner.state().players[1].life < 20
+            && runner.state().stack.is_empty()
             && matches!(runner.state().waiting_for, WaitingFor::Priority { .. })
             && !format!("{:?}", runner.state().phase).contains("Damage")
         {
@@ -415,13 +440,21 @@ fn o_kagachi_exiles_the_relic(opponent_attacked_last_turn: bool) -> bool {
         let action = actions
             .iter()
             .find(|a| format!("{a:?}").contains("Object(ObjectId"))
-            .or_else(|| actions.iter().find(|a| matches!(a, GameAction::PassPriority)))
+            .or_else(|| {
+                actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::PassPriority))
+            })
             .or_else(|| actions.first())
             .cloned()
             .expect("a legal action");
         runner.act(action).expect("act");
     }
-    assert_eq!(runner.state().players[1].life, 14, "reach guard: the kami connected");
+    assert_eq!(
+        runner.state().players[1].life,
+        14,
+        "reach guard: the kami connected"
+    );
     runner.state().objects[&relic].zone == Zone::Exile
 }
 
@@ -435,7 +468,6 @@ fn o_kagachi_exiles_a_permanent_of_a_player_who_attacked_you() {
 fn o_kagachi_spares_a_player_who_did_not_attack_you() {
     assert!(!o_kagachi_exiles_the_relic(false));
 }
-
 
 // ---------------------------------------------------------------------------
 // Curse of Bounty — "Whenever enchanted player is attacked, untap all nonland
@@ -506,7 +538,9 @@ fn curse_of_bounty_relics_still_tapped() -> (bool, bool, bool) {
         if runner.waiting_for_kind() == "DeclareAttackers" {
             break;
         }
-        runner.act(GameAction::PassPriority).expect("pass to combat");
+        runner
+            .act(GameAction::PassPriority)
+            .expect("pass to combat");
     }
     runner
         .declare_attackers(&[(attacker, AttackTarget::Player(P1))])
@@ -523,7 +557,6 @@ fn curse_of_bounty_untaps_only_the_curse_controller_and_the_attackers() {
     assert_eq!(curse_of_bounty_relics_still_tapped(), (false, false, true));
 }
 
-
 // ---------------------------------------------------------------------------
 // Mariposa Military Base — "You may have this land enter tapped. If you do,
 // you get two rad counters." (CR 614.1c + CR 614.12 + CR 603.12)
@@ -534,7 +567,13 @@ const MARIPOSA_MILITARY_BASE: &str = "You may have this land enter tapped. If yo
 #[test]
 fn mariposa_military_base_has_no_coverage_gaps() {
     assert_eq!(
-        gaps_with_subtypes("Mariposa Military Base", &[], &["Land"], &[], MARIPOSA_MILITARY_BASE),
+        gaps_with_subtypes(
+            "Mariposa Military Base",
+            &[],
+            &["Land"],
+            &[],
+            MARIPOSA_MILITARY_BASE
+        ),
         Vec::<String>::new()
     );
 }
@@ -571,8 +610,8 @@ fn mariposa_enters(accept: bool) -> (bool, u32) {
     }
     assert!(asked, "reach guard: the entry choice is offered");
     let tapped = runner.state().objects[&land].tapped;
-    let rad = runner.state().players[0]
-        .player_counter(&engine::types::player::PlayerCounterKind::Rad);
+    let rad =
+        runner.state().players[0].player_counter(&engine::types::player::PlayerCounterKind::Rad);
     (tapped, rad)
 }
 

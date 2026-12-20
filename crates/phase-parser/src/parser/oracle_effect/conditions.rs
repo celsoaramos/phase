@@ -288,6 +288,23 @@ fn comma_inside_if_creature_subtype_list(lower: &str, comma_idx: usize) -> bool 
                 return true;
             }
         }
+        // CR 205.2a + CR 608.2c: "if it's an artifact, creature, enchantment,
+        // or land card" (Gate to the Aether) — the commas of a closed card-type
+        // disjunction separate its legs, not the condition from the effect body.
+        // Only a list of two or more types closed by "or" and anchored by
+        // " card" counts, so "if it's a creature, ..." still splits.
+        if let Ok((after_type, types)) = terminated(
+            nom_primitives::parse_core_type_disjunction,
+            tag::<_, _, OracleError<'_>>(" card"),
+        )
+        .parse(after_intro)
+        {
+            let type_start = lower.len() - after_intro.len();
+            let type_end = lower.len() - after_type.len();
+            if types.len() > 1 && (type_start..type_end).contains(&comma_idx) {
+                return true;
+            }
+        }
     }
     // CR 205.3m + CR 608.2c: target-anaphoric "that creature is a Mutant, Ninja,
     // or Turtle" (Turtle Van). The subtype-list commas separate disjuncts, not
@@ -2653,6 +2670,34 @@ fn parse_if_no_revealed_cards_type_conditional(text: &str) -> Option<(AbilityCon
     ))
 }
 
+/// CR 701.20a + CR 608.2c: `"If <player> didn't reveal a card this way, …"`
+/// (Mind Spike) gates a sub_ability on the preceding reveal publishing no card
+/// at all. The revealed set is the chain's tracked set, so the gate is "that set
+/// is empty" — the untyped sibling of `parse_if_no_revealed_cards_type_conditional`.
+fn parse_if_player_revealed_no_card_conditional(text: &str) -> Option<(AbilityCondition, String)> {
+    let lower = text.to_lowercase();
+    let ((), remainder) = nom_on_lower(text, &lower, |input| {
+        let (rest, _) = (
+            tag::<_, _, OracleError<'_>>("if "),
+            alt((tag("they"), tag("that player"), tag("you"))),
+            alt((tag(" didn't"), tag(" did not"))),
+            tag(" reveal a card this way"),
+        )
+            .parse(input)?;
+        Ok((rest, ()))
+    })?;
+    Some((
+        AbilityCondition::QuantityCheck {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::TrackedSetSize,
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 0 },
+        },
+        remainder_after_optional_comma(remainder).to_string(),
+    ))
+}
+
 /// CR 701.20a + CR 608.2c: `"If all cards revealed this way are <types> cards,
 /// …"` — gates a sub_ability on EVERY card the preceding reveal produced having
 /// the type (Game Preserve). The revealed set is the chain's tracked set, so
@@ -3228,6 +3273,9 @@ pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityConditio
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_no_revealed_cards_type_conditional(text) {
+        return (Some(condition), remainder);
+    }
+    if let Some((condition, remainder)) = parse_if_player_revealed_no_card_conditional(text) {
         return (Some(condition), remainder);
     }
     if let Some((condition, remainder)) = parse_if_n_or_more_returned_to_hand_conditional(text) {
@@ -4135,6 +4183,13 @@ fn parse_reflexive_object_property(input: &str) -> OracleResult<'_, FilterProp> 
         // CR 702.112b: the renowned designation (Enshrouding Mist: "If it's
         // renowned, untap it").
         value(FilterProp::Renowned, tag("renowned")),
+        // CR 708.2 + CR 708.7: face-down status (Showstopping Surprise: "Turn it
+        // face up if it's face down"). Only a face-down permanent can be turned
+        // face up, so the rider gates the turn on that status.
+        value(
+            FilterProp::FaceDown,
+            alt((tag("face down"), tag("face-down"))),
+        ),
         // CR 202.3: "mana value N or less/greater" (Consuming Ashes).
         map(
             preceded(tag("mana value "), parse_or_threshold),
@@ -5261,10 +5316,18 @@ fn strip_target_counter_threshold_gate(
     antecedent_is_target: bool,
 ) -> ComparativePtGate {
     type E<'a> = OracleError<'a>;
+    // CR 115.1 + CR 608.2c: the demonstrative may name the target's noun
+    // disjunctively when the target spans two kinds of object ("that permanent
+    // or card" for a target that is a permanent or a suspended card — Jhoira's
+    // Timebug); either way it is the one declared target.
     let Ok((rest, _)) = (
-        tag::<_, _, E>("if "),
-        alt((tag::<_, _, E>("that creature "), tag("that permanent "))),
-        tag::<_, _, E>("has "),
+        tag::<_, _, E>("if that "),
+        alt((tag::<_, _, E>("creature"), tag("permanent"))),
+        opt(preceded(
+            tag::<_, _, E>(" or "),
+            alt((tag::<_, _, E>("card"), tag("permanent"), tag("creature"))),
+        )),
+        tag::<_, _, E>(" has "),
     )
         .parse(lower)
     else {
@@ -8346,15 +8409,7 @@ fn parse_paid_x_condition_text(text: &str) -> Option<AbilityCondition> {
     let lower = text.to_ascii_lowercase();
     let (comparator, amount) = nom_parse_lower(&lower, |input| {
         all_consuming(|input| {
-            let (rest, _) = tag::<_, _, OracleError<'_>>("x is ").parse(input)?;
-            let (rest, amount) = nom_primitives::parse_number(rest)?;
-            let (rest, comparator) = alt((
-                value(Comparator::GE, tag::<_, _, OracleError<'_>>(" or more")),
-                value(Comparator::LE, tag(" or less")),
-                value(Comparator::GE, tag(" or greater")),
-                value(Comparator::LE, tag(" or fewer")),
-            ))
-            .parse(rest)?;
+            let (rest, (comparator, amount)) = nom_condition::parse_paid_x_comparison(input)?;
             let (rest, _) = opt(tag::<_, _, OracleError<'_>>(".")).parse(rest)?;
             Ok((rest, (comparator, amount)))
         })
@@ -8678,7 +8733,35 @@ fn build_instead_def(
     {
         super::rewrite_cost_paid_object_quantities_in_definition(&mut result);
     }
+    // CR 702.35a + CR 608.2c: the madness override is only owned in its plain
+    // form ("instead create X of those tokens and you gain X life"). With its
+    // own guard (Welcome to the Fold: the root's "if its toughness is 2 or less"
+    // would still gate the madness branch) or a divided amount (Avacyn's
+    // Judgment: the targets are announced for the base split, not for X) the
+    // branch would run wrong, so the clause stays an honest gap.
+    if matches!(
+        &condition_inner_variant(&result),
+        Some(CastVariantPaid::Madness | CastVariantPaid::Freerunning)
+    ) && (result.distribute.is_some()
+        || result
+            .sub_ability
+            .as_ref()
+            .is_some_and(|sub| sub.condition.is_some()))
+    {
+        return InsteadLowering::ConditionUnlowerable;
+    }
     InsteadLowering::Branch(Box::new(result))
+}
+
+/// The cast variant a `ConditionInstead { CastVariantPaid }` override reads.
+fn condition_inner_variant(def: &AbilityDefinition) -> Option<CastVariantPaid> {
+    match def.condition.as_ref()? {
+        AbilityCondition::ConditionInstead { inner } => match inner.as_ref() {
+            AbilityCondition::CastVariantPaid { variant, .. } => Some(*variant),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// CR 614.15: an "instead" marker replaces "part or all" of the ability's effect,
@@ -10542,7 +10625,16 @@ fn parse_cast_variant_cost_paid_condition(lower: &str) -> Option<AbilityConditio
     CAST_VARIANT_COST_PAID_PHRASES
         .iter()
         .filter(|&&(_, variant)| {
-            matches!(variant, CastVariantPaid::Emerge | CastVariantPaid::Mayhem)
+            // CR 702.35a: madness joins the same generic route ("If this
+            // spell's madness cost was paid, instead …" — From Under the
+            // Floorboards); the stamp is written on the spell at cast time.
+            matches!(
+                variant,
+                CastVariantPaid::Emerge
+                    | CastVariantPaid::Mayhem
+                    | CastVariantPaid::Madness
+                    | CastVariantPaid::Freerunning
+            )
         })
         .find_map(|&(phrase, variant)| {
             let (rest, _) = tag::<_, _, OracleError<'_>>(phrase).parse(input).ok()?;
@@ -10711,6 +10803,34 @@ fn keyword_presence_kind(keyword: &Keyword) -> Option<crate::types::keywords::Ke
     keyword.kind_identifies_ability().then(|| keyword.kind())
 }
 
+/// CR 702.1 + CR 702.84a: the keyword kind a pronoun keyword check names ("it
+/// has flying", "it has unearth"). A parameterized keyword named without its
+/// cost ("unearth") does not parse as a concrete `Keyword`, so the kind-level
+/// keyword vocabulary (`parse_leading_keyword_match`) is the fallback; the
+/// whole phrase must be the keyword.
+fn pronoun_keyword_presence_kind(
+    keyword_text: &str,
+) -> Option<crate::types::keywords::KeywordKind> {
+    let text = keyword_text.trim();
+    let Ok(keyword) = text.parse::<Keyword>();
+    // A keyword that parses concretely answers on its own; only a
+    // parameterized keyword named without its parameter ("unearth") falls back
+    // to the kind-level vocabulary.
+    if !matches!(keyword, Keyword::Unknown(_)) {
+        return keyword_presence_kind(&keyword);
+    }
+    let (matched, len) = crate::types::text_grammar::parse_leading_keyword_match(text)?;
+    if len != text.len() {
+        return None;
+    }
+    match matched {
+        crate::types::text_grammar::KeywordMatch::Kind(kind) => Some(kind),
+        crate::types::text_grammar::KeywordMatch::Concrete(keyword) => {
+            keyword_presence_kind(&keyword)
+        }
+    }
+}
+
 pub(super) fn try_nom_condition_as_ability_condition(
     text: &str,
     ctx: &mut ParseContext,
@@ -10867,6 +10987,27 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
 
     let lower = text.to_lowercase();
 
+    // CR 201.4 + CR 201.2a + CR 608.2c: "that card has the chosen name" — the card just
+    // revealed matches the name chosen earlier in the same ability (Dementia
+    // Sliver, Cursed Scroll, Mise).
+    if let Ok((rest, _)) = (
+        alt((tag::<_, _, OracleError<'_>>("that card"), tag("it"))),
+        tag(" has the chosen name"),
+    )
+        .parse(lower.as_str())
+    {
+        if rest.trim().is_empty() {
+            // The referent is the revealed card, not a target: the condition
+            // reads `last_revealed_ids` through `RevealedHasCardType`, with no
+            // card-type constraint and the chosen-name filter.
+            return Some(AbilityCondition::RevealedHasCardType {
+                card_types: vec![],
+                additional_filter: None,
+                subtype_filter: Some(Box::new(TargetFilter::HasChosenName)),
+            });
+        }
+    }
+
     if let Some(condition) = parse_you_controlled_parent_target_condition(lower.as_str()) {
         return Some(condition);
     }
@@ -10941,6 +11082,10 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
         return Some(condition);
     }
 
+    if let Some(condition) = parse_counters_put_this_way_condition(lower.as_str()) {
+        return Some(condition);
+    }
+
     // CR 120.3 + CR 608.2c: "a Dragon is dealt damage this way" — the plain-damage
     // channel of the "this way" back-reference, tried immediately after its more
     // specific `excess` sibling above (the `excess` token stops this arm's verb
@@ -10999,11 +11144,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     ))
     .parse(lower.as_str())
     {
-        let keyword: Keyword = keyword_text
-            .trim()
-            .parse()
-            .unwrap_or(Keyword::Unknown(String::new()));
-        if let Some(value) = keyword_presence_kind(&keyword) {
+        if let Some(value) = pronoun_keyword_presence_kind(keyword_text) {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
                     properties: vec![FilterProp::WithoutKeywordKind { value }],
@@ -11595,11 +11736,7 @@ fn try_unrouted_nom_condition_tail(text: &str, ctx: &mut ParseContext) -> Option
     // Disjoint prefix from the negative arm, so ordering between them is
     // irrelevant.
     if let Ok((keyword_text, _)) = tag::<_, _, OracleError<'_>>("it has ").parse(lower.as_str()) {
-        let keyword: Keyword = keyword_text
-            .trim()
-            .parse()
-            .unwrap_or(Keyword::Unknown(String::new()));
-        if let Some(value) = keyword_presence_kind(&keyword) {
+        if let Some(value) = pronoun_keyword_presence_kind(keyword_text) {
             return Some(referent_condition(
                 TargetFilter::Typed(TypedFilter {
                     properties: vec![FilterProp::HasKeywordKind { value }],
@@ -12377,6 +12514,50 @@ fn parse_counters_removed_this_way_condition(lower: &str) -> Option<AbilityCondi
     })
 }
 
+/// CR 608.2c + CR 122.1: "you put N or more [kind] counters on <objects> this
+/// way" gates the next instruction on how many counters the preceding
+/// counter-placing instruction actually put (Guinan, Ancient Advisor: "Put a
+/// +1/+1 counter on each creature you control that entered this turn. If you
+/// put two or more +1/+1 counters on creatures this way, draw a card."). The
+/// count is the placed total, replacement effects included, read from the same
+/// `PreviousEffectAmount` channel; the object phrase only names the preceding
+/// instruction's population. `all_consuming`, so it cannot partially consume
+/// another "this way" anaphor.
+fn parse_counters_put_this_way_condition(lower: &str) -> Option<AbilityCondition> {
+    let threshold = alt((
+        value(1, tag::<_, _, OracleError<'_>>("one or more ")),
+        terminated(nom_primitives::parse_number, tag(" or more "))
+            .map(|n| i32::try_from(n).unwrap_or(i32::MAX)),
+    ));
+    let counters = alt((tag("counters"), tag("counter")));
+    let objects = alt((
+        tag("creatures you control"),
+        tag("creatures"),
+        tag("permanents you control"),
+        tag("permanents"),
+        tag("them"),
+    ));
+    let (_, (_, rhs, _, _, _, _, _)) = all_consuming((
+        tag::<_, _, OracleError<'_>>("you put "),
+        threshold,
+        opt(terminated(
+            nom_primitives::parse_counter_type_typed,
+            tag(" "),
+        )),
+        counters,
+        tag(" on "),
+        objects,
+        tag(" this way"),
+    ))
+    .parse(lower)
+    .ok()?;
+    Some(AbilityCondition::PreviousEffectAmount {
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed { value: rhs },
+        channel: DamageChannel::Total,
+    })
+}
+
 /// CR 120.10: "[subject] is dealt excess damage this way" (active, Fight class —
 /// e.g. The Last Agni Kai) or "excess damage was dealt [to subject] this way"
 /// (passive, DealDamage class — e.g. Torch the Witness, Orbital Plunge). Both
@@ -12887,8 +13068,7 @@ fn parse_zone_change_object_matches_filter_condition(lower: &str) -> Option<Abil
 /// `try_unrouted_nom_condition_tail`, with the same referent binding.
 fn parse_trailing_pronoun_has_keyword_condition(lower: &str) -> Option<AbilityCondition> {
     let (keyword_text, _) = tag::<_, _, OracleError<'_>>("it has ").parse(lower).ok()?;
-    let keyword: Keyword = keyword_text.trim().parse().ok()?;
-    let value = keyword_presence_kind(&keyword)?;
+    let value = pronoun_keyword_presence_kind(keyword_text)?;
     Some(referent_condition(
         TargetFilter::Typed(TypedFilter {
             properties: vec![FilterProp::HasKeywordKind { value }],

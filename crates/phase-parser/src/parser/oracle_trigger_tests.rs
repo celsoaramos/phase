@@ -26987,6 +26987,40 @@ fn trigger_you_tap_opponent_creature() {
     ));
 }
 
+/// CR 701.26a + CR 603.2c: the plural "one or more untapped creatures your
+/// opponents control" is the same tap trigger, grouped per simultaneous batch;
+/// the singular stays per tap.
+#[test]
+fn trigger_you_tap_one_or_more_opponent_creatures_groups_the_batch() {
+    let plural = parse_trigger_line(
+        "Whenever you tap one or more untapped creatures your opponents control, draw a card.",
+        "Sharae of Numbing Depths",
+    );
+    assert_eq!(plural.mode, TriggerMode::Taps);
+    assert!(plural.batched, "one or more groups the batch");
+    assert!(matches!(
+        plural.valid_card,
+        Some(TargetFilter::Typed(TypedFilter {
+            controller: Some(ControllerRef::Opponent),
+            ..
+        }))
+    ));
+    let singular = parse_trigger_line(
+        "Whenever you tap an untapped creature an opponent controls, you gain 1 life.",
+        "Hylda of the Icy Crown",
+    );
+    assert!(!singular.batched, "the singular fires per tap");
+    let own = parse_trigger_line(
+        "Whenever you tap one or more untapped creatures you control, draw a card.",
+        "Sharae of Numbing Depths",
+    );
+    assert_ne!(
+        own.mode,
+        TriggerMode::Taps,
+        "only opponents' creatures are this trigger"
+    );
+}
+
 // ── Work Item 6: Expend Triggers ──────────────────────────────
 
 #[test]
@@ -35778,18 +35812,16 @@ fn cross_subject_state_change_or_not_split() {
     );
     assert_eq!(triggers.len(), 1);
     // Positive reach-guard. `len() == 1` alone is weak: a line that never reached the
-    // cross-subject gate at all would also yield one trigger. Donna Noble is honestly
-    // `Unknown` today, and the payload is the discriminator — it must still carry the
-    // WHOLE cross-subject condition, "is dealt damage" included. Widening that gate
-    // splits the line and truncates the payload to the bare subject, so this assertion
-    // proves the input reached the gate and was declined intact.
-    match &triggers[0].mode {
-        TriggerMode::Unknown(payload) => assert!(
-            payload.contains("or a creature it's paired with is dealt damage"),
-            "the whole cross-subject condition must survive unsplit, got {payload:?}"
-        ),
-        other => panic!("expected the cross-subject line to stay Unknown, got {other:?}"),
-    }
+    // cross-subject gate at all would also yield one trigger. The subject disjunction
+    // stays ONE damage-received trigger whose subject is the source or its soulbond
+    // partner (CR 702.95b) — splitting it would strand a bare "Whenever ~" husk.
+    assert_eq!(triggers[0].mode, TriggerMode::DamageReceived);
+    assert_eq!(
+        triggers[0].valid_card,
+        Some(TargetFilter::Or {
+            filters: vec![TargetFilter::SelfRef, TargetFilter::SourceOrPaired],
+        })
+    );
 
     let triggers = parse_trigger_lines(
         "Whenever this token or a Gamer you control becomes tapped, remove an hour counter from this token.",
@@ -43994,6 +44026,51 @@ fn didnt_attack_with_a_creature_intervening_if_hoists_as_zero_attack_tally() {
     }
 }
 
+/// CR 603.4 + CR 601.1a + CR 305.1: "if you didn't play a card from exile this
+/// turn" is a precise intervening-if: no land played from that zone and no spell
+/// cast from it this turn.
+#[test]
+fn didnt_play_a_card_from_a_zone_intervening_if_hoists_as_zero_play_tallies() {
+    let text = "At the beginning of your end step, if you didn't play a card from exile this turn, create a tapped Powerstone token.";
+    let def = parse_trigger_line(text, "Test Card");
+    let Some(TriggerCondition::And { conditions }) = &def.condition else {
+        panic!("the guard must hoist for {text:?}: {:?}", def.condition);
+    };
+    assert!(
+        matches!(
+            conditions.as_slice(),
+            [
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::LandsPlayedThisTurn {
+                            from_zones: Some(zones),
+                            ..
+                        },
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed { value: 0 },
+                },
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::SpellsCast {
+                            filter: Some(_),
+                            ..
+                        },
+                    },
+                    comparator: Comparator::EQ,
+                    rhs: QuantityExpr::Fixed { value: 0 },
+                },
+            ] if zones.as_slice() == [Zone::Exile]
+        ),
+        "both play tallies must be zero for {text:?}: {conditions:?}"
+    );
+    let exec = def.execute.as_deref().expect("trigger execute body");
+    assert!(
+        !matches!(&*exec.effect, Effect::Unimplemented { .. }),
+        "the effect body must survive the hoist for {text:?}"
+    );
+}
+
 /// CR 603.4 + CR 608.2c: a LEADING guard has no earlier instruction to refer to.
 /// When the effect parser lowers it to a prior-instruction back-reference
 /// ("if you didn't" -> not-performed, "if it's a creature" -> revealed card type)
@@ -44001,7 +44078,7 @@ fn didnt_attack_with_a_creature_intervening_if_hoists_as_zero_attack_tally() {
 /// keeping a condition that can never be evaluated meaningfully.
 #[test]
 fn unhoistable_leading_guard_lowered_to_a_back_reference_fails_closed() {
-    let text = "At the beginning of your end step, if you didn't play a card from exile this turn, create a tapped Powerstone token.";
+    let text = "At the beginning of your end step, if you didn't play a card from the top of your library this turn, create a tapped Powerstone token.";
     let def = parse_trigger_line(text, "Test Card");
     assert_eq!(def.condition, None, "nothing was hoisted for {text:?}");
     let exec = def.execute.as_deref().expect("trigger execute body");

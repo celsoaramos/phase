@@ -2347,6 +2347,16 @@ fn parse_target_with_referent<'a>(
     if let Ok((rest_lower, _)) =
         tag::<_, _, OracleError<'_>>("each of those ").parse(lower.as_str())
     {
+        // CR 608.2c + CR 702: "each of those cards that has <keyword>" — the
+        // tracked set narrowed to its members with the keyword (Ecstatic Beauty).
+        if let Some((filter, rest)) =
+            alt((tag::<_, _, OracleError<'_>>("cards"), tag("permanents")))
+                .parse(rest_lower)
+                .ok()
+                .and_then(|(after, _)| tracked_set_keyword_narrowing(after))
+        {
+            return (filter, &text[lower.len() - rest.len()..], syntax);
+        }
         let phrase_start = lower.len() - rest_lower.len();
         let phrase = &text[phrase_start..];
         // CR 608.2c: A trailing predicate on a bare-noun anaphor ("each of those
@@ -9826,6 +9836,31 @@ fn parse_mana_value_suffix_with_referent(
                 .filter(|(after, _)| after.trim().is_empty())
                 .map(|(_, qty)| QuantityExpr::Ref { qty })
                 .or_else(|| {
+                    // CR 608.2c + CR 202.3: "equal to that number" / "equal to
+                    // the number" names the number chosen by an earlier
+                    // instruction of this resolution ("Choose a number. Destroy
+                    // all ... with mana value equal to that number"). CR 608.2d:
+                    // the controller makes that choice while the spell resolves,
+                    // and the answer is recorded on the chooser for the rest of
+                    // the resolution, so the anaphor reads the controller's
+                    // chosen number rather than a number persisted on an object.
+                    // The bare anaphor must be the whole phrase, so "the number
+                    // of ..." still reaches the count grammar below.
+                    value(
+                        QuantityRef::PlayerChosenNumber {
+                            player: crate::types::ability::PlayerScope::Controller,
+                        },
+                        alt((
+                            tag::<_, _, OracleError<'_>>("that number"),
+                            tag("the number"),
+                        )),
+                    )
+                    .parse(phrase)
+                    .ok()
+                    .filter(|(after, _)| after.is_empty())
+                    .map(|(_, qty)| QuantityExpr::Ref { qty })
+                })
+                .or_else(|| {
                     crate::parser::oracle_quantity::parse_cda_quantity_with_context(
                         phrase,
                         &mut ctx.clone_player_antecedents(),
@@ -14842,6 +14877,34 @@ pub(crate) fn continues_target_noun_phrase(remainder: &str) -> bool {
     ))
     .parse(lower.as_str());
     continuation.is_ok()
+}
+
+/// CR 608.2c + CR 702: "<tracked-set anaphor> that ha(s|ve) <keyword>" narrows
+/// the tracked set to its members with that keyword ability (Ecstatic Beauty:
+/// "Put four time counters on each of those cards that has suspend"). Returns
+/// the narrowed filter and the remainder after the keyword.
+fn tracked_set_keyword_narrowing(rest: &str) -> Option<(TargetFilter, &str)> {
+    let (after_that, _) = alt((
+        tag::<_, _, OracleError<'_>>(" that has "),
+        tag(" that have "),
+    ))
+    .parse(rest)
+    .ok()?;
+    let (keyword_match, keyword_len) = parse_leading_keyword_match(after_that)?;
+    let prop = match keyword_match {
+        KeywordMatch::Concrete(keyword) => FilterProp::WithKeyword { value: keyword },
+        KeywordMatch::Kind(kind) => FilterProp::HasKeywordKind { value: kind },
+    };
+    Some((
+        TargetFilter::TrackedSetFiltered {
+            id: TrackedSetId(0),
+            filter: Box::new(TargetFilter::Typed(
+                TypedFilter::default().properties(vec![prop]),
+            )),
+            caused_by: None,
+        },
+        &after_that[keyword_len..],
+    ))
 }
 
 pub(crate) fn parse_demonstrative_player_possessive(

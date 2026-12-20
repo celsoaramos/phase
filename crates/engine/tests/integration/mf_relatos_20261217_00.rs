@@ -3,13 +3,13 @@
 use engine::game::combat::AttackTarget;
 use engine::game::layers::evaluate_layers;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
-use engine::types::ability::TargetRef;
-use engine::types::mana::ManaCost;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::ManaColor;
+use engine::types::mana::ManaCost;
 use engine::types::phase::Phase;
 
 const TETSUO: &str = "Whenever Tetsuo attacks, if it's equipped, choose one —\n• Tetsuo deals damage equal to the greatest mana value among Equipment attached to it to any target.\n• You may cast an instant or sorcery spell from your hand with mana value less than or equal to the greatest mana value among Equipment attached to Tetsuo without paying its mana cost.";
@@ -23,7 +23,10 @@ fn make_loose_equipment(runner: &mut GameRunner, eq: ObjectId, mv: u32) {
     obj.toughness = None;
     obj.base_power = None;
     obj.base_toughness = None;
-    obj.mana_cost = ManaCost::Cost { shards: vec![], generic: mv };
+    obj.mana_cost = ManaCost::Cost {
+        shards: vec![],
+        generic: mv,
+    };
 }
 
 fn make_equipment(runner: &mut GameRunner, eq: ObjectId, host: ObjectId, mv: u32) {
@@ -95,7 +98,10 @@ fn tetsuo_equipped_attack_trigger_deals_equipment_mana_value() {
     }
     assert!(chose_mode, "o gatilho do Tetsuo equipado pede o modo");
     let wall = &runner.state().objects[&blocker];
-    assert_eq!(wall.damage_marked, 4, "4 = valor de mana do Equipamento anexado");
+    assert_eq!(
+        wall.damage_marked, 4,
+        "4 = valor de mana do Equipamento anexado"
+    );
 }
 
 /// Sem Equipamento anexado o gatilho não dispara (condição de "if").
@@ -112,7 +118,10 @@ fn tetsuo_unequipped_attack_does_not_trigger() {
         .declare_attackers(&[(tetsuo, AttackTarget::Player(P1))])
         .expect("atacar");
     assert!(
-        !matches!(runner.state().waiting_for, WaitingFor::AbilityModeChoice { .. }),
+        !matches!(
+            runner.state().waiting_for,
+            WaitingFor::AbilityModeChoice { .. }
+        ),
         "sem Equipamento, nada de modo"
     );
     assert!(runner.state().stack.is_empty());

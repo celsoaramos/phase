@@ -6006,6 +6006,25 @@ pub(crate) fn parse_ge_threshold(input: &str) -> OracleResult<'_, u32> {
 /// `parse_there_are_conditions` ("there are fewer than six creature cards in
 /// your graveyard"), and `parse_strict_n_counters` ("has fewer than three
 /// +1/+1 counters on it" / "has more than two +1/+1 counters on it").
+/// CR 107.3a + CR 107.3m: "x is N or more" / "or less" / "or greater" / "or
+/// fewer" — a comparison of the X chosen for the spell (and, CR 107.3m, the
+/// X of the spell that became this permanent, read by its own enters-the-
+/// battlefield replacement). Returns the comparator and N; the caller owns the
+/// quantity it compares (`QuantityRef::CostXPaid`). Not `all_consuming`: the
+/// caller decides what may follow.
+pub(crate) fn parse_paid_x_comparison(input: &str) -> OracleResult<'_, (Comparator, u32)> {
+    let (rest, _) = tag("x is ").parse(input)?;
+    let (rest, amount) = parse_number(rest)?;
+    let (rest, comparator) = alt((
+        value(Comparator::GE, tag(" or more")),
+        value(Comparator::LE, tag(" or less")),
+        value(Comparator::GE, tag(" or greater")),
+        value(Comparator::LE, tag(" or fewer")),
+    ))
+    .parse(rest)?;
+    Ok((rest, (comparator, amount)))
+}
+
 pub(crate) fn parse_strict_comparator_prefix(input: &str) -> OracleResult<'_, Comparator> {
     alt((
         value(Comparator::LT, tag("fewer than ")),
@@ -8217,7 +8236,10 @@ fn parse_source_in_zone_condition(input: &str) -> OracleResult<'_, StaticConditi
     // CR 122.1 + CR 113.6b: "this card is exiled with an egg counter on it"
     // (Darigaaz Reincarnated, All Hallow's Eve) — the exile zone gate plus a
     // counter on the source.
-    let (rest, with_counter) = if !negated && first == Zone::Exile && matches!(condition, StaticCondition::SourceInZone { .. }) {
+    let (rest, with_counter) = if !negated
+        && first == Zone::Exile
+        && matches!(condition, StaticCondition::SourceInZone { .. })
+    {
         opt(delimited(
             (tag(" with "), alt((tag("an "), tag("a ")))),
             super::primitives::parse_counter_type_typed,
@@ -11523,6 +11545,9 @@ fn parse_you_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     }
 
     let (rest, _) = (tag("you "), parse_didnt, tag(" ")).parse(input)?;
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("play a card ").parse(rest) {
+        return parse_no_card_played_from_zone_this_turn(rest);
+    }
     if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("cast ").parse(rest) {
         let (rest, filter) = parse_one_spell_this_turn_filter(rest)?;
         return Ok((
@@ -11594,6 +11619,44 @@ fn parse_you_didnt_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
         ),
     ))
     .parse(rest)
+}
+
+/// CR 601.1a + CR 305.1: "[you didn't play a card] from <zone> this turn".
+/// Playing a card is playing it as a land or casting it as a spell, so the
+/// absence is both halves at zero: no land played from that zone (the
+/// per-zone land-play history) and no spell cast from it (the spell-cast
+/// history with the same origin qualifier). Visions of Phyrexia's end-step
+/// gate.
+fn parse_no_card_played_from_zone_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
+    let fail = || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Fail));
+    let (props, consumed) = parse_spell_history_origin_props(input).ok_or_else(fail)?;
+    let (rest, _) = tag(" this turn").parse(&input[consumed..])?;
+    let spell_filter = TargetFilter::Typed(TypedFilter::default().properties(props));
+    let land_zones = target_filter_origin_zones(&spell_filter).ok_or_else(fail)?;
+    Ok((
+        rest,
+        StaticCondition::And {
+            conditions: vec![
+                make_quantity_comparison(
+                    QuantityRef::LandsPlayedThisTurn {
+                        player: PlayerScope::Controller,
+                        from_zones: Some(land_zones),
+                    },
+                    Comparator::EQ,
+                    0,
+                ),
+                make_quantity_comparison(
+                    QuantityRef::SpellsCast {
+                        scope: CountScope::Controller,
+                        filter: Some(spell_filter),
+                        window: TurnWindow::ThisTurn,
+                    },
+                    Comparator::EQ,
+                    0,
+                ),
+            ],
+        },
+    ))
 }
 
 /// CR 508.1a + CR 611.3a: "<source> attacked this turn" — the source object was
@@ -14504,18 +14567,27 @@ pub fn parse_you_draw_this_way_condition(input: &str) -> OracleResult<'_, Abilit
 /// without a library search). Reads the performed-action snapshot the chain carries, the same
 /// `PlayerActionKind::SearchedLibrary` that "each player who searched their library this way"
 /// reads from the per-resolution ledger.
+///
+/// The third-person "they search their library this way" (Auditore Ambush: "Target player
+/// searches their library and/or graveyard …. If they search their library this way, they
+/// shuffle.") names the one searching player of that chain, so it reads whether any player
+/// searched a library in this chain (`PlayerRelation::All`): only "they" searched.
 pub fn parse_you_search_library_this_way_condition(
     input: &str,
 ) -> OracleResult<'_, AbilityCondition> {
-    map(
-        crate::parser::oracle_quantity::parse_you_action_this_way,
-        |action| AbilityCondition::ScopedPlayerMatches {
-            filter: PlayerFilter::PerformedActionThisWay {
-                relation: PlayerRelation::Controller,
-                action,
-            },
-        },
-    )
+    alt((
+        map(
+            crate::parser::oracle_quantity::parse_you_action_this_way,
+            |action| (PlayerRelation::Controller, action),
+        ),
+        value(
+            (PlayerRelation::All, PlayerActionKind::SearchedLibrary),
+            tag("they search their library this way"),
+        ),
+    ))
+    .map(|(relation, action)| AbilityCondition::ScopedPlayerMatches {
+        filter: PlayerFilter::PerformedActionThisWay { relation, action },
+    })
     .parse(input)
 }
 
@@ -24373,6 +24445,43 @@ mod tests {
     // -- "you didn't" negated event patterns --
 
     #[test]
+    fn you_didnt_play_a_card_from_exile_this_turn_checks_lands_and_spells() {
+        let (rest, c) =
+            parse_inner_condition("you didn't play a card from exile this turn").unwrap();
+        assert_eq!(rest, "");
+        let StaticCondition::And { conditions } = c else {
+            panic!("expected And, got {c:?}");
+        };
+        assert!(matches!(
+            &conditions[0],
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::LandsPlayedThisTurn {
+                        from_zones: Some(zones),
+                        ..
+                    }
+                },
+                comparator: Comparator::EQ,
+                ..
+            } if zones == &vec![Zone::Exile]
+        ));
+        assert!(matches!(
+            &conditions[1],
+            StaticCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::SpellsCast {
+                        filter: Some(TargetFilter::Typed(typed)),
+                        window: TurnWindow::ThisTurn,
+                        ..
+                    }
+                },
+                comparator: Comparator::EQ,
+                ..
+            } if typed.properties == vec![FilterProp::InZone { zone: Zone::Exile }]
+        ));
+    }
+
+    #[test]
     fn test_you_didnt_cast_a_spell_this_turn() {
         let (rest, c) = parse_inner_condition("you didn't cast a spell this turn").unwrap();
         assert_eq!(rest, "");
@@ -29023,8 +29132,9 @@ mod tests {
         );
     }
 
-    /// CR 701.23a + CR 608.2c: only the controller's own "you search your library this way" is
-    /// the guard; the past tense, another player and another zone are not.
+    /// CR 701.23a + CR 608.2c: the controller's own "you search your library this way" and the
+    /// third-person "they search their library this way" are the guard; the past tense, another
+    /// player and another zone are not.
     #[test]
     fn parse_you_search_library_this_way_condition_reads_only_the_controller_search() {
         let (rest, condition) =
@@ -29040,11 +29150,24 @@ mod tests {
                 },
             }
         );
+        // The third-person guard (Auditore Ambush) reads the chain's one searcher.
+        let (rest, condition) =
+            parse_you_search_library_this_way_condition("they search their library this way")
+                .unwrap();
+        assert!(rest.is_empty());
+        assert_eq!(
+            condition,
+            AbilityCondition::ScopedPlayerMatches {
+                filter: PlayerFilter::PerformedActionThisWay {
+                    relation: PlayerRelation::All,
+                    action: PlayerActionKind::SearchedLibrary,
+                },
+            }
+        );
         for text in [
             "you searched your library this way",
             "an opponent searches their library this way",
             "you search your graveyard this way",
-            "they search their library this way",
             "you search a library this way",
             "you draw a card this way",
             "you search your library",

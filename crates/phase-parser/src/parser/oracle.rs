@@ -1594,6 +1594,62 @@ fn parse_gated_prevention_and_keyword(
     Some((statics, vec![replacement]))
 }
 
+/// Fork (MagicFinder) — CR 611.3a + CR 615.1a: "<attached grant> as long as
+/// <condition>. Otherwise, prevent <damage>." (Armament of Nyx). The head is a
+/// gated static the static parser reads whole; the Otherwise tail is a
+/// prevention shield, a replacement effect the static splitter cannot host.
+/// The shield applies under the strict complement of the head's gate, so the
+/// two halves never apply at once. A recipient-relative head gate ("as long as
+/// it's an enchantment") is re-anchored on the attached object the head
+/// affects, because a replacement has no recipient to read it from.
+fn parse_gated_static_otherwise_prevention(
+    line: &str,
+    lower: &str,
+    card_name: &str,
+) -> Option<(Vec<StaticDefinition>, Vec<ReplacementIr>)> {
+    let lower = lower.strip_suffix('.').unwrap_or(lower);
+    let (prevention, head) = terminated(
+        take_until::<_, _, OracleError<'_>>(". otherwise, "),
+        tag(". otherwise, "),
+    )
+    .parse(lower)
+    .ok()?;
+    tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(prevention)
+        .ok()?;
+    // Original-case slices: the head and the tail sit at the same offsets.
+    let at = |part: &str| part.as_ptr() as usize - lower.as_ptr() as usize;
+    let head = &line[at(head)..at(head) + head.len()];
+    let prevention = &line[at(prevention)..at(prevention) + prevention.len()];
+    let statics =
+        parse_static_line_with_graveyard_keyword_continuation(&format!("{head}."), None, None);
+    let [head_def] = statics.as_slice() else {
+        return None;
+    };
+    let head_condition = head_def.condition.clone()?;
+    let complement = match head_condition {
+        // CR 611.3a: the recipient is the attached object the head affects.
+        StaticCondition::RecipientMatchesFilter { filter } => StaticCondition::IsPresent {
+            filter: Some(TargetFilter::And {
+                filters: vec![head_def.affected.clone()?, filter],
+            }),
+        },
+        StaticCondition::Unrecognized { .. } => return None,
+        other => other,
+    };
+    let mut replacement = parse_replacement_line_ir(&format!("{prevention}."), card_name)?;
+    if replacement.definition.condition.is_some() {
+        return None;
+    }
+    replacement.definition.condition =
+        Some(crate::types::ability::ReplacementCondition::OnlyIfStatic {
+            condition: Box::new(StaticCondition::Not {
+                condition: Box::new(complement),
+            }),
+        });
+    Some((statics, vec![replacement]))
+}
+
 /// CR 614.6: Split `<subject> can't <P1> and can't <P2>` into the shared subject
 /// and the two bare predicates (the leading `can't ` already stripped). Operates
 /// on the lowercase view for matching but returns ORIGINAL-case slices of `line`.
@@ -5833,6 +5889,8 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
     // the swallow audit, to preserve the pre-relocation order in which the two
     // former `synthesize`/`bind` passes ran (the audit reads `result` first).
     apply_linked_exile(&mut result, ir, &trigger_ids, &ability_ids);
+    bind_defined_x_activation_costs(&mut result);
+    bind_defined_x_spell_text(&mut result);
     apply_active_player_punisher(&mut result, &ir.relations, &ability_ids);
 
     // PLACEMENT PIN: after every document relation has composed the final
@@ -6087,7 +6145,9 @@ fn change_zone_return_has_no_entry_modifiers(effect: &Effect) -> bool {
             owner_library: false,
             enter_transformed: false,
             enters_under: None,
-            enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+            // CR 110.5b + CR 607.2a: the tapped/untapped entry status is carried
+            // onto the promoted linked return (Realm Razer: "return the exiled
+            // cards to the battlefield tapped"), so it is not a blocking modifier.
             enters_attacking: false,
             enter_with_counters,
             conditional_enter_with_counters,
@@ -6133,7 +6193,7 @@ fn trigger_is_ltb_return(def: &TriggerDefinition) -> bool {
 
 /// CR 607.2a: Whether a trigger is the LTB return side whose shape matches but
 /// whose return carries an entry modifier the emitted return can't carry
-/// (Realm Razer's "return the exiled cards to the battlefield tapped"). This is
+/// (counters, a new controller, face down). This is
 /// exactly the class that shape-matched yet the modifier check rejected — the
 /// surviving signal that distinguishes "shape matched, modifier rejected it"
 /// from "no LTB-return shape at all", so coverage can flag the unsupported
@@ -6175,7 +6235,7 @@ fn trigger_is_etb_linked_exile(def: &TriggerDefinition) -> bool {
 /// other permanents you control" — Worldgorger Dragon). When an unmodified
 /// LTB-return side exists, emit `ReturnsExiledBySource` relations. Otherwise,
 /// if a shape-matching LTB return carries an entry modifier the emitted return
-/// can't carry (Realm Razer), emit `ModifierUnsupported` relations so the
+/// can't carry (anything but a tapped status), emit `ModifierUnsupported` relations so the
 /// unsupported return is marked visible to coverage. When neither side exists,
 /// no relation is emitted and ordinary cards are untouched. The diagnostic
 /// fragment is captured here, while `items` is in scope, because the relation
@@ -6464,6 +6524,137 @@ fn apply_linked_exile(
     }
 }
 
+/// CR 107.3c: an activated ability whose own text defines the X in its cost
+/// ("{X}, {T}: Draw a card. X is the number of cards in an opponent's hand.")
+/// is priced by that definition; its controller never chooses X. The definition
+/// is the chain's terminal sentence, which the effect parser leaves as an
+/// unrecognized clause: bind it into the printed {X} and drop that sentence.
+/// Runs after `apply_linked_exile`, so a linked-exile copy that already consumed
+/// its own price marker is left alone.
+fn bind_defined_x_activation_costs(result: &mut ParsedAbilities) {
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Activated)
+    {
+        // An instruction the parser could not read leaves the ability
+        // unsupported; pricing its X would only dress up a half-read ability.
+        if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
+            continue;
+        }
+        let Some(quantity) = trailing_x_definition(ability.sub_ability.as_deref()) else {
+            continue;
+        };
+        if ability
+            .cost
+            .as_mut()
+            .is_some_and(|cost| bind_printed_x_cost(cost, &quantity))
+        {
+            drop_trailing_sub_ability(&mut ability.sub_ability);
+        }
+    }
+}
+
+/// CR 107.3c: a spell whose own text defines X ("~ deals X damage to target
+/// creature and you gain X life. X is the number of creatures you control." —
+/// Lantern Flare's printed-cost reading) uses that value for every X in its
+/// text; its controller never chooses it. The definition is the chain's terminal
+/// sentence, which the effect parser leaves as an unrecognized clause: rewrite
+/// each `X` the earlier instructions read and drop that sentence. A chain with
+/// no `X` to rewrite keeps the sentence as its honest gap.
+fn bind_defined_x_spell_text(result: &mut ParsedAbilities) {
+    fn is_x(leaf: &QuantityRef) -> bool {
+        matches!(leaf, QuantityRef::Variable { name } if name == "X")
+    }
+    for ability in result
+        .abilities
+        .iter_mut()
+        .filter(|ability| ability.kind == AbilityKind::Spell)
+    {
+        if matches!(ability.effect.as_ref(), Effect::Unimplemented { .. }) {
+            continue;
+        }
+        let Some(QuantityExpr::Ref { qty: defined }) =
+            trailing_x_definition(ability.sub_ability.as_deref())
+        else {
+            continue;
+        };
+        let mut reads_x = false;
+        let mut node = Some(&*ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr(&mut |quantity| {
+                reads_x |= quantity.any_ref(&mut |leaf| is_x(leaf));
+            });
+            node = current.sub_ability.as_deref();
+        }
+        // Nothing earlier reads X: the definition names no instruction's value,
+        // so the sentence stays as the chain's honest gap.
+        if !reads_x {
+            continue;
+        }
+        drop_trailing_sub_ability(&mut ability.sub_ability);
+        let mut node = Some(&mut *ability);
+        while let Some(current) = node {
+            current.effect.for_each_quantity_expr_mut(&mut |quantity| {
+                quantity.each_ref_mut(&mut |leaf| {
+                    if is_x(leaf) {
+                        *leaf = defined.clone();
+                    }
+                });
+            });
+            node = current.sub_ability.as_deref_mut();
+        }
+    }
+}
+
+/// The quantity a chain's terminal "X is <quantity>." sentence defines, when
+/// that sentence is a lone unrecognized sibling (never a branch or a target
+/// bearer, so no instruction is consumed).
+fn trailing_x_definition(node: Option<&AbilityDefinition>) -> Option<QuantityExpr> {
+    let node = node?;
+    if let Some(next) = node.sub_ability.as_deref() {
+        if matches!(node.effect.as_ref(), Effect::Unimplemented { .. }) {
+            return None;
+        }
+        return trailing_x_definition(Some(next));
+    }
+    let Effect::Unimplemented {
+        description: Some(description),
+        ..
+    } = node.effect.as_ref()
+    else {
+        return None;
+    };
+    if node.sub_link != SubAbilityLink::SequentialSibling
+        || node.else_ability.is_some()
+        || node.multi_target.is_some()
+    {
+        return None;
+    }
+    let lower = description.trim().trim_end_matches('.').to_lowercase();
+    let (_, qty) = all_consuming(preceded(
+        tag::<_, _, OracleError<'_>>("x is "),
+        super::oracle_nom::quantity::parse_quantity_ref_complete,
+    ))
+    .parse(lower.as_str())
+    .ok()?;
+    Some(QuantityExpr::Ref { qty })
+}
+
+/// Remove the last node of a sub-ability chain.
+fn drop_trailing_sub_ability(slot: &mut Option<Box<AbilityDefinition>>) {
+    if slot
+        .as_deref()
+        .is_some_and(|node| node.sub_ability.is_some())
+    {
+        if let Some(node) = slot.as_deref_mut() {
+            drop_trailing_sub_ability(&mut node.sub_ability);
+        }
+    } else {
+        *slot = None;
+    }
+}
+
 /// CR 107.3c: preserve every printed shard so substituting X can retain colored
 /// requirements and charge for each occurrence of X.
 fn bind_printed_x_cost(cost: &mut AbilityCost, quantity: &QuantityExpr) -> bool {
@@ -6527,6 +6718,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         actor,
         destination: Zone::Battlefield,
         target: TargetFilter::TrackedSet { .. },
+        enter_tapped,
         ..
     } = effect
     else {
@@ -6541,7 +6733,7 @@ fn ltb_return_of_exiled_by_source(effect: &Effect) -> Option<Effect> {
         // CR 110.2a: the printed "under its/their owner's control" overrides the
         // instructing-player default; enters_under: None resolves to the owner.
         enters_under: None,
-        enter_tapped: crate::types::zones::EtbTapState::Unspecified,
+        enter_tapped: *enter_tapped,
         enters_attacking: false,
         enter_with_counters: Vec::new(),
         conditional_enter_with_counters: Vec::new(),
@@ -9117,9 +9309,17 @@ fn parse_normalized_oracle_ir(
         // " and can't " conjunction so each clause reaches BOTH layer parsers and
         // every conjunct is claimed.
         if let Some((statics, replacements)) =
-            parse_static_replacement_compound(&static_line, &static_line_lower, card_name).or_else(
-                || parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name),
-            )
+            parse_static_replacement_compound(&static_line, &static_line_lower, card_name)
+                .or_else(|| {
+                    parse_gated_prevention_and_keyword(&static_line, &static_line_lower, card_name)
+                })
+                .or_else(|| {
+                    parse_gated_static_otherwise_prevention(
+                        &static_line,
+                        &static_line_lower,
+                        card_name,
+                    )
+                })
         {
             for __item in statics {
                 emitter.static_ir_at(item_line, StaticIr::from_definition(&static_line, __item));

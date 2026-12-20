@@ -101,21 +101,12 @@ fn free() -> ManaCost {
     }
 }
 
-
 fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
     let pool = &mut runner.state_mut().players[0].mana_pool;
     for &m in mana {
         pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
     }
 }
-
-
-
-
-
-
-
-
 
 // ---------------------------------------------------------------------------
 // Huatli, Warrior Poet — "[−X]: Huatli deals X damage divided as you choose
@@ -187,7 +178,10 @@ fn huatli_creatures_dealt_damage_this_way_cant_block() {
     let st = runner.state();
     assert!(st.stack.is_empty(), "a mágica resolveu");
     assert_eq!(st.objects[&hit].damage_marked, 2, "a atingida levou 2");
-    assert_eq!(st.objects[&shielded].damage_marked, 0, "o dano da protegida foi prevenido");
+    assert_eq!(
+        st.objects[&shielded].damage_marked, 0,
+        "o dano da protegida foi prevenido"
+    );
     assert!(
         !engine::game::combat::can_block_pair(st, hit, attacker),
         "quem levou dano não bloqueia"
@@ -252,7 +246,10 @@ fn omarthis_manifests(counters: u32) -> usize {
             payment_mode: Default::default(),
         })
         .expect("cast");
-    if matches!(runner.state().waiting_for, WaitingFor::TargetSelection { .. }) {
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
         runner
             .act(GameAction::SelectTargets {
                 targets: vec![engine::types::ability::TargetRef::Object(omarthis)],
@@ -262,7 +259,11 @@ fn omarthis_manifests(counters: u32) -> usize {
     answer_prompts(&mut runner);
     answer_prompts(&mut runner);
     let st = runner.state();
-    assert_eq!(st.objects[&omarthis].zone, Zone::Graveyard, "Omarthis morreu");
+    assert_eq!(
+        st.objects[&omarthis].zone,
+        Zone::Graveyard,
+        "Omarthis morreu"
+    );
     st.objects
         .values()
         .filter(|o| o.zone == Zone::Battlefield && o.face_down && o.controller == P0)
@@ -371,7 +372,12 @@ const CURRENCY: &str = "At the beginning of your upkeep, you may exchange contro
 
 /// Passa até a manutenção seguinte de P0, aceitando a troca e mirando
 /// `prefer` quando ele for alvo legal. Devolve quem controla (moeda, alvo).
-fn currency_upkeep(stolen: bool) -> (engine::types::player::PlayerId, engine::types::player::PlayerId) {
+fn currency_upkeep(
+    stolen: bool,
+) -> (
+    engine::types::player::PlayerId,
+    engine::types::player::PlayerId,
+) {
     let mut s = GameScenario::new();
     s.at_phase(Phase::PreCombatMain);
     s.with_library_top(P0, &["L1", "L2", "L3"]);
@@ -422,12 +428,19 @@ fn currency_upkeep(stolen: bool) -> (engine::types::player::PlayerId, engine::ty
         runner.act(action).expect("ação aceita");
     }
     let st = runner.state();
-    (st.objects[&currency].controller, st.objects[&other].controller)
+    (
+        st.objects[&currency].controller,
+        st.objects[&other].controller,
+    )
 }
 
 #[test]
 fn conjured_currency_exchanges_with_an_opponents_permanent() {
-    assert_eq!(currency_upkeep(false), (P1, P0), "a moeda vai para P1 e a criatura para P0");
+    assert_eq!(
+        currency_upkeep(false),
+        (P1, P0),
+        "a moeda vai para P1 e a criatura para P0"
+    );
 }
 
 #[test]
