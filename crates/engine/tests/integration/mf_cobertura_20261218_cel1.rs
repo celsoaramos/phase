@@ -10534,3 +10534,69 @@ fn savage_summoning_absent_creature_cannot_be_cast_in_combat() {
     let bear = savage_summoning_bear(false);
     assert!(!bear.cast_at_instant_speed);
 }
+
+// Marcus, Mutant Mayor (verbatim Oracle text):
+// "Vigilance, trample
+// Whenever a creature you control deals combat damage to a player, draw a card
+// if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1
+// counter on it."
+//
+// CR 608.2c: the counter check reads the creature as the instruction resolves,
+// and "If it doesn't" is the else branch of that check. CR 122.1: +1/+1
+// counters.
+const MARCUS_MUTANT_MAYOR: &str = "Vigilance, trample\nWhenever a creature you control deals combat damage to a player, draw a card if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1 counter on it.";
+
+/// P0 controls Marcus and a 2/2 with `counters` +1/+1 counters and attacks P1
+/// with the 2/2, unblocked. Returns (cards P0 drew, +1/+1 counters on the 2/2
+/// after combat).
+fn marcus_combat(counters: u32) -> (usize, u32) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Marcus, Mutant Mayor", 4, 4, MARCUS_MUTANT_MAYOR);
+    let mutant = s.add_creature(P0, "Mutante", 2, 2).id();
+    s.with_counter(mutant, CounterType::Plus1Plus1, counters);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Ilha");
+    }
+    let mut runner = s.build();
+    let hand_before = hand_size(&runner, P0);
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(mutant, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..16 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    let after = runner.state().objects[&mutant]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    (hand_size(&runner, P0) - hand_before, after)
+}
+
+/// CR 608.2c: a creature with a +1/+1 counter that deals combat damage draws a
+/// card and gets no new counter.
+#[test]
+fn marcus_draws_when_the_creature_has_a_counter() {
+    assert_eq!(marcus_combat(1), (1, 1));
+}
+
+/// Control: without a counter, the creature gets one and nothing is drawn.
+#[test]
+fn marcus_puts_a_counter_when_the_creature_has_none() {
+    assert_eq!(marcus_combat(0), (0, 1));
+}

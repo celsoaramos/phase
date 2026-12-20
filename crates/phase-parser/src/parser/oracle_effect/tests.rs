@@ -123024,3 +123024,95 @@ fn next_spell_modifier_reads_an_additional_entry_counter() {
         def.effect
     );
 }
+
+/// CR 608.2c: "If it doesn't, …" after an instruction gated on that object is
+/// the else branch of the gate, the same as "Otherwise" (Weatherlight
+/// Compleated: "draw a card if it has seven or more phyresis counters on it.
+/// If it doesn't, scry 1."; Petra Sphinx: "If that card has the chosen name,
+/// that player puts it into their hand. If it doesn't, the player puts it into
+/// their graveyard."). The else instruction never runs unconditionally.
+#[test]
+fn if_it_doesnt_opens_the_else_branch_of_the_preceding_gate() {
+    fn gated_with_else(def: &AbilityDefinition) -> bool {
+        (def.condition.is_some() && def.else_ability.is_some())
+            || def.sub_ability.as_deref().is_some_and(gated_with_else)
+    }
+    fn unconditional_effect(def: &AbilityDefinition, pick: &dyn Fn(&Effect) -> bool) -> bool {
+        (def.condition.is_none() && pick(&def.effect))
+            || def
+                .sub_ability
+                .as_deref()
+                .is_some_and(|sub| unconditional_effect(sub, pick))
+    }
+    let weatherlight = parse_effect_chain(
+        "Put a phyresis counter on ~. Then draw a card if it has seven or more phyresis counters on it. If it doesn't, scry 1.",
+        AbilityKind::Spell,
+    );
+    assert!(gated_with_else(&weatherlight), "{weatherlight:?}");
+    assert!(
+        !unconditional_effect(&weatherlight, &|e| matches!(e, Effect::Scry { .. })),
+        "scry 1 belongs to the else branch: {weatherlight:?}"
+    );
+    let petra = parse_effect_chain(
+        "Target player chooses a card name, then reveals the top card of their library. If that card has the chosen name, that player puts it into their hand. If it doesn't, the player puts it into their graveyard.",
+        AbilityKind::Spell,
+    );
+    assert!(gated_with_else(&petra), "{petra:?}");
+    // The connector reads only the bare elliptical form.
+    assert!(
+        crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+            "if that creature doesn't, scry 1"
+        )
+        .is_ok()
+    );
+    assert!(
+        crate::parser::oracle_nom::condition::parse_otherwise_branch_connector(
+            "if it doesn't have flying, scry 1"
+        )
+        .is_err()
+    );
+}
+
+/// CR 122.1 + CR 608.2c: a trailing "if that creature has a +1/+1 counter on
+/// it" in a trigger gates the instruction on the trigger's creature, and the
+/// following "If it doesn't" sentence is its else branch (Marcus, Mutant Mayor).
+#[test]
+fn trailing_that_creature_counter_gate_takes_an_if_it_doesnt_else() {
+    let parsed = parse_oracle_text(
+        "Whenever a creature you control deals combat damage to a player, draw a card if that creature has a +1/+1 counter on it. If it doesn't, put a +1/+1 counter on it.",
+        "Marcus, Mutant Mayor",
+        &[],
+        &["Creature".to_string()],
+        &["Mutant".to_string(), "Advisor".to_string()],
+    );
+    let execute = parsed.triggers[0].execute.as_deref().expect("execute");
+    assert!(
+        matches!(&*execute.effect, Effect::Draw { .. }),
+        "{execute:?}"
+    );
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        ..
+    }) = &execute.condition
+    else {
+        panic!("expected a counter gate, got {:?}", execute.condition);
+    };
+    assert!(matches!(
+        typed.properties.as_slice(),
+        [FilterProp::Counters {
+            comparator: Comparator::GE,
+            ..
+        }]
+    ));
+    let otherwise = execute.else_ability.as_deref().expect("else branch");
+    assert!(
+        matches!(
+            &*otherwise.effect,
+            Effect::PutCounter {
+                target: TargetFilter::TriggeringSource,
+                ..
+            }
+        ),
+        "{otherwise:?}"
+    );
+}

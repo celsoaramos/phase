@@ -5434,22 +5434,7 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
                 .filter(|&(_, _, _, consumed)| consumed == keyword_str.len())
                 .map(
                     |(comparator, count, counter_type, _)| AbilityCondition::ConditionInstead {
-                        inner: Box::new(AbilityCondition::TargetMatchesFilter {
-                            filter: TargetFilter::Typed(TypedFilter {
-                                properties: vec![FilterProp::Counters {
-                                    counters: counter_type.map_or(
-                                        crate::types::counter::CounterMatch::Any,
-                                        crate::types::counter::CounterMatch::OfType,
-                                    ),
-                                    comparator,
-                                    count: QuantityExpr::Fixed { value: count },
-                                }],
-                                ..Default::default()
-                            }),
-                            use_lki: false,
-                            subject_slot: None,
-                            subject: ObjectScope::Target,
-                        }),
+                        inner: Box::new(target_counter_gate(comparator, count, counter_type)),
                     },
                 )
         } else {
@@ -5517,6 +5502,52 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
         condition: Box::new(condition),
         body: body.to_string(),
     }
+}
+
+/// CR 122.1 + CR 608.2c: a counter threshold on the anaphoric object ("that
+/// creature has a +1/+1 counter on it"), read live as the instruction resolves.
+/// The `Target` subject is the gated node's first object target, else the
+/// triggering source — the creature a "Whenever a creature … deals combat
+/// damage" trigger names (Marcus, Mutant Mayor).
+fn target_counter_gate(
+    comparator: Comparator,
+    count: i32,
+    counter_type: Option<CounterType>,
+) -> AbilityCondition {
+    AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter {
+            properties: vec![FilterProp::Counters {
+                counters: counter_type.map_or(
+                    crate::types::counter::CounterMatch::Any,
+                    crate::types::counter::CounterMatch::OfType,
+                ),
+                comparator,
+                count: QuantityExpr::Fixed { value: count },
+            }],
+            ..Default::default()
+        }),
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    }
+}
+
+/// CR 122.1 + CR 608.2c: "that creature has a +1/+1 counter on it" as a
+/// trailing gate ("draw a card if that creature has a +1/+1 counter on it") —
+/// the whole text must be the subject plus a counter threshold.
+fn parse_that_object_counter_condition_text(text: &str) -> Option<AbilityCondition> {
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("that creature"),
+            tag("that permanent"),
+        )),
+        tag(" has "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (comparator, count, counter_type, consumed) = parse_counter_threshold(rest)?;
+    (consumed == rest.len()).then(|| target_counter_gate(comparator, count, counter_type))
 }
 
 fn parse_counter_threshold(text: &str) -> Option<(Comparator, i32, Option<CounterType>, usize)> {
@@ -6789,6 +6820,18 @@ pub(super) fn strip_routed_suffix_conditional(
     // form builds, so the "Otherwise" sentence attaches as its else branch.
     if ctx.in_trigger {
         if let Some(cond) = parse_trailing_pronoun_has_keyword_condition(condition_text) {
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
+    // CR 122.1 + CR 608.2c: the counter sibling of the keyword arm above — a
+    // trailing "if that creature has a +1/+1 counter on it" (Marcus, Mutant
+    // Mayor: "draw a card if that creature has a +1/+1 counter on it. If it
+    // doesn't, put a +1/+1 counter on it.") is a resolution-time gate on the
+    // trigger's creature, so the following "If it doesn't" sentence attaches as
+    // its else branch. "that creature has " is non-rehomeable, so this runs
+    // before the rehomeable bail.
+    if ctx.in_trigger {
+        if let Some(cond) = parse_that_object_counter_condition_text(condition_text) {
             return (general(cond), text[..if_pos].trim().to_string());
         }
     }

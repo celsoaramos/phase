@@ -6155,6 +6155,22 @@ pub(crate) fn parse_otherwise_branch_connector(input: &str) -> OracleResult<'_, 
             tag("if not, "),
             tag("if no player does, "),
             tag("if no one does, "),
+            // CR 608.2c: "If it doesn't, …" after an instruction gated on that
+            // object ("draw a card if it has seven or more phyresis counters on
+            // it. If it doesn't, scry 1.") is the elliptical negation of that
+            // gate — the same else branch as "Otherwise".
+            recognize((
+                tag("if "),
+                alt((
+                    tag("it"),
+                    tag("that creature"),
+                    tag("that card"),
+                    tag("that permanent"),
+                )),
+                tag(" "),
+                parse_doesnt,
+                tag(", "),
+            )),
         )),
     )
     .parse(input)
