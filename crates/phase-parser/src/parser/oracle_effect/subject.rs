@@ -4652,6 +4652,16 @@ fn parse_subject_application_for(
             ),
             tag("the attacking player"),
         ),
+        // CR 506.2: the article is optional ("attacking player loses that much
+        // life", Souls of the Faultless).
+        value(
+            (
+                "attacking player",
+                false,
+                PlayerSubjectAnaphor::AttackingPlayer,
+            ),
+            tag("attacking player"),
+        ),
         value(
             ("that player", false, PlayerSubjectAnaphor::Player),
             tag("that player"),
@@ -10720,7 +10730,9 @@ pub(crate) fn starts_with_subject_prefix(lower: &str) -> bool {
             // subject on a DamageReceived trigger (Contested Game Ball) — the
             // controller of the creature that dealt combat damage. Longest-match
             // before the bare "the player " arm.
-            value((), tag("the attacking player ")),
+            // The article is optional (Souls of the Faultless: "attacking
+            // player loses that much life").
+            value((), (opt(tag("the ")), tag("attacking player "))),
             value((), tag("the player ")),
             value((), tag("the owner of ")),
             // CR 102.2 + CR 608.2c: "the opponent with/who has the most

@@ -4958,6 +4958,13 @@ fn starts_bare_and_clause_lower(s: &str) -> bool {
     // and mills a card" (Krydle of Baldur's Gate) is two instructions; mirrors
     // the imperative `mill ` arm above with the subject carried over.
     .or(value((), tag("mills ")))
+    // CR 506.2 + CR 119.3: "you gain that much life and attacking player loses
+    // that much life" (Souls of the Faultless) — the attacking player's life
+    // loss is its own instruction.
+    .or(value(
+        (),
+        (opt(tag("the ")), tag("attacking player loses ")),
+    ))
     // CR 608.2c: "mill a card and choose an opponent at random" (Ursine
     // Monstrosity) — the random choice is its own instruction; narrow to the
     // random-opponent shape so "choose" noun continuations stay intact.

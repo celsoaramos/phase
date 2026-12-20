@@ -976,9 +976,11 @@ pub fn parse_event_context_ref(input: &str) -> OracleResult<'_, TargetFilter> {
         // attack-declared referent → TriggeringPlayer): the wanted player here
         // is the controller of the triggering damage *source*, not the
         // damaged player. Ordered before the bare "the player" arm.
+        // The article is optional ("attacking player loses that much life",
+        // Souls of the Faultless).
         value(
             TargetFilter::TriggeringSourceController,
-            tag("the attacking player"),
+            preceded(opt(tag("the ")), tag("attacking player")),
         ),
         // CR 608.2c: "the player" in trigger context is synonymous with
         // "that player" — anaphoric reference to the triggering player.

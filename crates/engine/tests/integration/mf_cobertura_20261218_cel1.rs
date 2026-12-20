@@ -10282,3 +10282,56 @@ fn khorvath_your_team_is_just_you_in_a_two_player_game() {
     assert!(!has_kw(&runner, their_knight, Keyword::Flying));
     assert!(!has_kw(&runner, their_knight, Keyword::Haste));
 }
+
+// ---------------------------------------------------------------------------
+// Souls of the Faultless — "attacking player" como sujeito de perda de vida.
+// ---------------------------------------------------------------------------
+
+const SOULS_OF_THE_FAULTLESS: &str = "Defender\nWhenever this creature is dealt combat damage, you gain that much life and attacking player loses that much life.";
+
+/// P1 ataca P0 com um 3/3; devolve (vida de P0, vida de P1) após o combate.
+fn souls_of_the_faultless(block: bool) -> (i32, i32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let souls = s
+        .add_creature_from_oracle(P0, "Souls of the Faultless", 0, 4, SOULS_OF_THE_FAULTLESS)
+        .id();
+    let ogre = s.add_creature(P1, "Ogro", 3, 3).id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P1;
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(ogre, AttackTarget::Player(P0))])
+        .expect("ataca");
+    for _ in 0..16 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                let blocks: Vec<(ObjectId, ObjectId)> =
+                    if block { vec![(souls, ogre)] } else { vec![] };
+                runner.declare_blockers(&blocks).expect("bloqueios");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    (life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 506.2 + CR 119.3: o jogador ativo é o jogador atacante; a Souls que
+/// bloqueia e recebe 3 de dano de combate faz P0 ganhar 3 e P1 perder 3.
+#[test]
+fn souls_of_the_faultless_drains_the_attacking_player_when_blocking() {
+    assert_eq!(souls_of_the_faultless(true), (23, 17));
+}
+
+/// Controle: sem bloqueio a Souls não recebe dano e nada dispara.
+#[test]
+fn souls_of_the_faultless_does_nothing_when_it_is_not_dealt_damage() {
+    assert_eq!(souls_of_the_faultless(false), (17, 20));
+}
