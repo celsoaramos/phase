@@ -2530,10 +2530,10 @@
   },
   {
    "carta": "Jacob Hauken, Inspector",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 344,
-   "motivo": "'exile a card from your hand face down. You may look at that card for as long as it remains exiled' não é reconhecido pelo parser.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "Frente: o 'exile a card from your hand face down. You may look at that card …' agora liga a permissão de olhar à carta movida virada para baixo (CR 406.3). Verso (Hauken's Insight): a permissão de jogar as cartas exiladas com ele aceita 'once during each of your turns' (uma vez, só no seu turno), 'play a land or cast a spell' e 'without paying its mana cost' (CR 601.2a, CR 305.1, CR 118.9). Testes de motor: Jacob exila virada para baixo, P0 vê e P1 não; o verso exila na manutenção e conjura grátis; controle: só uma vez por turno.",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "Dimir Machinations",
@@ -2544,10 +2544,10 @@
   },
   {
    "carta": "Arvinox, the Mind Flail",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 346,
-   "motivo": "(1) \"isn't a creature unless you control three or more permanents you don't own\" é lida como mágica (GenericEffect) e não como habilidade estática; (2) \"exile the bottom card of each opponent's library face down\" perde \"bottom\" e \"each\"; (3) a permissão \"for as long as those cards remain exiled, you may look at them, you may cast permanent spells from among them, and you may spend mana as though it were mana of any color\" não é representada (o mesmo padrão falha em Gonti, Lord of Luxury). Exige permissão de conjurar do exílio vinculada às cartas exiladas com gasto de mana de qualquer cor (CR 601.2a, CR 609.4b).",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "motivo": "Três ajustes: 'isn't a creature unless …' vira estática de remoção de tipo condicionada (CR 611.3a); 'exile the bottom card of each opponent's library face down' lê a borda de baixo (CR 401.2, CR 701.13a); e 'you may cast permanent spells from among them' restringe a permissão ao tipo, avaliado com a face visível para quem pode olhar (CR 406.3a, CR 406.3b). Testes de motor: sem três permanentes alheias não é criatura; exila o fundo virado para baixo; conjura o permanente exilado pagando com mana de outra cor; controle: um instantâneo exilado não pode ser conjurado.",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "Monument to Perfection",
@@ -4817,9 +4817,10 @@
   },
   {
    "carta": "Intet, the Dreamer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 116,
-   "motivo": "mesma lacuna da Rogue Class: \"You may look at that card for as long as it remains exiled\" não tem permissão de olhar ligada à carta exilada virada para baixo"
+   "motivo": "Mesma lacuna da Rogue Class: o 'You may look at that card for as long as it remains exiled' agora dá ao controlador a permissão de olhar a carta virada para baixo (CR 406.3), e a permissão de jogá-la sem pagar já funcionava. Teste de motor: paga {2}{U}, exila virada para baixo, P0 vê e P1 não, e depois joga a carta grátis; controle sem pagar não exila nada.",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "Demonlord Belzenlok",
@@ -4943,9 +4944,10 @@
   },
   {
    "carta": "Rogue Class",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 498,
-   "motivo": "\"You may look at it for as long as it remains exiled\": o motor não tem permissão de olhar uma carta exilada virada para baixo ligada a essa carta (só o \"look at cards exiled with ~\" estático e o hideaway); a forma \"look at and play\" já descarta o olhar"
+   "motivo": "O 'You may look at it for as long as it remains exiled' depois do exílio virado para baixo não era lido; agora liga à carta exilada uma permissão de olhar para o controlador da habilidade, que dura enquanto ela ficar no exílio (CR 406.3). Teste de motor: a carta vai virada para baixo, P0 vê e P1 não.",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "Shadowgrange Archfiend",
@@ -5147,9 +5149,10 @@
   },
   {
    "carta": "Dead Man's Chest",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 7,
-   "motivo": "\"its owner's library\" precisa de um jogador = dono do objeto que disparou, que o motor não tem (o próprio parser marca a lacuna)"
+   "motivo": "O 'its owner's library' agora é a biblioteca do dono da criatura encantada que morreu (CR 108.3, CR 608.2c), então o exílio de cartas igual ao poder vira exílio do topo contado, e o 'cast spells from among those cards for as long as they remain exiled' vira permissão duradoura com mana de qualquer tipo (CR 609.4b). Testes de motor: morre um 2/2, saem duas cartas do topo da biblioteca do dono e P0 conjura a criatura exilada pagando com azul; controle: o terreno exilado não pode ser jogado.",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "Embodiment of Agonies",
@@ -7663,8 +7666,9 @@
   },
   {
    "carta": "Dire Fleet Daredevil",
-   "estado": "bloqueada",
-   "motivo": "'If that spell would be put into a graveyard, exile it instead' depois de 'You may cast it this turn': a permissão com prazo vira PlayFromExile, que não tem campo de redirecionamento do cemitério (só ExileWithAltCost/CastFromZone têm); vale para toda a classe 'exile X; você pode conjurá-la neste turno; se fosse para o cemitério, …'"
+   "estado": "corrigida",
+   "motivo": "Já jogava certo (o 'If that spell would be put into a graveyard, exile it instead' foi resolvido em outra rodada). Teste de motor: exila o instantâneo do cemitério do oponente, conjura com mana de qualquer tipo e o card volta ao exílio em vez do cemitério; controles: sem conjurar nada mais acontece e a permissão acaba com o turno (CR 609.4b, CR 611.2a, CR 614.1a).",
+   "branch": "card/mf-cobertura-20261220-cel10"
   },
   {
    "carta": "One Ring to Rule Them All",
