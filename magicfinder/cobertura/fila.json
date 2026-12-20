@@ -1245,8 +1245,10 @@
   },
   {
    "carta": "Rescue from the Underworld",
-   "estado": "aberta",
-   "grupo": 156
+   "estado": "bloqueada",
+   "grupo": 156,
+   "motivo": "em 'Return that card and the sacrificed card to the battlefield', a lista é dividida e o segundo objeto ('the sacrificed card') fica sem verbo e sem o destino compartilhado; além disso o objeto sacrificado como custo teria de ser lembrado pelo gatilho atrasado da próxima manutenção.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Wayta, Trainer Prodigy",
@@ -1507,8 +1509,10 @@
   },
   {
    "carta": "Sivriss, Nightmare Speaker",
-   "estado": "aberta",
-   "grupo": 191
+   "estado": "bloqueada",
+   "grupo": 191,
+   "motivo": "A frase 'For each opponent, you mill a card, then return that card from your graveyard to your hand unless that player pays 3 life' fica num pedaço só: sob a repetição por oponente o parser não separa o 'mill' do 'then return', e o 'unless that player pays 3 life' precisaria valer só para a devolução, com o oponente da vez como pagador. Hoje a habilidade inteira fica sem efeito.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Baba Lysaga, Night Witch",
@@ -2261,8 +2265,10 @@
   },
   {
    "carta": "Liege of the Tangle",
-   "estado": "aberta",
-   "grupo": 301
+   "estado": "corrigida",
+   "grupo": 301,
+   "motivo": "O gatilho perdia o filtro de alvo ('choose any number of target lands you control and put…') e o 'Each of those lands is an 8/8 green Elemental creature…' não era lido; agora as terras escolhidas recebem o marcador de despertar e viram criaturas Elementais 8/8 verdes que continuam terrenos enquanto tiverem o marcador (CR 115.1, CR 205.1b, CR 611.2b).",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Faceless One",
@@ -2482,13 +2488,17 @@
   },
   {
    "carta": "Unexplained Absence",
-   "estado": "aberta",
-   "grupo": 335
+   "estado": "corrigida",
+   "grupo": 335,
+   "motivo": "'its controller cloaks the top card of their library' não era lido, e mesmo com o cloak o jogador que encoberta seria o controlador do primeiro alvo; agora, para cada permanente exilada, o próprio controlador dela encoberta o topo do seu grimório (CR 701.58a, CR 608.2c).",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Ethereal Valkyrie",
-   "estado": "aberta",
-   "grupo": 336
+   "estado": "bloqueada",
+   "grupo": 336,
+   "motivo": "'Its foretell cost is its mana cost reduced by {2}' não tem como ser representado: a permissão de Foretell guarda um custo fixo, e aqui o custo depende do card exilado e só se conhece na resolução. O card exilado ficaria prevenido com custo errado, então a frase segue sem suporte.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Scrambleverse",
@@ -2534,13 +2544,17 @@
   },
   {
    "carta": "Arvinox, the Mind Flail",
-   "estado": "aberta",
-   "grupo": 346
+   "estado": "bloqueada",
+   "grupo": 346,
+   "motivo": "(1) \"isn't a creature unless you control three or more permanents you don't own\" é lida como mágica (GenericEffect) e não como habilidade estática; (2) \"exile the bottom card of each opponent's library face down\" perde \"bottom\" e \"each\"; (3) a permissão \"for as long as those cards remain exiled, you may look at them, you may cast permanent spells from among them, and you may spend mana as though it were mana of any color\" não é representada (o mesmo padrão falha em Gonti, Lord of Luxury). Exige permissão de conjurar do exílio vinculada às cartas exiladas com gasto de mana de qualquer cor (CR 601.2a, CR 609.4b).",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Monument to Perfection",
-   "estado": "aberta",
-   "grupo": 347
+   "estado": "bloqueada",
+   "grupo": 347,
+   "motivo": "Três lacunas: a busca 'a basic, Sphere, or Locus land card' vira um filtro sem restrição (o 'basic' sozinho não entra como alternativa da lista), o 'loses all abilities' no meio da cadeia não é lido, e a restrição 'Activate only if there are nine or more lands with different names among the basic, Sphere, and Locus lands you control' não é reconhecida. A busca hoje acharia qualquer card.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Blim, Comedic Genius",
@@ -2600,18 +2614,24 @@
   },
   {
    "carta": "Revivify",
-   "estado": "aberta",
-   "grupo": 358
+   "estado": "bloqueada",
+   "grupo": 358,
+   "motivo": "O modificador da rolagem ('add the number of creature cards in your graveyard that were put there from the battlefield this turn') não é lido, e na faixa 15+ o 'Return those cards' aponta para um conjunto que não existe: os cards contados pela rolagem não viram um conjunto rastreado, então a devolução ao campo não pegaria nada.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Wild Shape",
-   "estado": "aberta",
-   "grupo": 359
+   "estado": "corrigida",
+   "grupo": 359,
+   "motivo": "o cabeçalho modal com \"that base power and toughness / that creature type / that ability\" agora recebe os valores de cada modo (\"1/5 Spider with reach\"), virando base P/T, tipo de criatura (substitui os anteriores) e habilidade até o fim do turno (CR 700.2, CR 613.4b, CR 205.3m). Teste joga a carta nos modos Spider e Elephant e confirma que o efeito termina no fim do turno.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Shaman's Trance",
-   "estado": "aberta",
-   "grupo": 364
+   "estado": "bloqueada",
+   "grupo": 364,
+   "motivo": "a primeira frase já funciona (proibição de jogar do cemitério para os oponentes), mas \"you may play lands and cast spells from other players' graveyards this turn as though those cards were in your graveyard\" não é parseada (\"play lands\" vira Unimplemented e o CastFromZone sai restrito ao próprio cemitério). Além disso, \"as though those cards were in your graveyard\" exige que flashback/escape/retrace funcionem a partir de cemitérios alheios, e o scan de palavras-chave de conjurar do cemitério do engine (casting.rs) só percorre o cemitério do próprio jogador.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Serene Sunset",
@@ -2643,8 +2663,10 @@
   },
   {
    "carta": "Timecrafting",
-   "estado": "aberta",
-   "grupo": 369
+   "estado": "corrigida",
+   "grupo": 369,
+   "motivo": "'Remove X time counters' lia X como 0 e o segundo modo ('target permanent with a time counter on it or suspended card') não era lido; agora os dois modos tiram ou põem X marcadores de tempo no alvo, e o segundo só aceita permanente com marcador de tempo ou card suspenso (CR 107.3a, CR 122.1, CR 702.62b).",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Bruna, Light of Alabaster",
@@ -2900,8 +2922,10 @@
   },
   {
    "carta": "Chef's Kiss",
-   "estado": "aberta",
-   "grupo": 411
+   "estado": "bloqueada",
+   "grupo": 411,
+   "motivo": "\"Copy it, then reselect the targets at random for the spell and the copy. The new targets can't be you or a permanent you control.\" — o parser engole a reseleção como CopySpell com KeepOriginalTargets e a restrição vira Unimplemented. O engine não tem reseleção aleatória de alvos (RetargetScope só tem Single/All/ForcedTo, sempre escolhidos por um jogador) nem um filtro de exclusão para os novos alvos da mágica e da cópia (CR 115.7, CR 707.10).",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Cairn Wanderer",
@@ -2919,8 +2943,10 @@
   },
   {
    "carta": "Sudden Substitution",
-   "estado": "aberta",
-   "grupo": 415
+   "estado": "corrigida",
+   "grupo": 415,
+   "motivo": "depois da troca de controle (mágica ↔ criatura, CR 701.12a), \"the spell's controller may choose new targets for it\" vira ChangeTargets cujo jogador que decide e escolhe os novos alvos é o controlador atual da mágica (CR 115.7d, CR 608.2d), lido após a troca. Teste joga a carta contra um Raio do oponente: o novo controlador (o conjurador) redireciona; controle: com criatura do próprio oponente nada é trocado e a escolha fica com ele.",
+   "branch": "card/mf-cobertura-20261219-cel9"
   },
   {
    "carta": "Happily Ever After",
