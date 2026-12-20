@@ -298,3 +298,76 @@ fn hog_monkey_rampage_counters_a_power_four_creature_before_the_fight() {
 fn hog_monkey_rampage_skips_the_counter_below_power_four() {
     assert_eq!(rampage((3, 4), (3, 5)), (0, 3, Zone::Battlefield));
 }
+
+const CONVERT_TO_SLIME: &str = "Destroy up to one target artifact, up to one target creature, and up to one target enchantment.\nDelirium — Then if there are four or more card types among cards in your graveyard, create an X/X green Ooze creature token, where X is the total mana value of permanents destroyed this way.";
+
+/// Casts Convert to Slime at the opponent's artifact (mana value 2), creature
+/// (mana value 3) and enchantment (mana value 1), choosing only the targets
+/// `pick` keeps. Returns the Ooze's power/toughness, if one was made.
+fn convert_to_slime(delirium: bool, pick: [bool; 3]) -> Option<(i32, i32)> {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A"]);
+    sc.with_library_top(P1, &["Filler B"]);
+    sc.add_creature_to_graveyard(P0, "Old Creature", 1, 1);
+    sc.add_land_to_graveyard(P0, "Old Land");
+    sc.add_artifact_to_graveyard(P0, "Old Artifact");
+    if delirium {
+        sc.add_spell_to_graveyard(P0, "Old Instant", true);
+    }
+    let artifact = sc
+        .add_artifact_from_oracle(P1, "Their Artifact", "")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let creature = sc
+        .add_creature(P1, "Their Creature", 2, 2)
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let enchantment = sc
+        .add_enchantment_from_oracle(P1, "Their Enchantment", "")
+        .with_mana_cost(ManaCost::generic(1))
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Convert to Slime", false, CONVERT_TO_SLIME)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let targets: Vec<ObjectId> = [artifact, creature, enchantment]
+        .into_iter()
+        .zip(pick)
+        .filter_map(|(id, keep)| keep.then_some(id))
+        .collect();
+    runner.cast(spell).target_objects(&targets).resolve();
+    for id in [artifact, creature, enchantment] {
+        assert_eq!(
+            runner.state().objects[&id].zone == Zone::Graveyard,
+            targets.contains(&id),
+            "only the chosen permanents are destroyed"
+        );
+    }
+    let state = runner.state();
+    state
+        .battlefield
+        .iter()
+        .map(|id| &state.objects[id])
+        .find(|obj| obj.name == "Ooze")
+        .map(|obj| (obj.power.unwrap_or(0), obj.toughness.unwrap_or(0)))
+}
+
+/// Delirium: the Ooze is as big as the total mana value destroyed (2 + 3 + 1).
+#[test]
+fn convert_to_slime_makes_an_ooze_sized_by_the_destroyed_mana_value() {
+    assert_eq!(convert_to_slime(true, [true, true, true]), Some((6, 6)));
+}
+
+/// Only the creature is chosen: the Ooze counts just its mana value.
+#[test]
+fn convert_to_slime_counts_only_the_permanents_it_destroyed() {
+    assert_eq!(convert_to_slime(true, [false, true, false]), Some((3, 3)));
+}
+
+/// Control: three card types in the graveyard — no Ooze.
+#[test]
+fn convert_to_slime_makes_no_ooze_without_delirium() {
+    assert_eq!(convert_to_slime(false, [true, true, true]), None);
+}
