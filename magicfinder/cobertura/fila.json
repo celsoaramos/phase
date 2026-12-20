@@ -4209,10 +4209,9 @@
   },
   {
    "carta": "Nightkin Ambusher",
-   "estado": "bloqueada",
-   "grupo": 442,
-   "motivo": "a condição 'as long as defending player has a rad counter' não é reconhecida (só 'poisoned' existe para o jogador defensor); a criatura fica imbloqueável mesmo sem radiação",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec9",
+   "grupo": 442
   },
   {
    "carta": "Favorable Destiny",
@@ -4223,10 +4222,9 @@
   },
   {
    "carta": "Vantress Gargoyle",
-   "estado": "bloqueada",
-   "grupo": 445,
-   "motivo": "A restrição \"can't attack unless defending player has seven or more cards in their graveyard\" fica Unrecognized: a contagem de cemitério do jogador defensor não é avaliada contra o defensor proposto na declaração de ataque (só DefendingPlayerControls/IsMonarch têm essa âncora).",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec9",
+   "grupo": 445
   },
   {
    "carta": "Flowering Lumberknot",
@@ -4237,10 +4235,9 @@
   },
   {
    "carta": "Goblin Goon",
-   "estado": "bloqueada",
-   "grupo": 448,
-   "motivo": "a comparação 'you control more creatures than defending/attacking player' não é reconhecida; a restrição fica sem efeito e a criatura ataca e bloqueia sempre",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec9",
+   "grupo": 448
   },
   {
    "carta": "Leviathan",
