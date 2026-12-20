@@ -24108,6 +24108,12 @@ pub enum DamageSource {
     /// enchanted creature is dealt damage, it deals that much damage to each
     /// opponent."
     EventTarget,
+    /// CR 509.3c + CR 120.1: The attacker of the triggering "becomes blocked"
+    /// event is the damage source — "Whenever equipped creature becomes
+    /// blocked, it deals 1 damage to defending player" (Tormentor's Helm).
+    /// The bare once-per-combat firing keeps the `(blocker, attacker)` pair, so
+    /// `TriggeringSource` (the blocker for that event shape) cannot name it.
+    BlockedAttacker,
     /// CR 120.1 + CR 608.2h: An earlier instruction's object refers to the
     /// same incarnation at resolution. The parsed clause receives its pin
     /// when the instruction's reflexive trigger is created.

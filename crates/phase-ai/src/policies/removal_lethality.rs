@@ -150,7 +150,10 @@ fn effect_damage_source(
         // source is not resolvable from interactive target selection — see the
         // enum doc.
         Some(
-            DamageSource::EachTarget | DamageSource::TriggeringSource | DamageSource::EventTarget,
+            DamageSource::EachTarget
+            | DamageSource::TriggeringSource
+            | DamageSource::EventTarget
+            | DamageSource::BlockedAttacker,
         ) => EffectDamageSource::Unresolved,
     }
 }

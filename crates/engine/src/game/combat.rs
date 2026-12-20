@@ -9691,11 +9691,25 @@ pub(crate) fn player_is_attacking_player(
 /// source is not the attacker; fall back to the attacker carried by the current
 /// triggering event and resolve *its* defending player individually (CR 508.5a — the
 /// defending player is determined per attacking creature, not as a single batch value).
+///
+/// CR 509.3c + CR 508.5: a "becomes blocked" firing names its attacker through
+/// the block pair rather than as the event's source (the bare firing keeps the
+/// `(blocker, attacker)` pair, whose source reads the blocker), so the blocked
+/// attacker answers last ("Whenever equipped creature becomes blocked, it deals 1
+/// damage to defending player" — Tormentor's Helm).
 pub fn resolve_defending_player(state: &GameState, source_id: ObjectId) -> Option<PlayerId> {
-    defending_player_for_attacker(state, source_id).or_else(|| {
-        crate::game::quantity::triggering_event_source_object(state)
-            .and_then(|attacker| defending_player_for_attacker(state, attacker))
-    })
+    defending_player_for_attacker(state, source_id)
+        .or_else(|| {
+            crate::game::quantity::triggering_event_source_object(state)
+                .and_then(|attacker| defending_player_for_attacker(state, attacker))
+        })
+        .or_else(|| {
+            state
+                .current_trigger_event
+                .as_ref()
+                .and_then(crate::game::targeting::blocked_attacker_of_event)
+                .and_then(|(attacker, _)| defending_player_for_attacker(state, attacker))
+        })
 }
 
 /// Run `f` with the attack event, if any, that an attack anaphor is BOUND to.

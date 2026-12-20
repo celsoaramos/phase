@@ -474,3 +474,114 @@ fn mortarion_declined_creates_nothing() {
     assert_eq!(settle(&mut runner, None), None);
     assert!(astartes(runner.state()).is_empty());
 }
+
+// ── "Whenever equipped creature becomes blocked, it deals N damage …" ───────
+
+const TORMENTORS_HELM: &str = "Equipped creature gets +1/+1.\nWhenever equipped creature becomes blocked, it deals 1 damage to defending player.\nEquip {1}";
+
+fn combat_drive(r: &mut GameRunner, stop: impl Fn(&GameRunner) -> bool) {
+    for _ in 0..300 {
+        if stop(r) {
+            return;
+        }
+        match r.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                r.act(GameAction::PassPriority).expect("pass priority");
+            }
+            WaitingFor::OrderTriggers { triggers, .. } => {
+                r.act(GameAction::OrderTriggers {
+                    order: (0..triggers.len()).collect(),
+                })
+                .expect("order triggers");
+            }
+            other => panic!("unexpected prompt {other:?}"),
+        }
+    }
+    panic!("combat never reached the expected point");
+}
+
+fn attach_to(r: &mut GameRunner, equipment: ObjectId, host: ObjectId) {
+    use engine::game::game_object::AttachTarget;
+    let state = r.state_mut();
+    state.objects.get_mut(&equipment).unwrap().attached_to = Some(AttachTarget::Object(host));
+    state
+        .objects
+        .get_mut(&host)
+        .unwrap()
+        .attachments
+        .push(equipment);
+    state.layers_dirty.mark_full();
+}
+
+/// Ataca o P1 com `attacker`; o P1 bloqueia com `blockers`; resolve a pilha
+/// do passo de bloqueio (antes do dano de combate).
+fn attack_and_block(r: &mut GameRunner, attacker: ObjectId, blockers: &[ObjectId]) {
+    use engine::game::combat::AttackTarget;
+    combat_drive(r, |r| {
+        matches!(r.state().waiting_for, WaitingFor::DeclareAttackers { .. })
+    });
+    r.act(GameAction::DeclareAttackers {
+        attacks: vec![(attacker, AttackTarget::Player(P1))],
+        bands: vec![],
+    })
+    .expect("declare attackers");
+    combat_drive(r, |r| {
+        matches!(r.state().waiting_for, WaitingFor::DeclareBlockers { .. })
+    });
+    r.act(GameAction::DeclareBlockers {
+        assignments: blockers.iter().map(|b| (*b, attacker)).collect(),
+    })
+    .expect("declare blockers");
+    combat_drive(r, |r| {
+        r.state().phase == Phase::DeclareBlockers
+            && r.state().stack.is_empty()
+            && matches!(r.state().waiting_for, WaitingFor::Priority { .. })
+    });
+}
+
+fn life(state: &GameState, player: PlayerId) -> i32 {
+    state.players[player.0 as usize].life
+}
+
+/// Atacante com vínculo vital equipado: se o dano do gatilho sai do atacante,
+/// o controlador ganha vida; se saísse do equipamento, não.
+fn equipped_board(
+    equipment: (&str, &str),
+    blockers: usize,
+) -> (GameRunner, ObjectId, Vec<ObjectId>, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s);
+    let attacker = s
+        .add_creature(P0, "Lifelink Knight", 2, 2)
+        .with_keyword(engine::types::keywords::Keyword::Lifelink)
+        .id();
+    let gear = s
+        .add_artifact_from_oracle(P0, equipment.0, equipment.1)
+        .with_subtypes(vec!["Equipment"])
+        .id();
+    let walls: Vec<ObjectId> = (0..blockers)
+        .map(|i| s.add_creature(P1, &format!("Wall {i}"), 0, 2).id())
+        .collect();
+    let bystander = s.add_creature(P1, "Bystander", 1, 1).id();
+    let mut runner = s.build();
+    attach_to(&mut runner, gear, attacker);
+    (runner, attacker, walls, bystander)
+}
+
+#[test]
+fn tormentors_helm_blocked_attacker_deals_one_to_defending_player() {
+    let (mut r, attacker, walls, _) = equipped_board(("Tormentor's Helm", TORMENTORS_HELM), 1);
+    attack_and_block(&mut r, attacker, &walls);
+    assert_eq!(life(r.state(), P1), 19, "1 damage to the defending player");
+    assert_eq!(life(r.state(), P0), 21, "dealt by the lifelinked attacker");
+}
+
+#[test]
+fn tormentors_helm_unblocked_attacker_does_not_trigger() {
+    let (mut r, attacker, _, _) = equipped_board(("Tormentor's Helm", TORMENTORS_HELM), 1);
+    attack_and_block(&mut r, attacker, &[]);
+    assert_eq!(life(r.state(), P1), 20);
+    assert_eq!(life(r.state(), P0), 20);
+}
+

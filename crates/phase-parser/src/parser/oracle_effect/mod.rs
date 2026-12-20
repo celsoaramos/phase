@@ -40143,11 +40143,10 @@ fn lower_subject_predicate_ast_body(
             }
             // CR 509.3c + CR 120.1: under a bare "becomes blocked" condition
             // "it" names the blocked attacker (`ParentTarget`, pinned by
-            // `trigger_object_pronoun_ref_for_condition`). `DamageSource` has no
-            // value naming that attacker, so "it deals N damage" would be dealt
-            // by the ability's source. Fail it closed instead.
+            // `trigger_object_pronoun_ref_for_condition`); that attacker deals
+            // the damage (`DamageSource::BlockedAttacker`).
             if subject_is_unbindable_damage_source(&subject, &clause.effect, ctx) {
-                return unbindable_damage_source_clause(original_clause);
+                return blocked_attacker_damage_clause(clause, original_clause, ctx);
             }
             // CR 608.2c: Inject the subject's target into targeted effects that were
             // parsed via the imperative path (connive, phase out, force block, suspect).
@@ -41460,6 +41459,43 @@ fn subject_is_unbindable_damage_source(
             subject.target.as_ref().or(subject.affected.as_ref()),
             Some(TargetFilter::ParentTarget)
         )
+}
+
+/// CR 509.3c + CR 120.1: "it deals N damage" under a bare "becomes blocked"
+/// condition is dealt by the blocked attacker. Only a fixed amount is bound: an
+/// amount that reads an object ("damage equal to its power", Laccolith Rig)
+/// would read the event's object through a scope that names the blocker, so it
+/// stays an honest gap.
+#[inline(never)]
+fn blocked_attacker_damage_clause(
+    mut clause: ParsedEffectClause,
+    original_clause: &str,
+    ctx: &ParseContext,
+) -> ParsedEffectClause {
+    let fixed_amount = match &clause.effect {
+        Effect::DealDamage { amount, .. }
+        | Effect::DamageAll { amount, .. }
+        | Effect::DamageEachPlayer { amount, .. } => {
+            matches!(amount, QuantityExpr::Fixed { .. })
+        }
+        _ => false,
+    };
+    // CR 608.2h: an earlier instruction in the chain may move the attacker
+    // first ("sacrifice it. If you do, it deals 4 damage to each creature
+    // blocking it", Ib Halfheart); the blockers it had then are last known
+    // information this binding does not read, so that shape stays a gap.
+    if !fixed_amount || ctx.chain_prior_publishers != ChainPriorPublishers::Absent {
+        return unbindable_damage_source_clause(original_clause);
+    }
+    match &mut clause.effect {
+        Effect::DealDamage { damage_source, .. }
+        | Effect::DamageAll { damage_source, .. }
+        | Effect::DamageEachPlayer { damage_source, .. } => {
+            *damage_source = Some(DamageSource::BlockedAttacker);
+        }
+        _ => {}
+    }
+    clause
 }
 
 fn unbindable_damage_source_clause(original_clause: &str) -> ParsedEffectClause {

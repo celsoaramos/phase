@@ -555,13 +555,13 @@ fn has_unimplemented(def: &AbilityDefinition, gap: &str) -> bool {
 }
 
 /// CR 509.3c + CR 120.1: under a bare "becomes blocked" condition, "it deals N
-/// damage" names the blocked attacker as the damage source. No `DamageSource`
-/// value can name it, so the clause fails closed instead of being dealt by the
-/// Equipment. Reach guard: the trigger is a `BecomesBlocked` trigger whose
-/// "it" pin is live (a target-position "it" in the same shape binds
-/// `ParentTarget`, asserted by `bare_becomes_blocked_it_binds_the_attacker_not_the_blocker`).
+/// damage" names the blocked attacker as the damage source
+/// (`DamageSource::BlockedAttacker`), never the Equipment. Reach guard: the
+/// trigger is a `BecomesBlocked` trigger whose "it" pin is live (a
+/// target-position "it" in the same shape binds `ParentTarget`, asserted by
+/// `bare_becomes_blocked_it_binds_the_attacker_not_the_blocker`).
 #[test]
-fn bare_becomes_blocked_it_as_damage_source_fails_closed() {
+fn bare_becomes_blocked_it_as_damage_source_binds_the_blocked_attacker() {
     let parsed = engine::parser::oracle::parse_oracle_text(
         "Equipped creature gets +1/+1.\nWhenever equipped creature becomes blocked, it deals 1 damage to defending player.\nEquip {1}",
         "Tormentor's Helm",
@@ -576,7 +576,13 @@ fn bare_becomes_blocked_it_as_damage_source_fails_closed() {
         .expect("BecomesBlocked trigger");
     let execute = trigger.execute.as_deref().expect("execute");
     assert!(
-        has_unimplemented(execute, "blocked_attacker_damage_source"),
+        matches!(
+            &*execute.effect,
+            Effect::DealDamage {
+                damage_source: Some(engine::types::ability::DamageSource::BlockedAttacker),
+                ..
+            }
+        ),
         "{execute:?}"
     );
 }
@@ -656,14 +662,20 @@ fn blocked_attacker_damage_source_fails_closed_in_subclause_and_have_it_deal() {
 }
 
 /// D7, delayed-synthetic row (labelled synthetic: no printed card has this
-/// shape): the same predicate fails a delayed body closed.
+/// shape): a delayed body binds the blocked attacker the same way.
 #[test]
-fn synthetic_delayed_blocked_attacker_damage_source_fails_closed() {
+fn synthetic_delayed_blocked_attacker_damage_source_binds_the_attacker() {
     let body = delayed_body(
         "Until end of turn, whenever a creature becomes blocked, it deals 1 damage to defending player.",
     );
     assert!(
-        has_unimplemented(&body, "blocked_attacker_damage_source"),
+        !has_unimplemented(&body, "blocked_attacker_damage_source"),
+        "{body:?}"
+    );
+    assert!(
+        serde_json::to_string(&body)
+            .expect("serialize")
+            .contains("\"damage_source\":\"BlockedAttacker\""),
         "{body:?}"
     );
 }

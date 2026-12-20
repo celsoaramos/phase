@@ -3850,6 +3850,33 @@ pub(crate) fn inferred_source_referent_is_unbound(
     })
 }
 
+/// CR 509.3c: the attacker of a "becomes blocked" firing and, when the event
+/// stamps it, the blocked incarnation. The bare once-per-combat firing keeps the
+/// single `(blocker, attacker)` pair; an effect-driven or threshold firing names
+/// the attacker directly; a per-blocker firing carries the pair.
+pub(crate) fn blocked_attacker_of_event(
+    event: &crate::types::events::GameEvent,
+) -> Option<(ObjectId, Option<u64>)> {
+    use crate::types::events::GameEvent;
+    match event {
+        GameEvent::AttackerBecameBlocked {
+            attacker,
+            attacker_incarnation,
+        } => Some((*attacker, *attacker_incarnation)),
+        GameEvent::AttackerBecameBlockedByFilteredBlocker { attacker, .. } => {
+            Some((*attacker, None))
+        }
+        GameEvent::BlockersDeclared { assignments, .. } => {
+            let mut attackers = assignments.iter().map(|(_, attacker)| *attacker);
+            let first = attackers.next()?;
+            attackers
+                .all(|attacker| attacker == first)
+                .then_some((first, None))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn blocked_attacker_from_event(
     event: &crate::types::events::GameEvent,
     source_id: ObjectId,

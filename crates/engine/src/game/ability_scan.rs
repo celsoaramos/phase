@@ -825,7 +825,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1189,7 +1193,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
@@ -1208,7 +1216,11 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
             let mut acc = Axes::NONE;
             if matches!(
                 damage_source,
-                Some(DamageSource::TriggeringSource | DamageSource::EventTarget)
+                Some(
+                    DamageSource::TriggeringSource
+                        | DamageSource::EventTarget
+                        | DamageSource::BlockedAttacker,
+                )
             ) {
                 acc.event = true;
             }
