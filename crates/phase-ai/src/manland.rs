@@ -466,6 +466,11 @@ fn left_only_its_effects(
     activated.player_actions_this_way = without.player_actions_this_way.clone();
     activated.last_effect_amount = without.last_effect_amount;
     activated.last_zone_changed_ids = without.last_zone_changed_ids.clone();
+    // CR 608.2c: the chain's tracked-set pointer and its modal latch are
+    // cleared when a top-level ability chain begins resolving, so on
+    // `activated` they may still name an earlier resolution's set.
+    activated.chain_tracked_set_id = without.chain_tracked_set_id;
+    activated.resolving_modal_instruction = without.resolving_modal_instruction;
     // CR 608.2c: advanced by the instruction boundaries of the repeat's own
     // resolution.
     activated.instruction_boundary_marks = without.instruction_boundary_marks.clone();
