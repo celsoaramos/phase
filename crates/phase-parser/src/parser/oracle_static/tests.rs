@@ -25302,6 +25302,31 @@ fn skip_upkeep_step() {
     assert_eq!(def.affected, Some(TargetFilter::Controller));
 }
 
+/// CR 614.1b + CR 614.10: a trailing " if <condition>" gates the skip through
+/// the shared condition authority (Gibbering Descent's hellbent line), the same
+/// reading as the leading "As long as <condition>, skip …" form; an unreadable
+/// condition declines the line instead of skipping unconditionally.
+#[test]
+fn skip_upkeep_step_if_condition_is_gated() {
+    let def = parse_static_line("Skip your upkeep step if you have no cards in hand.").unwrap();
+    assert_eq!(
+        def.mode,
+        StaticMode::SkipStep {
+            step: Phase::Upkeep
+        }
+    );
+    assert_eq!(def.affected, Some(TargetFilter::Controller));
+    let leading =
+        parse_static_line("As long as you have no cards in hand, skip your upkeep step.").unwrap();
+    assert!(def.condition.is_some());
+    assert_eq!(def.condition, leading.condition);
+    assert!(
+        parse_static_line("Skip your upkeep step if the moon is full.")
+            .is_none_or(|def| !matches!(def.mode, StaticMode::SkipStep { .. })),
+        "an unreadable gate must not become an unconditional skip"
+    );
+}
+
 #[test]
 fn players_skip_their_upkeep_steps() {
     let def = parse_static_line("Players skip their upkeep steps.").unwrap();

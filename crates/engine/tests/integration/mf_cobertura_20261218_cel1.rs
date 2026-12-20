@@ -9866,3 +9866,72 @@ fn elspeth_conquers_death_chapter_two_tax_lasts_until_your_next_turn() {
     assert_eq!(runner.state().active_player, P0);
     assert_eq!(generic(&runner, their_instant), 1, "the tax is gone");
 }
+
+// Gibbering Descent (verbatim Oracle text, reminder text omitted):
+// "At the beginning of each player's upkeep, that player loses 1 life and
+// discards a card.
+// Hellbent — Skip your upkeep step if you have no cards in hand.
+// Madness {2}{B}{B}"
+//
+// CR 614.1b + CR 614.10: "skip" replaces the step with nothing, so nothing
+// scheduled for it happens (CR 614.10a), the upkeep trigger included. The
+// hellbent gate is checked as the step would begin.
+const GIBBERING_DESCENT: &str = "At the beginning of each player's upkeep, that player loses 1 life and discards a card.\nHellbent — Skip your upkeep step if you have no cards in hand.\nMadness {2}{B}{B}";
+
+/// Gibbering Descent on P0's battlefield; P0 holds `hand` cards. Walks from
+/// the end of P1's turn into P0's draw step, answering any prompt with the
+/// first legal action. Returns (P0's life lost, cards P0 discarded).
+fn gibbering_descent_p0_upkeep(hand: usize) -> (i32, usize) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_enchantment_from_oracle(P0, "Gibbering Descent", GIBBERING_DESCENT);
+    let held: Vec<ObjectId> = (0..hand)
+        .map(|i| scenario.add_card_to_hand(P0, &format!("Held Card {i}")))
+        .collect();
+    scenario.with_library_top(P0, &["Swamp", "Swamp", "Swamp"]);
+    scenario.with_library_top(P1, &["Forest", "Forest", "Forest"]);
+    let mut runner = scenario.build();
+    {
+        let state = runner.state_mut();
+        state.turn_number = 2;
+        state.active_player = P1;
+        state.phase = Phase::End;
+        state.priority_player = P1;
+        state.waiting_for = WaitingFor::Priority { player: P1 };
+    }
+    let life_before = runner.state().players[0].life;
+    for _ in 0..64 {
+        let state = runner.state();
+        if state.active_player == P0 && state.phase == Phase::Draw {
+            break;
+        }
+        if matches!(state.waiting_for, WaitingFor::Priority { .. }) {
+            runner.pass_both_players();
+        } else {
+            let action = engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("a prompt has a legal answer");
+            runner
+                .act(action)
+                .expect("the first legal answer is accepted");
+        }
+    }
+    assert_eq!(runner.state().active_player, P0);
+    assert_eq!(runner.state().phase, Phase::Draw);
+    let discarded = held
+        .iter()
+        .filter(|id| runner.state().objects[id].zone == Zone::Graveyard)
+        .count();
+    (life_before - runner.state().players[0].life, discarded)
+}
+
+#[test]
+fn gibbering_descent_hellbent_skips_your_upkeep_with_an_empty_hand() {
+    assert_eq!(gibbering_descent_p0_upkeep(0), (0, 0));
+}
+
+#[test]
+fn gibbering_descent_upkeep_trigger_drains_and_discards_with_cards_in_hand() {
+    assert_eq!(gibbering_descent_p0_upkeep(1), (1, 1));
+}

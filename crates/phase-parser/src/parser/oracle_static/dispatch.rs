@@ -619,29 +619,37 @@ fn parse_skip_step_static(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinit
     // replace a named step with nothing. Keep the subject axis explicit so
     // controller-scoped "your" and all-player "players/their" text share the
     // same StaticMode without over-broadening either one.
-    let (_, (affected, step)) = all_consuming(terminated(
-        alt((
-            map(
-                preceded(
-                    tag::<_, _, OracleError<'_>>("skip your "),
-                    parse_step_name_nom,
+    //
+    // A trailing " if <condition>" gate (Gibbering Descent's hellbent "Skip
+    // your upkeep step if you have no cards in hand") is read by the single
+    // condition authority, as the leading "As long as <condition>, …" form
+    // is: the skip applies only while the condition holds.
+    let (_, ((affected, step), condition)) = all_consuming(terminated(
+        nom::sequence::pair(
+            alt((
+                map(
+                    preceded(
+                        tag::<_, _, OracleError<'_>>("skip your "),
+                        parse_step_name_nom,
+                    ),
+                    |step| (TargetFilter::Controller, step),
                 ),
-                |step| (TargetFilter::Controller, step),
-            ),
-            map(parse_all_player_skip_step, |step| {
-                (TargetFilter::Player, step)
-            }),
-        )),
+                map(parse_all_player_skip_step, |step| {
+                    (TargetFilter::Player, step)
+                }),
+            )),
+            opt(preceded(tag(" if "), nom_condition::parse_inner_condition)),
+        ),
         opt(tag(".")),
     ))
     .parse(tp.lower)
     .ok()?;
 
-    Some(
-        StaticDefinition::new(StaticMode::SkipStep { step })
-            .affected(affected)
-            .description(text.to_string()),
-    )
+    let mut def = StaticDefinition::new(StaticMode::SkipStep { step })
+        .affected(affected)
+        .description(text.to_string());
+    def.condition = condition;
+    Some(def)
 }
 
 #[derive(Clone, Copy)]
