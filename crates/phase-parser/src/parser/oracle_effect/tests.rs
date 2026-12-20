@@ -12429,7 +12429,10 @@ fn blazing_salvo_unless_have_deal_damage() {
 #[test]
 fn distribute_cardinality_clause_parses_within_a_bounded_stack() {
     let handle = std::thread::Builder::new()
-        .stack_size(2_621_440) // 2.5 MiB — mid-gap between the ~1.4 / ~3.5 MiB floors
+        // 4 MiB — mid-gap between the measured debug-profile floors: ~2.5 MiB
+        // with the cardinality guard, ~5.7 MiB without it. The earlier 2.5 MiB
+        // budget sat on the guarded floor once the parser's frames grew.
+        .stack_size(4 * 1024 * 1024)
         .spawn(|| {
             let parsed = parse_oracle_text(
                 "Distribute three +1/+1 counters among one, two, or three target creatures.",
