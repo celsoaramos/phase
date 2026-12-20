@@ -3884,9 +3884,8 @@
   },
   {
    "carta": "War's Toll",
-   "estado": "bloqueada",
-   "motivo": "\"If a creature an opponent controls attacks, all creatures that opponent controls attack if able\" é exigência de ataque condicionada a outra criatura atacar na mesma declaração; o motor só tem exigências fixas (attacks each combat if able).",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec7",
    "grupo": 158
   },
   {
@@ -4340,9 +4339,8 @@
   },
   {
    "carta": "Agrus Kos, Eternal Soldier",
-   "estado": "bloqueada",
-   "motivo": "não há gatilho \"becomes the target of an ability that targets only it\" nem cópia da habilidade para cada outra criatura que ela poderia mirar, cada cópia com um alvo diferente.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec7",
    "grupo": 563
   },
   {
@@ -4387,8 +4385,8 @@
   {
    "carta": "Draugr Necromancer",
    "estado": "bloqueada",
-   "motivo": "a linha \"You may cast spells from among cards in exile your opponents own with ice counters on them, and you may spend mana from snow sources as though it were mana of any color\" falha inteira: não há permissão de conjurar do exílio filtrada por marcador de gelo e dono oponente, nem gasto de mana de fonte nevada como qualquer cor restrito a essas mágicas.",
-   "branch": "card/mf-cobertura-20261219-mec1",
+   "motivo": "a permissão de conjurar do exílio cards de oponentes com marcador de gelo cabe no ExileCastPermission com pool por marcador, mas o modificador \"you may spend mana from snow sources as though it were mana of any color\" não: a política de gasto (ManaSpendPolicy) é indexada só pelo tipo de mana, e todos os caminhos de pagamento (reserva de demanda, híbrido, unidades da reserva, planejamento do auto-tap) teriam de passar a considerar o supertipo nevado da fonte de cada unidade. Sem isso a carta jogaria errado com mana nevada de outra cor.",
+   "branch": "card/mf-cobertura-20261220-mec7",
    "grupo": 594
   },
   {
