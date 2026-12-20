@@ -4414,8 +4414,12 @@ pub(crate) fn parse_static_line_inner(
     // — printed permanent forced-block ("lure") static (Ochran Assassin, Breaker
     // of Armies, Prized Unicorn, Lure). The one-shot "… target creature this turn
     // do so" spell form is left to `try_parse_mass_forced_block` in the effect
-    // parser. ---
-    if let Some(def) = parse_forced_block_static(&text) {
+    // parser. CR 508.1d: the conditional attack requirement "If a creature
+    // <controller> attacks, all creatures that player controls attack if able"
+    // (War's Toll) shares this arm so the hot dispatch frame gains no binding. ---
+    if let Some(def) = parse_forced_block_static(&text)
+        .or_else(|| parse_conditional_attack_requirement_static(&text))
+    {
         return Some(def);
     }
 

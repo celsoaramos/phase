@@ -4767,6 +4767,7 @@ fn hand_size_effect(mode: &StaticMode) -> Option<HandSizeEffect<'_>> {
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

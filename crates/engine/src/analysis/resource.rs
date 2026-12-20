@@ -3937,6 +3937,7 @@ fn static_mode_projected_count(mode: &crate::types::statics::StaticMode) -> Opti
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -8123,6 +8124,7 @@ fn static_mode_references_growing_class(mode: &crate::types::statics::StaticMode
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn

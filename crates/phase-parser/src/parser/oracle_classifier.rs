@@ -724,6 +724,13 @@ pub(crate) fn is_static_pattern(lower: &str) -> bool {
         return true;
     }
 
+    // CR 508.1d: the conditional attack requirement "If a creature <controller>
+    // attacks, all creatures that player controls attack if able" (War's Toll)
+    // is a static, not an "If …" effect sentence.
+    if super::oracle_static::is_conditional_attack_requirement_static_candidate(lower) {
+        return true;
+    }
+
     if STATIC_CONTAINS_PATTERNS
         .iter()
         .any(|pattern| scan_contains(lower, pattern))

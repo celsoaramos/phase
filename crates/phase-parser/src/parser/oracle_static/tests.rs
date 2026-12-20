@@ -47329,3 +47329,53 @@ fn galea_cast_this_way_rider_grants_the_attach_trigger() {
         permission.mode
     );
 }
+
+/// CR 508.1d: War's Toll's conditional attack requirement is a static whose
+/// affected creatures are the conditioning player's; each controller pairing
+/// must name the same player on both sides.
+#[test]
+fn conditional_attack_requirement_static_pairs_both_controller_phrases() {
+    let def = parse_static_line(
+        "If a creature an opponent controls attacks, all creatures that opponent controls attack if able.",
+    )
+    .expect("War's Toll line parses");
+    assert_eq!(def.mode, StaticMode::MustAttackIfControllerAttacks);
+    assert_eq!(
+        def.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::Opponent)
+        ))
+    );
+
+    let mine = parse_static_line(
+        "If a creature you control attacks, all creatures you control attack if able.",
+    )
+    .expect("you-control pairing parses");
+    assert_eq!(mine.mode, StaticMode::MustAttackIfControllerAttacks);
+    assert_eq!(
+        mine.affected,
+        Some(TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::You)
+        ))
+    );
+
+    let anyone = super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature a player controls attacks, all creatures that player controls attack if able.",
+    )
+    .expect("any-player pairing parses");
+    assert_eq!(
+        anyone.affected,
+        Some(TargetFilter::Typed(TypedFilter::creature()))
+    );
+
+    // Mismatched players are not this requirement.
+    assert!(super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature you control attacks, all creatures that opponent controls attack if able.",
+    )
+    .is_none());
+    // A trailing rider is not consumed.
+    assert!(super::evasion::parse_conditional_attack_requirement_static(
+        "If a creature an opponent controls attacks, all creatures that opponent controls attack if able this turn.",
+    )
+    .is_none());
+}

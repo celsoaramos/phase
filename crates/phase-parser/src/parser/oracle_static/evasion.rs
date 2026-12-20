@@ -920,6 +920,65 @@ pub(crate) fn is_forced_block_static_candidate(lower: &str) -> bool {
     parse_forced_block_static(lower).is_some()
 }
 
+/// CR 508.1d ("…or that it attacks if some condition is met"): the conditional
+/// attack requirement "If a creature <controller> attacks, all creatures <same
+/// controller> attack if able" (War's Toll). The two controller phrases must name
+/// the same player: "an opponent controls" pairs with "that opponent controls" /
+/// "that player controls", "you control" with "you control", and "a player
+/// controls" with "that player controls". Produces
+/// `StaticMode::MustAttackIfControllerAttacks` affecting creatures of that
+/// controller; the engine counts the requirement as obeyed when none of that
+/// player's creatures attacks.
+#[inline(never)]
+pub(crate) fn parse_conditional_attack_requirement_static(text: &str) -> Option<StaticDefinition> {
+    let lower = text.to_lowercase();
+    let (rest, lead) = preceded(
+        tag::<_, _, OracleError<'_>>("if a creature "),
+        alt((
+            value(Some(ControllerRef::Opponent), tag("an opponent controls")),
+            value(Some(ControllerRef::You), tag("you control")),
+            value(None, tag("a player controls")),
+        )),
+    )
+    .parse(lower.as_str())
+    .ok()?;
+    let (rest, back) = preceded(
+        tag::<_, _, OracleError<'_>>(" attacks, all creatures "),
+        alt((
+            value(Some(ControllerRef::You), tag("you control")),
+            value(Some(ControllerRef::Opponent), tag("that opponent controls")),
+            value(None, tag("that player controls")),
+        )),
+    )
+    .parse(rest)
+    .ok()?;
+    // "that player" refers back to whichever player the lead names.
+    let anaphor_matches = lead == back || (lead == Some(ControllerRef::Opponent) && back.is_none());
+    if !anaphor_matches {
+        return None;
+    }
+    all_consuming((
+        tag::<_, _, OracleError<'_>>(" attack if able"),
+        opt(tag(".")),
+        space0,
+    ))
+    .parse(rest)
+    .ok()?;
+    let mut creatures = TypedFilter::creature();
+    if let Some(controller) = lead {
+        creatures = creatures.controller(controller);
+    }
+    Some(
+        StaticDefinition::new(StaticMode::MustAttackIfControllerAttacks)
+            .affected(TargetFilter::Typed(creatures))
+            .description(text.to_string()),
+    )
+}
+
+pub(crate) fn is_conditional_attack_requirement_static_candidate(lower: &str) -> bool {
+    parse_conditional_attack_requirement_static(lower).is_some()
+}
+
 /// CR 702.3b + CR 611.3a + CR 613: Decompose `"<predicate_1> and can attack
 /// [<segment>] as though <pronoun> didn't have defender[ as long as <cond>]"`
 /// into two independent `StaticDefinition`s sharing the same `affected`.

@@ -2369,6 +2369,14 @@ pub enum StaticMode {
     /// ability's controller. Nullary and registry-registered (mirrors [`Goaded`]);
     /// runtime enforcement lives in `combat.rs`.
     MustAttackAwayFromSource,
+    /// CR 508.1d: Conditional attack requirement — each affected creature
+    /// attacks if able in any attack declaration in which a creature its
+    /// controller controls attacks (War's Toll: "If a creature an opponent
+    /// controls attacks, all creatures that opponent controls attack if
+    /// able."). The empty declaration obeys it; any non-empty declaration
+    /// obeys it only by including the creature. Nullary; enforced by the
+    /// CR 508.1d declaration solver in `combat.rs`.
+    MustAttackIfControllerAttacks,
     /// CR 506.5 + CR 508.1c + CR 509.1b: Parameterized "alone" combat
     /// restriction.  `action` selects whether it applies to attacking or
     /// blocking; `requirement` selects the polarity:
@@ -2854,6 +2862,7 @@ pub enum StaticModeKind {
     MustBeBlockedByAll,
     Goaded,
     MustAttackAwayFromSource,
+    MustAttackIfControllerAttacks,
     CombatAlone,
     CantCrew,
     CantPhaseIn,
@@ -3031,6 +3040,9 @@ impl StaticMode {
             StaticMode::MustBeBlockedByAll { .. } => StaticModeKind::MustBeBlockedByAll,
             StaticMode::Goaded => StaticModeKind::Goaded,
             StaticMode::MustAttackAwayFromSource => StaticModeKind::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks => {
+                StaticModeKind::MustAttackIfControllerAttacks
+            }
             StaticMode::CombatAlone { .. } => StaticModeKind::CombatAlone,
             StaticMode::CantCrew => StaticModeKind::CantCrew,
             StaticMode::CantPhaseIn => StaticModeKind::CantPhaseIn,
@@ -3192,6 +3204,7 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -3588,6 +3601,7 @@ impl StaticMode {
             | StaticMode::MustBeBlockedByAll { .. }
             | StaticMode::Goaded
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::CombatAlone { .. }
             | StaticMode::CantCrew
             | StaticMode::CantPhaseIn
@@ -4042,6 +4056,9 @@ impl fmt::Display for StaticMode {
             }
             StaticMode::Goaded => write!(f, "Goaded"),
             StaticMode::MustAttackAwayFromSource => write!(f, "MustAttackAwayFromSource"),
+            StaticMode::MustAttackIfControllerAttacks => {
+                write!(f, "MustAttackIfControllerAttacks")
+            }
             StaticMode::CombatAlone {
                 action,
                 requirement,
@@ -4630,6 +4647,7 @@ impl FromStr for StaticMode {
             "MustBeBlockedByAll" => StaticMode::MustBeBlockedByAll { blockers: None },
             "Goaded" => StaticMode::Goaded,
             "MustAttackAwayFromSource" => StaticMode::MustAttackAwayFromSource,
+            "MustAttackIfControllerAttacks" => StaticMode::MustAttackIfControllerAttacks,
             "CombatAlone(Attack,NeedsCompanion)" => StaticMode::CombatAlone {
                 action: CombatAloneAction::Attack,
                 requirement: CombatAloneRequirement::NeedsCompanion,
@@ -5545,6 +5563,7 @@ mod tests {
             // `FromStr` must stay symmetric (Kardur, Doomscourge; Maximum
             // Carnage chapter I).
             StaticMode::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks,
             StaticMode::CantCrew,
             StaticMode::MayLookAtTopOfLibrary {
                 library: ControllerRef::You,
@@ -5844,6 +5863,7 @@ mod tests {
             StaticMode::Flying,
             StaticMode::MustBeBlocked { by: None },
             StaticMode::MustAttackAwayFromSource,
+            StaticMode::MustAttackIfControllerAttacks,
             StaticMode::GrantsExtraVote,
             // CR 118.9: data-carrying ManaCost — serde must preserve {0} and {WUBRG}.
             StaticMode::CastWithAlternativeCost {

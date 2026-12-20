@@ -6324,7 +6324,8 @@ fn detect_condition_if(
         return;
     }
     // CR 508.1d / CR 509.1c / CR 506.6: must-attack / must-block / must-be-blocked "if
-    // able" riders are static-mode constraints, not conditional gates.
+    // able" riders are static-mode constraints, not conditional gates. CR 508.1d:
+    // `MustAttackIfControllerAttacks` IS the "if a creature … attacks" condition.
     // CR 117.3a: TopOfLibraryCastPermission with `alt_cost` IS the "if you cast a spell
     // this way, pay X" gate (Bolas's Citadel).
     // CR 113.6 + CR 601.2a: Evelyn's "... if it was exiled by an ability you controlled"
@@ -6335,6 +6336,7 @@ fn detect_condition_if(
             m,
             StaticMode::MustAttack
                 | StaticMode::MustAttackDefender { .. }
+                | StaticMode::MustAttackIfControllerAttacks
                 | StaticMode::MustBlock
                 | StaticMode::MustBeBlocked { .. }
                 | StaticMode::TopOfLibraryCastPermission { .. }

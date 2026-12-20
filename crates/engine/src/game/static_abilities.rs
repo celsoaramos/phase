@@ -221,6 +221,9 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // creature this grafts onto — it is load-bearing for the client, not
     // decoration.
     registry.insert(StaticMode::MustAttackAwayFromSource, handle_rule_mod);
+    // CR 508.1d: MustAttackIfControllerAttacks — the conditional requirement
+    // (War's Toll). Nullary; enforced by the declaration solver in combat.rs.
+    registry.insert(StaticMode::MustAttackIfControllerAttacks, handle_rule_mod);
     // CR 506.5 + CR 508.1c + CR 509.1b: CombatAlone — parameterized "alone"
     // restriction. Runtime enforcement lives in combat.rs.
     registry.insert(

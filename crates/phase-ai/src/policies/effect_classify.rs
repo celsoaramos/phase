@@ -2781,6 +2781,7 @@ fn quoted_static_rides_a_trick(definition: &StaticDefinition) -> bool {
         | StaticMode::MustBeBlockedByAll { .. }
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
@@ -2837,6 +2838,7 @@ fn static_mode_is_bound_to_combat(mode: &StaticMode) -> bool {
             | StaticMode::MustAttack
             | StaticMode::MustAttackDefender { .. }
             | StaticMode::MustAttackAwayFromSource
+            | StaticMode::MustAttackIfControllerAttacks
             | StaticMode::Goaded
             | StaticMode::MustBlock
             | StaticMode::MustBlockAttacker { .. }

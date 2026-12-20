@@ -14631,6 +14631,7 @@ fn static_mode_reads_filter_population(
         | StaticMode::CantUntap
         | StaticMode::Goaded
         | StaticMode::MustAttackAwayFromSource
+        | StaticMode::MustAttackIfControllerAttacks
         | StaticMode::CombatAlone { .. }
         | StaticMode::CantCrew
         | StaticMode::CantPhaseIn
