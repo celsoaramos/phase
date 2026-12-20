@@ -187,3 +187,94 @@ fn finish_payment(runner: &mut GameRunner) {
         }
     }
 }
+
+// ---------------------------------------------------------------- Auntie Ool, Cursewretch
+
+const AUNTIE_OOL: &str = "Ward—Blight 2. (To blight 2, a player puts two -1/-1 counters on a creature they control.)\nWhenever one or more -1/-1 counters are put on a creature, draw a card if you control that creature. If you don't control it, its controller loses 1 life.";
+
+/// P0 controls Auntie Ool; P1 controls a 3/3 and casts a free Shock at her.
+fn auntie_board() -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    let auntie = sc
+        .add_creature(P0, "Auntie Ool, Cursewretch", 4, 4)
+        .as_legendary()
+        .from_oracle_text_with_keywords(&["Ward"], AUNTIE_OOL)
+        .id();
+    let ogre = sc.add_creature(P1, "Hill Ogre", 3, 3).id();
+    let shock = sc
+        .add_spell_to_hand_from_oracle(P1, "Shock", true, SHOCK)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::PassPriority)
+        .expect("P0 passes to P1");
+    runner.cast(shock).target_object(auntie).commit();
+    (runner, auntie, ogre, shock)
+}
+
+/// CR 702.21a + CR 701.68a: ward—blight 2 asks the Shock's controller to put
+/// two -1/-1 counters on a creature they control; paying lets the Shock
+/// resolve, and Auntie's own trigger costs that player 1 life.
+#[test]
+fn auntie_ool_ward_is_paid_by_blighting_a_creature() {
+    let (mut runner, auntie, ogre, shock) = auntie_board();
+    assert!(
+        matches!(ward_prompt(&mut runner), Some(AbilityCost::Blight { .. })),
+        "ward asks for blight 2"
+    );
+    runner
+        .act(GameAction::PayUnlessCost { pay: true })
+        .expect("choose to blight");
+    runner
+        .act(GameAction::SelectCards { cards: vec![ogre] })
+        .expect("blight the ogre");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&ogre]
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied()
+            .unwrap_or(0),
+        2
+    );
+    assert_eq!(
+        runner.state().objects[&auntie].damage_marked,
+        2,
+        "Shock resolved"
+    );
+    assert_eq!(runner.state().objects[&shock].zone, Zone::Graveyard);
+    assert_eq!(
+        runner.life(P1),
+        19,
+        "Auntie's trigger: the ogre's controller loses 1"
+    );
+}
+
+/// Control: declining the blight counters the Shock.
+#[test]
+fn auntie_ool_ward_counters_when_declined() {
+    let (mut runner, auntie, ogre, _shock) = auntie_board();
+    assert!(ward_prompt(&mut runner).is_some());
+    runner
+        .act(GameAction::PayUnlessCost { pay: false })
+        .expect("decline");
+    runner.advance_until_stack_empty();
+    assert_eq!(
+        runner.state().objects[&auntie].damage_marked,
+        0,
+        "Shock was countered"
+    );
+    assert_eq!(
+        runner.state().objects[&ogre]
+            .counters
+            .get(&engine::types::counter::CounterType::Minus1Minus1)
+            .copied()
+            .unwrap_or(0),
+        0
+    );
+    assert_eq!(runner.life(P1), 20);
+}
