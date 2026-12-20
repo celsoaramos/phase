@@ -43995,3 +43995,93 @@ fn isnt_a_type_unless_is_a_negated_static_type_removal() {
         def.condition
     );
 }
+
+/// CR 406.3: "exile a card from your hand face down. You may look at that card
+/// for as long as it remains exiled" nests a look on the face-down move for the
+/// ability's controller, with no swallowed-clause warning; the same move face
+/// up takes no look.
+#[test]
+fn face_down_hand_exile_takes_the_look_clause() {
+    let look = " You may look at that card for as long as it remains exiled.";
+    let parsed = parse_oracle_text(
+        &format!("{{T}}: Draw a card, then exile a card from your hand face down.{look}"),
+        "X",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(
+        parsed
+            .parse_warnings
+            .iter()
+            .all(|warning| !matches!(warning, OracleDiagnostic::SwallowedClause { .. })),
+        "{:?}",
+        parsed.parse_warnings
+    );
+    let exile = parsed.abilities[0]
+        .sub_ability
+        .as_deref()
+        .expect("the exile follows the draw");
+    assert!(
+        matches!(
+            &*exile.effect,
+            Effect::ChangeZone {
+                destination: Zone::Exile,
+                ..
+            }
+        ),
+        "{:?}",
+        exile.effect
+    );
+    let conceal = exile.sub_ability.as_deref().expect("the look nests a sub");
+    assert!(
+        matches!(
+            &*conceal.effect,
+            Effect::HideawayConceal {
+                grantee: Some(PermissionGrantee::AbilityController),
+                ..
+            }
+        ),
+        "{:?}",
+        conceal.effect
+    );
+    let face_up = parse_oracle_text(
+        &format!("{{T}}: Draw a card, then exile a card from your hand.{look}"),
+        "X",
+        &[],
+        &["Creature".to_string()],
+        &[],
+    );
+    assert!(!format!("{:?}", face_up.abilities).contains("HideawayConceal"));
+}
+
+/// CR 601.2a + CR 305.1 + CR 118.9: "Once during each of your turns, you may
+/// play a land or cast a spell from among the cards exiled with ~ without
+/// paying its mana cost" is a once-per-turn, your-turn-only, free play
+/// permission over the source's lifetime exile pool.
+#[test]
+fn once_per_turn_free_play_from_cards_exiled_with_self() {
+    let parsed = parse_oracle_text(
+        "Once during each of your turns, you may play a land or cast a spell from among the cards exiled with this permanent without paying its mana cost.",
+        "Hauken's Insight",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
+    );
+    assert!(parsed.abilities.is_empty(), "{:?}", parsed.abilities);
+    assert!(
+        matches!(
+            parsed.statics[0].mode,
+            StaticMode::ExileCastPermission {
+                frequency: CastFrequency::OncePerTurn,
+                play_mode: CardPlayMode::Play,
+                cost: crate::types::statics::ExileCastCost::WithoutPayingManaCost,
+                pool: crate::types::statics::ExileCardPool::Persistent,
+                timing: crate::types::statics::ExileCastTiming::YourTurnOnly,
+                ..
+            }
+        ),
+        "{:?}",
+        parsed.statics[0].mode
+    );
+}

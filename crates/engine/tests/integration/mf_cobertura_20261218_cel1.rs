@@ -8180,3 +8180,118 @@ fn dire_fleet_daredevil_permission_ends_with_the_turn() {
         "a permissão terminou com o turno"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Jacob Hauken, Inspector // Hauken's Insight
+// ---------------------------------------------------------------------------
+
+const JACOB_HAUKEN: &str = "{T}: Draw a card, then exile a card from your hand face down. You may look at that card for as long as it remains exiled. You may pay {4}{U}{U}. If you do, transform Jacob Hauken.";
+
+const HAUKENS_INSIGHT: &str = "At the beginning of your upkeep, exile the top card of your library face down. You may look at that card for as long as it remains exiled.\nOnce during each of your turns, you may play a land or cast a spell from among the cards exiled with this permanent without paying its mana cost.";
+
+fn green_bear_cost() -> ManaCost {
+    use engine::types::mana::ManaCostShard;
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::Green],
+        generic: 1,
+    }
+}
+
+/// CR 406.3: Jacob compra o Urso do topo e, com a mão só com ele, o exila virado
+/// para baixo; P0 pode olhá-lo e P1 não.
+#[test]
+fn jacob_hauken_exiles_the_drawn_card_face_down_and_lets_its_controller_look() {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let jacob = s
+        .add_creature_from_oracle(P0, "Jacob Hauken, Inspector", 0, 2, JACOB_HAUKEN)
+        .id();
+    s.add_card_to_library_top(P0, "Filler");
+    let bear = s
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: jacob,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa Jacob");
+    resolve_stack(&mut runner);
+    let obj = &runner.state().objects[&bear];
+    assert_eq!(
+        (
+            obj.zone,
+            obj.face_down,
+            seen_by(&runner, P0, bear),
+            seen_by(&runner, P1, bear)
+        ),
+        (Zone::Exile, true, true, false)
+    );
+}
+
+/// Hauken's Insight com P0 na fase principal e, na biblioteca de P0 (de cima
+/// para baixo): Urso A, carta comum, Urso B, carta comum e enchimento. Avança
+/// até a fase principal do próximo turno de P0 (`turns` vezes).
+fn haukens_insight(turns: usize) -> (ObjectId, ObjectId, GameRunner) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Hauken's Insight", HAUKENS_INSIGHT);
+    for _ in 0..3 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    s.add_card_to_library_top(P1, "Filler");
+    s.add_card_to_library_top(P0, "Drawn Y");
+    let bear_b = s
+        .add_creature_to_library_top(P0, "Bear B", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    s.add_card_to_library_top(P0, "Drawn X");
+    let bear_a = s
+        .add_creature_to_library_top(P0, "Bear A", 2, 2)
+        .with_mana_cost(green_bear_cost())
+        .id();
+    let mut runner = s.build();
+    for _ in 0..turns {
+        to_next_main_of_p0(&mut runner);
+    }
+    (bear_a, bear_b, runner)
+}
+
+/// CR 406.3 + CR 118.9: na manutenção o Urso A vai ao exílio virado para baixo,
+/// P0 pode olhá-lo e, na fase principal, conjurá-lo sem pagar o custo.
+#[test]
+fn haukens_insight_exiles_face_down_on_upkeep_and_casts_it_free() {
+    let (bear_a, _, mut runner) = haukens_insight(1);
+    let obj = &runner.state().objects[&bear_a];
+    assert_eq!(
+        (
+            obj.zone,
+            obj.face_down,
+            seen_by(&runner, P0, bear_a),
+            seen_by(&runner, P1, bear_a)
+        ),
+        (Zone::Exile, true, true, false)
+    );
+    assert!(try_cast(&mut runner, bear_a), "conjura o Urso A sem mana");
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&bear_a].zone, Zone::Battlefield);
+}
+
+/// Controle (CR 601.2a): só uma vez por turno — com dois Ursos exilados, o
+/// segundo não pode ser conjurado no mesmo turno.
+#[test]
+fn haukens_insight_allows_only_one_free_play_per_turn() {
+    let (bear_a, bear_b, mut runner) = haukens_insight(2);
+    assert_eq!(runner.state().objects[&bear_b].zone, Zone::Exile);
+    assert!(try_cast(&mut runner, bear_a), "o primeiro é grátis");
+    resolve_stack(&mut runner);
+    assert!(
+        !try_cast(&mut runner, bear_b),
+        "o segundo no mesmo turno, não"
+    );
+    assert_eq!(runner.state().objects[&bear_b].zone, Zone::Exile);
+}

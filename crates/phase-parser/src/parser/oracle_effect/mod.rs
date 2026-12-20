@@ -64543,6 +64543,16 @@ fn parse_effect_chain_ir_body(
                         }
                         sequence::parse_discard_scoped_search_hand_restatement(normalized_text, eff)
                     })
+                    .or_else(|| {
+                        // CR 406.3: a face-down single-card exile carries its
+                        // concealment on the clause, so the look clause reads it there.
+                        let previous = *non_absorbed.first()?;
+                        sequence::parse_look_at_face_down_moved_card(
+                            normalized_text,
+                            eff,
+                            previous.exile_concealment,
+                        )
+                    })
                 })
                 .or_else(|| {
                     // CR 608.2c: when the nearest non-absorbed clause is

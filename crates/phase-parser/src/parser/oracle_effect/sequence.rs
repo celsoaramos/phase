@@ -9268,6 +9268,27 @@ fn ends_with_face_down_look(current_lower: &str) -> bool {
     .is_some()
 }
 
+/// CR 406.3: the look clause after a single-card move into exile that the
+/// clause itself conceals ("exile a card from your hand face down. You may
+/// look at that card …"). The face-down stamp rides on the clause, not on the
+/// `ChangeZone` effect, so the caller passes the previous clause's
+/// concealment; a face-up move never takes the look.
+pub(super) fn parse_look_at_face_down_moved_card(
+    text: &str,
+    previous_effect: &Effect,
+    concealment: ExileConcealment,
+) -> Option<ContinuationAst> {
+    (matches!(
+        previous_effect,
+        Effect::ChangeZone {
+            destination: Zone::Exile,
+            ..
+        }
+    ) && concealment.is_face_down()
+        && parse_look_at_face_down_exiled(&text.to_lowercase()))
+    .then_some(ContinuationAst::LookAtFaceDownExiled)
+}
+
 /// CR 406.3: "[you may ]look at <it|them|that card|those cards>", with the
 /// look's exile lifetime stated before (", "-separated) or after it, or not
 /// at all. The whole clause must be the look.
