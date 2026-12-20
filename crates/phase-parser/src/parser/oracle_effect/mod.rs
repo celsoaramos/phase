@@ -36836,6 +36836,7 @@ fn single_declared_slot_filter(effect: &Effect) -> Result<Option<&TargetFilter>,
             | Effect::SetTapState { .. }
             | Effect::LoseLife { .. }
             | Effect::Pump { .. }
+            | Effect::PutCounter { .. }
     ) && !filter_names_target_player(filter);
     if plain_single_slot {
         Ok(Some(filter))
@@ -36953,6 +36954,31 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
             sub = def.sub_ability.as_deref();
         }
         for (effect, multi, optional_targeting, timing) in nodes {
+            // CR 701.14a + CR 601.2c: a fight announces its declared fighters
+            // in order (`fight_declared_slot_filters`, the authority the cast
+            // pipeline's slot collection mirrors), one slot each.
+            if let Effect::Fight { subject, target } = effect {
+                let fighters: Vec<&TargetFilter> =
+                    crate::types::ability::fight_declared_slot_filters(subject, target).collect();
+                if fighters.is_empty() {
+                    continue;
+                }
+                if multi.is_some()
+                    || optional_targeting
+                    || timing == TargetChoiceTiming::Resolution
+                    || clause.condition.is_some()
+                {
+                    return DeclaredSlotRegistry::Indeterminate;
+                }
+                for filter in fighters {
+                    entries.push(DeclaredSlotEntry {
+                        index: next_index,
+                        filter: filter.clone(),
+                    });
+                    next_index = next_index.map(|index| index + 1);
+                }
+                continue;
+            }
             let filter = match single_declared_slot_filter(effect) {
                 Ok(Some(filter)) => filter,
                 Ok(None) => continue,
@@ -36987,6 +37013,109 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
     DeclaredSlotRegistry::Known(entries)
 }
 
+/// CR 601.2c + CR 608.2c: the declared-slot registry of a card's EARLIER
+/// spell instructions, already lowered. The cast pipeline appends every
+/// later top-level spell instruction below the earlier ones
+/// (`casting::combined_spell_ability_def`), so the next instruction's chain
+/// numbers its slots after theirs (`ability_utils::declared_targets_in_chain`).
+/// Same counting rules as [`chain_declared_slot_registry`]: an else branch, a
+/// conditional or resolution-time announcement, or an unnumberable effect
+/// makes the registry `Indeterminate`; a variable count ends the numbered
+/// prefix.
+pub(crate) fn lowered_spell_declared_slot_registry(
+    spells: &[AbilityDefinition],
+) -> DeclaredSlotRegistry {
+    let mut entries = Vec::new();
+    let mut next_index = Some(0usize);
+    for spell in spells {
+        let mut node = Some(spell);
+        while let Some(def) = node {
+            if def.else_ability.is_some() {
+                return DeclaredSlotRegistry::Indeterminate;
+            }
+            let filters: Vec<&TargetFilter> = match &*def.effect {
+                Effect::Fight { subject, target } => {
+                    crate::types::ability::fight_declared_slot_filters(subject, target).collect()
+                }
+                effect => match single_declared_slot_filter(effect) {
+                    Ok(Some(filter)) => vec![filter],
+                    Ok(None) => Vec::new(),
+                    Err(()) => return DeclaredSlotRegistry::Indeterminate,
+                },
+            };
+            if !filters.is_empty() {
+                if def.target_choice_timing == TargetChoiceTiming::Resolution
+                    || def.condition.is_some()
+                    || (filters.len() > 1 && def.multi_target.is_some())
+                {
+                    return DeclaredSlotRegistry::Indeterminate;
+                }
+                let count = match &def.multi_target {
+                    None if !def.optional_targeting => Some(1),
+                    Some(spec) if !def.optional_targeting => fixed_slot_count(spec),
+                    _ => None,
+                };
+                for filter in filters {
+                    match count {
+                        Some(count) => {
+                            for _ in 0..count {
+                                entries.push(DeclaredSlotEntry {
+                                    index: next_index,
+                                    filter: filter.clone(),
+                                });
+                                next_index = next_index.map(|index| index + 1);
+                            }
+                        }
+                        None => {
+                            entries.push(DeclaredSlotEntry {
+                                index: None,
+                                filter: filter.clone(),
+                            });
+                            next_index = None;
+                        }
+                    }
+                }
+            }
+            node = def.sub_ability.as_deref();
+        }
+    }
+    DeclaredSlotRegistry::Known(entries)
+}
+
+/// CR 601.2c + CR 608.2c: a chain's registry seeded with the slots of the
+/// card's earlier spell instructions, numbering the chain's own slots after
+/// them. An `Indeterminate` side, or an unnumbered earlier slot, leaves the
+/// chain's own slots without an index.
+fn seeded_declared_slot_registry(
+    seed: Option<&DeclaredSlotRegistry>,
+    own: DeclaredSlotRegistry,
+) -> DeclaredSlotRegistry {
+    let Some(seed) = seed else {
+        return own;
+    };
+    let (DeclaredSlotRegistry::Known(seed), DeclaredSlotRegistry::Known(own)) = (seed, own) else {
+        return DeclaredSlotRegistry::Indeterminate;
+    };
+    if seed.is_empty() {
+        return DeclaredSlotRegistry::Known(own);
+    }
+    let offset = seed
+        .iter()
+        .all(|entry| entry.index.is_some())
+        .then_some(seed.len());
+    let mut entries = seed.clone();
+    entries.extend(own.into_iter().map(|entry| {
+        DeclaredSlotEntry {
+            index: entry
+                .index
+                .zip(offset)
+                .map(|(index, offset)| index + offset),
+            filter: entry.filter,
+        }
+    }));
+    DeclaredSlotRegistry::Known(entries)
+}
+
 /// CR 601.2c + CR 608.2c: resolve a demonstrative referent phrase ("that
 /// creature") at the start of `phrase_lower` to the declared slot it names, by
 /// a UNIQUE noun match over every announced slot of the earlier clauses
@@ -36994,7 +37123,7 @@ fn chain_declared_slot_registry(clauses: &[ClauseIr]) -> DeclaredSlotRegistry {
 /// unique match lies in the numbered prefix; zero or several matches, a match
 /// past the prefix, an `Indeterminate` registry, or a modal mode give `None`.
 /// Returns the slot and the unconsumed remainder of `phrase_lower`.
-pub(super) fn resolve_declared_slot_anaphor<'a>(
+pub(crate) fn resolve_declared_slot_anaphor<'a>(
     phrase_lower: &'a str,
     ctx: &ParseContext,
 ) -> Option<(usize, &'a str)> {
@@ -59014,6 +59143,9 @@ fn parse_effect_chain_ir_body(
     let outer_prior_object_target = ctx.prior_trigger_body_object_target;
     let outer_declared_object_target = ctx.chain_declared_object_target.take();
     let outer_declared_slots = std::mem::take(&mut ctx.chain_declared_slots);
+    // CR 601.2c + CR 608.2c: only the spell line's own chain reads the slots
+    // of the card's earlier spell instructions; a nested chain sees `None`.
+    let spell_line_slot_seed = ctx.spell_line_slot_seed.take();
     // CR 608.2c + CR 601.2c: the enclosing chunk's plural-demonstrative antecedent;
     // a nested chain takes it while its own builder is empty, restored after the loop.
     let outer_plural_demonstrative = ctx.plural_demonstrative_object_ref.take();
@@ -59050,7 +59182,10 @@ fn parse_effect_chain_ir_body(
         // pushed so far, so none of the body's early `continue` paths can leave
         // a stale antecedent for the next chunk.
         ctx.chain_declared_object_target = chain_declared_object_target(builder.clauses()).cloned();
-        ctx.chain_declared_slots = chain_declared_slot_registry(builder.clauses());
+        ctx.chain_declared_slots = seeded_declared_slot_registry(
+            spell_line_slot_seed.as_ref(),
+            chain_declared_slot_registry(builder.clauses()),
+        );
         if ctx.departure_subject_noun.is_some() {
             ctx.prior_trigger_body_object_target = if outer_prior_object_target
                 == PriorTriggerBodyTargets::ObjectTargetDeclared

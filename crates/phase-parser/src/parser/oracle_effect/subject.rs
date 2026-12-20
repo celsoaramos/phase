@@ -5303,6 +5303,30 @@ fn parse_subject_application_for(
         });
     }
 
+    // CR 601.2c + CR 608.2c: a definite noun phrase naming exactly one of
+    // several target slots the chain (or the card's earlier spell
+    // instructions) announced — "Put a +1/+1 counter on target creature you
+    // control, then it fights target creature you don't control. … the
+    // creature you control gains indestructible" (Outmuscle). The chain-wide
+    // registry is the authority; a lone announced slot keeps the generic
+    // parent-target readings below, and the demonstrative "that <noun>" keeps
+    // its own antecedent rules further down.
+    let several_declared_slots = matches!(
+        &ctx.chain_declared_slots,
+        DeclaredSlotRegistry::Known(entries) if entries.len() > 1
+    );
+    if several_declared_slots
+        && tag::<_, _, OracleError<'_>>("the ")
+            .parse(lower.as_str())
+            .is_ok()
+    {
+        if let Some((index, rest)) = super::resolve_declared_slot_anaphor(lower.as_str(), ctx) {
+            if rest.trim().is_empty() {
+                return subject_filter_application(TargetFilter::ParentTargetSlot { index }, true);
+            }
+        }
+    }
+
     // CR 608.2k + CR 509.1/509.3d: "the other creature" — the creature on the
     // opposite side of a compound blocks-or-becomes-blocked pairing (Mammoth
     // Harness, Venom). Unconditionally ParentTarget (unlike "that creature"):

@@ -123116,3 +123116,47 @@ fn trailing_that_creature_counter_gate_takes_an_if_it_doesnt_else() {
         "{otherwise:?}"
     );
 }
+
+/// CR 601.2c + CR 608.2c: a later spell line names one of the earlier line's
+/// targets by a definite noun phrase. The cast pipeline appends the later
+/// instruction below the earlier ones, so "the creature you control" binds
+/// declared slot 0 (the counter's target), not the fought creature (slot 1).
+#[test]
+fn later_spell_line_definite_noun_binds_the_earlier_lines_declared_slot() {
+    let parsed = parse_oracle_text(
+        "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control.\nAdamant — If at least three green mana was spent to cast this spell, the creature you control gains indestructible until end of turn.",
+        "Outmuscle",
+        &[],
+        &["Sorcery".into()],
+        &[],
+    );
+    assert_eq!(parsed.abilities.len(), 2, "{:#?}", parsed.abilities);
+    let Effect::GenericEffect { target, .. } = parsed.abilities[1].effect.as_ref() else {
+        panic!("Adamant line: {:#?}", parsed.abilities[1].effect);
+    };
+    assert_eq!(target, &Some(TargetFilter::ParentTargetSlot { index: 0 }));
+}
+
+/// CR 701.14a + CR 601.2c: the lowered-spell registry numbers a counter's
+/// target and a fight's declared fighter in chain order; a fighter that is
+/// the parent target occupies no slot.
+#[test]
+fn lowered_spell_registry_numbers_counter_and_fight_slots() {
+    use crate::parser::oracle_ir::context::DeclaredSlotRegistry;
+    let parsed = parse_oracle_text(
+        "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control.",
+        "Outmuscle",
+        &[],
+        &["Sorcery".into()],
+        &[],
+    );
+    let DeclaredSlotRegistry::Known(entries) =
+        super::lowered_spell_declared_slot_registry(&parsed.abilities)
+    else {
+        panic!("counter + fight must number");
+    };
+    assert_eq!(
+        entries.iter().map(|entry| entry.index).collect::<Vec<_>>(),
+        vec![Some(0), Some(1)]
+    );
+}

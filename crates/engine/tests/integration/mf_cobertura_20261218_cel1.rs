@@ -10747,3 +10747,87 @@ fn dog_umbra_stops_an_opponents_creature_from_blocking() {
     }
     assert!(runner.declare_blockers(&[(bear, attacker)]).is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Outmuscle — "Put a +1/+1 counter on target creature you control, then it
+// fights target creature you don't control. Adamant — If at least three green
+// mana was spent to cast this spell, the creature you control gains
+// indestructible until end of turn."
+// ---------------------------------------------------------------------------
+
+const OUTMUSCLE: &str = "Put a +1/+1 counter on target creature you control, then it fights target creature you don't control. (Each deals damage equal to its power to the other.)\nAdamant — If at least three green mana was spent to cast this spell, the creature you control gains indestructible until end of turn.";
+
+/// P0 conjura Outmuscle ({3}{G}) pagando com `mana`: o Urso 2/2 dele ganha um
+/// marcador e luta com o Ogro 5/5 de P1. Devolve as zonas do Urso e do Ogro e
+/// o dano marcado no Ogro.
+fn outmuscle(mana: &[ManaType]) -> (Zone, Zone, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P0, "Urso", 2, 2).id();
+    let ogre = s.add_creature(P1, "Ogro", 5, 5).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Outmuscle", false, OUTMUSCLE)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 3,
+        })
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, mana);
+    assert!(try_cast(&mut runner, spell), "conjura Outmuscle");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { selection, .. } => {
+                let legal = &selection.current_legal_targets;
+                let pick = [bear, ogre]
+                    .into_iter()
+                    .map(TargetRef::Object)
+                    .find(|t| legal.contains(t));
+                GameAction::ChooseTarget { target: pick }
+            }
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let st = runner.state();
+    (
+        st.objects[&bear].zone,
+        st.objects[&ogre].zone,
+        st.objects[&ogre].damage_marked,
+    )
+}
+
+/// CR 207.2c (palavra de habilidade adamant) + CR 701.14a: com três verdes gastos, a criatura sua
+/// ganha indestrutível, sobrevive à luta e causa 3 no Ogro.
+#[test]
+fn outmuscle_adamant_keeps_your_creature_alive_through_the_fight() {
+    assert_eq!(
+        outmuscle(&[ManaType::Green; 4]),
+        (Zone::Battlefield, Zone::Battlefield, 3)
+    );
+}
+
+/// Controle: sem três verdes, o Urso 3/3 morre para o Ogro 5/5.
+#[test]
+fn outmuscle_without_adamant_your_creature_dies_in_the_fight() {
+    assert_eq!(
+        outmuscle(&[
+            ManaType::Green,
+            ManaType::Colorless,
+            ManaType::Colorless,
+            ManaType::Colorless
+        ])
+        .0,
+        Zone::Graveyard
+    );
+}

@@ -1355,6 +1355,13 @@ pub struct ParseContext {
     /// function of the pushed clauses, restored after. Empty on every standalone
     /// parse. Never serialized.
     pub chain_declared_slots: DeclaredSlotRegistry,
+    /// CR 601.2c + CR 608.2c: the declared slots of the card's EARLIER spell
+    /// instructions, set by the pipeline immediately before a later spell
+    /// line's chain parse and taken by that chain on entry (so a nested chain
+    /// sees `None`). The chain numbers its own slots after these, as the cast
+    /// pipeline appends the later instruction below the earlier ones. Never
+    /// serialized.
+    pub spell_line_slot_seed: Option<DeclaredSlotRegistry>,
     /// CR 700.2: whether the text being parsed is one mode of a modal spell or
     /// ability. Declared-slot numbering is mode-local at runtime
     /// (`targeting::parent_slot_base`), so declared-slot referents are not

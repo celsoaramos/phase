@@ -94,8 +94,8 @@ use super::oracle_effect::{
 };
 use super::oracle_ir::ast::parsed_clause;
 use super::oracle_ir::context::{
-    ChainPriorPublishers, ParseContext, PrintedActivationBody, ResolvedChainRoot,
-    SpellAnaphorBinding,
+    ChainPriorPublishers, DeclaredSlotRegistry, ParseContext, PrintedActivationBody,
+    ResolvedChainRoot, SpellAnaphorBinding,
 };
 use super::oracle_ir::diagnostic::ClauseGapKind;
 use super::oracle_ir::diagnostic::OracleDiagnostic;
@@ -7173,6 +7173,18 @@ impl<'a> DocEmitter<'a> {
     fn last_ability_definition(&self) -> Option<AbilityDefinition> {
         self.last_ability_node().and_then(lower_spell_node)
     }
+    /// CR 601.2c + CR 608.2c: the declared slots of the spell instructions
+    /// emitted so far, which the cast pipeline places above the next spell
+    /// line's chain.
+    fn prior_spell_slot_seed(&self) -> DeclaredSlotRegistry {
+        let spells: Vec<AbilityDefinition> = self
+            .builder
+            .spell_nodes_in_source_order()
+            .filter_map(lower_spell_node)
+            .filter(|def| def.kind == AbilityKind::Spell)
+            .collect();
+        crate::parser::oracle_effect::lowered_spell_declared_slot_registry(&spells)
+    }
     fn last_trigger(&self) -> Option<&TriggerDefinition> {
         self.last_trigger.as_ref()
     }
@@ -7530,10 +7542,17 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
 /// resolved-root proof `root` ([`ResolvedChainRoot`]). The proof is cleared
 /// afterwards even when the parse never reached a chain body, because the
 /// pipeline reuses `ctx` for later lines.
-fn parse_spell_line_ir(text: &str, ctx: &mut ParseContext, root: ResolvedChainRoot) -> AbilityIr {
+fn parse_spell_line_ir(
+    text: &str,
+    ctx: &mut ParseContext,
+    root: ResolvedChainRoot,
+    slot_seed: DeclaredSlotRegistry,
+) -> AbilityIr {
     ctx.resolved_chain_root = root;
+    ctx.spell_line_slot_seed = Some(slot_seed);
     let ir = parse_ability_ir_with_context(text, AbilityKind::Spell, ctx);
     ctx.resolved_chain_root = ResolvedChainRoot::Unproven;
+    ctx.spell_line_slot_seed = None;
     ir
 }
 
@@ -9939,7 +9958,12 @@ fn parse_normalized_oracle_ir(
                 ),
                 None => (line.as_str(), None),
             };
-            let mut ir = parse_spell_line_ir(body, &mut ctx, card_spell_root);
+            let mut ir = parse_spell_line_ir(
+                body,
+                &mut ctx,
+                card_spell_root,
+                emitter.prior_spell_slot_seed(),
+            );
             if let Some(condition) = word_condition {
                 ir.root_transforms
                     .push(AbilityRootTransform::PrependCondition(condition));
@@ -10603,7 +10627,12 @@ fn parse_normalized_oracle_ir(
                     modal: None,
                 }
             } else {
-                parse_spell_line_ir(parse_line, &mut ctx, card_spell_root)
+                parse_spell_line_ir(
+                    parse_line,
+                    &mut ctx,
+                    card_spell_root,
+                    emitter.prior_spell_slot_seed(),
+                )
             };
 
             // CR 614.15 + CR 608.2c: a PARTIAL cross-line self-replacement of
@@ -10954,7 +10983,12 @@ fn parse_normalized_oracle_ir(
             // The one site in the family whose shell stays `default()`: it stamps
             // no root field at all, not even `description`, so the conversion is
             // the bare entry-point swap with nothing to carry.
-            let ir = parse_spell_line_ir(&effect_text, &mut ctx, card_spell_root);
+            let ir = parse_spell_line_ir(
+                &effect_text,
+                &mut ctx,
+                card_spell_root,
+                emitter.prior_spell_slot_seed(),
+            );
             // Whether to emit *at all* is control flow, not a property of the
             // definition, so the guard stays here rather than becoming a shell
             // field. `has_unimplemented` reads a lowered root, and an

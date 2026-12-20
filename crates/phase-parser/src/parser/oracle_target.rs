@@ -1997,6 +1997,28 @@ fn parse_target_with_referent<'a>(
     {
         return (filter, &text[lower.len() - rest.len()..], syntax);
     }
+    // CR 601.2c + CR 608.2c: a definite noun phrase ("the creature you
+    // control") naming exactly one target slot an EARLIER clause announced
+    // inline ("Put a +1/+1 counter on target creature you control, then it
+    // fights target creature you don't control"), not through a "Choose
+    // target X and target Y" head. The chain-wide registry is the authority;
+    // zero or several matching slots, or an unnumbered one, decline. With a
+    // single announced slot the generic `ParentTarget` lift below already
+    // names it, so only a registry with a real choice of antecedent binds here.
+    let several_declared_slots = matches!(
+        &ctx.chain_declared_slots,
+        DeclaredSlotRegistry::Known(entries) if entries.len() > 1
+    );
+    if let Some((slot, rest)) = several_declared_slots
+        .then(|| super::oracle_effect::resolve_declared_slot_anaphor(lower.as_str(), ctx))
+        .flatten()
+    {
+        return (
+            TargetFilter::ParentTargetSlot { index: slot },
+            &text[lower.len() - rest.len()..],
+            syntax,
+        );
+    }
 
     // Singular selection from a previously-referenced set.
     static SELECTED_FROM_SET_PHRASES: &[&str] = &[
