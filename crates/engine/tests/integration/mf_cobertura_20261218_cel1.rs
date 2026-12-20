@@ -7836,3 +7836,82 @@ fn rogue_class_lets_its_controller_look_at_the_face_down_card() {
 fn rogue_class_absent_exiles_nothing() {
     assert_eq!(rogue_class(false).0, Zone::Library);
 }
+
+// ---------------------------------------------------------------------------
+// Intet, the Dreamer
+// ---------------------------------------------------------------------------
+
+const INTET: &str = "Flying\nWhenever Intet deals combat damage to a player, you may pay {2}{U}. If you do, exile the top card of your library face down. You may look at that card for as long as it remains exiled. You may play that card without paying its mana cost for as long as Intet remains on the battlefield.";
+
+/// Intet ataca P1 sem bloqueio; P0 tem três Ilhas e `pay` decide o "may pay".
+/// Depois do combate, P0 tenta jogar de graça o Urso {1}{G} que estava no topo.
+/// Devolve (zona do Urso antes de jogar, P0 o vê, P1 o vê, zona do Urso no fim).
+fn intet(pay: bool) -> (Zone, bool, bool, Zone) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let intet = s
+        .add_creature(P0, "Intet, the Dreamer", 6, 6)
+        .from_oracle_text_with_keywords(&["Flying"], INTET)
+        .id();
+    for _ in 0..3 {
+        s.add_basic_land(P0, engine::types::mana::ManaColor::Blue);
+    }
+    s.add_card_to_library_top(P0, "Fundo");
+    let bear = s
+        .add_creature_to_library_top(P0, "Grizzly Bears", 2, 2)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green],
+            generic: 1,
+        })
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(intet, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase == Phase::PostCombatMain
+            && st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let action = actions
+                    .iter()
+                    .find(|a| matches!(a, GameAction::DecideOptionalEffect { accept } if *accept == pay))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let before = runner.state().objects[&bear].zone;
+    let (p0_sees, p1_sees) = (seen_by(&runner, P0, bear), seen_by(&runner, P1, bear));
+    let _ = try_cast(&mut runner, bear);
+    resolve_stack(&mut runner);
+    (before, p0_sees, p1_sees, runner.state().objects[&bear].zone)
+}
+
+/// CR 406.3 + CR 118.9: pagando {2}{U}, o topo vai para o exílio virado para
+/// baixo, P0 pode olhá-lo (P1 não) e jogá-lo sem pagar o custo de mana.
+#[test]
+fn intet_exiles_face_down_lets_its_controller_look_and_play_it_free() {
+    assert_eq!(intet(true), (Zone::Exile, true, false, Zone::Battlefield));
+}
+
+/// Controle: sem pagar, nada é exilado e o Urso continua na biblioteca.
+#[test]
+fn intet_unpaid_exiles_nothing() {
+    let (before, _, _, after) = intet(false);
+    assert_eq!((before, after), (Zone::Library, Zone::Library));
+}
