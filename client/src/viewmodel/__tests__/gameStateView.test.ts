@@ -1329,6 +1329,7 @@ const PARTITION_FIXTURES: Record<
   ArrangePlanarDeckTopChoice: NO_TARGET_REF_LEGAL_SET,
   RedistributeLifeTotals: NO_TARGET_REF_LEGAL_SET,
   CoinFlipKeepChoice: NO_TARGET_REF_LEGAL_SET,
+  CoinFlipContinueChoice: NO_TARGET_REF_LEGAL_SET,
   DieKeepChoice: NO_TARGET_REF_LEGAL_SET,
   DigChoice: NO_TARGET_REF_LEGAL_SET,
   DigRestSplitChoice: NO_TARGET_REF_LEGAL_SET,
