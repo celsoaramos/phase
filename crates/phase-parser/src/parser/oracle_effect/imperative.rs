@@ -20268,6 +20268,18 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         }
     }
 
+    // CR 107.1: a trailing "for each <clause>" multiplier scales the count
+    // ("give each player a rad counter for each +1/+1 counter removed this
+    // way" — Bloatfly Swarm). The shared multiplier authority must read the
+    // whole tail, or the clause declines.
+    let (rest, per_each) = match take_until::<_, _, OracleError<'_>>(" for each ").parse(rest) {
+        Ok((tail, base)) => (
+            base,
+            Some(super::lower::parse_for_each_multiplier_prefix(tail)?),
+        ),
+        Err(_) => (rest, None),
+    };
+
     // Must end with "counter" or "counters"
     let (before_counter, plural) = if let Some(s) = rest.strip_suffix(" counters") {
         (s, true)
@@ -20328,6 +20340,15 @@ pub(super) fn try_parse_player_counter(lower: &str) -> Option<ImperativeFamilyAs
         .ok()?;
 
     let _ = plural; // plural is just grammatical, doesn't affect semantics
+                    // The multiplier scales a printed literal count only; a dynamic base with
+                    // a "for each" tail is not a printed shape this branch can carry.
+    let count = match (count, per_each) {
+        (count @ QuantityExpr::Fixed { .. }, Some(per_each)) => {
+            crate::parser::oracle_ir::ast::replace_fixed_quantity(count, per_each)
+        }
+        (_, Some(_)) => return None,
+        (count, None) => count,
+    };
     Some(ImperativeFamilyAst::GivePlayerCounter {
         counter_kind: kind,
         count,
@@ -28317,6 +28338,35 @@ mod tests {
             }
             other => panic!("Expected GivePlayerCounter, got {other:?}"),
         }
+    }
+
+    /// CR 107.1 + CR 122.1: a trailing "for each" multiplier scales a printed
+    /// player-counter count; a tail the shared multiplier grammar can't read
+    /// declines the clause instead of dropping the multiplier.
+    #[test]
+    fn player_counter_for_each_multiplier_scales_the_count() {
+        match try_parse_player_counter("get a rad counter for each +1/+1 counter removed this way")
+        {
+            Some(ImperativeFamilyAst::GivePlayerCounter {
+                counter_kind: PlayerCounterKind::Rad,
+                count:
+                    QuantityExpr::Ref {
+                        qty: QuantityRef::PreviousEffectAmount { .. },
+                    },
+            }) => {}
+            other => panic!("expected a per-removed-counter rad grant, got {other:?}"),
+        }
+        match try_parse_player_counter("gets two poison counters for each creature you control") {
+            Some(ImperativeFamilyAst::GivePlayerCounter {
+                counter_kind: PlayerCounterKind::Poison,
+                count: QuantityExpr::Multiply { factor: 2, .. },
+            }) => {}
+            other => panic!("expected a doubled per-creature poison grant, got {other:?}"),
+        }
+        assert!(try_parse_player_counter("get a rad counter for each glorp of the zorp").is_none());
+        assert!(
+            try_parse_player_counter("get x rad counters for each creature you control").is_none()
+        );
     }
 
     #[test]

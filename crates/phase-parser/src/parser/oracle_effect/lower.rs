@@ -8043,11 +8043,37 @@ pub(super) fn strip_player_scope_subject_with_discard_antecedent(
     if scope.is_some() {
         return (scope, stripped);
     }
+    if let Some((scope, stripped)) = strip_dative_player_counter_subject(text) {
+        return (Some(scope), stripped);
+    }
     strip_each_player_subject_with_discard_antecedent(
         text,
         target_anchor_in_scope,
         discard_antecedent_in_scope,
     )
+}
+
+/// CR 122.1: "give <each player | each opponent> <count> <kind> counter(s)" is
+/// the dative spelling of "<players> get(s) <count> <kind> counter(s)" (Bloatfly
+/// Swarm: "give each player a rad counter for each +1/+1 counter removed this
+/// way"). Returns the player set and the predicate in its "get …" form, only
+/// when that predicate is a player-counter grant, so any other "give …" clause
+/// keeps its own route.
+fn strip_dative_player_counter_subject(text: &str) -> Option<(PlayerFilter, String)> {
+    let lower = text.to_lowercase();
+    let (scope, rest) = nom_on_lower(text, &lower, |i| {
+        preceded(
+            tag("give "),
+            alt((
+                value(PlayerFilter::All, tag("each player ")),
+                value(PlayerFilter::Opponent, tag("each opponent ")),
+            )),
+        )
+        .parse(i)
+    })?;
+    let predicate = format!("get {rest}");
+    super::imperative::try_parse_player_counter(&predicate.to_lowercase())?;
+    Some((scope, predicate))
 }
 
 /// CR 101.4 + CR 608.2c + CR 109.5: Strip a prepositional player-scoped
@@ -22659,7 +22685,8 @@ mod strip_optional_effect_prefix_tests {
 #[cfg(test)]
 mod dq_d_player_set_lift_tests {
     use super::{
-        for_each_repeatable_repeat_for, strip_for_each_repeat_suffix, strip_player_scope_subject,
+        for_each_repeatable_repeat_for, strip_dative_player_counter_subject,
+        strip_for_each_repeat_suffix, strip_player_scope_subject,
     };
     use crate::parser::oracle_nom::quantity::parse_for_each_clause_ref;
     use crate::types::ability::{MultiTargetSpec, PlayerFilter, QuantityExpr, QuantityRef};
@@ -23065,6 +23092,31 @@ mod dq_d_player_set_lift_tests {
                 EachOfTargetNoun::AnyOtherTargets,
                 ""
             )),
+        );
+    }
+
+    /// CR 122.1: "give each player|opponent <counters>" peels to the player set
+    /// and a "get …" predicate; any other "give …" clause keeps its route.
+    #[test]
+    fn dative_player_counter_subject_peels_the_player_set() {
+        assert_eq!(
+            strip_player_scope_subject("give each player a rad counter", false),
+            (Some(PlayerFilter::All), "get a rad counter".to_string())
+        );
+        assert_eq!(
+            strip_player_scope_subject("Give each opponent two poison counters", false),
+            (
+                Some(PlayerFilter::Opponent),
+                "get two poison counters".to_string()
+            )
+        );
+        assert_eq!(
+            strip_dative_player_counter_subject("give each player another counter of that kind"),
+            None
+        );
+        assert_eq!(
+            strip_dative_player_counter_subject("give each creature a +1/+1 counter"),
+            None
         );
     }
 

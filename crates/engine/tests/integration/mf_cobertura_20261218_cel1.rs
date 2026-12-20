@@ -9054,3 +9054,77 @@ fn primal_adversary_unpaid_does_nothing() {
     assert_eq!(counters, 0);
     assert!(lands.iter().all(|land| *land == (None, None, false, true)));
 }
+
+// ---------------------------------------------------------------------------
+// Bloatfly Swarm
+// ---------------------------------------------------------------------------
+
+const BLOATFLY_SWARM: &str = "Flying\nThis creature enters with five +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.";
+
+/// O Enxame está em jogo com 5 marcadores +1/+1 e P0 conjura uma mágica que
+/// causa `damage` de dano a ele. Devolve os marcadores +1/+1 que sobram, o dano
+/// marcado, a zona do Enxame e os marcadores de radiação de P0 e P1.
+fn bloatfly_swarm(damage: u32) -> (u32, u32, Zone, u32, u32) {
+    use engine::types::ability::TargetRef;
+    use engine::types::player::PlayerCounterKind;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let swarm = s
+        .add_creature_from_oracle(P0, "Bloatfly Swarm", 0, 0, BLOATFLY_SWARM)
+        .id();
+    s.with_counter(swarm, CounterType::Plus1Plus1, 5);
+    let bolt = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raio",
+            true,
+            &format!("Raio deals {damage} damage to target creature."),
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, bolt), "conjura o Raio");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(swarm)),
+                    })
+                    .expect("mira o Enxame");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let obj = &st.objects[&swarm];
+    (
+        obj.counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.damage_marked,
+        obj.zone,
+        st.players[0].player_counter(&PlayerCounterKind::Rad),
+        st.players[1].player_counter(&PlayerCounterKind::Rad),
+    )
+}
+
+/// CR 615.5 + CR 122.1: 3 de dano é prevenido, saem 3 marcadores +1/+1 e cada
+/// jogador recebe 3 marcadores de radiação.
+#[test]
+fn bloatfly_swarm_turns_prevented_damage_into_rad_counters() {
+    assert_eq!(bloatfly_swarm(3), (2, 0, Zone::Battlefield, 3, 3));
+}
+
+/// Controle: com 7 de dano só há 5 marcadores para tirar, então cada jogador
+/// recebe 5 (os removidos), não 7; o Enxame vira 0/0 e morre (CR 704.5f).
+#[test]
+fn bloatfly_swarm_rad_counters_follow_the_counters_actually_removed() {
+    assert_eq!(bloatfly_swarm(7), (0, 0, Zone::Graveyard, 5, 5));
+}

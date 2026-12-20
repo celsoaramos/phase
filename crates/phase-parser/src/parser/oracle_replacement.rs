@@ -17563,8 +17563,6 @@ pub(crate) enum PreventionFailClosed {
     SourceScope,
     /// A coordinated "and it <verb> …" clause after the prevention clause.
     CoordinatedConjunct,
-    /// Additional effects listed after a comma.
-    ListedRider,
     /// A printed "while <state>" guard that does not lift to a `ReplacementCondition`.
     WhileGuard,
 }
@@ -17575,7 +17573,6 @@ impl PreventionFailClosed {
         match self {
             Self::SourceScope => "prevention_source_scope",
             Self::CoordinatedConjunct => "prevention_conjunct",
-            Self::ListedRider => "prevention_listed_rider",
             Self::WhileGuard => "prevention_while_guard",
         }
     }
@@ -17742,16 +17739,6 @@ fn parse_damage_prevention_replacement_with_provenance(
     if has_coordinated_predicate_conjunct(working_lower) {
         return Err(PreventionDecline::FailsClosed(
             PreventionFailClosed::CoordinatedConjunct,
-        ));
-    }
-
-    // CR 615.5: "prevent that damage, remove that many …, then …" lists additional
-    // effects this parser can't carry (Bloatfly Swarm, Sekki, Seasons' Guide). Fail
-    // closed: a shield without them reads as supported, and a gate quantity on the
-    // same line would discharge the swallow audit.
-    if nom_primitives::scan_contains(working_lower, "prevent that damage, ") {
-        return Err(PreventionDecline::FailsClosed(
-            PreventionFailClosed::ListedRider,
         ));
     }
 
@@ -18774,6 +18761,15 @@ fn extract_prevention_followup(original_text: &str) -> Option<String> {
             let (_, after_and) =
                 split_once_on_lower(original_text, &lower, "prevent that damage and ")?;
             Some(("", after_and))
+        })
+        // CR 615.5: the listed form "prevent that damage, <effect>, then|and
+        // <effect>" (Bloatfly Swarm, Sekki, Seasons' Guide). The list after the
+        // comma is an ordinary effect chain, so its own ", then" / ", and"
+        // connectors split it.
+        .or_else(|| {
+            let (_, after_comma) =
+                split_once_on_lower(original_text, &lower, "prevent that damage, ")?;
+            Some(("", after_comma))
         })?;
     let trimmed = after.trim();
     if trimmed.is_empty() {
@@ -37077,58 +37073,73 @@ Escape—{4}{B}{G}, Exile six other cards from your graveyard.";
         );
     }
 
-    /// CR 615.5: additional effects listed after "prevent that damage," fail closed
-    /// as a line-owned gap, not a shield missing its riders. Bloatfly Swarm and
-    /// Sekki, Seasons' Guide are the printed cards with that list.
+    /// CR 615.5: the effects listed after "prevent that damage," are the shield's
+    /// additional effect, in order: the counters come off for the prevented
+    /// amount, then the listed rider reads that removal (Bloatfly Swarm) or the
+    /// prevented amount again (Sekki, Seasons' Guide).
     #[test]
-    fn prevention_listed_riders_fail_closed() {
-        for (name, text, keywords, line) in [
-            (
-                "Bloatfly Swarm",
-                "Flying\nThis creature enters with five +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
-                vec!["Flying".to_string()],
-                "If damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
+    fn prevention_listed_riders_become_the_shield_followup() {
+        let swarm = damage_done_definition(
+            "Flying\nThis creature enters with five +1/+1 counters on it.\nIf damage would be dealt to this creature while it has a +1/+1 counter on it, prevent that damage, remove that many +1/+1 counters from it, then give each player a rad counter for each +1/+1 counter removed this way.",
+            "Bloatfly Swarm",
+            &["Flying"],
+        )
+        .expect("Bloatfly Swarm: the prevention shield must parse");
+        let execute = swarm.execute.as_deref().expect("listed riders");
+        assert!(
+            matches!(
+                &*execute.effect,
+                Effect::RemoveCounter {
+                    counter_type: Some(CounterType::Plus1Plus1),
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    target: TargetFilter::SelfRef,
+                    ..
+                }
             ),
-            (
-                "Sekki, Seasons' Guide",
-                "Sekki enters with eight +1/+1 counters on it.\nIf damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.\nSacrifice eight Spirits: Return this card from your graveyard to the battlefield.",
-                Vec::new(),
-                "If damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.",
+            "{:?}",
+            execute.effect
+        );
+        let rad = execute.sub_ability.as_deref().expect("rad rider");
+        assert!(
+            matches!(
+                &*rad.effect,
+                Effect::GivePlayerCounter {
+                    counter_kind: crate::types::player::PlayerCounterKind::Rad,
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::PreviousEffectAmount { .. }
+                    },
+                    ..
+                }
             ),
-        ] {
-            assert_eq!(
-                damage_prevention_fails_closed(line, name),
-                Some(PreventionFailClosed::ListedRider),
-                "{name}"
-            );
-            let parsed = parse_oracle_text(text, name, &keywords, &["Creature".to_string()], &[]);
-            assert!(
-                parsed
-                    .replacements
-                    .iter()
-                    .all(|r| r.event != ReplacementEvent::DamageDone),
-                "{name}: no shield may stand in for the listed riders: {:?}",
-                parsed.replacements
-            );
-            assert!(
-                parsed.abilities.iter().any(|a| matches!(
-                    &*a.effect,
-                    Effect::Unimplemented { name, .. } if name == "prevention_listed_rider"
-                )),
-                "{name}: {:?}",
-                parsed.abilities
-            );
-            // Reach guard: the line's neighbour, "enters with … +1/+1 counters", still
-            // parses through the same pass.
-            assert!(
-                parsed
-                    .replacements
-                    .iter()
-                    .any(|r| r.event == ReplacementEvent::Moved),
-                "{name}: {:?}",
-                parsed.replacements
-            );
-        }
+            "{:?}",
+            rad.effect
+        );
+        assert_eq!(rad.player_scope, Some(PlayerFilter::All));
+
+        let sekki = damage_done_definition(
+            "Sekki enters with eight +1/+1 counters on it.\nIf damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.\nSacrifice eight Spirits: Return this card from your graveyard to the battlefield.",
+            "Sekki, Seasons' Guide",
+            &[],
+        )
+        .expect("Sekki: the prevention shield must parse");
+        let execute = sekki.execute.as_deref().expect("listed riders");
+        assert!(matches!(&*execute.effect, Effect::RemoveCounter { .. }));
+        let tokens = execute.sub_ability.as_deref().expect("token rider");
+        assert!(
+            matches!(
+                &*tokens.effect,
+                Effect::Token {
+                    count: QuantityExpr::Ref {
+                        qty: QuantityRef::EventContextAmount
+                    },
+                    ..
+                }
+            ),
+            "{:?}",
+            tokens.effect
+        );
     }
 
     /// CR 604.2 + CR 611.3a: a "while <state>" guard that does not lift to a

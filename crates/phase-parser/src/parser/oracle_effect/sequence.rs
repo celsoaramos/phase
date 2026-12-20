@@ -3883,6 +3883,18 @@ mod r2_shuffle_boundary_tests {
             assert!(!starts_clause_text_or_conjugated(text), "{text}");
         }
     }
+
+    /// CR 122.1: the dative player-counter instruction starts a clause, so
+    /// "…, then give each player a rad counter …" splits off (Bloatfly Swarm);
+    /// other "give …" phrasings do not.
+    #[test]
+    fn dative_player_counter_starts_a_clause() {
+        assert!(starts_clause_text("give each player a rad counter"));
+        assert!(starts_clause_text("give each opponent two poison counters"));
+        assert!(!starts_clause_text(
+            "give that permanent another counter of that kind"
+        ));
+    }
 }
 
 /// Check whether `text` begins with a conjugated (third-person) verb form that,
@@ -4247,6 +4259,16 @@ fn starts_clause_text_lower(s: &str) -> bool {
         // start a chained clause ("Draw two cards, then amass Zombies X, where X
         // is the number of cards in your hand." — Commence the Endgame).
         value((), tag("amass ")),
+        // CR 122.1: "give each player <count> <kind> counter(s)" — the dative
+        // player-counter instruction ("…, then give each player a rad counter
+        // …" — Bloatfly Swarm) is its own clause.
+        value(
+            (),
+            (
+                tag("give "),
+                alt((tag("each player "), tag("each opponent "))),
+            ),
+        ),
     )))
     .or(alt((
         value((), tag("conjure ")),
