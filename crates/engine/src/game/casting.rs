@@ -39456,6 +39456,7 @@ fn controller_ref_reads_chosen_target(controller: &ControllerRef, read: TargetRe
         | ControllerRef::ParentTargetOwner => read.includes_bindable(),
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::EventTargetController
         | ControllerRef::DefendingPlayer { .. }

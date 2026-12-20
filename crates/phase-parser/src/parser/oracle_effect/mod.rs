@@ -24022,7 +24022,8 @@ fn that_player_keeper_scope(ctx: &ParseContext) -> Option<PlayerFilter> {
         ControllerRef::ScopedPlayer | ControllerRef::TriggeringPlayer => {
             Some(PlayerFilter::TriggeringPlayer)
         }
-        ControllerRef::You
+        ControllerRef::YourTeam
+        | ControllerRef::You
         | ControllerRef::Opponent
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
@@ -40635,7 +40636,8 @@ fn coordinated_player_member(second: &TargetFilter, ctx: &ParseContext) -> Optio
                 ControllerRef::ParentTargetController => {
                     Some(PlayerFilter::ParentObjectTargetController)
                 }
-                ControllerRef::You
+                ControllerRef::YourTeam
+                | ControllerRef::You
                 | ControllerRef::Opponent
                 | ControllerRef::ScopedPlayer
                 | ControllerRef::TargetOpponent

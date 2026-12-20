@@ -2731,7 +2731,8 @@ pub(crate) fn controller_ref_player(
 ) -> Option<PlayerId> {
     match controller {
         ControllerRef::You => source_controller,
-        ControllerRef::Opponent => None,
+        // CR 102.2 / CR 102.4: classes of players, not one player.
+        ControllerRef::Opponent | ControllerRef::YourTeam => None,
         ControllerRef::ScopedPlayer => {
             scoped_player_or_controller(state, ability, source_controller, None)
         }
@@ -5378,6 +5379,10 @@ fn stack_entry_controller_matches(
         Some(ControllerRef::Opponent) => ctx
             .source_controller
             .is_some_and(|controller| controller != entry_controller),
+        // CR 102.4: you or a teammate.
+        Some(ControllerRef::YourTeam) => ctx.source_controller.is_some_and(|controller| {
+            super::players::is_on_team_of(state, controller, entry_controller)
+        }),
         Some(ControllerRef::ScopedPlayer) => scoped_player_or_controller(
             state,
             ctx.ability,
@@ -8714,6 +8719,15 @@ fn filter_inner_for_object(
                             return false;
                         }
                     }
+                    // CR 102.4: "your team" — the source's controller or a
+                    // teammate of that player.
+                    ControllerRef::YourTeam => {
+                        if !source_controller.is_some_and(|controller| {
+                            super::players::is_on_team_of(state, controller, obj_ctrl)
+                        }) {
+                            return false;
+                        }
+                    }
                     ControllerRef::Opponent => {
                         // CR 102.2 / CR 102.3: Use the opponent relationship of
                         // the source controller, including in team games.
@@ -9694,6 +9708,14 @@ fn zone_change_filter_inner(
                     ControllerRef::Opponent if source_controller == Some(obj_ctrl) => {
                         return false;
                     }
+                    // CR 102.4: you or a teammate.
+                    ControllerRef::YourTeam
+                        if !source_controller.is_some_and(|controller| {
+                            super::players::is_on_team_of(state, controller, obj_ctrl)
+                        }) =>
+                    {
+                        return false;
+                    }
                     ControllerRef::ScopedPlayer => {
                         // CR 109.5 + CR 120.3: the per-player binding reaches
                         // the look-back path exactly as it reaches the live
@@ -9791,6 +9813,7 @@ fn zone_change_filter_inner(
                     }
                     ControllerRef::You
                     | ControllerRef::Opponent
+                    | ControllerRef::YourTeam
                     | ControllerRef::SpecificPlayer { .. }
                     | ControllerRef::ParentTargetOwner
                     | ControllerRef::DefendingPlayer { .. }
@@ -10295,6 +10318,9 @@ fn spell_record_matches_filter_unchecked(
                 match ctrl {
                     ControllerRef::You => {}
                     ControllerRef::Opponent => return false,
+                    // CR 102.4: a spell record carries only its caster; a
+                    // teammate's spell is unreadable here, so fail closed.
+                    ControllerRef::YourTeam => return false,
                     ControllerRef::ScopedPlayer => return false,
                     // CR 109.4: A target-player-scoped filter has no meaning for
                     // a spell-history record (no ability context to resolve the
@@ -11259,7 +11285,7 @@ fn spell_object_matches_property(
                 .and_then(|id| ctx.state.objects.get(&id))
                 .is_some_and(|spell| {
                     let source = match controller {
-                        ControllerRef::You | ControllerRef::Opponent => {
+                        ControllerRef::You | ControllerRef::Opponent | ControllerRef::YourTeam => {
                             SourceContext::for_controller(
                                 ctx.source_id,
                                 Some(ctx.source_controller),
@@ -13009,6 +13035,10 @@ pub(crate) fn owned_axis_admits(
 ) -> bool {
     match controller {
         ControllerRef::You => source.controller == Some(owner),
+        // CR 102.4: you or a teammate.
+        ControllerRef::YourTeam => source
+            .controller
+            .is_some_and(|controller| super::players::is_on_team_of(state, controller, owner)),
         // CR 102.2 + CR 102.3: Opponents are on the other side of the game.
         ControllerRef::Opponent => {
             source
@@ -13412,6 +13442,12 @@ fn matches_filter_prop(
                     (Some(ControllerRef::You), Some(pid)) => perm.controller == pid,
                     (Some(ControllerRef::Opponent), _) => {
                         source.controller.is_some() && Some(perm.controller) != source.controller
+                    }
+                    // CR 102.4: you or a teammate.
+                    (Some(ControllerRef::YourTeam), _) => {
+                        source.controller.is_some_and(|controller| {
+                            super::players::is_on_team_of(state, controller, perm.controller)
+                        })
                     }
                     (Some(ControllerRef::ScopedPlayer), Some(pid)) => perm.controller == pid,
                     (
@@ -14994,6 +15030,10 @@ fn attachment_controller_matches(
         Some(ControllerRef::Opponent) => source
             .controller
             .is_some_and(|controller| controller != attachment_controller),
+        // CR 102.4: you or a teammate.
+        Some(ControllerRef::YourTeam) => source.controller.is_some_and(|controller| {
+            super::players::is_on_team_of(state, controller, attachment_controller)
+        }),
         Some(ControllerRef::ScopedPlayer) => {
             scoped_player_or_controller(state, source.ability, source.controller, None)
                 .is_some_and(|pid| pid == attachment_controller)
@@ -16174,6 +16214,10 @@ fn player_matches_target_filter_with(
             Some(ControllerRef::You) => source_controller == Some(player_id),
             Some(ControllerRef::Opponent) => {
                 source_controller.is_some_and(|controller| is_opponent(controller, player_id))
+            }
+            // CR 102.4: you or a teammate.
+            Some(ControllerRef::YourTeam) => {
+                source_controller.is_some_and(|controller| !is_opponent(controller, player_id))
             }
             Some(ControllerRef::ScopedPlayer) => false,
             // CR 109.4: TargetPlayer / TargetOpponent have no meaning when matching a

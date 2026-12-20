@@ -23413,7 +23413,8 @@ pub(super) fn try_parse_attack_if_able(
         // carries one, and the parse must not fail for it.
         None
         | Some(
-            ControllerRef::You
+            ControllerRef::YourTeam
+            | ControllerRef::You
             | ControllerRef::Opponent
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer

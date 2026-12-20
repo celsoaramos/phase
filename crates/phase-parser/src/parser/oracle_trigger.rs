@@ -22957,7 +22957,8 @@ fn subject_attack_scope(subject_scope: Option<&ControllerRef>) -> Option<Subject
         // (fire on every attacking player) or never fire on the count. Decline
         // at every quantifier so coverage stays honest.
         Some(
-            ControllerRef::ScopedPlayer
+            ControllerRef::YourTeam
+            | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
             | ControllerRef::DeclaredPlayer { .. }

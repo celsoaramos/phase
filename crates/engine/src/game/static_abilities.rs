@@ -1171,6 +1171,7 @@ pub(crate) fn concrete_library_owner(
         ControllerRef::You => controller,
         ControllerRef::SpecificPlayer { id } => Some(*id),
         ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
@@ -3161,6 +3162,11 @@ pub(crate) fn static_filter_matches(
                         crate::types::ability::ControllerRef::Opponent => source_controller
                             .is_some_and(|sc| {
                                 crate::game::players::is_opponent(state, sc, player_id)
+                            }),
+                        // CR 102.4: you or a teammate.
+                        crate::types::ability::ControllerRef::YourTeam => source_controller
+                            .is_some_and(|sc| {
+                                crate::game::players::is_on_team_of(state, sc, player_id)
                             }),
                         // CR 109.4: Static abilities have no ability-target context
                         // in which to resolve a target player. Fail closed — the

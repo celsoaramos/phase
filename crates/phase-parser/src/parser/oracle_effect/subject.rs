@@ -3550,7 +3550,7 @@ pub(super) fn subject_player_antecedent(subject: &SubjectPhraseAst) -> Option<Co
         TargetFilter::Typed(tf) if !tf.type_filters.is_empty() => match tf.controller.as_ref()? {
             // "target creature you control": the caster is not a third-person
             // "that player" / "they" antecedent, so the subject seeds nothing.
-            ControllerRef::You => None,
+            ControllerRef::You | ControllerRef::YourTeam => None,
             // "target creature an opponent controls": the targeted object's
             // controller.
             ControllerRef::Opponent => Some(ControllerRef::ParentTargetController),
@@ -5893,7 +5893,8 @@ fn relative_player_scope_anaphor_filter(ctx: &ParseContext) -> Option<TargetFilt
         // refers to the chosen player — a player-only `Typed` filter carrying the
         // chosen scope (Gluntch's "choose a player. They put two +1/+1 counters …").
         scope @ ControllerRef::ChosenPlayer { .. } => chosen_player_anaphor_filter(Some(scope)),
-        ControllerRef::You
+        ControllerRef::YourTeam
+        | ControllerRef::You
         | ControllerRef::Opponent
         | ControllerRef::TargetOpponent
         | ControllerRef::EventTargetController

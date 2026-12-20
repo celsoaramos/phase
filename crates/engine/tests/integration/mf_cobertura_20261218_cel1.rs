@@ -10204,3 +10204,81 @@ fn widespread_brutality_existing_army_grows_and_spares_other_armies() {
     assert_eq!(runner.state().objects[&ogre].zone, Zone::Graveyard);
     assert_eq!(runner.state().objects[&wall].damage_marked, 3);
 }
+
+// ---------------------------------------------------------------------------
+// Khorvath Brightflame (and the "your team controls" class)
+// ---------------------------------------------------------------------------
+
+const KHORVATH: &str = "Partner with Sylvia Brightspear (When this creature enters, target player may put Sylvia into their hand from their library, then shuffle.)\nFlying, haste\nKnights your team controls have flying and haste.";
+
+fn has_kw(runner: &GameRunner, id: ObjectId, kw: engine::types::keywords::Keyword) -> bool {
+    runner.state().objects[&id].keywords.contains(&kw)
+}
+
+/// CR 102.4 + CR 810.1: in Two-Headed Giant "your team" is you and your
+/// teammate, so Khorvath gives flying and haste to its controller's Knights and
+/// to the teammate's Knights, but not to the opposing team's.
+#[test]
+fn khorvath_grants_knights_on_your_team_in_two_headed_giant() {
+    use engine::types::format::FormatConfig;
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new_with_format(FormatConfig::two_headed_giant(), 4, 7);
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Khorvath Brightflame", 3, 4, KHORVATH);
+    let my_knight = scenario
+        .add_creature(P0, "My Knight", 2, 2)
+        .with_subtypes(vec!["Human", "Knight"])
+        .id();
+    let mate_knight = scenario
+        .add_creature(PlayerId(1), "Mate Knight", 2, 2)
+        .with_subtypes(vec!["Human", "Knight"])
+        .id();
+    let foe_knight = scenario
+        .add_creature(PlayerId(2), "Foe Knight", 2, 2)
+        .with_subtypes(vec!["Human", "Knight"])
+        .id();
+    let my_bear = scenario.add_creature(P0, "My Bear", 2, 2).id();
+    let mut runner = scenario.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+
+    assert!(has_kw(&runner, my_knight, Keyword::Flying));
+    assert!(has_kw(&runner, my_knight, Keyword::Haste));
+    assert!(
+        has_kw(&runner, mate_knight, Keyword::Flying),
+        "teammate's Knight"
+    );
+    assert!(
+        has_kw(&runner, mate_knight, Keyword::Haste),
+        "teammate's Knight"
+    );
+    assert!(
+        !has_kw(&runner, foe_knight, Keyword::Flying),
+        "opposing team"
+    );
+    assert!(!has_kw(&runner, my_bear, Keyword::Flying), "not a Knight");
+}
+
+/// CR 102.4: control — outside a team game "your team" means "you": the
+/// opponent's Knight gets nothing.
+#[test]
+fn khorvath_your_team_is_just_you_in_a_two_player_game() {
+    use engine::types::keywords::Keyword;
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    scenario.add_creature_from_oracle(P0, "Khorvath Brightflame", 3, 4, KHORVATH);
+    let my_knight = scenario
+        .add_creature(P0, "My Knight", 2, 2)
+        .with_subtypes(vec!["Human", "Knight"])
+        .id();
+    let their_knight = scenario
+        .add_creature(P1, "Their Knight", 2, 2)
+        .with_subtypes(vec!["Human", "Knight"])
+        .id();
+    let mut runner = scenario.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+
+    assert!(has_kw(&runner, my_knight, Keyword::Flying));
+    assert!(has_kw(&runner, my_knight, Keyword::Haste));
+    assert!(!has_kw(&runner, their_knight, Keyword::Flying));
+    assert!(!has_kw(&runner, their_knight, Keyword::Haste));
+}

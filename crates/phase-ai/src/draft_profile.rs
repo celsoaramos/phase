@@ -1678,7 +1678,8 @@ fn sacrifice_reaches_opposing_creature(
 /// engine's `resolve_sacrifice_scope`; only `You` is fixed to the controller.
 fn sacrifice_scope_can_be_opposing(scope: &ControllerRef) -> bool {
     match scope {
-        ControllerRef::You => false,
+        // CR 102.4: "your team" never includes an opponent.
+        ControllerRef::You | ControllerRef::YourTeam => false,
         ControllerRef::Opponent
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer

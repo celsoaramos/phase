@@ -716,7 +716,8 @@ fn admits_choice_anchor(effect: &Effect, anchor: Option<&TurnOrderAnchor>) -> bo
             )
         }
         Some(TurnOrderAnchor::Player(
-            ControllerRef::SpecificPlayer { .. }
+            ControllerRef::YourTeam
+            | ControllerRef::SpecificPlayer { .. }
             | ControllerRef::Opponent
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer

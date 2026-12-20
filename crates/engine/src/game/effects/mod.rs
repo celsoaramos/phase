@@ -12512,7 +12512,10 @@ fn referent_exists_without_gated_action(
         }) => {
             properties.is_empty()
                 && match controller {
-                    None | Some(ControllerRef::You | ControllerRef::Opponent) => true,
+                    None
+                    | Some(
+                        ControllerRef::You | ControllerRef::Opponent | ControllerRef::YourTeam,
+                    ) => true,
                     Some(
                         ControllerRef::ScopedPlayer
                         | ControllerRef::TargetPlayer

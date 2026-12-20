@@ -9517,7 +9517,8 @@ fn player_attack_endpoint_to_scope(scope: &ControllerRef) -> Option<PlayerScope>
         // no value reading — and the condition authority rejects it before
         // evaluation, so mapping it would bridge a matching ledger entry to
         // a condition that still yields false (or true under `Not`).
-        ControllerRef::Opponent
+        ControllerRef::YourTeam
+        | ControllerRef::Opponent
         | ControllerRef::ParentTargetController
         | ControllerRef::EventTargetController
         | ControllerRef::ParentTargetOwner

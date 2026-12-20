@@ -9093,6 +9093,10 @@ pub(crate) fn collect_player_targets(
             .filter(|p| match controller {
                 Some(ControllerRef::You) => p.id == ability.controller,
                 Some(ControllerRef::Opponent) => p.id != ability.controller,
+                // CR 102.4: you or a teammate.
+                Some(ControllerRef::YourTeam) => {
+                    super::players::is_on_team_of(state, ability.controller, p.id)
+                }
                 Some(ControllerRef::ScopedPlayer) => {
                     p.id == ability.scoped_player.unwrap_or(ability.controller)
                 }

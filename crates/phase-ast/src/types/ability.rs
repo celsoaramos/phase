@@ -7811,6 +7811,11 @@ impl AttackRelationReading {
 pub enum ControllerRef {
     You,
     Opponent,
+    /// CR 102.4: "your team" — you and/or your teammates. In a game that isn't a
+    /// multiplayer game between teams it means the same thing as "you". Team
+    /// membership is read from the game topology (a player is on your team when
+    /// they are not your opponent, CR 102.3).
+    YourTeam,
     /// CR 115.10 + CR 608.2c: Filter controller is the current player being
     /// affected by an "each player/opponent" instruction during resolution.
     ScopedPlayer,
@@ -14484,6 +14489,7 @@ fn controller_ref_is_selected_dependent(reference: &ControllerRef, direct_member
         | ControllerRef::ChosenPlayer { .. } => true,
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::DefendingPlayer { .. }
         | ControllerRef::SourceChosenPlayer
@@ -32463,7 +32469,8 @@ impl TypedFilter {
             // uses), so a Two-Headed Giant teammate is no opponent.
             Some(ControllerRef::Opponent) => ProtectionSourceRead::SourceIntrinsic,
             Some(
-                ControllerRef::ScopedPlayer
+                ControllerRef::YourTeam
+                | ControllerRef::ScopedPlayer
                 | ControllerRef::TargetPlayer
                 | ControllerRef::TargetOpponent
                 | ControllerRef::ParentTargetController

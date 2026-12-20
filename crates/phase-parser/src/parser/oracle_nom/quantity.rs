@@ -767,7 +767,8 @@ fn admits_quantity_controller(controller: &ControllerRef, form: ControllerForm) 
             ControllerForm::Plural => true,
             ControllerForm::Singular | ControllerForm::Negated | ControllerForm::Passive => false,
         },
-        ControllerRef::ScopedPlayer
+        ControllerRef::YourTeam
+        | ControllerRef::ScopedPlayer
         | ControllerRef::TargetPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::ParentTargetController
@@ -9325,7 +9326,8 @@ fn parse_put_into_graveyard_origin_zones_for_owner(
     let possessive = match owner {
         ControllerRef::You => "your ",
         ControllerRef::TargetPlayer => "their ",
-        ControllerRef::Opponent
+        ControllerRef::YourTeam
+        | ControllerRef::Opponent
         | ControllerRef::ScopedPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::ParentTargetController

@@ -340,6 +340,13 @@ pub fn is_opponent(state: &GameState, player: PlayerId, other: PlayerId) -> bool
     super::topology::is_opponent(state, player, other)
 }
 
+/// CR 102.4: Whether `other` is on `player`'s team ("your team" — you and/or
+/// your teammates). Outside a game between teams this holds only for `player`
+/// itself, so "your team" means the same thing as "you".
+pub fn is_on_team_of(state: &GameState, player: PlayerId, other: PlayerId) -> bool {
+    !is_opponent(state, player, other)
+}
+
 /// CR 102.1 / CR 102.2 / CR 102.3 / CR 109.5: Match a player against a
 /// relation to the resolving effect's controller.
 pub fn matches_relation(
@@ -462,6 +469,7 @@ pub(crate) fn explicit_apnap_anchor(
         // closed here.
         ControllerRef::SpecificPlayer { id } => Some(ResolvedTurnOrderAnchor::Personal(id)),
         ControllerRef::Opponent
+            | ControllerRef::YourTeam
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent

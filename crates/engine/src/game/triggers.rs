@@ -18689,6 +18689,7 @@ fn latched_controller_clause_is_judged(
         None | Some(ControllerRef::You) => true,
         Some(
             ControllerRef::Opponent
+            | ControllerRef::YourTeam
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
@@ -18721,6 +18722,7 @@ fn latched_controller_clause_matches(
         // Never admitted by `latched_controller_clause_is_judged`.
         Some(
             ControllerRef::Opponent
+            | ControllerRef::YourTeam
             | ControllerRef::ScopedPlayer
             | ControllerRef::TargetPlayer
             | ControllerRef::TargetOpponent
@@ -21232,6 +21234,8 @@ fn controller_ref_binding_diverges(controller: &ControllerRef, reader: BindingRe
         // is handed, and the opponents derived from it (CR 102.3 + CR 800.4).
         ControllerRef::You
         | ControllerRef::Opponent
+        // CR 102.4: the controller's team, derived like its opponents.
+        | ControllerRef::YourTeam
         // CR 102.1: global turn state.
         | ControllerRef::ActivePlayer
         // CR 613.1 + CR 303.4b: persisted on / attached to the source, which the

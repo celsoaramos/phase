@@ -6965,6 +6965,9 @@ fn admits_static_subject_controller(
         // CR 303.4b + CR 702.5a: "enchanted player controls" — the controller
         // scope is the player the source Aura is attached to.
         ControllerRef::You | ControllerRef::EnchantedPlayer => true,
+        // CR 102.4: "Knights your team controls" names permanents controlled by
+        // you or a teammate — a plural class, like "your opponents control".
+        ControllerRef::YourTeam => true,
         // "your opponents control" / "you don't control"; "an opponent
         // controls" is not admitted.
         ControllerRef::Opponent => match form {

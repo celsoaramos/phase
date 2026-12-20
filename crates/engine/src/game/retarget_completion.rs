@@ -228,6 +228,7 @@ fn controller_deps(controller: &ControllerRef) -> RetargetDeps {
         | ControllerRef::ParentTargetOwner => RetargetDeps::AllPositions,
         ControllerRef::You
         | ControllerRef::Opponent
+        | ControllerRef::YourTeam
         | ControllerRef::ScopedPlayer
         | ControllerRef::EventTargetController
         | ControllerRef::DefendingPlayer { .. }

@@ -47460,3 +47460,44 @@ fn galea_cast_this_way_rider_grants_the_attach_trigger() {
         permission.mode
     );
 }
+
+/// CR 102.4: "<type>s your team controls have <keyword>" scopes the grant to the
+/// source controller's team (Khorvath Brightflame, Sylvia Brightspear, Rushblade
+/// Commander); "your team" is never collapsed to "you" or "opponents".
+#[test]
+fn your_team_controls_scopes_a_keyword_grant_to_the_team() {
+    for (line, subtype, keyword) in [
+        (
+            "Knights your team controls have flying and haste.",
+            "Knight",
+            Keyword::Flying,
+        ),
+        (
+            "Dragons your team controls have double strike.",
+            "Dragon",
+            Keyword::DoubleStrike,
+        ),
+        (
+            "Warriors your team controls have haste.",
+            "Warrior",
+            Keyword::Haste,
+        ),
+    ] {
+        let def = parse_static_line(line).unwrap_or_else(|| panic!("{line}"));
+        let Some(TargetFilter::Typed(ref tf)) = def.affected else {
+            panic!("{line}: {:?}", def.affected);
+        };
+        assert_eq!(tf.controller, Some(ControllerRef::YourTeam), "{line}");
+        assert!(
+            tf.type_filters
+                .contains(&TypeFilter::Subtype(subtype.to_string())),
+            "{line}: {tf:?}"
+        );
+        assert!(
+            def.modifications
+                .contains(&ContinuousModification::AddKeyword { keyword }),
+            "{line}: {:?}",
+            def.modifications
+        );
+    }
+}

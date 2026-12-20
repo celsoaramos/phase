@@ -8011,7 +8011,8 @@ fn admits_past_direct_controller(controller: &ControllerRef) -> bool {
         | ControllerRef::Opponent
         | ControllerRef::ActivePlayer
         | ControllerRef::TargetPlayer => true,
-        ControllerRef::ScopedPlayer
+        ControllerRef::YourTeam
+        | ControllerRef::ScopedPlayer
         | ControllerRef::TargetOpponent
         | ControllerRef::ParentTargetController
         | ControllerRef::EventTargetController

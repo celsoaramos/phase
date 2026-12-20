@@ -613,6 +613,10 @@ fn find_legal_targets_with_context(
                     Some(ControllerRef::Opponent) => {
                         super::players::is_opponent(state, source_controller, player.id)
                     }
+                    // CR 102.4: you or a teammate.
+                    Some(ControllerRef::YourTeam) => {
+                        super::players::is_on_team_of(state, source_controller, player.id)
+                    }
                     Some(ControllerRef::You) => player.id == source_controller,
                     // CR 109.4: TargetPlayer is nonsensical when enumerating target
                     // candidates (the "target player" is what's being chosen here).
@@ -4866,6 +4870,8 @@ fn stack_entry_controller_matches(
     match controller {
         ControllerRef::You => is_you,
         ControllerRef::Opponent => !is_you,
+        // CR 102.4: no game state here to read team membership; fail closed.
+        ControllerRef::YourTeam => false,
         // ENGINE CONTRACT: `SpecificPlayer` already carries the stored player id,
         // so this predicate compares it with the stack entry's stored controller.
         // No rules lookup is involved — unlike its siblings it needs none of the
