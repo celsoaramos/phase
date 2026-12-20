@@ -23481,16 +23481,46 @@ fn when_next_qualifier_holds(
     source_context: &TriggerSourceContext,
     event: &GameEvent,
 ) -> bool {
+    // CR 603.4: any other condition is an intervening "if" clause; it gates the
+    // matched occurrence (and the resolution) on its own, so it is not read here.
     trigger.condition.as_ref().is_none_or(|condition| {
-        check_trigger_condition_with_source(
-            state,
-            condition,
-            ability.controller,
-            Some(source_context),
-            ability.trigger_definition_ref.as_ref(),
-            Some(event),
-        )
+        !condition_describes_activation_event(condition)
+            || check_trigger_condition_with_source(
+                state,
+                condition,
+                ability.controller,
+                Some(source_context),
+                ability.trigger_definition_ref.as_ref(),
+                Some(event),
+            )
     })
+}
+
+/// CR 603.2 + CR 605.1a + CR 602.2b: whether `condition` describes the
+/// activation itself — "that isn't a mana ability", or the mana spent to
+/// activate it — rather than the game state an intervening "if" tests.
+fn condition_describes_activation_event(condition: &TriggerCondition) -> bool {
+    fn reads_activation_mana(expr: &QuantityExpr) -> bool {
+        matches!(
+            expr,
+            QuantityExpr::Ref {
+                qty: crate::types::ability::QuantityRef::ManaSpentToCast {
+                    scope: crate::types::ability::CastManaObjectScope::TriggeringActivation,
+                    ..
+                },
+            }
+        )
+    }
+    match condition {
+        TriggerCondition::ActivatedAbilityIsNonMana => true,
+        TriggerCondition::QuantityComparison { lhs, rhs, .. } => {
+            reads_activation_mana(lhs) || reads_activation_mana(rhs)
+        }
+        TriggerCondition::And { conditions } => {
+            !conditions.is_empty() && conditions.iter().all(condition_describes_activation_event)
+        }
+        _ => false,
+    }
 }
 
 /// CR 614.12a + CR 603.6d + CR 603.2c: a parked entry is skipped (after
