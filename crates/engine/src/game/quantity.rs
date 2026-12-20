@@ -4392,6 +4392,27 @@ pub(crate) fn resolve_mana_spent_to_cast_metric(
 /// CR 602.2b + CR 601.2h: a metric over the resolving activation's own payment
 /// record. A copy carries no record (CR 707.10: it wasn't activated), nor does an
 /// activation that spent no mana; both read 0.
+/// CR 602.2a + CR 113.7a: the activated ability an `AbilityActivated` event's
+/// stack object holds — on the stack, or the entry being resolved.
+fn triggering_activation_ability<'a>(
+    state: &'a GameState,
+    event: Option<&GameEvent>,
+) -> Option<&'a ResolvedAbility> {
+    let Some(GameEvent::AbilityActivated {
+        stack_entry: Some(entry_id),
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    state
+        .stack
+        .iter()
+        .chain(state.resolving_stack_entry.as_ref())
+        .find(|entry| entry.id == *entry_id)
+        .and_then(|entry| entry.ability())
+}
+
 fn resolve_activation_mana_spent_metric(
     state: &GameState,
     ability: Option<&ResolvedAbility>,
@@ -5675,7 +5696,9 @@ fn cast_object_for_scope(
         }),
         // CR 602.2b: an activation's payment record is read by its caller, not
         // through an object.
-        CastManaObjectScope::ResolvingActivation => None,
+        CastManaObjectScope::ResolvingActivation | CastManaObjectScope::TriggeringActivation => {
+            None
+        }
     }
 }
 
@@ -7123,6 +7146,18 @@ fn resolve_ref(
             // activation, not on any object.
             if matches!(scope, CastManaObjectScope::ResolvingActivation) {
                 return resolve_activation_mana_spent_metric(state, ability, metric, &filter_ctx);
+            }
+            // CR 602.2b + CR 603.2: the activation the trigger event names carries
+            // its own payment record on its stack object.
+            if matches!(scope, CastManaObjectScope::TriggeringActivation) {
+                return DETECTION_TRIGGER_EVENT.with(|slot| {
+                    let detection = slot.borrow();
+                    let activation = triggering_activation_ability(
+                        state,
+                        detection.as_ref().or(state.current_trigger_event.as_ref()),
+                    );
+                    resolve_activation_mana_spent_metric(state, activation, metric, &filter_ctx)
+                });
             }
             cast_object_for_scope(state, *scope, &ctx, targets)
                 .and_then(|id| {

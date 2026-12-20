@@ -5040,6 +5040,38 @@ fn lift_generic_effect_parent_target_to_triggering_source_in_ability(
     }
 }
 
+/// CR 602.2b + CR 603.7: "when you next activate <ability> this turn by spending
+/// N or more mana to activate it, <effect>" (Dynaheir, Invoker Adept) — the
+/// payment threshold sits between "this turn" and the effect. Returns the
+/// condition text before "this turn", the effect text, and the threshold as a
+/// trigger condition over the mana spent on the triggering activation.
+#[inline(never)]
+fn split_when_next_activation_payment(
+    tp: TextPair<'_>,
+) -> Option<(TextPair<'_>, TextPair<'_>, Option<TriggerCondition>)> {
+    let (before, rest) = tp.split_around(" this turn by spending ")?;
+    let (remaining, (minimum, _)) = (
+        nom_primitives::parse_number,
+        tag::<_, _, OracleError<'_>>(" or more mana to activate it, "),
+    )
+        .parse(rest.lower)
+        .ok()?;
+    let (_, after) = rest.split_at(rest.lower.len() - remaining.len());
+    let condition = TriggerCondition::QuantityComparison {
+        lhs: QuantityExpr::Ref {
+            qty: QuantityRef::ManaSpentToCast {
+                scope: crate::types::ability::CastManaObjectScope::TriggeringActivation,
+                metric: crate::types::ability::CastManaSpentMetric::Total,
+            },
+        },
+        comparator: Comparator::GE,
+        rhs: QuantityExpr::Fixed {
+            value: i32::try_from(minimum).ok()?,
+        },
+    };
+    Some((before, after, Some(condition)))
+}
+
 /// CR 603.7: Parse a generic non-cast "when you next <condition> this turn,
 /// <effect>" one-shot delayed trigger. Delegates condition recognition to the
 /// shared trigger-condition parser (`parse_trigger_condition`) so the whole
@@ -5056,7 +5088,10 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
     // The condition is bounded by " this turn, " — the same delimiter the
     // spell-cast arm uses. Everything between "when you next " and the
     // delimiter is the matchable trigger condition.
-    let (before_this_turn, after) = tp.rsplit_around(" this turn, ")?;
+    let (before_this_turn, after, payment_condition) = match tp.rsplit_around(" this turn, ") {
+        Some((before, after)) => (before, after, None),
+        None => split_when_next_activation_payment(tp)?,
+    };
     // Consume the "when you next " prefix with the combinator; the remainder is
     // the bare trigger condition (e.g. "attack").
     let (condition_text, _) = tag::<_, _, OracleError<'_>>("when you next ")
@@ -5097,6 +5132,19 @@ fn try_parse_when_next_generic_event(tp: TextPair) -> Option<ParsedEffectClause>
         return None;
     }
     trigger_def.execute = None;
+    if let Some(payment) = payment_condition {
+        // The payment threshold names the activation, so it only rides an
+        // activation event.
+        if !matches!(mode, crate::types::triggers::TriggerMode::AbilityActivated) {
+            return None;
+        }
+        trigger_def.condition = Some(match trigger_def.condition.take() {
+            Some(existing) => TriggerCondition::And {
+                conditions: vec![existing, payment],
+            },
+            None => payment,
+        });
+    }
 
     let inner_lowered = parse_nested_effect_chain_with_damage_context_and_provenance(
         after.original,

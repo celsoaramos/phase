@@ -395,7 +395,8 @@ fn entry_counter_reference_is_deferred(qty: &QuantityRef) -> bool {
             // CR 602.2b: an activation's own payment is read while it resolves.
             CastManaObjectScope::TriggeringSpell
             | CastManaObjectScope::AbilityTarget
-            | CastManaObjectScope::ResolvingActivation => false,
+            | CastManaObjectScope::ResolvingActivation
+            | CastManaObjectScope::TriggeringActivation => false,
         },
         QuantityRef::Power { .. }
         | QuantityRef::BasePower { .. }

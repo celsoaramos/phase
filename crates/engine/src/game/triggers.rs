@@ -20729,6 +20729,11 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
                 // CR 602.2b: the payment record rides on the activation itself,
                 // which neither reader carries.
                 CastManaObjectScope::ResolvingActivation => true,
+                // CR 602.2b + CR 603.2: the activation named by the matched event.
+                CastManaObjectScope::TriggeringActivation => match reader {
+                    BindingReader::DelayedTriggerFireTime => false,
+                    BindingReader::HypotheticalResolution(_) => true,
+                },
                 // CR 603.2: the spell named by the matched event.
                 CastManaObjectScope::TriggeringSpell => match reader {
                     // Resolved from the matched event itself.
@@ -23451,7 +23456,9 @@ fn delayed_when_next_event_matches(
         .filter_map(|(idx, event)| {
             for (alternative, t) in alternatives.clone().enumerate() {
                 if let Some(matcher) = super::trigger_matchers::trigger_matcher(t.mode.clone()) {
-                    if matcher(event, t, source_context, state) {
+                    if matcher(event, t, source_context, state)
+                        && when_next_qualifier_holds(state, t, ability, source_context, event)
+                    {
                         return Some((idx, event.clone(), alternative));
                     }
                 }
@@ -23459,6 +23466,31 @@ fn delayed_when_next_event_matches(
             None
         })
         .collect()
+}
+
+/// CR 603.2 + CR 603.7: a "when you next <event>" watcher's event is the whole
+/// printed description, qualifiers included — "an ability that isn't a mana
+/// ability" (CR 605.1a), "by spending four or more mana to activate it" (CR
+/// 602.2b, Dynaheir, Invoker Adept). The definition's condition carries them,
+/// so an occurrence that fails it is not the next such event: it neither fires
+/// nor spends the one-shot watcher.
+fn when_next_qualifier_holds(
+    state: &GameState,
+    trigger: &TriggerDefinition,
+    ability: &ResolvedAbility,
+    source_context: &TriggerSourceContext,
+    event: &GameEvent,
+) -> bool {
+    trigger.condition.as_ref().is_none_or(|condition| {
+        check_trigger_condition_with_source(
+            state,
+            condition,
+            ability.controller,
+            Some(source_context),
+            ability.trigger_definition_ref.as_ref(),
+            Some(event),
+        )
+    })
 }
 
 /// CR 614.12a + CR 603.6d + CR 603.2c: a parked entry is skipped (after

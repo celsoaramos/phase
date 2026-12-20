@@ -44262,3 +44262,59 @@ fn spells_only_spend_trigger_has_no_activation_event() {
         }]
     ));
 }
+
+/// CR 602.2b + CR 603.7: Dynaheir's delayed trigger waits for the next non-mana
+/// activation paid with four or more mana — the payment threshold sits between
+/// "this turn" and the effect — and copies that ability.
+#[test]
+fn dynaheir_next_activation_trigger_reads_the_mana_spent_threshold() {
+    use crate::types::ability::{
+        CastManaObjectScope, CastManaSpentMetric, DelayedTriggerCondition,
+    };
+    let r = parse(
+        "Haste\nYou may activate abilities of other creatures you control as though those creatures had haste.\n{T}: When you next activate an ability that isn't a mana ability this turn by spending four or more mana to activate it, copy that ability. You may choose new targets for the copy.",
+        "Dynaheir, Invoker Adept",
+        &[Keyword::Haste],
+        &["Creature"],
+        &["Human", "Wizard"],
+    );
+    let ability = &r.abilities[0];
+    assert!(
+        ability.sub_ability.is_none(),
+        "no residual gap: {ability:?}"
+    );
+    let Effect::CreateDelayedTrigger {
+        condition, effect, ..
+    } = &*ability.effect
+    else {
+        panic!("expected CreateDelayedTrigger, got {:?}", ability.effect);
+    };
+    let DelayedTriggerCondition::WhenNextEvent { trigger, .. } = condition else {
+        panic!("expected WhenNextEvent, got {condition:?}");
+    };
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::And {
+            conditions: vec![
+                TriggerCondition::ActivatedAbilityIsNonMana,
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::ManaSpentToCast {
+                            scope: CastManaObjectScope::TriggeringActivation,
+                            metric: CastManaSpentMetric::Total,
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 4 },
+                },
+            ],
+        })
+    );
+    assert!(matches!(
+        &*effect.effect,
+        Effect::CopySpell {
+            target: TargetFilter::TriggeringSource,
+            ..
+        }
+    ));
+}

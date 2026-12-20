@@ -14560,7 +14560,9 @@ fn cast_mana_object_scope_is_selected_dependent(scope: &CastManaObjectScope) -> 
     match scope {
         // CR 602.2b: the activation's payment rides on the ability itself.
         CastManaObjectScope::AbilityTarget | CastManaObjectScope::ResolvingActivation => true,
-        CastManaObjectScope::SelfObject | CastManaObjectScope::TriggeringSpell => false,
+        CastManaObjectScope::SelfObject
+        | CastManaObjectScope::TriggeringSpell
+        | CastManaObjectScope::TriggeringActivation => false,
     }
 }
 
@@ -15189,6 +15191,11 @@ pub enum CastManaObjectScope {
     /// casting does, so the same metrics apply; the record travels with that
     /// activation, not with its source.
     ResolvingActivation,
+    /// CR 602.2b + CR 603.2: the activated ability named by the current trigger
+    /// event — "it" in "when you next activate an ability … by spending four or
+    /// more mana to activate it" (Dynaheir, Invoker Adept). The payment record
+    /// rides on that activation's stack object.
+    TriggeringActivation,
 }
 
 /// CR 106.3 + CR 601.2h: What to measure about mana spent to cast a spell.

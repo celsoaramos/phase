@@ -517,3 +517,111 @@ fn sunken_palace_ordinary_mana_copies_nothing() {
         "o cemitério guarda os sete cards e a mágica"
     );
 }
+
+// ── Dynaheir, Invoker Adept ─────────────────────────────────────────────────
+
+const DYNAHEIR: &str = "Haste\nYou may activate abilities of other creatures you control as though those creatures had haste.\n{T}: When you next activate an ability that isn't a mana ability this turn by spending four or more mana to activate it, copy that ability. You may choose new targets for the copy.";
+
+struct DynaheirBoard {
+    runner: GameRunner,
+    dynaheir: ObjectId,
+    big: ObjectId,
+    small: ObjectId,
+}
+
+/// P0 com Dynaheir, uma criatura com "{4}: Draw a card.", outra com
+/// "{3}: Draw a card." e sete Ilhas.
+fn dynaheir_board() -> DynaheirBoard {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let library: Vec<&str> = vec!["Island"; 20];
+    s.with_library_top(P0, &library);
+    s.with_library_top(P1, &library);
+    let dynaheir = s
+        .add_creature_from_oracle(P0, "Dynaheir, Invoker Adept", 3, 3, DYNAHEIR)
+        .id();
+    let big = s
+        .add_creature_from_oracle(P0, "Deep Archivist", 1, 1, "{4}: Draw a card.")
+        .id();
+    let small = s
+        .add_creature_from_oracle(P0, "Shallow Archivist", 1, 1, "{3}: Draw a card.")
+        .id();
+    for _ in 0..7 {
+        s.add_basic_land(P0, ManaColor::Blue);
+    }
+    let runner = s.build();
+    DynaheirBoard {
+        runner,
+        dynaheir,
+        big,
+        small,
+    }
+}
+
+fn dynaheir_activate(runner: &mut GameRunner, source: ObjectId) -> usize {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: source,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("a habilidade é ativada");
+    let before = hand(runner);
+    palace_settle(runner);
+    hand(runner) - before
+}
+
+fn dynaheir_tap(board: &mut DynaheirBoard) {
+    let dynaheir = board.dynaheir;
+    board
+        .runner
+        .act(GameAction::ActivateAbility {
+            source_id: dynaheir,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("a habilidade {T} de Dynaheir é ativada");
+    palace_settle(&mut board.runner);
+    assert!(board.runner.state().objects[&dynaheir].tapped);
+}
+
+#[test]
+fn dynaheir_copies_the_next_ability_paid_with_four_mana() {
+    let mut board = dynaheir_board();
+    dynaheir_tap(&mut board);
+    let big = board.big;
+    assert_eq!(
+        dynaheir_activate(&mut board.runner, big),
+        2,
+        "a habilidade de {{4}} e a cópia compram um card cada"
+    );
+}
+
+#[test]
+fn dynaheir_skips_a_cheaper_activation_and_copies_only_once() {
+    let mut board = dynaheir_board();
+    dynaheir_tap(&mut board);
+    let (small, big) = (board.small, board.big);
+    assert_eq!(
+        dynaheir_activate(&mut board.runner, small),
+        1,
+        "três manas não bastam: sem cópia"
+    );
+    // Restam quatro Ilhas: a próxima ativação de quatro manas é copiada.
+    assert_eq!(
+        dynaheir_activate(&mut board.runner, big),
+        2,
+        "o gatilho ainda espera a ativação de quatro manas"
+    );
+}
+
+#[test]
+fn dynaheir_without_its_ability_copies_nothing() {
+    let mut board = dynaheir_board();
+    let big = board.big;
+    assert_eq!(
+        dynaheir_activate(&mut board.runner, big),
+        1,
+        "sem ativar Dynaheir não há gatilho"
+    );
+}
