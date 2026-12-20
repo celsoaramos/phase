@@ -7541,3 +7541,105 @@ fn unexplained_absence_exiled_permanents_controller_cloaks() {
 fn unexplained_absence_each_controller_cloaks_their_own_top_card() {
     assert_eq!(unexplained_absence(true), [(true, true), (true, true)]);
 }
+
+const WILD_SHAPE: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.\n• 1/3 Turtle with hexproof.\n• 1/5 Spider with reach.\n• 3/3 Elephant with trample.";
+
+/// P0 conjura Wild Shape no modo `mode` mirando o Urso (2/2 Bear). Devolve, para
+/// o Urso, (poder, resistência, é Bear, tem o tipo do modo, tem a habilidade do
+/// modo) logo após a resolução e, se `next_turn`, na manutenção seguinte.
+fn wild_shape(mode: usize, next_turn: bool) -> (i32, i32, bool, bool, bool) {
+    use engine::types::keywords::Keyword;
+    let (subtype, keyword) = [
+        ("Turtle", Keyword::Hexproof),
+        ("Spider", Keyword::Reach),
+        ("Elephant", Keyword::Trample),
+    ][mode]
+        .clone();
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let spell = s
+        .add_spell_to_hand(P0, "Wild Shape", true)
+        .with_mana_cost(free())
+        .from_oracle_text(WILD_SHAPE)
+        .id();
+    let mut runner = s.build();
+    // O catálogo de tipos de criatura vem do banco de cartas em produção.
+    runner.state_mut().all_creature_types = ["Bear", "Turtle", "Spider", "Elephant"]
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    assert!(try_cast(&mut runner, spell), "conjura Wild Shape");
+    for _ in 0..40 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::ModeChoice { .. } => GameAction::SelectModes {
+                indices: vec![mode],
+            },
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Object(bear)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {:?}", st.waiting_for)),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    if next_turn {
+        let start = runner.state().turn_number;
+        for _ in 0..80 {
+            let st = runner.state();
+            if st.turn_number > start && st.phase == Phase::Upkeep {
+                break;
+            }
+            match &st.waiting_for {
+                WaitingFor::DeclareAttackers { .. } => {
+                    runner.declare_attackers(&[]).expect("sem ataque");
+                }
+                WaitingFor::DeclareBlockers { .. } => {
+                    runner.declare_blockers(&[]).expect("sem bloqueio");
+                }
+                _ => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+            }
+        }
+        assert!(
+            runner.state().turn_number > start,
+            "chega ao turno seguinte"
+        );
+    }
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&bear];
+    (
+        obj.power.unwrap_or_default(),
+        obj.toughness.unwrap_or_default(),
+        obj.card_types.subtypes.iter().any(|t| t == "Bear"),
+        obj.card_types.subtypes.iter().any(|t| t == subtype),
+        obj.has_keyword(&keyword),
+    )
+}
+
+/// CR 700.2 + CR 613.4b + CR 205.3m: o modo escolhido dá ao alvo a força e
+/// resistência base 1/5, o tipo Spider no lugar de Bear e alcance.
+#[test]
+fn wild_shape_spider_mode_sets_base_pt_type_and_reach() {
+    assert_eq!(wild_shape(1, false), (1, 5, false, true, true));
+}
+
+/// CR 700.2: cada modo leva os próprios valores (Elefante 3/3 com atropelar).
+/// Controle: o efeito dura até o fim do turno; no turno seguinte o Urso volta a
+/// ser 2/2 Bear, sem o tipo nem a habilidade do modo.
+#[test]
+fn wild_shape_elephant_mode_ends_at_end_of_turn() {
+    assert_eq!(wild_shape(2, false), (3, 3, false, true, true));
+    assert_eq!(wild_shape(2, true), (2, 2, true, false, false));
+}

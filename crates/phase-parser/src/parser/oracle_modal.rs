@@ -144,6 +144,7 @@ pub(crate) fn parse_oracle_block(lines: &[&str], start: usize) -> Option<(Oracle
                 // into every mode body so each chosen mode resolves its own
                 // effect on its own target (Call Damage Control class).
                 let modes = distribute_shared_mode_effect(&candidate, modes);
+                let modes = distribute_shared_characteristics_template(&candidate, modes);
                 return Some((OracleBlockAst::Modal { header, modes }, next));
             }
         }
@@ -431,6 +432,145 @@ fn distribute_shared_mode_effect(header_full_text: &str, modes: Vec<ModeAst>) ->
             }
         })
         .collect()
+}
+
+/// CR 700.2 + CR 613.4b + CR 205.3m: a header whose shared effect names the
+/// chosen mode's characteristics by anaphor — Wild Shape: "Choose one. Until end
+/// of turn, target creature you control has that base power and toughness,
+/// becomes that creature type, and gains that ability. • 1/3 Turtle with
+/// hexproof. • …". Each bullet is a descriptor "<P/T> <creature type> [with
+/// <ability>]"; the rules-correct lowering substitutes that mode's values into
+/// the shared sentence ("… has base power and toughness 1/3, becomes a Turtle,
+/// and gains hexproof."), so each mode resolves as a full effect. Declines,
+/// leaving the modes unchanged, unless every mode is such a descriptor and every
+/// anaphor in the sentence has a value in it.
+fn distribute_shared_characteristics_template(
+    header_full_text: &str,
+    modes: Vec<ModeAst>,
+) -> Vec<ModeAst> {
+    if modes.len() < 2 {
+        return modes;
+    }
+    let Some(effect_sentence) = header_full_text
+        // allow-noncombinator: structural sentence segmentation on the sentence
+        // terminator, mirroring `parse_shared_those_template`; not parsing dispatch.
+        .split('.')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .nth(1)
+    else {
+        return modes;
+    };
+    let lower = effect_sentence.to_lowercase();
+    let has_anaphor = scan_at_word_boundaries(&lower, |i| {
+        alt((
+            tag::<_, _, OracleError<'_>>("that base power and toughness"),
+            tag("that creature type"),
+            tag("that ability"),
+        ))
+        .parse(i)
+    })
+    .is_some();
+    if !has_anaphor {
+        return modes;
+    }
+    // The distributed effect is the header's printed sentence; the bullet only
+    // supplies its values. Attribute each rewritten mode to the header line (the
+    // collector reads bullets from the line right after it) so the swallow audit
+    // pools the modes' evidence with the header text that raised the expectation;
+    // the bullet lines join that unit, so every line stays audited.
+    let header_line = modes
+        .first()
+        .and_then(|mode| mode.source_line)
+        .and_then(|line| line.checked_sub(1));
+    let distributed: Option<Vec<ModeAst>> = modes
+        .iter()
+        .map(|mode| {
+            let descriptor =
+                parse_characteristics_descriptor(mode.body.trim().trim_end_matches('.'))?;
+            let body = substitute_characteristics(effect_sentence, &descriptor)?;
+            Some(ModeAst {
+                body: format!("{body}."),
+                source_line: mode.source_line.and(header_line),
+                ..mode.clone()
+            })
+        })
+        .collect();
+    distributed.unwrap_or(modes)
+}
+
+/// A mode descriptor of the characteristics template: "1/3 Turtle with hexproof".
+struct CharacteristicsDescriptor<'a> {
+    power: i32,
+    toughness: i32,
+    creature_type: &'a str,
+    ability: Option<&'a str>,
+}
+
+fn parse_characteristics_descriptor(body: &str) -> Option<CharacteristicsDescriptor<'_>> {
+    // CR 208.1: an unsigned printed-style "P/T" pair ("1/3"), not a "+N/+M" modifier.
+    let (_, (power, _, toughness, _, creature_type, ability)) = (
+        nom::character::complete::i32::<_, OracleError<'_>>,
+        tag("/"),
+        nom::character::complete::i32,
+        tag::<_, _, OracleError<'_>>(" "),
+        nom::combinator::recognize(many_till(
+            nom::character::complete::anychar,
+            peek(alt((
+                tag::<_, _, OracleError<'_>>(" with "),
+                nom::combinator::eof,
+            ))),
+        )),
+        opt(preceded(tag::<_, _, OracleError<'_>>(" with "), rest)),
+    )
+        .parse(body)
+        .ok()?;
+    (!creature_type.is_empty()).then_some(CharacteristicsDescriptor {
+        power,
+        toughness,
+        creature_type,
+        ability,
+    })
+}
+
+/// Replace each characteristics anaphor present in `sentence` with the mode's
+/// value. `None` when an anaphor has no value in the descriptor.
+fn substitute_characteristics(
+    sentence: &str,
+    descriptor: &CharacteristicsDescriptor<'_>,
+) -> Option<String> {
+    let article = if descriptor
+        .creature_type
+        .starts_with(['A', 'E', 'I', 'O', 'U'])
+    {
+        "an"
+    } else {
+        "a"
+    };
+    let replacements = [
+        (
+            "that base power and toughness",
+            Some(format!(
+                "base power and toughness {}/{}",
+                descriptor.power, descriptor.toughness
+            )),
+        ),
+        (
+            "that creature type",
+            Some(format!("{article} {}", descriptor.creature_type)),
+        ),
+        ("that ability", descriptor.ability.map(str::to_string)),
+    ];
+    let mut text = sentence.to_string();
+    for (anaphor, value) in replacements {
+        let lower = text.to_lowercase();
+        let pair = TextPair::new(&text, &lower);
+        if let Some((before, after)) = pair.split_around(anaphor) {
+            let value = value?;
+            text = format!("{}{value}{}", before.original, after.original);
+        }
+    }
+    Some(text)
 }
 
 /// True when a modal mode body is a bare target phrase using the "target"
@@ -3728,6 +3868,47 @@ mod tests {
             body: body.to_string(),
             mode_cost: None,
             mode_pawprint: None,
+        }
+    }
+
+    #[test]
+    fn shared_characteristics_template_fills_each_mode_and_moves_it_to_the_header() {
+        // CR 700.2 + CR 613.4b + CR 205.3m: each descriptor bullet supplies the
+        // header's "that base power and toughness / creature type / ability".
+        const HEADER: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.";
+        let modes: Vec<ModeAst> = [
+            (1, "1/3 Turtle with hexproof"),
+            (2, "3/3 Elephant with trample"),
+        ]
+        .into_iter()
+        .map(|(line, body)| ModeAst {
+            source_line: Some(line),
+            ..bare_target_mode(body)
+        })
+        .collect();
+        let out = distribute_shared_characteristics_template(HEADER, modes);
+        assert_eq!(
+            out.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
+            [
+                "Until end of turn, target creature you control has base power and toughness 1/3, becomes a Turtle, and gains hexproof.",
+                "Until end of turn, target creature you control has base power and toughness 3/3, becomes an Elephant, and gains trample.",
+            ]
+        );
+        assert!(out.iter().all(|m| m.source_line == Some(0)));
+    }
+
+    #[test]
+    fn shared_characteristics_template_declines_when_an_anaphor_has_no_value() {
+        // "that ability" has no value in a descriptor without "with …", and a
+        // mode that is not a descriptor at all declines the whole block.
+        const HEADER: &str = "Choose one. Until end of turn, target creature you control has that base power and toughness, becomes that creature type, and gains that ability.";
+        for bodies in [
+            ["1/3 Turtle with hexproof", "1/5 Spider"],
+            ["1/3 Turtle with hexproof", "Draw a card"],
+        ] {
+            let modes: Vec<ModeAst> = bodies.into_iter().map(bare_target_mode).collect();
+            let out = distribute_shared_characteristics_template(HEADER, modes.clone());
+            assert_eq!(out, modes);
         }
     }
 
