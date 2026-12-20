@@ -3757,6 +3757,15 @@ pub enum CountScope {
     /// the enchanted creature, not the Aura. Outside a layer evaluation the
     /// first object target stands in, as for `PlayerScope::RecipientController`.
     RecipientController,
+    /// CR 508.5: the defending player of the source creature's attack — "as
+    /// long as defending player has a rad counter" (Nightkin Ambusher). A
+    /// proposed attack under validation (CR 508.1c) names its own defending
+    /// player; otherwise the creature's current attack does. No referent
+    /// outside combat: the scope then ranges over nobody.
+    DefendingPlayer {
+        #[serde(default)]
+        reading: AttackRelationReading,
+    },
     All,
     Opponents,
 }
@@ -16701,7 +16710,8 @@ impl LetterQuery {
 
 impl QuantityRef {
     /// CR 508.5: true when this reference reads the defending player — its
-    /// player axis is `PlayerScope::DefendingPlayer`, or it counts objects a
+    /// player axis is `PlayerScope::DefendingPlayer`, it counts the player
+    /// counters of `CountScope::DefendingPlayer`, or it counts objects a
     /// filter assigns to `ControllerRef::DefendingPlayer`. These are the reads
     /// a proposed attack (CR 508.1c) must anchor before an attack restriction
     /// can be answered.
@@ -16713,6 +16723,10 @@ impl QuantityRef {
             return true;
         }
         match self {
+            QuantityRef::PlayerCounter {
+                scope: CountScope::DefendingPlayer { .. },
+                ..
+            } => true,
             QuantityRef::ObjectCount { filter } => filter_grammar_any(filter, &|node| {
                 matches!(
                     node,

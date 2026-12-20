@@ -8385,6 +8385,12 @@ fn scoped_players_matching<'a>(
         CountScope::RecipientController => {
             p.id == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| p.id == player)
+        }
         // CR 104.5 + CR 800.4 + CR 800.4a: a player who has left the game is
         // not part of the live population these two scopes range over, and
         // CR 800.4a takes their owned objects out of the game with them. So
@@ -8489,6 +8495,12 @@ fn count_scope_owner_matches(
         CountScope::RecipientController => {
             owner == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
         }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| owner == player)
+        }
         // CR 800.4a: "all objects owned by that player leave the game" — so a
         // departed player's cards are not part of the exile population these
         // two scopes range over, even though this engine models leaving the
@@ -8537,6 +8549,12 @@ fn count_scope_actor_matches(
         }
         CountScope::RecipientController => {
             actor == recipient_controller_for_context(state, &ctx).unwrap_or(controller)
+        }
+        // CR 508.1c + CR 508.5: the defending player of the proposed or current
+        // attack; nobody outside combat.
+        CountScope::DefendingPlayer { reading } => {
+            defending_player_for_quantity_context(state, ctx.clone(), *reading)
+                .is_some_and(|player| actor == player)
         }
         CountScope::All => true,
         CountScope::Opponents => actor != controller,

@@ -5245,13 +5245,51 @@ fn parse_that_player_has_conditions(input: &str) -> OracleResult<'_, StaticCondi
     if let Some((rest, cond)) = parse_life_predicate(rest, player.clone()) {
         return Ok((rest, cond));
     }
-    if let Ok((rest, cond)) = parse_their_graveyard_size_predicate(rest, player) {
+    if let Ok((rest, cond)) = parse_their_graveyard_size_predicate(rest, player.clone()) {
+        return Ok((rest, cond));
+    }
+    if let Ok((rest, cond)) = parse_defending_player_counter_predicate(rest, player) {
         return Ok((rest, cond));
     }
     Err(nom::Err::Error(nom::error::Error::new(
         input,
         nom::error::ErrorKind::Fail,
     )))
+}
+
+/// CR 122.1 + CR 508.5: "a <kind> counter" / "N or more <kind> counters"
+/// after "defending player has " (Nightkin Ambusher: "as long as defending
+/// player has a rad counter"). Only the defending player has a single-player
+/// `CountScope` here; other subjects keep their own predicate parsers.
+fn parse_defending_player_counter_predicate(
+    input: &str,
+    player: PlayerScope,
+) -> OracleResult<'_, StaticCondition> {
+    let PlayerScope::DefendingPlayer { reading } = player else {
+        return Err(oracle_err(input));
+    };
+    let (rest, (n, kind)) = alt((
+        (
+            value(1u32, alt((tag("a "), tag("an ")))),
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counter")),
+        ),
+        (
+            terminated(parse_number, tag(" or more ")),
+            terminated(nom_quantity::parse_player_counter_kind, tag(" counters")),
+        ),
+    ))
+    .parse(input)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::PlayerCounter {
+                kind,
+                scope: CountScope::DefendingPlayer { reading },
+            },
+            Comparator::GE,
+            n,
+        ),
+    ))
 }
 
 /// CR 404.1: "N or more / N or fewer cards in their graveyard" after a
@@ -22819,6 +22857,43 @@ mod tests {
                 reading: AttackRelationReading::Current
             }
         );
+    }
+
+    /// CR 122.1 + CR 508.5: "defending player has a rad counter" / "N or more
+    /// <kind> counters" counts that kind on the defending player.
+    #[test]
+    fn test_defending_player_counter_presence() {
+        for (text, kind, n) in [
+            (
+                "defending player has a rad counter",
+                PlayerCounterKind::Rad,
+                1,
+            ),
+            (
+                "defending player has three or more poison counters",
+                PlayerCounterKind::Poison,
+                3,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            assert_eq!(
+                c,
+                StaticCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::PlayerCounter {
+                            kind,
+                            scope: CountScope::DefendingPlayer {
+                                reading: AttackRelationReading::Current,
+                            },
+                        },
+                    },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: n },
+                },
+                "{text}"
+            );
+        }
     }
 
     #[test]

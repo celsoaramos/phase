@@ -20887,6 +20887,11 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::SpellsCastBeforeTriggeringSpell { .. }
         | QuantityRef::TriggeringScryLookCount
         | QuantityRef::TriggeringScryBottomCount => true,
+        // CR 508.5: the defending player is read from live combat state.
+        QuantityRef::PlayerCounter {
+            scope: crate::types::ability::CountScope::DefendingPlayer { .. },
+            ..
+        } => true,
         // ---- Reads that bind IDENTICALLY on both legs ----
         //
         // Global or format-level state (CR 103.4, CR 500, CR 117.1), a
@@ -21597,6 +21602,9 @@ fn count_scope_binding_diverges(scope: &crate::types::ability::CountScope) -> bo
         CountScope::ScopedPlayer => true,
         // CR 613.4c: the affected object's controller, bound per evaluation.
         CountScope::RecipientController => true,
+        // CR 508.5: read from live combat state, which can differ between fire
+        // time and resolution; fail closed.
+        CountScope::DefendingPlayer { .. } => true,
         // CR 109.5 + CR 108.3 + CR 613.1: controller-, owner- or
         // source-persisted keys the fire-time context carries.
         CountScope::Controller

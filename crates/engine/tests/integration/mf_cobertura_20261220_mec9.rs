@@ -10,6 +10,7 @@ use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
 use engine::types::phase::Phase;
+use engine::types::player::PlayerCounterKind;
 use engine::types::player::PlayerId;
 
 const P2: PlayerId = PlayerId(2);
@@ -19,6 +20,7 @@ const MONSTROUS_HOUND: &str = "This creature can't attack unless you control mor
 const VANTRESS_GARGOYLE: &str = "Flying\nThis creature can't attack unless defending player has seven or more cards in their graveyard.\nThis creature can't block unless you have four or more cards in hand.\n{T}: Each player mills a card.";
 const CHAINED_THROATSEEKER: &str =
     "Infect\nThis creature can't attack unless defending player is poisoned.";
+const NIGHTKIN_AMBUSHER: &str = "Ward {2}\nWhen this creature enters, target player gets four rad counters.\nThis creature can't be blocked as long as defending player has a rad counter.";
 
 fn library(s: &mut GameScenario, players: &[PlayerId]) {
     let cards: Vec<&str> = vec!["Island"; 10];
@@ -286,4 +288,37 @@ fn chained_throatseeker_attacks_only_a_poisoned_defender() {
 fn chained_throatseeker_cant_attack_an_unpoisoned_table() {
     let (mut runner, seeker) = throatseeker_board(0, 0);
     assert!(!attacks(&mut runner, seeker, P1));
+}
+
+// ── Nightkin Ambusher ───────────────────────────────────────────────────────
+
+/// P0 attacks P1 with the Ambusher; P1 has a 2/2 and `rad` rad counters.
+fn nightkin_board(rad: u32) -> (GameRunner, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    library(&mut s, &[P0, P1]);
+    let ambusher = s
+        .add_creature_from_oracle(P0, "Nightkin Ambusher", 4, 4, NIGHTKIN_AMBUSHER)
+        .id();
+    let blocker = s.add_creature(P1, "Guard", 2, 2).id();
+    let mut runner = s.build();
+    if rad > 0 {
+        runner.state_mut().players[1].add_player_counters(&PlayerCounterKind::Rad, rad);
+    }
+    (runner, ambusher, blocker)
+}
+
+/// CR 122.1 + CR 508.5: the defending player has a rad counter, so the
+/// Ambusher can't be blocked.
+#[test]
+fn nightkin_ambusher_cant_be_blocked_by_an_irradiated_defender() {
+    let (runner, ambusher, blocker) = nightkin_board(1);
+    assert!(!blocks(runner, ambusher, blocker));
+}
+
+/// Control: without rad counters the defending player blocks normally.
+#[test]
+fn nightkin_ambusher_is_blocked_by_a_clean_defender() {
+    let (runner, ambusher, blocker) = nightkin_board(0);
+    assert!(blocks(runner, ambusher, blocker));
 }

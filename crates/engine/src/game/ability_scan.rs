@@ -7483,6 +7483,7 @@ fn scan_count_scope(x: &CountScope) -> Axes<'_> {
         CountScope::ScopedPlayer => Axes::THAT_PLAYER,
         CountScope::SourceChosenPlayer => Axes::NONE,
         CountScope::RecipientController => Axes::NONE,
+        CountScope::DefendingPlayer { .. } => Axes::NONE,
         CountScope::All => Axes::NONE,
         CountScope::Opponents => Axes::NONE,
     }

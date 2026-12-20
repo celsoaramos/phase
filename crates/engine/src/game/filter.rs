@@ -12995,6 +12995,9 @@ fn filter_count_scope_actor_matches(
         | CountScope::ScopedPlayer
         | CountScope::SourceChosenPlayer
         | CountScope::RecipientController => actor == controller,
+        // CR 508.5: a filter context carries no attack, so there is no
+        // defending player to match.
+        CountScope::DefendingPlayer { .. } => false,
         CountScope::All => true,
         CountScope::Opponents => actor != controller,
     }
