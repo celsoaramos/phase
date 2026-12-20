@@ -14338,6 +14338,14 @@ fn zone_change_record_matches_property(
         // CR 303.4: Requires live target context; zone-change snapshots cannot
         // prove attachment legality against a referenced target.
         FilterProp::CanEnchant { .. } => false,
+        // CR 903.3: the commander designation is an attribute of the card, not
+        // a characteristic of the object, and the card keeps it across zones;
+        // the record's card answers it even after it left the battlefield
+        // ("the sacrificed permanent was a commander" — Tevesh Szat).
+        FilterProp::IsCommander => state
+            .objects
+            .get(&record.object_id)
+            .is_some_and(|card| card.is_commander),
         FilterProp::CouldBeTargetedByTriggeringSpell => false,
         // CR 205.4a: Supertype membership as of the zone change.
         FilterProp::HasSupertype { value } => record.supertypes.contains(value),
@@ -14953,13 +14961,8 @@ fn zone_change_record_matches_property(
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
-        // CR 903.3d + CR 903.3: Commander designation is preserved across zones,
-        // but zone-change records do not carry it. Fail closed — zone-change
-        // triggers that need to filter by commander status will require record
-        // plumbing (no current consumer).
-        | FilterProp::IsCommander
-        // CR 205.3m: the zone-change record path carries no commander identity;
-        // fail closed, as `IsCommander` does.
+        // CR 205.3m: the zone-change record carries no commander creature
+        // types; fail closed.
         | FilterProp::SharesCreatureTypeWithCommander
         // CR 607 (by analogy): the controller's per-player anchor label is a
         // live-game read; a zone-change snapshot does not carry it. Fail closed.

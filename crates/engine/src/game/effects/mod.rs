@@ -20758,8 +20758,18 @@ fn when_you_do_mandatory_parent_did_nothing(
 ///   that moved the cards, not the gated effects between, so the untap must
 ///   leave that instruction's ledger in place for the transform.
 fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
+    // CR 608.2c + CR 701.21a: with no cost-paid snapshot, a "the sacrificed
+    // <noun> was <predicate>" reader names the object an earlier sacrifice
+    // instruction moved, through that instruction's ledger ("draw two cards,
+    // then draw another card if the sacrificed permanent was a commander" —
+    // Tevesh Szat), so it is a "this way" head too.
+    let reads_sacrifice_ledger = |condition: &AbilityCondition| {
+        ability.cost_paid_object.is_none() && condition_reads_cost_paid_ledger(condition)
+    };
     let is_this_way_head = |condition: Option<&AbilityCondition>| {
-        condition.is_some_and(|condition| condition.zone_changed_this_way_head().is_some())
+        condition.is_some_and(|condition| {
+            condition.zone_changed_this_way_head().is_some() || reads_sacrifice_ledger(condition)
+        })
     };
     let next_head = is_this_way_head(
         ability
@@ -20781,6 +20791,20 @@ fn keeps_this_way_ledger_for_following_head(ability: &ResolvedAbility) -> bool {
                     ..
                 }
         ) || is_this_way_head(ability.condition.as_ref()))
+}
+
+/// CR 608.2c: Whether `condition` tests the cost-paid object, which an ability
+/// without a cost-paid snapshot answers from the moved-object ledger
+/// (`controller_sacrificed_matching_this_way`).
+fn condition_reads_cost_paid_ledger(condition: &AbilityCondition) -> bool {
+    match condition {
+        AbilityCondition::CostPaidObjectMatchesFilter { .. } => true,
+        AbilityCondition::And { conditions } | AbilityCondition::Or { conditions } => {
+            conditions.iter().any(condition_reads_cost_paid_ledger)
+        }
+        AbilityCondition::Not { condition } => condition_reads_cost_paid_ledger(condition),
+        _ => false,
+    }
 }
 
 /// CR 608.2c: Whether this node is a characteristic-changing step applied to the

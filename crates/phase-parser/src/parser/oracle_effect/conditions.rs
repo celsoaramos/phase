@@ -12404,16 +12404,21 @@ fn parse_supertype_property_predicate(input: &str) -> Option<FilterProp> {
         .then_some(FilterProp::HasSupertype { value: supertype })
 }
 
-/// CR 701.60b: Parse a status-property predicate as a `FilterProp`. Currently
-/// covers "suspected" (Agency Coroner: "the sacrificed creature was
-/// suspected"). Sits beside [`parse_color_property_predicate`] on the same
+/// CR 701.60b + CR 903.3: Parse a status-property predicate as a `FilterProp`.
+/// Currently covers "suspected" (Agency Coroner: "the sacrificed creature was
+/// suspected") and "a commander" (Tevesh Szat, Doom of Fools). Sits beside [`parse_color_property_predicate`] on the same
 /// orthogonal `FilterProp` axis; add further status words here as they appear.
 fn parse_status_property_predicate(input: &str) -> Option<FilterProp> {
     let trimmed = input.trim().trim_end_matches('.').trim();
-    let (rest, prop) = value(
-        FilterProp::Suspected,
-        tag::<_, _, OracleError<'_>>("suspected"),
-    )
+    let (rest, prop) = alt((
+        value(
+            FilterProp::Suspected,
+            tag::<_, _, OracleError<'_>>("suspected"),
+        ),
+        // CR 903.3: "the sacrificed permanent was a commander" (Tevesh Szat,
+        // Doom of Fools) — the commander designation belongs to the card.
+        value(FilterProp::IsCommander, tag("a commander")),
+    ))
     .parse(trimmed)
     .ok()?;
     rest.trim().is_empty().then_some(prop)
@@ -13844,6 +13849,26 @@ mod tests {
             parse_cost_paid_object_matches_filter_condition("the sacrificed land was snowy")
                 .is_none()
         );
+    }
+
+    /// CR 903.3: "the sacrificed permanent was a commander" tests the commander
+    /// designation of the paid object; a longer word is not a prefix match.
+    #[test]
+    fn cost_paid_commander_predicate_reads_the_commander_designation() {
+        let Some(AbilityCondition::CostPaidObjectMatchesFilter {
+            filter: TargetFilter::Typed(filter),
+        }) = parse_cost_paid_object_matches_filter_condition(
+            "the sacrificed permanent was a commander",
+        )
+        else {
+            panic!("expected a commander predicate");
+        };
+        assert!(filter.type_filters.contains(&TypeFilter::Permanent));
+        assert_eq!(filter.properties, vec![FilterProp::IsCommander]);
+        assert!(parse_cost_paid_object_matches_filter_condition(
+            "the sacrificed permanent was a commanders"
+        )
+        .is_none());
     }
 
     /// SHAPE (CR 702.41a): an unmodeled Affinity qualifier declines here instead of

@@ -11352,3 +11352,56 @@ fn sandstalker_moloch_digs_after_an_opponents_blue_spell() {
 fn sandstalker_moloch_does_nothing_after_a_colorless_spell() {
     assert_eq!(sandstalker_moloch(false), (false, Zone::Library));
 }
+
+// ---------------------------------------------------------------------------
+// Tevesh Szat, Doom of Fools — "[+1]: You may sacrifice another creature or
+// planeswalker. If you do, draw two cards, then draw another card if the
+// sacrificed permanent was a commander."
+// ---------------------------------------------------------------------------
+
+const TEVESH_SZAT: &str = "[+2]: Create two 0/1 black Thrull creature tokens.\n[+1]: You may sacrifice another creature or planeswalker. If you do, draw two cards, then draw another card if the sacrificed permanent was a commander.\n[−10]: Gain control of all commanders. Put all commanders from the command zone onto the battlefield under your control.";
+
+/// P0 ativa o +1 do Tevesh e sacrifica sua única outra criatura, comandante
+/// com `commander`. Devolve (zona da criatura, cards comprados).
+fn tevesh_szat_plus_one(commander: bool) -> (Zone, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tevesh = s
+        .add_planeswalker_from_oracle(P0, "Tevesh Szat, Doom of Fools", "Tevesh", 3, TEVESH_SZAT)
+        .id();
+    let victim = s.add_creature(P0, "Vítima", 2, 2).id();
+    for i in 0..5 {
+        s.add_card_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&victim)
+        .unwrap()
+        .is_commander = commander;
+    let before = hand_size(&runner, P0);
+    runner
+        .activate(tevesh, 1)
+        .accept_optional()
+        .try_resolve()
+        .expect("o +1 resolve");
+    resolve_stack(&mut runner);
+    let st = runner.state();
+    (st.objects[&victim].zone, hand_size(&runner, P0) - before)
+}
+
+/// CR 903.3: a permanente sacrificada era um comandante (a designação é do
+/// card), então o +1 compra três cards.
+#[test]
+fn tevesh_szat_draws_another_card_for_a_sacrificed_commander() {
+    let (zone, drawn) = tevesh_szat_plus_one(true);
+    assert_ne!(zone, Zone::Battlefield);
+    assert_eq!(drawn, 3);
+}
+
+/// Controle: uma criatura comum sacrificada rende só os dois cards.
+#[test]
+fn tevesh_szat_draws_two_for_an_ordinary_creature() {
+    assert_eq!(tevesh_szat_plus_one(false), (Zone::Graveyard, 2));
+}
