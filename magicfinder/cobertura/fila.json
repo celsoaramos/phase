@@ -2572,17 +2572,15 @@
   },
   {
    "carta": "Shanna, Purifying Blade",
-   "estado": "bloqueada",
-   "grupo": 352,
-   "motivo": "\"you may pay {X} … X can't be greater than the amount of life you gained this turn\": o pagamento opcional de {X} não tem teto, a frase do limite cai em Unimplemented e X ficaria livre",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8",
+   "grupo": 352
   },
   {
    "carta": "Mortarion, Daemon Primarch",
-   "estado": "bloqueada",
-   "grupo": 353,
-   "motivo": "\"you may pay {X} … X can't be greater than the amount of life you lost this turn\": o pagamento opcional de {X} não tem teto, a frase do limite cai em Unimplemented e X ficaria livre",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8",
+   "grupo": 353
   },
   {
    "carta": "Raul, Trouble Shooter",
@@ -7368,28 +7366,28 @@
   },
   {
    "carta": "Aether Refinery",
-   "estado": "bloqueada",
-   "motivo": "\"pay one or more {E}\" exige pagamento com mínimo 1; o motor só tem \"any amount\" (PayAmountChoice min 0) e pagar 0 dispararia o \"if you do\" (ficha 0/0 da Pia Nalaar, indestrutível em criatura de poder 0 na Localized Destruction). Precisa de mínimo no PayEnergy/PayAmountChoice"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Localized Destruction",
-   "estado": "bloqueada",
-   "motivo": "\"pay one or more {E}\" exige pagamento com mínimo 1; o motor só tem \"any amount\" (PayAmountChoice min 0) e pagar 0 dispararia o \"if you do\" (ficha 0/0 da Pia Nalaar, indestrutível em criatura de poder 0 na Localized Destruction). Precisa de mínimo no PayEnergy/PayAmountChoice"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Rampaging Aetherhood",
-   "estado": "bloqueada",
-   "motivo": "\"pay one or more {E}\" exige pagamento com mínimo 1; o motor só tem \"any amount\" (PayAmountChoice min 0) e pagar 0 dispararia o \"if you do\" (ficha 0/0 da Pia Nalaar, indestrutível em criatura de poder 0 na Localized Destruction). Precisa de mínimo no PayEnergy/PayAmountChoice"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Territorial Aetherkite",
-   "estado": "bloqueada",
-   "motivo": "\"pay one or more {E}\" exige pagamento com mínimo 1; o motor só tem \"any amount\" (PayAmountChoice min 0) e pagar 0 dispararia o \"if you do\" (ficha 0/0 da Pia Nalaar, indestrutível em criatura de poder 0 na Localized Destruction). Precisa de mínimo no PayEnergy/PayAmountChoice"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Pia Nalaar, Chief Mechanic",
-   "estado": "bloqueada",
-   "motivo": "\"pay one or more {E}\" exige pagamento com mínimo 1; o motor só tem \"any amount\" (PayAmountChoice min 0) e pagar 0 dispararia o \"if you do\" (ficha 0/0 da Pia Nalaar, indestrutível em criatura de poder 0 na Localized Destruction). Precisa de mínimo no PayEnergy/PayAmountChoice"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Dauntless Bodyguard",
@@ -7399,22 +7397,23 @@
   {
    "carta": "Ib Halfheart, Goblin Tactician",
    "estado": "bloqueada",
-   "motivo": "\"(equipped creature) becomes blocked, it deals N damage\": o \"it\" é o atacante bloqueado como FONTE do dano e nenhum DamageSource o nomeia (o TriggeringSource de um bloqueio declarado é o bloqueador). Precisa de uma fonte de dano nova no motor; o parser recusa de propósito"
+   "motivo": "o dano do atacante bloqueado já tem fonte própria (DamageSource::BlockedAttacker) e joga em Tormentor's Helm, Trailblazer's Torch e Simian Sling, mas a habilidade do Ib sacrifica o atacante antes do dano: \"each creature blocking it\" precisa dos bloqueadores pela última informação conhecida do atacante que saiu do campo (EventParentTarget não devolve nada para um sujeito que partiu) e a fonte do dano precisa ficar presa à encarnação sacrificada. Sem isso o dano não teria alvo; a frase segue como lacuna honesta.",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Trailblazer's Torch",
-   "estado": "bloqueada",
-   "motivo": "\"(equipped creature) becomes blocked, it deals N damage\": o \"it\" é o atacante bloqueado como FONTE do dano e nenhum DamageSource o nomeia (o TriggeringSource de um bloqueio declarado é o bloqueador). Precisa de uma fonte de dano nova no motor; o parser recusa de propósito"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Simian Sling",
-   "estado": "bloqueada",
-   "motivo": "\"(equipped creature) becomes blocked, it deals N damage\": o \"it\" é o atacante bloqueado como FONTE do dano e nenhum DamageSource o nomeia (o TriggeringSource de um bloqueio declarado é o bloqueador). Precisa de uma fonte de dano nova no motor; o parser recusa de propósito"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Tormentor's Helm",
-   "estado": "bloqueada",
-   "motivo": "\"(equipped creature) becomes blocked, it deals N damage\": o \"it\" é o atacante bloqueado como FONTE do dano e nenhum DamageSource o nomeia (o TriggeringSource de um bloqueio declarado é o bloqueador). Precisa de uma fonte de dano nova no motor; o parser recusa de propósito"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261220-mec8"
   },
   {
    "carta": "Avatar Roku, Firebender",
