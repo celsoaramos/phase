@@ -29020,11 +29020,15 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // target ..." is the only verbless head that lowers structurally to
     // TargetOnly; the other carry-forward prefixes below ("up to", "all/each",
     // "~", possessives) fall back as Unimplemented when the verb is omitted.
+    // CR 607.2a: the linked-exile anaphor "the exiled card(s)" is likewise a
+    // verbless object conjunct ("Return this Saga and the exiled card to their
+    // owner's hand", The Aesir Escape Valhalla).
     if (matches!(sub_clause.effect, Effect::Unimplemented { .. })
         || matches!(sub_clause.effect, Effect::TargetOnly { .. }))
         && alt((
             tag::<_, _, OracleError<'_>>("target "),
             tag("another target "),
+            tag("the exiled card"),
         ))
         .parse(sub_lower.as_str())
         .is_ok()
@@ -29364,6 +29368,9 @@ fn try_split_targeted_compound(text: &str, ctx: &mut ParseContext) -> Option<Par
     // CR 611.2e: the continuation's verb form decides when its effect starts
     // relative to an entry of the same resolution.
     sub_ability.entry_onset = sub_clause.entry_onset;
+    // CR 607.2a: keep a "the exiled card(s)" conjunct's linked-exile mark so the
+    // finished-tree pass binds it like the same return written alone.
+    sub_ability.linked_exile_return = sub_clause.linked_exile_return;
     // CR 119.3 + CR 109.5: Install the iterating player scope lifted from an
     // "each of your opponents" subject conjunct so the resolver iterates each
     // opponent and the inner effect drains the scoped player (not the source's

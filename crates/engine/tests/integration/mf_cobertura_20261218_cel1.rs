@@ -8672,3 +8672,73 @@ fn disa_creates_a_tarmogoyf_token_on_combat_damage() {
     assert_eq!(runner.state().phase, Phase::PostCombatMain);
     assert_eq!(tarmogoyf_tokens(&mut runner), vec![(2, 3)]);
 }
+
+// ---------------------------------------------------------------------------
+// The Aesir Escape Valhalla
+// ---------------------------------------------------------------------------
+
+const AESIR_ESCAPE_VALHALLA: &str = "(As this Saga enters and after your draw step, add a lore counter.)\nI — Exile a permanent card from your graveyard. You gain life equal to its mana value.\nII — Put a number of +1/+1 counters on target creature you control equal to the mana value of the exiled card.\nIII — Return this Saga and the exiled card to their owner's hand.";
+
+/// P0 tem a Saga no campo (sem marcadores), "Grande" (valor de mana `mv`) no
+/// cemitério e um Urso. Cada etapa de compra de P0 põe um marcador de saga:
+/// joga três turnos de P0. Devolve (vida ganha no I, marcadores +1/+1 no Urso
+/// após o II, zona do Grande e da Saga após o III).
+fn aesir_escape_valhalla(mv: u32) -> (i32, u32, Zone, Zone) {
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_creature(P0, "The Aesir Escape Valhalla", 0, 0)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga"])
+        .from_oracle_text(AESIR_ESCAPE_VALHALLA)
+        .id();
+    let big = s
+        .add_creature_to_graveyard(P0, "Big", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: mv,
+        })
+        .id();
+    let bear = s.add_creature(P0, "Bear", 2, 2).id();
+    for _ in 0..8 {
+        s.add_card_to_library_top(P0, "Filler");
+        s.add_card_to_library_top(P1, "Filler");
+    }
+    let mut runner = s.build();
+    let life = runner.state().players[0].life;
+    to_next_main_of_p0(&mut runner);
+    assert_eq!(
+        runner.state().objects[&big].zone,
+        Zone::Exile,
+        "capítulo I exila"
+    );
+    let gained = runner.state().players[0].life - life;
+    to_next_main_of_p0(&mut runner);
+    let counters = runner.state().objects[&bear]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    to_next_main_of_p0(&mut runner);
+    (
+        gained,
+        counters,
+        runner.state().objects[&big].zone,
+        runner.state().objects[&saga].zone,
+    )
+}
+
+/// CR 714.2b + CR 607.2a: o capítulo I exila o Grande (valor 4) e dá 4 de vida,
+/// o II põe 4 marcadores no Urso e o III devolve a Saga e o Grande à mão.
+#[test]
+fn aesir_escape_valhalla_returns_the_saga_and_the_exiled_card() {
+    assert_eq!(aesir_escape_valhalla(4), (4, 4, Zone::Hand, Zone::Hand));
+}
+
+/// Controle: com valor de mana 2, vida e marcadores acompanham o valor.
+#[test]
+fn aesir_escape_valhalla_follows_the_exiled_cards_mana_value() {
+    let (gained, counters, _, _) = aesir_escape_valhalla(2);
+    assert_eq!((gained, counters), (2, 2));
+}

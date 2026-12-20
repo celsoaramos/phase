@@ -25423,6 +25423,42 @@ fn named_token_with_dynamic_pt_reads_its_catalog_cda() {
     );
 }
 
+/// CR 607.2a: "Return ~ and the exiled card to their owner's hand" returns the
+/// source and, as a second slot of the same instruction, the card linked to
+/// the source's exile — exactly as "Return the exiled card …" written alone.
+#[test]
+fn self_and_exiled_card_return_binds_the_linked_exile() {
+    let parsed = parse_oracle_text(
+        "{T}: Return ~ and the exiled card to their owner's hand.",
+        "X",
+        &[],
+        &["Artifact".to_string()],
+        &[],
+    );
+    let ability = &parsed.abilities[0];
+    assert!(matches!(
+        &*ability.effect,
+        Effect::Bounce {
+            target: TargetFilter::SelfRef,
+            ..
+        }
+    ));
+    let second = ability.sub_ability.as_deref().expect("second slot");
+    assert!(
+        matches!(
+            &*second.effect,
+            Effect::ChangeZoneAll {
+                origin: Some(Zone::Exile),
+                destination: Zone::Hand,
+                target: TargetFilter::ExiledBySource,
+                ..
+            }
+        ),
+        "{:?}",
+        second.effect
+    );
+}
+
 #[test]
 fn spell_restriction_then_damage_skullcrack() {
     // Skullcrack: "Players can't gain life this turn. Damage can't be prevented this turn.
