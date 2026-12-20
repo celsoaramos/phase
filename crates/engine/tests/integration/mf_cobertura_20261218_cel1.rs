@@ -8952,3 +8952,105 @@ fn the_eleventh_doctor_suspends_the_chosen_card() {
 fn the_eleventh_doctor_declined_leaves_the_card_in_hand() {
     assert_eq!(eleventh_doctor(false), (Zone::Hand, 0, false));
 }
+
+// ---------------------------------------------------------------------------
+// Primal Adversary — "When this creature enters, you may pay {1}{G} any number
+// of times. When you pay this cost one or more times, put that many +1/+1
+// counters on this creature, then up to that many target lands you control
+// become 3/3 Wolf creatures with haste that are still lands."
+// ---------------------------------------------------------------------------
+
+const PRIMAL_ADVERSARY: &str = "Trample\nWhen this creature enters, you may pay {1}{G} any number of times. When you pay this cost one or more times, put that many +1/+1 counters on this creature, then up to that many target lands you control become 3/3 Wolf creatures with haste that are still lands.";
+
+/// P0 conjura o Adversary (custo zerado) com {G}{G}{G}{G} na reserva, paga
+/// {1}{G} `times` vezes e escolhe como alvo os terrenos de `picks`. Devolve
+/// (marcadores +1/+1 no Adversary, (P/R, haste, ainda terreno) de cada um dos
+/// três terrenos de P0).
+fn primal_adversary(
+    times: u32,
+    picks: usize,
+) -> (u32, Vec<(Option<i32>, Option<i32>, bool, bool)>) {
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    use engine::types::keywords::Keyword;
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|_| s.add_basic_land(P0, ManaColor::Green))
+        .collect();
+    let adversary = s
+        .add_creature_to_hand_from_oracle(P0, "Primal Adversary", 4, 3, PRIMAL_ADVERSARY)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    give_mana(&mut runner, 0, &[ManaType::Green; 4]);
+    assert!(try_cast(&mut runner, adversary), "conjura");
+    let mut chosen = lands.iter().copied().take(picks);
+    let mut paid = false;
+    for _ in 0..40 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => {
+                GameAction::DecideOptionalEffect { accept: times > 0 }
+            }
+            WaitingFor::PayAmountChoice { .. } => {
+                paid = true;
+                GameAction::SubmitPayAmount { amount: times }
+            }
+            WaitingFor::TargetSelection { .. } | WaitingFor::TriggerTargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: chosen.next().map(engine::types::ability::TargetRef::Object),
+                }
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => panic!("pedido inesperado: {other:?}"),
+        };
+        runner.act(action).expect("responde");
+    }
+    assert_eq!(paid, times > 0, "o pagamento só é pedido se P0 aceita");
+    let st = runner.state();
+    let counters = st.objects[&adversary]
+        .counters
+        .get(&CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0);
+    let lands = lands
+        .iter()
+        .map(|id| {
+            let land = &st.objects[id];
+            (
+                land.power,
+                land.toughness,
+                land.has_keyword(&Keyword::Haste),
+                land.card_types.core_types.contains(&CoreType::Land),
+            )
+        })
+        .collect();
+    (counters, lands)
+}
+
+/// CR 603.12 + CR 205.1b: pago duas vezes, o Adversary ganha dois marcadores e
+/// os dois terrenos escolhidos viram Lobos 3/3 com haste que seguem terrenos;
+/// o terceiro fica como estava.
+#[test]
+fn primal_adversary_paid_twice_animates_two_lands() {
+    let (counters, lands) = primal_adversary(2, 2);
+    assert_eq!(counters, 2);
+    assert_eq!(
+        lands,
+        vec![
+            (Some(3), Some(3), true, true),
+            (Some(3), Some(3), true, true),
+            (None, None, false, true),
+        ]
+    );
+}
+
+/// Controle: sem pagar, nada acontece.
+#[test]
+fn primal_adversary_unpaid_does_nothing() {
+    let (counters, lands) = primal_adversary(0, 2);
+    assert_eq!(counters, 0);
+    assert!(lands.iter().all(|land| *land == (None, None, false, true)));
+}

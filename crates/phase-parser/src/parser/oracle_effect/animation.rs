@@ -1039,17 +1039,20 @@ fn split_animation_keyword_clause(text: &str) -> (&str, Vec<AnimationGrant>) {
     (prefix, grants)
 }
 
-/// Cut a trailing "that's/that is/it's/they're still a[n] <type>" rider off a
-/// keyword phrase so it cannot fuse with (and discard) the final keyword. The
-/// rider marker (" that's still" et al.) is the same regardless of the trailing
-/// type word, so truncating at the marker covers every "still a <type>" family
-/// ("still a land" — Nissa; "still a planeswalker" — Gideon Blackblade #1155;
-/// "still a creature"; "still an artifact") without enumerating type words.
+/// Cut a trailing "that's/that is/that are/it's/they're still a[n] <type>"
+/// rider off a keyword phrase so it cannot fuse with (and discard) the final
+/// keyword. The rider marker (" that's still" et al.) is the same regardless of
+/// the trailing type word, so truncating at the marker covers every "still a
+/// <type>" family ("still a land" — Nissa; "still a planeswalker" — Gideon
+/// Blackblade #1155; "still a creature"; "still an artifact") without
+/// enumerating type words. The plural "with haste that are still lands"
+/// (Hunting Wilds, Primal Adversary) carries the same rider.
 fn strip_still_a_type_rider(text: &str) -> &str {
     let lower = text.to_lowercase();
     [
         " that's still",
         " that is still",
+        " that are still",
         " it's still",
         " they're still",
     ]
@@ -1336,6 +1339,16 @@ mod test_den_bugbear {
             keywords.contains(&AnimationGrant::Keyword(Keyword::Haste)),
             "expected Haste (must not be dropped by the rider), got {keywords:?}"
         );
+    }
+
+    /// CR 205.1b: the plural rider "that are still lands" (Hunting Wilds,
+    /// Primal Adversary) must not swallow the last keyword either.
+    #[test]
+    fn animation_keywords_survive_plural_still_lands_rider() {
+        use crate::types::keywords::Keyword;
+        let (_, keywords) =
+            split_animation_keyword_clause("3/3 Wolf creatures with haste that are still lands");
+        assert_eq!(keywords, vec![AnimationGrant::Keyword(Keyword::Haste)]);
     }
 
     #[test]

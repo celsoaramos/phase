@@ -3998,23 +3998,18 @@ fn starts_you_control_subject_predicate(s: &str) -> bool {
 /// starter; the "up to N" prefix hid the same shape, so the tail either vanished (no
 /// "for each") or swallowed the token clause before it (with "for each"). Only consulted
 /// at the ", then" boundary, where a fresh "up to N target …" is never a noun-phrase
-/// continuation of the prior conjunct.
+/// continuation of the prior conjunct. The count is read by the shared target-count
+/// grammar, so a variable count splits too (Primal Adversary: "…, then up to that many
+/// target lands you control become 3/3 Wolf creatures …").
 fn starts_up_to_n_target_clause(s: &str) -> bool {
-    preceded(
+    (
         tag::<_, _, OracleError<'_>>("up to "),
-        preceded(
-            alt((
-                tag("one "),
-                tag("two "),
-                tag("three "),
-                tag("four "),
-                tag("five "),
-            )),
-            tag("target "),
-        ),
+        super::lower::parse_multi_target_count_expr,
+        multispace0,
+        tag("target "),
     )
-    .parse(s)
-    .is_ok()
+        .parse(s)
+        .is_ok()
 }
 
 /// CR 115.1d + CR 608.2c: True when `s` is a distributive "any number of target
@@ -22652,6 +22647,22 @@ mod loyalty_symbol_clause_start_tests {
     /// ", then [−2]" is a clause boundary: the damage clause and the symbol are two
     /// chunks. The paired positive is the same sentence ending in a verb clause,
     /// which splits the same way, so the symbol is no special case of the splitter.
+    /// CR 601.2c + CR 608.2c: ", then up to <count> target …" starts its own
+    /// clause whatever the count — a word number, X, or "that many" (Primal
+    /// Adversary) — while a bare "up to" phrase without a target article does not.
+    #[test]
+    fn then_up_to_a_variable_count_of_targets_is_its_own_chunk() {
+        for count in ["two", "x", "that many"] {
+            let text = format!(
+                "put that many +1/+1 counters on ~, then up to {count} target lands you control become 3/3 Wolf creatures."
+            );
+            assert_eq!(split_clause_sequence(&text).len(), 2, "{count}");
+        }
+        assert!(!starts_up_to_n_target_clause(
+            "up to that many lands you control"
+        ));
+    }
+
     #[test]
     fn then_a_loyalty_symbol_is_its_own_chunk() {
         let verb = split_clause_sequence(
