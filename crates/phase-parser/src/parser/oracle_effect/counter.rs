@@ -1219,9 +1219,19 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     // amount is the info the rider reads from the prevented event at resolution.
     // Resolves to `EventContextAmount`, matching the `PutCounter` "that many"
     // path used by the Vigor / Phyrexian Hydra cohort.
+    // CR 122.1 + CR 107.1b: "remove all but N <kind> counters" keeps N of that
+    // kind (Lily Bowen, Raging Grandma). The kept number is read here; the count
+    // becomes the recipient's counters of that kind less N, floored at zero, once
+    // the kind is known below.
+    let mut all_but_kept = None;
     let (count, rest) = if let Ok((rest, qty)) = nom_quantity::parse_that_much_or_many(after_remove)
     {
         (QuantityExpr::Ref { qty }, rest.trim_start())
+    } else if let Some((kept, rest)) = nom_on_lower(after_remove, after_remove, |i| {
+        preceded(tag("all but "), nom_primitives::parse_number).parse(i)
+    }) {
+        all_but_kept = Some(kept);
+        (QuantityExpr::Fixed { value: -1 }, rest.trim_start())
     } else if let Some(((), rest)) = nom_on_lower(after_remove, after_remove, |i| {
         value((), tag("all ")).parse(i)
     }) {
@@ -1279,6 +1289,28 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         (Some(counter_type), after_cw)
     };
     let after_counter_word = after_counter_word.trim_start();
+    // CR 122.1 + CR 107.1b: the kept-N form names one counter kind and counts
+    // the recipient's counters of it. An untyped "all but N counters" leaves
+    // which kinds go unsaid, so it declines.
+    let kept_kind = match all_but_kept {
+        Some(kept) => Some((i32::try_from(kept).ok()?, counter_type.clone()?)),
+        None => None,
+    };
+    let count_for = |count: QuantityExpr, target: &TargetFilter| match &kept_kind {
+        Some((kept, kind)) => QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CountersOn {
+                        scope: post_target_counter_quantity_scope(target),
+                        counter_type: Some(kind.clone()),
+                    },
+                }),
+                offset: -kept,
+            }),
+            minimum: 0,
+        },
+        None => count,
+    };
 
     let ((), target_text) = nom_on_lower(after_counter_word, after_counter_word, |i| {
         value((), tag("from ")).parse(i)
@@ -1320,7 +1352,7 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
         let target = resolve_remove_counter_from_target(target_text, ctx);
         return Some(Effect::RemoveCounter {
             counter_type,
-            count,
+            count: count_for(count, &target),
             target,
             scope: EffectScope::Single,
         });
@@ -1347,13 +1379,16 @@ pub(super) fn try_parse_remove_counter(lower: &str, ctx: &mut ParseContext) -> O
     if target.is_context_ref() || target.contains_source_attachment_host() {
         return Some(Effect::RemoveCounter {
             counter_type,
-            count,
+            count: count_for(count, &target),
             target,
             scope: EffectScope::Single,
         });
     }
 
     match source {
+        // CR 122.1: the kept-N count reads one recipient's counters, so it is
+        // never a population's per-member count.
+        RemovalSource::Mass if all_but_kept.is_some() => None,
         RemovalSource::Mass
             if mass_removal_is_admissible(&target, remainder, counter_type.as_ref(), &count) =>
         {
@@ -5404,6 +5439,53 @@ mod tests {
 
     /// P1: Aether Snap's removal names no target: every counter of every kind
     /// on every permanent, with no target slot.
+    /// CR 122.1 + CR 107.1b: "remove all but N <kind> counters" counts the
+    /// recipient's counters of that kind less N, floored at zero, read on the
+    /// object the clause names; the untyped and population forms decline.
+    #[test]
+    fn remove_all_but_n_counters_keeps_n_on_the_recipient() {
+        let kept = |scope: ObjectScope, kind: CounterType, offset: i32| QuantityExpr::ClampMin {
+            inner: Box::new(QuantityExpr::Offset {
+                inner: Box::new(QuantityExpr::Ref {
+                    qty: QuantityRef::CountersOn {
+                        scope,
+                        counter_type: Some(kind),
+                    },
+                }),
+                offset,
+            }),
+            minimum: 0,
+        };
+        match remove_counter("remove all but one +1/+1 counter from ~") {
+            Some(Effect::RemoveCounter { count, target, .. }) => {
+                assert_eq!(target, TargetFilter::SelfRef);
+                assert_eq!(
+                    count,
+                    kept(ObjectScope::Source, CounterType::Plus1Plus1, -1)
+                );
+            }
+            other => panic!("expected RemoveCounter, got {other:?}"),
+        }
+        match remove_counter("remove all but two charge counters from target artifact") {
+            Some(Effect::RemoveCounter { count, .. }) => {
+                assert_eq!(
+                    count,
+                    kept(
+                        ObjectScope::Target,
+                        CounterType::Generic("charge".to_string()),
+                        -2
+                    )
+                );
+            }
+            other => panic!("expected RemoveCounter, got {other:?}"),
+        }
+        assert!(remove_counter("remove all but one counter from target permanent").is_none());
+        assert!(
+            remove_counter("remove all but one +1/+1 counter from each creature you control")
+                .is_none()
+        );
+    }
+
     #[test]
     fn remove_all_counters_from_all_permanents_is_mass() {
         let effect = remove_counter("remove all counters from all permanents")

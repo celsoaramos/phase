@@ -9128,3 +9128,132 @@ fn bloatfly_swarm_turns_prevented_damage_into_rad_counters() {
 fn bloatfly_swarm_rad_counters_follow_the_counters_actually_removed() {
     assert_eq!(bloatfly_swarm(7), (0, 0, Zone::Graveyard, 5, 5));
 }
+
+// ---------------------------------------------------------------------------
+// Lily Bowen, Raging Grandma
+// ---------------------------------------------------------------------------
+
+const LILY_BOWEN: &str = "Vigilance\nLily Bowen enters with two +1/+1 counters on it.\nAt the beginning of your upkeep, double the number of +1/+1 counters on Lily Bowen if its power is 16 or less. Otherwise, remove all but one +1/+1 counter from it, then you gain 1 life for each +1/+1 counter removed this way.";
+
+/// Lily (0/0) começa com `counters` marcadores +1/+1 e o gatilho da manutenção
+/// de P0 resolve. Devolve os marcadores dela e a vida de P0.
+fn lily_bowen(counters: u32) -> (u32, i32) {
+    use engine::game::triggers::process_triggers;
+    use engine::types::events::GameEvent;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::Upkeep);
+    let lily = s
+        .add_creature_from_oracle(P0, "Lily Bowen, Raging Grandma", 0, 0, LILY_BOWEN)
+        .with_plus_counters(counters)
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().active_player = P0;
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    process_triggers(
+        runner.state_mut(),
+        &[GameEvent::PhaseChanged {
+            phase: Phase::Upkeep,
+        }],
+    );
+    runner.advance_until_stack_empty();
+    (
+        runner.state().objects[&lily]
+            .counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        runner.state().players[0].life,
+    )
+}
+
+/// CR 122.1 + CR 107.1b: com poder 17 ela fica com um marcador e P0 ganha 1
+/// de vida por cada um dos 16 removidos.
+#[test]
+fn lily_bowen_keeps_one_counter_and_gains_life_for_the_rest() {
+    assert_eq!(lily_bowen(17), (1, 36));
+}
+
+/// Controle: com poder 2 os marcadores dobram e ninguém ganha vida.
+#[test]
+fn lily_bowen_at_low_power_doubles_instead() {
+    assert_eq!(lily_bowen(2), (4, 20));
+}
+
+// ---------------------------------------------------------------------------
+// Sekki, Seasons' Guide
+// ---------------------------------------------------------------------------
+
+const SEKKI: &str = "Sekki enters with eight +1/+1 counters on it.\nIf damage would be dealt to Sekki, prevent that damage, remove that many +1/+1 counters from Sekki, and create that many 1/1 colorless Spirit creature tokens.\nSacrifice eight Spirits: Return this card from your graveyard to the battlefield.";
+
+/// Sekki (0/0) tem `counters` marcadores +1/+1 e P0 lhe causa `damage` de dano
+/// com uma mágica. Devolve os marcadores que sobram, o dano marcado e quantas
+/// fichas Spirit P0 tem.
+fn sekki(counters: u32, damage: u32) -> (u32, u32, usize) {
+    use engine::types::ability::TargetRef;
+    use engine::types::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sekki = s
+        .add_creature_from_oracle(P0, "Sekki, Seasons' Guide", 0, 0, SEKKI)
+        .id();
+    s.with_counter(sekki, CounterType::Plus1Plus1, counters);
+    let bolt = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Raio",
+            true,
+            &format!("Raio deals {damage} damage to target creature."),
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, bolt), "conjura o Raio");
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Object(sekki)),
+                    })
+                    .expect("mira Sekki");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("prompt inesperado: {other:?}"),
+        }
+    }
+    let st = runner.state();
+    let obj = &st.objects[&sekki];
+    let spirits = st
+        .battlefield
+        .iter()
+        .filter_map(|id| st.objects.get(id))
+        .filter(|o| o.controller == P0 && o.name.contains("Spirit"))
+        .count();
+    (
+        obj.counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.damage_marked,
+        spirits,
+    )
+}
+
+/// CR 615.5: 3 de dano é prevenido, saem 3 marcadores e P0 cria 3 Spirits.
+#[test]
+fn sekki_turns_prevented_damage_into_spirits() {
+    assert_eq!(sekki(8, 3), (5, 0, 3));
+}
+
+/// Controle (ruling de Sekki): com 2 marcadores e 3 de dano, saem os 2 e ainda
+/// são criadas 3 fichas, pelo dano prevenido; Sekki vira 0/0 e não fica com
+/// dano marcado.
+#[test]
+fn sekki_creates_tokens_for_the_damage_not_the_counters() {
+    assert_eq!(sekki(2, 3).1, 0);
+    assert_eq!(sekki(2, 3).2, 3);
+}
