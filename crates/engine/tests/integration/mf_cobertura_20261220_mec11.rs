@@ -250,3 +250,51 @@ fn dragons_disciple_without_a_dragon_enters_without_a_counter() {
     assert_eq!(disciple_counters(DragonAt::Hand, false), 0);
     assert_eq!(disciple_counters(DragonAt::Nowhere, true), 0);
 }
+
+// ---------------------------------------------------------------- Hog-Monkey Rampage
+
+const HOG_MONKEY_RAMPAGE: &str = "Choose target creature you control and target creature an opponent controls. Put a +1/+1 counter on the creature you control if it has power 4 or greater. Then those creatures fight each other. (Each deals damage equal to its power to the other.)";
+
+/// Casts Hog-Monkey Rampage with P0's `mine` creature and P1's `theirs`
+/// creature; returns (mine's +1/+1 counters, mine's damage, theirs' zone).
+fn rampage(mine: (i32, i32), theirs: (i32, i32)) -> (u32, u32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A"]);
+    sc.with_library_top(P1, &["Filler B"]);
+    let my_creature = sc.add_creature(P0, "My Creature", mine.0, mine.1).id();
+    let their_creature = sc
+        .add_creature(P1, "Their Creature", theirs.0, theirs.1)
+        .id();
+    let spell = sc
+        .add_spell_to_hand_from_oracle(P0, "Hog-Monkey Rampage", true, HOG_MONKEY_RAMPAGE)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    let out = runner
+        .cast(spell)
+        .target_objects(&[my_creature, their_creature])
+        .resolve();
+    let mine = &out.state().objects[&my_creature];
+    (
+        mine.counters
+            .get(&engine::types::counter::CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        mine.damage_marked,
+        out.state().objects[&their_creature].zone,
+    )
+}
+
+/// CR 608.2c + CR 701.14a: power 4 gets the counter first, so the 5/5 kills
+/// the 5-toughness creature in the fight.
+#[test]
+fn hog_monkey_rampage_counters_a_power_four_creature_before_the_fight() {
+    assert_eq!(rampage((4, 4), (3, 5)), (1, 3, Zone::Graveyard));
+}
+
+/// Control: power 3 gets no counter, so the 5-toughness creature survives.
+#[test]
+fn hog_monkey_rampage_skips_the_counter_below_power_four() {
+    assert_eq!(rampage((3, 4), (3, 5)), (0, 3, Zone::Battlefield));
+}

@@ -4604,8 +4604,13 @@ fn parse_referent_predicate(
             ))
         }
         ReferentSurface::ItsStat => {
-            let (rest, stat) =
-                delimited(tag("its "), parse_reflexive_pt_stat, tag("is ")).parse(input)?;
+            // CR 208.1: "its power is 4 or greater" and the subject-verb
+            // sibling "it has power 4 or greater" (Hog-Monkey Rampage).
+            let (rest, stat) = alt((
+                delimited(tag("its "), parse_reflexive_pt_stat, tag("is ")),
+                preceded(tag("it has "), parse_reflexive_pt_stat),
+            ))
+            .parse(input)?;
             let threshold = rest.trim_end_matches('.');
             // Fork: CR 208.1 + CR 608.2h — against a counted quantity ("less than
             // or equal to the number of cards in your graveyard": Ghastly Demise,

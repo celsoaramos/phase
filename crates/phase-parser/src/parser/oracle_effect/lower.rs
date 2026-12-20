@@ -3647,6 +3647,14 @@ fn rekey_counter_slot_in_chain(def: &mut AbilityDefinition) {
             *target = Some(TargetFilter::ParentTargetSlot { index: 0 });
             true
         }
+        // CR 608.2c: "put a +1/+1 counter on the creature you control if it has
+        // power 4 or greater" (Hog-Monkey Rampage) — the definite subject already
+        // bound the counter to slot 0, and the trailing "it" names that same
+        // recipient, so its condition must test slot 0 too.
+        Effect::PutCounter {
+            target: TargetFilter::ParentTargetSlot { index: 0 },
+            ..
+        } => true,
         _ => false,
     };
     if rekeyed {

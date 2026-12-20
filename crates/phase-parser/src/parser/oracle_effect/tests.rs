@@ -122934,3 +122934,43 @@ fn target_declaring_toughness_gate_keeps_the_target_in_both_branches() {
         }
     );
 }
+
+/// CR 208.1 + CR 608.2c: the subject-verb rider "if it has power 4 or
+/// greater" gates the counter on the chosen creature like "if its power is 4
+/// or greater" (Hog-Monkey Rampage).
+#[test]
+fn trailing_it_has_power_rider_gates_the_counter() {
+    let chain = parse_effect_chain(
+        "Choose target creature you control and target creature an opponent controls. Put a +1/+1 counter on the creature you control if it has power 4 or greater. Then those creatures fight each other.",
+        crate::types::ability::AbilityKind::Spell,
+    );
+    let put = std::iter::successors(Some(&chain), |node| node.sub_ability.as_deref())
+        .find(|node| matches!(&*node.effect, Effect::PutCounter { .. }))
+        .expect("counter instruction");
+    let Some(AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(typed),
+        subject_slot,
+        ..
+    }) = &put.condition
+    else {
+        panic!("expected a power gate, got {:?}", put.condition);
+    };
+    assert_eq!(
+        *subject_slot,
+        Some(0),
+        "\"it\" names the counter's recipient (slot 0), not the opponent's creature"
+    );
+    assert_eq!(
+        typed.properties,
+        vec![FilterProp::PtComparison {
+            stat: crate::types::ability::PtStat::Power,
+            scope: crate::types::ability::PtValueScope::Current,
+            comparator: Comparator::GE,
+            value: QuantityExpr::Fixed { value: 4 },
+        }]
+    );
+    assert!(
+        !std::iter::successors(Some(&chain), |node| node.sub_ability.as_deref())
+            .any(|node| matches!(&*node.effect, Effect::Unimplemented { .. }))
+    );
+}
