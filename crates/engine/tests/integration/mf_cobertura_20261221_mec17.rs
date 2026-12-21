@@ -358,3 +358,54 @@ fn karn_living_legacy_emblem_needs_an_untapped_artifact() {
     assert!(activated.is_err(), "no artifact to tap: {activated:?}");
     assert_eq!(runner.state().objects[&goblin].zone, Zone::Battlefield);
 }
+
+const OB_NIXILIS_OF_THE_BLACK_OATH: &str = "[+2]: Each opponent loses 1 life. You gain life equal to the life lost this way.\n[−2]: Create a 5/5 black Demon creature token with flying. You lose 2 life.\n[−8]: You get an emblem with \"{1}{B}, Sacrifice a creature: You gain X life and draw X cards, where X is the sacrificed creature's power.\"";
+
+/// P0 (Ob Nixilis at 8, two Swamps, a creature of power `power`) uses the −8,
+/// then activates the emblem sacrificing that creature. Returns P0's life and
+/// hand-size gain.
+fn ob_nixilis_of_the_black_oath(power: i32) -> (i32, usize) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Card 1", "Card 2", "Card 3", "Card 4", "Card 5"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let ob = sc
+        .add_planeswalker_from_oracle(
+            P0,
+            "Ob Nixilis of the Black Oath",
+            "Nixilis",
+            8,
+            OB_NIXILIS_OF_THE_BLACK_OATH,
+        )
+        .id();
+    sc.add_basic_land(P0, ManaColor::Black);
+    sc.add_basic_land(P0, ManaColor::Black);
+    let fodder = sc.add_creature(P0, "Fodder", power, power).id();
+    let mut runner = sc.build();
+    activate(&mut runner, ob, 2);
+    let emblem = p0_emblem(&runner);
+    let hand_before = runner.state().players[P0.0 as usize].hand.len();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: emblem,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("the emblem's ability is activated");
+    settle(&mut runner, &[]);
+    let state = runner.state();
+    assert_eq!(state.objects[&fodder].zone, Zone::Graveyard);
+    (
+        state.players[P0.0 as usize].life,
+        state.players[P0.0 as usize].hand.len() - hand_before,
+    )
+}
+
+/// CR 113.3b + CR 114.4: Ob Nixilis of the Black Oath's −8 emblem: {1}{B} and
+/// a sacrificed creature give X life and X cards, X its power.
+#[test]
+fn ob_nixilis_of_the_black_oath_emblem_sacrifices_for_life_and_cards() {
+    assert_eq!(ob_nixilis_of_the_black_oath(3), (23, 3));
+    // Control: a power-1 creature gives 1 life and 1 card.
+    assert_eq!(ob_nixilis_of_the_black_oath(1), (21, 1));
+}
