@@ -2225,12 +2225,30 @@ fn scan_effect(x: &Effect, mode: ScanMode) -> Axes<'_> {
         Effect::AddPendingEntersModifications { rider } => {
             Axes::CONSERVATIVE.or(scan_pending_enters(rider, mode))
         }
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             let acc = statics.iter().fold(Axes::CONSERVATIVE, |acc, sd| {
                 acc.or(scan_resolved_continuous_static(sd, mode))
             });
-            triggers.iter().fold(acc, |acc, t| {
+            let acc = triggers.iter().fold(acc, |acc, t| {
                 acc.or(scan_trigger_definition(t, mode, DefinitionPart::Whole))
+            });
+            // CR 113.3b + CR 614.1 + CR 114.4: the emblem's activated abilities
+            // and replacement effects are read like its statics and triggers.
+            let acc = abilities
+                .iter()
+                .fold(acc, |acc, def| acc.or(ability_definition_axes(def, mode)));
+            replacements.iter().fold(acc, |acc, rd| {
+                acc.or(replacement_definition_axes(
+                    rd,
+                    None,
+                    mode,
+                    DefinitionPart::Whole,
+                ))
             })
         }
         // CR 118.12: paying a resolution-time cost reads the cost's own payload, not the turn's

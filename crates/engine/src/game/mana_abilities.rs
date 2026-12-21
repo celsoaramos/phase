@@ -8820,6 +8820,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![granting_static(draw_one())],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
             (

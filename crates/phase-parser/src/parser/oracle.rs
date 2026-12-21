@@ -12539,12 +12539,23 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
             }
         }
         // CR 114.1: an emblem's granted statics and triggers are definitions too.
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for static_def in statics {
                 resolve_guards_in_static(static_def);
             }
             for trigger in triggers {
                 resolve_guards_in_trigger(trigger);
+            }
+            for ability in abilities {
+                resolve_guards_in_ability(ability, None);
+            }
+            for replacement in replacements {
+                resolve_guards_in_replacement(replacement);
             }
         }
         // CR 603.3: `TriggerOnSpend` hangs a full definition off produced mana. Descended
@@ -13741,12 +13752,23 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
                 demote_lifetimes_in_static(static_def);
             }
         }
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for static_def in statics.iter_mut() {
                 demote_lifetimes_in_static(static_def);
             }
             for trigger in triggers.iter_mut() {
                 demote_lifetimes_in_trigger(trigger);
+            }
+            for ability in abilities.iter_mut() {
+                demote_lifetimes_in_ability(ability);
+            }
+            for replacement in replacements.iter_mut() {
+                demote_lifetimes_in_replacement(replacement);
             }
         }
         Effect::AddTargetReplacement { replacement, .. } => {
@@ -14623,12 +14645,23 @@ fn render_effect_descriptions(effect: &mut Effect, card_name: &str) {
                 render_static_descriptions(st, card_name);
             }
         }
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for st in statics.iter_mut() {
                 render_static_descriptions(st, card_name);
             }
             for tr in triggers.iter_mut() {
                 render_trigger_descriptions(tr, card_name);
+            }
+            for ab in abilities.iter_mut() {
+                render_ability_descriptions(ab, card_name);
+            }
+            for rep in replacements.iter_mut() {
+                render_replacement_descriptions(rep, card_name);
             }
         }
         // Destructured in the match head: an inner `if let` fails clippy::collapsible_match.

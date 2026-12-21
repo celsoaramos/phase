@@ -777,17 +777,9 @@ fn diagnostic_provenance_printed_cards() {
             vec!["Cat".into(), "Performer".into()],
             vec![diagnostic_must_block(1)],
         ),
-        // Fork (MagicFinder): Jace, Architect of Thought's −2 now reads ("the
-        // other on the bottom of your library in any order"), so the
-        // target-fallback route is exercised by another printed card.
-        (
-            "Blow Your House Down",
-            "Up to three target creatures can't block this turn. Destroy any of them that are Walls.",
-            vec![],
-            vec!["Sorcery".into()],
-            vec![],
-            vec![diagnostic_fallback("parse_target could not classify", "any of them that are Walls", 0)],
-        ),
+        // Fork (MagicFinder): Jace, Architect of Thought's −2 and Blow Your
+        // House Down's "any of them that are Walls" now read, so the
+        // target-fallback route is exercised by Erebos's Intervention below.
         (
             "Rankle, Master of Pranksters",
             DIAGNOSTIC_RANKLE,
@@ -35008,7 +35000,10 @@ fn gideon_of_the_trials_emblem_full_parse() {
         );
     }
 
-    let Effect::CreateEmblem { statics, triggers } = &*r.abilities[2].effect else {
+    let Effect::CreateEmblem {
+        statics, triggers, ..
+    } = &*r.abilities[2].effect
+    else {
         panic!(
             "third loyalty ability must create an emblem, got {:?}",
             r.abilities[2].effect
@@ -37157,6 +37152,8 @@ fn render_net_reaches_every_nested_description_carrier() {
     parsed.abilities.push(carrier(Effect::CreateEmblem {
         statics: vec![static_def("emblem_static")],
         triggers: vec![trigger_def("emblem_trigger")],
+        abilities: Vec::new(),
+        replacements: Vec::new(),
     }));
     tags.extend(["emblem_static", "emblem_trigger"]);
 
@@ -39252,7 +39249,10 @@ fn tibalt_as_enters_emblem_parses_as_moved_self_replacement() {
     assert_eq!(repl.mode, ReplacementMode::Mandatory);
     let execute = repl.execute.as_deref().expect("the replacement executes");
     assert!(execute.sub_ability.is_none(), "{execute:?}");
-    let Effect::CreateEmblem { statics, triggers } = &*execute.effect else {
+    let Effect::CreateEmblem {
+        statics, triggers, ..
+    } = &*execute.effect
+    else {
         panic!("expected CreateEmblem, got {:?}", execute.effect);
     };
     assert!(triggers.is_empty(), "{triggers:?}");
@@ -44812,4 +44812,44 @@ fn as_enters_optional_reveal_counter_gate_accepts_an_or_if_condition() {
         conditions[1],
         AbilityCondition::QuantityCheck { .. }
     ));
+}
+
+/// CR 608.2c + CR 701.8a: "Destroy any of them that are <type>" / "each of
+/// them that is a <type>" is a mass destroy over the antecedent's targets that
+/// match the type phrase, never a new target.
+#[test]
+fn destroy_antecedent_target_subset_is_a_mass_destroy_over_parent_targets() {
+    for (text, expected_type) in [
+        (
+            "Up to three target creatures can't block this turn. Destroy any of them that are Walls.",
+            TypeFilter::Subtype("Wall".to_string()),
+        ),
+        (
+            "Tap up to two target permanents. Destroy each of them that's an artifact.",
+            TypeFilter::Artifact,
+        ),
+    ] {
+        let parsed = parse_oracle_text(text, "Probe", &[], &["Sorcery".to_string()], &[]);
+        let destroy = parsed.abilities[0]
+            .sub_ability
+            .as_deref()
+            .expect("destroy rider");
+        let Effect::DestroyAll {
+            target: TargetFilter::Typed(typed),
+            ..
+        } = &*destroy.effect
+        else {
+            panic!("{text}: expected DestroyAll, got {:?}", destroy.effect);
+        };
+        assert_eq!(typed.type_filters, vec![expected_type], "{text}");
+        assert_eq!(
+            typed.properties,
+            vec![FilterProp::Not {
+                prop: Box::new(FilterProp::DistinctFrom {
+                    reference: Box::new(TargetFilter::ParentTarget),
+                }),
+            }],
+            "{text}"
+        );
+    }
 }

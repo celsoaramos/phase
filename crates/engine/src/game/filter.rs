@@ -13155,13 +13155,42 @@ fn matches_filter_prop(
         // player predicate. Delegates to the single-authority player-scope matcher
         // (obj.controller as the candidate; source controller/id for opponent-relative
         // inner filters like OpponentDealtDamage).
-        FilterProp::ControllerMatches { player } => crate::game::effects::matches_player_scope(
-            state,
-            obj.controller,
-            player,
-            source.controller.unwrap_or(obj.controller),
-            source.id,
-        ),
+        FilterProp::ControllerMatches { player } => match (player.as_ref(), source.recipient_id) {
+            // CR 611.3a + CR 109.4: a continuous effect's condition on its
+            // recipient's controller ("as long as its controller controls another
+            // creature") counts with the recipient bound, so "another" excludes
+            // the recipient itself rather than the static's source.
+            (
+                PlayerFilter::ControlsCount {
+                    relation,
+                    filter,
+                    comparator,
+                    count,
+                },
+                Some(recipient),
+            ) => {
+                let controller = source.controller.unwrap_or(obj.controller);
+                let threshold =
+                    crate::game::quantity::resolve_quantity(state, count, controller, source.id);
+                crate::game::players::matches_relation(state, obj.controller, controller, *relation)
+                    && crate::game::effects::player_control_count_compares_in(
+                        state,
+                        obj.controller,
+                        filter,
+                        *comparator,
+                        threshold,
+                        &FilterContext::from_source_with_controller(source.id, obj.controller)
+                            .with_recipient(recipient),
+                    )
+            }
+            _ => crate::game::effects::matches_player_scope(
+                state,
+                obj.controller,
+                player,
+                source.controller.unwrap_or(obj.controller),
+                source.id,
+            ),
+        },
         // CR 305.1 + CR 601.2a: "played by" entry replacements (Uphill Battle).
         FilterProp::WasPlayed => obj.played_from_zone.is_some() || obj.cast_from_zone.is_some(),
         // CR 601.2a + CR 400.11 + CR 707.10: use the single cast-provenance

@@ -2640,6 +2640,7 @@ fn grant_permission_emblem(
         .affected(TargetFilter::Any)],
         Vec::new(),
         Vec::new(),
+        Vec::new(),
     )
 }
 

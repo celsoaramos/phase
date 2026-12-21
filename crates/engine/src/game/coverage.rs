@@ -6669,33 +6669,11 @@ pub fn build_parse_details(
 
     // Replacement effects
     for repl in &face.replacements {
-        let mut children = Vec::new();
-        let mut execute_supported = true;
-        visit_replacement_ability_payloads(repl, |token_static_traversal, payload| {
-            let item = build_ability_item(
-                payload,
-                trigger_registry,
-                static_registry,
-                token_static_traversal,
-            );
-            if !item.is_fully_supported() {
-                execute_supported = false;
-            }
-            children.push(item);
-        });
-        items.push(ParsedItem {
-            pawprint_block: None,
-            pawprint_row: None,
-            face_pawprint_block: None,
-            category: ParseCategory::Replacement,
-            label: format!("{}", repl.event),
-            source_text: repl.description.clone(),
-            supported: execute_supported,
-            details: replacement_details(repl),
-            children,
-            diagnoses: Vec::new(),
-            gap: None,
-        });
+        items.push(build_replacement_item(
+            repl,
+            trigger_registry,
+            static_registry,
+        ));
     }
 
     // Additional cost
@@ -6715,6 +6693,43 @@ pub fn build_parse_details(
     }
 
     items
+}
+
+/// Build a `ParsedItem` for a single `ReplacementDefinition`, recursing into its
+/// executable payloads. Shared between a face's replacements and an emblem's
+/// (CR 114.4).
+fn build_replacement_item(
+    repl: &ReplacementDefinition,
+    trigger_registry: &HashMap<TriggerMode, crate::game::triggers::TriggerMatcher>,
+    static_registry: &HashMap<StaticMode, StaticAbilityHandler>,
+) -> ParsedItem {
+    let mut children = Vec::new();
+    let mut execute_supported = true;
+    visit_replacement_ability_payloads(repl, |token_static_traversal, payload| {
+        let item = build_ability_item(
+            payload,
+            trigger_registry,
+            static_registry,
+            token_static_traversal,
+        );
+        if !item.is_fully_supported() {
+            execute_supported = false;
+        }
+        children.push(item);
+    });
+    ParsedItem {
+        pawprint_block: None,
+        pawprint_row: None,
+        face_pawprint_block: None,
+        category: ParseCategory::Replacement,
+        label: format!("{}", repl.event),
+        source_text: repl.description.clone(),
+        supported: execute_supported,
+        details: replacement_details(repl),
+        children,
+        diagnoses: Vec::new(),
+        gap: None,
+    }
 }
 
 /// Digital-only Alchemy (no CR entry): a boon grant requires an executable
@@ -7123,7 +7138,12 @@ fn append_effect_static_carrier_items(
             static_registry,
             token_static_traversal,
         )),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for stat in statics {
                 children.push(build_static_item(
                     stat,
@@ -7138,6 +7158,21 @@ fn append_effect_static_carrier_items(
                     trigger_registry,
                     static_registry,
                     token_static_traversal,
+                ));
+            }
+            for ability in abilities {
+                children.push(build_ability_item(
+                    ability,
+                    trigger_registry,
+                    static_registry,
+                    token_static_traversal,
+                ));
+            }
+            for repl in replacements {
+                children.push(build_replacement_item(
+                    repl,
+                    trigger_registry,
+                    static_registry,
                 ));
             }
         }
@@ -10212,7 +10247,12 @@ fn visit_effect_static_carrier_modifications(
             source_rider: Some(CounterSourceRider::LosesAbilities { static_def, .. }),
             ..
         } => visit_static_modifications(static_def, visit),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for stat in statics {
                 visit_static_modifications(stat, visit);
             }
@@ -10220,6 +10260,14 @@ fn visit_effect_static_carrier_modifications(
                 if let Some(execute) = &trigger.execute {
                     visit_ability_modifications(execute, token_static_traversal, visit);
                 }
+            }
+            for ability in abilities {
+                visit_ability_modifications(ability, token_static_traversal, visit);
+            }
+            for replacement in replacements {
+                visit_replacement_ability_payloads(replacement, |traversal, payload| {
+                    visit_ability_modifications(payload, traversal, visit);
+                });
             }
         }
         Effect::CreateBoon { trigger, .. } => {
@@ -10602,9 +10650,16 @@ fn effect_static_carriers_have_unimplemented_parts(
             source_rider: Some(CounterSourceRider::LosesAbilities { static_def, .. }),
             ..
         } => static_has_unimplemented_parts(static_def),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             statics.iter().any(static_has_unimplemented_parts)
                 || triggers.iter().any(trigger_has_unimplemented_parts)
+                || ability_definitions_have_unimplemented_parts(abilities)
+                || replacements.iter().any(replacement_has_unimplemented_parts)
         }
         Effect::CreateBoon { trigger, .. } => trigger_has_unimplemented_parts(trigger),
         _ => false,
@@ -10751,7 +10806,12 @@ fn collect_effect_static_carrier_missing_parts(
             token_static_traversal,
             missing,
         ),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             check_statics(
                 statics,
                 trigger_registry,
@@ -10766,6 +10826,14 @@ fn collect_effect_static_carrier_missing_parts(
                 token_static_traversal,
                 missing,
             );
+            check_abilities(
+                abilities,
+                trigger_registry,
+                static_registry,
+                token_static_traversal,
+                missing,
+            );
+            check_replacements(replacements, trigger_registry, static_registry, missing);
         }
         Effect::CreateBoon { trigger, .. } => {
             // The granted body is required even when the mode is registered
@@ -11658,7 +11726,12 @@ fn effect_static_carriers_are_supported(
             source_rider: Some(CounterSourceRider::LosesAbilities { static_def, .. }),
             ..
         } => statics_supported(std::slice::from_ref(static_def.as_ref())),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             statics_supported(statics)
                 && triggers.iter().all(|trigger| {
                     is_trigger_supported(
@@ -11667,6 +11740,26 @@ fn effect_static_carriers_are_supported(
                         static_registry,
                         token_static_traversal,
                     )
+                })
+                && abilities.iter().all(|ability| {
+                    is_ability_supported(
+                        ability,
+                        trigger_registry,
+                        static_registry,
+                        token_static_traversal,
+                    )
+                })
+                && replacements.iter().all(|replacement| {
+                    let mut supported = true;
+                    visit_replacement_ability_payloads(replacement, |traversal, payload| {
+                        supported &= is_ability_supported(
+                            payload,
+                            trigger_registry,
+                            static_registry,
+                            traversal,
+                        );
+                    });
+                    supported
                 })
         }
         // Digital-only Alchemy (no CR entry): a one-time boon grant is
@@ -12508,12 +12601,27 @@ fn extract_effect_static_carrier_features(
             source_rider: Some(CounterSourceRider::LosesAbilities { static_def, .. }),
             ..
         } => extract_static_features(static_def, features, token_static_traversal),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             for stat in statics {
                 extract_static_features(stat, features, token_static_traversal);
             }
             for trigger in triggers {
                 extract_trigger_features(trigger, features, token_static_traversal);
+            }
+            for ability in abilities {
+                extract_ability_features_with_token_statics(
+                    ability,
+                    features,
+                    token_static_traversal,
+                );
+            }
+            for replacement in replacements {
+                extract_replacement_features(replacement, features);
             }
         }
         Effect::CreateBoon { trigger, .. } => {
@@ -24739,6 +24847,8 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
                 Effect::CreateEmblem {
                     statics: vec![static_def()],
                     triggers: vec![token_trigger_with_static(static_def())],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ];

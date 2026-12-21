@@ -1804,6 +1804,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![grant_fight_static()],
                     triggers: vec![],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));
@@ -1817,6 +1819,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![emblem_trigger],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));
@@ -1833,6 +1837,8 @@ mod tests {
                 Effect::CreateEmblem {
                     statics: vec![],
                     triggers: vec![trigger_unless_pay],
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
             ),
         ));

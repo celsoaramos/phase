@@ -1201,6 +1201,8 @@ pub fn room_effects(
                         bound_actor: None,
                     }],
                     triggers: Vec::new(),
+                    abilities: Vec::new(),
+                    replacements: Vec::new(),
                 },
                 source_id,
                 controller,

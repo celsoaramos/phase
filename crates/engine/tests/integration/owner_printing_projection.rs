@@ -478,6 +478,8 @@ fn captures_take_the_live_printing() {
         Effect::CreateEmblem {
             statics: vec![],
             triggers: vec![],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         },
         vec![],
         walker,

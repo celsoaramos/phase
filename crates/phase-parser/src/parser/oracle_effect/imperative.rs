@@ -14483,6 +14483,14 @@ pub(super) fn parse_destroy_ast(
     lower: &str,
     ctx: &mut ParseContext,
 ) -> Option<ZoneCounterImperativeAst> {
+    // CR 608.2c + CR 701.8a: "destroy any of them that are Walls" destroys the
+    // members of the antecedent's targets that match the type phrase — a mass
+    // destroy over those targets, never a new target.
+    if let Some(target) = nom_on_lower(text, lower, |input| value((), tag("destroy ")).parse(input))
+        .and_then(|(_, rest)| parse_antecedent_target_subset(rest))
+    {
+        return Some(ZoneCounterImperativeAst::Destroy { target, all: true });
+    }
     if nom_on_lower(text, lower, |input| {
         value((), alt((tag("destroy all "), tag("destroy each ")))).parse(input)
     })
@@ -14534,6 +14542,46 @@ pub(super) fn parse_destroy_ast(
         return Some(ZoneCounterImperativeAst::Destroy { target, all: false });
     }
     None
+}
+
+/// CR 608.2c: "any of them that are <type>" / "each of them that is a <type>"
+/// — the members of the antecedent's targets ("them") that match a type phrase
+/// (Blow Your House Down: "Destroy any of them that are Walls."). Lowers to the
+/// type filter restricted to the parent targets (`Not(DistinctFrom
+/// ParentTarget)`), so a mass verb reaches exactly the matching targets. The
+/// phrase must be the whole object.
+#[inline(never)]
+fn parse_antecedent_target_subset(text: &str) -> Option<TargetFilter> {
+    let lower = text.to_lowercase();
+    let (_, rest) = nom_on_lower(text, &lower, |input| {
+        value(
+            (),
+            (
+                alt((tag("any"), tag("each"))),
+                tag(" of them that"),
+                alt((tag(" are "), tag(" is "), tag("'s "))),
+                opt(alt((tag("an "), tag("a ")))),
+            ),
+        )
+        .parse(input)
+    })?;
+    let (filter, remainder) = parse_type_phrase_folding(rest);
+    // allow-noncombinator: structural period strip on the clause remainder
+    if !remainder.trim().trim_end_matches('.').is_empty() {
+        return None;
+    }
+    let TargetFilter::Typed(mut typed) = filter else {
+        return None;
+    };
+    if typed.type_filters.is_empty() {
+        return None;
+    }
+    typed.properties.push(FilterProp::Not {
+        prop: Box::new(FilterProp::DistinctFrom {
+            reference: Box::new(TargetFilter::ParentTarget),
+        }),
+    });
+    Some(TargetFilter::Typed(typed))
 }
 
 /// CR 701.3a + CR 601.2c: when a parsed target phrase leaves an " attached to
