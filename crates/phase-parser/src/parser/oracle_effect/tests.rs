@@ -27553,6 +27553,35 @@ fn effect_add_one_mana_of_any_exiled_card_color_pit_of_offerings() {
 }
 
 #[test]
+fn effect_add_one_mana_of_any_of_the_sources_own_colors() {
+    // CR 106.1 + CR 105.2: "one mana of any of this creature's colors"
+    // (Katilda, Dawnhart Prime; Tazri, Stalwart Survivor) offers the colors of
+    // the one permanent the self-reference names, the same reading as "any
+    // color among" a filter that matches only the source.
+    for text in [
+        "Add one mana of any of this creature's colors",
+        "Add one mana of any of ~'s colors",
+    ] {
+        let e = parse_effect(text);
+        assert_eq!(
+            e,
+            Effect::Mana {
+                produced: ManaProduction::AnyOneColorAmongPermanents {
+                    count: QuantityExpr::Fixed { value: 1 },
+                    filter: TargetFilter::SelfRef,
+                    contribution: ManaContribution::Base,
+                },
+                restrictions: vec![],
+                grants: vec![],
+                expiry: None,
+                target: None,
+            },
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn effect_add_one_mana_of_any_exiled_card_color_chrome_mox() {
     let e = parse_effect("Add one mana of any of the exiled card's colors");
     assert_eq!(
