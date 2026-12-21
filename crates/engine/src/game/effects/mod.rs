@@ -13983,7 +13983,7 @@ fn ward_cost_reads_filter_population(
         WardCost::Discard { filter, .. } => filter
             .as_ref()
             .is_some_and(|f| filter::filter_operands_contain(f, leaf)),
-        WardCost::Compound(costs) => costs
+        WardCost::Compound(costs) | WardCost::OneOf(costs) => costs
             .iter()
             .any(|cost| ward_cost_reads_filter_population(cost, leaf)),
         WardCost::Mana(_)

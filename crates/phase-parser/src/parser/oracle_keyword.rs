@@ -748,6 +748,13 @@ fn try_parse_multi_type_enchant(line: &str) -> Option<Keyword> {
 fn parse_ward_cost(cost_text: &str) -> Option<Keyword> {
     let lower = cost_text.trim().trim_end_matches('.').to_lowercase();
 
+    // CR 702.21a + CR 118.12a: "<cost> or <cost>" — the payer chooses one leg.
+    // Tried first so a discard-led alternative ("discard a card or pay {2}")
+    // is not claimed whole by the discard grammar below.
+    if let Some(cost) = parse_alternative_ward_cost(&lower) {
+        return Some(Keyword::Ward(cost));
+    }
+
     // CR 702.21a + CR 205.2a: a discard cost's noun phrase can itself be a
     // comma-separated card-type list ("an enchantment, instant, or sorcery
     // card"), so a discard-led ward cost is read whole by the discard grammar
@@ -783,6 +790,31 @@ fn parse_ward_cost(cost_text: &str) -> Option<Keyword> {
     // Single cost
     let cost = parse_ward_cost_single(&lower)?;
     Some(Keyword::Ward(cost))
+}
+
+/// CR 702.21a + CR 118.12a: an alternative ward cost "<cost> or <cost>"
+/// ("Ward—Discard a card or pay {2}."). Both legs must be read whole by the
+/// single-cost grammar; otherwise the text is not an alternative (a discard
+/// noun list such as "an enchantment, instant, or sorcery card" leaves an
+/// unreadable first leg) and the caller's other readings apply.
+#[inline(never)]
+fn parse_alternative_ward_cost(lower: &str) -> Option<WardCost> {
+    let (_, (first, second)) = (
+        take_until::<_, _, OracleError<'_>>(" or "),
+        preceded(tag(" or "), nom::combinator::rest),
+    )
+        .parse(lower)
+        .ok()?;
+    let legs = [first, second]
+        .into_iter()
+        .map(|leg| parse_ward_cost_single(leg.trim()))
+        .collect::<Option<Vec<WardCost>>>()?;
+    // CR 702.21a + CR 616.1: only standalone Blight can resume its payment
+    // after a counter placement replacement choice (same limit as `Compound`).
+    if legs.iter().any(|leg| matches!(leg, WardCost::Blight(_))) {
+        return None;
+    }
+    Some(WardCost::OneOf(legs))
 }
 
 /// CR 702.21a + CR 122.1 + CR 104.3d: "get N <kind> counter(s)" / "get a/an
@@ -938,6 +970,11 @@ fn parse_ward_cost_single(lower: &str) -> Option<WardCost> {
             if let Ok(n) = life_str.trim().parse::<i32>() {
                 return Some(WardCost::PayLife(n));
             }
+        }
+        // CR 702.21a + CR 107.4: "pay {2}" — a mana leg spelled with the verb,
+        // as alternative ward costs print it ("discard a card or pay {2}").
+        if let Some(cost) = parse_ward_mana_leg(rest) {
+            return Some(WardCost::Mana(cost));
         }
     }
 
@@ -4286,7 +4323,6 @@ mod tests {
         );
         for unmodeled in [
             "Discard a creature card at random.",
-            "Discard a card or pay {2}.",
             "Discard frobnitz.",
             "Discard your hand.",
             "Discard this card.",
@@ -4329,6 +4365,51 @@ mod tests {
         );
         assert_eq!(parse_ward_cost("{2}, Discard frobnitz."), None);
         assert_eq!(parse_ward_cost("{2}, Discard."), None);
+    }
+
+    /// CR 702.21a + CR 118.12a: "<cost> or <cost>" is an alternative ward cost
+    /// whose legs are each read whole; an unreadable leg declines the
+    /// alternative reading, and a discard noun list containing ", or" stays one
+    /// filtered discard.
+    #[test]
+    fn ward_alternative_cost_is_one_of_its_legs() {
+        use crate::types::ability::CardSelectionMode::Chosen;
+        let discard_one = WardCost::Discard {
+            count: 1,
+            filter: None,
+            selection: Chosen,
+        };
+        assert_eq!(
+            parse_ward_cost("Discard a card or pay {2}."),
+            Some(Keyword::Ward(WardCost::OneOf(vec![
+                discard_one.clone(),
+                WardCost::Mana(ManaCost::generic(2)),
+            ])))
+        );
+        assert!(matches!(
+            parse_ward_cost("Pay 3 life or sacrifice a creature."),
+            Some(Keyword::Ward(WardCost::OneOf(legs)))
+                if matches!(
+                    legs.as_slice(),
+                    [WardCost::PayLife(3), WardCost::Sacrifice { count: 1, .. }]
+                )
+        ));
+        assert_eq!(parse_ward_cost("Discard a card or frobnicate."), None);
+        assert!(matches!(
+            parse_ward_cost("Discard an enchantment, instant, or sorcery card."),
+            Some(Keyword::Ward(WardCost::Discard {
+                filter: Some(_),
+                ..
+            }))
+        ));
+        assert_eq!(
+            parse_router_keyword_line("Ward\u{2014}Discard a card or pay {2}.")
+                .and_then(|r| r.keyword),
+            Some(Keyword::Ward(WardCost::OneOf(vec![
+                discard_one,
+                WardCost::Mana(ManaCost::generic(2)),
+            ])))
+        );
     }
 
     /// CR 702.21a + CR 118.3: a ward leg is modeled only when its grammar reads all of it.

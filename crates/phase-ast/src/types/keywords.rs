@@ -1258,6 +1258,11 @@ pub enum WardCost {
     /// CR 702.21a: Compound ward cost — multiple costs that must all be paid.
     /// Used for "Ward—{2}, Pay 2 life" where comma-separated sub-costs are conjoined.
     Compound(Vec<WardCost>),
+    /// CR 702.21a + CR 118.12a: Alternative ward cost — the paying player
+    /// chooses ONE of the legs ("Ward—Discard a card or pay {2}."). The
+    /// disjunctive sibling of `Compound`, mirroring `AbilityCost::OneOf` beside
+    /// `AbilityCost::Composite`.
+    OneOf(Vec<WardCost>),
     /// CR 702.21a + CR 122.1 + CR 104.3d: Ward cost paid by giving the paying
     /// player counters of a kind (The Serpent Society: "Ward—Get five poison
     /// counters."). Parameterized over `PlayerCounterKind` rather than a

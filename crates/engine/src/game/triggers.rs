@@ -442,6 +442,15 @@ fn ward_cost_to_ability_cost(ward_cost: &WardCost) -> AbilityCost {
                 costs: legs.iter().map(ward_cost_to_ability_cost).collect(),
             },
         },
+        // CR 702.21a + CR 118.12a: an alternative ward cost ("Ward—Discard a
+        // card or pay {2}.") lets the paying player choose one leg; the
+        // unless-payment handler offers the legs through `AbilityCost::OneOf`.
+        WardCost::OneOf(costs) => match costs.as_slice() {
+            [only] => ward_cost_to_ability_cost(only),
+            legs => AbilityCost::OneOf {
+                costs: legs.iter().map(ward_cost_to_ability_cost).collect(),
+            },
+        },
         WardCost::Blight(count) => AbilityCost::Blight {
             count: crate::types::ability::BlightCount::Fixed(*count),
         },

@@ -763,6 +763,13 @@ fn total_poison_from_ward_cost(ctx: &PolicyContext<'_>, ward: &WardCost) -> Opti
         WardCost::Compound(costs) => costs.iter().try_fold(0u32, |total, cost| {
             Some(total.saturating_add(total_poison_from_ward_cost(ctx, cost)?))
         }),
+        // CR 702.21a + CR 118.12a: the payer chooses one leg, so the least
+        // poison any projectable leg gives is what the cost forces. Each leg's
+        // own payability (and lethality) is checked by `can_pay_ward_cost`.
+        WardCost::OneOf(costs) => costs
+            .iter()
+            .filter_map(|cost| total_poison_from_ward_cost(ctx, cost))
+            .min(),
         _ => Some(0),
     }
 }
@@ -896,6 +903,11 @@ pub(crate) fn can_pay_ward_cost(
         WardCost::Compound(costs) => costs
             .iter()
             .all(|cost| can_pay_ward_cost(ctx, cost, warded)),
+        // CR 702.21a + CR 118.12a: an alternative cost is payable when any one
+        // leg is.
+        WardCost::OneOf(costs) => costs
+            .iter()
+            .any(|cost| can_pay_ward_cost(ctx, cost, warded)),
     }
 }
 

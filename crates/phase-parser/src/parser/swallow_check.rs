@@ -3518,7 +3518,8 @@ fn ward_power_life_payments(cost: &WardCost) -> usize {
         | WardCost::Sacrifice { .. }
         | WardCost::Waterbend(_)
         | WardCost::GetPlayerCounters { .. }
-        | WardCost::Compound(_) => 0,
+        | WardCost::Compound(_)
+        | WardCost::OneOf(_) => 0,
     }
 }
 

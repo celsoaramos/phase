@@ -27915,7 +27915,8 @@ fn gideon_the_oathless_full_oracle_shape() {
 // whose text the grammar cannot fully read must fail closed — no Ward keyword
 // and an honest Unimplemented marker — never a free Ward {0} or a plain
 // one-card discard. Full pipeline, with the MTGJSON "Ward" keyword that
-// production passes (Titania, Rugged Rumbler: "Ward—Discard a card or pay {2}.").
+// production passes. CR 118.12a: Titania, Rugged Rumbler's "Ward—Discard a card
+// or pay {2}." is an alternative cost whose legs are both read, so it is modeled.
 #[test]
 fn unmodeled_ward_discard_line_fails_closed_through_parse_oracle_text() {
     use crate::types::keywords::WardCost;
@@ -27962,12 +27963,33 @@ fn unmodeled_ward_discard_line_fails_closed_through_parse_oracle_text() {
     );
     assert_eq!(
         ward_keywords(&titania),
+        vec![Keyword::Ward(WardCost::OneOf(vec![
+            WardCost::Discard {
+                count: 1,
+                filter: None,
+                selection: crate::types::ability::CardSelectionMode::Chosen,
+            },
+            WardCost::Mana(crate::types::mana::ManaCost::generic(2)),
+        ]))],
+        "the alternative ward cost is extracted: {titania:?}"
+    );
+    assert!(!titania.abilities.iter().any(has_unimplemented));
+
+    let unmodeled = parse_oracle_text(
+        "Ward—Discard a creature card at random.",
+        "Test Warded Creature",
+        &mtgjson_keywords,
+        &creature,
+        &[],
+    );
+    assert_eq!(
+        ward_keywords(&unmodeled),
         Vec::<Keyword>::new(),
-        "an unmodeled ward discard yields no Ward keyword: {titania:?}"
+        "an unmodeled ward discard yields no Ward keyword: {unmodeled:?}"
     );
     assert!(
-        titania.abilities.iter().any(has_unimplemented),
-        "the unmodeled ward line stays an honest Unimplemented: {titania:?}"
+        unmodeled.abilities.iter().any(has_unimplemented),
+        "the unmodeled ward line stays an honest Unimplemented: {unmodeled:?}"
     );
 }
 
