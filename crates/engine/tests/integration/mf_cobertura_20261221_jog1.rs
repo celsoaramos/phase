@@ -191,7 +191,12 @@ fn angrath_ultimate(p1_creatures: &[(i32, i32)]) -> (i32, usize, usize, i32) {
             })
             .count()
     };
-    (st.players[1].life, creatures(P1), creatures(P0), st.players[0].life)
+    (
+        st.players[1].life,
+        creatures(P1),
+        creatures(P0),
+        st.players[0].life,
+    )
 }
 
 /// CR 608.2c + CR 701.8a: o −11 destrói as criaturas de P1 (3/3 e 2/2) e
@@ -269,4 +274,68 @@ fn rith_counts_only_the_chosen_color() {
 #[test]
 fn rith_declining_the_payment_creates_nothing() {
     assert_eq!(rith(false, "Green"), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Anowon, the Ruin Thief
+// ---------------------------------------------------------------------------
+
+const ANOWON: &str = "Other Rogues you control get +1/+1.\nWhenever one or more Rogues you control deal combat damage to a player, that player mills a card for each 1 damage dealt to them. If the player mills at least one creature card this way, you draw a card.";
+
+/// Anowon (2/4) and a 1/1 Rogue (2/2 with Anowon's bonus) of P0 attack P1
+/// unblocked: 4 combat damage. P1's library holds six plain cards, with a
+/// creature card on top when `creature_on_top`. Returns (cards P1 milled,
+/// P1's life, cards P0 drew).
+fn anowon(creature_on_top: bool) -> (usize, i32, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Fundo A", "Fundo B", "Fundo C"]);
+    s.with_library_top(
+        P1,
+        &[
+            "Carta 1", "Carta 2", "Carta 3", "Carta 4", "Carta 5", "Carta 6",
+        ],
+    );
+    if creature_on_top {
+        s.add_creature_to_library_top(P1, "Criatura no topo", 2, 2);
+    }
+    let anowon = s
+        .add_creature(P0, "Anowon, the Ruin Thief", 2, 4)
+        .from_oracle_text(ANOWON)
+        .with_subtypes(vec!["Vampire", "Rogue"])
+        .id();
+    let rogue = s
+        .add_creature(P0, "Ladino", 1, 1)
+        .with_subtypes(vec!["Human", "Rogue"])
+        .id();
+    let mut runner = s.build();
+    let library_before = runner.state().players[1].library.len();
+    let hand_before = runner.state().players[0].hand.len();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (anowon, AttackTarget::Player(P1)),
+            (rogue, AttackTarget::Player(P1)),
+        ])
+        .expect("atacam");
+    finish_combat(&mut runner, true, "");
+    let st = runner.state();
+    (
+        library_before - st.players[1].library.len(),
+        st.players[1].life,
+        st.players[0].hand.len() - hand_before,
+    )
+}
+
+/// CR 701.17a + CR 608.2c: 4 de dano de combate → P1 mói 4 cartas; uma delas
+/// é a criatura do topo, então P0 compra uma carta.
+#[test]
+fn anowon_mills_a_card_per_damage_and_draws_on_a_milled_creature() {
+    assert_eq!(anowon(true), (4, 16, 1));
+}
+
+/// Controle: as 4 cartas moídas não são criaturas, então P0 não compra.
+#[test]
+fn anowon_without_a_milled_creature_draws_nothing() {
+    assert_eq!(anowon(false), (4, 16, 0));
 }

@@ -5319,6 +5319,21 @@ fn parse_for_each_one_life_changed(input: &str) -> OracleResult<'_, QuantityRef>
     .parse(rest)
 }
 
+/// CR 120.1 + CR 603.2c: "1 damage dealt to <them|that player>" — the
+/// per-point distributive rider of a damage trigger (Anowon, the Ruin Thief:
+/// "that player mills a card for each 1 damage dealt to them"). The amount is
+/// the triggering damage event's amount, the same `EventContextAmount` the
+/// "that many" anaphor reads.
+fn parse_for_each_one_damage_dealt(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (rest, _) = alt((tag("1 damage "), tag("one damage "))).parse(input)?;
+    let (rest, _) = tag("dealt to ").parse(rest)?;
+    value(
+        QuantityRef::EventContextAmount,
+        alt((tag("them"), tag("that player"))),
+    )
+    .parse(rest)
+}
+
 /// Parse "your life total".
 fn parse_life_total_ref(input: &str) -> OracleResult<'_, QuantityRef> {
     value(
@@ -7782,6 +7797,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             alt((
                 parse_for_each_one_life_changed_this_turn,
                 parse_for_each_one_life_changed,
+                parse_for_each_one_damage_dealt,
             )),
             alt((
                 parse_for_each_life_change_players,
@@ -12796,6 +12812,26 @@ mod tests {
                 qty: QuantityRef::EventContextAmount,
             }),
         );
+    }
+
+    /// CR 120.1 + CR 603.2c: "for each 1 damage dealt to them" — the per-point
+    /// rider of a damage trigger reads the triggering damage amount (Anowon,
+    /// the Ruin Thief).
+    #[test]
+    fn parse_for_each_one_damage_dealt_yields_event_amount() {
+        use crate::parser::oracle_quantity::parse_for_each_clause;
+
+        for clause in [
+            "1 damage dealt to them",
+            "one damage dealt to them",
+            "1 damage dealt to that player",
+        ] {
+            assert_eq!(
+                parse_for_each_clause(clause),
+                Some(QuantityRef::EventContextAmount),
+                "{clause:?}",
+            );
+        }
     }
 
     /// No-regression: "life you gained/lost this turn" (no leading "1 ") must

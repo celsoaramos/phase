@@ -1655,6 +1655,25 @@ fn strip_this_way_head(
             text[offset..].to_string(),
         );
     }
+    // CR 701.17a: "if <player> mills a[n] X this way, [body]" — the gate on
+    // a preceding mill instruction (Anowon, the Ruin Thief). The mill's
+    // library → graveyard move publishes the milled cards into
+    // `state.last_zone_changed_ids`, which `ZoneChangedThisWay` checks.
+    if let Ok((after_clause, (filter, _negated, head))) =
+        nom_cond::parse_player_mills_this_way_head(rest)
+    {
+        let body_lower = strip_reflexive_conditional_body_separator(after_clause);
+        let offset = text.len() - body_lower.len();
+        return (
+            Some(AbilityCondition::ZoneChangedThisWay {
+                filter,
+                destination: None,
+                arrival_controller: None,
+            }),
+            Some(head),
+            text[offset..].to_string(),
+        );
+    }
     // CR 701.21a: "if/when you sacrifice one or more X this
     // way, [body]" — the condition following a preceding "sacrifice
     // [quantifier] X" instruction (Nyssa of Traken). Runs under both
@@ -17667,6 +17686,28 @@ mod tests {
         );
         // Non-comparison conditions yield None.
         assert_eq!(difference_expr(&AbilityCondition::IsYourTurn), None);
+    }
+
+    #[test]
+    fn strip_if_you_do_conditional_player_mills_type_this_way() {
+        // CR 701.17a: the active-voice mill gate names the milling player as
+        // subject (Anowon, the Ruin Thief) and reads the milled cards.
+        for text in [
+            "if the player mills at least one creature card this way, you draw a card",
+            "if that player mills a creature card this way, you draw a card",
+        ] {
+            let (condition, body) = strip_if_you_do_conditional(text);
+            assert_eq!(body, "you draw a card", "{text}");
+            let Some(AbilityCondition::ZoneChangedThisWay {
+                filter: TargetFilter::Typed(TypedFilter { type_filters, .. }),
+                destination: None,
+                ..
+            }) = condition
+            else {
+                panic!("expected ZoneChangedThisWay, got {condition:?}");
+            };
+            assert_eq!(type_filters, vec![TypeFilter::Creature], "{text}");
+        }
     }
 
     #[test]
