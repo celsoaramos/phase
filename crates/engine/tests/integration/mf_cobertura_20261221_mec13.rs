@@ -1,8 +1,10 @@
 //! Cobertura (MEC, bloco mec13): cartas da fila jogadas pelo motor.
 
+use engine::game::combat::AttackTarget;
 use engine::game::effects::attach::attach_to_player;
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::types::ability::TargetFilter;
+use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::keywords::Keyword;
 use engine::types::mana::ManaCost;
@@ -62,4 +64,62 @@ fn curse_of_shaken_faith_ignores_the_first_spell() {
 #[test]
 fn curse_of_shaken_faith_punishes_the_second_spell_and_the_copy() {
     assert_eq!(shaken_faith_damage(true), 4);
+}
+
+const MOTIVATED_PONY: &str = "Whenever this creature attacks, attacking creatures get +1/+1 until end of turn. If a Food entered the battlefield under your control this turn, untap those creatures and they get an additional +2/+2 until end of turn.";
+
+/// P0 attacks with Motivated Pony and a 2/2; when `food`, a Food entered under
+/// P0's control earlier this turn. Returns the 2/2's power after the attack
+/// trigger resolves and whether both attackers are untapped.
+fn pony_attack(food: bool) -> (i32, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let pony = sc
+        .add_creature(P0, "Motivated Pony", 3, 3)
+        .from_oracle_text_with_keywords(&["Trample", "Haste"], MOTIVATED_PONY)
+        .id();
+    let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let snack = sc
+        .add_spell_to_hand_from_oracle(P0, "Snack", false, "Create a Food token.")
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = sc.build();
+    if food {
+        runner.cast(snack).resolve();
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[
+            (pony, AttackTarget::Player(P1)),
+            (bear, AttackTarget::Player(P1)),
+        ])
+        .expect("declara o ataque");
+    for _ in 0..20 {
+        if runner.state().stack.is_empty() {
+            break;
+        }
+        runner
+            .act(GameAction::PassPriority)
+            .expect("resolve o gatilho");
+    }
+    let state = runner.state();
+    let power = state.objects[&bear].power.unwrap_or_default();
+    let untapped = !state.objects[&pony].tapped && !state.objects[&bear].tapped;
+    (power, untapped)
+}
+
+/// Control: no Food entered this turn, so only the +1/+1 applies and the
+/// attackers stay tapped.
+#[test]
+fn motivated_pony_without_food_only_pumps() {
+    assert_eq!(pony_attack(false), (3, false));
+}
+
+/// CR 611.2c: with a Food entered this turn, those attacking creatures untap
+/// and get an additional +2/+2 (2/2 → 5/5).
+#[test]
+fn motivated_pony_with_food_untaps_and_pumps_again() {
+    assert_eq!(pony_attack(true), (5, true));
 }

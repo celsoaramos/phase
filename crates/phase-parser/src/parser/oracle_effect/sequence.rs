@@ -4475,6 +4475,20 @@ fn starts_they_continuous_clause_lower(input: &str) -> OracleResult<'_, ()> {
         ),
         value((), preceded(tag("have "), parse_keyword_name)),
         value((), preceded(tag("lose "), parse_keyword_name)),
+        // CR 611.2c + CR 608.2c: "they get [an additional] +N/+M" is a P/T
+        // modification of the plural anaphor's population (Motivated Pony's
+        // "untap those creatures and they get an additional +2/+2"), never a
+        // noun-phrase continuation of the prior conjunct.
+        value(
+            (),
+            preceded(
+                tag("get "),
+                preceded(
+                    opt(tag("an additional ")),
+                    nom_primitives::parse_pt_modifier,
+                ),
+            ),
+        ),
     ))
     .parse(input)
 }
@@ -21070,6 +21084,28 @@ mod tests {
         );
     }
 
+    /// CR 611.2c + CR 608.2c: "they get [an additional] +N/+M" after a bare
+    /// " and " is its own P/T clause (Motivated Pony: "untap those creatures and
+    /// they get an additional +2/+2"); the pronoun alone is not a clause start.
+    #[test]
+    fn bare_and_clause_starts_on_they_get_pt() {
+        assert!(starts_bare_and_clause("they get +2/+2 until end of turn"));
+        assert!(starts_bare_and_clause(
+            "they get an additional +2/+2 until end of turn"
+        ));
+        assert!(!starts_bare_and_clause("they get a treasure token"));
+        let chunks = clause_texts(
+            "untap those creatures and they get an additional +2/+2 until end of turn",
+        );
+        assert_eq!(
+            chunks,
+            vec![
+                "untap those creatures".to_string(),
+                "they get an additional +2/+2 until end of turn".to_string(),
+            ]
+        );
+    }
+
     /// CR 608.2c: Anaphoric back-reference conjuncts. Nalia de'Arnise's third
     /// ability is the canonical exemplar — "put a +1/+1 counter on each
     /// creature you control and those creatures gain deathtouch until end of
@@ -21122,9 +21158,9 @@ mod tests {
     /// Formation / Overseer of Vault 76 ("put a +1/+1 counter on each [of
     /// those] creature[s] and they gain vigilance until end of turn") and the
     /// multi-keyword list form must all split so the conjunct reaches the
-    /// subject-predicate parser. The bare pronoun stays scoped to keyword
-    /// predicates; P/T `they get ...` forms can carry conditional riders that
-    /// need a separate condition-capable parser path.
+    /// subject-predicate parser. Besides keyword predicates, the bare pronoun
+    /// admits only a P/T modification directly after "get" (see
+    /// `bare_and_clause_starts_on_they_get_pt`).
     #[test]
     fn bare_and_clause_starts_on_they_anaphoric_continuous_subject() {
         assert!(starts_bare_and_clause(
@@ -21139,7 +21175,6 @@ mod tests {
         // must NOT split — e.g. "destroy target creature and they ..." never
         // occurs, but a non-continuous tail must stay un-split here.
         assert!(!starts_bare_and_clause("they attack this turn"));
-        assert!(!starts_bare_and_clause("they get +1/+1 until end of turn"));
         assert!(!starts_bare_and_clause("they lose 6 life"));
     }
 
