@@ -47,12 +47,12 @@ use crate::types::ability::{
     damage_replacement_source_slot_filter, effect_references_target_player,
     effect_stack_target_declaration_matching, payer_is_declared_target, AbilityCondition,
     AbilityDefinition, AbilityKind, AbilityUseTally, AdditionalCostOrigin, AttachCardinality,
-    AttachSelection, CastManaObjectScope, CastManaSpentMetric, CastVariantPaid, CoinFlipResult,
-    Comparator, ControllerRef, CostCategory, CountScope, DamageChannel, DieResultCount, DigSource,
-    Duration, Effect, EffectOutcomeSignal, FilterProp, GuessOutcome, LibraryPosition, ObjectScope,
-    ParsedCondition, PlayerScope, PtStat, PtValueScope, QuantityExpr, QuantityRef, SharedQuality,
-    SpentColor, StaticCondition, TargetChoiceTiming, TargetFilter, TargetSelectionMode, TypeFilter,
-    TypedFilter,
+    AttachSelection, AttackDefenderMatch, CastManaObjectScope, CastManaSpentMetric,
+    CastVariantPaid, CoinFlipResult, Comparator, ControllerRef, CostCategory, CountScope,
+    DamageChannel, DieResultCount, DigSource, Duration, Effect, EffectOutcomeSignal, FilterProp,
+    GuessOutcome, LibraryPosition, ObjectScope, ParsedCondition, PlayerScope, PtStat, PtValueScope,
+    QuantityExpr, QuantityRef, SharedQuality, SpentColor, StaticCondition, TargetChoiceTiming,
+    TargetFilter, TargetSelectionMode, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::{CounterMatch, CounterType};
@@ -10813,6 +10813,15 @@ fn parse_anaphoric_status_predicate(
         // CR 701.60b: suspected designation. CR 110.5: tapped status.
         value(FilterProp::Suspected, tag("suspected")),
         value(FilterProp::Tapped, tag("tapped")),
+        // CR 506.3: "attacking a battle" — the combat status whose attack
+        // target is a battle (Rampaging Geoderm). Any protector qualifies.
+        value(
+            FilterProp::Attacking {
+                scope: AttackDefenderMatch::Battle,
+                defender: None,
+            },
+            tag("attacking a battle"),
+        ),
     ))
     .parse(rest)?;
     Ok((rest, (subject, negated, prop)))
@@ -22197,6 +22206,31 @@ mod tests {
                     })
                 );
             }
+            other => panic!("expected TargetMatchesFilter, got {other:?}"),
+        }
+    }
+
+    /// CR 506.3 + CR 115.1: "it's attacking a battle" (Rampaging Geoderm) binds the
+    /// battle attack status to the chosen target; "a battle" is the attack-target
+    /// axis (`AttackDefenderMatch::Battle`), with no named protector.
+    #[test]
+    fn anaphoric_status_its_attacking_a_battle_targets_chosen_creature() {
+        let cond = try_nom_condition_as_ability_condition(
+            "it's attacking a battle",
+            &mut ParseContext::default(),
+        )
+        .expect("'it's attacking a battle' should parse");
+        match cond {
+            AbilityCondition::TargetMatchesFilter { filter, .. } => assert_eq!(
+                filter,
+                TargetFilter::Typed(TypedFilter {
+                    properties: vec![FilterProp::Attacking {
+                        scope: AttackDefenderMatch::Battle,
+                        defender: None,
+                    }],
+                    ..Default::default()
+                })
+            ),
             other => panic!("expected TargetMatchesFilter, got {other:?}"),
         }
     }

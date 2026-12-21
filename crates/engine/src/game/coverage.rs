@@ -999,6 +999,8 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 parts.push(match scope {
                     AttackDefenderMatch::DefendingSide => attacker.into(),
                     AttackDefenderMatch::DirectPlayer => format!("{attacker} directly"),
+                    // CR 506.3: the attack target is a battle.
+                    AttackDefenderMatch::Battle => format!("{attacker} a battle"),
                 });
             }
             FilterProp::Blocking => parts.push("blocking".into()),

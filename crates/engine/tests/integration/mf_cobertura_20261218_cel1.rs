@@ -15483,3 +15483,67 @@ fn nissa_steward_zero_leaves_a_creature_above_her_loyalty_in_the_library() {
         (Zone::Library, Some(4))
     );
 }
+
+const RAMPAGING_GEODERM: &str = "Trample, haste\nWhenever you attack, target attacking creature gets +1/+1 until end of turn. If it's attacking a battle, put a +1/+1 counter on it instead.";
+
+/// Rampaging Geoderm (3/3) attacks P1 or a Siege that P1 protects. Returns (its
+/// +1/+1 counters, its power) once the attack trigger has resolved.
+fn rampaging_geoderm(at_battle: bool) -> (u32, Option<i32>) {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::ChosenAttribute;
+    use engine::types::card_type::CoreType;
+    use engine::types::counter::CounterType;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let geoderm = s
+        .add_creature_from_oracle(P0, "Rampaging Geoderm", 3, 3, RAMPAGING_GEODERM)
+        .id();
+    let siege = s.add_creature(P0, "Cerco", 0, 0).id();
+    let mut runner = s.build();
+    {
+        let obj = runner.state_mut().objects.get_mut(&siege).unwrap();
+        obj.card_types.core_types = vec![CoreType::Battle];
+        obj.card_types.subtypes = vec!["Siege".to_string()];
+        obj.base_card_types = obj.card_types.clone();
+        obj.power = None;
+        obj.toughness = None;
+        obj.base_power = None;
+        obj.base_toughness = None;
+        obj.defense = Some(5);
+        obj.base_defense = Some(5);
+        obj.counters.insert(CounterType::Defense, 5);
+        obj.chosen_attributes.push(ChosenAttribute::Player(P1));
+    }
+    runner.advance_to_combat();
+    let target = if at_battle {
+        AttackTarget::Battle(siege)
+    } else {
+        AttackTarget::Player(P1)
+    };
+    runner
+        .declare_attackers(&[(geoderm, target)])
+        .expect("o Geoderm ataca");
+    drive_preferring(&mut runner, geoderm);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let obj = &runner.state().objects[&geoderm];
+    (
+        obj.counters
+            .get(&CounterType::Plus1Plus1)
+            .copied()
+            .unwrap_or(0),
+        obj.power,
+    )
+}
+
+/// CR 506.3 + CR 614.1a: attacking a battle, the +1/+1 counter replaces the
+/// until-end-of-turn pump — one counter, power 4.
+#[test]
+fn rampaging_geoderm_attacking_a_battle_gets_a_counter_instead() {
+    assert_eq!(rampaging_geoderm(true), (1, Some(4)));
+}
+
+/// Controle: attacking a player, it only gets +1/+1 until end of turn.
+#[test]
+fn rampaging_geoderm_attacking_a_player_gets_the_pump() {
+    assert_eq!(rampaging_geoderm(false), (0, Some(4)));
+}

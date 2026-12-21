@@ -25635,6 +25635,10 @@ pub enum AttackDefenderMatch {
     #[default]
     DefendingSide,
     DirectPlayer,
+    /// CR 506.3: the creature's attack target is a battle ("if it's attacking
+    /// a battle" — Rampaging Geoderm). A named `defender` is matched against
+    /// the defending player, the player who protects that battle (CR 506.2).
+    Battle,
 }
 
 impl AttackDefenderMatch {

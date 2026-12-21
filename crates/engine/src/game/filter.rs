@@ -24,13 +24,14 @@ use crate::types::ability::{
     filter_contains, filter_grammar_any, filter_prop_grammar_any, player_filter_grammar_any,
     quantity_expr_grammar_any, quantity_ref_grammar_any, rewrite_filter_prop, rewrite_filter_props,
     rewrite_player_filter_props, rewrite_quantity_expr_filter_props, AbilityCondition,
-    AttachmentKind, AttachmentReferent, AttackerBlockStatus, BlockPairDirection, CardTypeSetSource,
-    CastManaSpentMetric, ChoiceValue, ChosenAttribute, CombatRelation, CombatRelationSubject,
-    ContinuousModification, ControllerRef, CountScope, CrewRelation, FilterGrammarNode, FilterProp,
-    Parity, ParitySource, PlayerFilter, PtStat, PtValueScope, QuantityExpr, QuantityRef,
-    ReplacementDefinition, ResolvedAbility, SharedQuality, SharedQualityRelation, TargetFilter,
-    TargetRef, TypeFilter, TypedFilter,
+    AttachmentKind, AttachmentReferent, AttackDefenderMatch, AttackerBlockStatus,
+    BlockPairDirection, CardTypeSetSource, CastManaSpentMetric, ChoiceValue, ChosenAttribute,
+    CombatRelation, CombatRelationSubject, ContinuousModification, ControllerRef, CountScope,
+    CrewRelation, FilterGrammarNode, FilterProp, Parity, ParitySource, PlayerFilter, PtStat,
+    PtValueScope, QuantityExpr, QuantityRef, ReplacementDefinition, ResolvedAbility, SharedQuality,
+    SharedQualityRelation, TargetFilter, TargetRef, TypeFilter, TypedFilter,
 };
+use crate::types::attack_target::AttackTarget;
 use crate::types::card::CardFace;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::counter::CounterMatch;
@@ -13210,11 +13211,19 @@ fn matches_filter_prop(
                 .iter()
                 .filter(|attacker| attacker.object_id == object_id)
                 .any(|attacker| {
-                    let defending_player = if scope.is_defending_side() {
-                        Some(attacker.defending_player)
-                    } else {
-                        combat::active_attack_target(state, attacker)
-                            .and_then(|(target, _)| combat::attacked_player_for_target(target))
+                    let defending_player = match scope {
+                        AttackDefenderMatch::DefendingSide => Some(attacker.defending_player),
+                        AttackDefenderMatch::DirectPlayer => {
+                            combat::active_attack_target(state, attacker)
+                                .and_then(|(target, _)| combat::attacked_player_for_target(target))
+                        }
+                        // CR 506.3: only an attack on a battle qualifies; its
+                        // protector is the defending player (CR 506.2).
+                        AttackDefenderMatch::Battle => matches!(
+                            combat::active_attack_target(state, attacker),
+                            Some((AttackTarget::Battle(_), _))
+                        )
+                        .then_some(attacker.defending_player),
                     };
                     defending_player.is_some_and(|player| {
                         attacking_defender_matches(state, source, player, defender.as_ref())
@@ -14624,13 +14633,19 @@ fn zone_change_record_matches_property(
         // Live combat maps are cleared when an object leaves combat (CR 506.4),
         // so look-back filters must read the zone-change snapshot.
         FilterProp::Attacking { defender, scope } => {
-            let defending_player = if scope.is_defending_side() {
-                record.combat_status.defending_player
-            } else {
-                record
+            let defending_player = match scope {
+                AttackDefenderMatch::DefendingSide => record.combat_status.defending_player,
+                AttackDefenderMatch::DirectPlayer => record
                     .combat_status
                     .attack_target
-                    .and_then(combat::attacked_player_for_target)
+                    .and_then(combat::attacked_player_for_target),
+                // CR 506.3: the snapshot's attack target must be a battle.
+                AttackDefenderMatch::Battle => matches!(
+                    record.combat_status.attack_target,
+                    Some(AttackTarget::Battle(_))
+                )
+                .then_some(record.combat_status.defending_player)
+                .flatten(),
             };
             record.combat_status.attacking
                 && match defender {
