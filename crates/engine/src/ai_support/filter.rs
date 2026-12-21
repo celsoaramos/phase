@@ -1142,6 +1142,7 @@ fn filterprop_reads_only_candidate_fp(p: &FilterProp) -> bool {
         // predicate like the siblings here (POISON for memoization).
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn

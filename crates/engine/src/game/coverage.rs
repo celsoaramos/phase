@@ -1360,6 +1360,9 @@ fn fmt_typed_filter(tf: &TypedFilter) -> String {
                 from.map_or("any".into(), |zone| format!("{zone:?}")),
                 to.map_or("any".into(), |zone| format!("{zone:?}"))
             )),
+            FilterProp::CardActionThisTurn { action } => {
+                parts.push(format!("{action:?} this turn").to_lowercase())
+            }
             FilterProp::AttackedThisTurn { defender } => match defender {
                 None => parts.push("attacked this turn".into()),
                 Some(ControllerRef::You) => parts.push("attacked you this turn".into()),

@@ -915,6 +915,7 @@ impl EventObjectSnapshot {
             | FilterProp::BlockedThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::ZoneChangedThisTurn { .. }
+            | FilterProp::CardActionThisTurn { .. }
             | FilterProp::CountersPutOnThisTurn { .. } => Supported,
 
             // ---- embedded tracked-set membership ----

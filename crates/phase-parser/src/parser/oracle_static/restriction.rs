@@ -2824,6 +2824,11 @@ pub(crate) fn try_parse_graveyard_cast_permission(
     };
 
     let (filter, self_ref_permission) = parse_graveyard_permission_filter(&cleaned);
+    // CR 202.3: a mana value bound printed after the zone ("… from your
+    // graveyard with mana value less than or equal to …" — Arcade Gannon)
+    // narrows the same card selection a bound before the zone does.
+    let (trailing, trailing_mana_value) = split_trailing_mana_value_bound(trailing);
+    let filter = inject_filter_props(filter, trailing_mana_value.into_iter().collect());
 
     // CR 607.1 + CR 122.1 + CR 614.1c + CR 614.1d: peel the linked "if you cast
     // a spell this way, that <permanent> enters with a [counter] counter on it"
@@ -3115,6 +3120,26 @@ fn read_graveyard_pool_qualifier(after: &str) -> GraveyardPoolQualifier {
 /// CR 604.2: AND-combine extra properties onto a permission's `affected`
 /// filter, keeping the `Typed`-in-place / `And`-wrap shape so a `Typed` filter
 /// stays a `Typed` filter.
+/// CR 202.3: peel a leading " with mana value …" bound off a graveyard
+/// permission's trailing text, through the shared mana value suffix grammar
+/// (`parse_mana_value_suffix`). Text without one is returned unchanged.
+#[inline(never)]
+fn split_trailing_mana_value_bound(trailing: &str) -> (&str, Option<FilterProp>) {
+    let Ok((after_space, _)) = tag::<_, _, OracleError<'_>>(" ").parse(trailing) else {
+        return (trailing, None);
+    };
+    if tag::<_, _, OracleError<'_>>("with mana value ")
+        .parse(after_space)
+        .is_err()
+    {
+        return (trailing, None);
+    }
+    match parse_mana_value_suffix(after_space, &mut ParseContext::default()) {
+        Some((prop, consumed)) => (&after_space[consumed..], Some(prop)),
+        None => (trailing, None),
+    }
+}
+
 fn inject_filter_props(filter: TargetFilter, props: Vec<FilterProp>) -> TargetFilter {
     if props.is_empty() {
         return filter;
@@ -4449,6 +4474,7 @@ pub(crate) fn try_parse_counter_linked_exile_play_permission(
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn

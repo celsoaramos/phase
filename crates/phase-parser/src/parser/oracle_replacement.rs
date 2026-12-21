@@ -1240,6 +1240,7 @@ fn parse_search_found_replacement(original: &str, lower: &str) -> Option<Replace
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             },
             target: parsed.play_permission.target,
             grantee: parsed.play_permission.grantee,
@@ -41856,6 +41857,7 @@ mod opposition_agent_parser_tests {
                     cast_cost_modifier: None,
                     alt_ability_cost: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     ..
                 },
                 target: TargetFilter::ParentTarget,
