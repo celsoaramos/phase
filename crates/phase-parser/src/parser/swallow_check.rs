@@ -1578,6 +1578,22 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
             || lose_effect
                 .as_ref()
                 .is_some_and(|def| def_tree_has_optional(def)),
+        // CR 701.38a: a vote's outcomes are nested defs; "you may choose new
+        // targets for the copy" on an outcome (Split Decision's duplication)
+        // lives in that choice's `per_choice_effect` slot, or in an object
+        // vote's `outcome_template`.
+        Effect::Vote {
+            per_choice_effect,
+            subject,
+            ..
+        } => {
+            per_choice_effect.iter().any(|def| def_tree_has_optional(def))
+                || matches!(
+                    subject,
+                    VoteSubject::Objects { outcome_template, .. }
+                        if def_tree_has_optional(outcome_template)
+                )
+        }
         _ => false,
     }
 }

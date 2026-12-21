@@ -479,7 +479,7 @@ fn resolve_per_choice_outcomes(
             // slot is bound to a `QuantityRef::VoteCount`, so it resolves as
             // ONE aggregate event; repeating it per ballot would multiply the
             // tally by itself.
-            let chain = build_resolved_from_def_with_chain_root(
+            let chain = build_vote_outcome(
                 &template,
                 source_id,
                 controller,
@@ -612,7 +612,7 @@ fn resolve_top_votes_tally(
                 // Named vote: `per_choice_effect` is populated.
                 None => {
                     if let Some(winning_effect) = per_choice_effect.get(winner as usize) {
-                        let chain = build_resolved_from_def_with_chain_root(
+                        let chain = build_vote_outcome(
                             winning_effect,
                             source_id,
                             controller,
@@ -658,7 +658,7 @@ fn resolve_top_votes_tally(
                         // Named vote: `per_choice_effect` is populated.
                         None => {
                             if let Some(winning_effect) = per_choice_effect.get(idx) {
-                                let chain = build_resolved_from_def_with_chain_root(
+                                let chain = build_vote_outcome(
                                     winning_effect,
                                     source_id,
                                     controller,
@@ -764,6 +764,33 @@ fn title_case_word(s: &str) -> String {
     }
 }
 
+/// CR 608.2c + CR 115.1: a named vote's outcome is an instruction of the
+/// ability that held the vote, so an outcome that names that ability's target
+/// ("counter the spell", Split Decision) reads the target the spell declared:
+/// the chain-root targets the tally carries, as a die-roll branch reads the
+/// rolling ability's targets. An outcome that declares its own target, or that
+/// chooses its object while it resolves, keeps its own binding.
+fn build_vote_outcome(
+    def: &AbilityDefinition,
+    source_id: ObjectId,
+    controller: PlayerId,
+    chain_root_targets: Vec<TargetRef>,
+) -> ResolvedAbility {
+    let mut outcome = build_resolved_from_def_with_chain_root(
+        def,
+        source_id,
+        controller,
+        chain_root_targets.clone(),
+    );
+    if outcome.targets.is_empty()
+        && !crate::game::ability_utils::node_has_stack_target_declaration(&outcome)
+        && !super::awaits_resolution_object_choice(&outcome)
+    {
+        outcome.set_unpinned_targets(chain_root_targets);
+    }
+    outcome
+}
+
 /// Build a `ResolvedAbility` for a single per-ballot vote body, binding
 /// `scoped_player` to the voter so that `ZoneOwner::ScopedPlayer` resolves
 /// to the correct player's permanents.
@@ -774,12 +801,8 @@ fn build_per_ballot_ability(
     controller: PlayerId,
     chain_root_targets: &[TargetRef],
 ) -> ResolvedAbility {
-    let mut ability = build_resolved_from_def_with_chain_root(
-        template,
-        source_id,
-        controller,
-        chain_root_targets.to_vec(),
-    );
+    let mut ability =
+        build_vote_outcome(template, source_id, controller, chain_root_targets.to_vec());
     ability.scoped_player = Some(voter);
     ability.original_controller = Some(controller);
     ability

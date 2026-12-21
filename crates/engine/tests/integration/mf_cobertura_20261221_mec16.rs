@@ -48,6 +48,13 @@ fn cast_and_vote(
                     choice: choice.to_string(),
                 }
             }
+            // CR 601.2c: each target slot takes its first legal target.
+            WaitingFor::TargetSelection { target_slots, .. } => GameAction::SelectTargets {
+                targets: target_slots
+                    .iter()
+                    .filter_map(|slot| slot.legal_targets.first().cloned())
+                    .collect(),
+            },
             // CR 701.23a: a search finds every card it can.
             WaitingFor::SearchChoice { cards, count, .. } => GameAction::SelectCards {
                 cards: cards.iter().take(*count).copied().collect(),
@@ -174,5 +181,54 @@ fn travel_through_caradhras() {
             old_card: Zone::Hand,
             travel: Zone::Exile,
         }
+    );
+}
+
+const SPLIT_DECISION: &str = "Will of the council \u{2014} Choose target instant or sorcery spell. Starting with you, each player votes for denial or duplication. If denial gets more votes, counter the spell. If duplication gets more votes or the vote is tied, copy the spell. You may choose new targets for the copy.";
+
+/// P0 casts a "You gain 3 life." instant, then Split Decision targeting it;
+/// P0 and P1 vote. Returns P0's life and the zone of the life-gain spell.
+fn cast_split_decision(p0_vote: &str, p1_vote: &str) -> (i32, Zone) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let salve = sc
+        .add_spell_to_hand_from_oracle(P0, "Healing Salve", true, "You gain 3 life.")
+        .with_mana_cost(free())
+        .id();
+    let split = sc
+        .add_spell_to_hand_from_oracle(P0, "Split Decision", true, SPLIT_DECISION)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&salve].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: salve,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the life-gain spell is cast");
+    cast_and_vote(&mut runner, split, &[(P0, p0_vote), (P1, p1_vote)]);
+    let state = runner.state();
+    (state.players[0].life, state.objects[&salve].zone)
+}
+
+/// CR 701.38a + CR 701.6a + CR 707.10: "If denial gets more votes, counter the
+/// spell. If duplication gets more votes or the vote is tied, copy the spell."
+/// Two denial votes counter the targeted spell; a tied vote copies it, so the
+/// life gain happens twice.
+#[test]
+fn split_decision() {
+    assert_eq!(
+        cast_split_decision("denial", "denial"),
+        (20, Zone::Graveyard)
+    );
+    // Control: a tie copies the spell — the copy and the original each gain 3.
+    assert_eq!(
+        cast_split_decision("denial", "duplication"),
+        (26, Zone::Graveyard)
     );
 }

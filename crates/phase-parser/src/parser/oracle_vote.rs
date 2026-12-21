@@ -66,6 +66,35 @@ pub(crate) fn parse_vote_block_ir(
     kind: AbilityKind,
     ctx: &ParseContext,
 ) -> Option<VoteIr> {
+    match parse_vote_target_preamble(text) {
+        Some((rest, target)) => parse_vote_block_body_ir(rest, kind, ctx)
+            .map(|vote| vote.with_target_preamble(target).with_source(text)),
+        None => parse_vote_block_body_ir(text, kind, ctx),
+    }
+}
+
+/// CR 115.1 + CR 601.2c: a "Choose target <spell or ability>." sentence ahead
+/// of the vote opener (Split Decision: "Choose target instant or sorcery
+/// spell. Starting with you, each player votes for denial or duplication.").
+/// The target is chosen as the spell is cast, and the vote's outcomes refer
+/// back to it ("counter the spell", "copy the spell"). Returns the text after
+/// the sentence and the target.
+#[inline(never)]
+fn parse_vote_target_preamble(text: &str) -> Option<(&str, TargetFilter)> {
+    tag_no_case::<_, _, OracleError<'_>>("choose target ")
+        .parse(text)
+        .ok()?;
+    let (sentence, rest) = read_sentence(text);
+    // The effect parser owns "Choose target <object>" (stack spells via the
+    // spell-type restriction, abilities via the stack-object disjunction).
+    match super::oracle_effect::parse_effect(sentence) {
+        Effect::TargetOnly { target } => Some((rest, target)),
+        _ => None,
+    }
+}
+
+/// [`parse_vote_block_ir`] over the text from the vote opener on.
+fn parse_vote_block_body_ir(text: &str, kind: AbilityKind, ctx: &ParseContext) -> Option<VoteIr> {
     // Case-insensitive nom tags (`tag_no_case`) match directly against the
     // original-case input, so the entire vote-detection pipeline operates on
     // `text` without an upfront `to_lowercase()` allocation. On the failure
@@ -3084,6 +3113,44 @@ mod tests {
             &*per_choice_effect[1].effect,
             Effect::GainLife { .. }
         ));
+    }
+
+    /// CR 115.1 + CR 601.2c + CR 701.38a: a "Choose target <spell>." sentence
+    /// ahead of the opener becomes a `TargetOnly` root the vote hangs from, so
+    /// "counter the spell" resolves against that target. Without the vote
+    /// opener after it, the preamble is not a vote.
+    #[test]
+    fn target_preamble_roots_the_vote() {
+        let text = "Choose target instant or sorcery spell. Starting with you, each player \
+                    votes for denial or duplication. If denial gets more votes, counter the \
+                    spell. If duplication gets more votes or the vote is tied, draw a card.";
+        let def = parse_vote_block(text, AbilityKind::Spell).expect("preamble vote parses");
+        let Effect::TargetOnly { target } = &*def.effect else {
+            panic!("expected TargetOnly root, got {:?}", def.effect);
+        };
+        assert!(!matches!(target, TargetFilter::Any), "a typed stack target");
+        let vote = def
+            .sub_ability
+            .as_deref()
+            .expect("the vote hangs from the target");
+        let Effect::Vote {
+            per_choice_effect, ..
+        } = &*vote.effect
+        else {
+            panic!("expected Vote, got {:?}", vote.effect);
+        };
+        assert!(matches!(
+            &*per_choice_effect[0].effect,
+            Effect::Counter {
+                target: TargetFilter::ParentTarget,
+                ..
+            }
+        ));
+        assert!(parse_vote_block(
+            "Choose target instant or sorcery spell. Draw a card.",
+            AbilityKind::Spell
+        )
+        .is_none());
     }
 
     /// CR 701.38b: a named choice is read whole, so multi-word choices fill
