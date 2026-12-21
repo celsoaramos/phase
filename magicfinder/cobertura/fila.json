@@ -2618,10 +2618,10 @@
   },
   {
    "carta": "Shaman's Trance",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 364,
-   "motivo": "a primeira frase já funciona (proibição de jogar do cemitério para os oponentes), mas \"you may play lands and cast spells from other players' graveyards this turn as though those cards were in your graveyard\" não é parseada (\"play lands\" vira Unimplemented e o CastFromZone sai restrito ao próprio cemitério). Além disso, \"as though those cards were in your graveyard\" exige que flashback/escape/retrace funcionem a partir de cemitérios alheios, e o scan de palavras-chave de conjurar do cemitério do engine (casting.rs) só percorre o cemitério do próprio jogador.",
-   "branch": "card/mf-cobertura-20261219-cel9"
+   "motivo": "\"You may play lands and cast spells from other players' graveyards this turn as though those cards were in your graveyard\" vira permissão de jogar terreno e conjurar mágica dos cemitérios dos outros jogadores até o fim do turno (CR 601.3 + CR 404.1) (teste: depois do Trance, P0 joga o terreno e conjura o feitiço que estão no cemitério de P1, e o feitiço volta ao cemitério do dono; o próprio cemitério de P0 não abre, e sem o Trance o cemitério de P1 segue fechado).",
+   "branch": "card/mf-cobertura-20261221-cel18"
   },
   {
    "carta": "Serene Sunset",
@@ -2835,10 +2835,10 @@
   },
   {
    "carta": "Circle of the Moon Druid",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 399,
-   "motivo": "o trecho \"Bear Form — During your turn, ~ is a Bear with base power and toughness 4/2\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Bear Form — During your turn, this creature is a Bear with base power and toughness 4/2\" é lida apesar do rótulo, e virar Urso substitui os outros tipos de criatura (CR 205.1a) (teste: no turno do controlador é um Urso 4/2 só com o tipo Bear; no turno do oponente segue 2/4 Human Elf Druid).",
+   "branch": "card/mf-cobertura-20261221-cel18"
   },
   {
    "carta": "Hinata, Dawn-Crowned",
@@ -2940,10 +2940,10 @@
   },
   {
    "carta": "Happily Ever After",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 416,
-   "motivo": "o trecho \"there are six or more card types among permanents you control and/or cards in your…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a condição \"if there are five colors among permanents you control, there are six or more card types among permanents you control and/or cards in your graveyard, and your life total is greater than or equal to your starting life total\" vira a conjunção das três condições (CR 104.2b) (teste: com as cinco cores, seis tipos de card entre permanentes e cemitério e vida inicial, o jogador vence na manutenção; com só cinco tipos, não vence).",
+   "branch": "card/mf-cobertura-20261221-cel18"
   },
   {
    "carta": "Sahir, Visitor in Darkness",
