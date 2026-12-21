@@ -5208,6 +5208,7 @@ fn quantity_ref_reads_zone(qty: &QuantityRef, zone: Zone) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::TrackedSetSize
@@ -5517,6 +5518,7 @@ fn quantity_ref_reads_life(qty: &QuantityRef) -> bool {
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }

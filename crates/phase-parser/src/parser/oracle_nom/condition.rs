@@ -760,6 +760,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         // damage-history arms require a damage predicate), so the placement is
         // order-independent.
         parse_source_attacked_this_turn,
+        // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
+        parse_source_devoured,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -11837,6 +11839,30 @@ fn parse_no_card_played_from_zone_this_turn(input: &str) -> OracleResult<'_, Sta
 /// Affirmative twin of [`parse_source_didnt_this_turn`] (turn-scoped history
 /// ledger, hence the event-history group). Turn-scoped only; "this combat" is
 /// intentionally not accepted (no combat-scoped tracking).
+/// CR 702.82b: "<self> devoured a <quality>" — the source sacrificed at least
+/// one such permanent to its devour ability as it entered ("has flying and
+/// trample if it devoured a creature", Hellkite Hatchling). "It devoured" names
+/// only the devouring permanent, so a bare "it" is the source. Reads the
+/// source's devour records, which last while it stays on the battlefield.
+fn parse_source_devoured(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
+    let (rest, filter) = preceded(
+        (tag("devoured "), alt((tag("an "), tag("a ")))),
+        parse_type_phrase_nonempty,
+    )
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::Devoured { filter },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
 fn parse_source_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_explicit_self_source_subject(input)?;
     let (rest, filter) = terminated(
@@ -25006,6 +25032,35 @@ mod tests {
     /// self-subject in the shared vocabulary. `rest == ""` proves the arm is
     /// placement-independent — no earlier arm in `parse_inner_condition` claims
     /// a prefix of the phrase.
+    /// CR 702.82b: "<self> devoured a <quality>" is a record count of at least
+    /// one, for every self subject and for the bare "it" (only the devourer
+    /// can have devoured).
+    #[test]
+    fn source_devoured_a_quality_counts_the_devour_records() {
+        for phrase in [
+            "~ devoured a creature",
+            "this creature devoured a creature",
+            "it devoured a creature",
+        ] {
+            let (rest, c) = parse_inner_condition(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} must parse: {e:?}"));
+            assert_eq!(rest, "", "{phrase:?}");
+            assert!(
+                matches!(
+                    &c,
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::Devoured { .. }
+                        },
+                        comparator: Comparator::GE,
+                        rhs: QuantityExpr::Fixed { value: 1 },
+                    }
+                ),
+                "{phrase:?} -> {c:?}"
+            );
+        }
+    }
+
     #[test]
     fn source_attacked_this_turn_matches_source_with_history_filter() {
         let expected = StaticCondition::SourceMatchesFilter {

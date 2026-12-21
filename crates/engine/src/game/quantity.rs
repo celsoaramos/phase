@@ -2699,6 +2699,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(_)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -3070,6 +3071,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -3361,6 +3363,9 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
         QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
+        // CR 702.82b + CR 400.7: the devour records are sacrifice-time
+        // snapshots, so no live characteristic is read.
+        QuantityRef::Devoured { .. } => CharacteristicKinds::EMPTY,
         // CR 202.3 + CR 115.1: mana value of the object chosen for this ref's own
         // target slot, whose candidates are `filter`.
         QuantityRef::TargetObjectManaValue { filter } => CharacteristicKinds::MANA_COST
@@ -3718,6 +3723,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -6509,6 +6515,38 @@ fn resolve_ref(
                     .count();
                 i32::try_from(count).unwrap_or(i32::MAX)
             })
+        }
+        // CR 702.82b + CR 400.7: "<quality> it devoured" counts the source's
+        // devour records — the sacrifice-time snapshot of each permanent it
+        // sacrificed to its devour ability as it entered — matching `filter`
+        // as those permanents last existed on the battlefield, so a devoured
+        // token or a since-changed card counts by what it was. The records live
+        // on the source; a triggered ability whose source has since left reads
+        // the trigger-time snapshot of it instead.
+        QuantityRef::Devoured { ref filter } => {
+            let records = match ctx.trigger_source.as_ref() {
+                Some(context) if !context.identity.reference.is_current(state) => {
+                    context.lki.chosen_attributes.as_slice()
+                }
+                _ => state
+                    .objects
+                    .get(&ctx.source)
+                    .map_or(&[][..], |object| object.chosen_attributes.as_slice()),
+            };
+            usize_to_i32_saturating(
+                records
+                    .iter()
+                    .filter(|attribute| {
+                        matches!(
+                            attribute,
+                            crate::types::ability::ChosenAttribute::Devoured(record)
+                                if matches_target_filter_on_zone_change_record(
+                                    state, record, filter, &filter_ctx,
+                                )
+                        )
+                    })
+                    .count(),
+            )
         }
         // Aggregate over objects matching `filter` in its zone; id population
         // delegated to `object_count_matching_ids` (single source of truth for

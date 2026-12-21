@@ -81772,6 +81772,7 @@ fn assimilate_a_permanent_gains_control_and_records_it() {
         Effect::RememberCard {
             target: TargetFilter::ParentTarget,
             retention: crate::types::ability::RememberRetention::Accumulate,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         }
     ));
 }
@@ -91508,6 +91509,7 @@ fn zenos_trigger_one_pump_lowers_to_the_choice_chain() {
                 id: TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
         "the pick must be persisted via the chain's tracked-set sentinel (CR 608.2c)"
     );

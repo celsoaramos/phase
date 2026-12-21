@@ -20439,6 +20439,7 @@ fn quantity_ref_reads_chain_local_result(reference: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
@@ -30643,6 +30644,7 @@ fn parent_population_amount_is_plain(amount: &QuantityExpr) -> bool {
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(..)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }

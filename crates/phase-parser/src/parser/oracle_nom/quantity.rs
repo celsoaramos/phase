@@ -2885,6 +2885,8 @@ fn parse_number_of_inner(input: &str) -> OracleResult<'_, QuantityRef> {
         alt((
             parse_distinct_named_objects,
             parse_distinct_quality_among_objects,
+            // CR 702.82b: "the number of <quality> it devoured" (Voracious Dragon).
+            parse_devoured_population,
         )),
         // CR 122.1: "[kind] counters <possessor>" must be tried BEFORE the
         // generic type-filter arm so the typed player-counter ref wins over a
@@ -7114,6 +7116,23 @@ fn parse_for_each_dilemma_faced_this_turn(input: &str) -> OracleResult<'_, Quant
     .parse(input)
 }
 
+/// CR 702.82b + CR 400.7: "<quality> it devoured" — the permanents of that
+/// quality the source sacrificed to its devour ability as it entered
+/// ("for each creature it devoured", Skullmulcher; "the number of Goblins it
+/// devoured", Voracious Dragon). A record-backed count, not a live population:
+/// the devoured permanents are gone, so they are read as they last existed.
+fn parse_devoured_population(input: &str) -> OracleResult<'_, QuantityRef> {
+    let (filter, remainder) = parse_type_phrase_folding(input);
+    if !quantity_filter_has_meaningful_content(&filter) {
+        return Err(nom::Err::Error(nom::error::Error::new(
+            input,
+            nom::error::ErrorKind::Fail,
+        )));
+    }
+    let (rest, _) = tag(" it devoured").parse(remainder)?;
+    Ok((rest, QuantityRef::Devoured { filter }))
+}
+
 /// Parse "for each differently named <type>" patterns.
 /// Used for patterns like "for each differently named dungeon you've completed".
 /// CR 201.2: Distinct-by-name population count.
@@ -7773,8 +7792,11 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
             )),
             parse_for_each_attached_to_source,
             // CR 201.2: "for each differently named <type>" — distinct-by-name
-            // iteration. Must precede generic type-filter arm.
-            parse_for_each_differently_named,
+            // iteration. Must precede generic type-filter arm. CR 702.82b: "for
+            // each <quality> it devoured" (Skullmulcher, Tar Fiend) likewise
+            // precedes it, so the bare type word does not commit to a live
+            // population count. Nested to stay within nom's tuple arity.
+            alt((parse_for_each_differently_named, parse_devoured_population)),
             // CR 201.2 + CR 603.4: "for each different <power|mana value> among <type>"
             // — distinct-by-quality count (Golden Ratio, Lunar Insight, Sudden
             // Insight). Must precede the generic type-filter arm so the "different
@@ -17971,6 +17993,30 @@ mod tests {
     #[test]
     fn parse_equal_to_sum_rejects_single_quantity() {
         assert!(parse_equal_to_sum("the number of creatures you control").is_err());
+    }
+
+    /// CR 702.82b: "<quality> it devoured" reads the source's devour records,
+    /// from both the "for each" and the "the number of" heads, and keeps the
+    /// quality as its filter.
+    #[test]
+    fn devoured_population_reads_the_devour_records() {
+        let devoured = |q: QuantityRef| match q {
+            QuantityRef::Devoured {
+                filter: TargetFilter::Typed(typed),
+            } => typed,
+            other => panic!("expected Devoured, got {other:?}"),
+        };
+        let (rest, q) = parse_for_each_clause_ref("creature it devoured").unwrap();
+        assert_eq!(rest, "");
+        assert!(devoured(q)
+            .type_filters
+            .contains(&crate::types::ability::TypeFilter::Creature));
+        let (rest, q) = parse_quantity_ref("the number of goblins it devoured").unwrap();
+        assert_eq!(rest, "");
+        assert!(format!("{:?}", devoured(q)).contains("Goblin"));
+        // A live population without the relative clause stays a live count.
+        let (_, q) = parse_for_each_clause_ref("creature you control").unwrap();
+        assert!(!matches!(q, QuantityRef::Devoured { .. }));
     }
 
     /// Test parse_for_each_differently_named for distinct-by-name iteration.

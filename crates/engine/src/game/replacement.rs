@@ -13908,6 +13908,7 @@ pub(super) fn current_self_enter_replacement_modifiers(
                     | ChosenAttribute::Counter(_)
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
+                    | ChosenAttribute::Devoured(_)
                     | ChosenAttribute::NotedManaSpent(_) => None,
                 })
         }) {

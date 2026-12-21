@@ -21254,6 +21254,7 @@ fn lower_imperative_family_clause(ast: ImperativeFamilyAst) -> ParsedEffectClaus
                     Effect::RememberCard {
                         target: TargetFilter::ParentTarget,
                         retention: crate::types::ability::RememberRetention::Accumulate,
+                        remembered_as: crate::types::ability::RememberedAs::Chosen,
                     },
                 );
                 // CR 611.2a: the retype has no stated duration, so it lasts for the

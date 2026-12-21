@@ -9554,6 +9554,20 @@ pub fn synthesize_devour(face: &mut CardFace) {
             }
         };
 
+        // CR 702.82b: "it devoured" means sacrificed as a result of its devour
+        // ability as it entered, so the permanents the sacrifice took are filed
+        // on this permanent for "each creature it devoured" readers.
+        let record_devoured = AbilityDefinition::new(
+            AbilityKind::Spell,
+            Effect::RememberCard {
+                target: TargetFilter::TrackedSet {
+                    id: crate::types::identifiers::TrackedSetId(0),
+                },
+                retention: crate::types::ability::RememberRetention::Accumulate,
+                remembered_as: crate::types::ability::RememberedAs::Devoured,
+            },
+        );
+
         let put_counters = AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::PutCounter {
@@ -9561,7 +9575,8 @@ pub fn synthesize_devour(face: &mut CardFace) {
                 count: counter_count,
                 target: TargetFilter::SelfRef,
             },
-        );
+        )
+        .sub_ability(record_devoured);
 
         // CR 702.82a / CR 702.82c: "you may sacrifice any number of [quality]
         // permanents" — a ranged `UpTo` choice bounded by the controller's

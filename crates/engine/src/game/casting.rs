@@ -39425,6 +39425,7 @@ fn quantity_ref_reads_target_object(qty: &QuantityRef, read: TargetRead) -> bool
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -43106,6 +43107,7 @@ fn cant_cast_filter_matches_for(
             | ChosenAttribute::Counter(_)
             | ChosenAttribute::Direction(_)
             | ChosenAttribute::CopiableSnapshot(_)
+            | ChosenAttribute::Devoured(_)
             | ChosenAttribute::NotedManaSpent(_) => false,
         }),
         // Everything else — including IsChosenColor / IsChosenCardType properties —

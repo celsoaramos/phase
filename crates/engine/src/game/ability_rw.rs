@@ -2408,6 +2408,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::DistinctCardTypes { .. }
@@ -7545,7 +7546,8 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         QuantityRef::Variable { name: _ }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
-        | QuantityRef::CrewHistoryCount { .. } => RwProfile::empty(),
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. } => RwProfile::empty(),
         // `binding` selects which announced choice the count reads; the zone
         // membership profile is unchanged.
         QuantityRef::TargetZoneCardCount { zone: _, scope: _, binding: _ } => reads_zone_membership(),

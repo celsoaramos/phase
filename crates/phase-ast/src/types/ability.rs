@@ -11233,6 +11233,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -12043,6 +12044,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -14748,6 +14750,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
@@ -15865,6 +15868,15 @@ pub enum QuantityRef {
     /// crewer that has since left the battlefield still counts, which a live
     /// `ObjectCount` over `FilterProp::CrewedThisTurn` cannot do.
     CrewHistoryCount { relation: CrewRelation },
+    /// CR 702.82b + CR 400.7: how many objects matching `filter` the source
+    /// devoured ("draw a card for each creature it devoured", Skullmulcher;
+    /// "the number of Goblins it devoured", Voracious Dragon). "It devoured"
+    /// means sacrificed as a result of its devour ability as it entered, so the
+    /// count reads the devour records the source keeps
+    /// (`ChosenAttribute::Devoured`), each the sacrifice-time snapshot of one
+    /// devoured permanent: the filter is matched against the permanent as it
+    /// last existed on the battlefield, and a devoured token still counts.
+    Devoured { filter: TargetFilter },
     /// CR 202.3: Aggregate query (max/min/sum) over a property of objects in the
     /// zones the `filter` declares (battlefield by default; e.g. an `InZone`
     /// graveyard filter aggregates over the graveyard). The resolver scans
@@ -16809,6 +16821,7 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -16909,6 +16922,7 @@ impl QuantityRef {
             | QuantityRef::CountersOnObjects { filter, .. }
             | QuantityRef::ControlledByEachPlayer { filter, .. }
             | QuantityRef::EnteredThisTurn { filter }
+            | QuantityRef::Devoured { filter }
             | QuantityRef::SacrificedThisTurn { filter, .. }
             | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
             | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -17096,6 +17110,7 @@ impl QuantityRef {
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
             | QuantityRef::CrewHistoryCount { .. }
+            | QuantityRef::Devoured { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18030,6 +18045,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -24090,6 +24106,29 @@ impl LibraryPosition {
     }
 }
 
+/// CR 607.1 + CR 702.82b: what an [`Effect::RememberCard`] record files the
+/// named objects as on its source.
+///
+/// - `Chosen`: the object a linked choice picked (`ChosenAttribute::Card`, an
+///   incarnation pin) — Koh's "the last chosen card", the Borg assimilated.
+/// - `Devoured`: a permanent sacrificed as a result of the source's devour
+///   ability as it entered (`ChosenAttribute::Devoured`, the sacrifice-time
+///   snapshot), read by `QuantityRef::Devoured` ("each creature it devoured").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type")]
+pub enum RememberedAs {
+    #[default]
+    Chosen,
+    Devoured,
+}
+
+impl RememberedAs {
+    /// Serde skip-helper: `Chosen` is the default and is omitted from JSON.
+    pub fn is_chosen(&self) -> bool {
+        matches!(self, Self::Chosen)
+    }
+}
+
 /// How [`Effect::RememberCard`] combines a new record with the source's earlier
 /// `ChosenAttribute::Card` records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -28998,6 +29037,9 @@ pub enum Effect {
         target: TargetFilter,
         #[serde(default, skip_serializing_if = "RememberRetention::is_replace")]
         retention: RememberRetention,
+        /// CR 607.1 + CR 702.82b: what the record files the objects as.
+        #[serde(default, skip_serializing_if = "RememberedAs::is_chosen")]
+        remembered_as: RememberedAs,
     },
     /// CR 106.1b + CR 602.2b + CR 608.2c: Record the mana type(s) spent to pay
     /// this resolving ability's OWN activation cost onto its source as
@@ -32259,6 +32301,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
         | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }

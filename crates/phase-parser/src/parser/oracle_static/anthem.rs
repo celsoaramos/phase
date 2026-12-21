@@ -1205,6 +1205,28 @@ pub(crate) fn parse_continuous_gets_has(
         }
     }
 
+    // CR 611.3a: a trailing " if <condition>" gate reads like the " as long as "
+    // form above: the modification applies while the condition holds (Hellkite
+    // Hatchling: "has flying and trample if it devoured a creature"). Peeled only
+    // outside a quoted granted ability and only when the condition parses typed,
+    // so an "if" that belongs to the modification's own text stays with it.
+    if let Some((before_cond, after_cond)) = tp.split_around_outside_quotes(" if ") {
+        let condition_text = after_cond.original.trim().trim_end_matches('.');
+        if let Some(condition) =
+            parse_affected_scoped_static_condition(condition_text, Some(&affected), subject)
+        {
+            if let Some(mut def) = parse_continuous_gets_has(
+                before_cond.original,
+                affected.clone(),
+                description,
+                subject,
+            ) {
+                def.condition = Some(condition);
+                return Some(def);
+            }
+        }
+    }
+
     // CR 613.4c: Handle repeated dynamic pump terms — "gets +N/+M for each X and
     // +P/+Q for each Y" (Eidolon of Countless Battles) — where each term scales
     // by its own count. Either term may also use "for every". Try this before the single-count path so the second

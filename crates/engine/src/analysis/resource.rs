@@ -19148,6 +19148,7 @@ mod tests {
             Effect::RememberCard {
                 target: TargetFilter::SelfRef,
                 retention: crate::types::ability::RememberRetention::Replace,
+                remembered_as: crate::types::ability::RememberedAs::Chosen,
             },
         );
         {

@@ -50112,6 +50112,11 @@ impl GameState {
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
                     | ChosenAttribute::NotedManaSpent(_) => {}
+                    // CR 400.7: a devour record pins the devoured permanent's
+                    // departing incarnation, ranked with the other pins.
+                    ChosenAttribute::Devoured(record) => {
+                        record_incarnations(record, f, &mut |_, _| {});
+                    }
                 }
             }
         }

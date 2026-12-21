@@ -2769,6 +2769,7 @@ pub(super) fn append_remember_card_to_standalone_exiled_choice(def: &mut Ability
                 id: crate::types::identifiers::TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
     )));
 }
@@ -2800,6 +2801,7 @@ pub(super) fn ensure_remember_card_after_object_choice(def: &mut AbilityDefiniti
                 id: crate::types::identifiers::TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
     );
     remember.sub_ability = Some(old_sub);

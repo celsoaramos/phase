@@ -11571,3 +11571,220 @@ fn luxurious_locomotive_counts_a_crewer_that_left_the_battlefield() {
 fn luxurious_locomotive_makes_one_treasure_for_one_crewer() {
     assert_eq!(luxurious_locomotive(1, false), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Devorar (CR 702.82b): "it devoured" são as permanentes sacrificadas pela
+// habilidade de devorar quando a criatura entrou. Skullmulcher, Marrow Chomper,
+// Tar Fiend, Voracious Dragon e Hellkite Hatchling leem esse registro.
+// ---------------------------------------------------------------------------
+
+const DEVOUR_1: &str = "Devour 1 (As this creature enters, you may sacrifice any number of creatures. It enters with that many +1/+1 counters on it.)";
+const DEVOUR_2: &str = "Devour 2 (As this creature enters, you may sacrifice any number of creatures. It enters with twice that many +1/+1 counters on it.)";
+
+/// Conjura `spell`, sacrifica `devoured` na escolha do devorar e resolve a
+/// pilha; nas outras perguntas prefere a ação que cita `prefer`.
+fn cast_devouring(runner: &mut GameRunner, spell: ObjectId, devoured: &[ObjectId], prefer: &str) {
+    assert!(try_cast(runner, spell), "a criatura com devorar é conjurável");
+    for _ in 0..80 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::EffectZoneChoice { .. } => {
+                runner
+                    .act(GameAction::SelectCards {
+                        cards: devoured.to_vec(),
+                    })
+                    .expect("escolhe o que devorar");
+            }
+            _ => {
+                let actions = engine::ai_support::legal_actions(runner.state());
+                let pick = actions
+                    .iter()
+                    .find(|a| format!("{a:?}").contains(prefer))
+                    .or_else(|| actions.first())
+                    .cloned()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+fn plus_counters(runner: &GameRunner, object: ObjectId) -> u32 {
+    runner.state().objects[&object]
+        .counters
+        .get(&engine::types::counter::CounterType::Plus1Plus1)
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Skullmulcher devora `n` das duas criaturas: compra um card por criatura
+/// devorada e entra com `n` marcadores +1/+1.
+fn skullmulcher(n: usize) -> (usize, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["Topo 1", "Topo 2", "Topo 3"]);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_1}\nWhen this creature enters, draw a card for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand_from_oracle(P0, "Skullmulcher", 3, 3, &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let before = hand_size(&runner, P0);
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    (hand_size(&runner, P0) + 1 - before, plus_counters(&runner, spell))
+}
+
+#[test]
+fn skullmulcher_draws_a_card_for_each_creature_it_devoured() {
+    assert_eq!(skullmulcher(2), (2, 2));
+}
+
+#[test]
+fn skullmulcher_devouring_nothing_draws_nothing() {
+    assert_eq!(skullmulcher(0), (0, 0));
+}
+
+/// Marrow Chomper (devorar 2): 2 de vida por criatura devorada.
+fn marrow_chomper(n: usize) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_2}\nWhen this creature enters, you gain 2 life for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand_from_oracle(P0, "Marrow Chomper", 3, 3, &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    (life(&runner, P0), plus_counters(&runner, spell))
+}
+
+#[test]
+fn marrow_chomper_gains_two_life_for_each_creature_it_devoured() {
+    assert_eq!(marrow_chomper(2), (24, 4));
+}
+
+#[test]
+fn marrow_chomper_devouring_nothing_gains_nothing() {
+    assert_eq!(marrow_chomper(0), (20, 0));
+}
+
+/// Tar Fiend: o jogador alvo descarta um card por criatura devorada.
+fn tar_fiend(n: usize) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_cards_in_hand(P1, &["Mão 1", "Mão 2", "Mão 3"]);
+    let fodder = [
+        s.add_creature(P0, "Lacaio A", 1, 1).id(),
+        s.add_creature(P0, "Lacaio B", 1, 1).id(),
+    ];
+    let text = format!(
+        "{DEVOUR_2}\nWhen this creature enters, target player discards a card for each creature it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand_from_oracle(P0, "Tar Fiend", 4, 4, &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    cast_devouring(&mut runner, spell, &fodder[..n], "PlayerId(1)");
+    hand_size(&runner, P1)
+}
+
+#[test]
+fn tar_fiend_target_discards_a_card_for_each_creature_it_devoured() {
+    assert_eq!(tar_fiend(2), 1);
+}
+
+#[test]
+fn tar_fiend_devouring_nothing_discards_nothing() {
+    assert_eq!(tar_fiend(0), 3);
+}
+
+/// Voracious Dragon devora uma ficha de Goblin e/ou um Elfo: causa ao
+/// oponente o dobro do número de Goblins devorados. A ficha deixou de existir,
+/// mas o registro guarda o que ela era (CR 400.7).
+fn voracious_dragon(devour_goblin: bool) -> (i32, u32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let goblin = s
+        .add_creature(P0, "Ficha Goblin", 1, 1)
+        .with_subtypes(vec!["Goblin"])
+        .id();
+    let elf = s
+        .add_creature(P0, "Elfo", 1, 1)
+        .with_subtypes(vec!["Elf"])
+        .id();
+    let text = format!(
+        "Flying\n{DEVOUR_1}\nWhen this creature enters, it deals damage to any target equal to twice the number of Goblins it devoured."
+    );
+    let spell = s
+        .add_creature_to_hand_from_oracle(P0, "Voracious Dragon", 4, 4, &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&goblin).unwrap().is_token = true;
+    let devoured: Vec<ObjectId> = if devour_goblin {
+        vec![goblin, elf]
+    } else {
+        vec![elf]
+    };
+    cast_devouring(&mut runner, spell, &devoured, "PlayerId(1)");
+    (life(&runner, P1), plus_counters(&runner, spell))
+}
+
+#[test]
+fn voracious_dragon_deals_twice_the_goblins_it_devoured() {
+    assert_eq!(voracious_dragon(true), (18, 2));
+}
+
+#[test]
+fn voracious_dragon_without_a_devoured_goblin_deals_nothing() {
+    assert_eq!(voracious_dragon(false), (20, 1));
+}
+
+/// Hellkite Hatchling tem voar e atropelar só se devorou uma criatura.
+fn hellkite_hatchling(devour: bool) -> (bool, bool) {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let fodder = s.add_creature(P0, "Lacaio", 1, 1).id();
+    let text = format!(
+        "{DEVOUR_1}\nThis creature has flying and trample if it devoured a creature."
+    );
+    let spell = s
+        .add_creature_to_hand_from_oracle(P0, "Hellkite Hatchling", 2, 2, &text)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let devoured: Vec<ObjectId> = if devour { vec![fodder] } else { vec![] };
+    cast_devouring(&mut runner, spell, &devoured, "PlayerId(1)");
+    let keywords = &runner.state().objects[&spell].keywords;
+    (
+        keywords.contains(&Keyword::Flying),
+        keywords.contains(&Keyword::Trample),
+    )
+}
+
+#[test]
+fn hellkite_hatchling_has_flying_and_trample_after_devouring() {
+    assert_eq!(hellkite_hatchling(true), (true, true));
+}
+
+#[test]
+fn hellkite_hatchling_without_devouring_has_neither() {
+    assert_eq!(hellkite_hatchling(false), (false, false));
+}
