@@ -323,6 +323,8 @@ fn terrifying_presence_spares_whichever_creature_is_chosen() {
 
 const KIORA: &str = "+1: Until your next turn, prevent all damage that would be dealt to and dealt by target permanent an opponent controls.\n−1: Draw a card. You may play an additional land this turn.\n−5: You get an emblem with \"At the beginning of your end step, create a 9/9 blue Kraken creature token.\"";
 
+const DOVIN: &str = "Artifact, instant, and sorcery spells your opponents cast cost {1} more to cast.\n−1: Until your next turn, prevent all damage that would be dealt to and dealt by target permanent an opponent controls.";
+
 struct WalkerBoard {
     runner: GameRunner,
     walker: ObjectId,
@@ -454,6 +456,11 @@ fn walker_shields_until_next_turn(name: &str, subtype: &str, loyalty: u32, oracl
 #[test]
 fn kiora_the_crashing_wave_plays() {
     walker_shields_until_next_turn("Kiora, the Crashing Wave", "Kiora", 2, KIORA);
+}
+
+#[test]
+fn dovin_hand_of_control_plays() {
+    walker_shields_until_next_turn("Dovin, Hand of Control", "Dovin", 5, DOVIN);
 }
 
 #[test]
