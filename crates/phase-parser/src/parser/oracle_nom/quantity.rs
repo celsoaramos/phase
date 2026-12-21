@@ -3117,6 +3117,16 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
     // activated-ability context — an honest gap traded for a silent misparse.
     let (remainder, source) =
         parse_characteristic_set_source_list(rest, TypePhraseGrammar::Strict)?;
+    // Fork (MagicFinder) — CR 608.2c: in a serial condition list ("if there are
+    // five colors among permanents you control, there are six or more …", Happily
+    // Ever After) the population ends at the list comma, and the next member is
+    // the caller's to read.
+    if peek(tag::<_, _, OracleError<'_>>(", "))
+        .parse(remainder)
+        .is_ok()
+    {
+        return Ok((remainder, QuantityRef::DistinctColorsAmong { source }));
+    }
     // UNCHANGED head guard: this head owns the whole clause.
     if !matches!(remainder.trim(), "" | "." | ",") {
         return Err(oracle_err(input));
@@ -4815,7 +4825,14 @@ fn parse_objects_source(
     objects_population_guards(input, &filter)?;
     match extent {
         ObjectsSourceExtent::WholeClause => {
-            if !remainder.trim().is_empty() {
+            // Fork (MagicFinder) — CR 608.2c: a list comma ends the population as
+            // the union tier's `parse_clause_terminal` does; the next list member
+            // is the caller's to read (Happily Ever After).
+            if !remainder.trim().is_empty()
+                && peek(tag::<_, _, OracleError<'_>>(", "))
+                    .parse(remainder)
+                    .is_err()
+            {
                 return Err(oracle_err(input));
             }
         }
