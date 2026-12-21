@@ -5,7 +5,8 @@ use engine::types::ability::{CastingPermission, PlayPermissionStart, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::{ManaCost, ManaCostShard};
+use engine::types::counter::CounterType;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -313,4 +314,133 @@ fn casey_and_raph_window_ends_at_that_players_end_step() {
         !try_cast(&mut runner, insight),
         "the window has closed"
     );
+}
+
+const ARCADE_GANNON: &str = "{T}: Draw a card, then discard a card. Put a quest counter on Arcade Gannon.\nFor Auld Lang Syne \u{2014} Once during each of your turns, you may cast an artifact or Human spell from your graveyard with mana value less than or equal to the number of quest counters on Arcade Gannon.";
+
+struct GannonBoard {
+    runner: GameRunner,
+    gannon: ObjectId,
+    relic: ObjectId,
+    friend: ObjectId,
+    heavy_relic: ObjectId,
+    plan: ObjectId,
+}
+
+/// P0 controls Arcade Gannon with `quest` quest counters and six colorless
+/// mana. Graveyard: an artifact of mana value 2, a Human creature of mana
+/// value 2, an artifact of mana value 3 and a sorcery of mana value 1.
+fn gannon_board(quest: u32) -> GannonBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let gannon = sc
+        .add_creature(P0, "Arcade Gannon", 2, 3)
+        .from_oracle_text(ARCADE_GANNON)
+        .id();
+    sc.with_counter(gannon, CounterType::Generic("quest".to_string()), quest);
+    let relic = sc
+        .add_artifact_to_graveyard(P0, "Old Relic")
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let friend = sc
+        .add_creature_to_graveyard(P0, "Old Friend", 2, 2)
+        .with_subtypes(vec!["Human"])
+        .with_mana_cost(ManaCost::generic(2))
+        .id();
+    let heavy_relic = sc
+        .add_artifact_to_graveyard(P0, "Heavy Relic")
+        .with_mana_cost(ManaCost::generic(3))
+        .id();
+    let plan = sc
+        .add_spell_to_graveyard(P0, "Old Plan", false)
+        .with_mana_cost(ManaCost::generic(1))
+        .from_oracle_text("Draw a card.")
+        .id();
+    sc.with_mana_pool(
+        P0,
+        (0..6)
+            .map(|_| ManaUnit::new(ManaType::Colorless, ObjectId(0), false, vec![]))
+            .collect(),
+    );
+    GannonBoard {
+        runner: sc.build(),
+        gannon,
+        relic,
+        friend,
+        heavy_relic,
+        plan,
+    }
+}
+
+fn quest_counters(runner: &GameRunner, gannon: ObjectId) -> u32 {
+    runner.state().objects[&gannon]
+        .counters
+        .get(&CounterType::Generic("quest".to_string()))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// CR 601.2a + CR 202.3: with two quest counters, an artifact of mana value
+/// 2 is cast from the graveyard and resolves onto the battlefield. The
+/// permission is once during each of your turns, so the Human of mana value 2
+/// cannot follow it.
+#[test]
+fn arcade_gannon_plays() {
+    let GannonBoard {
+        mut runner,
+        relic,
+        friend,
+        ..
+    } = gannon_board(2);
+    assert!(
+        try_cast(&mut runner, relic),
+        "an artifact with mana value 2 is castable from the graveyard"
+    );
+    assert_eq!(runner.state().objects[&relic].zone, Zone::Battlefield);
+    assert!(
+        !try_cast(&mut runner, friend),
+        "only once during each of your turns"
+    );
+    assert_eq!(runner.state().objects[&friend].zone, Zone::Graveyard);
+}
+
+/// Control: the mana value cap follows the quest counters and the type is
+/// artifact or Human. With two counters, the mana value 3 artifact and the
+/// sorcery are refused while the Human is accepted; the {T} ability adds a
+/// quest counter.
+#[test]
+fn arcade_gannon_cap_follows_quest_counters() {
+    let GannonBoard {
+        mut runner,
+        gannon,
+        friend,
+        heavy_relic,
+        plan,
+        ..
+    } = gannon_board(2);
+    assert!(
+        !try_cast(&mut runner, heavy_relic),
+        "mana value 3 is above two quest counters"
+    );
+    assert!(
+        !try_cast(&mut runner, plan),
+        "a sorcery is neither an artifact nor a Human"
+    );
+    assert!(
+        try_cast(&mut runner, friend),
+        "a Human spell with mana value 2 is castable"
+    );
+    assert_eq!(runner.state().objects[&friend].zone, Zone::Battlefield);
+
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: gannon,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("activate Arcade Gannon");
+    settle(&mut runner);
+    assert_eq!(quest_counters(&runner, gannon), 3, "{{T}} adds a quest counter");
 }
