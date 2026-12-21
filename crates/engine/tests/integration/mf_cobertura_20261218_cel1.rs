@@ -15218,3 +15218,53 @@ fn azula_counts_its_controllers_own_discard() {
 fn azula_without_any_discard_gives_no_experience() {
     assert_eq!(azula(false, false), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Radiant Strike: "target artifact or tapped creature" admits both classes.
+// ---------------------------------------------------------------------------
+
+const RADIANT_STRIKE: &str = "Destroy target artifact or tapped creature. You gain 3 life.";
+
+/// Casts Radiant Strike with one opposing creature, tapped or not. Returns whether the cast
+/// was accepted, the creature's zone and the caster's life once the stack is empty.
+fn radiant_strike(creature_tapped: bool) -> (bool, Zone, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let bear = s.add_creature(P1, "Bear", 2, 2).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Radiant Strike", true, RADIANT_STRIKE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    runner.state_mut().objects.get_mut(&bear).unwrap().tapped = creature_tapped;
+    let cast = try_cast(&mut runner, spell);
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    (cast, runner.state().objects[&bear].zone, life(&runner, P0))
+}
+
+/// CR 115.1a + CR 110.5: "artifact or tapped creature" is two object classes; a tapped
+/// creature is a legal target, gets destroyed, and the caster gains 3 life.
+#[test]
+fn radiant_strike_destroys_a_tapped_creature_and_gains_three() {
+    assert_eq!(radiant_strike(true), (true, Zone::Graveyard, 23));
+}
+
+/// Controle: with only an untapped creature there is no legal target, so the spell can't be
+/// cast, the creature stays and no life is gained.
+#[test]
+fn radiant_strike_cannot_target_an_untapped_creature() {
+    assert_eq!(radiant_strike(false), (false, Zone::Battlefield, 20));
+}
