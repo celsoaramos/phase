@@ -14912,3 +14912,80 @@ fn out_of_time_is_sacrificed_when_the_last_counter_goes() {
 fn out_of_time_without_creatures_gets_no_time_counters() {
     assert_eq!(out_of_time(0), (0, 0, Zone::Battlefield));
 }
+
+// ---------------------------------------------------------------------------
+// Barrowgoyf — "Whenever this creature deals combat damage to a player, you may
+// mill that many cards. If you do, you may put a creature card from among them
+// into your hand."
+// ---------------------------------------------------------------------------
+
+const BARROWGOYF_TRIGGER: &str = "Whenever this creature deals combat damage to a player, you may mill that many cards. If you do, you may put a creature card from among them into your hand.";
+
+/// Um 2/3 com o gatilho do Barrowgoyf ataca sem bloqueio. O topo do grimório
+/// tem uma criatura e um terreno. Com `mill`, aceita moer e escolhe a criatura;
+/// sem, recusa. Devolve (zona da criatura do topo, zona do terreno).
+fn barrowgoyf(mill: bool) -> (Zone, Zone) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    let land = s.add_land_to_library_top(P0, "Terreno do topo").id();
+    let creature = s
+        .add_creature_to_library_top(P0, "Criatura do topo", 3, 3)
+        .id();
+    let goyf = s
+        .add_creature_from_oracle(P0, "Barrowgoyf", 2, 3, BARROWGOYF_TRIGGER)
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(goyf, AttackTarget::Player(P1))])
+        .expect("ataca");
+    // Sem bloqueadores possíveis, o jogo segue até o dano de combate e o
+    // gatilho pergunta se mói.
+    for _ in 0..20 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalEffectChoice { .. } => break,
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            other => panic!("pergunta inesperada no combate: {other:?}"),
+        }
+    }
+    if mill {
+        drive_preferring(&mut runner, creature);
+    } else {
+        for _ in 0..40 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                WaitingFor::OptionalEffectChoice { .. } => {
+                    runner
+                        .act(GameAction::DecideOptionalEffect { accept: false })
+                        .expect("recusa moer");
+                }
+                other => panic!("pergunta inesperada ao recusar: {other:?}"),
+            }
+        }
+    }
+    let st = runner.state();
+    (st.objects[&creature].zone, st.objects[&land].zone)
+}
+
+/// CR 701.17a + CR 608.2c: mói as 2 cartas do dano e a criatura moída vai para
+/// a mão; o terreno fica no cemitério.
+#[test]
+fn barrowgoyf_mills_and_returns_a_milled_creature() {
+    assert_eq!(barrowgoyf(true), (Zone::Hand, Zone::Graveyard));
+}
+
+/// Controle (CR 608.2c): sem moer, nada sai do grimório e nada vai para a mão.
+#[test]
+fn barrowgoyf_declining_the_mill_puts_nothing_into_hand() {
+    assert_eq!(barrowgoyf(false), (Zone::Library, Zone::Library));
+}
