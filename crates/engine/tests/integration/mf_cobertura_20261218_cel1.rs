@@ -11862,3 +11862,682 @@ fn ursine_monstrosity_counts_card_types_among_graveyard_cards() {
 fn ursine_monstrosity_with_only_the_milled_land_gets_plus_one() {
     assert_eq!(ursine_monstrosity(false), (4, 4, true, true));
 }
+
+// ---------------------------------------------------------------------------
+// Rulebreaker — "A deck with this commander can have <cards> of any color identity
+// and any basic land cards." (Seluma, Light of Aysen; Valko Indorian; The
+// Everforger). The deck-construction sentence is read into the commander's
+// color-identity exemption and the Commander validators admit the cards it names.
+
+/// MTGJSON AtomicCards 5.3.0+20261218 records (printings, rulings, foreign data and
+/// identifiers left out: the card-data build reads none of them).
+const RULEBREAKER_RECORDS: &str = r#"
+[
+ {
+  "colorIdentity": [
+   "W"
+  ],
+  "colors": [
+   "W"
+  ],
+  "convertedManaCost": 5.0,
+  "identifiers": {},
+  "keywords": [
+   "Flying",
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{4}{W}",
+  "manaValue": 5.0,
+  "name": "Seluma, Light of Aysen",
+  "power": "4",
+  "subtypes": [
+   "Angel",
+   "Warrior"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have Angel cards of any color identity and any basic land cards.\nFlying\nWhenever Seluma deals combat damage to a player, return target Angel creature card from your graveyard to the battlefield.",
+  "toughness": "4",
+  "type": "Legendary Creature — Angel Warrior",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "B"
+  ],
+  "colors": [
+   "B"
+  ],
+  "convertedManaCost": 4.0,
+  "identifiers": {},
+  "keywords": [
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{3}{B}",
+  "manaValue": 4.0,
+  "name": "Valko Indorian",
+  "power": "2",
+  "subtypes": [
+   "Human",
+   "Wizard"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have Phyrexian cards of any color identity and any basic land cards.\nPhyrexian creatures you control have menace and lifelink.",
+  "toughness": "4",
+  "type": "Legendary Creature — Human Wizard",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [],
+  "colors": [],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Rulebreaker"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "commander": "Legal",
+   "duel": "Legal",
+   "oathbreaker": "Legal"
+  },
+  "manaCost": "{6}",
+  "manaValue": 6.0,
+  "name": "The Everforger",
+  "power": "4",
+  "subtypes": [
+   "Construct"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Rulebreaker — A deck with this commander can have artifact creature and Equipment cards of any color identity and any basic land cards.\nWhenever you cast an artifact creature or Equipment spell, you may copy that spell. Do this only once each turn. (The copy becomes a token.)",
+  "toughness": "5",
+  "type": "Legendary Artifact Creature — Construct",
+  "types": [
+   "Artifact",
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R",
+   "W"
+  ],
+  "colors": [
+   "R",
+   "W"
+  ],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Flying",
+   "Haste",
+   "Vigilance"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "alchemy": "Legal",
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "future": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "standard": "Legal",
+   "standardbrawl": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{2}{R}{R}{W}{W}",
+  "manaValue": 6.0,
+  "name": "Aurelia, the Warleader",
+  "power": "3",
+  "subtypes": [
+   "Angel"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Flying, vigilance, haste\nWhenever Aurelia attacks for the first time each turn, untap all creatures you control. After this phase, there is an additional combat phase.",
+  "toughness": "4",
+  "type": "Legendary Creature — Angel",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 5.0,
+  "identifiers": {},
+  "keywords": [
+   "Haste"
+  ],
+  "layout": "normal",
+  "leadershipSkills": {
+   "brawl": false,
+   "commander": true,
+   "oathbreaker": false,
+   "pauper_commander": false,
+   "predh": false
+  },
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{3}{R}{R}",
+  "manaValue": 5.0,
+  "name": "Urabrask, Heretic Praetor",
+  "power": "4",
+  "subtypes": [
+   "Phyrexian",
+   "Praetor"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Haste\nAt the beginning of your upkeep, exile the top card of your library. You may play it this turn.\nAt the beginning of each opponent's upkeep, the next time they would draw a card this turn, instead they exile the top card of their library. They may play it this turn.",
+  "toughness": "4",
+  "type": "Legendary Creature — Phyrexian Praetor",
+  "types": [
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 6.0,
+  "identifiers": {},
+  "keywords": [
+   "Equip",
+   "Flash"
+  ],
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "pioneer": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{4}{R}{R}",
+  "manaValue": 6.0,
+  "name": "Embercleave",
+  "subtypes": [
+   "Equipment"
+  ],
+  "supertypes": [
+   "Legendary"
+  ],
+  "text": "Flash\nThis spell costs {1} less to cast for each attacking creature you control.\nWhen Embercleave enters, attach it to target creature you control.\nEquipped creature gets +1/+1 and has double strike and trample.\nEquip {3}",
+  "type": "Legendary Artifact — Equipment",
+  "types": [
+   "Artifact"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "W"
+  ],
+  "colors": [
+   "W"
+  ],
+  "convertedManaCost": 1.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{W}",
+  "manaValue": 1.0,
+  "name": "Esper Sentinel",
+  "power": "1",
+  "subtypes": [
+   "Human",
+   "Soldier"
+  ],
+  "supertypes": [],
+  "text": "Whenever an opponent casts their first noncreature spell each turn, draw a card unless that player pays {X}, where X is this creature's power.",
+  "toughness": "1",
+  "type": "Artifact Creature — Human Soldier",
+  "types": [
+   "Artifact",
+   "Creature"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [
+   "R"
+  ],
+  "convertedManaCost": 1.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "gladiator": "Legal",
+   "historic": "Banned",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "oldschool": "Legal",
+   "pauper": "Legal",
+   "paupercommander": "Legal",
+   "predh": "Legal",
+   "premodern": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaCost": "{R}",
+  "manaValue": 1.0,
+  "name": "Lightning Bolt",
+  "subtypes": [],
+  "supertypes": [],
+  "text": "Lightning Bolt deals 3 damage to any target.",
+  "type": "Instant",
+  "types": [
+   "Instant"
+  ]
+ },
+ {
+  "colorIdentity": [
+   "R"
+  ],
+  "colors": [],
+  "convertedManaCost": 0.0,
+  "identifiers": {},
+  "layout": "normal",
+  "legalities": {
+   "alchemy": "Legal",
+   "brawl": "Legal",
+   "commander": "Legal",
+   "competitivebrawl": "Legal",
+   "duel": "Legal",
+   "future": "Legal",
+   "gladiator": "Legal",
+   "historic": "Legal",
+   "legacy": "Legal",
+   "modern": "Legal",
+   "oathbreaker": "Legal",
+   "oldschool": "Legal",
+   "pauper": "Legal",
+   "paupercommander": "Legal",
+   "penny": "Legal",
+   "pioneer": "Legal",
+   "predh": "Legal",
+   "premodern": "Legal",
+   "standard": "Legal",
+   "standardbrawl": "Legal",
+   "timeless": "Legal",
+   "vintage": "Legal"
+  },
+  "manaValue": 0.0,
+  "name": "Mountain",
+  "producedMana": [
+   "R"
+  ],
+  "subtypes": [
+   "Mountain"
+  ],
+  "supertypes": [
+   "Basic"
+  ],
+  "text": "({T}: Add {R}.)",
+  "type": "Basic Land — Mountain",
+  "types": [
+   "Land"
+  ]
+ }
+]"#;
+
+/// Every Rulebreaker row's card, built through the card-data build.
+fn rulebreaker_db() -> &'static engine::database::CardDatabase {
+    static DATABASE: std::sync::OnceLock<engine::database::CardDatabase> =
+        std::sync::OnceLock::new();
+    DATABASE.get_or_init(|| {
+        let records: Vec<serde_json::Value> =
+            serde_json::from_str(RULEBREAKER_RECORDS).expect("the records parse");
+        let mut export = serde_json::Map::new();
+        for record in records {
+            let legalities = record["legalities"].clone();
+            let atomic: engine::database::mtgjson::AtomicCard =
+                serde_json::from_value(record).expect("an MTGJSON-shaped record deserializes");
+            let face = engine::database::synthesis::build_oracle_face(&atomic, None);
+            let mut entry = serde_json::to_value(&face).expect("a card face serializes");
+            entry["legalities"] = legalities;
+            export.insert(face.name.to_lowercase(), entry);
+        }
+        engine::database::CardDatabase::from_json_str(
+            &serde_json::Value::Object(export).to_string(),
+        )
+        .expect("the test card export loads")
+    })
+}
+
+/// A 100-card Commander deck: `commander`, `cards`, and Mountains to fill it. Returns
+/// (full validator verdict, summary verdict, game-creation gate) and the full
+/// validator's reasons.
+fn rulebreaker_deck(commander: &str, cards: &[&str]) -> (bool, bool, bool, Vec<String>) {
+    use engine::game::deck_validation::{
+        evaluate_deck_compatibility, evaluate_deck_format_gate, DeckCompatibilityRequest,
+    };
+    use engine::types::format::{GameFormat, SelectedFormat};
+    let mut main_deck: Vec<String> = cards.iter().map(|card| card.to_string()).collect();
+    main_deck.resize(99, "Mountain".to_string());
+    let request = DeckCompatibilityRequest {
+        main_deck,
+        commander: vec![commander.to_string()],
+        selected_format: Some(SelectedFormat::Tag(GameFormat::Commander)),
+        ..Default::default()
+    };
+    let summary_request = DeckCompatibilityRequest {
+        summary_only: true,
+        ..request.clone()
+    };
+    let full = evaluate_deck_compatibility(rulebreaker_db(), &request);
+    let summary = evaluate_deck_compatibility(rulebreaker_db(), &summary_request);
+    let gate = evaluate_deck_format_gate(rulebreaker_db(), &request);
+    (
+        full.selected_format_compatible == Some(true),
+        summary.selected_format_compatible == Some(true),
+        gate.compatible,
+        full.selected_format_reasons,
+    )
+}
+
+/// CR 903.5c + CR 903.4: the Angel (red-white) and the Mountains (red) are outside
+/// Seluma's white identity, but its Rulebreaker exemption names Angel cards and basic
+/// land cards, so every validator admits the deck.
+#[test]
+fn seluma_admits_off_identity_angels_and_basic_lands() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("Seluma, Light of Aysen", &["Aurelia, the Warleader"]);
+    assert!(full && summary && gate, "{reasons:?}");
+}
+
+/// Controle: a red instant is neither an Angel nor a basic land, so it is still a
+/// CR 903.5c violation for every validator.
+#[test]
+fn seluma_still_refuses_an_off_identity_card_it_does_not_name() {
+    let (full, summary, gate, reasons) = rulebreaker_deck(
+        "Seluma, Light of Aysen",
+        &["Aurelia, the Warleader", "Lightning Bolt"],
+    );
+    assert!(!full && !summary && !gate);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Lightning Bolt".to_string()]
+    );
+}
+
+/// Valko Indorian names Phyrexian cards: the red Phyrexian Praetor is admitted.
+#[test]
+fn valko_indorian_admits_off_identity_phyrexian_cards() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("Valko Indorian", &["Urabrask, Heretic Praetor"]);
+    assert!(full && summary && gate, "{reasons:?}");
+}
+
+/// The Everforger names "artifact creature and Equipment cards" — the union of the
+/// two: a white artifact creature and a red Equipment are both admitted, a red
+/// instant is not.
+#[test]
+fn the_everforger_admits_artifact_creatures_and_equipment_only() {
+    let (full, summary, gate, reasons) =
+        rulebreaker_deck("The Everforger", &["Esper Sentinel", "Embercleave"]);
+    assert!(full && summary && gate, "{reasons:?}");
+    let (full, _, gate, reasons) = rulebreaker_deck(
+        "The Everforger",
+        &["Esper Sentinel", "Embercleave", "Lightning Bolt"],
+    );
+    assert!(!full && !gate);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Lightning Bolt".to_string()]
+    );
+}
+
+/// Controle de comandante: sem Rulebreaker, o Anjo vermelho-branco fica fora da
+/// identidade preta de Valko (Valko só isenta Phyrexians).
+#[test]
+fn valko_indorian_does_not_admit_an_angel() {
+    let (full, _, _, reasons) = rulebreaker_deck("Valko Indorian", &["Aurelia, the Warleader"]);
+    assert!(!full);
+    assert_eq!(
+        reasons,
+        vec!["Cards outside commander's color identity: Aurelia, the Warleader".to_string()]
+    );
+}
+
+const VALKO_INDORIAN: &str = "Rulebreaker — A deck with this commander can have Phyrexian cards of any color identity and any basic land cards.\nPhyrexian creatures you control have menace and lifelink.";
+
+/// CR 613.1f + CR 702.111a + CR 702.15a: em jogo, as criaturas Phyrexian de Valko
+/// ganham ameaça e vínculo com a vida; o Urso (não Phyrexian) não ganha nada.
+#[test]
+fn valko_indorian_grants_menace_and_lifelink_to_phyrexians_only() {
+    use engine::types::keywords::Keyword;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "Valko Indorian", 2, 4, VALKO_INDORIAN)
+        .with_subtypes(vec!["Human", "Wizard"]);
+    let horror = s
+        .add_creature(P0, "Horror", 2, 2)
+        .with_subtypes(vec!["Phyrexian", "Horror"])
+        .id();
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let mut runner = s.build();
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let has = |id: ObjectId, kw: Keyword| runner.state().objects[&id].has_keyword(&kw);
+    assert!(has(horror, Keyword::Menace) && has(horror, Keyword::Lifelink));
+    assert!(!has(bear, Keyword::Menace) && !has(bear, Keyword::Lifelink));
+}
+
+const SELUMA: &str = "Rulebreaker — A deck with this commander can have Angel cards of any color identity and any basic land cards.\nFlying\nWhenever Seluma deals combat damage to a player, return target Angel creature card from your graveyard to the battlefield.";
+
+/// Seluma ataca P1 sem bloqueio. O cemitério de P0 tem um "Anjo Caído" (Anjo) se
+/// `with_angel`, e sempre um "Urso Morto" (não Anjo). Devolve (zona do Anjo,
+/// zona do Urso, vida de P1).
+fn seluma(with_angel: bool) -> (Option<Zone>, Zone, i32) {
+    use engine::game::combat::AttackTarget;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2"]);
+    s.with_library_top(P1, &["B1", "B2"]);
+    let angel = with_angel.then(|| {
+        s.add_creature_to_graveyard(P0, "Anjo Caído", 3, 3)
+            .with_subtypes(vec!["Angel"])
+            .id()
+    });
+    let bear = s
+        .add_creature_to_graveyard(P0, "Urso Morto", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .id();
+    let seluma = s
+        .add_creature_from_oracle(P0, "Seluma, Light of Aysen", 4, 4, SELUMA)
+        .with_subtypes(vec!["Angel", "Warrior"])
+        .id();
+    let mut runner = s.build();
+    {
+        let turn = runner.state().turn_number;
+        let obj = runner.state_mut().objects.get_mut(&seluma).unwrap();
+        obj.summoning_sick = false;
+        obj.entered_battlefield_turn = Some(turn.saturating_sub(1));
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(seluma, AttackTarget::Player(P1))])
+        .expect("Seluma ataca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if matches!(st.phase, Phase::EndCombat | Phase::PostCombatMain) && st.stack.is_empty() {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .first()
+                .cloned()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("responde");
+    }
+    (
+        angel.map(|id| runner.state().objects[&id].zone),
+        runner.state().objects[&bear].zone,
+        life(&runner, P1),
+    )
+}
+
+/// CR 510.2 + CR 603.2: o dano de combate a P1 dispara Seluma, que devolve o Anjo
+/// do cemitério ao campo de batalha.
+#[test]
+fn seluma_returns_an_angel_card_after_combat_damage() {
+    assert_eq!(seluma(true), (Some(Zone::Battlefield), Zone::Graveyard, 16));
+}
+
+/// Controle: sem Anjo no cemitério, o Urso (não Anjo) não é alvo e fica lá.
+#[test]
+fn seluma_never_returns_a_non_angel() {
+    assert_eq!(seluma(false), (None, Zone::Graveyard, 16));
+}
+
+const THE_EVERFORGER: &str = "Rulebreaker — A deck with this commander can have artifact creature and Equipment cards of any color identity and any basic land cards.\nWhenever you cast an artifact creature or Equipment spell, you may copy that spell. Do this only once each turn. (The copy becomes a token.)";
+
+/// Com The Everforger no campo, P0 conjura dois "Golem" (criatura artefato).
+/// Devolve quantos Golems há no campo depois de cada mágica.
+fn the_everforger() -> (usize, usize) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_creature_from_oracle(P0, "The Everforger", 4, 5, THE_EVERFORGER)
+        .as_artifact_creature();
+    let first = s
+        .add_creature_to_hand(P0, "Golem", 2, 2)
+        .as_artifact_creature()
+        .with_mana_cost(free())
+        .id();
+    let second = s
+        .add_creature_to_hand(P0, "Golem", 2, 2)
+        .as_artifact_creature()
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let golems = |runner: &GameRunner| {
+        runner
+            .state()
+            .battlefield
+            .iter()
+            .filter(|id| runner.state().objects[*id].name == "Golem")
+            .count()
+    };
+    runner.cast(first).accept_optional().resolve();
+    resolve_stack(&mut runner);
+    let after_first = golems(&runner);
+    runner.cast(second).accept_optional().resolve();
+    resolve_stack(&mut runner);
+    (after_first, golems(&runner))
+}
+
+/// CR 707.10 + CR 707.10f: a primeira mágica de criatura artefato do turno é
+/// copiada (a cópia vira ficha); "Do this only once each turn" — a segunda não.
+#[test]
+fn the_everforger_copies_only_the_first_artifact_creature_spell_each_turn() {
+    assert_eq!(the_everforger(), (2, 3));
+}

@@ -31,7 +31,9 @@ use crate::types::ability_visit::{
 };
 use crate::types::card::DraftEffect;
 use crate::types::card_type::CoreType;
-use crate::types::format::{DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
+use crate::types::format::{
+    ColorIdentityExemption, DeckCopyLimit, DeckSizeOverride, PregameColorChoice,
+};
 use crate::types::keywords::{EscapeCost, FlashbackCost, Keyword, KeywordKind};
 use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaSpellGrant};
 use crate::types::phase::Phase;
@@ -621,6 +623,99 @@ pub fn compute_no_maximum_deck_size_from_text(
         }
     }
     None
+}
+
+/// CR 205.2a + CR 205.4a: "any basic land cards" — land cards with the basic supertype.
+fn basic_land_cards() -> TargetFilter {
+    TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Land],
+        controller: None,
+        properties: vec![FilterProp::HasSupertype {
+            value: crate::types::card_type::Supertype::Basic,
+        }],
+    })
+}
+
+/// CR 903.4 + CR 903.5c: Parse a Rulebreaker color-identity exemption sentence into the
+/// cards it exempts. Two printed shapes, both behind an optional ability-word label
+/// (CR 207.2c, stripped by [`strip_deck_construction_label`]):
+///
+/// - "a deck with this commander can have <cards> of any color identity[ and any basic land
+///   cards]" (Seluma, Light of Aysen; Valko Indorian; The Everforger; Maular, the Next
+///   Evolution; The Unluckiest Planeswalker). `<cards>` is an ordinary type phrase, read by the
+///   shared type-phrase reader, which folds "artifact creature and Equipment cards" into the
+///   union it names.
+/// - "a deck with this commander can have any land cards" (Grizzlegom, Hurloon Hero).
+///
+/// The "if <this> is your commander, you may include … regardless of color identity" shape and
+/// the companion form name the exemption differently and are not read here.
+fn parse_color_identity_exemption(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = strip_deck_construction_label(input)?;
+    let (input, _) = tag("a deck with this commander can have ").parse(input)?;
+    let (input, cards) = alt((
+        value(
+            TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Land],
+                controller: None,
+                properties: Vec::new(),
+            }),
+            tag("any land cards"),
+        ),
+        parse_exempt_cards_of_any_color_identity,
+    ))
+    .parse(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    Ok((input, cards))
+}
+
+/// "<cards> of any color identity[ and any basic land cards]" — the type phrase before the
+/// color-identity rider must be read whole and name something; an unread phrase declines.
+fn parse_exempt_cards_of_any_color_identity(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = take_until(" of any color identity").parse(input)?;
+    let (cards, unread) = super::oracle_target::parse_type_phrase_folding(phrase);
+    let names_nothing =
+        matches!(&cards, TargetFilter::Typed(typed) if *typed == TypedFilter::default());
+    if names_nothing || !unread.trim().is_empty() {
+        return Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    }
+    let (rest, _) = tag(" of any color identity").parse(rest)?;
+    let (rest, basics) = opt(tag(" and any basic land cards")).parse(rest)?;
+    let cards = match basics {
+        Some(_) => TargetFilter::Or {
+            filters: vec![cards, basic_land_cards()],
+        },
+        None => cards,
+    };
+    Ok((rest, cards))
+}
+
+/// CR 903.4 + CR 903.5c: Recognize a Rulebreaker color-identity exemption sentence so the line
+/// is consumed as [`ColorIdentityExemption`] metadata (see
+/// `compute_color_identity_exemption_from_text`, read by deck validation) instead of falling
+/// through to an unimplemented gap.
+pub fn is_deck_construction_color_identity_sentence(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    let recognized = all_consuming(parse_color_identity_exemption)
+        .parse(lower.as_str())
+        .is_ok();
+    recognized
+}
+
+/// CR 903.4 + CR 903.5c: Extract a commander's color-identity exemption from its full Oracle
+/// text, scanning each printed line with reminder text stripped. The first match wins.
+pub fn compute_color_identity_exemption_from_text(text: &str) -> Option<ColorIdentityExemption> {
+    text.lines().find_map(|line| {
+        let stripped = strip_reminder_text(line);
+        let lower = stripped.trim().to_ascii_lowercase();
+        let exemption = all_consuming(parse_color_identity_exemption)
+            .parse(lower.as_str())
+            .ok()
+            .map(|(_, cards)| ColorIdentityExemption { cards });
+        exemption
+    })
 }
 
 /// CR 903.4b + CR 607.2p: Parse a commander's pre-game color choice paragraph into its choice.
@@ -5022,6 +5117,7 @@ fn is_spell_resolution_instruction_line(
     if is_commander_permission_sentence(line)
         || is_deck_construction_copy_limit_sentence(line)
         || is_deck_construction_size_sentence(line, card_name)
+        || is_deck_construction_color_identity_sentence(line)
         || is_draft_matters_sentence(line)
         || is_loyalty
     {
@@ -8527,6 +8623,7 @@ fn parse_normalized_oracle_ir(
 
         if is_deck_construction_copy_limit_sentence(&line)
             || is_deck_construction_size_sentence(&line, card_name)
+            || is_deck_construction_color_identity_sentence(&line)
         {
             i += 1;
             continue;
@@ -18009,5 +18106,75 @@ fn restore_named_self(cost: &mut AbilityCost, flat_name: &str, card_name: &str) 
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod color_identity_exemption_tests {
+    use super::*;
+
+    fn exemption(text: &str) -> Option<TargetFilter> {
+        compute_color_identity_exemption_from_text(text).map(|exemption| exemption.cards)
+    }
+
+    fn subtype(name: &str) -> TargetFilter {
+        TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype(name.to_string())],
+            controller: None,
+            properties: Vec::new(),
+        })
+    }
+
+    /// CR 903.4 + CR 903.5c: the labelled sentence names the subtype and the basic lands.
+    #[test]
+    fn rulebreaker_subtype_and_basic_lands() {
+        assert_eq!(
+            exemption(
+                "Rulebreaker — A deck with this commander can have Angel cards of any color \
+                 identity and any basic land cards.\nFlying"
+            ),
+            Some(TargetFilter::Or {
+                filters: vec![subtype("Angel"), basic_land_cards()],
+            })
+        );
+    }
+
+    /// "any land cards" names every land card, basic or not.
+    #[test]
+    fn rulebreaker_any_land_cards() {
+        assert_eq!(
+            exemption("Rulebreaker — A deck with this commander can have any land cards."),
+            Some(TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Land],
+                controller: None,
+                properties: Vec::new(),
+            }))
+        );
+    }
+
+    /// The exemption is recognized as a deck-construction line, so it is no ability.
+    #[test]
+    fn rulebreaker_sentence_is_deck_construction() {
+        assert!(is_deck_construction_color_identity_sentence(
+            "Rulebreaker — A deck with this commander can have Phyrexian cards of any color \
+             identity and any basic land cards."
+        ));
+    }
+
+    /// An unread type phrase and other deck sentences decline.
+    #[test]
+    fn other_deck_sentences_are_not_exemptions() {
+        assert_eq!(
+            exemption("Rulebreaker — A deck with this commander has no maximum deck size."),
+            None
+        );
+        assert_eq!(
+            exemption(
+                "Rulebreaker — A deck with Alesha as commander can have trans characters of any \
+                 color identity and any basic land cards."
+            ),
+            None
+        );
+        assert_eq!(exemption("Flying"), None);
     }
 }

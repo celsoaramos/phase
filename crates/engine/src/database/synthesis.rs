@@ -3,8 +3,9 @@ use std::str::FromStr;
 use crate::database::mtgjson::{parse_mtgjson_mana_cost, AtomicCard};
 use crate::game::printed_cards::derive_colors_from_mana_cost;
 use crate::parser::oracle::{
-    compute_deck_copy_limit_from_text, compute_no_maximum_deck_size_from_text,
-    compute_pregame_color_choice_from_text, oracle_text_allows_commander, parse_oracle_text,
+    compute_color_identity_exemption_from_text, compute_deck_copy_limit_from_text,
+    compute_no_maximum_deck_size_from_text, compute_pregame_color_choice_from_text,
+    oracle_text_allows_commander, parse_oracle_text,
 };
 use crate::parser::oracle_keyword::{
     expand_protection_parts, keyword_display_name, parse_granted_keyword_fragment,
@@ -11411,6 +11412,7 @@ fn build_oracle_face_inner(
         deck_copy_limit: None,
         deck_size_override: None,
         pregame_color_choice: None,
+        color_identity_exemption: None,
         metadata: Default::default(),
         rarities: Default::default(),
         attraction_lights: vec![],
@@ -11426,6 +11428,12 @@ fn build_oracle_face_inner(
     // CR 903.5a: deck-construction maximum-size override (Whtz / Covert
     // Blue Mage class). Read at deck-validation time, never at runtime.
     face.deck_size_override = compute_no_maximum_deck_size(&face);
+    // CR 903.4 + CR 903.5c: the Rulebreaker color-identity exemption (Seluma, Valko
+    // Indorian, The Everforger class). Read at deck-validation time, never at runtime.
+    face.color_identity_exemption = face
+        .oracle_text
+        .as_deref()
+        .and_then(compute_color_identity_exemption_from_text);
     // CR 903.4b: a commander whose player chooses its color before the game begins. Only the
     // pre-game choice is recorded. Deck validation and the companion check read it, and the deck
     // load latches the colors the deck fixes for the whole game; the paragraph's "~ is the chosen

@@ -11,8 +11,9 @@ use crate::game::token_presets::{
 };
 use crate::game::triggers::{build_trigger_registry, trigger_registry};
 use crate::parser::oracle::{
-    is_commander_permission_sentence, is_deck_construction_copy_limit_sentence,
-    is_deck_construction_size_sentence, is_draft_matters_sentence, parse_strive_cost_line,
+    is_commander_permission_sentence, is_deck_construction_color_identity_sentence,
+    is_deck_construction_copy_limit_sentence, is_deck_construction_size_sentence,
+    is_draft_matters_sentence, parse_strive_cost_line,
 };
 use crate::parser::oracle_casting::parse_casting_restriction_line;
 use crate::parser::oracle_effect::gap_diagnosis::diagnose_clause_gap;
@@ -2026,8 +2027,12 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::SelfManaValue => "self mana value".into(),
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
         QuantityRef::CrewHistoryCount { relation } => match relation {
-            crate::types::ability::CrewRelation::CrewedSource => "creatures that crewed it this turn".into(),
-            crate::types::ability::CrewRelation::CrewedBySource => "Vehicles it crewed this turn".into(),
+            crate::types::ability::CrewRelation::CrewedSource => {
+                "creatures that crewed it this turn".into()
+            }
+            crate::types::ability::CrewRelation::CrewedBySource => {
+                "Vehicles it crewed this turn".into()
+            }
         },
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
@@ -10906,6 +10911,15 @@ fn effective_oracle_lines_for_card(oracle_text: &str, card_name: &str) -> Vec<Ef
             continue;
         }
 
+        // CR 903.4 + CR 903.5c: Rulebreaker color-identity exemptions ("A deck
+        // with this commander can have Angel cards of any color identity …")
+        // are consumed as the typed `color_identity_exemption` face marker (see
+        // `compute_color_identity_exemption_from_text`, read by deck
+        // validation) — they legitimately produce no `ParsedElement`.
+        if is_deck_construction_color_identity_sentence(stripped) {
+            continue;
+        }
+
         // Draft-time "draft matters" lines (CR 905) are consumed as no-ops by
         // the parser, so they produce no parse item — don't count them as
         // effective Oracle lines either, or the silent-drop guard would flag
@@ -14799,6 +14813,12 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
         // `deck_size_override` face marker, not as a resolvable ability —
         // they legitimately produce no `SemanticFinding`.
         if is_deck_construction_size_sentence(stripped, &face.name) {
+            continue;
+        }
+
+        // CR 903.4 + CR 903.5c: Rulebreaker color-identity exemptions are
+        // consumed as the typed `color_identity_exemption` face marker.
+        if is_deck_construction_color_identity_sentence(stripped) {
             continue;
         }
 
@@ -22656,6 +22676,7 @@ have been revealed, Aggressive Detective deals 2 damage to each opponent.";
             deck_copy_limit: None,
             deck_size_override: None,
             pregame_color_choice: None,
+            color_identity_exemption: None,
             metadata: Default::default(),
             rarities: Default::default(),
             attraction_lights: vec![],
