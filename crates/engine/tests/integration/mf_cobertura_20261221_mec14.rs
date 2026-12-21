@@ -1,6 +1,11 @@
 //! Cobertura (MEC, bloco mec14): cartas da fila jogadas pelo motor.
 
+use engine::game::casting::can_activate_ability_now;
 use engine::game::scenario::{GameScenario, P0, P1};
+use engine::types::ability::{AbilityCost, TargetRef};
+use engine::types::actions::GameAction;
+use engine::types::counter::{CounterMatch, CounterType};
+use engine::types::game_state::{CastPaymentMode, WaitingFor};
 use engine::types::identifiers::ObjectId;
 use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
@@ -173,4 +178,118 @@ fn draconic_debut_discount_waits_for_the_next_dragon() {
 #[test]
 fn draconic_debut_discount_skips_other_creatures() {
     assert_eq!(draconic_debut(false), (2, false));
+}
+
+const ION_STORM: &str = "{1}{R}, Remove a +1/+1 counter or a charge counter from a permanent you control: This enchantment deals 2 damage to any target.";
+
+/// Ion Storm on P0's battlefield with {1}{R} in P0's pool. `plus_one` +1/+1
+/// counters sit on a P0 creature and `charge` charge counters on a P0
+/// artifact. Activates Ion Storm aimed at P1, paying with the counter kind
+/// `pay_with` when the engine offers the choice. Returns the damage P1 took
+/// and the counters left on the creature and the artifact, or `None` when the
+/// activation is not legal.
+fn activate_ion_storm(
+    plus_one: u32,
+    charge: u32,
+    pay_with: CounterType,
+) -> Option<(i32, u32, u32)> {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let storm = sc
+        .add_enchantment_from_oracle(P0, "Ion Storm", ION_STORM)
+        .id();
+    let bear = sc.add_creature(P0, "Grizzly Bears", 2, 2).id();
+    let relic = sc
+        .add_creature(P0, "Charged Relic", 0, 0)
+        .as_artifact()
+        .id();
+    sc.with_counter(bear, CounterType::Plus1Plus1, plus_one);
+    sc.with_counter(relic, CounterType::Generic("charge".to_string()), charge);
+    let mana = |t| ManaUnit::new(t, ObjectId(0), false, vec![]);
+    sc.with_mana_pool(P0, vec![mana(ManaType::Colorless), mana(ManaType::Red)]);
+    let mut runner = sc.build();
+    if !can_activate_ability_now(runner.state(), P0, storm, 0) {
+        return None;
+    }
+    let before = runner.life(P1);
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: storm,
+            ability_index: 0,
+            payment_mode: CastPaymentMode::Auto,
+        })
+        .expect("Ion Storm activation is legal");
+    for _ in 0..12 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::TargetSelection { .. } => {
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(P1)),
+                    })
+                    .expect("P1 is a legal target");
+            }
+            WaitingFor::ActivationCostOneOfChoice { costs, .. } => {
+                let index = costs
+                    .iter()
+                    .position(|cost| {
+                        matches!(cost, AbilityCost::RemoveCounter {
+                            counter_type: CounterMatch::OfType(kind), ..
+                        } if *kind == pay_with)
+                    })
+                    .expect("the chosen counter kind is offered");
+                runner
+                    .act(GameAction::ChooseActivationCostBranch { index })
+                    .expect("choosing a cost branch is accepted");
+            }
+            WaitingFor::PayCost { choices, count, .. } => {
+                let cards = choices.into_iter().take(count).collect();
+                runner
+                    .act(GameAction::SelectCards { cards })
+                    .expect("selecting the counter's permanent pays the cost");
+            }
+            _ => break,
+        }
+    }
+    runner.advance_until_stack_empty();
+    let counters = |id: ObjectId, kind: CounterType| {
+        runner.state().objects[&id]
+            .counters
+            .get(&kind)
+            .copied()
+            .unwrap_or(0)
+    };
+    Some((
+        before - runner.life(P1),
+        counters(bear, CounterType::Plus1Plus1),
+        counters(relic, CounterType::Generic("charge".to_string())),
+    ))
+}
+
+/// CR 118.1 + CR 122.1 + CR 602.2b: Ion Storm's cost removes EITHER a +1/+1
+/// counter OR a charge counter from a permanent its controller controls;
+/// either kind pays it, and with neither there is no legal activation.
+#[test]
+fn ion_storm() {
+    assert_eq!(
+        activate_ion_storm(1, 0, CounterType::Plus1Plus1),
+        Some((2, 0, 0)),
+        "a +1/+1 counter pays the cost"
+    );
+    assert_eq!(
+        activate_ion_storm(0, 2, CounterType::Generic("charge".to_string())),
+        Some((2, 0, 1)),
+        "a charge counter pays the cost"
+    );
+    assert_eq!(
+        activate_ion_storm(1, 1, CounterType::Generic("charge".to_string())),
+        Some((2, 1, 0)),
+        "with both kinds the player picks which one to remove"
+    );
+    assert_eq!(
+        activate_ion_storm(0, 0, CounterType::Plus1Plus1),
+        None,
+        "no counter: no activation"
+    );
 }

@@ -968,6 +968,40 @@ fn parse_remove_counter_kind(
     .parse(input)
 }
 
+/// CR 118.1 + CR 122.1: "remove a +1/+1 counter or a charge counter from a
+/// permanent you control" (Ion Storm) — two counter kinds share one source
+/// phrase, so the cost is a choice between two counter removals from the same
+/// kind of permanent. Each leg must read as a counter removal on its own.
+#[inline(never)]
+fn parse_alternative_counter_kinds_cost(
+    counter_phrase: &str,
+    target: Option<TargetFilter>,
+    selection: CounterCostSelection,
+) -> Option<AbilityCost> {
+    type E<'a> = super::oracle_nom::error::OracleError<'a>;
+    let (_, (left, right)) = separated_pair(
+        take_until::<_, _, E<'_>>(" or "),
+        tag(" or "),
+        nom::combinator::rest,
+    )
+    .parse(counter_phrase)
+    .ok()?;
+    let legs = [left, right]
+        .into_iter()
+        .map(|leg| {
+            parse_remove_counter_quantity_and_kind(leg).map(|(count, counter_type)| {
+                AbilityCost::RemoveCounter {
+                    count,
+                    counter_type,
+                    target: target.clone(),
+                    selection,
+                }
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(AbilityCost::OneOf { costs: legs })
+}
+
 fn parse_remove_counter_quantity_and_kind(
     input: &str,
 ) -> Option<(u32, crate::types::counter::CounterMatch)> {
@@ -1694,6 +1728,11 @@ pub(crate) fn parse_single_cost_in(text: &str, channel: CostChannel) -> AbilityC
                     target,
                     selection,
                 };
+            }
+            if let Some(cost) =
+                parse_alternative_counter_kinds_cost(counter_phrase, target, selection)
+            {
+                return cost;
             }
         }
     }
@@ -3407,6 +3446,43 @@ mod tests {
     /// CR 602.2b + CR 601.2h: Soul Diviner — "Remove a counter from an
     /// artifact, creature, land, or planeswalker you control" is ONE cost whose
     /// permanent may be any listed type; the adjacent {T} stays separate.
+    /// CR 118.1 + CR 122.1: Ion Storm — "Remove a +1/+1 counter or a charge
+    /// counter from a permanent you control" is a choice between two counter
+    /// removals that share the "from a permanent you control" source.
+    #[test]
+    fn remove_one_of_two_counter_kinds_is_a_choice_of_costs() {
+        let AbilityCost::Composite { costs } = parse_oracle_cost(
+            "{1}{R}, Remove a +1/+1 counter or a charge counter from a permanent you control",
+        ) else {
+            panic!("expected mana + counter removal")
+        };
+        let AbilityCost::OneOf { costs: legs } = &costs[1] else {
+            panic!("expected a choice of counter removals: {:?}", costs[1])
+        };
+        assert_eq!(legs.len(), 2, "{legs:?}");
+        let kinds: Vec<_> = legs
+            .iter()
+            .map(|leg| match leg {
+                AbilityCost::RemoveCounter {
+                    count: 1,
+                    counter_type,
+                    target: Some(TargetFilter::Typed(t)),
+                    ..
+                } if t.controller == Some(ControllerRef::You) => counter_type.clone(),
+                other => panic!("expected a counter removal from your permanent: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                CounterMatch::OfType(crate::types::counter::CounterType::Plus1Plus1),
+                CounterMatch::OfType(crate::types::counter::CounterType::Generic(
+                    "charge".to_string()
+                )),
+            ]
+        );
+    }
+
     #[test]
     fn remove_counter_type_list_is_one_cost_component() {
         let AbilityCost::Composite { costs } = parse_oracle_cost(
