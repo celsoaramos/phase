@@ -167,3 +167,103 @@ fn favorable_destiny_plays() {
     // Control: alone under P0 (P1's creatures don't count), no shroud.
     assert_eq!(favorable_destiny(0), (3, 4, false));
 }
+
+// ── Emblemas com substituição ou habilidade ativada ─────────────────────────
+// CR 114.1 + CR 114.4: an emblem's abilities — replacement effects and
+// activated abilities included — function from the command zone.
+
+/// Resolve the stack, answering target prompts with `targets` and every other
+/// prompt with its first legal answer, until P0 holds priority on an empty
+/// stack (or the game ends).
+fn settle(runner: &mut GameRunner, targets: &[TargetRef]) {
+    for _ in 0..60 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => break,
+            WaitingFor::GameOver { .. } => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: targets.to_vec(),
+            },
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("legal action");
+    }
+}
+
+/// P0 activates loyalty ability `index` of `walker` and lets it resolve.
+fn activate(runner: &mut GameRunner, walker: ObjectId, index: usize) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: walker,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("the loyalty ability is activated");
+    settle(runner, &[]);
+}
+
+/// P0's emblem in the command zone.
+fn p0_emblem(runner: &GameRunner) -> ObjectId {
+    let state = runner.state();
+    state
+        .command_zone
+        .iter()
+        .copied()
+        .find(|id| state.objects[id].is_emblem && state.objects[id].owner == P0)
+        .expect("P0 has an emblem")
+}
+
+/// P0 casts a free "~ deals `amount` damage to target player." at itself.
+fn p0_burns_itself(sc: &mut GameScenario, amount: u32) -> ObjectId {
+    sc.add_spell_to_hand(P0, "Self Burn", false)
+        .from_oracle_text(&format!("~ deals {amount} damage to target player."))
+        .with_mana_cost(free())
+        .id()
+}
+
+fn cast_at(runner: &mut GameRunner, spell: ObjectId, targets: &[TargetRef]) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell is cast");
+    settle(runner, targets);
+}
+
+const AJANI_STEADFAST: &str = "[+1]: Until end of turn, up to one target creature gets +1/+1 and gains first strike, vigilance, and lifelink.\n[−2]: Put a +1/+1 counter on each creature you control and a loyalty counter on each other planeswalker you control.\n[−7]: You get an emblem with \"If a source would deal damage to you or a planeswalker you control, prevent all but 1 of that damage.\"";
+
+/// P0 (with Ajani at 7) uses the −7 when `ultimate`, then burns itself for 5.
+/// Returns P0's life.
+fn ajani_steadfast(ultimate: bool) -> i32 {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let ajani = sc
+        .add_planeswalker_from_oracle(P0, "Ajani Steadfast", "Ajani", 7, AJANI_STEADFAST)
+        .id();
+    let burn = p0_burns_itself(&mut sc, 5);
+    let mut runner = sc.build();
+    if ultimate {
+        activate(&mut runner, ajani, 2);
+    }
+    cast_at(&mut runner, burn, &[TargetRef::Player(P0)]);
+    runner.state().players[P0.0 as usize].life
+}
+
+/// CR 615.1 + CR 114.4: Ajani Steadfast's −7 emblem prevents all but 1 of the
+/// damage a source would deal to P0; without the emblem all 5 is dealt.
+#[test]
+fn ajani_steadfast_emblem_prevents_all_but_one() {
+    assert_eq!(ajani_steadfast(true), 19);
+    // Control: no emblem, the full 5 damage.
+    assert_eq!(ajani_steadfast(false), 15);
+}

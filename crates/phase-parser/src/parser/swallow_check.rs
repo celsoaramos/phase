@@ -1561,9 +1561,18 @@ fn effect_has_internal_optionality(effect: &Effect) -> bool {
         Effect::ChooseOneOf { branches, .. } => branches.iter().any(def_tree_has_optional),
         Effect::CreateDelayedTrigger { effect, .. } => def_tree_has_optional(effect),
         Effect::CreateBoon { trigger, .. } => trigger_tree_has_optional(trigger),
-        Effect::CreateEmblem { statics, triggers } => {
+        Effect::CreateEmblem {
+            statics,
+            triggers,
+            abilities,
+            replacements,
+        } => {
             statics.iter().any(static_definition_has_optional)
                 || triggers.iter().any(trigger_tree_has_optional)
+                || abilities.iter().any(def_tree_has_optional)
+                || replacements
+                    .iter()
+                    .any(|r| r.execute.as_deref().is_some_and(def_tree_has_optional))
         }
         // CR 705: Flip-coin branches carry win/lose payloads as nested defs;
         // "you may choose new targets for the copy" on the win branch (Krark)
@@ -2431,8 +2440,13 @@ fn def_tree_has_replacement_carrier(def: &AbilityDefinition) -> bool {
     // Fork (MagicFinder) — CR 114.4 + CR 614.1a: an emblem's static is the
     // carrier the same way a printed static is (Jaya Ballard's emblem: "If a
     // spell cast this way would be put into your graveyard, exile it instead").
-    if let Effect::CreateEmblem { statics, .. } = &*def.effect {
-        if statics.iter().any(static_is_replacement_carrier) {
+    if let Effect::CreateEmblem {
+        statics,
+        replacements,
+        ..
+    } = &*def.effect
+    {
+        if !replacements.is_empty() || statics.iter().any(static_is_replacement_carrier) {
             return true;
         }
     }

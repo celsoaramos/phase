@@ -14714,8 +14714,13 @@ fn admitted_one_shot_effect(effect: &Effect) -> bool {
             player: TargetFilter::Controller,
         } => amount_reads_only_controller_life(amount),
         // CR 114.2: "you get an emblem" — statics only; an emblem trigger could
-        // observe the entry it is created during.
-        Effect::CreateEmblem { triggers, .. } => triggers.is_empty(),
+        // observe the entry it is created during, and an emblem replacement
+        // could modify it.
+        Effect::CreateEmblem {
+            triggers,
+            replacements,
+            ..
+        } => triggers.is_empty() && replacements.is_empty(),
         _ => false,
     }
 }

@@ -4399,6 +4399,7 @@ mod tests {
             vec![],
             vec![],
             vec![],
+            Vec::new(),
         );
         let object = state.objects.get_mut(&id).unwrap();
         object.emblem_source = Some(crate::game::game_object::EmblemSource {

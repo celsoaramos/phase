@@ -2136,6 +2136,7 @@ mod tests {
             vec![StaticDefinition::new(mode).affected(TargetFilter::Any)],
             Vec::new(),
             Vec::new(),
+            Vec::new(),
         );
         state
             .objects

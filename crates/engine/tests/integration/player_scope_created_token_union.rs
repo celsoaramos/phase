@@ -824,6 +824,8 @@ fn emblem_pumping_created() -> Effect {
             .affected(TargetFilter::LastCreated)
             .modifications(vec![ContinuousModification::AddPower { value: 1 }])],
         triggers: vec![],
+        abilities: Vec::new(),
+        replacements: Vec::new(),
     }
 }
 

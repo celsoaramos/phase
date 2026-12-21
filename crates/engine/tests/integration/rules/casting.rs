@@ -2107,6 +2107,8 @@ fn tamiyo_emblem_allows_free_cast_from_hand() {
         Effect::CreateEmblem {
             statics: vec![emblem_static],
             triggers: Vec::new(),
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         },
         vec![],
         source_id,

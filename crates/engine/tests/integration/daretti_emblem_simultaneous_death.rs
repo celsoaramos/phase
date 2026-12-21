@@ -112,7 +112,7 @@ fn daretti_emblem_simultaneous_artifact_death_produces_n_returns() {
     scenario.at_phase(Phase::PreCombatMain);
 
     // A sorcery carrying the emblem-granting Oracle text. The parser converts
-    // "You get an emblem with \"...\"" into `Effect::CreateEmblem { triggers }`,
+    // "You get an emblem with \"...\"" into `Effect::CreateEmblem { triggers, .. }`,
     // and stamps `trigger_zones = [Zone::Command]` on each trigger per CR 114.4
     // (see `oracle_effect/mod.rs`).
     let emblem_spell_id = scenario

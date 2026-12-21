@@ -331,6 +331,8 @@ mod tests {
             Effect::CreateEmblem {
                 statics: Vec::new(),
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
         );
         assert_score(

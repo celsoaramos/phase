@@ -464,6 +464,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec![momir_emblem_ability()],
+            Vec::new(),
         );
         assert!(is_pool_sink_activation(&state, &emblem, 0));
         // A different ability index on the same object is not the sink.
@@ -497,6 +498,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec![momir_emblem_ability()],
+            Vec::new(),
         );
         assert_eq!(own_turn_index(&state, P0), 6);
 
@@ -661,6 +663,7 @@ mod tests {
             Vec::new(),
             Vec::new(),
             vec![draw],
+            Vec::new(),
         );
         assert!(!is_pool_sink_activation(&state, &emblem, 0));
     }

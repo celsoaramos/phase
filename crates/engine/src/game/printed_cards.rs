@@ -6059,6 +6059,8 @@ mod tests {
         let emblem = Effect::CreateEmblem {
             statics: vec![emblem_static],
             triggers: vec![emblem_trigger],
+            abilities: Vec::new(),
+            replacements: Vec::new(),
         };
         walk_effect(&emblem, &mut names);
 

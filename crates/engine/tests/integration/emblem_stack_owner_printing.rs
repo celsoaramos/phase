@@ -160,6 +160,7 @@ fn emblem_stack_owner_printing_activated_and_name_only_provenance() {
                 amount: QuantityExpr::Fixed { value: 2 },
                 player: TargetFilter::Controller,
             })],
+            Vec::new(),
         );
         runner
             .state_mut()

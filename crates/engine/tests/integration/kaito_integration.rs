@@ -159,6 +159,8 @@ fn setup_kaito_on_battlefield(phase: Phase) -> (GameRunner, ObjectId) {
             Effect::CreateEmblem {
                 statics: vec![ninja_pump_static()],
                 triggers: Vec::new(),
+                abilities: Vec::new(),
+                replacements: Vec::new(),
             },
         )
         .cost(AbilityCost::Loyalty { amount: 1 });

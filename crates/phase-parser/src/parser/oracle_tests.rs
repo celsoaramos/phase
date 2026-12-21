@@ -35000,7 +35000,10 @@ fn gideon_of_the_trials_emblem_full_parse() {
         );
     }
 
-    let Effect::CreateEmblem { statics, triggers } = &*r.abilities[2].effect else {
+    let Effect::CreateEmblem {
+        statics, triggers, ..
+    } = &*r.abilities[2].effect
+    else {
         panic!(
             "third loyalty ability must create an emblem, got {:?}",
             r.abilities[2].effect
@@ -37147,6 +37150,8 @@ fn render_net_reaches_every_nested_description_carrier() {
     parsed.abilities.push(carrier(Effect::CreateEmblem {
         statics: vec![static_def("emblem_static")],
         triggers: vec![trigger_def("emblem_trigger")],
+        abilities: Vec::new(),
+        replacements: Vec::new(),
     }));
     tags.extend(["emblem_static", "emblem_trigger"]);
 
@@ -39242,7 +39247,10 @@ fn tibalt_as_enters_emblem_parses_as_moved_self_replacement() {
     assert_eq!(repl.mode, ReplacementMode::Mandatory);
     let execute = repl.execute.as_deref().expect("the replacement executes");
     assert!(execute.sub_ability.is_none(), "{execute:?}");
-    let Effect::CreateEmblem { statics, triggers } = &*execute.effect else {
+    let Effect::CreateEmblem {
+        statics, triggers, ..
+    } = &*execute.effect
+    else {
         panic!("expected CreateEmblem, got {:?}", execute.effect);
     };
     assert!(triggers.is_empty(), "{triggers:?}");
