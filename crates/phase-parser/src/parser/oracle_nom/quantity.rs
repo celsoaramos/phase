@@ -2598,6 +2598,40 @@ pub(crate) fn parse_restated_population_aggregate_ref<'a>(
     ))
 }
 
+/// CR 105.1 + CR 608.2c: "the number of colors among those creatures" whose
+/// antecedent the caller has proven to be the population `filter` an effect is
+/// applied to (General Tazri: "Ally creatures you control get +X/+X …, where X
+/// is the number of colors among those creatures"). The demonstrative must
+/// restate `population` ("them" always does); the count then reads the same
+/// population as the effect, at resolution (CR 611.2c). Intentionally
+/// unavailable to the context-free quantity entry points, which cannot tell
+/// what "those" names.
+pub(crate) fn parse_restated_population_colors_ref<'a>(
+    input: &'a str,
+    population: &TypeFilter,
+    filter: &TargetFilter,
+) -> OracleResult<'a, QuantityRef> {
+    let (rest, _) = preceded(opt(tag("the number of ")), tag("colors among ")).parse(input)?;
+    let (rest, anaphor) = parse_population_referent(rest)?;
+    let restates = match &anaphor {
+        PopulationAnaphor::Pronoun => true,
+        PopulationAnaphor::Restated(type_filter) => type_filter == population,
+        // CR 111.1: "those tokens" names token status, not a type population.
+        PopulationAnaphor::Tokens => false,
+    };
+    if !restates {
+        return Err(oracle_err(input));
+    }
+    Ok((
+        rest,
+        QuantityRef::DistinctColorsAmong {
+            source: CardTypeSetSource::Objects {
+                filter: filter.clone(),
+            },
+        },
+    ))
+}
+
 fn parse_object_property_aggregate_head(
     input: &str,
 ) -> OracleResult<'_, (AggregateFunction, ObjectProperty)> {

@@ -13849,3 +13849,72 @@ fn tomik_stops_opponents_playing_lands_from_graveyards() {
 fn tomik_absent_lets_crucible_play_a_graveyard_land() {
     assert!(tomik_distinguished_advokist(false));
 }
+
+// ---------------------------------------------------------------------------
+// General Tazri
+// ---------------------------------------------------------------------------
+
+const GENERAL_TAZRI: &str = "{W}{U}{B}{R}{G}: Ally creatures you control get +X/+X until end of turn, where X is the number of colors among those creatures.";
+
+/// P0 tem General Tazri (branca) e um Aliado de cada cor em `ally_colors`,
+/// mais um Urso verde que não é Aliado. Ativa a Tazri e devolve
+/// (poder da Tazri, poder do Urso).
+fn general_tazri(ally_colors: &[engine::types::mana::ManaColor]) -> (i32, i32) {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let tazri = s
+        .add_creature_from_oracle(P0, "General Tazri", 3, 4, GENERAL_TAZRI)
+        .with_subtypes(vec!["Human", "Ally"])
+        .with_color(vec![ManaColor::White])
+        .id();
+    for (i, color) in ally_colors.iter().enumerate() {
+        s.add_creature(P0, &format!("Aliado {i}"), 1, 1)
+            .with_subtypes(vec!["Ally"])
+            .with_color(vec![*color]);
+    }
+    let bear = s
+        .add_creature(P0, "Urso", 2, 2)
+        .with_subtypes(vec!["Bear"])
+        .with_color(vec![ManaColor::Black])
+        .id();
+    let mut runner = s.build();
+    give_mana(
+        &mut runner,
+        0,
+        &[
+            ManaType::White,
+            ManaType::Blue,
+            ManaType::Black,
+            ManaType::Red,
+            ManaType::Green,
+        ],
+    );
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: tazri,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa a Tazri");
+    runner.resolve_top();
+    let st = runner.state();
+    (
+        st.objects[&tazri].power.unwrap_or(0),
+        st.objects[&bear].power.unwrap_or(0),
+    )
+}
+
+/// CR 105.1 + CR 608.2c: Aliados branco (Tazri), azul e vermelho — três cores,
+/// +3/+3 para os Aliados; o Urso preto não é Aliado e não conta nem ganha.
+#[test]
+fn general_tazri_pumps_allies_by_their_colors() {
+    use engine::types::mana::ManaColor;
+    assert_eq!(general_tazri(&[ManaColor::Blue, ManaColor::Red]), (6, 2));
+}
+
+/// Controle: só a Tazri, uma cor — +1/+1.
+#[test]
+fn general_tazri_alone_counts_one_color() {
+    assert_eq!(general_tazri(&[]), (4, 2));
+}
