@@ -11306,6 +11306,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -12193,6 +12194,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -14745,6 +14747,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
         | QuantityRef::ExiledCardPower { .. }
@@ -15853,6 +15856,15 @@ pub enum QuantityRef {
     /// merged permanent while it stays on the battlefield. A non-mutated
     /// object reads 0.
     TimesMutated,
+    /// CR 702.122b + CR 702.122c + CR 400.7: how many objects stand on the
+    /// other side of a crew payment with the source this turn — `CrewedSource`:
+    /// the creatures that crewed the source Vehicle ("a Treasure token for each
+    /// creature that crewed it this turn", Luxurious Locomotive);
+    /// `CrewedBySource`: the Vehicles the source crewed. Read from the crew
+    /// ledger (`GameState::crew_history_this_turn`) by exact incarnation, so a
+    /// crewer that has since left the battlefield still counts, which a live
+    /// `ObjectCount` over `FilterProp::CrewedThisTurn` cannot do.
+    CrewHistoryCount { relation: CrewRelation },
     /// CR 202.3: Aggregate query (max/min/sum) over a property of objects in the
     /// zones the `filter` declares (battlefield by default; e.g. an `InZone`
     /// graveyard filter aggregates over the graveyard). The resolver scans
@@ -16796,6 +16808,7 @@ impl QuantityRef {
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -16967,6 +16980,7 @@ impl QuantityRef {
             | QuantityRef::Variable { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::TargetZoneCardCount { .. }
             | QuantityRef::Devotion { .. }
             | QuantityRef::CardsExiledBySource { .. }
@@ -17081,6 +17095,7 @@ impl QuantityRef {
             | QuantityRef::ManaSymbolsInManaCost { .. }
             | QuantityRef::SelfManaValue
             | QuantityRef::TimesMutated
+            | QuantityRef::CrewHistoryCount { .. }
             | QuantityRef::PropertyAggregate(_)
             | QuantityRef::ControlledByEachPlayer { .. }
             | QuantityRef::TargetZoneCardCount { .. }
@@ -18014,6 +18029,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::ManaSpentToCast { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::ExiledCardPower { .. }
         | QuantityRef::AttachmentsOnLeavingObject { .. }
         | QuantityRef::CommanderManaValue { .. }
@@ -32242,6 +32258,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::Variable { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }

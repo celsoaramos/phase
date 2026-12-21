@@ -25,7 +25,7 @@ use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
     filter_recipient_read, quantity_ref_object_scope_read, AbilityCondition, AbilityCost,
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
-    CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope,
+    CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope, CrewRelation,
     ContinuousModification, ControllerRef, CountScope, DamageChannel, Duration, Effect, FilterProp,
     ModalSelectionCondition, ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope,
     ObjectScopeRead, ParsedCondition, PlayerFilter, PlayerScope, PossessionAxis, QuantityExpr,
@@ -2698,6 +2698,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::PropertyAggregate(_)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -3068,6 +3069,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -3358,6 +3360,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
+        QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
         // CR 202.3 + CR 115.1: mana value of the object chosen for this ref's own
         // target slot, whose candidates are `filter`.
         QuantityRef::TargetObjectManaValue { filter } => CharacteristicKinds::MANA_COST
@@ -3714,6 +3717,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -6472,6 +6476,39 @@ fn resolve_ref(
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
                 .map(|object| times_mutated(state, object))
                 .unwrap_or(0)
+        }
+        // CR 702.122b + CR 702.122c + CR 400.7: the crew ledger pairs each payer
+        // with the Vehicle it crewed, both by exact incarnation, so counting the
+        // other end of the source's pairs includes a crewer that has since left
+        // the battlefield. The source is the triggered ability's exact source,
+        // else the resolving ability's own, else the live object.
+        QuantityRef::CrewHistoryCount { relation } => {
+            let source = ctx
+                .trigger_source
+                .as_ref()
+                .map(|context| context.identity.reference)
+                .or_else(|| {
+                    ability
+                        .filter(|ability| ability.source_id == ctx.source)
+                        .and_then(|ability| ability.source_ref(state))
+                })
+                .or_else(|| {
+                    state
+                        .objects
+                        .get(&ctx.source)
+                        .map(ObjectIncarnationRef::from_object)
+                });
+            source.map_or(0, |source| {
+                let count = state
+                    .crew_history_this_turn
+                    .iter()
+                    .filter(|pair| match relation {
+                        CrewRelation::CrewedSource => pair.vehicle == source,
+                        CrewRelation::CrewedBySource => pair.crewer == source,
+                    })
+                    .count();
+                i32::try_from(count).unwrap_or(i32::MAX)
+            })
         }
         // Aggregate over objects matching `filter` in its zone; id population
         // delegated to `object_count_matching_ids` (single source of truth for

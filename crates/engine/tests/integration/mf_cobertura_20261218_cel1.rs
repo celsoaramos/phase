@@ -11477,3 +11477,97 @@ fn virulent_wound_poisons_the_controller_of_the_creature_that_died() {
 fn virulent_wound_does_nothing_when_the_creature_survives() {
     assert_eq!(virulent_wound(2), (false, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Luxurious Locomotive — "Whenever this Vehicle attacks, create a Treasure
+// token for each creature that crewed it this turn."
+// ---------------------------------------------------------------------------
+
+const LUXURIOUS_LOCOMOTIVE: &str = "Whenever this Vehicle attacks, create a Treasure token for each creature that crewed it this turn. (They're artifacts with \"{T}, Sacrifice this token: Add one mana of any color.\")\nCrew 1. Activate only once each turn. (Tap any number of creatures you control with total power 1 or more: This Vehicle becomes an artifact creature until end of turn.)";
+
+/// P0 tripula a Locomotive com `crewers` dos seus dois 1/1; se `depart`, o
+/// primeiro tripulante sai do campo antes do ataque. A Locomotive ataca P1.
+/// Devolve quantos Tesouros P0 tem.
+fn luxurious_locomotive(crewers: usize, depart: bool) -> usize {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let loco = s
+        .add_creature(P0, "Luxurious Locomotive", 6, 5)
+        .as_artifact()
+        .with_subtypes(vec!["Vehicle"])
+        .from_oracle_text(LUXURIOUS_LOCOMOTIVE)
+        .id();
+    let crew: Vec<ObjectId> = (0..2)
+        .map(|i| s.add_creature(P0, &format!("Tripulante {i}"), 1, 1).id())
+        .collect();
+    let mut runner = s.build();
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: loco,
+            creature_ids: vec![],
+        })
+        .expect("abre a tripulação");
+    runner
+        .act(GameAction::CrewVehicle {
+            vehicle_id: loco,
+            creature_ids: crew[..crewers].to_vec(),
+        })
+        .expect("paga a tripulação");
+    runner.advance_until_stack_empty();
+    if depart {
+        let mut events = Vec::new();
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            crew[0],
+            Zone::Graveyard,
+            &mut events,
+        );
+    }
+    let treasures = |runner: &GameRunner| {
+        runner
+            .state()
+            .objects
+            .values()
+            .filter(|o| {
+                o.zone == Zone::Battlefield
+                    && o.controller == P0
+                    && o.card_types.subtypes.iter().any(|t| t == "Treasure")
+            })
+            .count()
+    };
+    runner.advance_to_combat();
+    let mut declared = false;
+    for _ in 0..40 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => {
+                declared = true;
+                GameAction::DeclareAttackers {
+                    attacks: vec![(loco, engine::game::combat::AttackTarget::Player(P1))],
+                    bands: vec![],
+                }
+            }
+            WaitingFor::Priority { .. } if declared && st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    treasures(&runner)
+}
+
+/// CR 702.122c + CR 400.7: dois 1/1 tripularam; um deles morreu antes do
+/// ataque, mas ainda "tripulou neste turno", então saem dois Tesouros.
+#[test]
+fn luxurious_locomotive_counts_a_crewer_that_left_the_battlefield() {
+    assert_eq!(luxurious_locomotive(2, true), 2);
+}
+
+/// Controle: só um 1/1 tripulou, sai um Tesouro.
+#[test]
+fn luxurious_locomotive_makes_one_treasure_for_one_crewer() {
+    assert_eq!(luxurious_locomotive(1, false), 1);
+}

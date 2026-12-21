@@ -2025,6 +2025,10 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         }
         QuantityRef::SelfManaValue => "self mana value".into(),
         QuantityRef::TimesMutated => "times this creature has mutated".into(),
+        QuantityRef::CrewHistoryCount { relation } => match relation {
+            crate::types::ability::CrewRelation::CrewedSource => "creatures that crewed it this turn".into(),
+            crate::types::ability::CrewRelation::CrewedBySource => "Vehicles it crewed this turn".into(),
+        },
         QuantityRef::PropertyAggregate(aggregate) => {
             let func = match aggregate.function() {
                 AggregateFunction::Max => "max",
@@ -12815,6 +12819,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::PropertyAggregate(..)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -13352,6 +13357,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         },
         QuantityRef::SelfManaValue => ("SelfManaValue", Handled),
         QuantityRef::TimesMutated => ("TimesMutated", Handled),
+        QuantityRef::CrewHistoryCount { .. } => ("CrewHistoryCount", Handled),
         QuantityRef::PropertyAggregate(_) => ("PropertyAggregate", Handled),
         QuantityRef::Devotion { .. } => ("Devotion", Handled),
         // M4r2: a filtered triggering batch has no agreed-upon reading and

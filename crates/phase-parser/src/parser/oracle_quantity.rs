@@ -47,6 +47,7 @@ use crate::parser::oracle_util::{merge_or_filters, parse_count_multiplier};
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AggregateFunction, AttackSubject, CardTypeSetSource, CombatHistoryScope, Comparator,
+    CrewRelation,
     ControllerRef, CountScope, DamageChannel, DamageKindFilter, DevotionColors, DieResultCount,
     FilterProp, ObjectProperty, ObjectScope, PlayerFilter, PlayerRelation, PlayerScope,
     PossessionAxis, PropertyAggregate, QuantityExpr, QuantityRef, RoundingMode, TargetFilter,
@@ -4613,10 +4614,34 @@ fn parse_for_each_clause_with_they_controller(
     let mut tp_ctx = for_each_anaphor_context(ctx, &antecedents);
     let (filter, remainder) = parse_type_phrase_folding_with_ctx(clause, &mut tp_ctx);
     if !matches!(filter, TargetFilter::Any) && remainder.trim().is_empty() {
-        return Some(QuantityRef::ObjectCount { filter });
+        return Some(crew_history_count(&filter).unwrap_or(QuantityRef::ObjectCount { filter }));
     }
 
     None
+}
+
+/// CR 702.122b + CR 702.122c + CR 400.7: "each creature that crewed it this
+/// turn" (Luxurious Locomotive) is a population of the crew ledger, so a crewer
+/// that has since left the battlefield still counts; a live `ObjectCount` over
+/// the same filter would drop it. Only the bare crew relation over creatures
+/// maps here: any other restriction (a controller, a further property) cannot
+/// be checked against a departed crewer, so that count stays an `ObjectCount`
+/// and lowers to the unsupported residual (`crew_history_population_count`).
+fn crew_history_count(filter: &TargetFilter) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = filter else {
+        return None;
+    };
+    let [FilterProp::CrewedThisTurn {
+        relation: CrewRelation::CrewedSource,
+    }] = typed.properties.as_slice()
+    else {
+        return None;
+    };
+    (typed.controller.is_none() && typed.type_filters == [TypeFilter::Creature]).then_some(
+        QuantityRef::CrewHistoryCount {
+            relation: CrewRelation::CrewedSource,
+        },
+    )
 }
 
 fn for_each_anaphor_context(ctx: &ParseContext, antecedents: &PlayerAntecedents) -> ParseContext {
@@ -4781,6 +4806,22 @@ mod tests {
             parse_for_each_clause("other player you attacked"),
             parse_for_each_clause("other player")
         );
+    }
+
+    /// CR 702.122c + CR 400.7: the bare crew relation over creatures counts the
+    /// crew ledger; a further restriction keeps the live population count.
+    #[test]
+    fn for_each_creature_that_crewed_it_reads_the_crew_ledger() {
+        assert_eq!(
+            parse_for_each_clause("creature that crewed it this turn"),
+            Some(QuantityRef::CrewHistoryCount {
+                relation: CrewRelation::CrewedSource,
+            })
+        );
+        assert!(matches!(
+            parse_for_each_clause("creature you control that crewed it this turn"),
+            Some(QuantityRef::ObjectCount { .. })
+        ));
     }
 
     #[test]

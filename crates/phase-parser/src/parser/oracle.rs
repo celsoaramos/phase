@@ -2822,6 +2822,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -13092,13 +13093,14 @@ fn demote_unreached_granter_references(parsed: &mut ParsedAbilities) {
     demote_granter_references(parsed, granter_reference_unreached);
 }
 
-/// CR 702.122c + CR 400.7: a quantity over a crew-history filter ("for each
-/// creature that crewed it this turn", Luxurious Locomotive) must include
+/// CR 702.122c + CR 400.7: a quantity over a crew-history filter must include
 /// crewers that have since left the battlefield, but every filter-bearing
 /// `QuantityRef` evaluates live membership, and a departed crewer is a new
-/// object that matches no ledger record. No quantity reads the crew ledger's
-/// cardinality, so every definition holding such a quantity lowers to the
-/// unsupported residual rather than undercounting.
+/// object that matches no ledger record. The bare relation ("for each creature
+/// that crewed it this turn", Luxurious Locomotive) reads the ledger itself
+/// (`QuantityRef::CrewHistoryCount`, which carries no filter and so is never
+/// caught here); every definition still holding a filtered population lowers to
+/// the unsupported residual rather than undercounting.
 ///
 /// Reached on the serialized tree so every nesting position (effect counts,
 /// conditions, sub-abilities, granted statics) is covered by one walk; each
