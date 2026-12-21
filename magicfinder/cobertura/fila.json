@@ -182,10 +182,9 @@
   },
   {
    "carta": "Earthshape",
-   "estado": "bloqueada",
-   "grupo": 4,
-   "motivo": "\"each creature you control with power less than or equal to that land's power\" perde o qualificador de força (DynamicQty engolido): toda criatura sua ganharia as habilidades",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec13",
+   "grupo": 4
   },
   {
    "carta": "Mythweaver Poq",
@@ -1111,10 +1110,9 @@
   },
   {
    "carta": "Smelting Vat",
-   "estado": "bloqueada",
-   "grupo": 134,
-   "motivo": "o trecho \"Put up to two noncreature artifact cards with total mana value less than or equal to…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec13",
+   "grupo": 134
   },
   {
    "carta": "Scalpelexis",
@@ -4351,10 +4349,9 @@
   },
   {
    "carta": "Curse of Shaken Faith",
-   "estado": "bloqueada",
-   "grupo": 574,
-   "motivo": "o gatilho 'casts a spell other than the first spell they cast each turn or copies a spell' fica em modo desconhecido; o segundo feitiço do turno não causa dano",
-   "branch": "card/mf-cobertura-20261219-cel4"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec13",
+   "grupo": 574
   },
   {
    "carta": "Leyline of Combustion",
@@ -6556,9 +6553,9 @@
   },
   {
    "carta": "Motivated Pony",
-   "estado": "bloqueada",
-   "grupo": 68,
-   "motivo": "\"untap those creatures and they get an additional +2/+2\": o \"they\" depois do desvirar do conjunto não é ligado (vira alvo qualquer ou fica sem ler); separar em outra frase perderia a condição do Food."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec13",
+   "grupo": 68
   },
   {
    "carta": "Volcano Hellion",
