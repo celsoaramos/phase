@@ -175,7 +175,7 @@ use crate::types::ability::DoubleTarget;
 use crate::types::card_type::{CoreType, Supertype};
 use crate::types::contest::ContestKind;
 use crate::types::counter::CounterType;
-use crate::types::game_state_kinds::{NextSpellModifier, RetargetScope};
+use crate::types::game_state_kinds::{NextSpellModifier, NextSpellWindow, RetargetScope};
 use crate::types::identifiers::{ObjectId, TrackedSetId};
 use crate::types::keywords::Keyword;
 use crate::types::mana::ManaCost;
@@ -8141,6 +8141,25 @@ fn parse_next_spell_subject(input: &str) -> OracleResult<'_, (PlayerScope, bool)
     .parse(input)
 }
 
+/// CR 601.2f + CR 611.2a: [`parse_next_spell_subject`] plus the effect's
+/// window. "… you cast this turn" (and the other dated subjects) is a "this
+/// turn" effect; a bare "you cast " states no duration, so the effect waits
+/// until a qualifying spell is cast.
+fn parse_next_spell_subject_with_window(
+    input: &str,
+) -> OracleResult<'_, ((PlayerScope, bool), NextSpellWindow)> {
+    alt((
+        map(parse_next_spell_subject, |subject| {
+            (subject, NextSpellWindow::ThisTurn)
+        }),
+        value(
+            ((PlayerScope::Controller, false), NextSpellWindow::UntilUsed),
+            tag("you cast "),
+        ),
+    ))
+    .parse(input)
+}
+
 /// CR 205.3m + CR 607.2d + CR 609.4 / CR 601.3b: Attach the chosen-type
 /// discriminator stripped from "the next [type] spell of the chosen type you
 /// cast this turn" grants (Progenitor's Icon). Mirrors
@@ -8264,15 +8283,16 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
     // subject (you = Controller, they/that player = Target). `pair` keeps BOTH
     // the `take_until` slice and the `parse_next_spell_subject` output — unlike
     // `terminated`, which would discard the subject scope.
-    let (ability_text, (filter_text, (scope, chosen_type_subject))) = nom::sequence::pair(
-        take_until::<_, _, OracleError<'_>>("spell"),
-        preceded(
-            tag::<_, _, OracleError<'_>>("spell "),
-            parse_next_spell_subject,
-        ),
-    )
-    .parse(rest)
-    .ok()?;
+    let (ability_text, (filter_text, ((scope, chosen_type_subject), window))) =
+        nom::sequence::pair(
+            take_until::<_, _, OracleError<'_>>("spell"),
+            preceded(
+                tag::<_, _, OracleError<'_>>("spell "),
+                parse_next_spell_subject_with_window,
+            ),
+        )
+        .parse(rest)
+        .ok()?;
 
     let filter_text = filter_text.trim();
     let (filter, type_remainder) = parse_type_phrase_folding(filter_text);
@@ -8293,7 +8313,13 @@ fn try_parse_grant_next_spell_ability(tp: TextPair) -> Option<ParsedEffectClause
         return Some(parsed_clause(Effect::ReduceNextSpellCost {
             amount,
             spell_filter: (!filter_text.is_empty()).then_some(filter),
+            window,
         }));
+    }
+    // The keyword/permission grants below are modeled only as "this turn"
+    // effects; an undated grant stays unparsed rather than expiring early.
+    if !window.is_this_turn() {
+        return None;
     }
 
     let type_prefix =

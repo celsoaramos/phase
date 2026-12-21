@@ -40407,6 +40407,7 @@ fn resolve_reduce_next_spell_cost(
     let Effect::ReduceNextSpellCost {
         amount,
         spell_filter,
+        window,
     } = &ability.effect
     else {
         return Err(crate::types::ability::EffectError::MissingParam(
@@ -40422,6 +40423,7 @@ fn resolve_reduce_next_spell_cost(
                 player: ability.controller,
                 amount,
                 spell_filter: spell_filter.clone(),
+                window: *window,
             },
         );
     }

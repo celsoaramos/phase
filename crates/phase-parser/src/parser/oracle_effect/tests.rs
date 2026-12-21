@@ -122409,6 +122409,7 @@ fn next_spell_cost_reduction_binds_where_x_through_full_parser() {
         let Effect::ReduceNextSpellCost {
             amount,
             spell_filter,
+            ..
         } = def.effect.as_ref()
         else {
             panic!("{:?}", def.effect)
@@ -122528,6 +122529,7 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
             Effect::ReduceNextSpellCost {
                 amount: QuantityExpr::Fixed { value },
                 spell_filter,
+                window: NextSpellWindow::ThisTurn,
             }
         );
     }
@@ -122550,6 +122552,7 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
         Effect::ReduceNextSpellCost {
             amount: counter_amount.clone(),
             spell_filter: None,
+            window: NextSpellWindow::ThisTurn,
         }
     );
 
@@ -122569,8 +122572,61 @@ fn next_spell_cost_reduction_preserves_fixed_and_counter_scaled_amounts() {
                 inner: Box::new(counter_amount),
             },
             spell_filter: None,
+            window: NextSpellWindow::ThisTurn,
         },
     );
+}
+
+/// CR 601.2f + CR 611.2a: "the next [type] spell you cast costs {N} less to
+/// cast" with no "this turn" (Draconic Debut, Xho Cai) is a reduction that
+/// waits until it is used; the dated form keeps the "this turn" window.
+#[test]
+fn next_spell_cost_reduction_without_this_turn_waits_until_used() {
+    let Effect::ReduceNextSpellCost {
+        amount,
+        spell_filter,
+        window,
+    } = parse_effect("The next Dragon creature spell you cast costs {X} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::UntilUsed);
+    assert_eq!(
+        amount,
+        QuantityExpr::Ref {
+            qty: QuantityRef::Variable {
+                name: "X".to_string()
+            }
+        }
+    );
+    let Some(TargetFilter::Typed(filter)) = spell_filter else {
+        panic!("expected a typed Dragon creature filter, got {spell_filter:?}");
+    };
+    assert!(filter.type_filters.contains(&TypeFilter::Creature));
+    assert!(filter
+        .type_filters
+        .contains(&TypeFilter::Subtype("Dragon".to_string())));
+
+    let Effect::ReduceNextSpellCost { window, .. } =
+        parse_effect("The next noncreature spell you cast costs {1} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::UntilUsed);
+
+    let Effect::ReduceNextSpellCost { window, .. } =
+        parse_effect("The next spell you cast this turn costs {1} less to cast")
+    else {
+        panic!("expected ReduceNextSpellCost");
+    };
+    assert_eq!(window, NextSpellWindow::ThisTurn);
+
+    // The keyword grants stay "this turn"-only: an undated grant is not read
+    // as one that would wrongly expire in the cleanup step.
+    assert!(!matches!(
+        parse_effect("The next creature spell you cast can't be countered"),
+        Effect::GrantNextSpellAbility { .. }
+    ));
 }
 
 /// CR 606.3 + CR 304.5 + CR 608.2d + CR 611.2c + CR 701.71a: Verbatim Oracle

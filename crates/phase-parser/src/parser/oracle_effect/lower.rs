@@ -16083,8 +16083,15 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
     match effect {
         Effect::ReduceNextSpellCost { amount, .. } => {
             bind_where_x_quantity(amount, where_x, &mut unbound_where_x);
-            if matches!(amount, QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name.eq_ignore_ascii_case("X")) {
-                unbound_where_x = Some(where_x.expression.unwrap_or("missing definition").to_string());
+            // CR 107.3a: with no printed where-X definition, X is the value
+            // announced for the spell's or ability's own {X} cost (Draconic
+            // Debut) and stays a variable. A printed definition that left X
+            // unbound is a gap.
+            if let Some(expression) = where_x.expression {
+                if matches!(amount, QuantityExpr::Ref { qty: QuantityRef::Variable { name } } if name.eq_ignore_ascii_case("X"))
+                {
+                    unbound_where_x = Some(expression.to_string());
+                }
             }
         }
         Effect::DealDamage { amount, .. }
@@ -17462,6 +17469,22 @@ pub(super) fn apply_where_x_ability_expression(
         {
             *qty = legacy;
         }
+    }
+    // CR 107.3a: an undefined X in a "costs {X} less" reduction is the X
+    // announced for the spell's own mana cost (Draconic Debut). An activated
+    // or triggered ability here carries no such announced X (Elminster's
+    // ability defines X with a where-clause), so a bare X is a gap there.
+    if where_x.expression.is_none()
+        && def.kind != AbilityKind::Spell
+        && matches!(
+            def.effect.as_ref(),
+            Effect::ReduceNextSpellCost {
+                amount: QuantityExpr::Ref { qty: QuantityRef::Variable { name } },
+                ..
+            } if name.eq_ignore_ascii_case("X")
+        )
+    {
+        unbound_where_x = Some("missing definition".to_string());
     }
     // CR 107.3c: the clause defines X, but we cannot represent that definition.
     // Report the gap instead of keeping a raw-text placeholder that resolves to

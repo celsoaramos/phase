@@ -4408,7 +4408,10 @@ fn finish_cleanup_actions(state: &mut GameState, events: &mut Vec<GameEvent>) {
     super::layers::prune_end_of_turn_effects(state);
     end_turn_limited_combat_phase_skips(state);
     // CR 514.2: Unused "this turn" next-spell effects expire before cleanup can grant priority.
-    state.pending_spell_cost_reductions.clear();
+    // CR 611.2a: a reduction with no stated duration keeps waiting for its spell.
+    state
+        .pending_spell_cost_reductions
+        .retain(|reduction| !reduction.window.is_this_turn());
     state.pending_next_spell_modifiers.clear();
     // CR 514.2: EndOfTurn mana retention survives the End → Cleanup phase
     // boundary and expires as part of this cleanup action. The units remain in

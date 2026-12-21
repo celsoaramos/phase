@@ -28228,6 +28228,13 @@ pub enum Effect {
         amount: QuantityExpr,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         spell_filter: Option<TargetFilter>,
+        /// CR 611.2a: "this turn" (the default) or, with no stated duration,
+        /// until the reduction is used.
+        #[serde(
+            default,
+            skip_serializing_if = "crate::types::game_state_kinds::NextSpellWindow::is_this_turn"
+        )]
+        window: crate::types::game_state_kinds::NextSpellWindow,
     },
     /// CR 601.2f: "The next [type] spell you cast this turn [has keyword/can't be countered/etc.]."
     /// Creates a one-shot modifier applied when the player casts their next qualifying spell.
@@ -55053,6 +55060,7 @@ mod tests {
             Effect::ReduceNextSpellCost {
                 amount: QuantityExpr::Fixed { value: 3 },
                 spell_filter: None,
+                window: Default::default(),
             },
         );
         let dynamic = Effect::ReduceNextSpellCost {
@@ -55060,6 +55068,7 @@ mod tests {
                 qty: QuantityRef::TriggeringScryLookCount,
             },
             spell_filter: None,
+            window: Default::default(),
         };
         for effect in [legacy, dynamic] {
             let encoded = serde_json::to_value(&effect).unwrap();

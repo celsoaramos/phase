@@ -26,6 +26,26 @@ impl DayNight {
     }
 }
 
+/// CR 601.2f + CR 611.2a: How long an unused "next spell" effect waits for
+/// its spell.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum NextSpellWindow {
+    /// "the next spell you cast this turn": a "this turn" effect, which ends
+    /// in the cleanup step (CR 514.2) if no qualifying spell was cast.
+    #[default]
+    ThisTurn,
+    /// "the next spell you cast" with no stated duration (Draconic Debut,
+    /// Xho Cai): CR 611.2a — it waits until a qualifying spell is cast.
+    UntilUsed,
+}
+
+impl NextSpellWindow {
+    /// Serde skip helper: the "this turn" window is the default.
+    pub fn is_this_turn(&self) -> bool {
+        matches!(self, NextSpellWindow::ThisTurn)
+    }
+}
+
 /// CR 601.2f: The kind of modification to apply to the next qualifying spell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]

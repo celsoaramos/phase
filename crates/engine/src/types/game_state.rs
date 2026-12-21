@@ -52,8 +52,8 @@ use super::events::{
 };
 use super::format::{FormatConfig, GameFormat, SeatStartingLife, ZoneScope};
 pub use super::game_state_kinds::{
-    CastingVariant, DayNight, DistributionUnit, NextSpellModifier, RetargetScope, SneakPlacement,
-    TargetSelectionConstraint,
+    CastingVariant, DayNight, DistributionUnit, NextSpellModifier, NextSpellWindow, RetargetScope,
+    SneakPlacement, TargetSelectionConstraint,
 };
 use super::identifiers::{
     CardId, DamageDeliveryOwnerId, DelayedInstallIdentity, DelayedTriggerOrigin, EpicEffectId,
@@ -2322,6 +2322,10 @@ pub struct PendingSpellCostReduction {
     /// Optional filter for which spells this applies to (None = any spell).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spell_filter: Option<TargetFilter>,
+    /// CR 611.2a: whether an unused reduction ends with the turn or waits
+    /// for its spell.
+    #[serde(default, skip_serializing_if = "NextSpellWindow::is_this_turn")]
+    pub window: NextSpellWindow,
 }
 
 /// CR 601.2f: Describes a one-shot modification applied to the next qualifying spell a player

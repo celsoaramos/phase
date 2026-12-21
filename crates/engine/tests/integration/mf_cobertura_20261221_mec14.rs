@@ -1,7 +1,8 @@
 //! Cobertura (MEC, bloco mec14): cartas da fila jogadas pelo motor.
 
 use engine::game::scenario::{GameScenario, P0, P1};
-use engine::types::mana::{ManaColor, ManaCost, ManaCostShard};
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -101,4 +102,75 @@ fn swallow_whole_rewards_the_creature_tapped_for_its_cost() {
     assert_eq!(prey_zone, Zone::Exile);
     assert_eq!(hunter, 1, "the tapped cost creature gets the +1/+1 counter");
     assert_eq!(bystander, 0, "control: the untapped creature gets nothing");
+}
+
+/// P0 casts Draconic Debut with X = 2 at P1, then the turn passes (P0's
+/// cleanup step included) and on P0's next turn, with one mana, tries to cast
+/// a {3} creature that is a Dragon when `dragon`. Returns (damage to P1,
+/// whether the creature was cast).
+fn draconic_debut(dragon: bool) -> (i32, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let debut = sc
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Draconic Debut",
+            false,
+            "Draconic Debut deals X damage to any target.\nThe next Dragon creature spell you cast costs {X} less to cast.",
+        )
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Red],
+            generic: 0,
+        })
+        .id();
+    let creature = sc
+        .add_creature_to_hand(P0, "Young Hatchling", 3, 3)
+        .with_mana_cost(ManaCost::generic(3))
+        .with_subtypes(vec![if dragon { "Dragon" } else { "Lizard" }])
+        .id();
+    let red = || ManaUnit::new(ManaType::Red, ObjectId(0), false, vec![]);
+    sc.with_mana_pool(P0, vec![red(), red(), red()]);
+    let mut runner = sc.build();
+    let before = runner.life(P1);
+    runner.cast(debut).x(2).target_player(P1).resolve();
+    let damage = before - runner.life(P1);
+
+    let start_turn = runner.state().turn_number;
+    let at_next_p0_main = |runner: &engine::game::scenario::GameRunner| {
+        runner.state().active_player == P0
+            && runner.state().turn_number > start_turn
+            && runner.state().phase == Phase::PreCombatMain
+    };
+    for _ in 0..8 {
+        if at_next_p0_main(&runner) {
+            break;
+        }
+        runner.advance_to_phase(Phase::End);
+        runner.advance_to_phase(Phase::PreCombatMain);
+    }
+    assert!(at_next_p0_main(&runner), "reached P0's next main phase");
+    runner.state_mut().players[0].mana_pool.add(ManaUnit::new(
+        ManaType::Colorless,
+        ObjectId(0),
+        false,
+        vec![],
+    ));
+    let cast = runner.cast(creature).try_resolve().is_ok()
+        && runner.state().objects[&creature].zone == Zone::Battlefield;
+    (damage, cast)
+}
+
+/// The {X} discount has no "this turn": it survives the cleanup step and
+/// makes P0's next Dragon cost {1}.
+#[test]
+fn draconic_debut_discount_waits_for_the_next_dragon() {
+    assert_eq!(draconic_debut(true), (2, true));
+}
+
+/// Control: the discount is only for a Dragon creature spell.
+#[test]
+fn draconic_debut_discount_skips_other_creatures() {
+    assert_eq!(draconic_debut(false), (2, false));
 }
