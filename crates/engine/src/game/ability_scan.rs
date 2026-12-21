@@ -9533,6 +9533,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw
         | StaticMode::TopOfLibraryHasPlot
         | StaticMode::TopOfLibraryPlotPermission
         | StaticMode::CastFromHandFree { .. }

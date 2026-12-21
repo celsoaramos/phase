@@ -1467,6 +1467,7 @@ fn quoted_static_mode_supports_redundancy(mode: &StaticMode) -> bool {
         | StaticMode::ExtraBlockers { .. }
         | StaticMode::RevealTopOfLibrary { .. }
         | StaticMode::RevealHand { .. }
+        | StaticMode::RevealFirstDraw
         | StaticMode::GraveyardCastPermission { .. }
         | StaticMode::TopOfLibraryCastPermission { .. }
         | StaticMode::TopOfLibraryHasPlot

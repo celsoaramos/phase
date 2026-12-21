@@ -1749,6 +1749,10 @@ pub enum StaticMode {
     RevealHand {
         who: ProhibitionScope,
     },
+    /// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" — the
+    /// controller reveals the first card they draw each turn as they draw it.
+    /// A "your turns only" wording rides on the static's `condition`.
+    RevealFirstDraw,
     /// CR 604.2 + CR 305.1: Static ability granting permission to play/cast
     /// matching cards from the graveyards its `pool` names. A self-referential
     /// permission's castable zones are its `active_zones`, which may include
@@ -2845,6 +2849,7 @@ pub enum StaticModeKind {
     ExtraBlockers,
     RevealTopOfLibrary,
     RevealHand,
+    RevealFirstDraw,
     GraveyardCastPermission,
     TopOfLibraryCastPermission,
     TopOfLibraryHasPlot,
@@ -3019,6 +3024,7 @@ impl StaticMode {
             StaticMode::ExtraBlockers { .. } => StaticModeKind::ExtraBlockers,
             StaticMode::RevealTopOfLibrary { .. } => StaticModeKind::RevealTopOfLibrary,
             StaticMode::RevealHand { .. } => StaticModeKind::RevealHand,
+            StaticMode::RevealFirstDraw => StaticModeKind::RevealFirstDraw,
             StaticMode::GraveyardCastPermission { .. } => StaticModeKind::GraveyardCastPermission,
             StaticMode::TopOfLibraryCastPermission { .. } => {
                 StaticModeKind::TopOfLibraryCastPermission
@@ -3203,6 +3209,7 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -3380,6 +3387,7 @@ impl Hash for StaticMode {
             }
             StaticMode::RevealTopOfLibrary { all_players } => all_players.hash(state),
             StaticMode::RevealHand { who } => who.hash(state),
+            StaticMode::RevealFirstDraw => {}
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
                 // TargetFilter does not implement Hash; discriminant only.
                 BlockExceptionKind::Quality(_) => {}
@@ -3602,6 +3610,7 @@ impl StaticMode {
             | StaticMode::ExtraBlockers { .. }
             | StaticMode::RevealTopOfLibrary { .. }
             | StaticMode::RevealHand { .. }
+            | StaticMode::RevealFirstDraw
             | StaticMode::GraveyardCastPermission { .. }
             | StaticMode::TopOfLibraryCastPermission { .. }
             | StaticMode::TopOfLibraryHasPlot
@@ -4036,6 +4045,7 @@ impl fmt::Display for StaticMode {
                 }
             }
             StaticMode::RevealHand { who } => write!(f, "RevealHand({who})"),
+            StaticMode::RevealFirstDraw => write!(f, "RevealFirstDraw"),
             // Tier 1
             StaticMode::CantBeBlocked => write!(f, "CantBeBlocked"),
             StaticMode::CantBeBlockedExceptBy { kind } => match kind {
@@ -4425,6 +4435,7 @@ impl FromStr for StaticMode {
                 },
             },
             "IgnoreHexproof" => StaticMode::IgnoreHexproof,
+            "RevealFirstDraw" => StaticMode::RevealFirstDraw,
             "GraveyardCastPermission" => StaticMode::GraveyardCastPermission {
                 frequency: CastFrequency::OncePerTurn,
                 play_mode: CardPlayMode::Cast,
@@ -5589,6 +5600,7 @@ mod tests {
             StaticMode::RevealHand {
                 who: ProhibitionScope::AllPlayers,
             },
+            StaticMode::RevealFirstDraw,
             // Tier 1: keyword/evasion statics
             StaticMode::CantBeBlocked,
             StaticMode::CantBeBlockedExceptBy {

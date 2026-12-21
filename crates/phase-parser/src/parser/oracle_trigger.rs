@@ -27578,6 +27578,104 @@ fn try_parse_nth_draw_any_player(lower: &str) -> Option<(TriggerMode, TriggerDef
     Some((TriggerMode::Drawn, def))
 }
 
+/// CR 701.20a + CR 121.1: "Reveal the first card you draw each turn" /
+/// "… on each of your turns" — the lead sentence of the reveal-first-draw
+/// class (Keranos, God of Storms; Primitive Etchings; Rowen). Returns the turn
+/// restriction: `None` for every turn, `Some(Controller)` for your turns only.
+/// Only the mandatory wording is claimed — "You may reveal …" (God-Eternal
+/// Kefnet, Inquisitor Eisenhorn) is an optional reveal the engine does not offer.
+fn parse_reveal_first_draw_lead(i: &str) -> OracleResult<'_, Option<PlayerFilter>> {
+    delimited(
+        tag("reveal the first card you draw "),
+        alt((
+            value(None, tag("each turn")),
+            value(Some(PlayerFilter::Controller), tag("on each of your turns")),
+        )),
+        pair(opt(tag(".")), eof),
+    )
+    .parse(i)
+}
+
+/// "whenever you reveal a/an <type phrase> card this way, " — returns the type
+/// phrase text (e.g. "land card", "basic land card").
+fn parse_reveal_this_way_condition(i: &str) -> OracleResult<'_, &str> {
+    delimited(
+        pair(tag("whenever you reveal "), alt((tag("an "), tag("a ")))),
+        take_until(" this way, "),
+        tag(" this way, "),
+    )
+    .parse(i)
+}
+
+/// CR 701.20a + CR 121.1 + CR 603.2: A reveal-first-draw line — "Reveal the
+/// first card you draw each turn. Whenever you reveal a <type> card this way,
+/// <effect>." — is one static (`StaticMode::RevealFirstDraw`) plus one
+/// triggered ability per "Whenever you reveal …" sentence. Each trigger fires on
+/// the controller's first draw of the turn (the draw that is revealed) when the
+/// drawn card matches the sentence's type phrase; "on each of your turns" adds
+/// the matching turn gate to the static and to every trigger.
+///
+/// Returns `None` unless every sentence of the line is claimed, so a partially
+/// understood line keeps its honest gap.
+pub(crate) fn parse_reveal_first_draw_line(
+    text: &str,
+    card_name: &str,
+    base_trigger_index: Option<PrintedTriggerIndex>,
+    ctx: &mut ParseContext,
+) -> Option<(crate::types::ability::StaticDefinition, Vec<TriggerIr>)> {
+    let sentences = split_sentence_units(text);
+    let (lead, rest) = sentences.split_first()?;
+    let (_, turn) = parse_reveal_first_draw_lead(&lead.to_lowercase()).ok()?;
+    if rest.is_empty() {
+        return None;
+    }
+    let mut triggers = Vec::with_capacity(rest.len());
+    for (offset, sentence) in rest.iter().enumerate() {
+        let lower = sentence.to_lowercase();
+        let (_, type_text) = parse_reveal_this_way_condition(&lower).ok()?;
+        let (filter, remainder) = parse_type_phrase_folding(type_text);
+        if !remainder.trim().is_empty() || matches!(filter, TargetFilter::Any) {
+            return None;
+        }
+        let mut parsed = parse_trigger_lines_at_index_ir(
+            sentence,
+            card_name,
+            base_trigger_index.map(|b| b.offset(offset)),
+            ctx,
+        );
+        let [mut ir] = <[TriggerIr; 1]>::try_from(std::mem::take(&mut parsed)).ok()?;
+        if !matches!(ir.condition, TriggerMode::Unknown(_)) || ir.body.is_none() {
+            return None;
+        }
+        // CR 121.1 + CR 603.2: the revealed card is the controller's first draw
+        // of the turn; the trigger matches that draw and the drawn card's type.
+        ir.condition = TriggerMode::Drawn;
+        ir.partial_def.mode = TriggerMode::Drawn;
+        ir.partial_def.valid_target = Some(TargetFilter::Typed(
+            TypedFilter::default().controller(ControllerRef::You),
+        ));
+        ir.partial_def.valid_card = Some(filter);
+        ir.partial_def.constraint = Some(TriggerConstraint::NthDrawThisTurn {
+            n: 1,
+            comparator: Comparator::EQ,
+        });
+        ir.partial_def.condition = turn
+            .clone()
+            .map(|player| TriggerCondition::DuringPlayersTurn { player });
+        triggers.push(ir);
+    }
+    let mut reveal = crate::types::ability::StaticDefinition::new(
+        crate::types::statics::StaticMode::RevealFirstDraw,
+    );
+    reveal.description = Some(text.trim().to_string());
+    if turn.is_some() {
+        // CR 121.1: "on each of your turns" — the reveal applies only while it
+        // is the controller's turn.
+        reveal = reveal.condition(StaticCondition::DuringYourTurn);
+    }
+    Some((reveal, triggers))
+}
+
 /// Parse counter-placement triggers from Oracle text.
 /// Handles all patterns: passive ("a counter is put on ~"), active ("you put counters on ~"),
 /// and with arbitrary subjects ("counters are put on another creature you control").

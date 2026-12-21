@@ -15899,3 +15899,183 @@ fn adarkar_valkyrie() -> (Zone, PlayerId) {
 fn adarkar_valkyrie_returns_the_target_under_your_control() {
     assert_eq!(adarkar_valkyrie(), (Zone::Battlefield, P0));
 }
+
+const KERANOS_REVEAL: &str = "Reveal the first card you draw on each of your turns. Whenever you reveal a land card this way, draw a card. Whenever you reveal a nonland card this way, Keranos deals 3 damage to any target.";
+
+const PRIMITIVE_ETCHINGS: &str =
+    "Reveal the first card you draw each turn. Whenever you reveal a creature card this way, draw a card.";
+
+/// One card on top of P0's library: a land or a creature.
+#[derive(Clone, Copy)]
+enum Top {
+    Land,
+    Creature,
+}
+
+/// P0 controls the reveal-first-draw enchantment (`text`, named `name`) and
+/// casts, at instant speed during `active`'s main phase, "Draw `draws` cards."
+/// with `top` on top of the library (more creatures below). Returns (P0's hand
+/// change, P1's life change, cards revealed), the cast instant counted in P0's
+/// hand change.
+fn reveal_first_draw(
+    name: &str,
+    text: &str,
+    active: PlayerId,
+    draws: u32,
+    top: &[Top],
+) -> (i64, i32, usize) {
+    use engine::types::events::GameEvent;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, name, text);
+    s.with_library_top(P0, &["F1", "F2", "F3", "F4"]);
+    for (i, card) in top.iter().enumerate().rev() {
+        let label = format!("T{i}");
+        match card {
+            Top::Land => {
+                s.add_land_to_library_top(P0, &label);
+            }
+            Top::Creature => {
+                s.add_creature_to_library_top(P0, &label, 2, 2);
+            }
+        }
+    }
+    let draw_text = if draws == 1 {
+        "Draw a card.".to_string()
+    } else {
+        format!("Draw {draws} cards.")
+    };
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Compra", true, &draw_text)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state.active_player = active;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    let before = (hand_size(&runner, P0) as i64, life(&runner, P1));
+    assert!(try_cast(&mut runner, spell), "conjura a compra");
+    let mut revealed = 0;
+    for _ in 0..80 {
+        let action = match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                GameAction::ChooseTarget {
+                    target: Some(engine::types::ability::TargetRef::Player(P1)),
+                }
+            }
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(runner.state())
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        let result = runner.act(action).expect("ação aceita");
+        revealed += result
+            .events
+            .iter()
+            .filter(|e| matches!(e, GameEvent::CardsRevealed { .. }))
+            .count();
+    }
+    (
+        hand_size(&runner, P0) as i64 - before.0,
+        life(&runner, P1) - before.1,
+        revealed,
+    )
+}
+
+/// CR 701.20a + CR 121.1: on Keranos's controller's turn the first draw is
+/// revealed; a land draws one more card.
+#[test]
+fn keranos_first_draw_land_draws_a_card() {
+    assert_eq!(
+        reveal_first_draw(
+            "Keranos, God of Storms",
+            KERANOS_REVEAL,
+            P0,
+            1,
+            &[Top::Land]
+        ),
+        (1, 0, 1)
+    );
+}
+
+/// A nonland first draw deals 3 damage instead.
+#[test]
+fn keranos_first_draw_nonland_deals_three_damage() {
+    assert_eq!(
+        reveal_first_draw(
+            "Keranos, God of Storms",
+            KERANOS_REVEAL,
+            P0,
+            1,
+            &[Top::Creature]
+        ),
+        (0, -3, 1)
+    );
+}
+
+/// Controle: on an opponent's turn Keranos neither reveals nor triggers.
+#[test]
+fn keranos_ignores_draws_on_an_opponents_turn() {
+    assert_eq!(
+        reveal_first_draw(
+            "Keranos, God of Storms",
+            KERANOS_REVEAL,
+            P1,
+            1,
+            &[Top::Creature]
+        ),
+        (0, 0, 0)
+    );
+}
+
+/// Controle: only the first draw is revealed — the second card (a land) of
+/// "Draw two cards" draws nothing more.
+#[test]
+fn keranos_only_the_first_draw_counts() {
+    assert_eq!(
+        reveal_first_draw(
+            "Keranos, God of Storms",
+            KERANOS_REVEAL,
+            P0,
+            2,
+            &[Top::Creature, Top::Land]
+        ),
+        (1, -3, 1)
+    );
+}
+
+/// CR 701.20a + CR 121.1: Primitive Etchings reveals on every turn — a creature
+/// first draw on an opponent's turn draws a card.
+#[test]
+fn primitive_etchings_creature_first_draw_draws_on_any_turn() {
+    assert_eq!(
+        reveal_first_draw(
+            "Primitive Etchings",
+            PRIMITIVE_ETCHINGS,
+            P1,
+            1,
+            &[Top::Creature]
+        ),
+        (1, 0, 1)
+    );
+}
+
+/// Controle: a land first draw is revealed but doesn't match "creature card".
+#[test]
+fn primitive_etchings_land_first_draw_reveals_only() {
+    assert_eq!(
+        reveal_first_draw(
+            "Primitive Etchings",
+            PRIMITIVE_ETCHINGS,
+            P0,
+            1,
+            &[Top::Land]
+        ),
+        (0, 0, 1)
+    );
+}

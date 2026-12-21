@@ -164,8 +164,8 @@ use super::oracle_static::{
 };
 use super::oracle_target::LinkedExileReturnHost;
 use super::oracle_trigger::{
-    lower_trigger_ir, lower_trigger_node_ir, parse_trigger_lines_at_index,
-    parse_trigger_lines_at_index_ir,
+    lower_trigger_ir, lower_trigger_node_ir, parse_reveal_first_draw_line,
+    parse_trigger_lines_at_index, parse_trigger_lines_at_index_ir,
 };
 use super::oracle_util::{
     mask_multiline_reminder_text, normalize_card_name_refs, normalize_card_name_refs_reporting,
@@ -9198,6 +9198,23 @@ fn parse_normalized_oracle_ir(
                 i += 1;
                 continue;
             }
+        }
+
+        // CR 701.20a + CR 121.1 + CR 603.2: "Reveal the first card you draw
+        // each turn. Whenever you reveal a <type> card this way, …" is one
+        // static reveal plus one trigger per "Whenever you reveal" sentence.
+        if let Some((reveal, triggers)) = parse_reveal_first_draw_line(
+            &line,
+            card_name,
+            Some(PrintedTriggerIndex::placeholder()),
+            &mut ctx,
+        ) {
+            emitter.static_ir_at(item_line, StaticIr::from_definition(&line, reveal));
+            for trigger in triggers {
+                emitter.trigger_ir_at(item_line, TriggerNodeIr::Parsed(Box::new(trigger)));
+            }
+            i += 1;
+            continue;
         }
 
         // CR 603.7a-b: Instant/sorcery text like "Whenever [event] this turn, ..."

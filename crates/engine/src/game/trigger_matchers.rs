@@ -3717,8 +3717,16 @@ pub(super) fn match_drawn(
     source_context: &TriggerSourceContext,
     state: &GameState,
 ) -> bool {
-    if let GameEvent::CardDrawn { player_id, .. } = event {
+    if let GameEvent::CardDrawn {
+        player_id,
+        object_id,
+        ..
+    } = event
+    {
+        // CR 603.2: the drawn card itself may be qualified ("Whenever you reveal
+        // a land card this way", read against the revealed first draw).
         valid_player_matches(trigger, state, *player_id, source_context)
+            && valid_card_matches(trigger, state, *object_id, source_context)
     } else {
         false
     }
