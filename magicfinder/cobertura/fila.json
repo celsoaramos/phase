@@ -1004,10 +1004,10 @@
   },
   {
    "carta": "Ephara, God of the Polis",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 116,
-   "motivo": "\"if you had another creature enter the battlefield under your control last turn\": a contagem de permanentes que entraram só lê o turno atual; falta guardar o histórico do turno anterior.",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o motor guarda as entradas no campo do turno anterior, e \"if you had another creature enter the battlefield under your control last turn\" lê esse registro (teste: criatura entrou no seu turno = compra na manutenção seguinte e não compra de novo na outra; sem entrada = não compra).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Melira, the Living Cure",
@@ -1255,10 +1255,10 @@
   },
   {
    "carta": "Candlekeep Inspiration",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 158,
-   "motivo": "o trecho \"creatures you control have base power and toughness X/X, where X is the number of cards…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a contagem \"cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure\" é lida (inclusive o predicado de Aventura), e o P/T base X/X aceita essa soma de zonas (teste: duas mágicas no cemitério e uma no exílio = 3/3; um feitiço só, com criatura no cemitério e instantânea exilada do oponente = 1/1).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Bronze Bombshell",
@@ -1972,10 +1972,10 @@
   },
   {
    "carta": "Oblivious Bookworm",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 260,
-   "motivo": "o motor não registra se um permanente foi virado para cima neste turno, condição da habilidade",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o motor registra permanentes virados para cima no turno e as entradas viradas para baixo, condição do descarte (teste: sem nada virado = compra e descarta; com entrada virada para baixo ou permanente virado para cima = compra sem descartar).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Minamo's Meddling",
@@ -2405,10 +2405,10 @@
   },
   {
    "carta": "Might Makes Right",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 323,
-   "motivo": "o trecho \"if you control each creature on the battlefield with the greatest power, gain control…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"if you control each creature on the battlefield with the greatest power\" vira uma condição de quantificador universal sobre as criaturas de maior poder (teste: único maior poder seu = toma a criatura alvo, que desvira e ganha ímpeto; oponente empatado no maior poder = nada acontece).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Beamsplitter Mage",
@@ -2558,10 +2558,10 @@
   },
   {
    "carta": "Polluted Cistern",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 351,
-   "motivo": "a quantidade 'loses 1 life for each card type among those cards' não é reconhecida pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "num gatilho em lote de cartas que mudam de zona, \"those cards\" é o lote do gatilho, e \"for each card type among those cards\" conta os tipos de card distintos (teste da porta Polluted Cistern: moer criatura, terreno e feitiço = o oponente perde 3; moer três terrenos = perde 1).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Shanna, Purifying Blade",
@@ -3144,10 +3144,10 @@
   },
   {
    "carta": "Kaust, Eyes of the Glade",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 446,
-   "motivo": "o motor não registra se uma criatura foi virada para cima neste turno, filtro da habilidade",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "o filtro \"creature that was turned face up this turn\" lê o registro de viradas do turno (teste: criatura virada para cima depois do ataque causa dano e você compra; a mesma atacando virada para baixo não dispara).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Kassandra, Eagle Bearer",
@@ -5162,9 +5162,10 @@
   },
   {
    "carta": "Gyome, Master Chef",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 9,
-   "motivo": "a contagem de criaturas que entraram no turno não confia em \"ficha / não ficha\" (o registro de entrada pode guardar os tipos antes das camadas), então \"nontoken creatures you had enter\" fica recusada de propósito"
+   "motivo": "a contagem de criaturas que entraram no turno separa fichas e não fichas pelo registro de entrada (teste: duas criaturas conjuradas e duas fichas = 2 Comidas; só fichas = nenhuma).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Arbiter of the Ideal",
@@ -5338,9 +5339,10 @@
   },
   {
    "carta": "General Tazri",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 151,
-   "motivo": "\"the number of colors among those creatures\": o leitor de população estrito não aceita \"Ally creatures you control\" (só \"Allies you control\") e o anafórico \"those creatures\" é recusado de propósito"
+   "motivo": "\"where X is the number of colors among those creatures\" conta as cores distintas entre os Aliados que você controla (teste: Aliados branco, azul e vermelho = +3/+3 só para os Aliados; só a Tazri = +1/+1).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Valiant Changeling",
@@ -5411,9 +5413,10 @@
   },
   {
    "carta": "Tomik, Distinguished Advokist",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 279,
-   "motivo": "\"Your opponents can't play land cards from graveyards\" precisa de uma proibição estática de jogar terreno de uma zona; hoje só existe como restrição temporária criada por efeito"
+   "motivo": "\"your opponents can't play land cards from graveyards\" vira uma proibição de jogar terreno a partir do cemitério, que também barra permissões como a do Crucible of Worlds (teste: com Tomik, o oponente não joga a Floresta do cemitério; sem Tomik, joga).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Academy Loremaster",
@@ -6172,15 +6175,17 @@
   },
   {
    "carta": "Hateful Eidolon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 67,
-   "motivo": "\"draw a card for each Aura you controlled that was attached to it\" quando uma criatura encantada morre: o registro da saída não guarda as Auras anexadas (departure_attachment_relation)."
+   "motivo": "o gatilho de \"enchanted creature dies\" lê os anexos que a criatura tinha ao sair (CR 603.10a) e conta as suas Auras (teste: criatura com duas Auras suas e uma do oponente morre = compra duas; sem Aura = nada).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Stone Haven Outfitter",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 67,
-   "motivo": "\"Whenever an equipped creature you control dies\": o registro da saída (ZoneChangeRecord) não guarda os anexos, e a SBA 704.5n desanexa antes da leitura (lacuna departure_attachment_relation)."
+   "motivo": "o gatilho de \"equipped creature you control dies\" usa o registro dos anexos na saída (CR 603.10a) (teste: sua criatura equipada morre = compra um; sem Equipamento ou criatura do oponente = nada).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Voracious Dragon",
@@ -6278,9 +6283,10 @@
   },
   {
    "carta": "Galadriel, Elven-Queen",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 312,
-   "motivo": "\"put a +1/+1 counter on your Ring-bearer\": não existe filtro de alvo para o Ring-bearer (só ObjectScope em quantidades e StaticCondition::IsRingBearer); precisa de FilterProp nova, que passa pelos pontos exaustivos do motor."
+   "motivo": "\"your Ring-bearer\" vira um filtro de alvo para o Portador do Anel, e o voto de dominação põe o marcador nele (teste: dominação vence = o Portador ganha o marcador; empate = compra um card).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Jace, Mirror Mage",
@@ -6326,9 +6332,10 @@
   },
   {
    "carta": "Jared Carthalion, True Heir",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 481,
-   "motivo": "\"You can't become the monarch this turn\": não existe proibição de virar monarca (ProhibitedActivity não tem a variante e a troca de monarca não consulta restrição)."
+   "motivo": "\"you can't become the monarch this turn\" vira uma proibição de virar monarca, e a sucessão do monarca respeita a proibição (CR 725.4) (teste: depois do Jared, a mágica \"You become the monarch\" não muda o monarca; sem Jared, você vira monarca).",
+   "branch": "card/mf-cobertura-20261221-cel17"
   },
   {
    "carta": "Invincible Hymn",
