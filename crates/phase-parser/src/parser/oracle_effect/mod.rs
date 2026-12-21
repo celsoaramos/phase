@@ -5578,6 +5578,7 @@ pub(crate) fn try_parse_temporal_delayed_trigger_ability(
             try_parse_when_next_event(tp)
                 .or_else(|| try_parse_copy_next_spell_when_cast(tp))
                 .or_else(|| try_parse_at_next_phase_delayed_trigger(text, kind, antecedents))
+                .or_else(|| try_parse_announced_target_delayed_trigger(tp, antecedents))
                 .map(|clause| (clause, None))
         })?;
     let root_transforms = description
@@ -5592,6 +5593,21 @@ pub(crate) fn try_parse_temporal_delayed_trigger_ability(
         root_transforms,
         modal: None,
     })
+}
+
+/// CR 115.1a + CR 603.7a: an instant or sorcery paragraph "When target <X>
+/// <event> this turn, …" (Graceful Reprieve) is the spell's own instruction, not a
+/// printed trigger of the card: the spell targets <X> as it is cast and creates the
+/// delayed trigger as it resolves. Claimed only when the subject is an announced
+/// target, so every other trigger-shaped paragraph keeps its route.
+fn try_parse_announced_target_delayed_trigger(
+    tp: TextPair,
+    antecedents: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    let mut ctx = antecedents.clone_player_antecedents();
+    parse_announced_delayed_subject(tp, &ctx)?;
+    try_parse_inline_delayed_trigger(tp, &mut ctx)
+        .filter(|clause| matches!(clause.effect, Effect::TargetOnly { .. }))
 }
 
 /// CR 603.7a: Pact-cycle instants ("At the beginning of your next upkeep, pay
@@ -7856,7 +7872,62 @@ fn parse_declared_creature_death_this_turn<'a>(
 
 /// CR 603.7c: Parse inline delayed triggers like "when that creature dies, draw a card".
 /// Returns a `CreateDelayedTrigger` wrapping the parsed inner effect.
+///
+/// CR 115.1a + CR 601.2c + CR 602.2b: a condition whose subject is "target <X>"
+/// ("When target creature dies this turn, …", Graceful Reprieve; Adarkar
+/// Valkyrie's activated form) names a target the spell or ability announces as it
+/// is cast or activated, not one the delayed trigger chooses. The clause becomes
+/// `TargetOnly` on that target, and the delayed trigger, whose subject already
+/// reads the announced target as `ParentTarget`, rides as its sub-ability
+/// (CR 603.7a: created on resolution, CR 603.7c: it still follows that object).
 fn try_parse_inline_delayed_trigger(
+    tp: TextPair,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let announced = parse_announced_delayed_subject(tp, ctx);
+    let mut clause = try_parse_inline_delayed_trigger_body(tp, ctx)?;
+    let Some(target) = announced else {
+        return Some(clause);
+    };
+    let reads_announced_target = matches!(
+        &clause.effect,
+        Effect::CreateDelayedTrigger { condition, .. }
+            if matches!(
+                condition,
+                DelayedTriggerCondition::WhenDies { filter: TargetFilter::ParentTarget, .. }
+                    | DelayedTriggerCondition::WhenLeavesPlayFiltered {
+                        filter: TargetFilter::ParentTarget,
+                        ..
+                    }
+                    | DelayedTriggerCondition::WhenEntersBattlefield {
+                        filter: TargetFilter::ParentTarget,
+                        ..
+                    }
+            )
+    );
+    if !reads_announced_target {
+        return Some(clause);
+    }
+    let delayed = std::mem::replace(&mut clause.effect, Effect::TargetOnly { target });
+    clause.sub_ability = Some(Box::new(AbilityDefinition::new(
+        AbilityKind::Spell,
+        delayed,
+    )));
+    Some(clause)
+}
+
+/// The announced target a "when target <X> <event>, …" condition names: the
+/// target phrase after "when ", read by the shared target grammar.
+#[inline(never)]
+fn parse_announced_delayed_subject(tp: TextPair, ctx: &ParseContext) -> Option<TargetFilter> {
+    let ((), subject) = nom_on_lower(tp.original, tp.lower, |input| {
+        value((), pair(tag("when "), peek(tag("target ")))).parse(input)
+    })?;
+    let (filter, _) = parse_target_with_ctx(subject, &mut ctx.clone_throwaway());
+    (!matches!(filter, TargetFilter::Any)).then_some(filter)
+}
+
+fn try_parse_inline_delayed_trigger_body(
     tp: TextPair,
     ctx: &mut ParseContext,
 ) -> Option<ParsedEffectClause> {

@@ -123642,3 +123642,74 @@ fn emblem_carries_activated_abilities_and_replacements() {
     assert_eq!(replacements.len(), 1, "{replacements:?}");
     assert_eq!(replacements[0].event, ReplacementEvent::DamageDone);
 }
+
+/// CR 115.1a + CR 601.2c + CR 603.7a: "When target creature dies this turn, …" on
+/// an instant targets the creature as the spell is cast and creates the delayed
+/// trigger as it resolves; it is not a printed trigger of the card. The activated
+/// form (Adarkar Valkyrie) announces its target the same way (CR 602.2b).
+#[test]
+fn announced_target_delayed_death_trigger_targets_then_watches() {
+    fn assert_targets_then_watches(def: &AbilityDefinition, other_than_self: bool) {
+        let Effect::TargetOnly {
+            target: TargetFilter::Typed(filter),
+        } = def.effect.as_ref()
+        else {
+            panic!("the target is announced: {def:#?}");
+        };
+        assert_eq!(filter.type_filters, vec![TypeFilter::Creature], "{def:#?}");
+        assert_eq!(
+            filter.properties.contains(&FilterProp::Another),
+            other_than_self,
+            "{def:#?}"
+        );
+        let delayed = def.sub_ability.as_deref().expect("delayed trigger rides");
+        let Effect::CreateDelayedTrigger {
+            condition, effect, ..
+        } = delayed.effect.as_ref()
+        else {
+            panic!("the delayed trigger is created on resolution: {def:#?}");
+        };
+        assert!(
+            matches!(
+                condition,
+                DelayedTriggerCondition::WhenDies {
+                    filter: TargetFilter::ParentTarget,
+                    lifetime: DelayedTriggerLifetime::ThisTurn,
+                }
+            ),
+            "{condition:?}"
+        );
+        assert!(
+            matches!(
+                effect.effect.as_ref(),
+                Effect::ChangeZone {
+                    destination: Zone::Battlefield,
+                    target: TargetFilter::ParentTarget,
+                    ..
+                }
+            ),
+            "{effect:#?}"
+        );
+    }
+
+    let reprieve = parse_oracle_text(
+        "When target creature dies this turn, return that card to the battlefield under its owner's control.",
+        "Graceful Reprieve",
+        &[],
+        &["Instant".into()],
+        &[],
+    );
+    assert!(reprieve.triggers.is_empty(), "{:#?}", reprieve.triggers);
+    assert_eq!(reprieve.abilities.len(), 1, "{:#?}", reprieve.abilities);
+    assert_targets_then_watches(&reprieve.abilities[0], false);
+
+    let valkyrie = parse_oracle_text(
+        "{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control.",
+        "Adarkar Valkyrie",
+        &[],
+        &["Creature".into()],
+        &["Angel".into()],
+    );
+    assert_eq!(valkyrie.abilities.len(), 1, "{:#?}", valkyrie.abilities);
+    assert_targets_then_watches(&valkyrie.abilities[0], true);
+}

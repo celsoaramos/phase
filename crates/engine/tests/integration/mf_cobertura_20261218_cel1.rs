@@ -15720,3 +15720,118 @@ fn cut_short_cannot_target_an_untapped_creature() {
         (false, Zone::Battlefield)
     );
 }
+
+const GRACEFUL_REPRIEVE: &str = "When target creature dies this turn, return that card to the battlefield under its owner's control.";
+
+/// Casts the zero-cost instant `spell` aimed at `target`, then resolves the stack.
+fn cast_aimed_and_resolve(runner: &mut GameRunner, spell: ObjectId, target: ObjectId) {
+    use engine::types::ability::TargetRef;
+    assert!(try_cast(runner, spell), "conjura");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(target)],
+            })
+            .expect("escolhe o alvo");
+    }
+    resolve_stack(runner);
+}
+
+/// P0 casts Graceful Reprieve on a 2/2 that `owner` controls, then destroys that
+/// creature (`destroy_reprieved`) or P0's other 2/2. Returns (the destroyed
+/// creature's zone, its controller).
+fn graceful_reprieve(owner: PlayerId, destroy_reprieved: bool) -> (Zone, PlayerId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let reprieved = s.add_creature(owner, "Urso", 2, 2).id();
+    let other = s.add_creature(P0, "Lobo", 2, 2).id();
+    let reprieve = s
+        .add_spell_to_hand_from_oracle(P0, "Graceful Reprieve", true, GRACEFUL_REPRIEVE)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let destroy = s
+        .add_spell_to_hand_from_oracle(P0, "Ruína", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    cast_aimed_and_resolve(&mut runner, reprieve, reprieved);
+    let victim = if destroy_reprieved { reprieved } else { other };
+    cast_aimed_and_resolve(&mut runner, destroy, victim);
+    let card = &runner.state().objects[&victim];
+    (card.zone, card.controller)
+}
+
+/// CR 115.1a + CR 603.7a: the spell targets the creature as it is cast; when that
+/// creature dies this turn, the delayed trigger returns the card.
+#[test]
+fn graceful_reprieve_returns_the_target_creature_when_it_dies() {
+    assert_eq!(graceful_reprieve(P0, true), (Zone::Battlefield, P0));
+}
+
+/// CR 603.7c: "under its owner's control" — an opponent's creature comes back
+/// under that opponent's control.
+#[test]
+fn graceful_reprieve_returns_an_opponents_creature_under_its_owner() {
+    assert_eq!(graceful_reprieve(P1, true), (Zone::Battlefield, P1));
+}
+
+/// Controle: another creature dying doesn't trigger the reprieve.
+#[test]
+fn graceful_reprieve_ignores_another_creature_dying() {
+    assert_eq!(graceful_reprieve(P0, false), (Zone::Graveyard, P0));
+}
+
+const ADARKAR_VALKYRIE: &str = "Flying, vigilance\n{T}: When target creature other than this creature dies this turn, return that card to the battlefield under your control.";
+
+/// P0 activates Adarkar Valkyrie aimed at P1's 2/2, then destroys it. Returns (the
+/// 2/2's zone, its controller).
+fn adarkar_valkyrie() -> (Zone, PlayerId) {
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let valkyrie = s
+        .add_creature_from_oracle(P0, "Adarkar Valkyrie", 3, 5, ADARKAR_VALKYRIE)
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    let destroy = s
+        .add_spell_to_hand_from_oracle(P0, "Ruína", true, "Destroy target creature.")
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    let index = runner.state().objects[&valkyrie]
+        .abilities
+        .iter()
+        .position(|a| a.cost.is_some())
+        .expect("{T}");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: valkyrie,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa");
+    if matches!(
+        runner.state().waiting_for,
+        WaitingFor::TargetSelection { .. }
+    ) {
+        runner
+            .act(GameAction::SelectTargets {
+                targets: vec![TargetRef::Object(bear)],
+            })
+            .expect("escolhe o urso");
+    }
+    resolve_stack(&mut runner);
+    cast_aimed_and_resolve(&mut runner, destroy, bear);
+    let card = &runner.state().objects[&bear];
+    (card.zone, card.controller)
+}
+
+/// CR 602.2b + CR 603.7a: the activation targets the creature; when it dies this
+/// turn the card returns under the Valkyrie's controller.
+#[test]
+fn adarkar_valkyrie_returns_the_target_under_your_control() {
+    assert_eq!(adarkar_valkyrie(), (Zone::Battlefield, P0));
+}
