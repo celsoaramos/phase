@@ -355,10 +355,9 @@
   },
   {
    "carta": "Ajani Steadfast",
-   "estado": "bloqueada",
-   "grupo": 18,
-   "motivo": "emblema com efeito de substituição ('prevent all but 1 of that damage'): CreateEmblem só leva estáticas e gatilhos",
-   "branch": "card/mf-cobertura-20261219-11"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 18
   },
   {
    "carta": "Goldberry, River-Daughter",
@@ -639,10 +638,9 @@
   },
   {
    "carta": "Karn, Living Legacy",
-   "estado": "bloqueada",
-   "grupo": 60,
-   "motivo": "O emblema com 'Tap an untapped artifact you control: This emblem deals 1 damage to any target' não é lido.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 60
   },
   {
    "carta": "Volo, Itinerant Scholar",
@@ -1455,10 +1453,9 @@
   },
   {
    "carta": "Ob Nixilis of the Black Oath",
-   "estado": "bloqueada",
-   "grupo": 184,
-   "motivo": "o trecho \"You get an emblem with \"{1}{B}, Sacrifice a creature: You gain X life and draw X cards, where X is the sacrificed…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 184
   },
   {
    "carta": "Zariel, Archduke of Avernus",
@@ -4205,10 +4202,9 @@
   },
   {
    "carta": "Favorable Destiny",
-   "estado": "bloqueada",
-   "grupo": 444,
-   "motivo": "\"as long as its controller controls another creature\": falta no motor uma referência ao controlador da criatura encantada (o \"its\" é a criatura, não a Aura) para contar as outras criaturas dele.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 444
   },
   {
    "carta": "Vantress Gargoyle",
@@ -4750,9 +4746,9 @@
   },
   {
    "carta": "Serra the Benevolent",
-   "estado": "bloqueada",
-   "grupo": 46,
-   "motivo": "[−6] o emblema é uma substituição (\"damage that would reduce your life total to less than 1 reduces it to 1\", a mesma da Worship, que funciona), mas o emblema só carrega estáticas e gatilhos; falta o emblema carregar substituições"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 46
   },
   {
    "carta": "Loamcrafter Faun",
@@ -6422,9 +6418,9 @@
   },
   {
    "carta": "Blow Your House Down",
-   "estado": "bloqueada",
-   "grupo": 6,
-   "motivo": "\"Destroy any of them that are Walls\" vira Destroy em TODOS os alvos; falta um filtro \"os alvos da habilidade que são X\" (o caminho genérico de filtro cai no campo inteiro quando nenhum alvo casa)."
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec17",
+   "grupo": 6
   },
   {
    "carta": "Fortune, Loyal Steed",
