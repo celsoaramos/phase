@@ -14464,3 +14464,55 @@ fn polluted_cistern_drains_one_per_card_type_among_milled_cards() {
 fn polluted_cistern_counts_a_repeated_card_type_once() {
     assert_eq!(polluted_cistern_opponent_life("lll"), 19);
 }
+
+// ---------------------------------------------------------------------------
+// Candlekeep Inspiration
+// ---------------------------------------------------------------------------
+
+const CANDLEKEEP_INSPIRATION: &str = "Until end of turn, creatures you control have base power and toughness X/X, where X is the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure.";
+
+/// P0 controla uma criatura 5/5; o cemitério de P0 tem `gy_spells` mágicas
+/// instantâneas/feitiços e uma criatura; o exílio tem `exile_spells`
+/// mágicas de P0 e uma instantânea de P1. P0 conjura Candlekeep Inspiration.
+/// Devolve o P/T da criatura.
+fn candlekeep_inspiration(gy_spells: usize, exile_spells: usize) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let body = s.add_creature(P0, "Aprendiz", 5, 5).id();
+    for i in 0..gy_spells {
+        s.add_spell_to_graveyard(P0, &format!("Pergaminho {i}"), i % 2 == 0);
+    }
+    s.add_creature_to_graveyard(P0, "Criatura morta", 2, 2);
+    for i in 0..exile_spells {
+        s.add_spell_to_exile(P0, &format!("Exilada {i}"), i % 2 == 1);
+    }
+    s.add_spell_to_exile(P1, "Instantânea alheia", true);
+    let spell = s
+        .add_spell_to_hand(P0, "Candlekeep Inspiration", false)
+        .with_mana_cost(free())
+        .from_oracle_text(CANDLEKEEP_INSPIRATION)
+        .id();
+    let mut runner = s.build();
+    assert!(
+        try_cast(&mut runner, spell),
+        "conjura Candlekeep Inspiration"
+    );
+    resolve_stack(&mut runner);
+    let o = &runner.state().objects[&body];
+    (o.power.unwrap_or(0), o.toughness.unwrap_or(0))
+}
+
+/// CR 613.4b + CR 608.2h + CR 404.2: duas mágicas no cemitério e uma no exílio
+/// de P0 — X é fixado ao aplicar o efeito, com o próprio Candlekeep ainda na
+/// pilha, então a criatura vira 3/3.
+#[test]
+fn candlekeep_inspiration_counts_owned_instants_and_sorceries_in_exile_and_graveyard() {
+    assert_eq!(candlekeep_inspiration(2, 1), (3, 3));
+}
+
+/// Controle: um feitiço no cemitério; a carta de criatura e a instantânea
+/// exilada de P1 não contam — 1/1.
+#[test]
+fn candlekeep_inspiration_ignores_creature_cards_and_foreign_exile() {
+    assert_eq!(candlekeep_inspiration(1, 0), (1, 1));
+}

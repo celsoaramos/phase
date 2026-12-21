@@ -47733,3 +47733,17 @@ fn subject_continuous_trailing_if_gates_every_modification() {
         );
     }
 }
+
+/// Fork (MagicFinder) — CR 613.4b + CR 107.3m: a "base power and toughness
+/// X/X" whose X is a compound count (a sum over two zones) binds the whole
+/// expression to both axes (Candlekeep Inspiration).
+#[test]
+fn base_pt_dynamic_binds_a_compound_where_x_count() {
+    let (power, toughness) = parse_base_pt_dynamic(
+        "have base power and toughness X/X",
+        Some("the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure"),
+    )
+    .expect("dynamic base P/T");
+    assert!(matches!(power, QuantityExpr::Sum { ref exprs } if exprs.len() == 2));
+    assert_eq!(power, toughness);
+}

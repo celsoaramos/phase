@@ -1403,19 +1403,57 @@ fn parse_zone_card_that_are_filter_list(input: &str) -> OracleResult<'_, TargetF
 
     fn parse_type_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
         let (rest, filter) = nom_target::parse_type_filter_word(input)?;
+        // Fork (MagicFinder): "instant cards" restates the noun after the type.
+        let (rest, _) = opt(alt((tag(" cards"), tag(" card")))).parse(rest)?;
         Ok((rest, TargetFilter::Typed(TypedFilter::new(filter))))
     }
 
-    let (mut rest, first) = alt((parse_named_card_filter, parse_type_card_filter)).parse(input)?;
+    // Fork (MagicFinder) — CR 715.4: "have an Adventure" is the disjunct for
+    // adventurer cards, whose card types outside the stack are only those of
+    // their main face (Candlekeep Inspiration).
+    fn parse_adventure_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
+        // The list keeps the printed case ("Adventure"), so match it caselessly.
+        let (rest, _) = (
+            alt((tag("have"), tag("has"))),
+            nom::bytes::complete::tag_no_case(" an adventure"),
+        )
+            .parse(input)?;
+        Ok((
+            rest,
+            TargetFilter::Typed(TypedFilter::card().properties(vec![FilterProp::HasAdventure])),
+        ))
+    }
+
+    fn parse_card_filter(input: &str) -> OracleResult<'_, TargetFilter> {
+        alt((
+            parse_adventure_card_filter,
+            parse_named_card_filter,
+            parse_type_card_filter,
+        ))
+        .parse(input)
+    }
+
+    let (mut rest, first) = parse_card_filter(input)?;
     let mut filters = vec![first];
     loop {
-        let Ok((next_rest, _)) =
-            alt((tag::<_, _, OracleError<'_>>(" or are "), tag(" or "))).parse(rest)
+        // CR 608.2c: list separators of the disjunction, each optionally
+        // restating the "are" copula ("instant cards, are sorcery cards,
+        // and/or have an Adventure").
+        let Ok((next_rest, _)) = (
+            alt((
+                tag::<_, _, OracleError<'_>>(", and/or "),
+                tag(", or "),
+                tag(" and/or "),
+                tag(" or "),
+                tag(", "),
+            )),
+            opt(tag("are ")),
+        )
+            .parse(rest)
         else {
             break;
         };
-        let (after, next) =
-            alt((parse_named_card_filter, parse_type_card_filter)).parse(next_rest)?;
+        let (after, next) = parse_card_filter(next_rest)?;
         filters.push(next);
         rest = after;
     }
@@ -9265,6 +9303,38 @@ mod tests {
                 other => panic!("expected ZoneCardCount segment, got {other:?}"),
             }
         }
+    }
+
+    /// Fork (MagicFinder) — CR 608.2c + CR 715.4: the "that are" disjunction
+    /// restates the noun ("instant cards"), may repeat the copula ("are
+    /// sorcery cards"), and closes with the adventurer predicate (Candlekeep
+    /// Inspiration).
+    #[test]
+    fn zone_card_filter_list_reads_restated_copula_and_adventure_disjunct() {
+        let (rest, filter) = parse_zone_card_that_are_filter_list(
+            "instant cards, are sorcery cards, and/or have an Adventure",
+        )
+        .expect("disjunction parses");
+        assert_eq!(rest, "");
+        assert_eq!(
+            filter,
+            TargetFilter::Or {
+                filters: vec![
+                    TargetFilter::Typed(TypedFilter::new(TypeFilter::Instant)),
+                    TargetFilter::Typed(TypedFilter::new(TypeFilter::Sorcery)),
+                    TargetFilter::Typed(
+                        TypedFilter::card().properties(vec![FilterProp::HasAdventure])
+                    ),
+                ],
+            }
+        );
+        let result = parse_cda_quantity(
+            "the number of cards you own in exile and in your graveyard that are instant cards, are sorcery cards, and/or have an Adventure",
+        );
+        let Some(QuantityExpr::Sum { exprs }) = result else {
+            panic!("expected summed zone counts, got {result:?}");
+        };
+        assert_eq!(exprs.len(), 2);
     }
 
     #[test]

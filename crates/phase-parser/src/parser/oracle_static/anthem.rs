@@ -1807,10 +1807,10 @@ pub(crate) fn parse_base_pt_dynamic(
     match (p, t) {
         (BasePtSide::Fixed { .. }, BasePtSide::Fixed { .. }) => None,
         (p_side, t_side) => {
-            let x_ref = resolve_base_pt_x_ref(where_x_expression)?;
+            let x_expr = resolve_base_pt_x_expr(where_x_expression)?;
             Some((
-                base_pt_side_to_expr(p_side, &x_ref),
-                base_pt_side_to_expr(t_side, &x_ref),
+                base_pt_side_to_expr(p_side, &x_expr),
+                base_pt_side_to_expr(t_side, &x_expr),
             ))
         }
     }
