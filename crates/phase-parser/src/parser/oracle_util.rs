@@ -3226,6 +3226,26 @@ fn rewrite_creature_type_choice_sentence(sentence: &str, phrase: &str) -> String
     format!("{}{}{}", &sentence[..start], lead, effect)
 }
 
+/// CR 201.5a: "it becomes an Aura with \"enchant creature put onto the battlefield with
+/// <own name>.\"" (Necromancy). The granted enchant restriction names the object that
+/// becomes the Aura — the card itself — so it is rewritten to "this enchantment".
+fn rewrite_self_enchant_restriction_grant(text: &str, card_name: &str) -> String {
+    // allow-noncombinator: structural rewrite of one printed self-reference phrase before
+    // `~` normalization (mirrors `rewrite_printed_creature_type_choice`), not parsing dispatch.
+    let name = alchemy_effective_name(card_name);
+    if name.is_empty() {
+        return text.to_string();
+    }
+    let printed = format!("put onto the battlefield with {name}.\"");
+    if !text.contains("becomes an Aura with \"enchant creature") || !text.contains(&printed) {
+        return text.to_string();
+    }
+    text.replace(
+        &printed,
+        "put onto the battlefield with this enchantment.\"",
+    )
+}
+
 pub fn normalize_card_name_refs(text: &str, card_name: &str) -> String {
     normalize_card_name_refs_reporting(text, card_name).0
 }
@@ -3260,6 +3280,12 @@ pub fn normalize_card_name_refs_reporting(
     // granting-object self-reference (GRANTING_SELF_PLACEHOLDER) BEFORE it
     // collapses to `~` below. Bounded to quoted regions and skips `named <name>`
     // filter positions, so only a granter self-ref is marked.
+    // CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put
+    // onto the battlefield with Necromancy." The quoted name is the object that becomes the
+    // Aura, so it reads as "this enchantment" — the grant shape the reanimator-Aura path
+    // already lowers. Without this the masker refused the quoted name and the whole ETB
+    // line lowered to the `granter_reference_unreached` residual (relato de 21/12).
+    result = rewrite_self_enchant_restriction_grant(&result, card_name);
     let (masked, refused_lines) = mask_granting_self_reference_in_quotes(&result, card_name);
     result = masked;
     // allow-noncombinator: structural detection of MTGJSON A-/a- card-name prefix (not parsing)

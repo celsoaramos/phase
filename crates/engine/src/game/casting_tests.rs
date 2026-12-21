@@ -8,7 +8,6 @@ use crate::game::zones::create_object;
 use crate::parser::oracle::parse_oracle_text;
 use crate::parser::oracle_effect::parse_effect_chain;
 use crate::parser::oracle_static::parse_static_line;
-use crate::parser::oracle_util::normalize_card_name_refs_reporting;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityCost, AbilityTag, ActivationRestriction, AdditionalCost, AggregateFunction,
@@ -45900,17 +45899,11 @@ fn animate_dead_delayed_sacrifice_follows_new_controller() {
 /// Verbatim Necromancy Oracle text.
 const NECROMANCY_ORACLE_FULL: &str = "You may cast this spell as though it had flash. If you cast it any time a sorcery couldn't have been cast, the controller of the permanent it becomes sacrifices it at the beginning of the next cleanup step.\nWhen this enchantment enters, if it's on the battlefield, it becomes an Aura with \"enchant creature put onto the battlefield with Necromancy.\" Put target creature card from a graveyard onto the battlefield under your control and attach this enchantment to it. When this enchantment leaves the battlefield, that creature's controller sacrifices it.";
 
-/// CR 201.5a: Necromancy's granted enchant restriction names Necromancy where the masker
-/// refuses the name, so its ETB line lowers to the granter residual instead of a
-/// reanimation trigger.
+/// CR 201.5a: Necromancy's granted enchant restriction names Necromancy itself — the object
+/// that becomes the Aura — so it reads as "this enchantment" and the ETB lowers to the same
+/// reanimator trigger as the grant shape (relato de 21/12/2026: Necromancy did nothing).
 #[test]
-fn necromancy_etb_grant_line_lowers_to_the_granter_residual() {
-    assert!(
-        !normalize_card_name_refs_reporting(NECROMANCY_ORACLE_FULL, "Necromancy")
-            .1
-            .is_empty(),
-        "reach-guard: the masker refuses Necromancy's quoted name"
-    );
+fn necromancy_etb_grant_line_lowers_to_the_reanimator_trigger() {
     let parsed = parse_oracle_text(
         NECROMANCY_ORACLE_FULL,
         "Necromancy",
@@ -45918,30 +45911,47 @@ fn necromancy_etb_grant_line_lowers_to_the_granter_residual() {
         &["Enchantment".to_string()],
         &[],
     );
+    assert_eq!(
+        parsed
+            .triggers
+            .iter()
+            .filter(|t| matches!(
+                t.execute.as_deref().map(|d| d.effect.as_ref()),
+                Some(Effect::ChangeZone { .. })
+            ))
+            .count(),
+        1,
+        "{parsed:#?}"
+    );
     assert!(
-        !parsed.triggers.iter().any(|t| matches!(
-            t.execute.as_deref().map(|d| d.effect.as_ref()),
-            Some(Effect::ChangeZone { .. })
+        !parsed.abilities.iter().any(|def| matches!(
+            &*def.effect,
+            Effect::Unimplemented { name, .. } if name == "granter_reference_unreached"
         )),
         "{parsed:#?}"
     );
-    let residuals: Vec<_> = parsed
-        .abilities
+}
+
+/// The real Necromancy text (its own name inside the quotes) runs the whole reanimator
+/// pipeline: the creature card comes back under the caster's control with Necromancy
+/// attached as an Aura.
+#[test]
+fn necromancy_full_text_reanimates_and_attaches() {
+    let (mut state, enchantment_id, creature_id) =
+        cast_reanimator_aura_grant_and_fire_etb_with(NECROMANCY_ORACLE_FULL, "Necromancy");
+    let mut etb_events = Vec::new();
+    stack::resolve_top(&mut state, &mut etb_events);
+    crate::game::layers::evaluate_layers(&mut state);
+    assert_eq!(state.objects[&creature_id].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&creature_id].controller, PlayerId(0));
+    assert!(state.objects[&enchantment_id]
+        .card_types
+        .subtypes
         .iter()
-        .filter(|def| {
-            matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "granter_reference_unreached")
-        })
-        .filter_map(|def| def.description.as_deref())
-        .collect();
+        .any(|i| i == "Aura"));
     assert_eq!(
-        residuals,
-        vec![
-            "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
-             creature put onto the battlefield with ~.\" Put target creature card from a \
-             graveyard onto the battlefield under your control and attach ~ to it. When ~ leaves \
-             the battlefield, that creature's controller sacrifices it."
-        ],
-        "{parsed:#?}"
+        state.objects[&enchantment_id].attached_to,
+        Some(crate::game::game_object::AttachTarget::Object(creature_id))
     );
 }
 
@@ -45956,6 +45966,14 @@ const REANIMATOR_AURA_GRANT_ORACLE: &str = "You may cast this spell as though it
 ///
 /// Returns `(state, enchantment_id, creature_id)`.
 fn cast_reanimator_aura_grant_and_fire_etb() -> (GameState, ObjectId, ObjectId) {
+    cast_reanimator_aura_grant_and_fire_etb_with(REANIMATOR_AURA_GRANT_ORACLE, "Necro Probe")
+}
+
+/// [`cast_reanimator_aura_grant_and_fire_etb`] with a given Oracle text and card name.
+fn cast_reanimator_aura_grant_and_fire_etb_with(
+    oracle: &str,
+    card_name: &str,
+) -> (GameState, ObjectId, ObjectId) {
     use crate::parser::oracle::parse_oracle_text;
 
     let mut state = setup_game_at_main_phase();
@@ -45964,16 +45982,10 @@ fn cast_reanimator_aura_grant_and_fire_etb() -> (GameState, ObjectId, ObjectId) 
         &mut state,
         CardId(701),
         PlayerId(0),
-        "Necro Probe".to_string(),
+        card_name.to_string(),
         Zone::Hand,
     );
-    let parsed = parse_oracle_text(
-        REANIMATOR_AURA_GRANT_ORACLE,
-        "Necro Probe",
-        &[],
-        &["Enchantment".to_string()],
-        &[],
-    );
+    let parsed = parse_oracle_text(oracle, card_name, &[], &["Enchantment".to_string()], &[]);
     // Reach-guard: the live parser must produce the reanimator ETB trigger (a root
     // `Effect::ChangeZone`), so no downstream assertion can pass vacuously.
     let reanimator_triggers: Vec<_> = parsed
