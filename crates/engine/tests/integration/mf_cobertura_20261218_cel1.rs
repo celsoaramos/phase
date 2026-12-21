@@ -14736,3 +14736,109 @@ fn circle_of_the_moon_druid_keeps_its_own_form_on_an_opponents_turn() {
     assert_eq!((power, toughness), (2, 4));
     assert_eq!(subtypes, vec!["Human", "Elf", "Druid"]);
 }
+
+// ---------------------------------------------------------------------------
+// Quakebringer — "At the beginning of your upkeep, Quakebringer deals 2 damage
+// to each opponent. This ability triggers only if Quakebringer is on the
+// battlefield or if Quakebringer is in your graveyard and you control a Giant."
+// ---------------------------------------------------------------------------
+
+const QUAKEBRINGER: &str = "Your opponents can't gain life.\nAt the beginning of your upkeep, Quakebringer deals 2 damage to each opponent. This ability triggers only if Quakebringer is on the battlefield or if Quakebringer is in your graveyard and you control a Giant.\nForetell {2}{R}{R}";
+
+/// Passa a prioridade (sem atacar nem bloquear) até a próxima manutenção de P0,
+/// parando com a prioridade na manutenção, antes de resolver os gatilhos dela.
+fn to_next_own_upkeep(runner: &mut GameRunner) {
+    let start = runner.state().turn_number;
+    for _ in 0..400 {
+        let st = runner.state();
+        if st.turn_number > start
+            && st.active_player == P0
+            && st.phase == Phase::Upkeep
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+        {
+            return;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: vec![],
+                bands: vec![],
+            },
+            WaitingFor::DeclareBlockers { .. } => GameAction::DeclareBlockers {
+                assignments: vec![],
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| panic!("sem ação em {other:?}")),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    panic!("não chegou à manutenção de P0");
+}
+
+/// Leva o jogo até a próxima manutenção de P0 e devolve (se o gatilho foi para
+/// a pilha, vida de P1 depois de resolvê-lo). Com `giant_leaves`, o Gigante sai
+/// do campo com o gatilho já na pilha.
+fn quakebringer(on_battlefield: bool, with_giant: bool, giant_leaves: bool) -> (bool, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if on_battlefield {
+        s.add_creature(P0, "Quakebringer", 5, 4)
+            .with_subtypes(vec!["Giant", "Berserker"])
+            .from_oracle_text(QUAKEBRINGER);
+    } else {
+        s.add_creature_to_graveyard(P0, "Quakebringer", 5, 4)
+            .with_subtypes(vec!["Giant", "Berserker"])
+            .from_oracle_text(QUAKEBRINGER);
+    }
+    let giant = with_giant.then(|| {
+        s.add_creature(P0, "Gigante", 3, 3)
+            .with_subtypes(vec!["Giant"])
+            .id()
+    });
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    to_next_own_upkeep(&mut runner);
+    let triggered = !runner.state().stack.is_empty();
+    if giant_leaves {
+        let giant = giant.expect("há um Gigante");
+        engine::game::zones::move_to_zone(
+            runner.state_mut(),
+            giant,
+            Zone::Graveyard,
+            &mut Vec::new(),
+        );
+    }
+    resolve_stack(&mut runner);
+    (triggered, life(&runner, P1))
+}
+
+/// CR 113.6b: no cemitério, com um Gigante em campo, o gatilho dispara e causa
+/// 2 de dano ao oponente.
+#[test]
+fn quakebringer_triggers_from_the_graveyard_with_a_giant() {
+    assert_eq!(quakebringer(false, true, false), (true, 18));
+}
+
+/// Controle: no cemitério sem Gigante a habilidade não dispara.
+#[test]
+fn quakebringer_in_the_graveyard_without_a_giant_does_not_trigger() {
+    assert_eq!(quakebringer(false, false, false), (false, 20));
+}
+
+/// CR 113.6b: no campo de batalha dispara mesmo sem outro Gigante.
+#[test]
+fn quakebringer_triggers_on_the_battlefield() {
+    assert_eq!(quakebringer(true, false, false), (true, 18));
+}
+
+/// CR 603.4: a frase "triggers only if" não é um "if" interveniente; o Gigante
+/// sair com o gatilho na pilha não impede o dano.
+#[test]
+fn quakebringer_resolves_after_the_giant_leaves() {
+    assert_eq!(quakebringer(false, true, true), (true, 18));
+}

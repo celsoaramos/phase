@@ -2414,6 +2414,11 @@ pub(crate) fn parse_trigger_line_with_index_ir(
             _ => (effect_text, None),
         }
     };
+    // CR 113.6b + CR 603.4: a closing "This ability triggers only if
+    // [condition]." sentence is part of when the ability triggers, not an
+    // intervening "if", so it comes out of the effect text before the
+    // intervening-if scan can mistake its "if" for one.
+    let (effect_text, trigger_only_if) = split_triggers_only_if_sentence(effect_text);
     let effect_lower = effect_text.to_lowercase();
     let after_structural_if = effect_lower
         .strip_prefix("if ") // allow-noncombinator: structural if-clause skip when condition is unrecognized
@@ -2992,7 +2997,18 @@ pub(crate) fn parse_trigger_line_with_index_ir(
             optional,
             optional_player,
             unless_pay,
-            intervening_if: if_condition,
+            // CR 603.4: the trigger-only gate rides beside the intervening "if"
+            // as an `EventTime` condition, read when the ability triggers and
+            // dropped from the stacked recheck (`stack_condition_for_trigger`).
+            intervening_if: match trigger_only_if {
+                Some(gate) => Some(append_trigger_condition(
+                    if_condition,
+                    TriggerCondition::EventTime {
+                        condition: Box::new(gate),
+                    },
+                )),
+                None => if_condition,
+            },
             trigger_subject,
             first_time_limit,
             constraint,
@@ -6547,6 +6563,43 @@ fn strip_constraint_sentences(text: &str) -> String {
     } else {
         result
     }
+}
+
+/// CR 113.6b + CR 603.4: split a closing "This ability triggers only if
+/// [condition]." sentence off a trigger's effect text (Quakebringer: "… This
+/// ability triggers only if ~ is on the battlefield or if ~ is in your
+/// graveyard and you control a Giant."). The condition states where the
+/// ability functions and when it triggers; unlike an intervening "if" it is not
+/// checked again as the ability resolves. A sentence the shared condition
+/// grammar cannot read stays in the effect text as a strict failure; a quoted
+/// ability the effect grants keeps its own sentence.
+fn split_triggers_only_if_sentence(text: String) -> (String, Option<TriggerCondition>) {
+    let masked_lower =
+        nom_primitives::mask_double_quoted_spans_preserving_len(&text).to_ascii_lowercase();
+    let Some((before, condition, _)) =
+        scan_preceded(&masked_lower, parse_triggers_only_if_sentence)
+    else {
+        return (text, None);
+    };
+    // Only a sentence of its own: the effect before it ends with a period.
+    let preceding = before.trim_end();
+    if !preceding.ends_with('.') {
+        return (text, None);
+    }
+    let Some(condition) = static_condition_to_trigger_condition(&condition) else {
+        return (text, None);
+    };
+    (text[..preceding.len()].to_string(), Some(condition))
+}
+
+/// "this ability triggers only if [condition]" closing the text, with its
+/// terminal period if present.
+fn parse_triggers_only_if_sentence(input: &str) -> OracleResult<'_, StaticCondition> {
+    terminated(
+        preceded(tag("this ability triggers only if "), parse_inner_condition),
+        (opt(tag(".")), multispace0, eof),
+    )
+    .parse(input)
 }
 
 /// Byte range in `text` of the first word-boundary match of `combinator` that

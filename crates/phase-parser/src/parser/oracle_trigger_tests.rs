@@ -53048,3 +53048,33 @@ fn batched_card_move_trigger_binds_those_cards_to_its_batch() {
     );
     assert!(spell.abilities.iter().any(has_unimplemented));
 }
+
+/// CR 113.6b + CR 603.4: a closing "This ability triggers only if [condition]."
+/// sentence is a trigger-time gate, not part of the effect: it is cut from the
+/// body and conjoined as `EventTime`, and widens the trigger's zones to every
+/// zone its source-zone disjuncts name.
+#[test]
+fn closing_triggers_only_if_sentence_gates_the_trigger_at_event_time() {
+    let def = parse_trigger_line(
+        "At the beginning of your upkeep, ~ deals 2 damage to each opponent. This ability triggers only if ~ is on the battlefield or if ~ is in your graveyard and you control a Giant.",
+        "Quakebringer",
+    );
+    let Some(TriggerCondition::EventTime { condition }) = &def.condition else {
+        panic!("expected an EventTime gate, got {:?}", def.condition);
+    };
+    let TriggerCondition::Or { conditions } = condition.as_ref() else {
+        panic!("expected the two source-zone disjuncts, got {condition:?}");
+    };
+    assert_eq!(conditions.len(), 2);
+    assert!(def.trigger_zones.contains(&Zone::Battlefield));
+    assert!(def.trigger_zones.contains(&Zone::Graveyard));
+    let execute = def.execute.as_deref().expect("effect body");
+    assert!(!has_unimplemented(execute), "{execute:?}");
+    assert!(
+        execute
+            .description
+            .as_deref()
+            .is_none_or(|text| !text.contains("triggers only if")),
+        "the gate sentence stays out of the body: {execute:?}"
+    );
+}
