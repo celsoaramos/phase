@@ -3,8 +3,12 @@
 use engine::game::combat::AttackTarget;
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::types::actions::GameAction;
+use engine::types::counter::CounterType;
 use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
 use engine::types::phase::Phase;
+use engine::types::zones::Zone;
 
 /// Plays out the rest of combat after attackers are declared: no blocks,
 /// every optional "may" answered with `accept`, a color choice answered with
@@ -88,5 +92,66 @@ fn razorfield_ripper_gets_plus_x_equal_to_energy_you_have() {
 #[test]
 fn razorfield_ripper_without_stored_energy_gets_only_plus_one() {
     assert_eq!(razorfield_ripper(0), (4, 1, 16));
+}
+
+// ---------------------------------------------------------------------------
+// Lumbering Megasloth
+// ---------------------------------------------------------------------------
+
+const LUMBERING_MEGASLOTH: &str = "This spell costs {1} less to cast for each counter among players and permanents.\nTrample\nThis creature enters tapped.";
+
+/// Casts Lumbering Megasloth ({10}{G}{G}) from a pool of {G}{G} and one
+/// colorless. Counters around: three poison on P1, two +1/+1 on P1's
+/// creature, two charge on P0's artifact and, when `energy`, two {E} on P0.
+/// Returns whether the Megasloth reached the battlefield (and if it entered
+/// tapped).
+fn megasloth_cast_with(energy: bool) -> (bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let sloth = s
+        .add_creature_to_hand_from_oracle(P0, "Lumbering Megasloth", 8, 8, LUMBERING_MEGASLOTH)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Green, ManaCostShard::Green],
+            generic: 10,
+        })
+        .id();
+    let bear = s.add_creature(P1, "Urso", 2, 2).id();
+    s.with_counter(bear, CounterType::Plus1Plus1, 2);
+    let rock = s
+        .add_artifact_from_oracle(P0, "Pedra", "{T}: Add {C}.")
+        .id();
+    s.with_counter(rock, CounterType::Generic("charge".to_string()), 2);
+    let mut state = s.build().state().clone();
+    state.players[1].poison_counters = 3;
+    if energy {
+        state.players[0].energy = 2;
+    }
+    for (index, kind) in [ManaType::Green, ManaType::Green, ManaType::Colorless]
+        .into_iter()
+        .enumerate()
+    {
+        state.add_mana_to_pool(
+            P0,
+            ManaUnit::new(kind, ObjectId(95_000 + index as u64), false, Vec::new()),
+        );
+    }
+    let mut runner = GameRunner::from_state(state);
+    let _ = runner.cast(sloth).try_resolve();
+    let obj = &runner.state().objects[&sloth];
+    (obj.zone == Zone::Battlefield, obj.tapped)
+}
+
+/// CR 122.1 + CR 601.2f: 3 venenos + 2 {E} + 2 +1/+1 + 2 de carga = 9
+/// marcadores; {10}{G}{G} − 9 = {1}{G}{G}, exatamente a reserva. Entra virada.
+#[test]
+fn lumbering_megasloth_counts_counters_on_players_and_permanents() {
+    assert_eq!(megasloth_cast_with(true), (true, true));
+}
+
+/// Controle: sem a energia (marcador de jogador guardado à parte) são 7
+/// marcadores e o custo {3}{G}{G} passa da reserva.
+#[test]
+fn lumbering_megasloth_without_energy_costs_too_much() {
+    assert_eq!(megasloth_cast_with(false), (false, false));
 }
 

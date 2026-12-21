@@ -7277,6 +7277,21 @@ fn parse_for_each_card_drawn_this_way(input: &str) -> OracleResult<'_, QuantityR
     Ok((rest, QuantityRef::EventContextAmount))
 }
 
+/// CR 122.1: "counter[s] among players and permanents" (Lumbering Megasloth)
+/// counts every counter of every kind — on each player (energy included) and
+/// on each permanent.
+fn parse_counters_among_players_and_permanents(input: &str) -> OracleResult<'_, QuantityRef> {
+    value(
+        QuantityRef::CountersAmongPlayersAndPermanents,
+        (
+            tag("counter"),
+            opt(tag("s")),
+            tag(" among players and permanents"),
+        ),
+    )
+    .parse(input)
+}
+
 /// CR 508.1a + CR 613.4c: "for each time it/they have attacked this turn"
 /// counts the recipient creature's own attack declarations. `Not(Another)` is
 /// the existing recipient-relative identity primitive: with the affected
@@ -7731,6 +7746,7 @@ fn parse_for_each_clause_ref_with_they_controller<'a>(
         parse_for_each_recipient_attack_count,
         // Nested to keep the outer `alt` within nom's tuple arity.
         alt((
+            parse_counters_among_players_and_permanents,
             parse_for_each_spells_before_triggering_spell,
             parse_for_each_dilemma_faced_this_turn,
         )),
