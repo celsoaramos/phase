@@ -339,3 +339,70 @@ fn anowon_mills_a_card_per_damage_and_draws_on_a_milled_creature() {
 fn anowon_without_a_milled_creature_draws_nothing() {
     assert_eq!(anowon(false), (4, 16, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Happily Ever After
+// ---------------------------------------------------------------------------
+
+const HAPPILY_EVER_AFTER: &str = "When this enchantment enters, each player gains 5 life and draws a card.\nAt the beginning of your upkeep, if there are five colors among permanents you control, there are six or more card types among permanents you control and/or cards in your graveyard, and your life total is greater than or equal to your starting life total, you win the game.";
+
+/// P1 controls Happily Ever After (enchantment), five monocolored creatures
+/// (one of each color, or four colors when `five_colors` is false), an
+/// artifact and a land, with an instant and a sorcery in the graveyard: six
+/// card types. P1's life is `life`. Runs P1's upkeep and returns whether P1
+/// won.
+fn happily_ever_after(five_colors: bool, life: i32) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["Fundo A", "Fundo B"]);
+    s.with_library_top(P1, &["Fundo C", "Fundo D"]);
+    s.add_enchantment_from_oracle(P1, "Happily Ever After", HAPPILY_EVER_AFTER);
+    let colors = [
+        ManaColor::White,
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+        ManaColor::Green,
+    ];
+    let used = if five_colors { 5 } else { 4 };
+    for (i, color) in colors.iter().take(used).enumerate() {
+        s.add_creature(P1, &format!("Criatura {i}"), 1, 1)
+            .with_color(vec![*color]);
+    }
+    s.add_artifact_from_oracle(P1, "Pedra", "{T}: Add {C}.");
+    s.add_land(P1, "Campo");
+    s.add_spell_to_graveyard(P1, "Instantânea", true);
+    s.add_spell_to_graveyard(P1, "Feitiço", false);
+    let mut runner = s.build();
+    runner.state_mut().players[1].life = life;
+    runner.advance_to_upkeep();
+    for _ in 0..20 {
+        let st = runner.state();
+        if matches!(st.waiting_for, WaitingFor::GameOver { .. }) || st.stack.is_empty() {
+            break;
+        }
+        runner.resolve_top();
+    }
+    let st = runner.state();
+    matches!(st.waiting_for, WaitingFor::GameOver { winner: Some(w) } if w == P1)
+        || st.players[0].is_eliminated
+}
+
+/// CR 104.2b + CR 603.4: cinco cores, seis tipos de card e vida igual à
+/// inicial — P1 vence na própria manutenção.
+#[test]
+fn happily_ever_after_wins_with_all_three_conditions() {
+    assert!(happily_ever_after(true, 20));
+}
+
+/// Controle: com 19 de vida (abaixo da inicial) a terceira condição falha.
+#[test]
+fn happily_ever_after_needs_starting_life() {
+    assert!(!happily_ever_after(true, 19));
+}
+
+/// Controle: só quatro cores entre as permanentes — não vence.
+#[test]
+fn happily_ever_after_needs_five_colors() {
+    assert!(!happily_ever_after(false, 20));
+}

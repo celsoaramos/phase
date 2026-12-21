@@ -3058,10 +3058,17 @@ fn parse_distinct_colors_among_tail(input: &str) -> OracleResult<'_, QuantityRef
     let (remainder, source) =
         parse_characteristic_set_source_list(rest, TypePhraseGrammar::Strict)?;
     // UNCHANGED head guard: this head owns the whole clause.
-    if !matches!(remainder.trim(), "" | "." | ",") {
-        return Err(oracle_err(input));
+    if matches!(remainder.trim(), "" | "." | ",") {
+        return Ok(("", QuantityRef::DistinctColorsAmong { source }));
     }
-    Ok(("", QuantityRef::DistinctColorsAmong { source }))
+    // CR 603.4 + CR 608.2c: a clause boundary — the population ended at a comma
+    // that opens the next item of a serial condition list or the effect ("if
+    // there are five colors among permanents you control, there are …" —
+    // Happily Ever After). The population grammar never spans a comma, so the
+    // boundary is returned to the caller unconsumed, exactly as the card-type
+    // sibling `parse_distinct_card_types_among` returns its remainder.
+    let (_, _) = peek(tag(", ")).parse(remainder)?;
+    Ok((remainder, QuantityRef::DistinctColorsAmong { source }))
 }
 
 /// CR 202.3: Parse bare "mana value\[s\] among
@@ -4755,6 +4762,25 @@ fn parse_tracked_set_this_way_source(input: &str) -> OracleResult<'_, CardTypeSe
     ))
 }
 
+/// CR 603.4 + CR 608.2c: whether a population's unparsed remainder starts at a
+/// clause boundary — a comma that opens the next item of a serial condition
+/// list or the effect ("… among permanents you control, there are …" — Happily
+/// Ever After). A comma that continues a type list ("artifacts, creatures, and
+/// lands") reads a further type phrase after it and is not a boundary, so a
+/// list population is never cut short.
+fn is_population_clause_boundary(remainder: &str) -> bool {
+    let Ok((after, _)) = tag::<_, _, OracleError<'_>>(", ").parse(remainder) else {
+        return false;
+    };
+    let after = opt(alt((tag::<_, _, OracleError<'_>>("and "), tag("or "))))
+        .parse(after)
+        .map_or(after, |(rest, _)| rest);
+    !matches!(
+        super::target::parse_type_phrase(after),
+        Ok((_, filter)) if !matches!(filter, TargetFilter::Any)
+    )
+}
+
 /// CR 109.2: the `Objects` population arm — a type phrase read with the head's
 /// own grammar, to the head's own extent.
 fn parse_objects_source(
@@ -4777,7 +4803,7 @@ fn parse_objects_source(
     objects_population_guards(input, &filter)?;
     match extent {
         ObjectsSourceExtent::WholeClause => {
-            if !remainder.trim().is_empty() {
+            if !remainder.trim().is_empty() && !is_population_clause_boundary(remainder) {
                 return Err(oracle_err(input));
             }
         }
