@@ -8984,6 +8984,13 @@ pub enum FilterProp {
     /// happen doesn't count). Checks the incarnation-keyed
     /// `creatures_fought_this_turn` set on GameState.
     FoughtThisTurn,
+    /// CR 602.2: one of the permanent's activated abilities (loyalty or not) was
+    /// activated this turn — "planeswalker that was activated this turn" (Cut
+    /// Short). Reads the per-turn activation tally keyed by the activating
+    /// object, so it holds whether that ability is still on the stack, resolved
+    /// or was countered, and after the permanent loses the ability. A permanent
+    /// that left and came back is a new object (CR 400.7) and has not been.
+    ActivatedThisTurn,
     /// CR 116.2b + CR 708.8: Permanent was turned face up this turn ("a creature
     /// you control that was turned face up this turn", Kaust, Eyes of the Glade).
     /// Reads `GameObject::turned_face_up_turn`, which a new object never carries.
@@ -9264,6 +9271,7 @@ impl FilterProp {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -10556,6 +10564,7 @@ fn filter_prop_binds_prior_target(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -10824,6 +10833,7 @@ pub fn filter_prop_contains(prop: &FilterProp, leaf: &dyn Fn(&TargetFilter) -> b
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -11133,6 +11143,7 @@ pub fn filter_prop_grammar_any(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -11825,6 +11836,7 @@ pub fn rewrite_filter_prop<C>(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -14470,6 +14482,7 @@ fn filter_prop_has_unsupported_selected_ref(prop: &FilterProp, nested: bool) -> 
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -32708,6 +32721,7 @@ fn filter_prop_recipient_read(prop: &FilterProp) -> RecipientRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -32976,6 +32990,7 @@ fn filter_prop_protection_read(prop: &FilterProp) -> ProtectionSourceRead {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }

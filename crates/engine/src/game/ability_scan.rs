@@ -6845,6 +6845,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::FaceDown

@@ -402,6 +402,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -1077,6 +1078,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::HasSingleTarget
@@ -1350,6 +1352,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -3445,6 +3448,7 @@ fn filter_prop_contains_input(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -4258,6 +4262,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -4863,6 +4868,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -7647,6 +7653,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
@@ -10986,6 +10993,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
@@ -11589,6 +11597,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::ActivatedThisTurn
         | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         // CR 122.6: A spell on the stack hasn't received counters as a
@@ -14072,6 +14081,14 @@ fn matches_filter_prop(
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
             .contains(&ObjectIncarnationRef::from_object(obj)),
+        // CR 602.2 + CR 400.7: an ability of this object was activated this turn.
+        // The live tally holds only the current incarnation's activations (a
+        // departure migrates them to the departed table), and it is keyed by
+        // the holding object, so losing the ability later doesn't erase it.
+        FilterProp::ActivatedThisTurn => state
+            .activated_abilities_this_turn
+            .iter()
+            .any(|(key, &count)| key.source == object_id && count > 0),
         // CR 708.8 + CR 400.7: turned face up during this turn, as this object.
         FilterProp::TurnedFaceUpThisTurn => obj.turned_face_up_turn == Some(state.turn_number),
         // CR 508.1a + CR 509.1a: Creature attacked or blocked this turn.
@@ -14874,6 +14891,22 @@ fn zone_change_record_matches_property(
             .trigger_source_context()
             .map(|context| context.identity.reference)
             .is_some_and(|candidate| state.creatures_fought_this_turn.contains(&candidate)),
+        // CR 602.2 + CR 608.2h: the departed incarnation's activations moved to
+        // the departed tally tagged with that incarnation; a record without its
+        // departing incarnation fails closed.
+        FilterProp::ActivatedThisTurn => record
+            .trigger_source_context()
+            .map(|context| context.identity.reference)
+            .is_some_and(|departed| {
+                state
+                    .departed_activated_abilities_this_turn
+                    .iter()
+                    .any(|((key, incarnation), &count)| {
+                        key.source == departed.object_id
+                            && *incarnation == departed.incarnation
+                            && count > 0
+                    })
+            }),
         // CR 708.8 + CR 608.2h: a zone-change record keeps no face-up history, so
         // it fails closed rather than guess.
         FilterProp::TurnedFaceUpThisTurn => false,
@@ -31870,6 +31903,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::ActivatedThisTurn
             | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }

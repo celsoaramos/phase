@@ -902,6 +902,9 @@ impl EventObjectSnapshot {
             // CR 701.14a: the fight ledger is keyed by the subject's own
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::FoughtThisTurn => Supported,
+            // CR 602.2: the departed activation tally is keyed by the departing
+            // incarnation, which the snapshot carries.
+            FilterProp::ActivatedThisTurn => Supported,
             FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----

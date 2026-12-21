@@ -15547,3 +15547,100 @@ fn rampaging_geoderm_attacking_a_battle_gets_a_counter_instead() {
 fn rampaging_geoderm_attacking_a_player_gets_the_pump() {
     assert_eq!(rampaging_geoderm(false), (0, Some(4)));
 }
+
+const CUT_SHORT: &str =
+    "Convoke\nDestroy target planeswalker that was activated this turn or tapped creature.";
+
+/// What stands on the battlefield when P0 casts Cut Short.
+enum CutShortBoard {
+    /// P0's planeswalker, after (`true`) or without (`false`) activating its +1.
+    Planeswalker { activated: bool },
+    /// P1's creature, tapped (`true`) or untapped (`false`).
+    Creature { tapped: bool },
+}
+
+/// Casts Cut Short against the only permanent on `board`. Returns (whether the
+/// spell could be cast, that permanent's zone afterwards).
+fn cut_short(board: CutShortBoard) -> (bool, Zone) {
+    use engine::types::ability::AbilityCost;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let (permanent, planeswalker_activated, creature_tapped) = match board {
+        CutShortBoard::Planeswalker { activated } => (
+            s.add_planeswalker_from_oracle(P0, "Teyo", "Teyo", 4, "+1: You gain 1 life.")
+                .as_planeswalker_with_loyalty("Teyo", 4)
+                .id(),
+            activated,
+            false,
+        ),
+        CutShortBoard::Creature { tapped } => {
+            (s.add_creature(P1, "Urso", 2, 2).id(), false, tapped)
+        }
+    };
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Cut Short", true, CUT_SHORT)
+        .with_mana_cost(ManaCost::zero())
+        .id();
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&permanent)
+        .unwrap()
+        .tapped = creature_tapped;
+    if planeswalker_activated {
+        let index = runner.state().objects[&permanent]
+            .abilities
+            .iter()
+            .position(|a| matches!(a.cost, Some(AbilityCost::Loyalty { amount: 1 })))
+            .expect("+1");
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: permanent,
+                ability_index: index,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa o +1");
+        resolve_stack(&mut runner);
+    }
+    let cast = try_cast(&mut runner, spell);
+    resolve_stack(&mut runner);
+    (cast, runner.state().objects[&permanent].zone)
+}
+
+/// CR 602.2: a planeswalker whose ability was activated this turn is a legal target
+/// and is destroyed.
+#[test]
+fn cut_short_destroys_a_planeswalker_activated_this_turn() {
+    assert_eq!(
+        cut_short(CutShortBoard::Planeswalker { activated: true }),
+        (true, Zone::Graveyard)
+    );
+}
+
+/// Controle: a planeswalker that wasn't activated this turn is no legal target.
+#[test]
+fn cut_short_cannot_target_a_planeswalker_not_activated_this_turn() {
+    assert_eq!(
+        cut_short(CutShortBoard::Planeswalker { activated: false }),
+        (false, Zone::Battlefield)
+    );
+}
+
+/// CR 115.1a + CR 110.5: the second class — a tapped creature — is destroyed too.
+#[test]
+fn cut_short_destroys_a_tapped_creature() {
+    assert_eq!(
+        cut_short(CutShortBoard::Creature { tapped: true }),
+        (true, Zone::Graveyard)
+    );
+}
+
+/// Controle: an untapped creature is no legal target.
+#[test]
+fn cut_short_cannot_target_an_untapped_creature() {
+    assert_eq!(
+        cut_short(CutShortBoard::Creature { tapped: false }),
+        (false, Zone::Battlefield)
+    );
+}
