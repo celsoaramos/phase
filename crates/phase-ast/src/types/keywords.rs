@@ -3909,6 +3909,11 @@ impl FromStr for Keyword {
                 cost: ManaCost::zero(),
             })),
             "ripple" => Ok(Keyword::Ripple(1)),
+            // CR 702.63b: "Vanishing" without a number is the bare MTGJSON keyword
+            // name of a permanent printed without one (Out of Time), whose time
+            // counters come from another ability. A numbered Oracle "Vanishing N"
+            // replaces this placeholder when the keyword lists are merged.
+            "vanishing" => Ok(Keyword::Vanishing(0)),
             "totem" => Ok(Keyword::Totem),
             // Unit keywords added for MTGJSON keyword name recognition
             "bargain" => Ok(Keyword::Bargain),
@@ -5178,6 +5183,20 @@ pub mod test_helpers {
 mod tests {
     use super::test_helpers::{pay_life_cost, payload_bearing_samples};
     use super::*;
+
+    /// CR 702.63b: the bare MTGJSON name "Vanishing" (no number) is the
+    /// numberless keyword, not an unknown one.
+    #[test]
+    fn bare_vanishing_is_vanishing_without_a_number() {
+        assert_eq!(
+            "Vanishing".parse::<Keyword>().unwrap(),
+            Keyword::Vanishing(0)
+        );
+        assert_eq!(
+            "Vanishing:3".parse::<Keyword>().unwrap(),
+            Keyword::Vanishing(3)
+        );
+    }
 
     /// CR 702.16k + CR 608.2c: "protection from that player" names the player
     /// targeted by the enclosing ability, not a card type. The atomic-quality

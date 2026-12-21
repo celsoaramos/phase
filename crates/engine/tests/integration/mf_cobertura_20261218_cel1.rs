@@ -14842,3 +14842,73 @@ fn quakebringer_triggers_on_the_battlefield() {
 fn quakebringer_resolves_after_the_giant_leaves() {
     assert_eq!(quakebringer(false, true, true), (true, 18));
 }
+
+// ---------------------------------------------------------------------------
+// Out of Time — "When this enchantment enters, untap all creatures, then those
+// creatures phase out until this enchantment leaves the battlefield. Put a time
+// counter on this enchantment for each creature that phased out this way.
+// Vanishing"
+// ---------------------------------------------------------------------------
+
+const OUT_OF_TIME: &str = "When this enchantment enters, untap all creatures, then those creatures phase out until this enchantment leaves the battlefield. Put a time counter on this enchantment for each creature that phased out this way.\nVanishing (At the beginning of your upkeep, remove a time counter from this enchantment. When the last is removed, sacrifice it.)";
+
+/// Conjura Out of Time com `creatures` criaturas em campo e devolve (marcadores
+/// depois da entrada, marcadores depois da próxima manutenção de P0, zona do
+/// encantamento depois dela).
+fn out_of_time(creatures: usize) -> (u32, u32, Zone) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let enchantment = s
+        .add_enchantment_to_hand_from_oracle(P0, "Out of Time", OUT_OF_TIME)
+        // A lista de palavras-chave do MTGJSON traz "Vanishing" sem número.
+        .from_oracle_text_with_keywords(&["Vanishing"], OUT_OF_TIME)
+        .id();
+    for i in 0..creatures {
+        let owner = if i % 2 == 0 { P0 } else { P1 };
+        s.add_creature(owner, &format!("Criatura {i}"), 2, 2);
+    }
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+        s.add_card_to_library_top(P1, &format!("Fundo P1 {i}"));
+    }
+    let mut runner = s.build();
+    runner
+        .state_mut()
+        .objects
+        .get_mut(&enchantment)
+        .unwrap()
+        .mana_cost = free();
+    assert!(try_cast(&mut runner, enchantment), "conjura Out of Time");
+    resolve_stack(&mut runner);
+    let after_entry = time_counters(&runner, enchantment);
+    to_next_own_upkeep(&mut runner);
+    resolve_stack(&mut runner);
+    let after_upkeep = time_counters(&runner, enchantment);
+    (
+        after_entry,
+        after_upkeep,
+        runner.state().objects[&enchantment].zone,
+    )
+}
+
+/// CR 702.63b: Vanishing sem número tira um marcador de tempo na manutenção; os
+/// marcadores vêm da habilidade de entrada (um por criatura que sumiu).
+#[test]
+fn out_of_time_vanishing_removes_a_counter_each_upkeep() {
+    assert_eq!(out_of_time(3), (3, 2, Zone::Battlefield));
+}
+
+/// CR 702.63b: com um marcador só, a manutenção tira o último e o encantamento
+/// é sacrificado.
+#[test]
+fn out_of_time_is_sacrificed_when_the_last_counter_goes() {
+    let (entry, upkeep, zone) = out_of_time(1);
+    assert_eq!((entry, upkeep, zone), (1, 0, Zone::Graveyard));
+}
+
+/// Controle (CR 702.63b): sem criaturas não entra marcador nenhum (o Vanishing
+/// sem número não põe marcadores) e o encantamento continua em campo.
+#[test]
+fn out_of_time_without_creatures_gets_no_time_counters() {
+    assert_eq!(out_of_time(0), (0, 0, Zone::Battlefield));
+}
