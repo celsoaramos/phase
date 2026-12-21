@@ -147,7 +147,7 @@ const TYRANNIC_WAR: &str = "(As this Saga enters and after your draw step, add a
 /// the creature card from hand onto the battlefield. `x_cost` gives that card
 /// the mana cost {X}{G} (else {2}{G}). Returns the creature's zone and its
 /// +1/+1 counters.
-fn tyrannic_war(x_cost: bool) -> (Zone, u32) {
+fn chapter_one_put(x_cost: bool) -> (Zone, u32) {
     let mut sc = GameScenario::new();
     sc.at_phase(Phase::PreCombatMain);
     sc.with_library_top(P0, &["Filler A", "Filler B"]);
@@ -231,7 +231,63 @@ fn tyrannic_war(x_cost: bool) -> (Zone, u32) {
 /// counter per land P0 controls (three), any other enters with none.
 #[test]
 fn the_first_tyrannic_war() {
-    assert_eq!(tyrannic_war(true), (Zone::Battlefield, 3));
+    assert_eq!(chapter_one_put(true), (Zone::Battlefield, 3));
     // Control: a mana cost without {X} gets no counters.
-    assert_eq!(tyrannic_war(false), (Zone::Battlefield, 0));
+    assert_eq!(chapter_one_put(false), (Zone::Battlefield, 0));
+}
+
+const GARZAS_ASSASSIN: &str = "Sacrifice this creature: Destroy target nonblack creature.\nRecover\u{2014}Pay half your life, rounded up. (When another creature is put into your graveyard from the battlefield, you may pay half your life, rounded up. If you do, return this card from your graveyard to your hand. Otherwise, exile this card.)";
+
+/// Garza's Assassin waits in P0's graveyard (P0 at 15 life). P0 sacrifices
+/// another creature it owns, Recover triggers, and P0 answers `pay`.
+/// Returns (Assassin's zone, P0's life).
+fn recover_garzas_assassin(pay: bool) -> (Zone, i32) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    sc.with_life(P0, 15);
+    let assassin = sc
+        .add_creature_to_graveyard(P0, "Garza's Assassin", 2, 2)
+        .from_oracle_text_with_keywords(&["Recover"], GARZAS_ASSASSIN)
+        .id();
+    let fodder = sc
+        .add_creature(P0, "Fodder", 1, 1)
+        .from_oracle_text("Sacrifice this creature: Draw a card.")
+        .id();
+    let mut runner = sc.build();
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: fodder,
+            ability_index: 0,
+            payment_mode: engine::types::game_state::CastPaymentMode::Auto,
+        })
+        .expect("Fodder is sacrificed");
+    runner.advance_until_stack_empty();
+    for _ in 0..6 {
+        let action = match &runner.state().waiting_for {
+            WaitingFor::UnlessPayment { player, cost, .. } => {
+                assert_eq!(*player, P0, "the Recover card's controller pays");
+                assert!(
+                    matches!(cost, AbilityCost::PayLife { .. }),
+                    "Recover asks for life, got {cost:?}"
+                );
+                GameAction::PayUnlessCost { pay }
+            }
+            _ => break,
+        };
+        runner.act(action).expect("legal answer");
+        runner.advance_until_stack_empty();
+    }
+    let state = runner.state();
+    (state.objects[&assassin].zone, state.players[0].life)
+}
+
+/// CR 702.59a + CR 119.4 + CR 107.1a: "Recover—Pay half your life, rounded up." Paying
+/// 8 of 15 life returns Garza's Assassin to the hand; declining exiles it.
+#[test]
+fn garzas_assassin() {
+    assert_eq!(recover_garzas_assassin(true), (Zone::Hand, 7));
+    // Control: declining the payment exiles the card and costs no life.
+    assert_eq!(recover_garzas_assassin(false), (Zone::Exile, 15));
 }

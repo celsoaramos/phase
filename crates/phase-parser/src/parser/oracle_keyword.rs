@@ -1086,6 +1086,36 @@ fn parse_flashback_cost(cost_text: &str) -> Option<FlashbackCost> {
     }
 }
 
+/// CR 702.59a: the Recover cost after the em-dash, read whole by the shared
+/// cost grammar. Text the grammar does not model (at the top level or in a
+/// composite leg) yields no keyword rather than a cheaper cost.
+#[inline(never)]
+fn parse_recover_cost(cost_text: &str) -> Option<AbilityCost> {
+    let trimmed = cost_text.trim();
+    // Reminder text in parentheses is not part of the cost.
+    let clean = opt(take_until::<_, _, OracleError<'_>>(" ("))
+        .parse(trimmed)
+        .map(|(_, before)| before.unwrap_or(trimmed))
+        .unwrap_or(trimmed)
+        .trim()
+        .trim_end_matches('.')
+        .trim();
+    if clean.is_empty() {
+        return None;
+    }
+    match super::oracle_cost::parse_oracle_cost(clean) {
+        AbilityCost::Unimplemented { .. } => None,
+        AbilityCost::Composite { costs }
+            if costs
+                .iter()
+                .any(|leg| matches!(leg, AbilityCost::Unimplemented { .. })) =>
+        {
+            None
+        }
+        cost => Some(cost),
+    }
+}
+
 /// CR 702.29a: Parse a cycling cost that appears after the em-dash
 /// (e.g., "cycling—pay 2 life" → `CyclingCost::NonMana(PayLife { life: 2 })`).
 ///
@@ -2186,6 +2216,12 @@ pub(crate) fn parse_keyword_line_core(text: &str) -> Option<(Keyword, &str)> {
         // `parse_ward_cost` consumes the whole `rest` (or rejects it), so nothing
         // is left over on success.
         return parse_ward_cost(rest).map(|kw| (kw, ""));
+    }
+
+    // CR 702.59a: Recover with an em-dash cost that is not mana ("Recover—Pay
+    // half your life, rounded up." on Garza's Assassin).
+    if let Ok((rest, _)) = tag::<_, _, OracleError<'_>>("recover\u{2014}").parse(text) {
+        return parse_recover_cost(rest).map(|cost| (Keyword::Recover(cost), ""));
     }
 
     // CR 702.35a: Madness with an em-dash cost spelled as a repeated mana
@@ -4365,6 +4401,18 @@ mod tests {
         );
         assert_eq!(parse_ward_cost("{2}, Discard frobnitz."), None);
         assert_eq!(parse_ward_cost("{2}, Discard."), None);
+    }
+
+    /// CR 702.59a: "Recover—<cost>" reads any cost the shared cost grammar
+    /// models; unreadable text yields no keyword.
+    #[test]
+    fn recover_em_dash_reads_a_non_mana_cost() {
+        let recover = |line: &str| parse_router_keyword_line(line).and_then(|r| r.keyword);
+        assert!(matches!(
+            recover("Recover\u{2014}Pay half your life, rounded up."),
+            Some(Keyword::Recover(AbilityCost::PayLife { .. }))
+        ));
+        assert_eq!(recover("Recover\u{2014}Frobnicate wildly."), None);
     }
 
     /// CR 702.21a + CR 118.12a: "<cost> or <cost>" is an alternative ward cost

@@ -60240,7 +60240,14 @@ pub mod tests {
     ) -> ObjectId {
         let source = make_creature(state, PlayerId(0), "Keyword Granter", 1, 1);
         let grants = [
-            recover.map(|id| (id, Keyword::Recover(ManaCost::generic(1)))),
+            recover.map(|id| {
+                (
+                    id,
+                    Keyword::Recover(AbilityCost::Mana {
+                        cost: ManaCost::generic(1),
+                    }),
+                )
+            }),
             suspend.map(|id| {
                 (
                     id,
@@ -61206,7 +61213,9 @@ pub mod tests {
             .unwrap()
             .static_definitions[0]
             .modifications = vec![ContinuousModification::AddKeyword {
-            keyword: Keyword::Recover(ManaCost::generic(2)),
+            keyword: Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::generic(2),
+            }),
         }];
         // An out-of-class grant listed after the companions in the grant
         // state but before them in the trigger list.
@@ -61250,7 +61259,9 @@ pub mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             recover_companions,
-            KeywordTriggerInstaller::triggers_for(&Keyword::Recover(ManaCost::generic(2))),
+            KeywordTriggerInstaller::triggers_for(&Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::generic(2)
+            })),
             "the retuned card carries the Recover {{2}} companion"
         );
     }
@@ -61302,7 +61313,9 @@ pub mod tests {
                 100,
                 source,
                 recovering,
-                Keyword::Recover(ManaCost::generic(1)),
+                Keyword::Recover(AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                }),
             ));
         state
             .transient_continuous_effects
@@ -61334,7 +61347,9 @@ pub mod tests {
                 102,
                 source,
                 plain,
-                Keyword::Recover(ManaCost::generic(1)),
+                Keyword::Recover(AbilityCost::Mana {
+                    cost: ManaCost::generic(1),
+                }),
             ));
         let granted = state.clone();
         process_triggers(&mut state, &[]);
@@ -62439,7 +62454,9 @@ pub mod tests {
             Keyword::Rampage(1),
             Keyword::Melee,
             Keyword::Dethrone,
-            Keyword::Recover(ManaCost::default()),
+            Keyword::Recover(AbilityCost::Mana {
+                cost: ManaCost::default(),
+            }),
             Keyword::Evolve,
             Keyword::Exalted,
             Keyword::Flanking,
