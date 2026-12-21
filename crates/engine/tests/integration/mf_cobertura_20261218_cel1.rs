@@ -11803,3 +11803,62 @@ fn hellkite_hatchling_has_flying_and_trample_after_devouring() {
 fn hellkite_hatchling_without_devouring_has_neither() {
     assert_eq!(hellkite_hatchling(false), (false, false));
 }
+
+// ---------------------------------------------------------------------------
+// Ursine Monstrosity — "At the beginning of combat on your turn, mill a card and
+// choose an opponent at random. This creature attacks that player this combat if
+// able. Until end of turn, this creature gains indestructible and gets +1/+1 for
+// each card type among cards in your graveyard."
+
+const URSINE_MONSTROSITY: &str = "Trample\nAt the beginning of combat on your turn, mill a card and choose an opponent at random. This creature attacks that player this combat if able. Until end of turn, this creature gains indestructible and gets +1/+1 for each card type among cards in your graveyard.";
+
+/// O topo do grimório de P0 é um terreno (a carta moída). Com `stocked`, o
+/// cemitério de P0 já tem uma criatura e uma mágica instantânea. Devolve
+/// (poder, resistência, indestrutível, "não atacar" foi recusado), lidos na
+/// declaração de atacantes.
+fn ursine_monstrosity(stocked: bool) -> (i32, i32, bool, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    let milled = s.add_land_to_library_top(P0, "Floresta").id();
+    if stocked {
+        s.add_creature_to_graveyard(P0, "Urso Velho", 2, 2);
+        s.add_spell_to_graveyard(P0, "Choque", true);
+    }
+    let bear = s
+        .add_creature_from_oracle(P0, "Ursine Monstrosity", 3, 3, URSINE_MONSTROSITY)
+        .id();
+    let mut runner = s.build();
+    runner.advance_to_combat();
+    assert!(
+        matches!(
+            runner.state().waiting_for,
+            WaitingFor::DeclareAttackers { .. }
+        ),
+        "{:?}",
+        runner.state().waiting_for
+    );
+    assert_eq!(runner.state().objects[&milled].zone, Zone::Graveyard);
+    let o = &runner.state().objects[&bear];
+    let out = (
+        o.power.unwrap_or_default(),
+        o.toughness.unwrap_or_default(),
+        o.has_keyword(&engine::types::keywords::Keyword::Indestructible),
+    );
+    let refused_no_attack = runner.declare_attackers(&[]).is_err();
+    (out.0, out.1, out.2, refused_no_attack)
+}
+
+/// CR 701.17a + CR 205.2a + CR 508.1d: mói o terreno; o cemitério tem terreno,
+/// criatura e mágica instantânea (3 tipos) → 6/6 indestrutível, obrigada a atacar.
+#[test]
+fn ursine_monstrosity_counts_card_types_among_graveyard_cards() {
+    assert_eq!(ursine_monstrosity(true), (6, 6, true, true));
+}
+
+/// Controle: só o terreno moído no cemitério (1 tipo) → 4/4.
+#[test]
+fn ursine_monstrosity_with_only_the_milled_land_gets_plus_one() {
+    assert_eq!(ursine_monstrosity(false), (4, 4, true, true));
+}
