@@ -4518,6 +4518,12 @@ pub fn extract_player_from_event(
         // carried on the event.
         GameEvent::AbilityActivated { player_id, .. } => Some(*player_id),
         GameEvent::PermanentSacrificed { player_id, .. } => Some(*player_id),
+        // CR 104.3 + CR 608.2c: "that player" of a loses-the-game trigger is
+        // the player who lost (Sengir, the Dark Baron).
+        GameEvent::PlayerLost { player_id, .. } => Some(*player_id),
+        // CR 725.1 + CR 608.2c: "that player" of a becomes-the-monarch trigger
+        // is the new monarch (Knights of the Black Rose).
+        GameEvent::MonarchChanged { player_id } => Some(*player_id),
         // CR 701.8a + CR 608.2c: for "a spell or ability an opponent controls
         // destroys …" (Karmic Justice), "that opponent" is the controller of the
         // destroying spell or ability's source. A state-based destruction has no

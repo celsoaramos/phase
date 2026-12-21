@@ -9289,6 +9289,7 @@ fn project_out_player_consumables(p: &mut Player) {
         cards_drawn_this_turn,
         cards_drawn_this_step,
         cards_drawn_last_turn,
+        turn_start,
         noncombat_damage_taken_last_turn,
         opponent_spells_cast_since_own_last_turn,
         // Strict-equality fields (NOT projected) — bound `_`, NO `..`:
@@ -9349,6 +9350,9 @@ fn project_out_player_consumables(p: &mut Player) {
     // other draw consumables; the live counter is still read by
     // intervening-if checks on the real (post-collapse) state.
     *cards_drawn_last_turn = 0;
+    // CR 500.1: the turn-start snapshot is window-shifted the same way — each
+    // turn re-latches it — so it is projected out with the last-turn counts.
+    *turn_start = crate::types::player::TurnStartRecord::default();
     *noncombat_damage_taken_last_turn = false;
     // CR 601.2i + CR 603.4: the last-turn spell snapshot is the same window-shifted count, and at
     // base the table-wide snapshot was projected out here (`GameState::spells_cast_last_turn`
@@ -9929,6 +9933,7 @@ fn projected_player_axes(p: &Player) -> Vec<i64> {
         life_lost_last_turn: _,
         spells_cast_last_turn: _,
         cards_drawn_last_turn: _,
+        turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         descended_this_turn: _,
@@ -9996,6 +10001,7 @@ fn projected_player_maps(
         life_lost_last_turn: _,
         spells_cast_last_turn: _,
         cards_drawn_last_turn: _,
+        turn_start: _,
         noncombat_damage_taken_last_turn: _,
         opponent_spells_cast_since_own_last_turn: _,
         descended_this_turn: _,

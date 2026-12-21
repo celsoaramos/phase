@@ -2782,18 +2782,6 @@ pub(crate) fn parse_trigger_line_with_index_ir(
                 effect_ctx.actor.clone(),
                 effect_ctx.in_trigger,
             )))
-        } else if parse_monarch_turn_began_condition(effect_for_parse_lower.as_str()).is_some() {
-            Some(TriggerBody::EffectChain(EffectChainIr::single_clause(
-                &effect_for_parse,
-                AbilityKind::Spell,
-                parsed_clause(Effect::unimplemented(
-                    "Unsupported monarch turn-began condition",
-                    &effect_for_parse,
-                )),
-                None,
-                effect_ctx.actor.clone(),
-                effect_ctx.in_trigger,
-            )))
         // CR 701.38 + CR 207.2c: Whole vote blocks retain the ballot as typed
         // IR and use the ordinary trigger-chain lowerer for root transforms.
         } else if let Some(vote) = crate::parser::oracle_vote::parse_vote_block_ir(
@@ -10134,6 +10122,34 @@ fn extract_if_condition_with_card_name(
     )
     .parse(&lower[leading_if_start..]);
     if let Ok((rest, condition)) = crewed_by_count {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
+    // CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+    // began" (Knights of the Black Rose) reads the designation latched as the
+    // turn began, not the live one — the triggering event itself (an opponent
+    // becoming the monarch) has already moved the live designation.
+    let monarch_at_turn_start: OracleResult<'_, TriggerCondition> = map(
+        delimited(
+            tag("if "),
+            alt((
+                value(PlayerScope::Controller, tag("you were")),
+                value(PlayerScope::ScopedPlayer, tag("that player was")),
+            )),
+            (
+                tag(" the monarch as "),
+                alt((tag("the turn began"), tag("this turn began"))),
+                peek(tag(", ")),
+            ),
+        ),
+        |player| TriggerCondition::WasMonarchAtTurnStart { player },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = monarch_at_turn_start {
         let consumed = lower.len() - leading_if_start - rest.len();
         return IfExtraction::hoisted(
             strip_condition_clause(text, leading_if_start, consumed),
@@ -21715,6 +21731,17 @@ fn parse_loses_game_actor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
             tag("an opponent "),
         ),
         value((Some(TargetFilter::Player), true), tag("a player ")),
+        // CR 102.1 + CR 104.3: "another player" is every player but you
+        // (Sengir, the Dark Baron) — teammates included, so not `Opponent`.
+        value(
+            (
+                Some(TargetFilter::Not {
+                    filter: Box::new(TargetFilter::Controller),
+                }),
+                true,
+            ),
+            tag("another player "),
+        ),
         // CR 303.4b: "enchanted player" is the player this Aura is attached to.
         value(
             (Some(TargetFilter::AttachedTo), true),
@@ -30097,14 +30124,6 @@ fn parse_venture_into_dungeon_trigger(lower: &str) -> Option<&str> {
         .parse(after_prefix)
         .ok()?;
     Some(after_venture)
-}
-
-fn parse_monarch_turn_began_condition(lower: &str) -> Option<&str> {
-    let (after_condition, _) =
-        tag::<_, _, OracleError<'_>>("if you were the monarch as the turn began,")
-            .parse(lower)
-            .ok()?;
-    Some(after_condition)
 }
 
 /// CR 700.13: "Whenever [subject] commits a crime" — scoped crime trigger parser.

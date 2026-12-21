@@ -11309,6 +11309,7 @@ pub fn quantity_ref_grammar_any(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -12199,6 +12200,7 @@ fn rewrite_quantity_ref_filter_props<C>(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -13604,6 +13606,23 @@ pub enum TurnWindow {
     LastTurn,
 }
 
+/// CR 500.1 + CR 502.3: which of a player's values a turn-start snapshot reads —
+/// the value as the current turn began, before its untap step did anything
+/// ("the number of untapped lands they controlled at the beginning of this
+/// turn" — Power Surge; "if you had no cards in hand at the beginning of this
+/// turn" — Mindstorm Crown; "that player's life total as the turn began" —
+/// Sengir, the Dark Baron).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TurnStartValue {
+    /// CR 119.1: the player's life total.
+    LifeTotal,
+    /// CR 402.1: the number of cards in the player's hand.
+    HandSize,
+    /// CR 110.5: the number of lands the player controlled whose status was
+    /// untapped (before the CR 502.3 untap of the turn's untap step).
+    UntappedLands,
+}
+
 impl TurnWindow {
     /// `serde(skip_serializing_if)` helper: the default window is omitted so
     /// existing serialized payloads and snapshots keep their shape.
@@ -14641,6 +14660,7 @@ fn quantity_ref_has_unsupported_selected_ref(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
@@ -16310,6 +16330,13 @@ pub enum QuantityRef {
     /// the Only Truth). The this-turn/last-turn pair mirrors the
     /// `SpellsCast`'s `TurnWindow` split.
     CardsDrawnLastTurn { player: PlayerScope },
+    /// CR 500.1 + CR 502.3: `player`'s `value` as the current turn began. Reads
+    /// `Player::turn_start`, latched when the turn starts
+    /// (`turns.rs::latch_turn_start_snapshot`), before the untap step.
+    TurnStartSnapshot {
+        player: PlayerScope,
+        value: TurnStartValue,
+    },
     /// CR 601.2i + CR 603.4: Number of spells cast by `player`'s opponents
     /// since `player`'s last turn ended. Reads
     /// `Player::opponent_spells_cast_since_own_last_turn`, bumped on every
@@ -16768,6 +16795,7 @@ impl QuantityRef {
             | QuantityRef::LifeGainedThisTurn { player }
             | QuantityRef::CardsDrawnThisTurn { player }
             | QuantityRef::CardsDrawnLastTurn { player }
+            | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
@@ -17020,6 +17048,7 @@ impl QuantityRef {
             | QuantityRef::CardsCycled { .. }
             | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. }
             | QuantityRef::CardsDrawnLastTurn { .. }
+            | QuantityRef::TurnStartSnapshot { .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
             | QuantityRef::CardsDiscardedThisTurn { .. }
             | QuantityRef::PlayerActionsThisTurn { .. }
@@ -17059,6 +17088,7 @@ impl QuantityRef {
             | QuantityRef::LifeGainedThisTurn { player }
             | QuantityRef::CardsDrawnThisTurn { player }
             | QuantityRef::CardsDrawnLastTurn { player }
+            | QuantityRef::TurnStartSnapshot { player, .. }
             | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
             | QuantityRef::StartingLifeTotal { player }
             | QuantityRef::StartingDeckSize { player }
@@ -18043,6 +18073,7 @@ pub fn quantity_ref_object_scope_read(qty: &QuantityRef) -> ObjectScopeRead {
         | QuantityRef::StartingLifeTotal { .. } | QuantityRef::StartingDeckSize { .. } | QuantityRef::LifeLost { .. } | QuantityRef::PartySize { .. }
         | QuantityRef::Speed { .. } | QuantityRef::LifeGainedThisTurn { .. } | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. } | QuantityRef::PlayerChosenNumber { .. }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { .. } | QuantityRef::CardsDiscardedThisTurn { .. }
@@ -32175,6 +32206,7 @@ fn quantity_ref_recipient_read_with(
         | QuantityRef::LifeGainedThisTurn { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::LandsPlayedThisTurn { player, .. }
         | QuantityRef::PlayerChosenNumber { player }
@@ -45265,6 +45297,12 @@ pub enum TriggerCondition {
         )]
         player: PlayerScope,
     },
+    /// CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+    /// began" (Knights of the Black Rose) — true when `player` held the monarch
+    /// designation as the current turn began, read from the turn-start
+    /// snapshot (`Player::turn_start`), not the live designation. Same subject
+    /// axis and fail-closed entry gate as [`Self::IsMonarch`].
+    WasMonarchAtTurnStart { player: PlayerScope },
     /// CR 122.1f + CR 508.5 + CR 603.4: "if defending player is poisoned" —
     /// true when `player` has one or more poison counters. CR 122.1f DEFINES
     /// "poisoned": a player with one or more poison counters. CR 508.5 names the
@@ -45761,6 +45799,7 @@ impl TriggerCondition {
             | TriggerCondition::HasMaxSpeed
             | TriggerCondition::IsMonarch { .. }
             | TriggerCondition::IsPoisoned { .. }
+            | TriggerCondition::WasMonarchAtTurnStart { .. }
             | TriggerCondition::IsDefendingPlayer { .. }
             | TriggerCondition::HasBoon { .. }
             | TriggerCondition::IsInitiative
@@ -45854,6 +45893,9 @@ impl TriggerCondition {
         match self {
             TriggerCondition::IsMonarch { player } => Some(TriggerConditionAnchor::Player(player)),
             TriggerCondition::IsPoisoned { player } => Some(TriggerConditionAnchor::Player(player)),
+            TriggerCondition::WasMonarchAtTurnStart { player } => {
+                Some(TriggerConditionAnchor::Player(player))
+            }
             TriggerCondition::IsDefendingPlayer { player } => Some(
                 TriggerConditionAnchor::PlayerPair(player, &DEFENDING_PLAYER_SCOPE),
             ),

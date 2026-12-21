@@ -20678,6 +20678,7 @@ fn quantity_ref_binding_diverges(qty: &QuantityRef, reader: BindingReader) -> bo
         | QuantityRef::Speed { player }
         | QuantityRef::CardsDrawnThisTurn { player }
         | QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { player }
         | QuantityRef::CardsDiscardedThisTurn { player }
         | QuantityRef::LoyaltyAbilitiesActivatedThisTurn { player } => {
@@ -25674,6 +25675,23 @@ fn evaluate_trigger_condition_with_source(
                 trigger_event,
             )
             .is_some_and(|pid| eval_is_monarch(state, pid))
+        }
+        // CR 725.1 + CR 500.1: the designation as the turn began, from the
+        // turn-start snapshot latched before the untap step.
+        TriggerCondition::WasMonarchAtTurnStart { player } => {
+            crate::game::quantity::resolve_player_scope_for_trigger_check(
+                state,
+                player,
+                controller,
+                source_context,
+                trigger_event,
+            )
+            .is_some_and(|pid| {
+                state
+                    .players
+                    .iter()
+                    .any(|p| p.id == pid && p.turn_start.was_monarch)
+            })
         }
         // CR 122.1f + CR 508.5: "if defending player is poisoned" — poison is a
         // player-counter read on the scoped player (CR 122.1f DEFINES "poisoned"

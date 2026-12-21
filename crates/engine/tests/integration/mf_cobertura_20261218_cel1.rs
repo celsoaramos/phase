@@ -13404,3 +13404,214 @@ fn horn_of_deafening_unused_lets_the_double_strike_through() {
     assert_eq!(horn_of_deafening(false), 14);
 }
 
+// ---------------------------------------------------------------------------
+// Estado no início do turno (CR 500.1 + CR 502.3): Power Surge, Mindstorm
+// Crown, Sengir, the Dark Baron e Knights of the Black Rose leem o valor de
+// quando o turno começou, antes da etapa de desvirar.
+// ---------------------------------------------------------------------------
+
+const POWER_SURGE: &str = "At the beginning of each player's upkeep, this enchantment deals X damage to that player, where X is the number of untapped lands they controlled at the beginning of this turn.";
+
+const MINDSTORM_CROWN: &str = "At the beginning of your upkeep, draw a card if you had no cards in hand at the beginning of this turn. If you had a card in hand, this artifact deals 1 damage to you.";
+
+const SENGIR_THE_DARK_BARON: &str = "Flying\nWhenever another creature dies, put two +1/+1 counters on Sengir.\nWhenever another player loses the game, you gain life equal to that player's life total as the turn began.\nPartner";
+
+const KNIGHTS_OF_THE_BLACK_ROSE: &str = "When this creature enters, you become the monarch.\nWhenever an opponent becomes the monarch, if you were the monarch as the turn began, that player loses 2 life and you gain 2 life.";
+
+/// Passa do fim do turno de P0 até o fim da manutenção de P1, respondendo
+/// cada pedido com a primeira ação legal.
+fn advance_through_next_upkeep(runner: &mut GameRunner) {
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.phase != Phase::Upkeep && st.phase != Phase::Untap {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+}
+
+/// P0 tem Power Surge; P1 tem três Montanhas, das quais `tapped` ficam viradas
+/// no fim do turno de P0. Devolve a vida de P1 depois da manutenção dele.
+fn power_surge(tapped: usize) -> i32 {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Power Surge", POWER_SURGE);
+    let lands: Vec<ObjectId> = (0..3)
+        .map(|_| s.add_basic_land(P1, ManaColor::Red))
+        .collect();
+    let mut runner = s.build();
+    for id in lands.iter().take(tapped) {
+        runner.state_mut().objects.get_mut(id).unwrap().tapped = true;
+    }
+    advance_through_next_upkeep(&mut runner);
+    assert!(
+        lands.iter().all(|id| !runner.state().objects[id].tapped),
+        "a etapa de desvirar de P1 desvirou as três"
+    );
+    life(&runner, P1)
+}
+
+/// CR 502.3: P1 tinha 2 terrenos desvirados quando o turno começou; o dano é 2,
+/// não os 3 desvirados na manutenção.
+#[test]
+fn power_surge_counts_the_lands_untapped_as_the_turn_began() {
+    assert_eq!(power_surge(1), 18);
+}
+
+/// Controle: com os três virados no começo do turno, não há dano.
+#[test]
+fn power_surge_with_every_land_tapped_deals_nothing() {
+    assert_eq!(power_surge(3), 20);
+}
+
+/// P1 tem Mindstorm Crown e `in_hand` cards na mão no fim do turno de P0.
+/// Devolve (mão de P1, vida de P1) depois da manutenção dele.
+fn mindstorm_crown(in_hand: usize) -> (usize, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_artifact_from_oracle(P1, "Mindstorm Crown", MINDSTORM_CROWN);
+    for i in 0..in_hand {
+        s.add_card_to_hand(P1, &format!("Carta {i}"));
+    }
+    let mut runner = s.build();
+    advance_through_next_upkeep(&mut runner);
+    (hand_size(&runner, P1), life(&runner, P1))
+}
+
+/// CR 402.1: sem cards na mão no começo do turno, compra um e não sofre dano.
+#[test]
+fn mindstorm_crown_draws_when_the_hand_was_empty_as_the_turn_began() {
+    assert_eq!(mindstorm_crown(0), (1, 20));
+}
+
+/// Controle: com um card na mão, não compra e sofre 1 de dano.
+#[test]
+fn mindstorm_crown_with_a_card_in_hand_deals_one_damage() {
+    assert_eq!(mindstorm_crown(1), (1, 19));
+}
+
+/// Três jogadores; P0 tem Sengir. P2 começa o turno de P1 com `life` de vida e
+/// perde toda ela na manutenção de P1. Devolve a vida de P0.
+fn sengir_the_dark_baron(start_life: i32) -> i32 {
+    let mut s = GameScenario::new_n_player(3, 7);
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.with_life(PlayerId(2), start_life);
+    s.add_creature_from_oracle(P0, "Sengir, the Dark Baron", 4, 4, SENGIR_THE_DARK_BARON);
+    let mut runner = s.build();
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    // CR 104.3b + CR 704.5a: P2 cai a 0 de vida no meio do turno.
+    runner.state_mut().players[2].life = 0;
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.players[2].is_eliminated && st.stack.is_empty() {
+            if let WaitingFor::Priority { .. } = st.waiting_for {
+                break;
+            }
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    assert!(runner.state().players[2].is_eliminated, "P2 perdeu o jogo");
+    life(&runner, P0)
+}
+
+/// CR 500.1: P0 ganha a vida que P2 tinha quando o turno começou (6), não a
+/// vida dele ao perder (0).
+#[test]
+fn sengir_gains_the_life_the_loser_had_as_the_turn_began() {
+    assert_eq!(sengir_the_dark_baron(6), 26);
+}
+
+/// Controle: com 9 de vida no começo do turno, ganha 9.
+#[test]
+fn sengir_gain_follows_the_losers_turn_start_life() {
+    assert_eq!(sengir_the_dark_baron(9), 29);
+}
+
+/// P0 tem Knights of the Black Rose. Se `monarch_at_start`, P0 é o monarca
+/// quando o turno de P1 começa; na manutenção de P1, um encantamento dele o
+/// torna o monarca.
+/// Devolve (vida de P0, vida de P1).
+fn knights_of_the_black_rose(monarch_at_start: bool) -> (i32, i32) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_creature_from_oracle(
+        P0,
+        "Knights of the Black Rose",
+        4,
+        4,
+        KNIGHTS_OF_THE_BLACK_ROSE,
+    );
+    // CR 725.3: P1 passa a ser o monarca na própria manutenção.
+    s.add_enchantment_from_oracle(
+        P1,
+        "Coroa Usurpada",
+        "At the beginning of your upkeep, you become the monarch.",
+    );
+    let mut runner = s.build();
+    runner.state_mut().monarch = monarch_at_start.then_some(P0);
+    runner.advance_to_phase_collecting_events(Phase::Upkeep);
+    for _ in 0..60 {
+        let st = runner.state();
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    assert_eq!(runner.state().monarch, Some(P1));
+    (life(&runner, P0), life(&runner, P1))
+}
+
+/// CR 725.1 + CR 603.4: P0 era o monarca quando o turno começou; P1 perde 2 e
+/// P0 ganha 2.
+#[test]
+fn knights_of_the_black_rose_drains_when_you_were_the_monarch_as_the_turn_began() {
+    assert_eq!(knights_of_the_black_rose(true), (22, 18));
+}
+
+/// Controle: sem ser o monarca no começo do turno, nada acontece.
+#[test]
+fn knights_of_the_black_rose_does_nothing_when_you_were_not_the_monarch() {
+    assert_eq!(knights_of_the_black_rose(false), (20, 20));
+}

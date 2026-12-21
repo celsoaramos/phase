@@ -2289,6 +2289,9 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
         QuantityRef::CardsDrawnLastTurn { player } => {
             format!("cards drawn last turn ({})", fmt_player_scope(player))
         }
+        QuantityRef::TurnStartSnapshot { player, value } => {
+            format!("{value:?} as the turn began ({})", fmt_player_scope(player))
+        }
         QuantityRef::OpponentSpellsCastSinceLastTurn { player } => {
             format!(
                 "opponent spells cast since last turn ({})",
@@ -5705,6 +5708,11 @@ fn fmt_trigger_condition(
             player: PlayerScope::Controller,
         } => "is monarch".into(),
         TC::IsMonarch { .. } => "that player is monarch".into(),
+        // CR 725.1 + CR 500.1: the designation as it stood when the turn began.
+        TC::WasMonarchAtTurnStart { player } => format!(
+            "was the monarch as the turn began ({})",
+            fmt_player_scope(player)
+        ),
         TC::IsPoisoned { player } => fmt_player_is_poisoned(player),
         // CR 508.5 + CR 109.5: mirrors the monarch pair above.
         TC::IsDefendingPlayer {
@@ -12687,6 +12695,7 @@ fn extract_trigger_condition_features(
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
+        | TriggerCondition::WasMonarchAtTurnStart { .. }
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
@@ -12878,6 +12887,7 @@ fn window_attr_support(attr: &QuantityRef) -> FeatureSupport {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
@@ -13474,6 +13484,7 @@ fn quantity_ref_feature(qref: &QuantityRef) -> (&'static str, FeatureSupport) {
         QuantityRef::LifeGainedThisTurn { .. } => ("LifeGainedThisTurn", Handled),
         QuantityRef::CardsDrawnThisTurn { .. } => ("CardsDrawnThisTurn", Handled),
         QuantityRef::CardsDrawnLastTurn { .. } => ("CardsDrawnLastTurn", Handled),
+        QuantityRef::TurnStartSnapshot { .. } => ("TurnStartSnapshot", Handled),
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => {
             ("OpponentSpellsCastSinceLastTurn", Handled)
         }

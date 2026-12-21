@@ -9704,21 +9704,25 @@ fn trigger_opponent_becomes_the_monarch() {
     );
 }
 
+/// CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+/// began" hoists to the turn-start designation latch, and the body parses.
 #[test]
-fn trigger_monarch_turn_began_condition_stays_unimplemented() {
+fn trigger_monarch_turn_began_condition_reads_the_turn_start_latch() {
     let def = parse_trigger_line(
             "Whenever an opponent becomes the monarch, if you were the monarch as the turn began, that player loses 2 life and you gain 2 life.",
             "Knights of the Black Rose",
         );
     assert_eq!(def.mode, TriggerMode::BecomeMonarch);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::WasMonarchAtTurnStart {
+            player: PlayerScope::Controller
+        })
+    );
     let execute = def.execute.expect("trigger should keep an explicit body");
     assert!(
-        matches!(
-            execute.effect.as_ref(),
-            Effect::Unimplemented { name, .. }
-                if name == "Unsupported monarch turn-began condition"
-        ),
-        "unsupported monarch turn-began guard must not parse as unconditional, got {:?}",
+        !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+        "the body must parse once the guard is hoisted, got {:?}",
         execute.effect
     );
 }

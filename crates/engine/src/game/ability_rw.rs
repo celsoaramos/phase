@@ -2129,6 +2129,7 @@ fn legacy_trigger_condition(x: &TriggerCondition) -> bool {
         // `ControllerRef` analogues, so the monarch subject axis stays here.
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
+        | TriggerCondition::WasMonarchAtTurnStart { .. }
         // CR 508.5: same current-family subject scopes as the monarch's, and
         // the defending anchor resolves from the same trigger event at fire
         // time and resolution — stable, never a legacy re-prompt.
@@ -2468,6 +2469,7 @@ fn legacy_quantity_ref(x: &QuantityRef) -> bool {
         | QuantityRef::DamageDealtThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. }
         | QuantityRef::SpellsCast { .. }
@@ -7711,6 +7713,7 @@ fn rw_quantity_ref(x: &QuantityRef) -> RwProfile {
         | QuantityRef::DamageDealtThisTurn { .. } => reads_player_of(StateKind::JournalLife),
         QuantityRef::CardsDrawnThisTurn { player: _ }
         | QuantityRef::CardsDrawnLastTurn { player: _ }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::CardsDiscardedThisTurn { .. } => reads_player_of(StateKind::JournalCards),
         QuantityRef::CardsCycled {
             scope,
@@ -8001,6 +8004,9 @@ fn rw_trigger_condition(x: &TriggerCondition) -> RwProfile {
         // member/event binding; the read profile is entirely determined by the
         // subject scope, classified through the shared `PlayerScope` walker.
         TriggerCondition::IsMonarch { player } => rw_player_scope(player),
+        // CR 500.1: the turn-start monarch latch is fixed for the turn; only
+        // the subject scope is read.
+        TriggerCondition::WasMonarchAtTurnStart { player } => rw_player_scope(player),
         // CR 508.5: the defending-player identity resolves two scopes — the
         // subject and the defending anchor — both profiled through the
         // shared `PlayerScope` walker.

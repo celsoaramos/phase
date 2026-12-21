@@ -31,7 +31,6 @@ use crate::parser::oracle_target::{
 };
 use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
-use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
@@ -41,6 +40,7 @@ use crate::types::ability::{
     QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
     StaticCondition, TargetFilter, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
+use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
 use crate::types::event_kinds::PlayerActionKind;
@@ -12003,6 +12003,40 @@ fn parse_you_had_starting_deck_count(input: &str) -> OracleResult<'_, StaticCond
     ))
 }
 
+/// CR 500.1 + CR 402.1: "you had no cards in hand at the beginning of this
+/// turn" / "you had a card in hand" (Mindstorm Crown) — a comparison against
+/// the hand size latched as the turn began (`TurnStartValue::HandSize`). The
+/// past tense names that moment; the trailing "at the beginning of this turn"
+/// is optional because the card's follow-up sentence ("If you had a card in
+/// hand, …") elides it. The caller strips the "you had " auxiliary.
+fn parse_you_had_hand_at_turn_start(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (comparator, n)) = alt((
+        value((Comparator::EQ, 0), tag("no cards")),
+        value(
+            (Comparator::GE, 1),
+            alt((tag("a card"), tag("one or more cards"))),
+        ),
+        terminated(
+            parse_number.map(|n| (Comparator::GE, n)),
+            tag(" or more cards"),
+        ),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag(" in hand").parse(rest)?;
+    let (rest, _) = opt(tag(" at the beginning of this turn")).parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::TurnStartSnapshot {
+                player: PlayerScope::Controller,
+                value: TurnStartValue::HandSize,
+            },
+            comparator,
+            n,
+        ),
+    ))
+}
+
 /// Parse "[N or more / a / an] [type] entered the battlefield under your control this turn".
 ///
 /// Unifies the count variant ("two or more creatures entered...") and the singular
@@ -12018,6 +12052,9 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
         // before the entered-count shapes so the "200 or more cards" numeral
         // cannot be misread as an entering-permanents threshold.
         if let Ok((rest, condition)) = parse_you_had_starting_deck_count(rest) {
+            return Ok((rest, condition));
+        }
+        if let Ok((rest, condition)) = parse_you_had_hand_at_turn_start(rest) {
             return Ok((rest, condition));
         }
         // "you had N or more [type] enter ..." (counted threshold, GE) — the

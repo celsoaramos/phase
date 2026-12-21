@@ -12,7 +12,7 @@ use nom::combinator::{
     all_consuming, consumed, eof, map, map_opt, map_res, not, opt, peek, value, verify,
 };
 use nom::multi::{many0, many1, separated_list1};
-use nom::sequence::{pair, preceded, terminated};
+use nom::sequence::{delimited, pair, preceded, terminated};
 use nom::Parser;
 
 use super::condition::{parse_apostrophe, parse_apostrophe_s};
@@ -49,7 +49,7 @@ use crate::types::ability::{
     FilterProp, LetterQuery, NameStickerSet, ObjectProperty, ObjectScope, PlayerFilter,
     PlayerRelation, PlayerScope, PropertyAggregate, PtStat, QuantityExpr, QuantityRef,
     RoundingMode, SharedQuality, SubtypeExclusion, TargetFilter, ThisWayCause,
-    TrackedAnaphorSource, TurnJournalKind, TypeFilter, TypedFilter, ZoneRef,
+    TrackedAnaphorSource, TurnJournalKind, TurnStartValue, TypeFilter, TypedFilter, ZoneRef,
 };
 use crate::types::card_type::SubtypeSet;
 use crate::types::counter::{CounterMatch, CounterType};
@@ -1500,6 +1500,9 @@ fn parse_quantity_ref_inner(input: &str) -> OracleResult<'_, QuantityRef> {
             // CR 120.10: must precede the generic damage/number arms so the
             // "excess" channel wins over a plain damage reading.
             parse_excess_damage_ref,
+            // CR 500.1: must precede `parse_the_number_of` and the life-total
+            // arms so the turn-start moment is not left behind unparsed.
+            parse_turn_start_snapshot_ref,
             // CR 702.45a + CR 702.164a: "its total toxic value" (Goliath
             // Hatchery) — the summed magnitude of a numbered keyword.
             parse_total_keyword_value_ref,
@@ -6794,6 +6797,62 @@ pub(crate) fn parse_target_power_quantity(input: &str) -> OracleResult<'_, Quant
         QuantityRef::Power {
             scope: ObjectScope::Target,
             target_slot: crate::types::ability::PowerTargetSlot::Announces(Box::new(filter)),
+        },
+    ))
+}
+
+/// CR 500.1 + CR 502.3: a player's value as the current turn began — "that
+/// player's life total as the turn began" (Sengir, the Dark Baron), "the number
+/// of untapped lands they controlled at the beginning of this turn" (Power
+/// Surge). The player axis is the possessive/subject ("your"/"you" →
+/// `Controller`; "that player's"/"their"/"they" → `ScopedPlayer`), the value
+/// axis is the noun, and the moment ("at the beginning of this turn" / "as the
+/// turn began") is mandatory: without it the phrase is the live value.
+fn parse_turn_start_snapshot_ref(input: &str) -> OracleResult<'_, QuantityRef> {
+    fn possessive(input: &str) -> OracleResult<'_, PlayerScope> {
+        alt((
+            value(PlayerScope::Controller, tag("your ")),
+            value(
+                PlayerScope::ScopedPlayer,
+                alt((tag("that player's "), tag("their "))),
+            ),
+        ))
+        .parse(input)
+    }
+    fn subject(input: &str) -> OracleResult<'_, PlayerScope> {
+        alt((
+            value(PlayerScope::Controller, tag("you")),
+            value(
+                PlayerScope::ScopedPlayer,
+                alt((tag("they"), tag("that player"))),
+            ),
+        ))
+        .parse(input)
+    }
+    let (rest, (player, snapshot)) = alt((
+        (
+            possessive,
+            value(TurnStartValue::LifeTotal, tag("life total")),
+        ),
+        delimited(
+            tag("the number of untapped lands "),
+            subject,
+            tag(" controlled"),
+        )
+        .map(|player| (player, TurnStartValue::UntappedLands)),
+    ))
+    .parse(input)?;
+    let (rest, _) = alt((
+        tag(" at the beginning of this turn"),
+        tag(" as the turn began"),
+        tag(" as this turn began"),
+    ))
+    .parse(rest)?;
+    Ok((
+        rest,
+        QuantityRef::TurnStartSnapshot {
+            player,
+            value: snapshot,
         },
     ))
 }

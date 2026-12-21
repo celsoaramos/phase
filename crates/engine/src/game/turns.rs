@@ -2635,10 +2635,47 @@ fn begin_next_turn(state: &mut GameState, events: &mut Vec<GameEvent>) {
         .pass_turn_shortcuts
         .retain(|pid, record| state.auto_pass.get(pid) == Some(&record.mode));
 
+    latch_turn_start_snapshot(state);
     events.push(GameEvent::TurnStarted {
         player_id: state.active_player,
         turn_number: state.turn_number,
     });
+}
+
+/// CR 500.1 + CR 502.3: latch every player's values as the turn begins —
+/// life total, hand size and untapped lands — before the untap step untaps
+/// anything. Read by `QuantityRef::TurnStartSnapshot` ("the number of untapped
+/// lands they controlled at the beginning of this turn" — Power Surge; "if you
+/// had no cards in hand at the beginning of this turn" — Mindstorm Crown) and
+/// `TriggerCondition::WasMonarchAtTurnStart` (Knights of the Black Rose).
+/// CR 702.26b: a phased-out land is treated as though it doesn't exist.
+pub(crate) fn latch_turn_start_snapshot(state: &mut GameState) {
+    let monarch = state.monarch;
+    let mut untapped_lands: std::collections::HashMap<PlayerId, u32> =
+        std::collections::HashMap::new();
+    for id in state.battlefield.iter() {
+        let Some(obj) = state.objects.get(id) else {
+            continue;
+        };
+        if !obj.tapped
+            && !obj.is_phased_out()
+            && obj
+                .card_types
+                .core_types
+                .contains(&crate::types::card_type::CoreType::Land)
+        {
+            *untapped_lands.entry(obj.controller).or_default() += 1;
+        }
+    }
+    for player in state.players.iter_mut() {
+        player.turn_start = crate::types::player::TurnStartRecord {
+            life: player.life,
+            hand_size: u32::try_from(player.hand.len()).unwrap_or(u32::MAX),
+            untapped_lands: untapped_lands.get(&player.id).copied().unwrap_or(0),
+            // CR 725.1: "if you were the monarch as the turn began".
+            was_monarch: monarch == Some(player.id),
+        };
+    }
 }
 
 /// CR 606.3: The "loyalty ability once per turn" limit is a property of the

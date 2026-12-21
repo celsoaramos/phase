@@ -4035,7 +4035,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::CardsDrawnLastTurn { player } => {
+        QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -5995,6 +5996,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // mirroring `WasStartingPlayer { controller }`'s delegation to
         // `scan_controller_ref`.
         TriggerCondition::IsMonarch { player } => scan_player_scope(player),
+        // CR 500.1: the turn-start monarch latch reads no axis of its own.
+        TriggerCondition::WasMonarchAtTurnStart { player } => scan_player_scope(player),
         // CR 122.1f: the poison predicate reads the player's poison total,
         // which `project_out_resources` erases, so it is a projected read.
         TriggerCondition::IsPoisoned { player } => scan_player_scope(player).or(Axes {

@@ -2737,6 +2737,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
@@ -3101,6 +3102,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -3446,6 +3448,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -3756,6 +3759,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -7696,6 +7700,17 @@ fn resolve_ref(
             ability,
             |p| u32_to_i32_saturating(p.cards_drawn_last_turn),
         ),
+        // CR 500.1 + CR 502.3: the scoped player's value as the turn began,
+        // read from the snapshot latched at turn start.
+        QuantityRef::TurnStartSnapshot { player, value } => resolve_per_player_history_scalar(
+            state,
+            player,
+            controller,
+            ctx,
+            targets,
+            ability,
+            |p| turn_start_value(p, *value),
+        ),
         // CR 601.2i + CR 603.4: Spells cast by opponents since the previous
         // turn ended, scoped via PlayerScope. Reads the per-player window
         // counter bumped on every finalized cast.
@@ -9379,6 +9394,20 @@ fn battlefield_departure_counter_context(
 ///      continuation fallbacks (e.g. "discard up to N, then draw that
 ///      many"; "dealt excess damage this way, add that much {R}").
 ///   6. `None` — undetermined.
+/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
+pub(crate) fn turn_start_value(
+    player: &crate::types::player::Player,
+    value: crate::types::ability::TurnStartValue,
+) -> i32 {
+    use crate::types::ability::TurnStartValue;
+    let record = player.turn_start;
+    match value {
+        TurnStartValue::LifeTotal => record.life,
+        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
+        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
+    }
+}
+
 fn event_context_amount(
     state: &GameState,
     ctx: &QuantityContext,

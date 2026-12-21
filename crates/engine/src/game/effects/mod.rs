@@ -898,6 +898,10 @@ pub(crate) fn candidate_player_scalar(p: &Player, attr: &QuantityRef) -> Option<
         QuantityRef::CardsDrawnLastTurn { .. } => {
             Some(u32_to_i32_saturating(p.cards_drawn_last_turn))
         }
+        // CR 500.1 + CR 502.3: the candidate's value as the turn began.
+        QuantityRef::TurnStartSnapshot { value, .. } => {
+            Some(crate::game::quantity::turn_start_value(p, *value))
+        }
         // CR 601.2i + CR 603.4: spells cast by opponents since the
         // candidate's last turn ended, read from the per-player window.
         QuantityRef::OpponentSpellsCastSinceLastTurn { .. } => Some(u32_to_i32_saturating(
@@ -14389,6 +14393,7 @@ fn trigger_condition_reads_filter_population(
         | TriggerCondition::HasMaxSpeed
         | TriggerCondition::IsMonarch { .. }
         | TriggerCondition::IsPoisoned { .. }
+        | TriggerCondition::WasMonarchAtTurnStart { .. }
         | TriggerCondition::IsDefendingPlayer { .. }
         | TriggerCondition::HasBoon { .. }
         | TriggerCondition::IsInitiative
