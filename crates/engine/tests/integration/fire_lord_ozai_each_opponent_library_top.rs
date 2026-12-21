@@ -506,6 +506,7 @@ fn paid_play_from_exile_sibling() -> CastingPermission {
         without_paying_mana_cost: false,
         land_enter_tapped: EtbTapState::Unspecified,
         invalidation: None,
+        starts: engine::types::ability::PlayPermissionStart::Immediately,
         provenance: PlayFromExileProvenance::Impulse,
     }
 }

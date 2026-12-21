@@ -6108,6 +6108,15 @@ pub enum CastingPermission {
         /// printed invalidation event occurs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         invalidation: Option<PlayPermissionInvalidation>,
+        /// CR 611.2a: when the stated window OPENS. Every impulse grant
+        /// authorizes plays from the moment it exists (`Immediately`, the
+        /// default and every pre-existing serialized grant). "During your next
+        /// turn, you may play that card" (Galvanic Relay) states a window that
+        /// opens later: the grant stays dormant until the grantee's next turn
+        /// begins, when the arming pass that rewrites `UntilEndOfNextTurnOf`
+        /// to `UntilEndOfTurn` also opens it.
+        #[serde(default, skip_serializing_if = "PlayPermissionStart::is_immediately")]
+        starts: PlayPermissionStart,
         /// CR 305.1 + CR 406.3b + CR 118.9a: what kind of grant this is — a
         /// self-standing impulse-class permission, a land-play/look companion
         /// for an alternative-cost grant, or an Adventure-only graveyard grant. See
@@ -6347,6 +6356,47 @@ impl CastingPermission {
         }
     }
 
+    /// CR 611.2a: whether a deferred window start is paired with the one
+    /// deadline whose arming opens it. A `GranteeNextTurn` start on any other
+    /// duration would never open, so the grant site refuses it.
+    pub fn stated_window_is_enforceable(&self) -> bool {
+        match self {
+            Self::PlayFromExile {
+                starts: PlayPermissionStart::GranteeNextTurn,
+                duration,
+                ..
+            } => matches!(
+                duration,
+                Duration::UntilEndOfNextTurnOf {
+                    player: PlayerScope::Controller
+                }
+            ),
+            Self::PlayFromExile { .. }
+            | Self::ExileWithAltCost { .. }
+            | Self::ExileWithAltAbilityCost { .. }
+            | Self::AdventureCreature
+            | Self::WarpExile { .. }
+            | Self::Plotted { .. }
+            | Self::Foretold { .. } => true,
+        }
+    }
+
+    /// CR 611.2a + CR 514.2: open a window that starts at the grantee's next
+    /// turn ([`PlayPermissionStart::GranteeNextTurn`]). Called by the arming
+    /// pass in the same step that converts the next-turn deadline to
+    /// `UntilEndOfTurn`; every other permission has no deferred start.
+    pub fn open_stated_window(&mut self) {
+        match self {
+            Self::PlayFromExile { starts, .. } => *starts = PlayPermissionStart::Immediately,
+            Self::ExileWithAltCost { .. }
+            | Self::ExileWithAltAbilityCost { .. }
+            | Self::AdventureCreature
+            | Self::WarpExile { .. }
+            | Self::Plotted { .. }
+            | Self::Foretold { .. } => {}
+        }
+    }
+
     /// CR 601.2f: read the cost modification this permission applies to a spell
     /// cast under it — "Each spell cast this way costs {1} more to cast."
     /// (Lightstall Inquisitor), "Spells you cast this way cost {2} less to
@@ -6431,6 +6481,28 @@ impl CastingPermission {
             | Self::Plotted { .. }
             | Self::Foretold { .. } => false,
         }
+    }
+}
+
+/// CR 611.2a: when a [`CastingPermission::PlayFromExile`] grant's stated
+/// window opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlayPermissionStart {
+    /// The grant authorizes plays as soon as it exists.
+    #[default]
+    Immediately,
+    /// CR 611.2a + CR 514.2: "During your next turn, you may play that card":
+    /// the window is the grantee's whole next turn, so the grant is dormant
+    /// until that turn begins. Paired only with
+    /// `Duration::UntilEndOfNextTurnOf { player: PlayerScope::Controller }`,
+    /// whose turn-start arming opens it (`layers::arm_grantee_next_turn_casting_permissions`).
+    GranteeNextTurn,
+}
+
+impl PlayPermissionStart {
+    /// Serde gate: the default `Immediately` stays off the wire.
+    pub fn is_immediately(&self) -> bool {
+        matches!(self, Self::Immediately)
     }
 }
 

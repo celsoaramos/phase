@@ -16614,6 +16614,10 @@ fn parse_effect_clause_inner_with_damage_context(
         });
     }
 
+    if let Some(clause) = try_parse_next_turn_play_window(text, ctx, damage_context) {
+        return clause;
+    }
+
     if let Some((duration, rest)) = strip_leading_duration(text) {
         // CR 611.2a: the stated duration governs the whole instruction, including every
         // governed sequential sibling a recognizer built beneath this clause.
@@ -22255,6 +22259,7 @@ fn try_parse_per_grantee_play_grant(
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         },
         target: TargetFilter::TrackedSet {
             id: TrackedSetId(0),
@@ -22407,6 +22412,7 @@ fn try_parse_cast_from_tracked_exile_grant(tp: TextPair<'_>) -> Option<ParsedEff
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         },
         // CR 603.7 + CR 608.2c: TrackedSet sentinel — the runtime resolver
         // normalizes `TrackedSetId(0)` to the most recently published set
@@ -22854,6 +22860,66 @@ fn graveyard_adventure_phrase_rejects_an_unproven_death_referent_or_duration() {
     }
 }
 
+/// CR 611.2a + CR 514.2: "During your next turn, you may play that card"
+/// (Galvanic Relay). The window is the controller's whole next turn, so the
+/// grant is the "until the end of your next turn" permission with a deferred
+/// start: dormant until that turn begins ([`PlayPermissionStart::GranteeNextTurn`]).
+///
+/// Only a play permission can carry the deferred start; any other body under
+/// this head is an honest gap rather than an effect that applies at once.
+#[inline(never)]
+fn try_parse_next_turn_play_window(
+    text: &str,
+    ctx: &mut ParseContext,
+    damage_context: DamageTargetContext,
+) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (_, body) = nom_on_lower(text, &lower, |i| {
+        value((), parse_next_turn_play_window_head).parse(i)
+    })?;
+    let duration = Duration::UntilEndOfNextTurnOf {
+        player: PlayerScope::Controller,
+    };
+    let restore = ctx.stated_clause_duration.replace(duration.clone());
+    let parsed = parse_effect_clause_with_damage_context(body.trim(), ctx, damage_context);
+    ctx.stated_clause_duration = restore;
+    let mut clause = with_clause_chain_duration(parsed, duration);
+    match &mut clause.effect {
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    duration:
+                        Duration::UntilEndOfNextTurnOf {
+                            player: PlayerScope::Controller,
+                        },
+                    starts,
+                    ..
+                },
+            ..
+        } => {
+            *starts = crate::types::ability::PlayPermissionStart::GranteeNextTurn;
+            Some(clause)
+        }
+        _ => Some(parsed_clause(Effect::unimplemented(
+            "next_turn_play_window",
+            text,
+        ))),
+    }
+}
+
+/// CR 611.2a: the "during your next turn, " head of a deferred play window.
+pub(crate) fn parse_next_turn_play_window_head(input: &str) -> OracleResult<'_, ()> {
+    value(
+        (),
+        (
+            tag("during your next turn"),
+            opt(tag(",")),
+            nom::character::complete::multispace1,
+        ),
+    )
+    .parse(input)
+}
+
 fn object_play_permission_clause(
     mode: CardPlayMode,
     duration: Duration,
@@ -22884,6 +22950,7 @@ fn object_play_permission_clause(
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         },
         target,
         grantee: Default::default(),
@@ -22979,6 +23046,7 @@ fn try_parse_play_the_exiled_card_grant(tp: TextPair) -> Option<ParsedEffectClau
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         },
         // CR 608.2c + CR 701.17a + CR 701.21a: "the exiled card" names only
         // what this ability's exile instruction exiled; a member the chain's
@@ -23253,6 +23321,7 @@ pub(crate) fn parse_exile_top_each_library_with_collection_counter_ir(
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             },
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),
@@ -44762,6 +44831,7 @@ fn single_use_tracked_set_cast_grant(
             without_paying_mana_cost: without_paying,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         },
         target: TargetFilter::TrackedSet {
             id: TrackedSetId(0),

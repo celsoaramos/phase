@@ -991,12 +991,16 @@ pub(super) fn arm_grantee_next_turn_casting_permissions(state: &mut GameState, a
         |_, obj| {
             for permission in &mut obj.casting_permissions {
                 let (duration, grantee) = permission.lifetime_mut();
-                if let Some(duration) = duration.filter(|duration| {
+                let Some(duration) = duration.filter(|duration| {
                     is_grantee_next_turn_marker(duration)
                         && grantee.is_some_and(|grantee| grantees.contains(&grantee))
-                }) {
-                    *duration = Duration::UntilEndOfTurn;
-                }
+                }) else {
+                    continue;
+                };
+                *duration = Duration::UntilEndOfTurn;
+                // CR 611.2a: a "during your next turn" window opens as that
+                // turn begins — the same moment its deadline is armed.
+                permission.open_stated_window();
             }
         },
     );
@@ -29283,6 +29287,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -29646,6 +29651,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29721,6 +29727,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29741,6 +29748,7 @@ mod tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -29799,6 +29807,7 @@ mod tests {
                     frequency: crate::types::statics::CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     // ... while the ACTIVATOR granted it.
                     source_name: None,
                     exiled_by_ability_controller: Some(PlayerId(0)),
@@ -29860,6 +29869,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30069,6 +30079,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30250,6 +30261,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30277,6 +30289,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -30337,6 +30350,7 @@ mod tests {
                         frequency: crate::types::statics::CastFrequency::Unlimited,
                         source_id: None,
                         invalidation: None,
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         source_name: None,
                         exiled_by_ability_controller: None,
                         mana_spend_permission: None,
@@ -30401,6 +30415,7 @@ mod tests {
                 frequency: crate::types::statics::CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -40267,6 +40282,7 @@ mod object_sweep_sharing_tests {
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,

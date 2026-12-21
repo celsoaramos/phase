@@ -3817,6 +3817,7 @@ fn coordinated_exile_play_effect(effect: &Effect) -> Option<Effect> {
                     mana_spend_permission: _,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     provenance: crate::types::ability::PlayFromExileProvenance::Impulse,
                 },
             target: TargetFilter::TrackedSet { .. },

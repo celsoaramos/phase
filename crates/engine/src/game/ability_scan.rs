@@ -3170,6 +3170,7 @@ fn casting_permission_axes(permission: &CastingPermission, mode: ScanMode) -> Ax
             without_paying_mana_cost: _,
             land_enter_tapped: _,
             invalidation: _,
+            starts: _,
             provenance: _,
         } => {
             let mut acc = scan_duration(duration, mode).or(Axes {

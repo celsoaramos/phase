@@ -5522,6 +5522,7 @@ fn play_from_exile_permission_source_at_index(
         single_use_group,
         single_use,
         provenance,
+        starts,
         ..
     } = obj.casting_permissions.get(index)?
     else {
@@ -5529,6 +5530,12 @@ fn play_from_exile_permission_source_at_index(
     };
     // CR 715.3a: The generic cast/play query has no chosen Adventure face.
     if *granted_to != player || *provenance == PlayFromExileProvenance::GraveyardAdventure {
+        return None;
+    }
+    // CR 611.2a: a grant whose stated window has not opened yet ("During your
+    // next turn, you may play that card") authorizes nothing until the
+    // grantee's next turn arms it.
+    if !starts.is_immediately() {
         return None;
     }
     // CR 305.1 + CR 305.9: A "cast" permission authorizes spell casts only,
@@ -45303,6 +45310,7 @@ mod dandan_read_sweep_tests {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -45449,6 +45457,7 @@ mod selected_impulse_authority_tests {
             frequency: CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,

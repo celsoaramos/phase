@@ -3311,6 +3311,15 @@ fn split_comma_clause_boundary(current: &str, remainder: &str) -> Option<(Clause
     {
         return None;
     }
+    // CR 611.2a: "During your next turn, you may play that card" (Galvanic
+    // Relay) — the window head is the lifetime of the permission after the
+    // comma, owned by `try_parse_next_turn_play_window`. Same exact-match bound.
+    if all_consuming(tag::<_, _, OracleError<'_>>("during your next turn"))
+        .parse(current_lower.trim())
+        .is_ok()
+    {
+        return None;
+    }
 
     // CR 614.1a + CR 611.2a: "<effect>, and if a card would be put into your
     // graveyard from anywhere this turn, exile it instead" (Forgotten Cellar) —
