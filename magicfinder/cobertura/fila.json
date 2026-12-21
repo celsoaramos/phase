@@ -931,8 +931,8 @@
    "carta": "Octomancer",
    "estado": "bloqueada",
    "grupo": 105,
-   "motivo": "Dádiva (gift) de um Octopus não é lida.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o Gift an Octopus precisa de um parâmetro de família de ficha no tipo de presente (hoje só há fichas fixas de Comida/Peixe etc.), e isso muda o protocolo e o cliente.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Ebony Fly",
@@ -992,10 +992,10 @@
   },
   {
    "carta": "Ingenious Mastery",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 114,
-   "motivo": "\"draw three cards, then an opponent creates two Treasure tokens and they scry 2\" não é reconhecido, e a variante isolada perde o \"and they scry 2\" sem aviso",
-   "branch": "card/mf-cobertura-20261219-cel6"
+   "motivo": "com o custo alternativo pago você compra três, um oponente cria dois Tesouros e ele faz vidência 2; sem ele, só compra X (o \"and they scry\" e o \"then an opponent creates\" agora se separam, e \"If that cost wasn't paid\" vira a condição negada). Teste joga os dois modos.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Visions of Phyrexia",
@@ -1118,10 +1118,10 @@
   },
   {
    "carta": "Scalpelexis",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 135,
-   "motivo": "o trecho \"repeat this process\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"If two or more of those cards have the same name, repeat this process\" é lida sobre as cartas exiladas nesta volta (teste: nome repetido nas quatro primeiras = repete e exila oito; nomes distintos = para em quatro).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Firemind's Foresight",
@@ -1148,8 +1148,8 @@
    "carta": "Guardian Archon",
    "estado": "bloqueada",
    "grupo": 139,
-   "motivo": "o trecho \"Reveal the player you chose: You and target permanent you control each gain protection from the chosen player until end…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o sujeito composto \"you and target permanent\" com alvo é recusado de propósito pelo parser, e falta o custo de escolha secreta revelada.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Transmutation Font",
@@ -1162,8 +1162,8 @@
    "carta": "Assemble the Team",
    "estado": "bloqueada",
    "grupo": 141,
-   "motivo": "o trecho \"Search the top third of your library, rounded up, for a card\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "procurar só entre as N cartas do topo exige um campo novo na busca de grimório, e o tipo é construído em cerca de 200 lugares para uma única carta.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Split the Spoils",
@@ -1176,8 +1176,8 @@
    "carta": "Become Anonymous",
    "estado": "bloqueada",
    "grupo": 143,
-   "motivo": "o trecho \"shuffle that pile, then cloak those cards\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o cloak não tem como entrar virado e a pilha mistura o alvo com as duas cartas do topo; caso único.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Vault 112: Sadistic Simulation",
@@ -1410,17 +1410,17 @@
   },
   {
    "carta": "Seluma, Light of Aysen",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 179,
-   "motivo": "a linha Rulebreaker é regra de construção de deck, sem representação no motor; cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a linha Rulebreaker isenta da identidade de cor do comandante os cards de Anjo e os terrenos básicos; a validação do deck aceita esses cards e só eles (testes de deck e de jogo com controle).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Valko Indorian",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 179,
-   "motivo": "a linha Rulebreaker é regra de construção de deck, sem representação no motor; cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a linha Rulebreaker isenta da identidade de cor os cards Phyrexian; a validação do deck aceita esses cards e recusa um Anjo fora da identidade (testes de deck e de jogo com controle).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Forgotten Lore",
@@ -2222,8 +2222,8 @@
    "carta": "Revival Experiment",
    "estado": "bloqueada",
    "grupo": 295,
-   "motivo": "o trecho \"For each permanent type, return up to one card of that type from your graveyard to the…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "escolher até uma carta de cada tipo de permanente no cemitério não tem primitiva no motor.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Cosmos Charger",
@@ -2373,10 +2373,10 @@
   },
   {
    "carta": "Mighty Servant of Leuk-o",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 318,
-   "motivo": "o trecho \"if it was crewed by exactly two creatures, it gains \" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"if it was crewed by exactly two creatures\" lê quantas criaturas tripularam no evento (teste: tripulado por duas = compra duas ao causar dano de combate; por uma = nada).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Alaundo the Seer",
@@ -2707,10 +2707,10 @@
   },
   {
    "carta": "Hypergenesis",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 377,
-   "motivo": "o trecho \"Repeat this process until no one puts a card onto the battlefield\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"Repeat this process until no one puts a card onto the battlefield\" repete enquanto alguém pôs uma carta no campo na volta (teste: P0 põe uma e depois passa = para; ninguém põe = para na primeira volta).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Avatar Destiny",
@@ -2749,10 +2749,10 @@
   },
   {
    "carta": "The Everforger",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 385,
-   "motivo": "a linha Rulebreaker é regra de construção de deck, sem representação no motor; cai em Unimplemented",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a linha Rulebreaker isenta da identidade de cor as criaturas artefato e os Equipamentos; a validação do deck aceita só esses cards (testes de deck e de jogo com controle).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Anurid Scavenger",
@@ -3094,8 +3094,8 @@
    "carta": "Argentum Masticore",
    "estado": "bloqueada",
    "grupo": 437,
-   "motivo": "o trecho \"When you discard a card this way, destroy target nonland permanent an opponent controls…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "o descarte é pago como custo de \"a menos que\" e não entra no registro de cartas movidas \"dessa forma\"; falta referência ao valor de mana da carta descartada.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Unknown Event",
@@ -3281,10 +3281,10 @@
   },
   {
    "carta": "Chancellor of the Tangle",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 468,
-   "motivo": "o trecho \"You may reveal this card from your opening hand\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "revelada da mão inicial, dá {G} no começo da primeira fase principal do jogo do seu dono (teste: revelada = {G} no reservatório na primeira fase principal; escondida = nada).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Chancellor of the Annex",
@@ -4960,9 +4960,10 @@
   },
   {
    "carta": "Repeated Reverberation",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 613,
-   "motivo": "o gatilho \"When you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability\" não é lido: a disjunção lançar-ou-ativar só conhece \"activate an ability\", não \"activate a loyalty ability\", nem a lista de três verbos"
+   "motivo": "a próxima instantânea, feitiço ou habilidade de lealdade do turno é copiada duas vezes (teste: instantânea de 1 de dano depois da Reverberation = 3 de dano; sem ela = 1; os testes em mf_relatos_20261220_11.rs cobrem o feitiço).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Burning of Xinye",
@@ -5681,9 +5682,10 @@
   },
   {
    "carta": "Luxurious Locomotive",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 704,
-   "motivo": "\"for each creature that crewed it this turn\": a contagem sobre quem tripulou é recusada de propósito, porque quem tripulou e saiu do campo deixaria de contar"
+   "motivo": "\"for each creature that crewed it this turn\" conta as criaturas que tripularam o Veículo neste turno, mesmo as que já saíram do campo (teste: dois tripulantes, um morto antes do ataque = dois Tesouros; um tripulante = um).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Myth Unbound",
@@ -6187,9 +6189,10 @@
   },
   {
    "carta": "Voracious Dragon",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 78,
-   "motivo": "\"twice the number of Goblins it devoured\": o motor não registra quais criaturas cada permanente devorou."
+   "motivo": "\"twice the number of Goblins it devoured\" lê o registro do devorar como as permanentes eram ao serem sacrificadas, ficha incluída (teste: devora um Goblin e um Elfo = 2 de dano; só o Elfo = nada).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Ajani Goldmane",
@@ -6340,9 +6343,10 @@
   },
   {
    "carta": "Skullmulcher",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 535,
-   "motivo": "\"draw a card for each creature it devoured\": o motor não registra quantas criaturas cada permanente devorou."
+   "motivo": "o devorar registra as permanentes sacrificadas na própria criatura, e \"draw a card for each creature it devoured\" lê esse registro (teste: devora duas = compra duas e entra com dois marcadores +1/+1; não devora nada = não compra).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Skull Raid",
@@ -6370,9 +6374,10 @@
   },
   {
    "carta": "Marrow Chomper",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 590,
-   "motivo": "\"for each creature it devoured\": o motor não registra quantas criaturas cada permanente devorou (mesmo motivo da Hellkite Hatchling)."
+   "motivo": "\"you gain 2 life for each creature it devoured\" lê o registro do devorar (teste: devora duas = +4 de vida e quatro marcadores; não devora = nada).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Elderscale Wurm",
@@ -7050,10 +7055,10 @@
   },
   {
    "carta": "Hellkite Hatchling",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "\"has flying and trample if it devoured a creature\": o motor não guarda quantas criaturas o objeto devorou, e hoje a linha vira só voar, sem condição.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "motivo": "\"has flying and trample if it devoured a creature\" agora mantém as duas palavras-chave e a condição, que lê o registro do devorar (teste: devorou = voar e atropelar; não devorou = nenhuma das duas).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Kaya, Intangible Slayer",
@@ -7541,7 +7546,7 @@
    "carta": "Emrakul, the World Anew",
    "estado": "parcial",
    "branch": "card/mf-cobertura-20261212-16",
-   "motivo": "Madness—Pay six {C} corrigida (conjura do exílio por {C}{C}{C}{C}{C}{C}); segue lacuna \"protection from spells and from permanents that were cast this turn\": o teste de proteção só lê características do objeto e não sabe se a fonte foi conjurada neste turno"
+   "motivo": "Madness—Pay six {C} corrigida; segue lacuna a proteção \"from spells and from permanents that were cast this turn\": o teste de proteção só lê características da fonte (não sabe se ela está na pilha nem se foi conjurada neste turno), e a propriedade \"conjurado neste turno\" exige um conjurador (não há \"qualquer jogador\"). Mesmo problema da \"protection from spells that are one or more colors\" da Emrakul, the Aeons Torn."
   },
   {
    "carta": "Odric, Master Tactician",
@@ -7677,9 +7682,9 @@
   },
   {
    "carta": "One Ring to Rule Them All",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20261213-21",
-   "motivo": "capítulo III corrigido (antes contava as criaturas de todos os cemitérios; agora só o do oponente da vez); segue lacuna o capítulo I 'mills cards equal to your Ring-bearer's power': não há referência ao portador do Anel como quantidade (ObjectScope/FilterProp novos)"
+   "estado": "corrigida",
+   "motivo": "o capítulo I já usa o poder do seu portador do Anel para o moer de cada jogador (correção do upstream, testes em ring_tempt_count.rs), e o capítulo III já contava só o cemitério de cada oponente (teste em mf_cobertura_20261213_21.rs).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Papalymo Totolymo",
@@ -7703,8 +7708,9 @@
   },
   {
    "carta": "Lord of the Nazgûl",
-   "estado": "bloqueada",
-   "motivo": "'protection from Ring-bearers': a checagem de proteção só lê características do objeto-fonte, e ser portador do Anel é estado do jogo (GameState.ring_bearer)"
+   "estado": "corrigida",
+   "motivo": "Corrigida no upstream (commit f5ec1c6e4): a proteção \"from Ring-bearers\" lê a designação de portador do Anel do estado do jogo; os testes em protection_ring_bearers_object_colors.rs jogam a carta com controle.",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Master Biomancer",
@@ -7898,9 +7904,9 @@
   },
   {
    "carta": "Ursine Monstrosity",
-   "estado": "parcial",
-   "branch": "card/mf-cobertura-20261211-m",
-   "motivo": "falta '+1/+1 para cada tipo de carta' junto de 'ganha indestrutível' (DynamicQty)"
+   "estado": "corrigida",
+   "motivo": "no começo do combate mói uma carta, escolhe um oponente e é obrigada a atacá-lo; até o fim do turno ganha indestrutível e +1/+1 por tipo de carta entre os cards do seu cemitério (teste: terreno moído + criatura + instantânea = 6/6; só o terreno = 4/4).",
+   "branch": "card/mf-cobertura-20261220-cel15"
   },
   {
    "carta": "Carnivorous Canopy",
