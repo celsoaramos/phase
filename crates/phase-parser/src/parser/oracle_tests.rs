@@ -22797,6 +22797,44 @@ fn mana_spend_restriction_activate_only() {
     );
 }
 
+/// CR 106.6 + CR 716.2c: "to cast ⟨spell⟩ or to gain a Class level" keeps the
+/// cast clause's own type union whole and adds the class level activation as a
+/// second way to spend the mana (Sorcerer Class).
+#[test]
+fn mana_spend_restriction_cast_or_gain_a_class_level() {
+    use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
+    use crate::types::ability::{AbilityTag, ManaSpendRestriction};
+    for (text, cast) in [
+        (
+            "spend this mana only to cast an instant or sorcery spell or to gain a class level",
+            ManaSpendRestriction::SpellType("Instant or Sorcery".to_string()),
+        ),
+        (
+            "spend this mana only to cast creature spells or to gain a class level.",
+            ManaSpendRestriction::SpellType("Creature".to_string()),
+        ),
+    ] {
+        assert_eq!(
+            parse_mana_spend_restriction(text),
+            Some((
+                vec![ManaSpendRestriction::Any(vec![
+                    cast,
+                    ManaSpendRestriction::ActivateTagged(AbilityTag::ClassLevel),
+                ])],
+                vec![]
+            )),
+            "{text}"
+        );
+    }
+    // An unknown second use is not guessed.
+    assert_eq!(
+        parse_mana_spend_restriction(
+            "spend this mana only to cast an instant or sorcery spell or to gain a planeswalker level"
+        ),
+        None
+    );
+}
+
 #[test]
 fn mana_spend_restriction_noncreature_spells() {
     use crate::parser::oracle_effect::mana::parse_mana_spend_restriction;
