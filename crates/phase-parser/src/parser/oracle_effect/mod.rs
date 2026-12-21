@@ -31791,6 +31791,97 @@ fn try_split_damage_compound(text: &str, ctx: &mut ParseContext) -> Option<Parse
     try_split_damage_compound_with_damage_context(text, ctx, DamageTargetContext::FreshClause)
 }
 
+/// CR 608.2c + CR 608.2f + CR 120.3: "deals N damage to that player and each
+/// <objects> that player controls", where "that player" names a player an
+/// earlier instruction of the same ability declared (Cerebral Eruption's
+/// "Target opponent reveals …"). The player and the objects are ONE action on
+/// both audiences, so this emits a single `DamageAll` whose player audience is
+/// the declared group and whose object population is bound to that same group.
+///
+/// Declines unless the primary recipient is the "that player" anaphor (an
+/// announced "target player" primary keeps its own target slot and is the
+/// splitter's business), and unless the object conjunct is wholly consumed and
+/// bound to one declared player.
+fn try_parse_declared_player_sweep_damage(
+    text: &str,
+    lower: &str,
+    ctx: &mut ParseContext,
+) -> Option<ParsedEffectClause> {
+    let mut probe_ctx = ctx.clone_player_antecedents();
+    let (primary, remainder) = try_parse_damage_with_remainder(text, lower, &mut probe_ctx)?;
+    // The primary recipient is the "that player" anaphor: still the lexical
+    // `TriggeringPlayer` reading here (the chain rebinds it after this clause
+    // parses), or already the declared player.
+    let Effect::DealDamage {
+        amount,
+        target:
+            primary_target @ (TargetFilter::TriggeringPlayer | TargetFilter::DeclaredPlayer { .. }),
+        damage_source,
+        excess: None,
+        ..
+    } = primary
+    else {
+        return None;
+    };
+    let remainder_lower = remainder.to_lowercase();
+    let (objects, _) = (tag::<_, _, OracleError<'_>>(" and "), peek(tag("each ")))
+        .parse(remainder_lower.as_str())
+        .ok()?;
+    let objects = objects.trim_end().trim_end_matches('.');
+    let (object_filter, rem) = parse_target_with_ctx(objects, &mut probe_ctx);
+    if !rem.trim().is_empty() || !target_filter_names_a_type(&object_filter) {
+        return None;
+    }
+    // The object population must be one declared player's own permanents:
+    // `parse_target` binds "that player controls" to the chain's declared
+    // player, which names the group both audiences share.
+    fn bound_group(filter: &TargetFilter) -> Option<ChosenGroupId> {
+        match filter {
+            TargetFilter::Typed(typed) => match typed.controller {
+                Some(ControllerRef::DeclaredPlayer { group }) => Some(group),
+                _ => None,
+            },
+            TargetFilter::Or { filters } => {
+                let mut groups = filters.iter().map(bound_group);
+                let first = groups.next()??;
+                groups.all(|g| g == Some(first)).then_some(first)
+            }
+            _ => None,
+        }
+    }
+    let group = bound_group(&object_filter)?;
+    if let TargetFilter::DeclaredPlayer {
+        group: primary_group,
+    } = primary_target
+    {
+        if primary_group != group {
+            return None;
+        }
+    }
+    Some(ParsedEffectClause {
+        history: Vec::new(),
+        damage_source_subject: None,
+        head_text: None,
+        optional_targeting: false,
+        unlowered_guard: None,
+        linked_exile_return: None,
+        effect: Effect::DamageAll {
+            amount,
+            target: object_filter,
+            player_filter: Some(PlayerFilter::DeclaredPlayers { group }),
+            damage_source,
+        },
+        duration: None,
+        sub_ability: None,
+        distribute: None,
+        multi_target: None,
+        condition: None,
+        optional: false,
+        unless_pay: None,
+        entry_onset: ContinuousEffectOnset::WhenFollowed,
+    })
+}
+
 fn try_split_damage_compound_with_damage_context(
     text: &str,
     ctx: &mut ParseContext,
@@ -31830,6 +31921,14 @@ fn try_split_damage_compound_with_damage_context(
     // [with X | without X] and each player" (Pyrohemia / Earthquake / Hurricane
     // class). Must run before the general split so the player half isn't dropped.
     if let Some(clause) = try_parse_compound_object_player_damage(&lower, ctx) {
+        return Some(clause);
+    }
+
+    // CR 608.2c + CR 608.2f: same shape with an ANAPHORIC player conjunct —
+    // "deals N damage to that player and each creature that player controls"
+    // (Cerebral Eruption), where "that player" was declared by an earlier
+    // instruction. Both audiences belong to one simultaneous damage action.
+    if let Some(clause) = try_parse_declared_player_sweep_damage(text, &lower, ctx) {
         return Some(clause);
     }
 

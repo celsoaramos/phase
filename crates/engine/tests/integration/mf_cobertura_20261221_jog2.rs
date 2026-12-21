@@ -323,3 +323,79 @@ fn chandra_bold_pyromancer_ultimate_population_follows_the_target() {
     assert_eq!(my_walker, Some(2));
     assert_eq!(their_walker, Some(12));
 }
+
+// ---------------------------------------------------------------------------
+// Cerebral Eruption
+// ---------------------------------------------------------------------------
+
+const CEREBRAL_ERUPTION: &str = "Target opponent reveals the top card of their library. Cerebral Eruption deals damage equal to the revealed card's mana value to that player and each creature that player controls. If a land card is revealed this way, return Cerebral Eruption to its owner's hand.";
+
+struct EruptionOutcome {
+    my_life: i32,
+    their_life: i32,
+    mine_alive: bool,
+    their_small_alive: bool,
+    their_big_alive: bool,
+    eruption_in_hand: bool,
+}
+
+/// P0 casts Cerebral Eruption at P1, whose library top is `top`. P0 controls a
+/// 2/2; P1 controls a 3/3 and a 4/4.
+fn cerebral_eruption(top_is_land: bool) -> EruptionOutcome {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    if top_is_land {
+        scenario.add_land_to_library_top(P1, "Revealed Land");
+    } else {
+        scenario
+            .add_creature_to_library_top(P1, "Revealed Three", 1, 1)
+            .with_mana_cost(ManaCost::generic(3));
+    }
+    scenario.with_library_top(P0, &["Fundo A"]);
+    let mine = scenario.add_creature(P0, "Mine", 2, 2).id();
+    let small = scenario.add_creature(P1, "Small", 3, 3).id();
+    let big = scenario.add_creature(P1, "Big", 4, 4).id();
+    let eruption = scenario
+        .add_spell_to_hand_from_oracle(P0, "Cerebral Eruption", false, CEREBRAL_ERUPTION)
+        .with_mana_cost(ManaCost::generic(0))
+        .id();
+    let mut runner = scenario.build();
+    runner.cast(eruption).target_player(P1).resolve();
+    drive(&mut runner, &|_| true);
+    let state = runner.state();
+    EruptionOutcome {
+        my_life: state.players[0].life,
+        their_life: state.players[1].life,
+        mine_alive: state.battlefield.contains(&mine),
+        their_small_alive: state.battlefield.contains(&small),
+        their_big_alive: state.battlefield.contains(&big),
+        eruption_in_hand: state.players[0].hand.contains(&eruption),
+    }
+}
+
+/// CR 120.3 + CR 608.2c: a revealed card with mana value 3 — 3 damage to the
+/// opponent and to each creature they control, none to the caster's creature;
+/// not a land, so the sorcery stays in the graveyard.
+#[test]
+fn cerebral_eruption_deals_the_revealed_mana_value_to_the_player_and_their_creatures() {
+    let out = cerebral_eruption(false);
+    assert_eq!(out.their_life, 17);
+    assert_eq!(out.my_life, 20);
+    assert!(!out.their_small_alive, "the 3/3 takes 3 and dies");
+    assert!(out.their_big_alive, "the 4/4 survives 3 damage");
+    assert!(
+        out.mine_alive,
+        "the caster's creature is not in the audience"
+    );
+    assert!(!out.eruption_in_hand);
+}
+
+/// Control: a land (mana value 0) deals nothing, and returns the sorcery to
+/// its owner's hand.
+#[test]
+fn cerebral_eruption_revealing_a_land_deals_nothing_and_returns_to_hand() {
+    let out = cerebral_eruption(true);
+    assert_eq!(out.their_life, 20);
+    assert!(out.their_small_alive && out.their_big_alive && out.mine_alive);
+    assert!(out.eruption_in_hand);
+}

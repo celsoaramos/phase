@@ -123640,3 +123640,56 @@ fn emblem_carries_activated_abilities_and_replacements() {
     assert_eq!(replacements.len(), 1, "{replacements:?}");
     assert_eq!(replacements[0].event, ReplacementEvent::DamageDone);
 }
+
+/// CR 608.2c + CR 608.2f: "deals N damage to that player and each <objects>
+/// that player controls", after an earlier instruction declared the player, is
+/// ONE `DamageAll` whose player audience and object population share the
+/// declared group (Cerebral Eruption class), including a multi-type population.
+#[test]
+fn declared_player_sweep_damage_is_one_event_bound_to_the_declared_group() {
+    let chain = parse_effect_chain(
+        "target opponent reveals the top card of their library. ~ deals 3 damage to that player and each creature and planeswalker that player controls",
+        AbilityKind::Spell,
+    );
+    let group = chain
+        .declares_chosen_group
+        .expect("the reveal declares the opponent");
+    let sub = chain
+        .sub_ability
+        .as_ref()
+        .expect("damage follows the reveal");
+    match &*sub.effect {
+        Effect::DamageAll {
+            amount: QuantityExpr::Fixed { value: 3 },
+            target: TargetFilter::Or { filters },
+            player_filter: Some(PlayerFilter::DeclaredPlayers { group: audience }),
+            ..
+        } => {
+            assert_eq!(*audience, group);
+            assert_eq!(filters.len(), 2);
+            for leaf in filters {
+                assert!(
+                    matches!(leaf, TargetFilter::Typed(t)
+                        if t.controller == Some(ControllerRef::DeclaredPlayer { group })),
+                    "{leaf:?}"
+                );
+            }
+        }
+        other => panic!("expected one DamageAll on both audiences, got {other:?}"),
+    }
+}
+
+/// Control: an ANNOUNCED "target player" primary keeps its own target slot —
+/// the declared-player sweep declines and the announced-target shape stays.
+#[test]
+fn declared_player_sweep_damage_declines_an_announced_target_primary() {
+    let chain = parse_effect_chain(
+        "~ deals 3 damage to target player and each creature that player controls",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(&*chain.effect, Effect::DealDamage { .. }),
+        "{:?}",
+        chain.effect
+    );
+}
