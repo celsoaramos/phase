@@ -13183,6 +13183,7 @@ fn effect_fields_read_filter_population(
                         without_paying_mana_cost: _,
                         land_enter_tapped: _,
                         invalidation: _,
+                        starts: _,
                         provenance: _,
                     } => {
                         card_filter.as_ref().is_some_and(has_filter)
@@ -19823,6 +19824,36 @@ fn filter_prop_references_tracked_quantity(prop: &crate::types::ability::FilterP
         }
         _ => false,
     }
+}
+
+/// CR 115.1 + CR 608.2c: a tracked-set grant whose grantee is "that player"
+/// ("Target player exiles the top card of their library. Until that player's
+/// next end step, they may play that card") takes its objects from the tracked
+/// set but its player from the parent's chosen player target. Only player
+/// targets are handed down: the grant's objects stay the tracked set's.
+#[inline(never)]
+fn bind_parent_player_targets_for_tracked_set_grantee(
+    sub: &mut ResolvedAbility,
+    parent: &ResolvedAbility,
+) {
+    if !matches!(
+        sub.effect,
+        Effect::GrantCastingPermission {
+            target: TargetFilter::TrackedSet { .. },
+            grantee: crate::types::ability::PermissionGrantee::ParentTargetController,
+            ..
+        }
+    ) {
+        return;
+    }
+    sub.set_unpinned_targets(
+        parent
+            .targets
+            .iter()
+            .filter(|target| matches!(target, TargetRef::Player(_)))
+            .cloned()
+            .collect(),
+    );
 }
 
 fn effect_uses_implicit_tracked_set_targets(effect: &Effect) -> bool {
@@ -36718,6 +36749,7 @@ fn resolve_chain_body(
                 effect_context_object.as_ref(),
                 state,
             );
+            bind_parent_player_targets_for_tracked_set_grantee(&mut sub_with_context, ability);
             progress = resolve_ability_chain_step(state, &sub_with_context, events, depth + 1)?;
         } else if !ability.targets.is_empty()
             && (sub.targets.is_empty()
@@ -63723,6 +63755,7 @@ mod tests {
                     frequency: CastFrequency::OncePerTurn,
                     source_id: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: None,
                     mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
@@ -72818,6 +72851,7 @@ mod tests {
                     frequency: crate::types::statics::CastFrequency::Unlimited,
                     source_id: None,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: None,
                     mana_spend_permission: None,

@@ -3561,6 +3561,7 @@ fn record_lingering_permissions(
                     frequency: CastFrequency::Unlimited,
                     source_id: Some(ability.source_id),
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                     source_name: None,
                     exiled_by_ability_controller: Some(ability.controller),
                     mana_spend_permission,

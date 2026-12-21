@@ -22,14 +22,15 @@
 //! strictly more permissive than the printed instruction.
 //! CR 701.17a: milling is specifically from the TOP of a library, so "milled
 //! this turn" is not the same predicate as a library→graveyard zone change and
-//! is deliberately NOT approximated by one (Raul, Trouble Shooter stays a gap).
+//! is deliberately NOT approximated by one: Raul, Trouble Shooter's pool is the
+//! keyword-action property `FilterProp::CardActionThisTurn { Milled }`.
 
 use engine::game::casting::{
     graveyard_lands_playable_by_permission, spell_objects_available_to_cast,
 };
 use engine::game::scenario::{GameScenario, P0};
 use engine::parser::oracle::{parse_oracle_text, ParsedAbilities};
-use engine::types::ability::{FilterProp, TargetFilter};
+use engine::types::ability::{FilterProp, TargetFilter, ThisTurnCardAction};
 use engine::types::actions::GameAction;
 use engine::types::card_type::CoreType;
 use engine::types::identifiers::ObjectId;
@@ -49,8 +50,8 @@ among cards in your graveyard that were put there from your library this turn.";
 
 /// Raul, Trouble Shooter — a DISCRIMINATING sibling. Shares Banon's anchor and
 /// frequency but qualifies the pool by a keyword ACTION (CR 701.17a mill), not a
-/// zone-change origin. It must stay unsupported; if it ever parses, the pool
-/// predicate has been approximated rather than modeled.
+/// zone-change origin, so its pool must be the milled-this-turn action property,
+/// never a zone-change approximation or the whole graveyard.
 const RAUL_ORACLE: &str = "Once during each of your turns, you may cast a spell from among cards \
 in your graveyard that were milled this turn.\n{T}: Each player mills a card.";
 
@@ -249,28 +250,25 @@ fn assert_refused_by_the_static_parser(parsed: &ParsedAbilities, line: &str) {
 
 /// CR 701.17a: the silent-drop guard.
 ///
-/// Raul's pool qualifier ("that were milled this turn") is printed but not
-/// modeled. It must leave the permission UNPARSED. The failure this pins is not
-/// hypothetical: the first cut of the anchor widening parsed Raul into a
-/// `GraveyardCastPermission` with an EMPTY property set, i.e. a permission over
-/// his entire graveyard, while every existing test stayed green.
+/// Raul's pool qualifier ("that were milled this turn") must never widen to a
+/// permission over his entire graveyard — the first cut of the anchor widening
+/// did exactly that, with an EMPTY property set, while every existing test
+/// stayed green. The qualifier is now modeled, so the permission parses with the
+/// milled-this-turn property as its pool restriction.
 #[test]
-fn raul_unmodeled_pool_qualifier_declines_instead_of_offering_the_whole_graveyard() {
+fn raul_pool_qualifier_lowers_to_milled_this_turn_not_the_whole_graveyard() {
     let parsed = parse(RAUL_ORACLE, "Raul, Trouble Shooter");
-
-    assert!(
-        !parsed
-            .statics
-            .iter()
-            .any(|def| matches!(def.mode, StaticMode::GraveyardCastPermission { .. })),
-        "an unmodeled pool qualifier must DECLINE the permission, not emit one whose \
-         pool is the whole graveyard; got {:?}",
-        parsed.statics
-    );
-    assert_refused_by_the_static_parser(
-        &parsed,
-        "Once during each of your turns, you may cast a spell from among cards in your \
-         graveyard that were milled this turn.",
+    let permission = graveyard_permission(&parsed);
+    let affected = permission
+        .affected
+        .as_ref()
+        .expect("the permission names the cards it reaches");
+    assert_eq!(
+        properties_of(affected),
+        vec![FilterProp::CardActionThisTurn {
+            action: ThisTurnCardAction::Milled,
+        }],
+        "the pool must be exactly the cards milled this turn, never the whole graveyard"
     );
 }
 

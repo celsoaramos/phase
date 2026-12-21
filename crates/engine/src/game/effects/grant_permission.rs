@@ -31,16 +31,9 @@ pub(crate) fn resolve_grantee(
 ) -> Option<PlayerId> {
     match grantee {
         PermissionGrantee::AbilityController => Some(ability.controller),
-        PermissionGrantee::ParentTargetController => Some(
-            ability
-                .targets
-                .iter()
-                .find_map(|t| match t {
-                    TargetRef::Player(pid) => Some(*pid),
-                    TargetRef::Object(_) => None,
-                })
-                .unwrap_or(ability.controller),
-        ),
+        PermissionGrantee::ParentTargetController => {
+            Some(chosen_target_player(ability).unwrap_or(ability.controller))
+        }
         PermissionGrantee::ObjectOwner => Some(
             state
                 .objects
@@ -63,6 +56,14 @@ pub(crate) fn resolve_grantee(
             }
         }
     }
+}
+
+/// CR 115.1: the player chosen as this ability's player target, if any.
+fn chosen_target_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability.targets.iter().find_map(|t| match t {
+        TargetRef::Player(pid) => Some(*pid),
+        TargetRef::Object(_) => None,
+    })
 }
 
 /// Grant a CastingPermission to the target object (CR 604.6).
@@ -218,6 +219,14 @@ pub fn resolve(
             .objects
             .get(&obj_id)
             .is_some_and(|o| o.zone == crate::types::zones::Zone::Exile);
+        // CR 115.1 + CR 611.2a: "until that player's next end step" names the
+        // chosen target player; bind it before asking whether a turn boundary
+        // can end the window.
+        if let (Some(target_player), (Some(duration), _)) =
+            (chosen_target_player(ability), granted.lifetime_mut())
+        {
+            duration.bind_target_player(target_player);
+        }
         if let Some(d) = granted.lifetime().duration {
             debug_assert!(
                 crate::game::layers::casting_permission_duration_is_enforceable(d, exile_resident),
@@ -226,6 +235,10 @@ pub fn resolve(
             if !crate::game::layers::casting_permission_duration_is_enforceable(d, exile_resident) {
                 continue;
             }
+        }
+        // CR 611.2a: a window that opens later must be one the arming pass opens.
+        if !granted.stated_window_is_enforceable() {
+            continue;
         }
         if let CastingPermission::PlayFromExile {
             granted_to,
@@ -402,6 +415,7 @@ fn prune_replaced_play_from_exile_permissions(
         granted_to,
         source_id: Some(source_id),
         invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+        starts: crate::types::ability::PlayPermissionStart::Immediately,
         ..
     } = granted
     else {
@@ -420,6 +434,7 @@ fn prune_replaced_play_from_exile_permissions(
                         granted_to: prior_grantee,
                         source_id: Some(prior_source),
                         invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         ..
                     } if prior_grantee == granted_to && prior_source == source_id
                 )
@@ -472,6 +487,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::AbilityController,
@@ -541,6 +557,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: Some(PlayPermissionInvalidation::UntilNextGrantFromSameSource),
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
         state
             .objects
@@ -627,6 +644,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::TrackedSet { id: tracked_set },
                 grantee: PermissionGrantee::AbilityController,
@@ -684,6 +702,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target,
                 grantee: PermissionGrantee::AbilityController,
@@ -1056,6 +1075,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1119,6 +1139,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ParentTargetController,
@@ -1195,6 +1216,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1283,6 +1305,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
 
         state.objects.get_mut(&card_a).unwrap().casting_permissions = vec![mk_perm(
@@ -1367,6 +1390,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         };
         state
             .objects
@@ -1437,6 +1461,7 @@ mod tests {
             without_paying_mana_cost: false,
             land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
         }];
 
         // Simulate the ordering in `turns.rs`:
@@ -1480,6 +1505,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::Any,
                 grantee: PermissionGrantee::ObjectOwner,
@@ -1556,6 +1582,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             }];
 
         prune_end_of_turn_casting_permissions(&mut state);
@@ -1605,6 +1632,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             }];
 
         prune_untap_step_casting_permissions(&mut state, PlayerId(0));
@@ -1669,6 +1697,7 @@ mod tests {
                     without_paying_mana_cost: false,
                     land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                     invalidation: None,
+                    starts: crate::types::ability::PlayPermissionStart::Immediately,
                 },
                 target: TargetFilter::TrackedSet {
                     id: TrackedSetId(0),
@@ -1727,6 +1756,7 @@ mod tests {
                 without_paying_mana_cost: false,
                 land_enter_tapped: crate::types::zones::EtbTapState::Unspecified,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
             },
             target: TargetFilter::TrackedSet {
                 id: TrackedSetId(0),

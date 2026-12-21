@@ -8305,6 +8305,7 @@ fn bind_search_found_definition(
                         without_paying_mana_cost: false,
                         land_enter_tapped,
                         invalidation: None,
+                        starts: crate::types::ability::PlayPermissionStart::Immediately,
                         provenance: crate::types::ability::PlayFromExileProvenance::Impulse,
                         mode: crate::types::ability::CardPlayMode::Play,
                     },

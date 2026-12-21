@@ -8,7 +8,6 @@ use crate::game::zones::create_object;
 use crate::parser::oracle::parse_oracle_text;
 use crate::parser::oracle_effect::parse_effect_chain;
 use crate::parser::oracle_static::parse_static_line;
-use crate::parser::oracle_util::normalize_card_name_refs_reporting;
 use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityCost, AbilityTag, ActivationRestriction, AdditionalCost, AggregateFunction,
@@ -399,6 +398,7 @@ fn priority_land_play_omits_an_exile_land_blocked_by_a_play_restriction() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -2065,6 +2065,7 @@ fn spell_auto_tap_honors_exile_any_color_permission() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
@@ -2131,6 +2132,7 @@ fn add_play_from_exile_test_spell(
             frequency: CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission,
@@ -2426,6 +2428,7 @@ fn cast_permanent_from_granted_permission_enters_under_caster_control() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -2482,6 +2485,7 @@ fn play_land_from_granted_permission_enters_under_player_control() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -12713,6 +12717,7 @@ fn play_from_exile_raise(
         frequency: CastFrequency::Unlimited,
         source_id: None,
         invalidation: None,
+        starts: crate::types::ability::PlayPermissionStart::Immediately,
         source_name: None,
         exiled_by_ability_controller: None,
         mana_spend_permission: None,
@@ -20420,6 +20425,7 @@ fn cast_with_keyword_convoke_honors_from_exile_filter() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -20527,6 +20533,7 @@ fn convoke_from_exile_stacks_with_red_spell_cost_reduction_on_hybrid_cost() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -20705,6 +20712,7 @@ fn play_from_exile_grant_binds_to_grantee_and_carries_any_mana_permission() {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
@@ -21090,6 +21098,7 @@ fn graveyard_timed_alt_cost_grant_omits_an_artifact_land_but_keeps_its_land_play
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
@@ -22475,6 +22484,7 @@ fn once_per_turn_collection_counter_play_permission_requires_live_source_static(
                 frequency: CastFrequency::OncePerTurn,
                 source_id: Some(source),
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: Some(PlayerId(0)),
                 mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
@@ -22554,6 +22564,7 @@ fn collection_counter_play_permission_is_once_per_turn() {
                 frequency: CastFrequency::OncePerTurn,
                 source_id: Some(source),
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: Some(PlayerId(0)),
                 mana_spend_permission: Some(ManaSpendPermission::AnyTypeOrColor),
@@ -29601,6 +29612,7 @@ fn prototype_from_exile_uses_play_permission_any_color_not_alt_cost_sibling() {
             frequency: CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: Some(ManaSpendPermission::AnyColor),
@@ -45915,17 +45927,11 @@ fn animate_dead_delayed_sacrifice_follows_new_controller() {
 /// Verbatim Necromancy Oracle text.
 const NECROMANCY_ORACLE_FULL: &str = "You may cast this spell as though it had flash. If you cast it any time a sorcery couldn't have been cast, the controller of the permanent it becomes sacrifices it at the beginning of the next cleanup step.\nWhen this enchantment enters, if it's on the battlefield, it becomes an Aura with \"enchant creature put onto the battlefield with Necromancy.\" Put target creature card from a graveyard onto the battlefield under your control and attach this enchantment to it. When this enchantment leaves the battlefield, that creature's controller sacrifices it.";
 
-/// CR 201.5a: Necromancy's granted enchant restriction names Necromancy where the masker
-/// refuses the name, so its ETB line lowers to the granter residual instead of a
-/// reanimation trigger.
+/// CR 201.5a: Necromancy's granted enchant restriction names Necromancy itself — the object
+/// that becomes the Aura — so it reads as "this enchantment" and the ETB lowers to the same
+/// reanimator trigger as the grant shape (relato de 21/12/2026: Necromancy did nothing).
 #[test]
-fn necromancy_etb_grant_line_lowers_to_the_granter_residual() {
-    assert!(
-        !normalize_card_name_refs_reporting(NECROMANCY_ORACLE_FULL, "Necromancy")
-            .1
-            .is_empty(),
-        "reach-guard: the masker refuses Necromancy's quoted name"
-    );
+fn necromancy_etb_grant_line_lowers_to_the_reanimator_trigger() {
     let parsed = parse_oracle_text(
         NECROMANCY_ORACLE_FULL,
         "Necromancy",
@@ -45933,30 +45939,47 @@ fn necromancy_etb_grant_line_lowers_to_the_granter_residual() {
         &["Enchantment".to_string()],
         &[],
     );
+    assert_eq!(
+        parsed
+            .triggers
+            .iter()
+            .filter(|t| matches!(
+                t.execute.as_deref().map(|d| d.effect.as_ref()),
+                Some(Effect::ChangeZone { .. })
+            ))
+            .count(),
+        1,
+        "{parsed:#?}"
+    );
     assert!(
-        !parsed.triggers.iter().any(|t| matches!(
-            t.execute.as_deref().map(|d| d.effect.as_ref()),
-            Some(Effect::ChangeZone { .. })
+        !parsed.abilities.iter().any(|def| matches!(
+            &*def.effect,
+            Effect::Unimplemented { name, .. } if name == "granter_reference_unreached"
         )),
         "{parsed:#?}"
     );
-    let residuals: Vec<_> = parsed
-        .abilities
+}
+
+/// The real Necromancy text (its own name inside the quotes) runs the whole reanimator
+/// pipeline: the creature card comes back under the caster's control with Necromancy
+/// attached as an Aura.
+#[test]
+fn necromancy_full_text_reanimates_and_attaches() {
+    let (mut state, enchantment_id, creature_id) =
+        cast_reanimator_aura_grant_and_fire_etb_with(NECROMANCY_ORACLE_FULL, "Necromancy");
+    let mut etb_events = Vec::new();
+    stack::resolve_top(&mut state, &mut etb_events);
+    crate::game::layers::evaluate_layers(&mut state);
+    assert_eq!(state.objects[&creature_id].zone, Zone::Battlefield);
+    assert_eq!(state.objects[&creature_id].controller, PlayerId(0));
+    assert!(state.objects[&enchantment_id]
+        .card_types
+        .subtypes
         .iter()
-        .filter(|def| {
-            matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "granter_reference_unreached")
-        })
-        .filter_map(|def| def.description.as_deref())
-        .collect();
+        .any(|i| i == "Aura"));
     assert_eq!(
-        residuals,
-        vec![
-            "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
-             creature put onto the battlefield with ~.\" Put target creature card from a \
-             graveyard onto the battlefield under your control and attach ~ to it. When ~ leaves \
-             the battlefield, that creature's controller sacrifices it."
-        ],
-        "{parsed:#?}"
+        state.objects[&enchantment_id].attached_to,
+        Some(crate::game::game_object::AttachTarget::Object(creature_id))
     );
 }
 
@@ -45971,6 +45994,14 @@ const REANIMATOR_AURA_GRANT_ORACLE: &str = "You may cast this spell as though it
 ///
 /// Returns `(state, enchantment_id, creature_id)`.
 fn cast_reanimator_aura_grant_and_fire_etb() -> (GameState, ObjectId, ObjectId) {
+    cast_reanimator_aura_grant_and_fire_etb_with(REANIMATOR_AURA_GRANT_ORACLE, "Necro Probe")
+}
+
+/// [`cast_reanimator_aura_grant_and_fire_etb`] with a given Oracle text and card name.
+fn cast_reanimator_aura_grant_and_fire_etb_with(
+    oracle: &str,
+    card_name: &str,
+) -> (GameState, ObjectId, ObjectId) {
     use crate::parser::oracle::parse_oracle_text;
 
     let mut state = setup_game_at_main_phase();
@@ -45979,16 +46010,10 @@ fn cast_reanimator_aura_grant_and_fire_etb() -> (GameState, ObjectId, ObjectId) 
         &mut state,
         CardId(701),
         PlayerId(0),
-        "Necro Probe".to_string(),
+        card_name.to_string(),
         Zone::Hand,
     );
-    let parsed = parse_oracle_text(
-        REANIMATOR_AURA_GRANT_ORACLE,
-        "Necro Probe",
-        &[],
-        &["Enchantment".to_string()],
-        &[],
-    );
+    let parsed = parse_oracle_text(oracle, card_name, &[], &["Enchantment".to_string()], &[]);
     // Reach-guard: the live parser must produce the reanimator ETB trigger (a root
     // `Effect::ChangeZone`), so no downstream assertion can pass vacuously.
     let reanimator_triggers: Vec<_> = parsed
@@ -49194,6 +49219,7 @@ fn play_from_exile_grant(
         frequency: CastFrequency::Unlimited,
         source_id: None,
         invalidation: None,
+        starts: crate::types::ability::PlayPermissionStart::Immediately,
         source_name: None,
         exiled_by_ability_controller: None,
         mana_spend_permission: None,
@@ -49225,6 +49251,7 @@ fn free_play_from_exile_grant(player: PlayerId) -> crate::types::ability::Castin
         frequency: CastFrequency::Unlimited,
         source_id: None,
         invalidation: None,
+        starts: crate::types::ability::PlayPermissionStart::Immediately,
         source_name: None,
         exiled_by_ability_controller: None,
         mana_spend_permission: None,
@@ -50470,6 +50497,7 @@ fn add_impulse_exiled_card(
             frequency: crate::types::statics::CastFrequency::Unlimited,
             source_id: Some(source_id),
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -50763,6 +50791,7 @@ fn grant_object_exile_land_play_permission(
             frequency,
             source_id: Some(source),
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -51021,6 +51050,7 @@ fn impulse_play_from_exile_land_uses_play_path_not_cast_path() {
             frequency: CastFrequency::Unlimited,
             source_id: Some(ObjectId(999)),
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: Some(player),
             mana_spend_permission: None,
@@ -58915,6 +58945,7 @@ fn warped_space_free_exile_pending(
             frequency: CastFrequency::Unlimited,
             source_id: None,
             invalidation: None,
+            starts: crate::types::ability::PlayPermissionStart::Immediately,
             source_name: None,
             exiled_by_ability_controller: None,
             mana_spend_permission: None,
@@ -60066,6 +60097,7 @@ fn exact_resolution_offer_does_not_consume_sibling_once_per_turn_permission() {
                 frequency: CastFrequency::OncePerTurn,
                 source_id: Some(source),
                 invalidation: None,
+                starts: crate::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,

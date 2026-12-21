@@ -7194,6 +7194,7 @@ fn prop_reads_creature_pt(prop: &FilterProp) -> bool {
         | FilterProp::EnteredThisTurn
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::ZoneChangedThisTurn { .. }
+        | FilterProp::CardActionThisTurn { .. }
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
@@ -11767,12 +11768,39 @@ pub(crate) fn parse_graveyard_pool_provenance_suffix(
         ));
     }
 
+    // CR 701.17a + CR 701.9a: "that were milled|discarded this turn" — the pool
+    // is the cards a keyword action put there this turn (Raul, Trouble Shooter).
+    if let Ok((rest, action)) = parse_card_action_this_turn_suffix(trimmed) {
+        return Some((
+            vec![FilterProp::CardActionThisTurn { action }],
+            offset + trimmed.len() - rest.len(),
+        ));
+    }
+
     // CR 400.7: the affirmative form, with the time phrase REQUIRED. The shared
     // helper keeps `opt` for its existing callers, whose own grammars already
     // bound the clause; here an omitted "this turn" would be silently narrowed
     // to a this-turn pool by a `ZoneChangedThisTurn` result, so the pool path
     // refuses instead and the shape stays an honest gap.
     parse_zone_change_provenance(input, to, true).map(|(prop, consumed)| (vec![prop], consumed))
+}
+
+/// CR 701.17a + CR 701.9a: "that (were|was) milled|discarded this turn".
+fn parse_card_action_this_turn_suffix(
+    input: &str,
+) -> OracleResult<'_, crate::types::ability::ThisTurnCardAction> {
+    use crate::types::ability::ThisTurnCardAction;
+    let (rest, (_, _, action, _)) = (
+        tag::<_, _, OracleError<'_>>("that "),
+        alt((tag("were "), tag("was "))),
+        alt((
+            value(ThisTurnCardAction::Milled, tag("milled")),
+            value(ThisTurnCardAction::Discarded, tag("discarded")),
+        )),
+        tag(" this turn"),
+    )
+        .parse(input)?;
+    Ok((rest, action))
 }
 
 /// CR 400.7: the shared "that (were|was) put there from <zone> [this turn]"

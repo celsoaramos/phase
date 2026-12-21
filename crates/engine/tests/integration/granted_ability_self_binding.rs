@@ -920,34 +920,28 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: a granted body whose refused name does not name the host (Necromancy's
-/// "enchant creature put onto the battlefield with Necromancy") is demoted. A SELF-grant
-/// ("Iron Fist gains \"…Iron Fist…\"") names the host and is not.
+/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put onto
+/// the battlefield with Necromancy." The quoted name is the object that becomes the Aura, so
+/// the normalizer rewrites it to "this enchantment" instead of refusing it, and the ETB line
+/// is no longer demoted to the `granter_reference_unreached` residual (relato de 21/12).
 #[test]
-fn self_grant_refused_name_demotes_its_grant() {
-    let (oracle, name, types, residual) = (
+fn necromancy_self_enchant_grant_is_rewritten_not_demoted() {
+    let refused = normalize_card_name_refs_reporting(NECROMANCY, "Necromancy").1;
+    assert!(
+        refused.is_empty(),
+        "Necromancy's quoted self-name is rewritten, not refused: {refused:?}"
+    );
+    let parsed = parse_oracle_text(
         NECROMANCY,
         "Necromancy",
-        "Enchantment",
-        "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
-             creature put onto the battlefield with ~.\" Put target creature card from a graveyard \
-             onto the battlefield under your control and attach ~ to it. When ~ leaves the \
-             battlefield, that creature's controller sacrifices it.",
+        &[],
+        &["Enchantment".to_string()],
+        &[],
     );
-    {
-        assert!(
-            !normalize_card_name_refs_reporting(oracle, name)
-                .1
-                .is_empty(),
-            "reach-guard: {name}"
-        );
-        let parsed = parse_oracle_text(oracle, name, &[], &[types.to_string()], &[]);
-        assert_eq!(
-            granter_residuals(&parsed),
-            vec![residual],
-            "{name}: {parsed:#?}"
-        );
-    }
+    assert!(
+        granter_residuals(&parsed).is_empty(),
+        "Necromancy: {parsed:#?}"
+    );
 }
 
 /// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
@@ -5003,6 +4997,7 @@ mod granter_stamp {
                 frequency: CastFrequency::Unlimited,
                 source_id: None,
                 invalidation: None,
+                starts: engine::types::ability::PlayPermissionStart::Immediately,
                 source_name: None,
                 exiled_by_ability_controller: None,
                 mana_spend_permission: None,
