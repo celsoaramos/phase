@@ -78948,12 +78948,10 @@ mod tests {
     /// CR 109.5 + CR 608.2c: the search guard is the PRINTED controller's guard inside a scoped
     /// iteration.
     ///
-    /// SYNTHETIC row: no printed card parses to this shape today — Travel Through Caradhras's
-    /// "vote for Redhorn Pass or Mines of Moria" head is `Effect::Unimplemented`, so its
-    /// per-ballot body never reaches the parser. The row pins the shape the vote driver WOULD
-    /// produce (`scoped_player = Some(voter)`, `original_controller = Some(controller)`) and
-    /// the two readings it must distinguish: the controller's own search is true, the voter's
-    /// search alone is false.
+    /// The shape Travel Through Caradhras's Redhorn Pass ballots take: the vote driver binds
+    /// `scoped_player = Some(voter)` and `original_controller = Some(controller)`. The row pins
+    /// the two readings the guard must distinguish: the controller's own search is true, the
+    /// voter's search alone is false.
     #[test]
     fn search_guard_reads_the_printed_controller_inside_a_scoped_iteration() {
         use crate::types::events::PlayerActionKind;

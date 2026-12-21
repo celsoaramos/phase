@@ -249,16 +249,20 @@ pub(crate) struct ModalIr {
 
 /// CR 701.38: Typed vote trigger body.
 ///
-/// `vote` is always an `Effect::Vote`; `pre_vote_choose` captures the one
-/// structural wrapper in this class (Truth or Consequences' random opponent
-/// choice). Lowering reconstructs that wrapper around the typed vote effect and
-/// then sends the root through ordinary trigger-chain lowering.
+/// `vote` is always an `Effect::Vote`. Two structural wrappers precede it:
+/// `target_preamble`, a target chosen as the spell is cast that the vote's
+/// outcomes refer to (Split Decision: "Choose target instant or sorcery spell.
+/// … counter the spell … copy the spell"), and `pre_vote_choose`, Truth or
+/// Consequences' random opponent choice. Lowering reconstructs the wrappers,
+/// outermost first, around the typed vote effect and then sends the root
+/// through ordinary trigger-chain lowering.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct VoteIr {
     #[serde(skip)]
     history: Vec<PendingHistory>,
     source_text: String,
     vote: Effect,
+    target_preamble: Option<TargetFilter>,
     pre_vote_choose: Option<ChoiceType>,
     actor: Option<ControllerRef>,
     in_trigger: bool,
@@ -271,10 +275,55 @@ impl VoteIr {
             history: Vec::new(),
             source_text: String::new(),
             vote,
+            target_preamble: None,
             pre_vote_choose,
             actor: None,
             in_trigger: false,
         }
+    }
+
+    /// CR 115.1 + CR 601.2c: the target a "Choose target <object>." sentence
+    /// ahead of the vote declares; the vote hangs from it, so its outcomes
+    /// resolve against that target.
+    pub(crate) fn with_target_preamble(mut self, target: TargetFilter) -> Self {
+        self.target_preamble = Some(target);
+        self
+    }
+
+    /// The wrapper effects that precede the vote, outermost first.
+    fn wrappers(&self) -> Vec<Effect> {
+        self.target_preamble
+            .iter()
+            .map(|target| Effect::TargetOnly {
+                target: target.clone(),
+            })
+            .chain(
+                self.pre_vote_choose
+                    .iter()
+                    .map(|choice_type| Effect::Choose {
+                        chooser: crate::types::ability::ControllerRef::You,
+                        choice_type: choice_type.clone(),
+                        persist: true,
+                        selection: TargetSelectionMode::Random,
+                    }),
+            )
+            .collect()
+    }
+
+    /// The vote wrapped in its wrappers: the root effect, the chain that hangs
+    /// from it, and how many `SubAbility` steps lead from the root to the vote.
+    fn wrapped(&self, kind: AbilityKind) -> (Effect, Option<Box<AbilityDefinition>>, usize) {
+        let wrappers = self.wrappers();
+        let depth = wrappers.len();
+        let mut root = self.vote.clone();
+        let mut below: Option<Box<AbilityDefinition>> = None;
+        for wrapper in wrappers.into_iter().rev() {
+            let mut def = AbilityDefinition::new(kind, root);
+            def.sub_ability = below;
+            below = Some(Box::new(def));
+            root = wrapper;
+        }
+        (root, below, depth)
     }
 
     pub(crate) fn with_history(mut self, history: Vec<PendingHistory>) -> Self {
@@ -297,23 +346,13 @@ impl VoteIr {
     /// root definition. The nested vote definition is a continuation payload
     /// of the typed random-choice wrapper, not the trigger body itself.
     pub(crate) fn effect_chain(&self, kind: AbilityKind) -> EffectChainIr {
-        let mut parsed = match &self.pre_vote_choose {
-            Some(choice_type) => {
-                let mut root = parsed_clause(Effect::Choose {
-                    chooser: crate::types::ability::ControllerRef::You,
-                    choice_type: choice_type.clone(),
-                    persist: true,
-                    selection: TargetSelectionMode::Random,
-                });
-                root.sub_ability = Some(Box::new(AbilityDefinition::new(kind, self.vote.clone())));
-                root
-            }
-            None => parsed_clause(self.vote.clone()),
-        };
+        let (root, below, depth) = self.wrapped(kind);
+        let mut parsed = parsed_clause(root);
+        parsed.sub_ability = below;
         parsed.head_text = Some(String::new());
         parsed.history = self.history.clone();
-        if self.pre_vote_choose.is_some() {
-            for record in &mut parsed.history {
+        for record in &mut parsed.history {
+            for _ in 0..depth {
                 record.prepend(InstructionStep::SubAbility);
             }
         }
@@ -347,20 +386,9 @@ impl VoteIr {
                 record
             })
             .collect();
-        let vote = AbilityDefinition::new(kind, self.vote);
-        let value = match self.pre_vote_choose {
-            Some(choice_type) => AbilityDefinition::new(
-                kind,
-                Effect::Choose {
-                    chooser: crate::types::ability::ControllerRef::You,
-                    choice_type,
-                    persist: true,
-                    selection: TargetSelectionMode::Random,
-                },
-            )
-            .sub_ability(vote),
-            None => vote,
-        };
+        let (root, below, _) = self.wrapped(kind);
+        let mut value = AbilityDefinition::new(kind, root);
+        value.sub_ability = below;
         Lowered { value, history }
     }
 

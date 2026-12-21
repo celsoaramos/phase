@@ -13637,6 +13637,7 @@ mod tests {
                 source_id: ObjectId(132),
                 controller: PlayerId(0),
                 chain_root_targets: Vec::new(),
+                later_choices: Vec::new(),
             },
         );
         crate::game::effects::vote::drain_active_vote_ballot(&mut vote, &mut Vec::new());
