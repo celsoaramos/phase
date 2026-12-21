@@ -4697,11 +4697,15 @@ enum ItsReferent {
 /// parsed without its condition on a throwaway context; a multi-target or non-object
 /// instruction is not enough evidence to bind the anaphor to the first target slot.
 fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferent {
-    let has_single_object_target =
-        effect_target_filter(gated_instruction, ctx).is_some_and(|filter| {
-            !filter.is_context_ref() && super::lower::target_filter_is_single_object_target(&filter)
-        });
-    if has_single_object_target {
+    let gated_target = effect_target_filter(gated_instruction, ctx);
+    let has_single_object_target = gated_target.as_ref().is_some_and(|filter| {
+        !filter.is_context_ref() && super::lower::target_filter_is_single_object_target(filter)
+    });
+    // CR 608.2c: an instruction acting on "that creature" (the parent's
+    // declared target, Welcome to the Fold's madness branch) makes "its" that
+    // same target, not a clause-local cost object.
+    let names_parent_target = matches!(gated_target, Some(TargetFilter::ParentTarget));
+    if has_single_object_target || names_parent_target {
         ItsReferent::Target
     } else {
         match ctx.subject {
@@ -8831,21 +8835,23 @@ fn build_instead_def(
     {
         super::rewrite_cost_paid_object_quantities_in_definition(&mut result);
     }
-    // CR 702.35a + CR 608.2c: the madness override is only owned in its plain
-    // form ("instead create X of those tokens and you gain X life"). With its
-    // own guard (Welcome to the Fold: the root's "if its toughness is 2 or less"
-    // would still gate the madness branch) or a divided amount (Avacyn's
-    // Judgment: the targets are announced for the base split, not for X) the
-    // branch would run wrong, so the clause stays an honest gap.
-    if matches!(
-        &condition_inner_variant(&result),
-        Some(CastVariantPaid::Madness | CastVariantPaid::Freerunning)
-    ) && (result.distribute.is_some()
-        || result
-            .sub_ability
-            .as_ref()
-            .is_some_and(|sub| sub.condition.is_some()))
-    {
+    // CR 702.35a + CR 608.2c: a madness override with its own guard (Welcome
+    // to the Fold: "instead gain control of that creature if its toughness is
+    // X or less") lowers to a `NoOp` selector over the guarded body, and the
+    // swap clears the root's base guard, so only the body's own guard gates the
+    // madness branch. A divided amount (Avacyn's Judgment: the targets are
+    // announced for the base split, not for X) would run wrong, so that clause
+    // stays an honest gap; a guarded freerunning override is not owned either.
+    let guarded = result
+        .sub_ability
+        .as_ref()
+        .is_some_and(|sub| sub.condition.is_some());
+    let unowned = match condition_inner_variant(&result) {
+        Some(CastVariantPaid::Madness) => result.distribute.is_some(),
+        Some(CastVariantPaid::Freerunning) => result.distribute.is_some() || guarded,
+        _ => false,
+    };
+    if unowned {
         return InsteadLowering::ConditionUnlowerable;
     }
     InsteadLowering::Branch(Box::new(result))

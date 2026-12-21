@@ -228,19 +228,14 @@ fn from_under_the_floorboards_hard_cast_creates_three() {
     assert_eq!(floorboards_outcome(false), (3, 3));
 }
 
-/// Controle: o "instead" da loucura com guarda própria (Welcome to the Fold)
-/// ou com divisão (Avacyn's Judgment) jogaria errado, então segue lacuna.
+/// Controle: o "instead" da loucura com divisão (Avacyn's Judgment) jogaria
+/// errado, então segue lacuna. (Welcome to the Fold, com guarda própria, joga:
+/// ver mf_cobertura_20261218_cel1.rs.)
 #[test]
-fn madness_instead_with_guard_or_division_stays_a_gap() {
-    let welcome = "Madness {X}{U}{U} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nGain control of target creature if its toughness is 2 or less. If this spell's madness cost was paid, instead gain control of that creature if its toughness is X or less.";
+fn madness_instead_with_division_stays_a_gap() {
     let avacyn = "Madness {X}{R} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nAvacyn's Judgment deals 2 damage divided as you choose among any number of targets. If this spell's madness cost was paid, it deals X damage divided as you choose among those permanents and/or players instead.";
-    for (name, oracle) in [
-        ("Welcome to the Fold", welcome),
-        ("Avacyn's Judgment", avacyn),
-    ] {
-        let gaps = gaps_with_subtypes(name, &["Madness"], &["Sorcery"], &[], oracle);
-        assert!(!gaps.is_empty(), "{name} must keep a gap");
-    }
+    let gaps = gaps_with_subtypes("Avacyn's Judgment", &["Madness"], &["Sorcery"], &[], avacyn);
+    assert!(!gaps.is_empty(), "Avacyn's Judgment must keep a gap");
 }
 
 // ---------------------------------------------------------------------------

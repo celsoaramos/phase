@@ -13138,3 +13138,100 @@ fn goliath_hatchery_without_corrupted_draws_nothing() {
     assert!(goliath_hatchery(2) <= 1);
 }
 
+// ---------------------------------------------------------------------------
+// Welcome to the Fold — "Gain control of target creature if its toughness is
+// 2 or less. If this spell's madness cost was paid, instead gain control of
+// that creature if its toughness is X or less." (CR 702.35a + CR 608.2c)
+// ---------------------------------------------------------------------------
+
+const WELCOME_TO_THE_FOLD: &str = "Madness {X}{U}{U} (If you discard this card, discard it into exile. When you do, cast it for its madness cost or put it into your graveyard.)\nGain control of target creature if its toughness is 2 or less. If this spell's madness cost was paid, instead gain control of that creature if its toughness is X or less.";
+
+/// P1 tem uma criatura de resistência `toughness`. P0 conjura Welcome to the
+/// Fold: com `madness = Some(x)` descarta a carta e conjura pela loucura com
+/// X = x; com `None`, conjura do jeito normal ({2}{U}{U}). Devolve quem
+/// controla a criatura no fim.
+fn welcome_to_the_fold(toughness: i32, madness: Option<u32>) -> PlayerId {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let victim = s.add_creature(P1, "Alvo", 1, toughness).id();
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Welcome to the Fold", false, WELCOME_TO_THE_FOLD)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![
+                engine::types::mana::ManaCostShard::Blue,
+                engine::types::mana::ManaCostShard::Blue,
+            ],
+            generic: 2,
+        })
+        .id();
+    let discard = s
+        .add_spell_to_hand_from_oracle(P0, "Descarte", false, "Discard a card.")
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    let generic = madness.unwrap_or(2) as usize;
+    let mut mana = vec![ManaType::Blue, ManaType::Blue];
+    mana.extend(std::iter::repeat_n(ManaType::Colorless, generic));
+    give_mana(&mut runner, 0, &mana);
+    if madness.is_some() {
+        assert!(try_cast(&mut runner, discard), "conjura o descarte");
+    } else {
+        assert!(try_cast(&mut runner, spell), "conjura do jeito normal");
+    }
+    for _ in 0..60 {
+        let st = runner.state();
+        let settled = st.stack.is_empty()
+            && matches!(st.waiting_for, WaitingFor::Priority { .. })
+            && st.objects[&spell].zone == Zone::Graveyard;
+        if settled {
+            break;
+        }
+        let actions = engine::ai_support::legal_actions(st);
+        let pick = actions
+            .iter()
+            .find(|a| matches!(a, GameAction::CastSpellAsMadness { .. }))
+            .or_else(|| {
+                actions.iter().find(|a| {
+                    matches!(a, GameAction::ChooseX { value } if Some(*value) == madness)
+                })
+            })
+            .or_else(|| {
+                actions.iter().find(|a| {
+                    matches!(a, GameAction::ChooseTarget { target: Some(engine::types::ability::TargetRef::Object(id)) } if *id == victim)
+                })
+            })
+            .cloned();
+        let next = match pick {
+            Some(action) => action,
+            None if matches!(st.waiting_for, WaitingFor::Priority { .. }) => {
+                GameAction::PassPriority
+            }
+            None => actions.first().cloned().expect("uma resposta legal"),
+        };
+        runner.act(next).expect("responde");
+    }
+    assert_eq!(runner.state().objects[&spell].zone, Zone::Graveyard);
+    runner.state().objects[&victim].controller
+}
+
+/// CR 702.35a + CR 608.2c: pela loucura com X = 3, toma a criatura de
+/// resistência 3 (a condição da raiz não barra o ramo da loucura).
+#[test]
+fn welcome_to_the_fold_madness_takes_a_creature_with_toughness_x() {
+    assert_eq!(welcome_to_the_fold(3, Some(3)), P0);
+}
+
+/// Pela loucura com X = 1, a criatura de resistência 2 fica com P1: o
+/// "instead" substitui a condição de base.
+#[test]
+fn welcome_to_the_fold_madness_x_below_two_ignores_the_base_toughness() {
+    assert_eq!(welcome_to_the_fold(2, Some(1)), P1);
+}
+
+/// Conjurada do jeito normal: resistência 2 toma, resistência 3 não.
+#[test]
+fn welcome_to_the_fold_hard_cast_takes_only_toughness_two_or_less() {
+    assert_eq!(welcome_to_the_fold(2, None), P0);
+    assert_eq!(welcome_to_the_fold(3, None), P1);
+}
+
