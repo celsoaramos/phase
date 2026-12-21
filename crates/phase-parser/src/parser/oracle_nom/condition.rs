@@ -5712,6 +5712,49 @@ fn parse_counted_type_phrase(input: &str) -> OracleResult<'_, TypedFilter> {
     }
 }
 
+/// CR 611.3a + CR 109.4: "its controller controls <quantifier> <type>" in a
+/// static ability's condition, where "its" is the object the continuous effect
+/// applies to ("Enchanted creature has shroud as long as its controller
+/// controls another creature" — Favorable Destiny; "… controls no other
+/// creatures" — Predator's Gambit). The count runs over that object's
+/// controller, and "another"/"other" excludes the object itself
+/// (`FilterProp::Another` under the bound recipient).
+///
+/// Static-only: the static caller binds "its" to the recipient, so this is not
+/// reachable from [`parse_inner_condition`], where "its controller" names a
+/// declared target's controller instead.
+pub(crate) fn parse_recipient_controller_count_condition(
+    input: &str,
+) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = tag("its controller controls ").parse(input)?;
+    let (rest, (comparator, threshold, other)) = alt((
+        value((Comparator::GE, 1, true), tag("another ")),
+        value((Comparator::EQ, 0, true), tag("no other ")),
+        value((Comparator::EQ, 0, false), tag("no ")),
+        value((Comparator::GE, 1, false), alt((tag("an "), tag("a ")))),
+    ))
+    .parse(rest)?;
+    let (rest, mut counted) = parse_counted_type_phrase(rest)?;
+    if other {
+        counted.properties.push(FilterProp::Another);
+    }
+    let controls = PlayerFilter::ControlsCount {
+        relation: PlayerRelation::All,
+        filter: TargetFilter::Typed(counted),
+        comparator,
+        count: Box::new(QuantityExpr::Fixed { value: threshold }),
+    };
+    let condition = StaticCondition::RecipientMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter {
+            properties: vec![FilterProp::ControllerMatches {
+                player: Box::new(controls),
+            }],
+            ..Default::default()
+        }),
+    };
+    Ok((rest, condition))
+}
+
 /// CR 608.2c + CR 608.2h + CR 109.4: a trailing condition comparing what the
 /// controller of the instruction's declared object target controls, checked
 /// as the instruction resolves:
@@ -5723,9 +5766,9 @@ fn parse_counted_type_phrase(input: &str) -> OracleResult<'_, TypedFilter> {
 /// This is the single recognition authority. It deliberately is not reachable
 /// from [`parse_inner_condition`]: the referent must be bound by the caller
 /// against a declared target, and a static or trigger condition has no
-/// resolving ability to bind it. Predator's Gambit's "as long as its controller
-/// controls no other creatures" therefore stays explicitly unsupported rather
-/// than reading an unbound parent-target controller.
+/// resolving ability to bind it. A static's "as long as its controller
+/// controls no other creatures" (Predator's Gambit) names the recipient's
+/// controller instead, read by [`parse_recipient_controller_count_condition`].
 pub(crate) fn parse_target_controller_count_condition(
     input: &str,
 ) -> OracleResult<'_, (TargetControllerReferent, StaticCondition)> {

@@ -452,31 +452,53 @@ fn color_conditional_keyword_grant_single_pair() {
     );
 }
 
-/// CR 611.3a + CR 608.2c: Predator's Gambit's printed "as long as its controller
-/// controls no other creatures" stays an explicit `Unrecognized` coverage gap.
-/// A static ability has no resolving target to bind the referent against, so the
-/// shared target-controller recognizer must not be reachable from
-/// `parse_inner_condition` and read an unbound parent-target controller.
+/// CR 611.3a + CR 109.4: "as long as its controller controls <quantifier>
+/// <type>" on an enchanted-creature static names the recipient's controller
+/// (Predator's Gambit: "no other creatures"; Favorable Destiny: "another
+/// creature"). It lowers to a recipient condition whose count runs over that
+/// controller, with "other"/"another" excluding the recipient — never to the
+/// declared-target recognizer, which a static cannot bind.
 #[test]
-fn predators_gambit_controller_clause_stays_an_explicit_gap() {
-    let defs = parse_static_line_multi(
-        "Enchanted creature has intimidate as long as its controller controls no other creatures.",
-    );
-    assert_eq!(defs.len(), 1);
-    assert!(
-        matches!(
-            defs[0].condition,
-            Some(StaticCondition::Unrecognized { .. })
+fn recipient_controller_count_condition_binds_the_recipient() {
+    for (line, keyword, comparator, threshold) in [
+        (
+            "Enchanted creature has intimidate as long as its controller controls no other creatures.",
+            Keyword::Intimidate,
+            Comparator::EQ,
+            0,
         ),
-        "the controller clause must stay an explicit gap, got {:?}",
-        defs[0].condition
-    );
-    assert_eq!(
-        defs[0].modifications,
-        vec![ContinuousModification::AddKeyword {
-            keyword: Keyword::Intimidate
-        }]
-    );
+        (
+            "Enchanted creature has shroud as long as its controller controls another creature.",
+            Keyword::Shroud,
+            Comparator::GE,
+            1,
+        ),
+    ] {
+        let defs = parse_static_line_multi(line);
+        assert_eq!(defs.len(), 1, "{line}");
+        assert_eq!(
+            defs[0].modifications,
+            vec![ContinuousModification::AddKeyword { keyword }],
+            "{line}"
+        );
+        let expected = StaticCondition::RecipientMatchesFilter {
+            filter: TargetFilter::Typed(TypedFilter {
+                properties: vec![FilterProp::ControllerMatches {
+                    player: Box::new(PlayerFilter::ControlsCount {
+                        relation: PlayerRelation::All,
+                        filter: TargetFilter::Typed(TypedFilter {
+                            properties: vec![FilterProp::Another],
+                            ..TypedFilter::new(TypeFilter::Creature)
+                        }),
+                        comparator,
+                        count: Box::new(QuantityExpr::Fixed { value: threshold }),
+                    }),
+                }],
+                ..Default::default()
+            }),
+        };
+        assert_eq!(defs[0].condition, Some(expected), "{line}");
+    }
 }
 
 /// Regression: an unqualified keyword grant keeps its own path — the color-conditional

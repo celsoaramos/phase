@@ -5,7 +5,8 @@ use engine::types::ability::TargetRef;
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaCost;
+use engine::types::keywords::Keyword;
+use engine::types::mana::{ManaColor, ManaCost};
 use engine::types::phase::Phase;
 use engine::types::zones::Zone;
 
@@ -119,4 +120,50 @@ fn blow_your_house_down_plays() {
             other_wall_can_block: true,
         }
     );
+}
+
+const FAVORABLE_DESTINY: &str = "Enchant creature\nEnchanted creature gets +1/+2 as long as it's white.\nEnchanted creature has shroud as long as its controller controls another creature.";
+
+/// P0's white 2/2 Knight wears Favorable Destiny; P0 also controls
+/// `p0_others` more creatures and P1 controls two creatures. Returns the
+/// Knight's power, toughness and whether it has shroud.
+fn favorable_destiny(p0_others: usize) -> (i32, i32, bool) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B"]);
+    sc.with_library_top(P1, &["Filler C", "Filler D"]);
+    let knight = sc
+        .add_creature(P0, "Knight", 2, 2)
+        .with_color(vec![ManaColor::White])
+        .id();
+    for i in 0..p0_others {
+        sc.add_creature(P0, &format!("Squire {i}"), 1, 1);
+    }
+    sc.add_creature(P1, "Rival A", 2, 2);
+    sc.add_creature(P1, "Rival B", 2, 2);
+    let aura = sc
+        .add_enchantment_from_oracle(P0, "Favorable Destiny", FAVORABLE_DESTINY)
+        .with_subtypes(vec!["Aura"])
+        .id();
+    let mut runner = sc.build();
+    engine::game::effects::attach::attach_to(runner.state_mut(), aura, knight);
+    engine::game::layers::evaluate_layers(runner.state_mut());
+    let state = runner.state();
+    let obj = &state.objects[&knight];
+    (
+        obj.power.unwrap_or_default(),
+        obj.toughness.unwrap_or_default(),
+        obj.has_keyword(&Keyword::Shroud),
+    )
+}
+
+/// CR 611.3a + CR 109.4 + CR 702.18a: "Enchanted creature gets +1/+2 as long
+/// as it's white. Enchanted creature has shroud as long as its controller
+/// controls another creature." With another creature under P0, the white
+/// Knight is 3/4 with shroud.
+#[test]
+fn favorable_destiny_plays() {
+    assert_eq!(favorable_destiny(1), (3, 4, true));
+    // Control: alone under P0 (P1's creatures don't count), no shroud.
+    assert_eq!(favorable_destiny(0), (3, 4, false));
 }

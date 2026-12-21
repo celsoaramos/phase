@@ -4460,6 +4460,13 @@ pub(crate) fn parse_static_condition(text: &str) -> Option<StaticCondition> {
             return Some(condition);
         }
     }
+    // CR 611.3a + CR 109.4: "its controller controls another creature" — "its"
+    // is the static's recipient here (Favorable Destiny).
+    if let Ok((_, condition)) =
+        all_consuming(nom_condition::parse_recipient_controller_count_condition).parse(tp.lower)
+    {
+        return Some(condition);
+    }
 
     // CR 601.2 + CR 400.7: "<source> was cast this turn" gates on the source
     // having been cast (WasCast) AND having entered this turn

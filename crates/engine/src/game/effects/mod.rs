@@ -813,7 +813,27 @@ pub(crate) fn player_control_count_compares(
     threshold: i32,
     source_id: ObjectId,
 ) -> bool {
-    let ctx = filter::FilterContext::from_source_with_controller(source_id, candidate_player);
+    player_control_count_compares_in(
+        state,
+        candidate_player,
+        filter,
+        comparator,
+        threshold,
+        &filter::FilterContext::from_source_with_controller(source_id, candidate_player),
+    )
+}
+
+/// [`player_control_count_compares`] under a caller-built filter context — a
+/// continuous effect's recipient-bound context, so a recipient-relative
+/// "another" in `filter` excludes that recipient (CR 611.3a).
+pub(crate) fn player_control_count_compares_in(
+    state: &GameState,
+    candidate_player: PlayerId,
+    filter: &TargetFilter,
+    comparator: crate::types::ability::Comparator,
+    threshold: i32,
+    ctx: &filter::FilterContext<'_>,
+) -> bool {
     let count = state
         .battlefield
         .iter()
@@ -822,7 +842,7 @@ pub(crate) fn player_control_count_compares(
                 .objects
                 .get(id)
                 .is_some_and(|obj| obj.controller == candidate_player)
-                && filter::matches_target_filter(state, **id, filter, &ctx)
+                && filter::matches_target_filter(state, **id, filter, ctx)
         })
         .count();
     comparator.evaluate(
