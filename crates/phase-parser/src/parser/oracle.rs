@@ -7688,6 +7688,14 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
             ..
         } => true,
+        // CR 611.2a + CR 614.1a: a continuous damage modification created for a
+        // stated window (Equal Treatment). The generic route would lower it as a
+        // card-hosted static, which a resolved spell cannot host.
+        Effect::CreateDamageReplacement {
+            modification: Some(_),
+            redirect_lifetime: crate::types::ability::RedirectionLifetime::Continuous,
+            ..
+        } => true,
         Effect::PreventDamage {
             amount: crate::types::ability::PreventionAmount::NextInstance,
             damage_source_filter: Some(_),
@@ -12666,7 +12674,7 @@ fn resolve_guards_in_effect(effect: &mut Effect) {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn
@@ -13880,7 +13888,7 @@ fn demote_lifetimes_in_effect(effect: &mut Effect) {
         | Effect::NoOp
         | Effect::Proliferate
         | Effect::ProliferateTarget { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::EndTheTurn

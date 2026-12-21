@@ -247,7 +247,7 @@ fn effect_is_beneficial(state: &GameState, ai: PlayerId, effect: &Effect) -> boo
                 && enters_under.is_none()
         }
         Effect::SearchLibrary { target_player, .. } => target_player.as_ref().is_none_or(is_own),
-        Effect::Investigate | Effect::Proliferate | Effect::Populate => true,
+        Effect::Investigate | Effect::Proliferate | Effect::Populate { .. } => true,
         Effect::Mana { .. } | Effect::GainEnergy { .. } => true,
         // CR 701.26b: "you may untap ~" (Blasting Station, Arcanis-style engines) —
         // untapping the source itself; measured declined 4 of 5 in AI × AI games.

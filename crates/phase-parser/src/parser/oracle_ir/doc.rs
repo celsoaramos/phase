@@ -1358,7 +1358,7 @@ fn stamp_effect_printed_slot(effect: &mut Effect, slot: usize, kind: PrintedItem
         Effect::NoOp => {}
         Effect::Proliferate => {}
         Effect::ProliferateTarget { .. } => {}
-        Effect::Populate => {}
+        Effect::Populate { .. } => {}
         Effect::Clash => {}
         Effect::Behold { .. } => {}
         Effect::EndTheTurn => {}

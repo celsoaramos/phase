@@ -466,7 +466,7 @@ fn redundancy_delta(
         | Effect::Proliferate
         | Effect::EndTheTurn
         | Effect::EndCombatPhase
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::Clash
         | Effect::Behold { .. }
         | Effect::Vote { .. }

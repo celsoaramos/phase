@@ -15399,7 +15399,7 @@ pub(crate) fn seed_event_referent_pins(
                 | Effect::NoOp
                 | Effect::Proliferate
                 | Effect::ProliferateTarget { .. }
-                | Effect::Populate
+                | Effect::Populate { .. }
                 | Effect::Clash
                 | Effect::ExileTopCardContest { .. }
                 | Effect::Behold { .. }

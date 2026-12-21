@@ -5113,7 +5113,7 @@ fn effect_details(effect: &Effect) -> Vec<(String, String)> {
         | Effect::ExileHaunting { .. }
         | Effect::HideawayConceal { .. }
         | Effect::CopyTokenBlockingAttacker { .. }
-        | Effect::Populate
+        | Effect::Populate { .. }
         | Effect::VentureIntoDungeon
         | Effect::VentureInto { .. }
         | Effect::TakeTheInitiative
@@ -21002,7 +21002,12 @@ mod tests {
         // `Effect::Investigate` guard widens the scope to the whole surface and flips
         // this — this case is what locks a1.
         assert!(
-            !projects(Effect::Populate, Some(object_count())),
+            !projects(
+                Effect::Populate {
+                    entry: Default::default()
+                },
+                Some(object_count())
+            ),
             "a non-Investigate repeat_for must not project (scope is the Investigate lift class)",
         );
 

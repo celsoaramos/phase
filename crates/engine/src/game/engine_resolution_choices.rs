@@ -5807,6 +5807,7 @@ pub(super) fn handle_resolution_choice(
                 player,
                 valid_tokens,
                 source_id,
+                entry,
             },
             GameAction::ChooseTarget {
                 target: Some(TargetRef::Object(token_id)),
@@ -5818,7 +5819,7 @@ pub(super) fn handle_resolution_choice(
                 ));
             }
             let dummy_ability = ResolvedAbility::new(
-                crate::types::ability::Effect::Populate,
+                crate::types::ability::Effect::Populate { entry },
                 vec![],
                 source_id,
                 player,

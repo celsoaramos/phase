@@ -581,7 +581,18 @@ mod tests {
     #[test]
     fn copy_publishers_stay_unpaired_and_order_decides() {
         assert_eq!(source_at(&[copy_token_of(), placement()], 1), None);
-        assert_eq!(source_at(&[Effect::Populate, placement()], 1), None);
+        assert_eq!(
+            source_at(
+                &[
+                    Effect::Populate {
+                        entry: Default::default()
+                    },
+                    placement()
+                ],
+                1
+            ),
+            None
+        );
         assert_eq!(source_at(&[token(), copy_token_of(), placement()], 2), None);
 
         assert_eq!(source_at(&[conjure(), token(), placement()], 2), Some(1));

@@ -4175,7 +4175,7 @@ impl ReflexiveGateParent {
             | Effect::NoOp
             | Effect::Proliferate
             | Effect::ProliferateTarget { .. }
-            | Effect::Populate
+            | Effect::Populate { .. }
             | Effect::Clash
             | Effect::Behold { .. }
             | Effect::EndTheTurn
