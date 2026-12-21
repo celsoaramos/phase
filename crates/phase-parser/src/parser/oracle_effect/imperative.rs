@@ -58,20 +58,20 @@ use crate::parser::oracle_static::{
 };
 use crate::types::ability::AttackRelationReading;
 use crate::types::ability::{
-    is_oneshot_target_source_prevent_shape, AbilityCondition, AbilityCost, AbilityDefinition,
-    AbilityKind, AttachCardinality, AttachSelection, AttachmentReferent, BounceSelection,
-    CardSelectionMode, CategoryChooserScope, ChoiceType, Chooser, CoinFlipResult, CoinFlipRun,
-    ContinuousEffectOnset, ContinuousModification, ControlWindow, ControllerRef,
-    CopyRetargetPermission, CountBinding, CountScope, CounterAdjustment, CounterKindChooser,
-    CounterKindDomain, DigSource, DoorLockOp, Duration, Effect, EffectScope, ExtraPhaseAnchor,
-    ExtraPhaseRecipient, FaceDownProfile, FilterProp, ForceBlockAttackerRef, GrantedAbilityScope,
-    LibraryPosition, LibraryShuffleMode, MultiTargetSpec, ObjectScope, ObjectSelectionCardinality,
-    ObjectSelectionEligibility, OutsideGameSourcePool, PerPlayerScope, PlayerFilter,
-    PlayerRelation, PlayerScope, PossessionAxis, PreventionAmount, PreventionScope, PtStat,
-    PtValue, QuantityExpr, QuantityRef, ReassembleControlMode, ReturnResultReadSpec,
-    SearchSelectionConstraint, StaticDefinition, StickerTicketCostPayment, TapCreaturesRequirement,
-    TapStateChange, TargetChoiceTiming, TargetFilter, TargetSelectionMode, ThisWayCause,
-    TokenAttackDestination, TypeFilter, TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
+    AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AttachCardinality,
+    AttachSelection, AttachmentReferent, BounceSelection, CardSelectionMode, CategoryChooserScope,
+    ChoiceType, Chooser, CoinFlipResult, CoinFlipRun, ContinuousEffectOnset,
+    ContinuousModification, ControlWindow, ControllerRef, CopyRetargetPermission, CountBinding,
+    CountScope, CounterAdjustment, CounterKindChooser, CounterKindDomain, DigSource, DoorLockOp,
+    Duration, Effect, EffectScope, ExtraPhaseAnchor, ExtraPhaseRecipient, FaceDownProfile,
+    FilterProp, ForceBlockAttackerRef, GrantedAbilityScope, LibraryPosition, LibraryShuffleMode,
+    MultiTargetSpec, ObjectScope, ObjectSelectionCardinality, ObjectSelectionEligibility,
+    OutsideGameSourcePool, PerPlayerScope, PlayerFilter, PlayerRelation, PlayerScope,
+    PossessionAxis, PreventionAmount, PreventionScope, PtStat, PtValue, QuantityExpr, QuantityRef,
+    ReassembleControlMode, ReturnResultReadSpec, SearchSelectionConstraint, StaticDefinition,
+    StickerTicketCostPayment, TapCreaturesRequirement, TapStateChange, TargetChoiceTiming,
+    TargetFilter, TargetSelectionMode, ThisWayCause, TokenAttackDestination, TypeFilter,
+    TypedFilter, ZoneChoiceCandidateSource, ZoneOwner, ZoneRef,
 };
 use crate::types::ability::{ChoiceRepetition, DistributedZoneChoice};
 use crate::types::card_type::CoreType;
@@ -11490,13 +11490,12 @@ pub(crate) const PREVENT_UNCONSUMED_QUANTITY_GAP: &str = "prevent_damage_unconsu
 /// replacement surface uses), which binds it to target slot 0 and keeps every
 /// property of the noun phrase ("blocked creature", "instant or sorcery spell").
 ///
-/// `Err(fragment)` means the wording was recognized but cannot lower faithfully,
-/// so the caller must fail closed rather than emit a recipient shape:
-/// - a bare "target creature" source lowers to exactly the shape
-///   `is_oneshot_target_source_prevent_shape` classifies as the CR 615.3
-///   "the next time" one-shot (Awe Strike), which would consume after a single
-///   damage event instead of preventing all of it for the turn;
-/// - trailing text after the source phrase that is not the "this turn" window.
+/// `Err(fragment)` means the wording was recognized but cannot lower faithfully
+/// (trailing text after the source phrase that is not the "this turn" window),
+/// so the caller must fail closed rather than emit a recipient shape. A bare
+/// "target creature" source (Horn of Deafening) is the same continuous shield:
+/// only the CR 615.8 `PreventionAmount::NextInstance` marker makes a
+/// source-scoped prevention one-shot (Awe Strike).
 fn parse_prevent_dealt_by_target_source<'a>(
     text: &'a str,
     lower: &str,
@@ -11520,13 +11519,11 @@ fn parse_prevent_dealt_by_target_source<'a>(
     ))
     .parse(rem_lower.as_str())
     .is_ok();
-    Some(
-        if trailing_is_window && !is_oneshot_target_source_prevent_shape(&source_filter) {
-            Ok(source_filter)
-        } else {
-            Err(text)
-        },
-    )
+    Some(if trailing_is_window {
+        Ok(source_filter)
+    } else {
+        Err(text)
+    })
 }
 
 /// CR 615.2 + CR 109.4: Source-scoped prevent phrasing without a "target"
@@ -11614,7 +11611,20 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     let (before_would_deal, _) = split_once_on_lower(text, lower, " would deal")?;
     // Within that region, the source descriptor follows the "target " keyword.
     let region_lower = before_would_deal.to_lowercase();
-    let (_, source_descriptor) = split_once_on_lower(before_would_deal, &region_lower, "target ")?;
+    let (head, source_descriptor) =
+        split_once_on_lower(before_would_deal, &region_lower, "target ")?;
+    // CR 601.2c: a counted target phrase ("X target creatures", "one or two
+    // target creatures" — Serene Sunset, Soul Parry) announces several sources,
+    // and this shield captures exactly one slot, so only the uncounted phrase
+    // ("… damage target creature would deal") is this form.
+    if head
+        .to_lowercase()
+        .trim_end()
+        .strip_suffix("damage")
+        .is_none()
+    {
+        return None;
+    }
     let (source_filter, rem) = parse_target(source_descriptor);
     // The candidate must consume the entire source descriptor and resolve to a
     // choosable spell on the stack — otherwise this is not the source-scoped
@@ -11627,17 +11637,11 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     }
     // CR 609.7a + CR 615.2: a permanent named as the source ("prevent all damage
     // target attacking or blocking creature would deal this turn" — Inquisitor's
-    // Snare; "… target permanent would deal" — Gideon of the Trials) is the same
-    // continuous source-scoped shield. The bare "target creature" leaf is left
-    // out: `is_oneshot_target_source_prevent_shape` reads exactly that shape as
-    // Awe Strike's one-shot "the next time" shield, and the two must not share
-    // a representation.
-    let source_scope = TargetFilter::And {
-        filters: vec![
-            TargetFilter::ParentTargetSlot { index: 0 },
-            source_filter.clone(),
-        ],
-    };
+    // Snare; "… target permanent would deal" — Gideon of the Trials; bare
+    // "target creature" — Horn of Deafening) is the same continuous
+    // source-scoped shield. Awe Strike's one-shot "the next time" shield is
+    // told apart by its CR 615.8 `PreventionAmount::NextInstance`, not by the
+    // source filter.
     fn names_permanent(filter: &TargetFilter) -> bool {
         match filter {
             TargetFilter::Typed(tf) => tf.type_filters.iter().any(|t| {
@@ -11656,8 +11660,7 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
             _ => false,
         }
     }
-    (names_permanent(&source_filter) && !is_oneshot_target_source_prevent_shape(&source_scope))
-        .then_some(source_filter)
+    names_permanent(&source_filter).then_some(source_filter)
 }
 
 /// CR 609.7a: A source-scope prevent's chosen source must be a choosable object
@@ -35561,29 +35564,29 @@ mod tests {
 
         // Reach guards: with the quantity consumed, each clause is judged by its own
         // dealt-by / recipient authority.
-        let effect = parse_prevent_effect(
+        // CR 615.7: a bare "target creature" source is the same counted
+        // source-scoped shield as "target blocked creature".
+        for text in [
             "Prevent the next X damage that would be dealt by target blocked creature this turn.",
-            false,
-        );
-        let Effect::PreventDamage {
-            amount,
-            amount_dynamic,
-            damage_source_filter,
-            ..
-        } = &effect
-        else {
-            panic!("expected the dealt-by shield, got {effect:?}");
-        };
-        assert_eq!(*amount, PreventionAmount::Next(1));
-        assert_eq!(*amount_dynamic, announced_x);
-        assert!(
-            damage_source_filter.is_some(),
-            "the dealt-by emitter scopes the shield to its source, got {effect:?}"
-        );
-        assert_gap(
             "Prevent the next X damage that would be dealt by target creature this turn.",
-            PREVENT_DEALT_BY_TARGET_GAP,
-        );
+        ] {
+            let effect = parse_prevent_effect(text, false);
+            let Effect::PreventDamage {
+                amount,
+                amount_dynamic,
+                damage_source_filter,
+                ..
+            } = &effect
+            else {
+                panic!("expected the dealt-by shield, got {effect:?}");
+            };
+            assert_eq!(*amount, PreventionAmount::Next(1));
+            assert_eq!(*amount_dynamic, announced_x);
+            assert!(
+                damage_source_filter.is_some(),
+                "the dealt-by emitter scopes the shield to its source, got {effect:?}"
+            );
+        }
 
         // The unconsumed quantity wins over every downstream authority.
         for text in [

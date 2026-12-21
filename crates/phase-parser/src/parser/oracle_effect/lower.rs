@@ -16297,6 +16297,7 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
                     amount,
                     crate::types::ability::PreventionAmount::All
                         | crate::types::ability::PreventionAmount::AllBut(_)
+                        | crate::types::ability::PreventionAmount::NextInstance
                 ) {
                     match where_x.resolve_quantity(expr) {
                         Some(quantity) => *amount_dynamic = Some(quantity),

@@ -13319,3 +13319,88 @@ fn tithe_searches_once_when_the_target_opponent_has_no_more_lands() {
     assert_eq!(tithe(1), (1, 0));
 }
 
+// ---------------------------------------------------------------------------
+// Horn of Deafening — "{2}, {T}: Prevent all combat damage that would be dealt
+// by target creature this turn."
+// ---------------------------------------------------------------------------
+
+const HORN_OF_DEAFENING: &str =
+    "{2}, {T}: Prevent all combat damage that would be dealt by target creature this turn.";
+
+/// P0 tem o Horn e um 3/3 com golpe duplo. Se `activate`, ativa o Horn na
+/// fase principal mirando o 3/3; depois ataca P1 sem bloqueio. Devolve a vida
+/// de P1 ao fim do combate.
+fn horn_of_deafening(activate: bool) -> i32 {
+    use engine::game::combat::AttackTarget;
+    use engine::types::ability::TargetRef;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let horn = s
+        .add_artifact_from_oracle(P0, "Horn of Deafening", HORN_OF_DEAFENING)
+        .id();
+    let striker = s.add_creature(P0, "Duelista", 3, 3).double_strike().id();
+    let mut runner = s.build();
+    if activate {
+        give_mana(&mut runner, 0, &[ManaType::Colorless, ManaType::Colorless]);
+        runner
+            .act(GameAction::ActivateAbility {
+                source_id: horn,
+                ability_index: 0,
+                payment_mode: Default::default(),
+            })
+            .expect("ativa o Horn");
+        for _ in 0..20 {
+            match runner.state().waiting_for.clone() {
+                WaitingFor::TargetSelection { .. } => {
+                    runner
+                        .act(GameAction::ChooseTarget {
+                            target: Some(TargetRef::Object(striker)),
+                        })
+                        .expect("mira o Duelista");
+                }
+                WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+                WaitingFor::Priority { .. } => {
+                    runner.act(GameAction::PassPriority).expect("passa");
+                }
+                other => panic!("espera inesperada: {other:?}"),
+            }
+        }
+        assert!(
+            runner.state().objects[&horn].tapped,
+            "o Horn foi virado para pagar o custo"
+        );
+    }
+    runner.advance_to_combat();
+    runner
+        .declare_attackers(&[(striker, AttackTarget::Player(P1))])
+        .expect("ataca");
+    for _ in 0..16 {
+        let st = runner.state();
+        if st.phase == Phase::EndCombat || st.phase == Phase::PostCombatMain {
+            break;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::DeclareBlockers { .. } => {
+                runner.declare_blockers(&[]).expect("sem bloqueio");
+            }
+            _ => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+        }
+    }
+    life(&runner, P1)
+}
+
+/// CR 615.1a + CR 609.7: o escudo vale o turno todo para a criatura alvo, então
+/// os dois danos do golpe duplo (CR 702.4b) são prevenidos, não só o primeiro.
+#[test]
+fn horn_of_deafening_prevents_every_combat_damage_of_the_target() {
+    assert_eq!(horn_of_deafening(true), 20);
+}
+
+/// Controle: sem ativar o Horn, o golpe duplo causa 3 + 3.
+#[test]
+fn horn_of_deafening_unused_lets_the_double_strike_through() {
+    assert_eq!(horn_of_deafening(false), 14);
+}
+

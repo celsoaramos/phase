@@ -579,14 +579,8 @@ fn repeat_directive_wire_shapes_round_trip() {
 #[test]
 fn prevention_target_role_gaps_survive_top_level_fallback() {
     let fixtures: &[(&str, &str, &[&str], &[&str])] = &[
-        ("Resistance Fighter", "Sacrifice this creature: Prevent all combat damage target creature would deal this turn.", &["Creature"], &["Human", "Soldier"]),
-        ("Falling Timber", "Kicker—Sacrifice a land. (You may sacrifice a land in addition to any other costs as you cast this spell.)\nPrevent all combat damage target creature would deal this turn. If this spell was kicked, prevent all combat damage another target creature would deal this turn.", &["Instant"], &[]),
-        ("Chain of Silence", "Prevent all damage target creature would deal this turn. That creature's controller may sacrifice a land of their choice. If the player does, they may copy this spell and may choose a new target for that copy.", &["Instant"], &[]),
         ("Serene Sunset", "Prevent all combat damage X target creatures would deal this turn.", &["Instant"], &[]),
         ("Soul Parry", "Prevent all damage one or two target creatures would deal this turn.", &["Instant"], &[]),
-        ("Guard Dogs", "{2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.", &["Creature"], &["Dog"]),
-        ("Azorius Ploy", "Prevent all combat damage target creature would deal this turn.\nPrevent all combat damage that would be dealt to target creature this turn.", &["Instant"], &[]),
-        ("Shieldmage Elder", "Tap two untapped Clerics you control: Prevent all damage target creature would deal this turn.\nTap two untapped Wizards you control: Prevent all damage target spell would deal this turn.", &["Creature"], &["Human", "Cleric", "Wizard"]),
         ("Stonewise Fortifier", "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.", &["Creature"], &["Human", "Wizard"]),
         ("Terrifying Presence", "Prevent all combat damage that would be dealt by creatures other than target creature this turn.", &["Instant"], &[]),
         ("Wojek Apothecary", "Radiance — {T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.", &["Creature"], &["Human", "Cleric"]),
@@ -643,6 +637,73 @@ fn prevention_target_role_gaps_survive_top_level_fallback() {
             "{name}: strict unsupported coverage must survive the top-level router"
         );
     }
+}
+
+/// CR 609.7a + CR 615.1a: "prevent all [combat] damage target creature would
+/// deal this turn" is the continuous source-scoped shield (Horn of Deafening's
+/// class). Only Awe Strike's CR 615.8 `NextInstance` marker makes a source-scoped
+/// prevention one-shot, so these lines lower to the shield, never to a broad
+/// replacement. Falling Timber's kicked "another target creature" shield stays
+/// a gap: its slot would read the first shield's target.
+#[test]
+fn prevention_bare_target_creature_source_lowers_to_the_source_shield() {
+    let fixtures: &[(&str, &str, &[&str], &[&str])] = &[
+        ("Resistance Fighter", "Sacrifice this creature: Prevent all combat damage target creature would deal this turn.", &["Creature"], &["Human", "Soldier"]),
+        ("Chain of Silence", "Prevent all damage target creature would deal this turn. That creature's controller may sacrifice a land of their choice. If the player does, they may copy this spell and may choose a new target for that copy.", &["Instant"], &[]),
+        ("Azorius Ploy", "Prevent all combat damage target creature would deal this turn.\nPrevent all combat damage that would be dealt to target creature this turn.", &["Instant"], &[]),
+        ("Shieldmage Elder", "Tap two untapped Clerics you control: Prevent all damage target creature would deal this turn.\nTap two untapped Wizards you control: Prevent all damage target spell would deal this turn.", &["Creature"], &["Human", "Cleric", "Wizard"]),
+    ];
+    for &(name, oracle, types, subtypes) in fixtures {
+        let types = types.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let subtypes = subtypes.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let parsed = parse_oracle_text(oracle, name, &[], &types, &subtypes);
+        assert!(
+            parsed
+                .replacements
+                .iter()
+                .all(|replacement| replacement.event != ReplacementEvent::DamageDone),
+            "{name}: no broad replacement: {:?}",
+            parsed.replacements
+        );
+        let mut source_shield = false;
+        let mut visit = |effect: &Effect| {
+            source_shield |= matches!(
+                effect,
+                Effect::PreventDamage {
+                    damage_source_filter: Some(_),
+                    ..
+                }
+            );
+            std::ops::ControlFlow::Continue(())
+        };
+        for ability in &parsed.abilities {
+            let _ = engine::types::ability_visit::visit_ability_def(ability, &mut visit);
+        }
+        assert!(
+            source_shield,
+            "{name}: the source-scoped shield: {:#?}",
+            parsed.abilities
+        );
+    }
+
+    let (name, oracle) = (
+        "Falling Timber",
+        "Kicker—Sacrifice a land. (You may sacrifice a land in addition to any other costs as you cast this spell.)\nPrevent all combat damage target creature would deal this turn. If this spell was kicked, prevent all combat damage another target creature would deal this turn.",
+    );
+    let parsed = parse_oracle_text(oracle, name, &[], &["Instant".to_string()], &[]);
+    let mut later_gap = false;
+    let mut visit = |effect: &Effect| {
+        later_gap |= matches!(effect, Effect::Unimplemented { .. });
+        std::ops::ControlFlow::Continue(())
+    };
+    for ability in &parsed.abilities {
+        let _ = engine::types::ability_visit::visit_ability_def(ability, &mut visit);
+    }
+    assert!(
+        later_gap,
+        "{name}: the kicked shield fails closed: {:#?}",
+        parsed.abilities
+    );
 }
 
 /// B2/U3d: a free batch play with NO stated duration (Vault 112) has no

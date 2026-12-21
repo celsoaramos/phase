@@ -7645,9 +7645,10 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             ..
         } => true,
         Effect::PreventDamage {
-            damage_source_filter: Some(filter),
+            amount: crate::types::ability::PreventionAmount::NextInstance,
+            damage_source_filter: Some(_),
             ..
-        } => crate::types::ability::is_oneshot_target_source_prevent_shape(filter),
+        } => true,
         _ => false,
     }
 }

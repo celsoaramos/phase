@@ -628,7 +628,8 @@ fn source_scoped_player_prevention_cast_captures_only_the_creature_source() {
     let shield = scenario
         .add_spell_to_hand(P0, "Source-scoped player prevention primitive", true)
         .with_ability(Effect::PreventDamage {
-            amount: PreventionAmount::All,
+            // CR 615.8: the one-shot "the next time" shield Ria's clause names.
+            amount: PreventionAmount::NextInstance,
             amount_dynamic: None,
             target: TargetFilter::Player,
             recipient_scope: EffectScope::All,

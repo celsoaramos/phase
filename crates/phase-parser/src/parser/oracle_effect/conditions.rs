@@ -12881,6 +12881,14 @@ fn parse_objects_share_quality_reference<'a>(
     ctx: &ParseContext,
 ) -> Option<(TargetFilter, &'a str)> {
     if let Some((filter, rest)) = crate::parser::oracle_target::parse_event_context_ref(text) {
+        // CR 603.2 + CR 608.2c: an event-context anaphor ("that permanent")
+        // names the object of the event an ability triggered on. Outside a
+        // trigger body there is no such event (Guard Dogs' activated "if it
+        // shares a color with that permanent" names its own chosen permanent),
+        // so the reference is not this one and the condition stays unparsed.
+        if !ctx.in_trigger && filter == TargetFilter::TriggeringSource {
+            return None;
+        }
         return Some((filter, rest));
     }
     let lower = text.to_lowercase();
@@ -17610,7 +17618,12 @@ mod tests {
     #[test]
     fn objects_share_quality_condition_parses_amareth_pattern() {
         let input = "it shares a card type with that permanent";
-        let condition = try_nom_condition_as_ability_condition(input, &mut ParseContext::default());
+        // Amareth's line is a trigger body: "that permanent" names the event object.
+        let mut trigger_ctx = ParseContext {
+            in_trigger: true,
+            ..ParseContext::default()
+        };
+        let condition = try_nom_condition_as_ability_condition(input, &mut trigger_ctx);
         assert_eq!(
             condition,
             Some(AbilityCondition::ObjectsShareQuality {
@@ -17618,6 +17631,27 @@ mod tests {
                 reference: TargetFilter::TriggeringSource,
                 quality: crate::types::ability::SharedQuality::CardType,
             })
+        );
+    }
+
+    /// CR 603.2 + CR 608.2c: outside a trigger body "that permanent" names no
+    /// triggering event, so the event-context reading is declined (Guard Dogs'
+    /// activated ability names its own chosen permanent).
+    #[test]
+    fn objects_share_quality_event_reference_needs_a_trigger_body() {
+        let condition = try_nom_condition_as_ability_condition(
+            "it shares a color with that permanent",
+            &mut ParseContext::default(),
+        );
+        assert!(
+            !matches!(
+                condition,
+                Some(AbilityCondition::ObjectsShareQuality {
+                    reference: TargetFilter::TriggeringSource,
+                    ..
+                })
+            ),
+            "{condition:?}"
         );
     }
 

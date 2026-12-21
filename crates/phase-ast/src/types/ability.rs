@@ -2957,6 +2957,12 @@ pub enum PreventionAmount {
     All,
     /// "Prevent all but N of that damage" (Temple Altisaur)
     AllBut(u32),
+    /// CR 615.8: "The next time [a specific source] would deal damage this turn,
+    /// prevent that damage" (Awe Strike) — prevents the next instance of damage
+    /// from that source, however much it is; later instances are dealt normally.
+    /// Resolves to a consume-on-apply `ShieldKind::PreventionOneShot`, so a
+    /// `ShieldKind::Prevention` never carries it.
+    NextInstance,
 }
 
 /// CR 614.9: Recipient of a damage-redirection effect — the
@@ -3105,39 +3111,6 @@ impl ShieldKind {
     /// opposite lifetimes.
     pub fn is_shield(&self) -> bool {
         !self.is_none()
-    }
-}
-
-/// CR 615.1a + CR 609.7a + CR 609.7b: EXACT source-filter shape of the
-/// one-shot target-source prevention ("the next time target creature would
-/// deal damage this turn, prevent that damage" — Awe Strike): an `And` of
-/// exactly two legs — a `ParentTargetSlot { 0 }` capture (the chosen target
-/// creature, CR 609.7a) and a `Typed` leaf whose type list is exactly
-/// `[Creature]` with no zone/color properties (the CR 609.7b recheck).
-///
-/// Single authority shared by the parser-side bare-rider gate
-/// (`oracle_effect::assembly::is_oneshot_target_source_prevent_chain`) and the
-/// resolver-side one-shot discriminator (`prevent_damage::resolve`), so the
-/// two cannot drift. Deliberately strict: a `Typed` leaf carrying extra
-/// constraints (e.g. "target creature spell" — `InZone(Stack)` + Creature, or
-/// a controller clause) does NOT match, so a source-scoped prevent with a
-/// qualified creature leaf keeps its continuous `Prevention { All }` semantics
-/// instead of silently becoming one-shot. That case is live: "prevent all
-/// combat damage that would be dealt by target attacking creature this turn"
-/// (Warning) lowers to `And[ParentTargetSlot { 0 }, Typed{Creature, Attacking}]`.
-pub fn is_oneshot_target_source_prevent_shape(source_filter: &TargetFilter) -> bool {
-    match source_filter {
-        TargetFilter::And { filters } if filters.len() == 2 => {
-            matches!(&filters[0], TargetFilter::ParentTargetSlot { index: 0 })
-                && matches!(
-                    &filters[1],
-                    TargetFilter::Typed(tf)
-                        if tf.type_filters.as_slice() == [TypeFilter::Creature]
-                            && tf.properties.is_empty()
-                            && tf.controller.is_none()
-                )
-        }
-        _ => false,
     }
 }
 

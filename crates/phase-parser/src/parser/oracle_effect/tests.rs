@@ -92660,9 +92660,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
         "the Giant choice must stay announced at cast"
     );
 
-    // Guard Dogs prints "target creature" in a clause the parser leaves
-    // `Unimplemented`, which has no announcement slot either, so the choice that
-    // clause reads ("that permanent") keeps its stack-time timing as well.
+    // Guard Dogs prints "target creature" in a prevention clause whose
+    // "if it shares a color with that permanent" gate the parser cannot bind:
+    // the line is reported as a swallowed condition (a coverage gap), so its
+    // choice timing is not pinned here.
     let parsed = parse_oracle_text(
         "{2}{W}, {T}: Choose a permanent you control. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
         "Guard Dogs",
@@ -92678,11 +92679,18 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     assert!(
         matches!(
             head.sub_ability.as_deref().map(|sub| sub.effect.as_ref()),
-            Some(Effect::Unimplemented { .. })
+            Some(Effect::Unimplemented { .. } | Effect::PreventDamage { .. })
         ),
-        "reach guard: the printed-target prevention clause stays unimplemented: {head:#?}"
+        "reach guard: the printed-target prevention clause: {head:#?}"
     );
-    assert_eq!(head.target_choice_timing, TargetChoiceTiming::Stack);
+    assert!(
+        parsed.parse_warnings.iter().any(|w| matches!(
+            w,
+            OracleDiagnostic::SwallowedClause { detector, .. } if detector == "Condition_If"
+        )),
+        "the unbound share-a-color gate is reported, never dropped silently: {:#?}",
+        parsed.parse_warnings
+    );
 
     // The withheld choice is the printed target's antecedent, not every earlier
     // choice: the first choice only feeds the indestructible grant and keeps
@@ -92807,9 +92815,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     );
 
     // An intervening player target names no object (CR 109.1), so the walk
-    // reaches the earlier choice and withholds it. Synthetic: Guard Dogs' text
-    // with "Target player draws a card." interposed.
-    let text = "Choose a permanent you control. Target player draws a card. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.";
+    // reaches the earlier choice and withholds it. Synthetic: a bare choice and
+    // a printed-target prevention the parser leaves unimplemented, with "Target
+    // player draws a card." interposed.
+    let text = "Choose a permanent you control. Target player draws a card. Prevent all damage that would be dealt to that permanent by target creature this turn.";
     let def = parse_effect_chain(text, AbilityKind::Spell);
     assert!(
         std::iter::successors(Some(&def), |node| node.sub_ability.as_deref())
@@ -92823,9 +92832,10 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     );
 
     // A player-only declaration is a `TargetOnly` too and names no object either
-    // (CR 109.1). Synthetic: Guard Dogs' text with Thought-Stalker Warlock's
+    // (CR 109.1). Synthetic: a bare choice and the unimplemented printed-target
+    // prevention with Thought-Stalker Warlock's
     // printed "choose target opponent" interposed.
-    let text = "Choose a permanent you control. Choose target opponent. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.";
+    let text = "Choose a permanent you control. Choose target opponent. Prevent all damage that would be dealt to that permanent by target creature this turn.";
     let def = parse_effect_chain(text, AbilityKind::Spell);
     let player_declaration = def
         .sub_ability
@@ -92851,8 +92861,8 @@ fn bare_choose_feeding_a_printed_target_through_the_chosen_object_keeps_stack_ti
     // Predicate-bearing player filters name no object either: a qualified
     // player-only declaration and a qualified player subject. Synthetic.
     for text in [
-        "Choose a permanent you control. Choose target player with the most life. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
-        "Choose a permanent you control. The player with the most life draws a card. Prevent all combat damage target creature would deal this turn if it shares a color with that permanent.",
+        "Choose a permanent you control. Choose target player with the most life. Prevent all damage that would be dealt to that permanent by target creature this turn.",
+        "Choose a permanent you control. The player with the most life draws a card. Prevent all damage that would be dealt to that permanent by target creature this turn.",
     ] {
         let def = parse_effect_chain(text, AbilityKind::Spell);
         let interposed = def.sub_ability.as_deref().expect("the interposed clause");
@@ -92962,6 +92972,7 @@ fn compound_choice_object_and_player_keeps_resolution_before_printed_target_foll
                     target: TargetFilter::ParentTarget,
                     ..
                 } | Effect::Unimplemented { .. }
+                    | Effect::PreventDamage { .. }
             ),
             "{text}: reach guard for the withhold's follow-up shape: {followup:#?}"
         );
@@ -101611,28 +101622,35 @@ fn prevent_dealt_by_target_attacking_or_blocking_creature_keeps_properties() {
     ));
 }
 
-/// CR 615.3 vs CR 609.7: a bare "target creature" source lowers to the exact
-/// shape the resolver treats as a one-shot ("the next time", Awe Strike), which
-/// would stop preventing after one damage event. The continuous wording must
-/// fail closed instead of lowering to that shape or to a recipient shape.
+/// CR 615.1a + CR 609.7: a bare "target creature" source (Horn of Deafening)
+/// is the continuous source-scoped shield for the turn. Only Awe Strike's CR
+/// 615.8 `PreventionAmount::NextInstance` makes a source-scoped prevention a
+/// one-shot, so this wording keeps `All`.
 #[test]
-fn prevent_dealt_by_bare_target_creature_fails_closed() {
+fn prevent_dealt_by_bare_target_creature_is_a_continuous_source_shield() {
     let def = parse_effect_chain(
         "Prevent all combat damage that would be dealt by target creature this turn.",
         AbilityKind::Spell,
     );
     assert!(
-        matches!(&*def.effect, Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"),
-        "expected fail-closed Unimplemented, got {:#?}",
+        matches!(
+            &*def.effect,
+            Effect::PreventDamage {
+                amount: PreventionAmount::All,
+                damage_source_filter: Some(TargetFilter::And { filters }),
+                ..
+            } if matches!(filters.as_slice(), [TargetFilter::ParentTargetSlot { index: 0 }, TargetFilter::Typed(_)])
+        ),
+        "expected the source-scoped shield, got {:#?}",
         def.effect
     );
 }
 
-/// CR 615 + CR 609.7: through the full spell-line router, the fail-closed
-/// "dealt by target creature" line stays a spell gap. It must not fall through
-/// to the replacement priority, which reads it as a blanket prevention of all
-/// combat damage (a Fog) with no source. Paired positive: a qualified source
-/// ("attacking creature") still lowers to the source-scoped spell shape.
+/// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
+/// creature" line stays a spell ability with its source-scoped shield. It must
+/// not fall through to the replacement priority, which reads it as a blanket
+/// prevention of all combat damage (a Fog) with no source. A qualified source
+/// ("attacking creature") lowers to the same source-scoped spell shape.
 #[test]
 fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
     let parse = |text: &str| {
@@ -101652,7 +101670,13 @@ fn prevent_dealt_by_target_spell_line_never_becomes_a_blanket_replacement() {
         "the line stays one spell ability"
     );
     assert!(
-        matches!(&*closed.abilities[0].effect, Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"),
+        matches!(
+            &*closed.abilities[0].effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
+        ),
         "{:#?}",
         closed.abilities[0].effect
     );
@@ -101725,12 +101749,11 @@ fn bidirectional_prevent_declared_target_spell_line_never_becomes_a_blanket_repl
     }
 }
 
-/// CR 615 + CR 609.7: the fail-closed "dealt by target creature" gap is found
-/// wherever it sits in a spell line's chain, not only at the root. Read from the
-/// chain root alone, a gap in a later clause let the line fall through to the
-/// replacement priority, which reads it as a blanket prevention (a Fog).
-/// Paired positive: the same second clause with a qualified source lowers, and
-/// the chain has no gap.
+/// CR 615 + CR 609.7: a "dealt by target creature" prevention in a later clause
+/// of a spell line stays in the spell chain as the source-scoped shield; it
+/// must not let the line fall through to the replacement priority, which reads
+/// it as a blanket prevention (a Fog). The same second clause with a qualified
+/// source lowers the same way, and the chain has no gap.
 #[test]
 fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replacement() {
     let parse = |text: &str| {
@@ -101753,9 +101776,12 @@ fn prevent_dealt_by_target_gap_in_later_clause_never_becomes_a_blanket_replaceme
     assert!(
         chain_any(&closed.abilities[0], &|d| matches!(
             &*d.effect,
-            Effect::Unimplemented { name, .. } if name == "prevent_damage_dealt_by_target"
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
         )),
-        "the gap stays in the chain: {:#?}",
+        "the source-scoped shield stays in the chain: {:#?}",
         closed.abilities[0]
     );
 
@@ -104849,8 +104875,24 @@ fn vex_counter_target_spell_that_spells_controller_may_draw_card() {
 /// (CR 115.1a + CR 615.2); other target roles must fail closed.
 #[test]
 fn prevent_unsupported_target_placements_fail_closed() {
-    for text in [
+    // CR 609.7a + CR 615.1a: a bare "target creature" named before "would deal"
+    // is the source of a continuous shield, not a recipient.
+    let named_source = parse_effect_chain(
         "Prevent all combat damage target creature would deal this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            *named_source.effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(_),
+                ..
+            }
+        ),
+        "{:?}",
+        named_source.effect
+    );
+    for text in [
         "Prevent all damage that would be dealt to this creature by target creature this turn.",
         "Prevent all combat damage that would be dealt by creatures other than target creature this turn.",
         "Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.",

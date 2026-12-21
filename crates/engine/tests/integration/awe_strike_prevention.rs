@@ -581,19 +581,11 @@ fn dazzling_reflection_target_power_gain_and_that_creature_prevent() {
 /// (Typed(instant|sorcery) leaf) must NOT become one-shot — its
 /// `Prevention { All }` shield stays continuous.
 ///
-/// Positioning note (discriminator-precision guard, one-sided): this test is
-/// the NEGATIVE side of the exact-shape discriminator
-/// (`is_oneshot_target_source_prevent_shape`) — it proves the shape predicate
-/// REJECTS a `Typed(instant|sorcery)` leaf, so a too-wide discriminator
-/// (any `ParentTargetSlot` + any creature-containing `Typed`) fails here.
-/// It does NOT by itself prove the positive side: if the whole one-shot
-/// machinery were reverted, this test still passes (a missing discriminator
-/// trivially leaves `Prevention { All }`). The positive side is pinned by
+/// CR 615.8: only a `PreventionAmount::NextInstance` shield is one-shot; a
+/// source-scoped `All` shield over a declared target stays continuous. The
+/// positive side is pinned by
 /// `awe_strike_cast_surfaces_single_creature_slot_and_source_scoped_shield`
-/// and `awe_strike_prevents_first_source_damage_once_then_lets_second_through`
-/// (both fail on revert — verified). A positive in-test assertion that the
-/// shared predicate accepts the Awe Strike shape is added below to keep the
-/// two sides of the same predicate in one place.
+/// and `awe_strike_prevents_first_source_damage_once_then_lets_second_through`.
 #[test]
 fn dromokas_command_source_scoped_shield_is_not_consumed() {
     const DROMOKAS: &str = "Choose two —\n\
@@ -664,38 +656,6 @@ fn dromokas_command_source_scoped_shield_is_not_consumed() {
     assert!(
         !shield.consume_on_apply,
         "Dromoka's Command shield must not be consume-on-apply"
-    );
-    // Positive side of the same predicate, in the same test: the shared
-    // exact-shape discriminator ACCEPTS the Awe Strike source-filter shape
-    // (And{[ParentTargetSlot{0}, Typed(creature)]}) — proving the negative
-    // assertions above exercise a live predicate that does discriminate.
-    assert!(
-        engine::types::ability::is_oneshot_target_source_prevent_shape(&TargetFilter::And {
-            filters: vec![
-                TargetFilter::ParentTargetSlot { index: 0 },
-                TargetFilter::Typed(engine::types::ability::TypedFilter::creature()),
-            ],
-        }),
-        "the shared shape predicate must accept the Awe Strike one-shot shape"
-    );
-    // And the predicate must REJECT the Dromoka leaf (a creature-containing
-    // `Typed` is not enough — the type list must be exactly [Creature]).
-    assert!(
-        !engine::types::ability::is_oneshot_target_source_prevent_shape(&TargetFilter::And {
-            filters: vec![
-                TargetFilter::ParentTargetSlot { index: 0 },
-                TargetFilter::Typed(
-                    engine::types::ability::TypedFilter::new(
-                        engine::types::ability::TypeFilter::AnyOf(vec![
-                            engine::types::ability::TypeFilter::Instant,
-                            engine::types::ability::TypeFilter::Sorcery,
-                        ])
-                    )
-                    .with_type(engine::types::ability::TypeFilter::Creature),
-                ),
-            ],
-        }),
-        "the shared shape predicate must reject a Typed leaf that is not exactly [Creature]"
     );
 }
 

@@ -1453,12 +1453,11 @@ fn damage_amount_reads_event_context(effect: &Effect) -> bool {
     reads
 }
 
-/// CR 615.5 + CR 609.7a + CR 609.7b: true when the chain's most recent
-/// `PreventDamage` is the one-shot TARGET-SOURCE shape — a
-/// `damage_source_filter` matching the shared
-/// `crate::types::ability::is_oneshot_target_source_prevent_shape` predicate
-/// (the single authority, also consumed by the resolver discriminator in
-/// `prevent_damage::resolve`). The bare "prevented this way" rider folds into
+/// CR 615.5 + CR 615.8 + CR 609.7a: true when the chain's most recent
+/// `PreventDamage` is the one-shot TARGET-SOURCE shield — a source-scoped
+/// prevention carrying `PreventionAmount::NextInstance` (the single
+/// authority, also read by the resolver in `prevent_damage::resolve`).
+/// The bare "prevented this way" rider folds into
 /// the shield only for this root; other prevention roots (Reverse Damage's
 /// `ChosenDamageSource`, Comeuppance's color-axis source filter, ...) keep
 /// their bare rider as an independent `SequentialSibling`.
@@ -1469,11 +1468,10 @@ fn is_oneshot_target_source_prevent_chain(defs: &[AbilityDefinition]) -> bool {
             matches!(
                 &*d.effect,
                 Effect::PreventDamage {
-                    damage_source_filter: Some(source_filter),
+                    amount: crate::types::ability::PreventionAmount::NextInstance,
+                    damage_source_filter: Some(_),
                     ..
-                } if crate::types::ability::is_oneshot_target_source_prevent_shape(
-                    source_filter
-                )
+                }
             )
         })
 }
