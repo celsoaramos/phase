@@ -47797,3 +47797,38 @@ fn base_pt_dynamic_binds_a_compound_where_x_count() {
     assert!(matches!(power, QuantityExpr::Sum { ref exprs } if exprs.len() == 2));
     assert_eq!(power, toughness);
 }
+
+/// Fork (MagicFinder) — CR 205.1a + CR 205.1b: a self type-change naming a
+/// creature subtype replaces the object's creature subtypes, unless the text
+/// retains its other types.
+#[test]
+fn self_subtype_change_replaces_creature_subtypes_unless_retained() {
+    let wipes = |def: &StaticDefinition| {
+        def.modifications.iter().any(|m| {
+            matches!(
+                m,
+                ContinuousModification::RemoveAllSubtypes {
+                    set: crate::types::card_type::SubtypeSet::Creature
+                }
+            )
+        })
+    };
+    let replacing =
+        parse_static_line("During your turn, ~ is a Bear with base power and toughness 4/2.")
+            .expect("self type change");
+    assert_eq!(replacing.condition, Some(StaticCondition::DuringYourTurn));
+    assert!(wipes(&replacing), "{:?}", replacing.modifications);
+    let wipe = replacing
+        .modifications
+        .iter()
+        .position(|m| matches!(m, ContinuousModification::RemoveAllSubtypes { .. }));
+    let bear = replacing.modifications.iter().position(
+        |m| matches!(m, ContinuousModification::AddSubtype { subtype } if subtype == "Bear"),
+    );
+    assert!(wipe < bear, "the wipe precedes the granted subtype");
+
+    let retaining = parse_static_line(
+        "During your turn, ~ is a Bear in addition to its other types with base power and toughness 4/2.",
+    );
+    assert!(retaining.is_none_or(|def| !wipes(&def)));
+}

@@ -33682,6 +33682,8 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
     enum Origin {
         Pool(GraveyardPermissionPool),
         ThatPlayers,
+        /// Fork (MagicFinder): "other players' graveyards" (Shaman's Trance).
+        OtherPlayers,
     }
     let (rest, _) = tag::<_, _, E>("cast ").parse(lower).ok()?;
     let type_legs = || {
@@ -33725,6 +33727,7 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
                 tag("any graveyard"),
             ),
             value(Origin::ThatPlayers, tag("that player's graveyard")),
+            value(Origin::OtherPlayers, tag("other players' graveyards")),
         )),
     )
     .parse(rest)
@@ -33732,12 +33735,21 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
     // CR 611.2a: a trailing window ("… this turn"). A leading one ("Until end of
     // turn, …") is stripped before this parser runs and stamped onto the
     // effect's unset `duration` by `apply_duration_to_effect`.
+    //
+    // Fork (MagicFinder) — CR 601.3: "as though those cards were in your
+    // graveyard" restates how a cross-graveyard permission reads its cards; the
+    // `AnyGraveyard` pool already lets the caster cast them where they are.
     let (_, duration) = terminated(
         opt(preceded(
             tag::<_, _, E>(" "),
             super::oracle_nom::duration::parse_duration,
         )),
-        (opt(tag(".")), multispace0, eof),
+        (
+            opt(tag(" as though those cards were in your graveyard")),
+            opt(tag(".")),
+            multispace0,
+            eof,
+        ),
     )
     .parse(rest)
     .ok()?;
@@ -33749,12 +33761,21 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
         return None;
     }
 
+    // Fork (MagicFinder) — CR 404.1 + CR 400.3: "other players' graveyards"
+    // reads every graveyard but the caster's own, so the filter excludes the
+    // cards the caster owns.
+    let not_owned_by_caster = matches!(origin, Origin::OtherPlayers).then(|| FilterProp::Not {
+        prop: Box::new(FilterProp::Owned {
+            controller: ControllerRef::You,
+        }),
+    });
     let (pool, controller, owner) = match origin {
         Origin::Pool(pool) => (
             pool,
             pool.is_own_graveyard().then_some(ControllerRef::You),
             None,
         ),
+        Origin::OtherPlayers => (GraveyardPermissionPool::AnyGraveyard, None, None),
         // CR 608.2c: "that player" is the player the trigger event names.
         Origin::ThatPlayers => {
             let owner = (ctx.in_trigger
@@ -33768,6 +33789,7 @@ fn try_parse_class_wide_graveyard_cast_grant(lower: &str, ctx: &ParseContext) ->
     }];
     // CR 400.3: a graveyard holds only its owner's cards.
     props.extend(owner.map(|controller| FilterProp::Owned { controller }));
+    props.extend(not_owned_by_caster);
     add_target_filter_properties(&mut filter, &props, controller);
     let permission = StaticDefinition::new(StaticMode::GraveyardCastPermission {
         frequency: CastFrequency::Unlimited,

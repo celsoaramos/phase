@@ -3543,7 +3543,15 @@ fn parse_refused_land_play_fragment(input: &str) -> OracleResult<'_, ()> {
     .parse(input)
 }
 
-fn deliver_coordinated_graveyard_permission_in_ability(def: &mut AbilityDefinition) {
+fn deliver_coordinated_graveyard_permission_in_ability(
+    def: &mut AbilityDefinition,
+    enclosing_description: Option<&str>,
+) {
+    // A sentence chained after an earlier one (Shaman's Trance) arrives as a
+    // sub-ability without its own description; the enclosing ability's printed
+    // text is then the sentence source.
+    let description = def.description.clone();
+    let description = description.as_deref().or(enclosing_description);
     // The land half is what the cast-effect guard refused, so it arrives as an
     // `Unimplemented` carrying the bare land-play phrase.
     let head_is_refused_land_play = matches!(
@@ -3566,10 +3574,8 @@ fn deliver_coordinated_graveyard_permission_in_ability(def: &mut AbilityDefiniti
         // ("… from your graveyard as long as you control a Zombie") would
         // otherwise become an ungated grant. Keep the refused fragment (an
         // honest Unimplemented) instead.
-        let sentence_is_fully_modelled = def
-            .description
-            .as_deref()
-            .is_some_and(coordinated_permission_sentence_ends_at_anchor);
+        let sentence_is_fully_modelled =
+            description.is_some_and(coordinated_permission_sentence_ends_at_anchor);
         let recovered = def
             .sub_ability
             .as_deref()
@@ -3583,8 +3589,8 @@ fn deliver_coordinated_graveyard_permission_in_ability(def: &mut AbilityDefiniti
                 effect @ Effect::GenericEffect {
                     duration: Some(window),
                     ..
-                } => plain_own_graveyard_cast_grant_filter(effect).and_then(|target| {
-                    coordinated_graveyard_permission(target)
+                } => plain_graveyard_cast_grant_filter(effect).and_then(|(target, pool)| {
+                    coordinated_graveyard_permission(target, pool)
                         .map(|permission| (window.clone(), permission))
                 }),
                 Effect::CastFromZone {
@@ -3601,8 +3607,11 @@ fn deliver_coordinated_graveyard_permission_in_ability(def: &mut AbilityDefiniti
                     // (`controller: You` against "other players' graveyards"), so
                     // it declines here.
                     .and_then(|window| {
-                        coordinated_graveyard_permission(target)
-                            .map(|permission| (window.clone(), permission))
+                        coordinated_graveyard_permission(
+                            target,
+                            GraveyardPermissionPool::OwnGraveyard,
+                        )
+                        .map(|permission| (window.clone(), permission))
                     }),
                 _ => None,
             })
@@ -3670,7 +3679,7 @@ fn deliver_coordinated_graveyard_permission_in_ability(def: &mut AbilityDefiniti
     }
 
     if let Some(sub) = def.sub_ability.as_mut() {
-        deliver_coordinated_graveyard_permission_in_ability(sub);
+        deliver_coordinated_graveyard_permission_in_ability(sub, description);
     }
 }
 
@@ -3846,20 +3855,43 @@ fn coordinated_exile_play_effect(effect: &Effect) -> Option<Effect> {
 /// A missing anchor fails closed too.
 fn coordinated_permission_sentence_ends_at_anchor(description: &str) -> bool {
     let lower = description.to_lowercase();
-    parse_graveyard_anchor_sentence_tail(&lower).is_ok_and(|(_, tail)| tail.trim().is_empty())
+    alt((
+        |i| parse_graveyard_anchor_sentence_tail(i, " from your graveyard"),
+        |i| parse_graveyard_anchor_sentence_tail(i, " from other players' graveyards"),
+    ))
+    .parse(lower.as_str())
+    .is_ok_and(|(_, tail)| {
+        // CR 611.2a + CR 601.3: a trailing "this turn" window is the cast half's
+        // own duration, and "as though those cards were in your graveyard" only
+        // restates how a cross-graveyard grant reads its cards; neither is a gate
+        // the grant could drop.
+        let parsed: OracleResult<'_, _> = (
+            opt(tag(" this turn")),
+            opt(tag(" as though those cards were in your graveyard")),
+            multispace0,
+            nom::combinator::eof,
+        )
+            .parse(tail);
+        parsed.is_ok()
+    })
 }
 
-/// The text after the first " from your graveyard" up to the next `.`.
-fn parse_graveyard_anchor_sentence_tail(input: &str) -> OracleResult<'_, &str> {
-    let (rest, _) = take_until(" from your graveyard").parse(input)?;
-    let (rest, _) = tag(" from your graveyard").parse(rest)?;
+/// The text after the first `anchor` up to the next `.`.
+fn parse_graveyard_anchor_sentence_tail<'a>(
+    input: &'a str,
+    anchor: &'static str,
+) -> OracleResult<'a, &'a str> {
+    let (rest, _) = take_until(anchor).parse(input)?;
+    let (rest, _) = tag(anchor).parse(rest)?;
     take_till(|c: char| c == '.').parse(rest)
 }
 
-/// CR 601.3: the card filter of a plain "cast <class> spells from your
-/// graveyard" permission grant — unlimited, cast-only, own graveyard, no rider —
-/// or `None` for any other effect.
-fn plain_own_graveyard_cast_grant_filter(effect: &Effect) -> Option<&TargetFilter> {
+/// CR 601.3: the card filter and graveyard pool of a plain "cast <class> spells
+/// from <graveyard>" permission grant — unlimited, cast-only, no rider — or
+/// `None` for any other effect.
+fn plain_graveyard_cast_grant_filter(
+    effect: &Effect,
+) -> Option<(&TargetFilter, GraveyardPermissionPool)> {
     if !crate::parser::oracle_ir::ast::is_graveyard_permission_grant(effect) {
         return None;
     }
@@ -3883,11 +3915,13 @@ fn plain_own_graveyard_cast_grant_filter(effect: &Effect) -> Option<&TargetFilte
             enters_with_counter: None,
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             required_cast_keyword: None,
-            pool: GraveyardPermissionPool::OwnGraveyard,
+            pool,
             cast_limit: PermissionCastLimit::Unlimited,
             mana_spend_permission: None,
             enters_modifications,
-        } if enters_modifications.is_empty() => definition.affected.as_ref(),
+        } if enters_modifications.is_empty() => {
+            definition.affected.as_ref().map(|filter| (filter, *pool))
+        }
         _ => None,
     }
 }
@@ -3898,7 +3932,10 @@ fn plain_own_graveyard_cast_grant_filter(effect: &Effect) -> Option<&TargetFilte
 ///
 /// Returns `None` for any shape this pass does not model, so an unrecognized cast
 /// sibling leaves the refused fragment refused rather than inventing a grant.
-fn coordinated_graveyard_permission(cast_target: &TargetFilter) -> Option<StaticDefinition> {
+fn coordinated_graveyard_permission(
+    cast_target: &TargetFilter,
+    pool: GraveyardPermissionPool,
+) -> Option<StaticDefinition> {
     let TargetFilter::Typed(typed) = cast_target else {
         return None;
     };
@@ -3950,7 +3987,9 @@ fn coordinated_graveyard_permission(cast_target: &TargetFilter) -> Option<Static
             enters_with_counter: None,
             enter_tapped: crate::types::zones::EtbTapState::Unspecified,
             required_cast_keyword: None,
-            pool: GraveyardPermissionPool::OwnGraveyard,
+            // CR 601.3 + CR 404.1: the land half reads the same graveyards as
+            // the cast half it widens ("from other players' graveyards").
+            pool,
             cast_limit: PermissionCastLimit::Unlimited,
             mana_spend_permission: None,
             enters_modifications: Default::default(),
@@ -3974,11 +4013,11 @@ fn coordinated_graveyard_permission(cast_target: &TargetFilter) -> Option<Static
 /// [`deliver_coordinated_graveyard_permission_in_ability`].
 fn deliver_coordinated_graveyard_permission(result: &mut ParsedAbilities) {
     for ability in &mut result.abilities {
-        deliver_coordinated_graveyard_permission_in_ability(ability);
+        deliver_coordinated_graveyard_permission_in_ability(ability, None);
     }
     for trigger in &mut result.triggers {
         if let Some(execute) = trigger.execute.as_mut() {
-            deliver_coordinated_graveyard_permission_in_ability(execute);
+            deliver_coordinated_graveyard_permission_in_ability(execute, None);
         }
     }
 }
@@ -11140,6 +11179,35 @@ fn parse_normalized_oracle_ir(
             }
             i += 1;
             continue;
+        }
+        // Fork (MagicFinder) — CR 207.2c + CR 207.2d: the same leftover static
+        // behind an ability or flavor word ("Bear Form — During your turn, ~ is a
+        // Bear …", Circle of the Moon Druid). The label has no rules meaning, so
+        // the body is tried exactly as the unlabeled line above.
+        if let Some((aw_name, effect_text)) =
+            strip_ability_word_with_name(&line).or_else(|| strip_flavor_word_with_name(&line))
+        {
+            let static_body = normalize_self_refs_for_static(&effect_text, card_name);
+            let mut defs = parse_static_line_with_graveyard_keyword_continuation(
+                &static_body,
+                Some(raw_line),
+                Some(card_name),
+            );
+            if !defs.is_empty() {
+                let aw_condition = ability_word_to_condition(&aw_name);
+                for def in &mut defs {
+                    if def.condition.is_none() {
+                        def.condition = aw_condition.clone();
+                    }
+                    def.description = Some(line.to_string());
+                }
+                for __item in defs {
+                    emitter
+                        .static_ir_at(item_line, StaticIr::from_definition(&static_body, __item));
+                }
+                i += 1;
+                continue;
+            }
         }
 
         // Priority 14a: the dispatcher parses once and retains successful spell IR.
