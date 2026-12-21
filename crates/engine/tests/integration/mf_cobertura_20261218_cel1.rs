@@ -12541,3 +12541,117 @@ fn the_everforger() -> (usize, usize) {
 fn the_everforger_copies_only_the_first_artifact_creature_spell_each_turn() {
     assert_eq!(the_everforger(), (2, 3));
 }
+
+// ---------------------------------------------------------------------------
+// Ingenious Mastery — {X}{2}{U} Sorcery
+// You may pay {2}{U} rather than pay this spell's mana cost.
+// If the {2}{U} cost was paid, you draw three cards, then an opponent creates
+// two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X
+// cards.
+// ---------------------------------------------------------------------------
+
+const INGENIOUS_MASTERY: &str = "You may pay {2}{U} rather than pay this spell's mana cost.\nIf the {2}{U} cost was paid, you draw three cards, then an opponent creates two Treasure tokens and they scry 2. If that cost wasn't paid, you draw X cards.";
+
+/// Conjura Ingenious Mastery pagando (`true`) ou não (`false`, com X = 2) o
+/// custo alternativo. Devolve (cartas compradas por P0, Treasures de P1,
+/// cartas que P1 viu no scry).
+fn ingenious_mastery(alternative: bool) -> (usize, usize, usize) {
+    use engine::types::mana::ManaCostShard;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.with_library_top(P0, &["A", "B", "C", "D", "E"]);
+    s.with_library_top(P1, &["F", "G", "H"]);
+    let spell = {
+        let mut b =
+            s.add_spell_to_hand_from_oracle(P0, "Ingenious Mastery", true, INGENIOUS_MASTERY);
+        b.with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::X, ManaCostShard::Blue],
+            generic: 2,
+        });
+        b.id()
+    };
+    let mut runner = s.build();
+    if alternative {
+        give_mana(
+            &mut runner,
+            0,
+            &[ManaType::Colorless, ManaType::Colorless, ManaType::Blue],
+        );
+    } else {
+        give_mana(
+            &mut runner,
+            0,
+            &[
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Colorless,
+                ManaType::Blue,
+            ],
+        );
+    }
+    let hand_before = hand_size(&runner, P0) - 1;
+    assert!(try_cast(&mut runner, spell), "a mágica é conjurada");
+    let mut scried = 0;
+    for _ in 0..40 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::OptionalCostChoice { .. } => {
+                runner
+                    .act(GameAction::DecideOptionalCost {
+                        index: if alternative { 0 } else { 1 },
+                    })
+                    .expect("decide o custo alternativo");
+            }
+            WaitingFor::ChooseXValue { .. } => {
+                runner.act(GameAction::ChooseX { value: 2 }).expect("X = 2");
+            }
+            WaitingFor::ManaPayment { .. } => {
+                runner.act(GameAction::PassPriority).expect("paga");
+            }
+            WaitingFor::ScryChoice { player, cards } => {
+                assert_eq!(
+                    player, P1,
+                    "quem faz o scry é o oponente que criou os Treasures"
+                );
+                scried = cards.len();
+                runner
+                    .act(GameAction::SelectCards { cards })
+                    .expect("mantém no topo");
+            }
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => break,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            _ => {
+                let action = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(action).expect("responde");
+            }
+        }
+    }
+    let treasures = runner
+        .state()
+        .battlefield
+        .iter()
+        .filter(|id| {
+            let o = &runner.state().objects[id];
+            o.controller == P1 && o.name == "Treasure"
+        })
+        .count();
+    (hand_size(&runner, P0) - hand_before, treasures, scried)
+}
+
+/// CR 118.9 + CR 608.2c: com o custo alternativo pago, P0 compra três, o
+/// oponente cria dois Treasures e é ele quem faz scry 2.
+#[test]
+fn ingenious_mastery_alternative_cost_draws_three_and_opponent_scries() {
+    assert_eq!(ingenious_mastery(true), (3, 2, 2));
+}
+
+/// CR 118.9: sem o custo alternativo, só "you draw X cards" (X = 2) acontece.
+#[test]
+fn ingenious_mastery_normal_cost_draws_x_only() {
+    assert_eq!(ingenious_mastery(false), (2, 0, 0));
+}

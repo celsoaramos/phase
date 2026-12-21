@@ -838,17 +838,43 @@ fn parse_kicker_condition_mana_cost(cost_text: &str) -> Option<ManaCost> {
         .map(|(_, cost)| cost)
 }
 
-fn strip_alternative_mana_cost_conditional<'a>(text: &'a str, lower: &str) -> Option<&'a str> {
-    // CR 118.9 + CR 608.2c: "If the {COST} cost was paid, [body]" — alternative
-    // cost rider on spells like Baleful Mastery.
-    let ((), after_prefix) =
-        nom_on_lower(text, lower, |input| value((), tag("if the ")).parse(input))?;
-    let (after_cost, _) = nom_primitives::parse_mana_cost(after_prefix).ok()?;
+/// CR 118.9 + CR 608.2c: "If the {COST} cost was paid, [body]" — the
+/// alternative-cost rider of the Mastery cycle (Baleful Mastery). The negated
+/// form names the same cost by its anaphor — "If that cost wasn't paid, you
+/// draw X cards." (Ingenious Mastery) — and gates the body on the spell having
+/// been cast for its ordinary mana cost. Returns the payment polarity the body
+/// is gated on and the body.
+fn strip_alternative_mana_cost_conditional<'a>(
+    text: &'a str,
+    lower: &str,
+) -> Option<(bool, &'a str)> {
+    let ((), after_prefix) = nom_on_lower(text, lower, |input| value((), tag("if ")).parse(input))?;
+    let after_prefix_lower = after_prefix.to_lowercase();
+    let after_cost = if let Some(((), rest)) =
+        nom_on_lower(after_prefix, &after_prefix_lower, |input| {
+            value((), tag("that cost")).parse(input)
+        }) {
+        rest
+    } else {
+        let ((), after_the) = nom_on_lower(after_prefix, &after_prefix_lower, |input| {
+            value((), tag("the ")).parse(input)
+        })?;
+        let (after_cost, _) = nom_primitives::parse_mana_cost(after_the).ok()?;
+        let after_cost_lower = after_cost.to_lowercase();
+        let ((), rest) = nom_on_lower(after_cost, &after_cost_lower, |input| {
+            value((), tag(" cost")).parse(input)
+        })?;
+        rest
+    };
     let after_cost_lower = after_cost.to_lowercase();
     nom_on_lower(after_cost, &after_cost_lower, |input| {
-        value((), tag(" cost was paid, ")).parse(input)
+        alt((
+            value(true, tag(" was paid, ")),
+            value(false, tag(" wasn't paid, ")),
+            value(false, tag(" was not paid, ")),
+        ))
+        .parse(input)
     })
-    .map(|((), rest)| rest)
 }
 
 /// CR 205.3m: The PREDICATE form "the revealed card is the chosen type" — the
@@ -1036,7 +1062,17 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
         .parse(input)
     }) {
         Some(rest.to_string())
-    } else if let Some(rest) = strip_alternative_mana_cost_conditional(text, &lower) {
+    } else if let Some((paid, rest)) = strip_alternative_mana_cost_conditional(text, &lower) {
+        if !paid {
+            // CR 118.9: "If that cost wasn't paid" — the spell was cast for its
+            // ordinary mana cost, not the alternative one.
+            return (
+                Some(AbilityCondition::Not {
+                    condition: Box::new(AbilityCondition::AlternativeManaCostPaid),
+                }),
+                rest.to_string(),
+            );
+        }
         alternative_mana_cost_conditional = true;
         Some(rest.to_string())
     } else if tag::<_, _, OracleError<'_>>("if ")
