@@ -423,10 +423,9 @@
   },
   {
    "carta": "Arcade Gannon",
-   "estado": "bloqueada",
-   "grupo": 29,
-   "motivo": "Permissão de conjurar do cemitério (uma vez por turno) com teto de valor de mana igual aos marcadores de missão no Gannon não é lida.",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec18",
+   "grupo": 29
   },
   {
    "carta": "Aminatou's Augury",
@@ -854,10 +853,9 @@
   },
   {
    "carta": "Galvanic Relay",
-   "estado": "bloqueada",
-   "grupo": 95,
-   "motivo": "\"Durante seu próximo turno, você pode jogar aquele card\": o motor só tem permissões que valem desde já; falta uma permissão que fica adormecida e só começa no próximo turno do jogador.",
-   "branch": "card/mf-cobertura-20261220-cel14"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec18",
+   "grupo": 95
   },
   {
    "carta": "Undiscovered Paradise",
@@ -2573,10 +2571,9 @@
   },
   {
    "carta": "Raul, Trouble Shooter",
-   "estado": "bloqueada",
-   "grupo": 354,
-   "motivo": "o trecho \"Once during each of your turns, you may cast a spell from among cards in your graveyard that were milled this turn\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec18",
+   "grupo": 354
   },
   {
    "carta": "Lantern Flare",
@@ -3000,10 +2997,9 @@
   },
   {
    "carta": "Casey & Raph, Hotheads",
-   "estado": "bloqueada",
-   "grupo": 425,
-   "motivo": "No primeiro modo, 'Until that player's next end step, they may play that card without paying its mana cost' não é lido: nem o possessivo 'that player's' na duração, nem a permissão concedida ao jogador-alvo ('they may play').",
-   "branch": "card/mf-cobertura-20261219-cel8"
+   "estado": "corrigida",
+   "branch": "card/mf-cobertura-20261221-mec18",
+   "grupo": 425
   },
   {
    "carta": "Nuka-Nuke Launcher",
