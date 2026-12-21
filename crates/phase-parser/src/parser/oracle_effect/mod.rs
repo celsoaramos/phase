@@ -22101,6 +22101,42 @@ fn parses_triggering_creature_controller_grant(lower: &str) -> bool {
         .is_ok()
 }
 
+/// CR 118.9 + CR 611.2a: a per-grantee grant under a stated window that
+/// waives the mana cost — "Until that player's next end step, they may play
+/// that card without paying its mana cost" (Casey & Raph, Hotheads). With a
+/// window the grant is a lingering permission whose casts are free; without
+/// one it is a cast made while the ability resolves (CR 608.2g), which stays
+/// with the cast parser (Tibalt's Trickery).
+#[inline(never)]
+fn try_parse_free_per_grantee_play_grant(
+    tp: TextPair<'_>,
+    ctx: &ParseContext,
+) -> Option<ParsedEffectClause> {
+    ctx.stated_clause_duration.as_ref()?;
+    let (_, grant) = terminated(
+        take_until::<_, _, OracleError<'_>>(" without paying its mana cost"),
+        (tag(" without paying its mana cost"), eof),
+    )
+    .parse(tp.lower)
+    .ok()?;
+    let (grant_tp, _) = tp.split_at(grant.len());
+    let mut clause = try_parse_per_grantee_play_grant(grant_tp, ctx.in_trigger)?;
+    match &mut clause.effect {
+        Effect::GrantCastingPermission {
+            permission:
+                CastingPermission::PlayFromExile {
+                    without_paying_mana_cost,
+                    ..
+                },
+            ..
+        } => {
+            *without_paying_mana_cost = true;
+            Some(clause)
+        }
+        _ => None,
+    }
+}
+
 /// CR 611.2a + CR 108.3: Parse per-grantee grant clauses that follow a
 /// compound-exile effect. These clauses bind the resulting `PlayFromExile`
 /// permission to a player OTHER than the ability's controller — the exiled
@@ -22510,6 +22546,9 @@ fn try_parse_play_from_exile(tp: TextPair, ctx: &ParseContext) -> Option<ParsedE
     // Theme D's `granted_to` field, resolved per-iteration by
     // `grant_permission::resolve`. The target is `TrackedSet` — the most
     // recently published set (the exiled cards from the parent effect).
+    if let Some(clause) = try_parse_free_per_grantee_play_grant(tp, ctx) {
+        return Some(clause);
+    }
     if let Some(clause) = try_parse_per_grantee_play_grant(tp, ctx.in_trigger) {
         return Some(clause);
     }
@@ -22860,13 +22899,27 @@ fn graveyard_adventure_phrase_rejects_an_unproven_death_referent_or_duration() {
     }
 }
 
-/// CR 611.2a + CR 514.2: "During your next turn, you may play that card"
-/// (Galvanic Relay). The window is the controller's whole next turn, so the
-/// grant is the "until the end of your next turn" permission with a deferred
-/// start: dormant until that turn begins ([`PlayPermissionStart::GranteeNextTurn`]).
-///
-/// Only a play permission can carry the deferred start; any other body under
-/// this head is an honest gap rather than an effect that applies at once.
+/// CR 611.2a: a play window whose stated bounds belong to the grant rather
+/// than to the clause as a whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PlayWindowHead {
+    /// CR 611.2a + CR 514.2: "During your next turn, you may play that card"
+    /// (Galvanic Relay). The window is the controller's whole next turn, so the
+    /// grant is the "until the end of your next turn" permission with a
+    /// deferred start: dormant until that turn begins
+    /// ([`PlayPermissionStart::GranteeNextTurn`]).
+    DuringYourNextTurn,
+    /// CR 611.2a + CR 513.1 + CR 115.1: "Until that player's next end step,
+    /// they may play that card" (Casey & Raph, Hotheads). "That player" is the
+    /// ability's target player, who is also the grantee; the deadline is
+    /// stated against the target and bound to the chosen player when the
+    /// grant resolves.
+    UntilThatPlayersNextEndStep,
+}
+
+/// Parse a clause headed by a [`PlayWindowHead`]. Only a play permission can
+/// carry these windows; any other body under such a head is an honest gap
+/// rather than an effect with the wrong lifetime.
 #[inline(never)]
 fn try_parse_next_turn_play_window(
     text: &str,
@@ -22874,48 +22927,82 @@ fn try_parse_next_turn_play_window(
     damage_context: DamageTargetContext,
 ) -> Option<ParsedEffectClause> {
     let lower = text.to_lowercase();
-    let (_, body) = nom_on_lower(text, &lower, |i| {
-        value((), parse_next_turn_play_window_head).parse(i)
-    })?;
-    let duration = Duration::UntilEndOfNextTurnOf {
-        player: PlayerScope::Controller,
+    let (head, body) = nom_on_lower(text, &lower, parse_play_window_head)?;
+    let duration = match head {
+        PlayWindowHead::DuringYourNextTurn => Duration::UntilEndOfNextTurnOf {
+            player: PlayerScope::Controller,
+        },
+        PlayWindowHead::UntilThatPlayersNextEndStep => Duration::UntilNextStepOf {
+            step: Phase::End,
+            player: PlayerScope::Target,
+        },
     };
     let restore = ctx.stated_clause_duration.replace(duration.clone());
     let parsed = parse_effect_clause_with_damage_context(body.trim(), ctx, damage_context);
     ctx.stated_clause_duration = restore;
-    let mut clause = with_clause_chain_duration(parsed, duration);
-    match &mut clause.effect {
-        Effect::GrantCastingPermission {
-            permission:
-                CastingPermission::PlayFromExile {
-                    duration:
-                        Duration::UntilEndOfNextTurnOf {
-                            player: PlayerScope::Controller,
-                        },
-                    starts,
-                    ..
-                },
-            ..
-        } => {
+    let mut clause = with_clause_chain_duration(parsed, duration.clone());
+    let accepted = match (head, &mut clause.effect) {
+        (
+            PlayWindowHead::DuringYourNextTurn,
+            Effect::GrantCastingPermission {
+                permission:
+                    CastingPermission::PlayFromExile {
+                        duration:
+                            Duration::UntilEndOfNextTurnOf {
+                                player: PlayerScope::Controller,
+                            },
+                        starts,
+                        ..
+                    },
+                ..
+            },
+        ) => {
             *starts = crate::types::ability::PlayPermissionStart::GranteeNextTurn;
-            Some(clause)
+            true
         }
-        _ => Some(parsed_clause(Effect::unimplemented(
-            "next_turn_play_window",
-            text,
-        ))),
-    }
+        // CR 115.1: "that player" must be the grantee for the deadline and
+        // the permission to name the same player.
+        (
+            PlayWindowHead::UntilThatPlayersNextEndStep,
+            Effect::GrantCastingPermission {
+                permission:
+                    CastingPermission::PlayFromExile {
+                        duration: granted, ..
+                    },
+                grantee: crate::types::ability::PermissionGrantee::ParentTargetController,
+                ..
+            },
+        ) => {
+            *granted = duration;
+            true
+        }
+        _ => false,
+    };
+    Some(if accepted {
+        clause
+    } else {
+        parsed_clause(Effect::unimplemented("next_turn_play_window", text))
+    })
 }
 
-/// CR 611.2a: the "during your next turn, " head of a deferred play window.
-pub(crate) fn parse_next_turn_play_window_head(input: &str) -> OracleResult<'_, ()> {
-    value(
-        (),
-        (
-            tag("during your next turn"),
-            opt(tag(",")),
-            nom::character::complete::multispace1,
-        ),
+/// The head of a [`PlayWindowHead`] clause, with its comma and spacing.
+fn parse_play_window_head(input: &str) -> OracleResult<'_, PlayWindowHead> {
+    terminated(
+        alt((
+            value(
+                PlayWindowHead::DuringYourNextTurn,
+                tag("during your next turn"),
+            ),
+            value(
+                PlayWindowHead::UntilThatPlayersNextEndStep,
+                (
+                    tag("until that player"),
+                    alt((tag("'s"), tag("\u{2019}s"))),
+                    tag(" next end step"),
+                ),
+            ),
+        )),
+        (opt(tag(",")), nom::character::complete::multispace1),
     )
     .parse(input)
 }

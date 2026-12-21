@@ -5162,6 +5162,33 @@ impl Duration {
         }
     }
 
+    /// CR 115.1 + CR 611.2a: bind a deadline stated relative to the ability's
+    /// target player ("until that player's next end step", where "that player"
+    /// is the chosen target) to the player actually chosen, so a turn boundary
+    /// can key on it. A deadline naming any other player is left as stated.
+    pub fn bind_target_player(&mut self, id: PlayerId) {
+        match self {
+            Self::UntilNextTurnOf { player }
+            | Self::UntilEndOfNextTurnOf { player }
+            | Self::UntilNextStepOf { player, .. } => {
+                if matches!(player, PlayerScope::Target) {
+                    *player = PlayerScope::SpecificPlayer { id };
+                }
+            }
+            Self::UntilEndOfTurn
+            | Self::UntilEndOfCombat
+            | Self::UntilEndOfGrantedTurn { .. }
+            | Self::UntilHostLeavesPlay
+            | Self::WhileHostOnBattlefield
+            | Self::WhileControllingHost
+            | Self::ForAsLongAs { .. }
+            | Self::UntilSourceExilesAnotherCard
+            | Self::UntilOpponentBecomesMonarch
+            | Self::UntilEvent { .. }
+            | Self::Permanent => {}
+        }
+    }
+
     /// CR 611.2b: the source-state event that ends this duration before it can
     /// begin. "For as long as ~ remains tapped" (the source tapped as the
     /// activation cost) ends the moment the source untaps — if that happens

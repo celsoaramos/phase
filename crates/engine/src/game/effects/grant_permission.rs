@@ -31,16 +31,9 @@ pub(crate) fn resolve_grantee(
 ) -> Option<PlayerId> {
     match grantee {
         PermissionGrantee::AbilityController => Some(ability.controller),
-        PermissionGrantee::ParentTargetController => Some(
-            ability
-                .targets
-                .iter()
-                .find_map(|t| match t {
-                    TargetRef::Player(pid) => Some(*pid),
-                    TargetRef::Object(_) => None,
-                })
-                .unwrap_or(ability.controller),
-        ),
+        PermissionGrantee::ParentTargetController => {
+            Some(chosen_target_player(ability).unwrap_or(ability.controller))
+        }
         PermissionGrantee::ObjectOwner => Some(
             state
                 .objects
@@ -63,6 +56,14 @@ pub(crate) fn resolve_grantee(
             }
         }
     }
+}
+
+/// CR 115.1: the player chosen as this ability's player target, if any.
+fn chosen_target_player(ability: &ResolvedAbility) -> Option<PlayerId> {
+    ability.targets.iter().find_map(|t| match t {
+        TargetRef::Player(pid) => Some(*pid),
+        TargetRef::Object(_) => None,
+    })
 }
 
 /// Grant a CastingPermission to the target object (CR 604.6).
@@ -218,6 +219,14 @@ pub fn resolve(
             .objects
             .get(&obj_id)
             .is_some_and(|o| o.zone == crate::types::zones::Zone::Exile);
+        // CR 115.1 + CR 611.2a: "until that player's next end step" names the
+        // chosen target player; bind it before asking whether a turn boundary
+        // can end the window.
+        if let (Some(target_player), (Some(duration), _)) =
+            (chosen_target_player(ability), granted.lifetime_mut())
+        {
+            duration.bind_target_player(target_player);
+        }
         if let Some(d) = granted.lifetime().duration {
             debug_assert!(
                 crate::game::layers::casting_permission_duration_is_enforceable(d, exile_resident),

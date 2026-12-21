@@ -1,11 +1,11 @@
 //! Cobertura (MEC, bloco mec18): cartas da fila jogadas pelo motor.
 
 use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
-use engine::types::ability::{CastingPermission, PlayPermissionStart};
+use engine::types::ability::{CastingPermission, PlayPermissionStart, TargetRef};
 use engine::types::actions::GameAction;
 use engine::types::game_state::WaitingFor;
 use engine::types::identifiers::ObjectId;
-use engine::types::mana::ManaCost;
+use engine::types::mana::{ManaCost, ManaCostShard};
 use engine::types::phase::Phase;
 use engine::types::player::PlayerId;
 use engine::types::zones::Zone;
@@ -178,5 +178,139 @@ fn galvanic_relay_window_closes_after_that_turn() {
             .casting_permissions
             .is_empty(),
         "the expired grant is pruned"
+    );
+}
+
+const CASEY_AND_RAPH: &str = "When Casey & Raph enter, choose one or both. Each mode must target a different player.\n\u{2022} Target player exiles the top card of their library. Until that player's next end step, they may play that card without paying its mana cost.\n\u{2022} Target player creates two Treasure tokens.";
+
+/// Resolve Casey & Raph's enter trigger with `modes`, choosing `targets` for
+/// them in order.
+fn drive_casey_trigger(runner: &mut GameRunner, modes: &[usize], targets: &[PlayerId]) {
+    let mut next_target = targets.iter();
+    for _ in 0..60 {
+        match runner.state().waiting_for.clone() {
+            WaitingFor::Priority { .. } if runner.state().stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("pass");
+            }
+            WaitingFor::AbilityModeChoice { .. } => {
+                runner
+                    .act(GameAction::SelectModes {
+                        indices: modes.to_vec(),
+                    })
+                    .expect("choose Casey & Raph's modes");
+            }
+            WaitingFor::TriggerTargetSelection { .. } | WaitingFor::TargetSelection { .. } => {
+                let player = *next_target.next().expect("a target for each chosen mode");
+                runner
+                    .act(GameAction::ChooseTarget {
+                        target: Some(TargetRef::Player(player)),
+                    })
+                    .expect("choose a mode's target player");
+            }
+            other => panic!("unexpected state while resolving Casey & Raph: {other:?}"),
+        }
+    }
+    panic!("Casey & Raph's trigger never resolved");
+}
+
+/// P0 casts Casey & Raph; P1's top card is an instant costing {5}{U} that
+/// draws a card. Returns the runner (trigger on the stack) and that card.
+fn casey_setup() -> (GameRunner, ObjectId, ObjectId) {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let insight = sc
+        .add_spell_to_library_top(P1, "Costly Insight", true)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![ManaCostShard::Blue],
+            generic: 5,
+        })
+        .from_oracle_text("Draw a card.")
+        .id();
+    let casey = sc
+        .add_creature_to_hand_from_oracle(P0, "Casey & Raph, Hotheads", 4, 4, CASEY_AND_RAPH)
+        .with_mana_cost(free())
+        .id();
+    let mut runner = sc.build();
+    let card_id = runner.state().objects[&casey].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: casey,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("cast Casey & Raph");
+    (runner, casey, insight)
+}
+
+fn treasures(runner: &GameRunner, player: PlayerId) -> usize {
+    runner
+        .state()
+        .objects
+        .values()
+        .filter(|o| o.zone == Zone::Battlefield && o.controller == player && o.name == "Treasure")
+        .count()
+}
+
+/// CR 611.2a + CR 118.9 + CR 115.1: both modes, each at a different player.
+/// P1 exiles their top card and may play it for free until P1's next end
+/// step — on P0's turn (it is an instant) and on P1's own turn — while P0
+/// creates the two Treasures and cannot play P1's card.
+#[test]
+fn casey_and_raph_plays() {
+    let (mut runner, _casey, insight) = casey_setup();
+    drive_casey_trigger(&mut runner, &[0, 1], &[P1, P0]);
+    let state = runner.state();
+    assert_eq!(state.objects[&insight].zone, Zone::Exile);
+    assert_eq!(treasures(&runner, P0), 2, "P0 created two Treasures");
+    assert_eq!(treasures(&runner, P1), 0);
+
+    assert!(
+        !try_cast(&mut runner, insight),
+        "P0 is not the player who may play the card"
+    );
+    give_priority_to(&mut runner, P1);
+    let hand_before = runner.state().players[1].hand.len();
+    assert!(
+        try_cast(&mut runner, insight),
+        "P1 plays the exiled instant without paying {{5}}{{U}}"
+    );
+    assert_eq!(runner.state().objects[&insight].zone, Zone::Graveyard);
+    assert_eq!(runner.state().players[1].hand.len(), hand_before + 1);
+}
+
+/// CR 513.1 control: the window is "until that player's next end step" —
+/// P1's, not P0's. It survives P0's end step and is still open during P1's
+/// turn, then ends at P1's end step.
+#[test]
+fn casey_and_raph_window_ends_at_that_players_end_step() {
+    let (mut runner, _casey, insight) = casey_setup();
+    drive_casey_trigger(&mut runner, &[0], &[P1]);
+    assert_eq!(treasures(&runner, P0) + treasures(&runner, P1), 0);
+
+    pass_to_next_turn(&mut runner);
+    assert_eq!(runner.state().active_player, P1);
+    assert!(
+        !runner.state().objects[&insight]
+            .casting_permissions
+            .is_empty(),
+        "P0's end step is not P1's end step"
+    );
+
+    pass_to_next_turn(&mut runner);
+    assert_eq!(runner.state().active_player, P0);
+    assert!(
+        runner.state().objects[&insight]
+            .casting_permissions
+            .is_empty(),
+        "the permission ended at P1's end step"
+    );
+    give_priority_to(&mut runner, P1);
+    assert!(
+        !try_cast(&mut runner, insight),
+        "the window has closed"
     );
 }
