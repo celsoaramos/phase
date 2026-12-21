@@ -13341,6 +13341,98 @@ pub(super) fn try_parse_bidirectional_prevent(
     })
 }
 
+/// CR 601.2c + CR 609.7a + CR 615.1a: "prevent all [combat] damage ⟨count⟩
+/// target ⟨sources⟩ would deal [this turn]" — Soul Parry's "one or two target
+/// creatures", Serene Sunset's "X target creatures". One instance of the word
+/// "target" announces several different damage sources (CR 115.3), so the count lives on
+/// a `TargetOnly` declaration that the generic multi-target slot path owns, and
+/// the shield reads every chosen object through `ParentTarget`. Returns `None`
+/// for the uncounted form ("… damage target creature would deal"), which keeps
+/// the single-slot source contract in `parse_prevent_source_scope`.
+#[inline(never)]
+pub(super) fn try_parse_counted_source_prevent(text: &str) -> Option<ParsedEffectClause> {
+    let lower = text.to_lowercase();
+    let (rest, _) = tag::<_, _, OracleError<'_>>("prevent ")
+        .parse(lower.as_str())
+        .ok()?;
+    let (before_would_deal, after_would_deal) = split_once_on_lower(text, &lower, " would deal")?;
+    // CR 615.1a: only the "this turn" window may follow the source phrase.
+    all_consuming((
+        multispace0::<_, OracleError<'_>>,
+        opt(tag("this turn")),
+        opt(tag(".")),
+    ))
+    .parse(after_would_deal.to_lowercase().as_str())
+    .ok()?;
+    let region_lower = before_would_deal.to_lowercase();
+    let (_, after_damage) = split_once_on_lower(before_would_deal, &region_lower, "damage ")?;
+    let (at_article, spec) = strip_target_count_prefix(after_damage);
+    let spec = spec?;
+    let article_lower = at_article.to_lowercase();
+    let (descriptor_lower, _) = tag::<_, _, OracleError<'_>>("target ")
+        .parse(article_lower.as_str())
+        .ok()?;
+    let (source, remainder) =
+        parse_target(&at_article[at_article.len() - descriptor_lower.len()..]);
+    if !remainder.trim().is_empty() || matches!(source, TargetFilter::Any) {
+        return None;
+    }
+    let scope = if nom_primitives::scan_contains(rest, "combat damage") {
+        PreventionScope::CombatDamage
+    } else {
+        PreventionScope::AllDamage
+    };
+    let prevention_duration =
+        nom_primitives::scan_preceded(rest, parse_duration).map(|(_, d, _)| d);
+    let Some((amount, amount_dynamic)) = super::imperative::parse_prevention_amount(rest) else {
+        return Some(parsed_clause(Effect::unimplemented(
+            super::imperative::PREVENT_UNCONSUMED_QUANTITY_GAP,
+            text,
+        )));
+    };
+    // CR 609.7a + CR 608.2c: the sources are chosen as the spell is cast; the
+    // shield covers each chosen object that is still a legal target when the
+    // spell resolves (CR 608.2b), even after it changes zones.
+    let prevent = AbilityDefinition::new(
+        AbilityKind::Spell,
+        Effect::PreventDamage {
+            amount,
+            amount_dynamic,
+            target: TargetFilter::Any,
+            recipient_scope: EffectScope::Single,
+            scope,
+            damage_source_filter: Some(TargetFilter::ParentTarget),
+            prevention_duration,
+        },
+    );
+    let mut clause = parsed_clause(Effect::TargetOnly { target: source });
+    clause.multi_target = Some(spec);
+    clause.sub_ability = Some(Box::new(prevent));
+    Some(clause)
+}
+
+/// CR 601.2c + CR 115.3: the announced count in front of a declared target
+/// article — bounded ("one or two"), exact ("two", "X") or optional ("up to N",
+/// "any number of"). The remainder starts at the article, original case kept;
+/// the spec is `None` for an uncounted phrase.
+fn strip_target_count_prefix(text: &str) -> (&str, Option<MultiTargetSpec>) {
+    let lower = text.to_ascii_lowercase();
+    if let Ok((rest, spec)) = terminated(
+        parse_bounded_target_cardinality,
+        tag::<_, _, OracleError<'_>>(" "),
+    )
+    .parse(lower.as_str())
+    {
+        if followed_by_target_article(rest) {
+            return (&text[lower.len() - rest.len()..], Some(spec));
+        }
+    }
+    if let Some((count, rest)) = strip_exact_target_prefix(text) {
+        return (rest, Some(MultiTargetSpec::exact(count)));
+    }
+    strip_optional_target_prefix(text)
+}
+
 /// Thin wrapper around `try_parse_damage_with_remainder` for callers that don't
 /// need the remainder (e.g., `parse_cost_resource_ast`). The remainder is only
 /// safely discardable when it carries no compound connector — enforced below,

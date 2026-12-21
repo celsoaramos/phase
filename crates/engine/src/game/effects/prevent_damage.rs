@@ -134,9 +134,23 @@ pub(crate) fn resolve_source_filter(
         // half of a bidirectional Maze-of-Ith-class shield) captures the same
         // object the parent's own instruction selected, exactly like
         // ParentTargetSlot but without an explicit index. Issue #1094.
-        TargetFilter::ParentTarget => crate::game::effects::first_object_target(ability_targets)
-            .map(|id| TargetFilter::SpecificObject { id })
-            .unwrap_or(TargetFilter::None),
+        // CR 601.2c + CR 609.7a: a counted declaration ("one or two target
+        // creatures", Soul Parry) hands every chosen source down, so the shield
+        // pins each object target the parent selected.
+        TargetFilter::ParentTarget => {
+            let mut chosen: Vec<TargetFilter> = ability_targets
+                .iter()
+                .filter_map(|target| match target {
+                    TargetRef::Object(id) => Some(TargetFilter::SpecificObject { id: *id }),
+                    TargetRef::Player(_) => None,
+                })
+                .collect();
+            match chosen.len() {
+                0 => TargetFilter::None,
+                1 => chosen.remove(0),
+                _ => TargetFilter::Or { filters: chosen },
+            }
+        }
         _ => filter.clone(),
     }
 }

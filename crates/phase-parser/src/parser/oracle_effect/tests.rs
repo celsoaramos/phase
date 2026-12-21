@@ -101777,6 +101777,79 @@ fn prevent_dealt_by_bare_target_creature_is_a_continuous_source_shield() {
     );
 }
 
+/// CR 601.2c + CR 609.7a: a counted source phrase — bounded ("one or two",
+/// Soul Parry), exact X (Serene Sunset) or optional ("up to two") — declares
+/// its sources on a `TargetOnly` head that carries the count, and the shield
+/// reads every chosen source through `ParentTarget`. The uncounted phrase keeps
+/// the single-slot source contract.
+#[test]
+fn counted_source_prevention_declares_every_source_on_a_target_head() {
+    let x = QuantityExpr::Ref {
+        qty: QuantityRef::Variable {
+            name: "X".to_string(),
+        },
+    };
+    for (text, spec, scope) in [
+        (
+            "Prevent all damage one or two target creatures would deal this turn.",
+            MultiTargetSpec::fixed(1, 2),
+            PreventionScope::AllDamage,
+        ),
+        (
+            "Prevent all combat damage X target creatures would deal this turn.",
+            MultiTargetSpec::exact(x),
+            PreventionScope::CombatDamage,
+        ),
+        (
+            "Prevent all damage up to two target creatures would deal this turn.",
+            MultiTargetSpec::up_to(QuantityExpr::Fixed { value: 2 }),
+            PreventionScope::AllDamage,
+        ),
+    ] {
+        let def = parse_effect_chain(text, AbilityKind::Spell);
+        assert!(
+            matches!(&*def.effect, Effect::TargetOnly { target: TargetFilter::Typed(tf) }
+                if tf.type_filters == vec![TypeFilter::Creature]),
+            "{text}: expected a creature target head, got {:#?}",
+            def.effect
+        );
+        assert_eq!(def.multi_target.as_ref(), Some(&spec), "{text}");
+        let sub = def
+            .sub_ability
+            .as_deref()
+            .expect("the shield follows the head");
+        assert!(
+            matches!(
+                &*sub.effect,
+                Effect::PreventDamage {
+                    amount: PreventionAmount::All,
+                    target: TargetFilter::Any,
+                    scope: s,
+                    damage_source_filter: Some(TargetFilter::ParentTarget),
+                    ..
+                } if *s == scope
+            ),
+            "{text}: expected a ParentTarget source shield, got {:#?}",
+            sub.effect
+        );
+    }
+    let single = parse_effect_chain(
+        "Prevent all damage target creature would deal this turn.",
+        AbilityKind::Spell,
+    );
+    assert!(
+        matches!(
+            &*single.effect,
+            Effect::PreventDamage {
+                damage_source_filter: Some(TargetFilter::And { .. }),
+                ..
+            }
+        ),
+        "the uncounted phrase keeps the single-slot contract, got {:#?}",
+        single.effect
+    );
+}
+
 /// CR 615 + CR 609.7: through the full spell-line router, the "dealt by target
 /// creature" line stays a spell ability with its source-scoped shield. It must
 /// not fall through to the replacement priority, which reads it as a blanket

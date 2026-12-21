@@ -1,0 +1,222 @@
+//! Cobertura (MEC, bloco mec20): cartas da fila jogadas pelo motor.
+
+use engine::game::combat::AttackTarget;
+use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
+use engine::types::ability::TargetRef;
+use engine::types::actions::GameAction;
+use engine::types::game_state::WaitingFor;
+use engine::types::identifiers::ObjectId;
+use engine::types::mana::{ManaCost, ManaCostShard, ManaType, ManaUnit};
+use engine::types::phase::Phase;
+use engine::types::player::PlayerId;
+
+fn free() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![],
+        generic: 0,
+    }
+}
+
+fn give_mana(runner: &mut GameRunner, mana: &[ManaType]) {
+    let pool = &mut runner.state_mut().players[0].mana_pool;
+    for &m in mana {
+        pool.add(ManaUnit::new(m, ObjectId(0), false, vec![]));
+    }
+}
+
+/// Answer every prompt (X = `x`, choosing `targets` when asked) and pass
+/// priority until the stack is empty again.
+fn settle(runner: &mut GameRunner, targets: &[TargetRef], x: u32) {
+    for _ in 0..40 {
+        let state = runner.state();
+        let action = match &state.waiting_for {
+            WaitingFor::Priority { .. } if state.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::ChooseXValue { .. } => GameAction::ChooseX { value: x },
+            WaitingFor::TargetSelection { .. } => GameAction::SelectTargets {
+                targets: targets.to_vec(),
+            },
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("legal action");
+    }
+    panic!("the stack never emptied");
+}
+
+/// Cast `spell` for X = `x`, choosing `targets`, and let it resolve.
+fn cast_at(runner: &mut GameRunner, spell: ObjectId, targets: &[TargetRef], x: u32) {
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell is cast");
+    settle(runner, targets, x);
+}
+
+/// Attack P1 with `attackers` and play the turn out to the second main phase.
+fn attack_with(runner: &mut GameRunner, attackers: &[ObjectId]) {
+    for _ in 0..60 {
+        let state = runner.state();
+        if state.phase == Phase::PostCombatMain {
+            return;
+        }
+        let action = match &state.waiting_for {
+            WaitingFor::DeclareAttackers { .. } => GameAction::DeclareAttackers {
+                attacks: attackers
+                    .iter()
+                    .map(|&id| (id, AttackTarget::Player(P1)))
+                    .collect(),
+                bands: Vec::new(),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            other => engine::ai_support::legal_actions(state)
+                .first()
+                .cloned()
+                .unwrap_or_else(|| panic!("no action for {other:?}")),
+        };
+        runner.act(action).expect("combat action");
+    }
+    panic!("combat never ended");
+}
+
+fn life(runner: &GameRunner, player: PlayerId) -> i32 {
+    runner.state().players[player.0 as usize].life
+}
+
+fn objects(ids: &[ObjectId]) -> Vec<TargetRef> {
+    ids.iter().map(|&id| TargetRef::Object(id)).collect()
+}
+
+const PINGER: &str = "{T}: This creature deals 1 damage to any target.";
+
+struct PreventBoard {
+    runner: GameRunner,
+    spell: ObjectId,
+    /// P0's 2/2, 3/3 and 4/4 attackers.
+    attackers: [ObjectId; 3],
+    /// P0's 1/1 creature with "{T}: deal 1 damage to any target".
+    pinger: ObjectId,
+}
+
+/// P0 holds `oracle` as an instant costing `cost` and controls three vanilla
+/// attackers plus a pinger; P1 has no creatures and 20 life.
+fn prevent_board(name: &str, oracle: &str, cost: ManaCost) -> PreventBoard {
+    let mut sc = GameScenario::new();
+    sc.at_phase(Phase::PreCombatMain);
+    sc.with_library_top(P0, &["Filler A", "Filler B", "Filler C"]);
+    sc.with_library_top(P1, &["Filler D", "Filler E", "Filler F"]);
+    let attackers = [
+        sc.add_creature(P0, "Two Striker", 2, 2).id(),
+        sc.add_creature(P0, "Three Striker", 3, 3).id(),
+        sc.add_creature(P0, "Four Striker", 4, 4).id(),
+    ];
+    let pinger = sc
+        .add_creature(P0, "Ping Adept", 1, 1)
+        .from_oracle_text(PINGER)
+        .id();
+    let spell = sc
+        .add_spell_to_hand(P0, name, true)
+        .from_oracle_text(oracle)
+        .with_mana_cost(cost)
+        .id();
+    PreventBoard {
+        runner: sc.build(),
+        spell,
+        attackers,
+        pinger,
+    }
+}
+
+/// Tap the pinger to deal 1 damage to P1.
+fn ping_p1(runner: &mut GameRunner, pinger: ObjectId) {
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: pinger,
+            ability_index: 0,
+            payment_mode: Default::default(),
+        })
+        .expect("the pinger activates");
+    settle(runner, &[TargetRef::Player(P1)], 0);
+}
+
+// ---------------------------------------------------------------------------
+// Soul Parry — "Prevent all damage one or two target creatures would deal this turn."
+// ---------------------------------------------------------------------------
+
+const SOUL_PARRY: &str = "Prevent all damage one or two target creatures would deal this turn.";
+
+#[test]
+fn soul_parry_plays() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        pinger,
+    } = prevent_board("Soul Parry", SOUL_PARRY, free());
+    // CR 601.2c: two sources announced for the one instance of "target".
+    cast_at(&mut runner, spell, &objects(&[three, pinger]), 0);
+    // CR 615.1a: the pinger's noncombat damage is prevented too ("all damage").
+    ping_p1(&mut runner, pinger);
+    assert_eq!(life(&runner, P1), 20, "the chosen pinger deals no damage");
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(
+        life(&runner, P1),
+        14,
+        "only the unchosen 2/2 and 4/4 deal combat damage"
+    );
+}
+
+#[test]
+fn soul_parry_with_one_target_shields_only_that_creature() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        pinger,
+    } = prevent_board("Soul Parry", SOUL_PARRY, free());
+    cast_at(&mut runner, spell, &objects(&[four]), 0);
+    ping_p1(&mut runner, pinger);
+    assert_eq!(
+        life(&runner, P1),
+        19,
+        "an unchosen pinger still deals damage"
+    );
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(
+        life(&runner, P1),
+        14,
+        "the 2/2 and 3/3 connect, the 4/4 does not"
+    );
+}
+
+#[test]
+fn soul_parry_cannot_name_three_creatures() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        ..
+    } = prevent_board("Soul Parry", SOUL_PARRY, free());
+    let card_id = runner.state().objects[&spell].card_id;
+    runner
+        .act(GameAction::CastSpell {
+            object_id: spell,
+            card_id,
+            targets: Vec::new(),
+            payment_mode: Default::default(),
+        })
+        .expect("the spell is cast");
+    // CR 601.2c: "one or two" bounds the announcement at two sources.
+    assert!(runner
+        .act(GameAction::SelectTargets {
+            targets: objects(&[two, three, four]),
+        })
+        .is_err());
+}
