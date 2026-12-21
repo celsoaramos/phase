@@ -39602,10 +39602,11 @@ fn dance_of_the_dead_etb_lowers_to_reanimator_chain_tapped_4767() {
 /// Verbatim Necromancy Oracle text.
 const NECROMANCY_ORACLE: &str = "You may cast this spell as though it had flash. If you cast it any time a sorcery couldn't have been cast, the controller of the permanent it becomes sacrifices it at the beginning of the next cleanup step.\nWhen this enchantment enters, if it's on the battlefield, it becomes an Aura with \"enchant creature put onto the battlefield with Necromancy.\" Put target creature card from a graveyard onto the battlefield under your control and attach this enchantment to it. When this enchantment leaves the battlefield, that creature's controller sacrifices it.";
 
-/// CR 201.5a: the granted enchant restriction names Necromancy where the masker refuses the
-/// name, so the ETB line lowers to the granter residual rather than the reanimator chain.
+/// CR 201.5a: the granted enchant restriction names Necromancy itself (the object that becomes
+/// the Aura), so it reads as "this enchantment" and the ETB lowers to the reanimator chain
+/// instead of the granter residual (relato de 21/12/2026: Necromancy did nothing).
 #[test]
-fn necromancy_etb_lowers_to_the_granter_residual() {
+fn necromancy_etb_lowers_to_the_reanimator_chain() {
     let parsed = parse_oracle_text(
         NECROMANCY_ORACLE,
         "Necromancy",
@@ -39614,14 +39615,14 @@ fn necromancy_etb_lowers_to_the_granter_residual() {
         &[],
     );
     assert!(
-        !parsed.triggers.iter().any(|t| matches!(
+        parsed.triggers.iter().any(|t| matches!(
             t.execute.as_deref().map(|d| d.effect.as_ref()),
             Some(Effect::ChangeZone { .. })
         )),
         "{parsed:#?}"
     );
     assert!(
-        parsed.abilities.iter().any(|def| matches!(
+        !parsed.abilities.iter().any(|def| matches!(
             &*def.effect,
             Effect::Unimplemented { name, .. } if name == "granter_reference_unreached"
         )),
