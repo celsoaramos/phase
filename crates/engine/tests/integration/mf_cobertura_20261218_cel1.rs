@@ -14611,3 +14611,80 @@ fn happily_ever_after_wins_when_all_three_conditions_hold() {
 fn happily_ever_after_needs_six_card_types() {
     assert_eq!(happily_ever_after(false), None);
 }
+
+// ---------------------------------------------------------------------------
+// Shaman's Trance — "Other players can't play lands or cast spells from their
+// graveyards this turn. You may play lands and cast spells from other players'
+// graveyards this turn as though those cards were in your graveyard."
+// ---------------------------------------------------------------------------
+
+const SHAMANS_TRANCE: &str = "Other players can't play lands or cast spells from their graveyards this turn. You may play lands and cast spells from other players' graveyards this turn as though those cards were in your graveyard.";
+
+/// P0 na fase principal com Shaman's Trance (grátis) na mão, se `with_trance`.
+/// Cemitério de P1: um terreno e um feitiço; cemitério de P0: um terreno.
+/// Devolve (runner, terreno de P1, feitiço de P1, terreno de P0).
+fn shamans_trance(with_trance: bool) -> (GameRunner, ObjectId, ObjectId, ObjectId) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let foreign_land = s.add_land_to_graveyard(P1, "Ilha de P1").id();
+    let foreign_spell = s
+        .add_spell_to_graveyard(P1, "Feitiço de P1", false)
+        .with_mana_cost(free())
+        .id();
+    let own_land = s.add_land_to_graveyard(P0, "Ilha de P0").id();
+    let trance = with_trance.then(|| {
+        s.add_spell_to_hand_from_oracle(P0, "Shaman's Trance", true, SHAMANS_TRANCE)
+            .with_mana_cost(free())
+            .id()
+    });
+    let mut runner = s.build();
+    if let Some(trance) = trance {
+        assert!(try_cast(&mut runner, trance), "conjura Shaman's Trance");
+        resolve_stack(&mut runner);
+    }
+    (runner, foreign_land, foreign_spell, own_land)
+}
+
+fn try_play_land(runner: &mut GameRunner, land: ObjectId) -> bool {
+    let card_id = runner.state().objects[&land].card_id;
+    runner
+        .act(GameAction::PlayLand {
+            object_id: land,
+            card_id,
+        })
+        .is_ok()
+}
+
+/// CR 601.3 + CR 404.1: depois do Trance, P0 joga o terreno e conjura o feitiço
+/// que estão no cemitério de P1.
+#[test]
+fn shamans_trance_plays_a_land_and_casts_a_spell_from_another_graveyard() {
+    let (mut runner, foreign_land, foreign_spell, _) = shamans_trance(true);
+    assert!(
+        try_play_land(&mut runner, foreign_land),
+        "joga o terreno do cemitério de P1"
+    );
+    let land = &runner.state().objects[&foreign_land];
+    assert_eq!(land.zone, Zone::Battlefield);
+    assert_eq!(land.controller, P0);
+    assert!(
+        try_cast(&mut runner, foreign_spell),
+        "conjura o feitiço de P1"
+    );
+    resolve_stack(&mut runner);
+    assert_eq!(runner.state().objects[&foreign_spell].zone, Zone::Graveyard);
+    assert!(runner.state().players[1].graveyard.contains(&foreign_spell));
+}
+
+/// Controle: o Trance não abre o próprio cemitério de P0 ("other players'"), e
+/// sem o Trance o cemitério de P1 continua fechado.
+#[test]
+fn shamans_trance_does_not_open_the_casters_own_graveyard() {
+    let (mut runner, _, _, own_land) = shamans_trance(true);
+    assert!(!try_play_land(&mut runner, own_land));
+    assert_eq!(runner.state().objects[&own_land].zone, Zone::Graveyard);
+
+    let (mut runner, foreign_land, foreign_spell, _) = shamans_trance(false);
+    assert!(!try_play_land(&mut runner, foreign_land));
+    assert!(!try_cast(&mut runner, foreign_spell));
+}
