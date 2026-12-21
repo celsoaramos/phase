@@ -12823,3 +12823,67 @@ fn mighty_servant_crewed_by_exactly_two_draws_two_on_combat_damage() {
 fn mighty_servant_crewed_by_one_creature_draws_nothing() {
     assert_eq!(mighty_servant(&[4]), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Hypergenesis — Sorcery (sem custo de mana)
+// Suspend 3—{1}{G}{G}
+// Starting with you, each player may put an artifact, creature, enchantment,
+// or land card from their hand onto the battlefield. Repeat this process until
+// no one puts a card onto the battlefield.
+// ---------------------------------------------------------------------------
+
+const HYPERGENESIS: &str = "Suspend 3—{1}{G}{G}\nStarting with you, each player may put an artifact, creature, enchantment, or land card from their hand onto the battlefield. Repeat this process until no one puts a card onto the battlefield.";
+
+/// P0 tem dois "Urso" na mão e P1 uma "Ilha". P1 sempre aceita; P0 aceita se
+/// `p0_accepts`. Devolve (Ursos de P0 no campo, Ilha de P1 no campo).
+fn hypergenesis(p0_accepts: bool) -> (usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let spell = s
+        .add_spell_to_hand_from_oracle(P0, "Hypergenesis", false, HYPERGENESIS)
+        .with_mana_cost(free())
+        .id();
+    let bears: Vec<ObjectId> = (0..2)
+        .map(|_| s.add_creature_to_hand(P0, "Urso", 2, 2).id())
+        .collect();
+    let island = s.add_land_to_hand(P1, "Ilha").id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, spell), "Hypergenesis é conjurada");
+    for _ in 0..80 {
+        let st = runner.state();
+        let action = match &st.waiting_for {
+            WaitingFor::Priority { .. } if st.stack.is_empty() => break,
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            WaitingFor::OptionalEffectChoice { player, .. } => GameAction::DecideOptionalEffect {
+                accept: *player == P1 || p0_accepts,
+            },
+            WaitingFor::EffectZoneChoice { cards, .. } => GameAction::SelectCards {
+                cards: cards.iter().take(1).copied().collect(),
+            },
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("há uma ação legal"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    let on_battlefield = |id: &ObjectId| runner.state().battlefield.contains(id);
+    (
+        bears.iter().filter(|id| on_battlefield(id)).count(),
+        on_battlefield(&island),
+    )
+}
+
+/// CR 608.2c: enquanto alguém baixa um card, a rodada se repete — os dois Ursos
+/// (um por rodada) e a Ilha entram.
+#[test]
+fn hypergenesis_repeats_while_someone_puts_a_card() {
+    assert_eq!(hypergenesis(true), (2, true));
+}
+
+/// Controle: P0 recusa sempre; P1 baixa a Ilha na primeira rodada e a segunda
+/// rodada, sem ninguém baixando, encerra o processo.
+#[test]
+fn hypergenesis_stops_when_no_one_puts_a_card() {
+    assert_eq!(hypergenesis(false), (0, true));
+}

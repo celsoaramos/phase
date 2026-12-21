@@ -54806,6 +54806,29 @@ fn try_parse_repeat_until_stop_conditions(
     lower: &str,
 ) -> Option<crate::types::ability::RepeatContinuation> {
     let trimmed = lower.trim().trim_end_matches('.');
+    // CR 608.2c: "Repeat this process until no one puts a card onto the
+    // battlefield" (Eureka, Hypergenesis) — the round of "each player may put
+    // … onto the battlefield" is followed again while any player put a card
+    // onto the battlefield this round, read from the round's zone-change
+    // ledger.
+    if (
+        tag::<_, _, OracleError<'_>>("repeat this process until no one puts "),
+        alt((tag("a card"), tag("a permanent card"))),
+        tag(" onto the battlefield"),
+        eof,
+    )
+        .parse(trimmed)
+        .is_ok()
+    {
+        return Some(crate::types::ability::RepeatContinuation::WhileCondition {
+            condition: Box::new(AbilityCondition::ZoneChangedThisWay {
+                filter: TargetFilter::Any,
+                destination: Some(Zone::Battlefield),
+                arrival_controller: None,
+            }),
+            max_iterations: None,
+        });
+    }
     let (rest, first) = preceded(
         tag("repeat this process until "),
         parse_repeat_stop_predicate,
