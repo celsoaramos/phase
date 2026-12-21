@@ -3003,7 +3003,46 @@ fn parse_revealed_card_gate_suffix<'a>(
 /// CR 608.2c: Shared body for `"[non]<type> card[...suffix]"` gates after the
 /// `"it's a/an "` or `"if it's a/an "` prefix. Returns the condition and the
 /// unconsumed remainder (effect body for leading-if forms).
+///
+/// CR 608.2c: an affirmative gate may name a DISJUNCTION of whole card
+/// descriptions, each with its own article and property suffix — "if it's a
+/// land card or a creature card with mana value less than or equal to the
+/// number of loyalty counters on ~" (Nissa, Steward of Elements). The suffix
+/// binds only to its own disjunct, so each side is a full gate and the pair
+/// folds into `AbilityCondition::Or`. Without this the first disjunct ended the
+/// gate and the "or a creature card …" tail fell into the effect body as an
+/// unrecognized clause. A negated head ("if it's a nonland card or …") is not
+/// read this way: the printed scope of the "non" over the second disjunct is
+/// ambiguous, so it keeps its single-gate reading.
+#[inline(never)]
 fn parse_its_a_card_type_gate_body<'a>(
+    rest: &'a str,
+    negated: bool,
+    ctx: &mut ParseContext,
+) -> Option<(AbilityCondition, &'a str)> {
+    let (first, after_first) = parse_its_a_card_type_gate_single(rest, negated, ctx)?;
+    if negated {
+        return Some((first, after_first));
+    }
+    let Ok((after_or, _)) =
+        alt((tag::<_, _, OracleError<'_>>(" or a "), tag(" or an "))).parse(after_first)
+    else {
+        return Some((first, after_first));
+    };
+    match parse_its_a_card_type_gate_body(after_or, false, ctx) {
+        Some((second, after_second)) => {
+            let mut conditions = vec![first];
+            match second {
+                AbilityCondition::Or { conditions: nested } => conditions.extend(nested),
+                other => conditions.push(other),
+            }
+            Some((AbilityCondition::Or { conditions }, after_second))
+        }
+        None => Some((first, after_first)),
+    }
+}
+
+fn parse_its_a_card_type_gate_single<'a>(
     rest: &'a str,
     negated: bool,
     ctx: &mut ParseContext,

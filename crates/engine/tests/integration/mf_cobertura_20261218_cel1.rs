@@ -15411,3 +15411,75 @@ fn cragganwick_cremator_damages_the_chosen_player_by_the_discarded_power() {
 fn cragganwick_cremator_discarding_a_land_deals_no_damage() {
     assert_eq!(cragganwick(false), 20);
 }
+
+const NISSA_STEWARD: &str = "[+2]: Scry 2.\n[0]: Look at the top card of your library. If it's a land card or a creature card with mana value less than or equal to the number of loyalty counters on Nissa, you may put that card onto the battlefield.\n[−6]: Untap up to two target lands you control. They become 5/5 Elemental creatures with flying and haste until end of turn. They're still lands.";
+
+/// What the top card of P0's library is when Nissa's [0] resolves.
+enum NissaTop {
+    Land,
+    Creature { mana_value: u32 },
+}
+
+/// Activates the [0] of Nissa, Steward of Elements (4 loyalty) with `top` on P0's
+/// library and accepts the "you may". Returns (the top card's zone, Nissa's loyalty).
+fn nissa_zero(top: NissaTop) -> (Zone, Option<u32>) {
+    use engine::types::ability::AbilityCost;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let nissa = s
+        .add_planeswalker_from_oracle(P0, "Nissa, Steward of Elements", "Nissa", 4, NISSA_STEWARD)
+        .as_planeswalker_with_loyalty("Nissa", 4)
+        .id();
+    s.with_library_top(P0, &["Fundo"]);
+    let card = match top {
+        NissaTop::Land => s.add_land_to_library_top(P0, "Floresta").id(),
+        NissaTop::Creature { mana_value } => s
+            .add_creature_to_library_top(P0, "Fera", 3, 3)
+            .with_mana_cost(ManaCost::Cost {
+                shards: vec![],
+                generic: mana_value,
+            })
+            .id(),
+    };
+    let mut runner = s.build();
+    let index = runner.state().objects[&nissa]
+        .abilities
+        .iter()
+        .position(|a| matches!(a.cost, Some(AbilityCost::Loyalty { amount: 0 })))
+        .expect("[0]");
+    runner
+        .act(GameAction::ActivateAbility {
+            source_id: nissa,
+            ability_index: index,
+            payment_mode: Default::default(),
+        })
+        .expect("ativa o [0]");
+    drive_preferring(&mut runner, card);
+    let st = runner.state();
+    (st.objects[&card].zone, st.objects[&nissa].loyalty)
+}
+
+/// CR 608.2c: the gate is "a land card OR a creature card with mana value ≤ Nissa's
+/// loyalty" — a 4-mana-value creature with 4 loyalty counters on Nissa qualifies.
+#[test]
+fn nissa_steward_zero_puts_a_creature_within_her_loyalty_onto_the_battlefield() {
+    assert_eq!(
+        nissa_zero(NissaTop::Creature { mana_value: 4 }),
+        (Zone::Battlefield, Some(4))
+    );
+}
+
+/// CR 608.2c: the land disjunct carries no mana-value limit.
+#[test]
+fn nissa_steward_zero_puts_a_land_onto_the_battlefield() {
+    assert_eq!(nissa_zero(NissaTop::Land), (Zone::Battlefield, Some(4)));
+}
+
+/// Controle: a creature whose mana value exceeds her loyalty stays on top.
+#[test]
+fn nissa_steward_zero_leaves_a_creature_above_her_loyalty_in_the_library() {
+    assert_eq!(
+        nissa_zero(NissaTop::Creature { mana_value: 5 }),
+        (Zone::Library, Some(4))
+    );
+}
