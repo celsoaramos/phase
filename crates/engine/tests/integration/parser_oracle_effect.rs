@@ -579,7 +579,6 @@ fn repeat_directive_wire_shapes_round_trip() {
 #[test]
 fn prevention_target_role_gaps_survive_top_level_fallback() {
     let fixtures: &[(&str, &str, &[&str], &[&str])] = &[
-        ("Serene Sunset", "Prevent all combat damage X target creatures would deal this turn.", &["Instant"], &[]),
         ("Stonewise Fortifier", "{4}{W}: Prevent all damage that would be dealt to this creature by target creature this turn.", &["Creature"], &["Human", "Wizard"]),
         ("Terrifying Presence", "Prevent all combat damage that would be dealt by creatures other than target creature this turn.", &["Instant"], &[]),
         ("Wojek Apothecary", "Radiance — {T}: Prevent the next 1 damage that would be dealt to target creature and each other creature that shares a color with it this turn.", &["Creature"], &["Human", "Cleric"]),

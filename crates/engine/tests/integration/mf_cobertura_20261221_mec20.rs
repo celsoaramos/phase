@@ -220,3 +220,59 @@ fn soul_parry_cannot_name_three_creatures() {
         })
         .is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Serene Sunset — "Prevent all combat damage X target creatures would deal this turn."
+// ---------------------------------------------------------------------------
+
+const SERENE_SUNSET: &str = "Prevent all combat damage X target creatures would deal this turn.";
+
+fn x_cost() -> ManaCost {
+    ManaCost::Cost {
+        shards: vec![ManaCostShard::X],
+        generic: 0,
+    }
+}
+
+#[test]
+fn serene_sunset_plays() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        pinger,
+    } = prevent_board("Serene Sunset", SERENE_SUNSET, x_cost());
+    give_mana(&mut runner, &[ManaType::Colorless; 3]);
+    // CR 107.3a + CR 601.2c: X = 3 announces exactly three target creatures.
+    cast_at(&mut runner, spell, &objects(&[three, four, pinger]), 3);
+    // CR 615.1a: only combat damage is prevented, so the pinger still hits.
+    ping_p1(&mut runner, pinger);
+    assert_eq!(life(&runner, P1), 19, "noncombat damage is not prevented");
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(life(&runner, P1), 17, "only the unchosen 2/2 connects");
+}
+
+#[test]
+fn serene_sunset_for_x_one_shields_one_attacker() {
+    let PreventBoard {
+        mut runner,
+        spell,
+        attackers: [two, three, four],
+        ..
+    } = prevent_board("Serene Sunset", SERENE_SUNSET, x_cost());
+    give_mana(&mut runner, &[ManaType::Colorless; 1]);
+    cast_at(&mut runner, spell, &objects(&[two]), 1);
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(life(&runner, P1), 13, "the 3/3 and 4/4 connect");
+}
+
+#[test]
+fn unprevented_attack_deals_full_damage() {
+    let PreventBoard {
+        mut runner,
+        attackers: [two, three, four],
+        ..
+    } = prevent_board("Serene Sunset", SERENE_SUNSET, x_cost());
+    attack_with(&mut runner, &[two, three, four]);
+    assert_eq!(life(&runner, P1), 11);
+}
