@@ -26,11 +26,11 @@ use crate::types::ability::{
     filter_recipient_read, quantity_ref_object_scope_read, AbilityCondition, AbilityCost,
     AbilityDefinition, AggregateFunction, BasicLandType, CardTypeSetSource, CastManaObjectScope,
     CastManaSpentMetric, CastPermissionConstraint, CastingPermission, CombatHistoryScope,
-    ContinuousModification, ControllerRef, CountScope, DamageChannel, Duration, Effect, FilterProp,
-    ModalSelectionCondition, ModalSelectionConstraint, NameStickerSet, ObjectProperty, ObjectScope,
-    ObjectScopeRead, ParsedCondition, PlayerFilter, PlayerScope, PossessionAxis, QuantityExpr,
-    QuantityRef, RecipientRead, RepeatContinuation, ResolvedAbility, RoundingMode,
-    SpellCastingOption, StaticCondition, StaticDefinition, SubtypeExclusion,
+    ContinuousModification, ControllerRef, CountScope, CrewRelation, DamageChannel, Duration,
+    Effect, FilterProp, ModalSelectionCondition, ModalSelectionConstraint, NameStickerSet,
+    ObjectProperty, ObjectScope, ObjectScopeRead, ParsedCondition, PlayerFilter, PlayerScope,
+    PossessionAxis, QuantityExpr, QuantityRef, RecipientRead, RepeatContinuation, ResolvedAbility,
+    RoundingMode, SpellCastingOption, StaticCondition, StaticDefinition, SubtypeExclusion,
     TargetDamageSourceBinding, TargetFilter, TargetRef, ThisWayCause, TrackedAnaphorSource,
     TriggerCondition, TriggerDefinition, TurnJournalKind, TurnWindow, TypeFilter, TypedFilter,
     ZoneRef,
@@ -2695,9 +2695,12 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::PropertyAggregate(_)
         | QuantityRef::ControlledByEachPlayer { .. }
         | QuantityRef::TargetZoneCardCount { .. }
@@ -2734,6 +2737,7 @@ fn quantity_ref_uses_unspent_mana(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::BattlefieldEntriesThisTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
@@ -3065,9 +3069,12 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -3095,6 +3102,7 @@ fn quantity_ref_uses_object_count(qty: &QuantityRef) -> bool {
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -3358,6 +3366,10 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::SelfManaValue => CharacteristicKinds::MANA_COST,
         // CR 730.2: the merge structure is not a characteristic.
         QuantityRef::TimesMutated => CharacteristicKinds::EMPTY,
+        QuantityRef::CrewHistoryCount { .. } => CharacteristicKinds::EMPTY,
+        // CR 702.82b + CR 400.7: the devour records are sacrifice-time
+        // snapshots, so no live characteristic is read.
+        QuantityRef::Devoured { .. } => CharacteristicKinds::EMPTY,
         // CR 202.3 + CR 115.1: mana value of the object chosen for this ref's own
         // target slot, whose candidates are `filter`.
         QuantityRef::TargetObjectManaValue { filter } => CharacteristicKinds::MANA_COST
@@ -3368,6 +3380,8 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         QuantityRef::ObjectNameWordCount { .. } => CharacteristicKinds::NAME_TEXT,
         // CR 205.4a + CR 205.2a + CR 205.3: supertypes + card types + subtypes.
         QuantityRef::ObjectTypelineComponentCount { .. } => CharacteristicKinds::CARD_TYPES,
+        // CR 702.45a + CR 702.164b: the N values of the object's keyword abilities.
+        QuantityRef::KeywordMagnitude { .. } => CharacteristicKinds::ABILITIES,
         // CR 122.1f + CR 109.4: reads the controller of the parent target.
         QuantityRef::TargetControllerCounter { .. } => CharacteristicKinds::CONTROLLER,
         // CR 400.7 + CR 613.1b: look-back attachment snapshot, optionally scoped
@@ -3434,6 +3448,7 @@ fn quantity_ref_characteristic_reads(qty: &QuantityRef, depth: u32) -> Character
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -3711,9 +3726,12 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
+        | QuantityRef::Devoured { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::CardsExiledBySource { .. }
         | QuantityRef::DeployedBossCount
@@ -3741,6 +3759,7 @@ fn entered_object_perturbs_quantity_ref(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -6447,6 +6466,19 @@ fn resolve_ref(
         QuantityRef::ObjectTypelineComponentCount { scope } => {
             resolve_object_typeline_component_count(state, *scope, ctx, targets, ability)
         }
+        // CR 702.45a + CR 702.164b: sum the N of every instance of the keyword
+        // the scoped object has, read from its current keyword list (layer 6
+        // has applied before a layer 7c boost reads it).
+        QuantityRef::KeywordMagnitude { keyword, scope } => {
+            object_for_scope(state, *scope, ctx, targets).map_or(0, |object| {
+                let total: u32 = object
+                    .keywords
+                    .iter()
+                    .filter_map(|instance| keyword.magnitude_of(instance))
+                    .sum();
+                i32::try_from(total).unwrap_or(i32::MAX)
+            })
+        }
         QuantityRef::ManaSymbolsInManaCost { scope, color } => {
             resolve_mana_symbols_in_mana_cost(state, *scope, *color, ctx, targets, ability)
         }
@@ -6472,6 +6504,71 @@ fn resolve_ref(
             source_object_for_context(state, ctx.source, ctx.trigger_source.as_ref())
                 .map(|object| times_mutated(state, object))
                 .unwrap_or(0)
+        }
+        // CR 702.122b + CR 702.122c + CR 400.7: the crew ledger pairs each payer
+        // with the Vehicle it crewed, both by exact incarnation, so counting the
+        // other end of the source's pairs includes a crewer that has since left
+        // the battlefield. The source is the triggered ability's exact source,
+        // else the resolving ability's own, else the live object.
+        QuantityRef::CrewHistoryCount { relation } => {
+            let source = ctx
+                .trigger_source
+                .as_ref()
+                .map(|context| context.identity.reference)
+                .or_else(|| {
+                    ability
+                        .filter(|ability| ability.source_id == ctx.source)
+                        .and_then(|ability| ability.source_ref(state))
+                })
+                .or_else(|| {
+                    state
+                        .objects
+                        .get(&ctx.source)
+                        .map(ObjectIncarnationRef::from_object)
+                });
+            source.map_or(0, |source| {
+                let count = state
+                    .crew_history_this_turn
+                    .iter()
+                    .filter(|pair| match relation {
+                        CrewRelation::CrewedSource => pair.vehicle == source,
+                        CrewRelation::CrewedBySource => pair.crewer == source,
+                    })
+                    .count();
+                i32::try_from(count).unwrap_or(i32::MAX)
+            })
+        }
+        // CR 702.82b + CR 400.7: "<quality> it devoured" counts the source's
+        // devour records — the sacrifice-time snapshot of each permanent it
+        // sacrificed to its devour ability as it entered — matching `filter`
+        // as those permanents last existed on the battlefield, so a devoured
+        // token or a since-changed card counts by what it was. The records live
+        // on the source; a triggered ability whose source has since left reads
+        // the trigger-time snapshot of it instead.
+        QuantityRef::Devoured { ref filter } => {
+            let records = match ctx.trigger_source.as_ref() {
+                Some(context) if !context.identity.reference.is_current(state) => {
+                    context.lki.chosen_attributes.as_slice()
+                }
+                _ => state
+                    .objects
+                    .get(&ctx.source)
+                    .map_or(&[][..], |object| object.chosen_attributes.as_slice()),
+            };
+            usize_to_i32_saturating(
+                records
+                    .iter()
+                    .filter(|attribute| {
+                        matches!(
+                            attribute,
+                            crate::types::ability::ChosenAttribute::Devoured(record)
+                                if matches_target_filter_on_zone_change_record(
+                                    state, record, filter, &filter_ctx,
+                                )
+                        )
+                    })
+                    .count(),
+            )
         }
         // Aggregate over objects matching `filter` in its zone; id population
         // delegated to `object_count_matching_ids` (single source of truth for
@@ -7603,6 +7700,17 @@ fn resolve_ref(
             ability,
             |p| u32_to_i32_saturating(p.cards_drawn_last_turn),
         ),
+        // CR 500.1 + CR 502.3: the scoped player's value as the turn began,
+        // read from the snapshot latched at turn start.
+        QuantityRef::TurnStartSnapshot { player, value } => resolve_per_player_history_scalar(
+            state,
+            player,
+            controller,
+            ctx,
+            targets,
+            ability,
+            |p| turn_start_value(p, *value),
+        ),
         // CR 601.2i + CR 603.4: Spells cast by opponents since the previous
         // turn ended, scoped via PlayerScope. Reads the per-player window
         // counter bumped on every finalized cast.
@@ -7620,7 +7728,17 @@ fn resolve_ref(
         // CR 403.3 + CR 608.2h + CR 608.2i: Battlefield entries this turn for the
         // scoped player. CR 608.2i is the look-back exception that makes a
         // departed permanent still count.
-        QuantityRef::BattlefieldEntriesThisTurn { player, ref filter } => {
+        // CR 500.1: `window` picks this turn's journal or the one latched when the
+        // previous turn ended ("entered ... last turn").
+        QuantityRef::BattlefieldEntriesThisTurn {
+            player,
+            ref filter,
+            window,
+        } => {
+            let ledger = match window {
+                TurnWindow::ThisTurn => &state.battlefield_entries_this_turn,
+                TurnWindow::LastTurn => state.battlefield_entries_last_turn.as_ref(),
+            };
             resolve_per_player_scalar(
                 state,
                 player,
@@ -7630,8 +7748,7 @@ fn resolve_ref(
                 ability,
                 |scoped_player| {
                     usize_to_i32_saturating(
-                        state
-                            .battlefield_entries_this_turn
+                        ledger
                             .iter()
                             .filter(|record| {
                                 record.controller == scoped_player.id
@@ -9286,6 +9403,20 @@ fn battlefield_departure_counter_context(
 ///      continuation fallbacks (e.g. "discard up to N, then draw that
 ///      many"; "dealt excess damage this way, add that much {R}").
 ///   6. `None` — undetermined.
+/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
+pub(crate) fn turn_start_value(
+    player: &crate::types::player::Player,
+    value: crate::types::ability::TurnStartValue,
+) -> i32 {
+    use crate::types::ability::TurnStartValue;
+    let record = player.turn_start;
+    match value {
+        TurnStartValue::LifeTotal => record.life,
+        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
+        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
+    }
+}
+
 fn event_context_amount(
     state: &GameState,
     ctx: &QuantityContext,
@@ -14760,6 +14891,7 @@ mod tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: recipient.clone(),
                 filter: other(),
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::Intensity {
                 scope: ObjectScope::Recipient,
@@ -14957,6 +15089,7 @@ mod tests {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: other(),
+                window: TurnWindow::ThisTurn,
             },
             QuantityRef::SpellsCast {
                 scope: CountScope::Controller,
@@ -15295,6 +15428,7 @@ mod tests {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: filter.clone(),
+                    window: TurnWindow::ThisTurn,
                 },
                 1,
             ),

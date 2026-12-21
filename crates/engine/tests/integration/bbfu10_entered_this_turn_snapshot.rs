@@ -26,6 +26,7 @@ use engine::game::scenario::{GameRunner, GameScenario, P0, P1};
 use engine::game::scenario_db::GameScenarioDbExt;
 use engine::game::zones::move_to_zone;
 use engine::parser::parse_oracle_text;
+use engine::types::ability::TurnWindow;
 use engine::types::ability::{
     AbilityDefinition, ActivationRestriction, Comparator, ControllerRef, Effect, FilterProp,
     ParsedCondition, PlayerScope, QuantityExpr, QuantityRef, TargetFilter, TypeFilter, TypedFilter,
@@ -236,6 +237,7 @@ fn ledger_typed(type_filters: Vec<TypeFilter>, properties: Vec<FilterProp>) -> Q
                 controller: None,
                 properties,
             }),
+            window: TurnWindow::ThisTurn,
         },
     }
 }
@@ -363,6 +365,7 @@ fn bbfu10_cloudspire_or_filter_counts_mount_and_vehicle() {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Or { ref filters },
+                window: TurnWindow::ThisTurn,
             },
     } = count
     else {
@@ -923,6 +926,7 @@ fn assert_lilypad_condition_shape(req: &[ActivationRestriction]) {
             QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Or { filters },
+                window: TurnWindow::ThisTurn,
             },
     } = lhs
     else {

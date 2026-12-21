@@ -478,8 +478,15 @@ pub(crate) fn parse_subject_continuous_static(text: &str) -> Option<StaticDefini
     // CR 613.4c / CR 611.3a: Route "for each" and "as long as" predicates through
     // parse_continuous_gets_has which handles dynamic P/T and condition splitting.
     let pred_lower = predicate.to_lowercase();
+    // CR 611.3a: a trailing " if <condition>" gate outside a quoted granted
+    // ability ("~ has flying and trample if it devoured a creature" — Hellkite
+    // Hatchling) is peeled by the same authority. The lenient modification
+    // reader below would otherwise keep the first keyword and drop both the
+    // rest of the list and the gate.
+    let pred_tp = TextPair::new(predicate, &pred_lower);
     if nom_primitives::scan_contains(&pred_lower, "for each")
         || nom_primitives::scan_contains(&pred_lower, "as long as")
+        || pred_tp.split_around_outside_quotes(" if ").is_some()
     {
         return parse_continuous_gets_has(predicate, affected, text, printed_subject(&tp));
     }
@@ -1220,6 +1227,28 @@ pub(crate) fn parse_continuous_gets_has(
         }
     }
 
+    // CR 611.3a: a trailing " if <condition>" gate reads like the " as long as "
+    // form above: the modification applies while the condition holds (Hellkite
+    // Hatchling: "has flying and trample if it devoured a creature"). Peeled only
+    // outside a quoted granted ability and only when the condition parses typed,
+    // so an "if" that belongs to the modification's own text stays with it.
+    if let Some((before_cond, after_cond)) = tp.split_around_outside_quotes(" if ") {
+        let condition_text = after_cond.original.trim().trim_end_matches('.');
+        if let Some(condition) =
+            parse_affected_scoped_static_condition(condition_text, Some(&affected), subject)
+        {
+            if let Some(mut def) = parse_continuous_gets_has(
+                before_cond.original,
+                affected.clone(),
+                description,
+                subject,
+            ) {
+                def.condition = Some(condition);
+                return Some(def);
+            }
+        }
+    }
+
     // CR 613.4c: Handle repeated dynamic pump terms — "gets +N/+M for each X and
     // +P/+Q for each Y" (Eidolon of Countless Battles) — where each term scales
     // by its own count. Either term may also use "for every". Try this before the single-count path so the second
@@ -1793,10 +1822,10 @@ pub(crate) fn parse_base_pt_dynamic(
     match (p, t) {
         (BasePtSide::Fixed { .. }, BasePtSide::Fixed { .. }) => None,
         (p_side, t_side) => {
-            let x_ref = resolve_base_pt_x_ref(where_x_expression)?;
+            let x_expr = resolve_base_pt_x_expr(where_x_expression)?;
             Some((
-                base_pt_side_to_expr(p_side, &x_ref),
-                base_pt_side_to_expr(t_side, &x_ref),
+                base_pt_side_to_expr(p_side, &x_expr),
+                base_pt_side_to_expr(t_side, &x_expr),
             ))
         }
     }

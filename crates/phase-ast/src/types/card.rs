@@ -8,7 +8,7 @@ use super::ability::{
 };
 use super::card_type::CardType;
 use super::confirmed_misparse::MisparseClass;
-use super::format::{DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
+use super::format::{ColorIdentityExemption, DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
 use super::keywords::Keyword;
 use super::mana::{ManaColor, ManaCost};
 use super::oracle_diagnostic::OracleDiagnostic;
@@ -342,6 +342,13 @@ pub struct CardFace {
     /// serialized card data byte-identical for the corpus.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pregame_color_choice: Option<PregameColorChoice>,
+    /// CR 903.4 + CR 903.5c: the cards this commander lets its deck include
+    /// regardless of color identity (the Rulebreaker sentence). Stamped from the
+    /// face's own Oracle text by the card-data build and read only by deck
+    /// validation. `None` for every other face, keeping serialized card data
+    /// byte-identical for the corpus.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_identity_exemption: Option<ColorIdentityExemption>,
     /// CR 717.1: Lit-up roll numbers for Attraction card variants (d6 values 1–6).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attraction_lights: Vec<u8>,

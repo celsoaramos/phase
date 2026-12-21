@@ -3709,6 +3709,18 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_object_scope(scope));
             acc
         }
+        QuantityRef::KeywordMagnitude { scope, .. } => {
+            let mut acc = Axes {
+                event: false,
+                sibling: SiblingReads::scoped(scope, CharacteristicKinds::ABILITIES, mode),
+                projected: false,
+                source_counters: false,
+                history: HistoryReads::NONE,
+                that_player: false,
+            };
+            acc = acc.or(scan_object_scope(scope));
+            acc
+        }
         QuantityRef::ManaSymbolsInManaCost { scope, .. } => {
             let mut acc = Axes {
                 event: false,
@@ -3723,6 +3735,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
         }
         QuantityRef::SelfManaValue => Axes::NONE,
         QuantityRef::TimesMutated => Axes::NONE,
+        QuantityRef::CrewHistoryCount { .. } | QuantityRef::Devoured { .. } => Axes::NONE,
         QuantityRef::PropertyAggregate(aggregate) => {
             scan_property_aggregate_source(aggregate.source(), mode)
         }
@@ -4041,7 +4054,8 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::CardsDrawnLastTurn { player } => {
+        QuantityRef::CardsDrawnLastTurn { player }
+        | QuantityRef::TurnStartSnapshot { player, .. } => {
             let mut acc = Axes {
                 event: false,
                 sibling: SiblingReads::None,
@@ -4065,7 +4079,7 @@ fn scan_quantity_ref(x: &QuantityRef, mode: ScanMode) -> Axes<'_> {
             acc = acc.or(scan_player_scope(player));
             acc
         }
-        QuantityRef::BattlefieldEntriesThisTurn { player, filter } => {
+        QuantityRef::BattlefieldEntriesThisTurn { player, filter, .. } => {
             // CR 732.2a: axis-2 self-assertion. `record_battlefield_entry`
             // (game/restrictions.rs) APPENDS to `battlefield_entries_this_turn` on every
             // battlefield entry, so this tally is a board-derived AGGREGATE that a
@@ -6001,6 +6015,8 @@ fn scan_trigger_condition(x: &TriggerCondition, mode: ScanMode) -> Axes<'_> {
         // mirroring `WasStartingPlayer { controller }`'s delegation to
         // `scan_controller_ref`.
         TriggerCondition::IsMonarch { player } => scan_player_scope(player),
+        // CR 500.1: the turn-start monarch latch reads no axis of its own.
+        TriggerCondition::WasMonarchAtTurnStart { player } => scan_player_scope(player),
         // CR 122.1f: the poison predicate reads the player's poison total,
         // which `project_out_resources` erases, so it is a projected read.
         TriggerCondition::IsPoisoned { player } => scan_player_scope(player).or(Axes {
@@ -6814,6 +6830,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: goad is a candidate-local designation read; it scans no
         // board/object axis.
         | FilterProp::Goaded
@@ -6828,6 +6845,7 @@ fn scan_filter_prop(x: &FilterProp, mode: ScanMode) -> Axes<'_> {
         | FilterProp::ControlledContinuouslySinceTurnBegan
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::FaceDown
         | FilterProp::Transformed
@@ -9497,6 +9515,7 @@ fn static_mode_axes(static_mode: &StaticMode, mode: ScanMode) -> Axes<'_> {
         | StaticMode::ModifyActivationLimit { .. }
         | StaticMode::ActivateAsInstant { .. }
         | StaticMode::CantGainLife
+        | StaticMode::CantBecomeMonarch
         | StaticMode::CantLoseLife
         | StaticMode::CantSetSchemeInMotion
         | StaticMode::MustAttack
@@ -14489,6 +14508,7 @@ mod tests {
         let ledger = ability_def_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
             player: PlayerScope::Controller,
             filter: creature_filter(),
+            window: TurnWindow::ThisTurn,
         });
         let live = ability_def_with_amount(QuantityRef::EnteredThisTurn {
             filter: TargetFilter::Typed(TypedFilter {
@@ -14539,6 +14559,7 @@ mod tests {
                 &ability_with_amount(QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: creature_filter(),
+                    window: TurnWindow::ThisTurn
                 }),
                 ScanMode::LoopFirewall,
             )

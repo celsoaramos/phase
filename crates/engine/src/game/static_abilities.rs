@@ -115,6 +115,8 @@ pub fn build_static_registry() -> HashMap<StaticMode, StaticAbilityHandler> {
     // Note: ReduceAbilityCost runtime checks are in game/keywords.rs::apply_ability_cost_reduction().
     registry.insert(StaticMode::CantGainLife, handle_rule_mod);
     registry.insert(StaticMode::CantLoseLife, handle_rule_mod);
+    // CR 725.1 + CR 101.2: read by `player_has_cant_become_monarch`.
+    registry.insert(StaticMode::CantBecomeMonarch, handle_rule_mod);
     registry.insert(StaticMode::UnspentManaLossCausesLifeLoss, handle_rule_mod);
     registry.insert(StaticMode::WinFirstCoinFlipSetEachTurn, handle_rule_mod);
     // CR 120.6 + CR 704.5g + CR 613.11: rule modification read at query time by
@@ -1673,9 +1675,10 @@ fn cant_win_active_for(state: &GameState, player_id: PlayerId) -> bool {
     ) || transient_grants_static_mode_to_player(state, player_id, &StaticMode::CantWinTheGame)
 }
 
-/// Single-player check shared by `player_has_cant_gain_life` and
-/// `player_has_cant_lose_life`: does `player_id` itself (battlefield permanent
-/// or spell-applied transient effect) have an active static of `mode`?
+/// Single-player check shared by `player_has_cant_gain_life`,
+/// `player_has_cant_lose_life` and `player_has_cant_become_monarch`: does
+/// `player_id` itself (battlefield permanent or spell-applied transient effect)
+/// have an active static of `mode`?
 fn life_lock_active_for(state: &GameState, player_id: PlayerId, mode: StaticMode) -> bool {
     check_static_ability(
         state,
@@ -1705,6 +1708,13 @@ pub fn player_has_cant_gain_life(state: &GameState, player_id: PlayerId) -> bool
             && super::players::teammates(state, player_id)
                 .into_iter()
                 .any(|teammate| life_lock_active_for(state, teammate, StaticMode::CantGainLife)))
+}
+
+/// CR 725.1 + CR 101.2: whether `player_id` can't become the monarch (Jared
+/// Carthalion, True Heir). An instruction to become the monarch does nothing
+/// for such a player, and the CR 725.4 succession skips them.
+pub fn player_has_cant_become_monarch(state: &GameState, player_id: PlayerId) -> bool {
+    life_lock_active_for(state, player_id, StaticMode::CantBecomeMonarch)
 }
 
 /// CR 119.8 + CR 810.9h: Check if a player has active `CantLoseLife`

@@ -437,14 +437,13 @@ pub fn resolve(
         .prevention_shield(amount)
         .description("Prevent damage".to_string());
 
-    // CR 615.1a + CR 615.3 + CR 614.1a: A one-shot "the next time [target
-    // creature] would deal damage this turn, prevent that damage" shield (Awe
-    // Strike) is recognized by its EXACT source-filter shape — the shared
-    // `is_oneshot_target_source_prevent_shape` predicate (the single authority,
-    // also consumed by the parser-side bare-rider gate in assembly.rs). Only
-    // this shape is one-shot: Dromoka's Command's source-scoped shield
-    // (`Typed(instant|sorcery)` leaf) is a duration-bound continuous
-    // `Prevention { All }` that must keep re-firing, so it does NOT match here.
+    // CR 615.8: a "the next time [target creature] would deal damage this
+    // turn, prevent that damage" shield (Awe Strike) prevents only the next
+    // damage instance from that source. The parser marks it with the typed
+    // `PreventionAmount::NextInstance`; every other source-scoped shield
+    // ("prevent all combat damage that would be dealt by target creature this
+    // turn" — Horn of Deafening; Dromoka's Command) is a continuous
+    // `Prevention { All }` that keeps applying for its whole window.
     //
     // NOTE: on the `source_scoped_prevent` path `target` is never a declared
     // target (CR 115.10a) — the only target slot is hosted by the
@@ -452,9 +451,7 @@ pub fn resolve(
     // SCOPE (CR 120.1): `Any` = no recipient scope (Awe Strike); `Player` /
     // `Controller` ("to one or more players" / "to you" — Ria Ivor) lower to
     // `damage_target_filter` via `untargeted_damage_filter` below.
-    let oneshot_source_shape = effect_source_filter
-        .as_ref()
-        .is_some_and(crate::types::ability::is_oneshot_target_source_prevent_shape);
+    let oneshot_source_shape = amount == PreventionAmount::NextInstance;
     if oneshot_source_shape {
         // CR 615.3: the single opportunity is bounded by the "the next time"
         // qualifier — consumed on apply; CR 514.2: expires at cleanup.

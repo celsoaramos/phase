@@ -25,9 +25,9 @@ use super::oracle_effect::{
 };
 use super::oracle_ir::ast::{parsed_clause, ParsedEffectClause};
 use super::oracle_ir::context::{
-    ConditionObjectAntecedent, DeclaredSlotRegistry, DemonstrativeObjectPin, ObjectPronounRole,
-    ParseContext, RelativeOpponent, ResolvedChainRoot, TriggerConditionObjects,
-    TriggerConditionScope, TriggerZoneChangeProvenance,
+    BareCardAggregateBinding, ConditionObjectAntecedent, DeclaredSlotRegistry,
+    DemonstrativeObjectPin, ObjectPronounRole, ParseContext, RelativeOpponent, ResolvedChainRoot,
+    TriggerConditionObjects, TriggerConditionScope, TriggerZoneChangeProvenance,
 };
 use super::oracle_ir::doc::PrintedTriggerIndex;
 use super::oracle_ir::effect_chain::{
@@ -2605,6 +2605,14 @@ pub(crate) fn parse_trigger_line_with_index_ir(
             &if_condition,
         ),
         in_trigger: true,
+        // Fork (MagicFinder) — CR 603.2c + CR 608.2c: a batched card-move
+        // trigger ("whenever one or more cards …") publishes its batch as the
+        // referent of a later bare "those cards" in its body.
+        trigger_batch_card_aggregate: (partial_def.batched
+            && condition == TriggerMode::ChangesZoneAll)
+            .then_some(BareCardAggregateBinding::ChainSet(
+                crate::types::ability::TrackedAnaphorSource::TriggeringBatch,
+            )),
         // CR 603.10a + CR 608.2h: retain the phrase proof used by existing
         // body readers. Bare return comparands require agreement across all
         // limbs of the parsed head.
@@ -2778,18 +2786,6 @@ pub(crate) fn parse_trigger_line_with_index_ir(
                 &effect_for_parse,
                 AbilityKind::Spell,
                 consequence,
-                None,
-                effect_ctx.actor.clone(),
-                effect_ctx.in_trigger,
-            )))
-        } else if parse_monarch_turn_began_condition(effect_for_parse_lower.as_str()).is_some() {
-            Some(TriggerBody::EffectChain(EffectChainIr::single_clause(
-                &effect_for_parse,
-                AbilityKind::Spell,
-                parsed_clause(Effect::unimplemented(
-                    "Unsupported monarch turn-began condition",
-                    &effect_for_parse,
-                )),
                 None,
                 effect_ctx.actor.clone(),
                 effect_ctx.in_trigger,
@@ -3190,6 +3186,32 @@ fn trigger_depends_on_departure_attachment_relation(def: &TriggerDefinition) -> 
             .valid_card
             .as_ref()
             .is_some_and(filter_uses_departure_attachment_prop)
+}
+
+/// CR 603.10a: whether any instruction of the chain reads objects through an
+/// attachment relation (`FilterProp::AttachedTo`), which for a departed object
+/// no longer exists on the battlefield.
+fn chain_reads_live_attachment_relation(ability: &AbilityDefinition) -> bool {
+    std::iter::successors(Some(ability), |node| node.sub_ability.as_deref()).any(|node| {
+        // The attachment operand of an attach instruction is read through a
+        // filter of its own, beside the effect's slot filters.
+        let attachment = match node.effect.as_ref() {
+            Effect::Attach { attachment, .. } => Some(attachment),
+            _ => None,
+        };
+        super::oracle_effect::effect_slot_filters(&node.effect)
+            .chain(attachment)
+            .any(|filter| {
+                crate::types::ability::filter_grammar_any(filter, &|grammar| {
+                    matches!(
+                        grammar,
+                        crate::types::ability::FilterGrammarNode::Prop(
+                            FilterProp::AttachedTo { .. }
+                        )
+                    )
+                })
+            })
+    })
 }
 
 fn filter_uses_departure_attachment_prop(filter: &TargetFilter) -> bool {
@@ -3830,13 +3852,20 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     if let Some(ability) = execute.as_deref_mut() {
         ability.illegal_targets_disposition = modifiers.illegal_targets_disposition;
     }
-    // CR 603.10a: a leaves-the-battlefield trigger whose subject filter needs the
-    // departure attachment relation ("whenever an equipped/enchanted creature
-    // dies") is not supported end to end — the record captures the relation, but
-    // the death trigger does not queue it, so the instruction would silently do
-    // nothing. Mark the clause with the generic unsupported effect (never a
-    // card-name special case) so coverage reports the honest gap.
-    if trigger_depends_on_departure_attachment_relation(&def) {
+    // CR 603.10a + CR 704.5n: a leaves-the-battlefield trigger whose subject
+    // filter needs the departure attachment relation ("whenever an
+    // equipped/enchanted creature dies") matches on the departure record's
+    // attachment snapshot, so a body that never reads that relation ("draw a
+    // card", or a count over the snapshot) is supported. A body that reads the
+    // live relation to the departed object ("attach all Equipment attached to
+    // that creature") would find nothing — the SBAs have already unattached
+    // those permanents — so it is marked with the generic unsupported effect
+    // (never a card-name special case) and coverage reports the honest gap.
+    if trigger_depends_on_departure_attachment_relation(&def)
+        && execute
+            .as_deref()
+            .is_some_and(chain_reads_live_attachment_relation)
+    {
         execute = Some(Box::new(AbilityDefinition::new(
             AbilityKind::Spell,
             Effect::unimplemented(
@@ -3985,7 +4014,12 @@ pub(crate) fn lower_trigger_ir_with_provenance(
     // spell-cast scope remap and the attack "that player" rebind above), so the
     // bound quantity is the finished condition's own quantity, never a
     // pre-remap copy of it.
-    if let Some(gate_qty) = def.condition.as_ref().and_then(positive_count_gate_qty) {
+    if let Some(gate_qty) = def
+        .condition
+        .as_ref()
+        .and_then(positive_count_gate_qty)
+        .or_else(|| zone_change_subject_counter_qty(&def))
+    {
         if let Some(execute) = def.execute.as_deref_mut() {
             rebind_event_context_amount_counts_in_ability(execute, &gate_qty);
         }
@@ -4930,6 +4964,52 @@ fn rebind_event_context_amount_target_counts(def: &mut AbilityDefinition, gate_q
     if let Some(sub) = def.sub_ability.as_deref_mut() {
         rebind_event_context_amount_target_counts(sub, gate_qty);
     }
+}
+
+/// CR 122.1: is the "one or more" at `offset` the count of an object's counter
+/// threshold ("with one or more counters on it")? Only the counter spec
+/// qualifies: "you attack with one or more Elves" stays a batch quantifier.
+fn is_counter_threshold_at(text: &str, offset: usize) -> bool {
+    let before = &text[..offset];
+    ["with ", "without "].into_iter().any(|lead| {
+        before.strip_suffix(lead).is_some_and(|head| {
+            crate::parser::oracle_target::parse_counter_suffix(&text[head.len()..]).is_some()
+        })
+    })
+}
+
+/// CR 603.10a + CR 122.1 + CR 608.2c: a single-object zone-change trigger whose
+/// subject carries a positive counter threshold ("Whenever a creature you control
+/// with one or more counters on it dies, exile that many cards", Shadow Urchin)
+/// names those counters as the antecedent of the body's "that many" — read from
+/// the event object as it last existed, like the past-tense `HadCounters` gate.
+/// A zone change carries no amount of its own, so nothing else competes for the
+/// anaphor; batched triggers count objects instead and are left alone.
+fn zone_change_subject_counter_qty(def: &TriggerDefinition) -> Option<QuantityRef> {
+    if def.mode != TriggerMode::ChangesZone || def.batched {
+        return None;
+    }
+    let Some(TargetFilter::Typed(subject)) = def.valid_card.as_ref() else {
+        return None;
+    };
+    let mut gates = subject.properties.iter().filter_map(|prop| match prop {
+        FilterProp::Counters {
+            counters,
+            comparator: Comparator::GE,
+            count: QuantityExpr::Fixed { value },
+        } if *value >= 1 => Some(QuantityRef::CountersOn {
+            scope: ObjectScope::EventSource,
+            counter_type: match counters {
+                crate::types::counter::CounterMatch::Any => None,
+                crate::types::counter::CounterMatch::OfType(counter_type) => {
+                    Some(counter_type.clone())
+                }
+            },
+        }),
+        _ => None,
+    });
+    let gate = gates.next()?;
+    gates.next().is_none().then_some(gate)
 }
 
 fn positive_count_gate_qty(condition: &TriggerCondition) -> Option<QuantityRef> {
@@ -10149,6 +10229,70 @@ fn extract_if_condition_with_card_name(
         );
     }
 
+    // CR 702.122c + CR 603.4: "if it was crewed by exactly N creatures" counts
+    // the creatures tapped to pay the crew cost whose resolution is the
+    // triggering crew event (Mighty Servant of Leuk-o). The event amount of a
+    // `VehicleCrewed` event is that crewer count, so the guard reads the event
+    // it triggered on, on trigger and again on resolution.
+    let crewed_by_count = map(
+        delimited(
+            tag("if it was crewed by "),
+            alt((
+                map(
+                    preceded(tag("exactly "), nom_primitives::parse_number),
+                    |n| (Comparator::EQ, n),
+                ),
+                map(parse_ge_threshold, |n| (Comparator::GE, n)),
+            )),
+            (alt((tag(" creatures"), tag(" creature"))), peek(tag(", "))),
+        ),
+        |(comparator, n)| TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            comparator,
+            rhs: QuantityExpr::Fixed {
+                value: i32::try_from(n).unwrap_or(i32::MAX),
+            },
+        },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = crewed_by_count {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
+    // CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+    // began" (Knights of the Black Rose) reads the designation latched as the
+    // turn began, not the live one — the triggering event itself (an opponent
+    // becoming the monarch) has already moved the live designation.
+    let monarch_at_turn_start: OracleResult<'_, TriggerCondition> = map(
+        delimited(
+            tag("if "),
+            alt((
+                value(PlayerScope::Controller, tag("you were")),
+                value(PlayerScope::ScopedPlayer, tag("that player was")),
+            )),
+            (
+                tag(" the monarch as "),
+                alt((tag("the turn began"), tag("this turn began"))),
+                peek(tag(", ")),
+            ),
+        ),
+        |player| TriggerCondition::WasMonarchAtTurnStart { player },
+    )
+    .parse(&lower[leading_if_start..]);
+    if let Ok((rest, condition)) = monarch_at_turn_start {
+        let consumed = lower.len() - leading_if_start - rest.len();
+        return IfExtraction::hoisted(
+            strip_condition_clause(text, leading_if_start, consumed),
+            condition,
+        );
+    }
+
     // CR 603.4: Only a true intervening-if is hoisted to the trigger-level condition.
     // A trigger-level `if` is one that IMMEDIATELY follows the trigger condition
     // clause ("When X, if Y, Z"). When the `if` is introduced by "then"
@@ -11977,6 +12121,33 @@ fn parse_dying_object_pt_comparison_condition<'a>(
     let (rest, _) = tag("its ").parse(fragment)?;
     let (rest, stat) = parse_pt_stat_word(rest)?;
     let (rest, _) = tag(" was ").parse(rest)?;
+    if stat == PtStat::Power {
+        if let Ok((rest, comparator)) = parse_dying_power_vs_base_power_tail(rest) {
+            // CR 603.10a + CR 208.1 + CR 613.4b: "if its power was different
+            // from its base power" (Jason Bright, Glowing Prophet) compares two
+            // characteristics of the SAME dying object, both read from its
+            // last-known information: current power against the layer-7b base
+            // power. `EventSource` is the dying event object, and its P/T read
+            // prefers the battlefield snapshot over the graveyard card.
+            return Ok((
+                rest,
+                TriggerCondition::QuantityComparison {
+                    lhs: QuantityExpr::Ref {
+                        qty: QuantityRef::Power {
+                            scope: ObjectScope::EventSource,
+                            target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                        },
+                    },
+                    comparator,
+                    rhs: QuantityExpr::Ref {
+                        qty: QuantityRef::BasePower {
+                            scope: ObjectScope::EventSource,
+                        },
+                    },
+                },
+            ));
+        }
+    }
     let (rest, (comparator, threshold)) = parse_dying_pt_comparison_tail(rest)?;
     Ok((
         rest,
@@ -11990,6 +12161,22 @@ fn parse_dying_object_pt_comparison_condition<'a>(
             false,
         ),
     ))
+}
+
+/// CR 208.1 + CR 613.4b: the comparison of a dying object's power against its
+/// own base power — "different from" / "greater than" / "less than" / "equal to"
+/// followed by "its base power".
+fn parse_dying_power_vs_base_power_tail(input: &str) -> OracleResult<'_, Comparator> {
+    terminated(
+        alt((
+            value(Comparator::NE, tag("different from ")),
+            value(Comparator::GT, tag("greater than ")),
+            value(Comparator::LT, tag("less than ")),
+            value(Comparator::EQ, tag("equal to ")),
+        )),
+        tag("its base power"),
+    )
+    .parse(input)
 }
 
 /// CR 208.1 + CR 107.1: Comparison tail against a LITERAL integer threshold, for
@@ -16446,7 +16633,17 @@ fn parse_trigger_condition_inner(
     // CR 603.2c: Detect "one or more" quantifier for batched trigger semantics.
     // Scan the full subject text (not just the start) because compound subjects like
     // "~ and/or one or more other creatures" place "one or more" after the first branch.
-    let is_batched = scan_contains(after_keyword, "one or more ");
+    //
+    // CR 122.1: a "with one or more counters on it" property threshold
+    // (Shadow Urchin: "a creature you control with one or more counters on it
+    // dies") counts counters on ONE object, so it is not a batch quantifier —
+    // the event still fires once per dying creature.
+    let is_batched = nom_primitives::scan_last_valid_at_word_boundaries_with_offset(
+        after_keyword,
+        |i| tag("one or more ").parse(i),
+        |offset| !is_counter_threshold_at(after_keyword, offset),
+    )
+    .is_some();
 
     // Snapshot diagnostics before subject parsing — if the trigger ends up as Unknown,
     // the subject diagnostic is redundant (the coverage system already tracks Unknown triggers).
@@ -21670,6 +21867,17 @@ fn parse_loses_game_actor(input: &str) -> OracleResult<'_, Option<TargetFilter>>
             tag("an opponent "),
         ),
         value((Some(TargetFilter::Player), true), tag("a player ")),
+        // CR 102.1 + CR 104.3: "another player" is every player but you
+        // (Sengir, the Dark Baron) — teammates included, so not `Opponent`.
+        value(
+            (
+                Some(TargetFilter::Not {
+                    filter: Box::new(TargetFilter::Controller),
+                }),
+                true,
+            ),
+            tag("another player "),
+        ),
         // CR 303.4b: "enchanted player" is the player this Aura is attached to.
         value(
             (Some(TargetFilter::AttachedTo), true),
@@ -24538,6 +24746,32 @@ fn try_parse_phase_trigger(lower: &str) -> Option<(TriggerMode, TriggerDefinitio
         {
             def.constraint = Some(TriggerConstraint::OnlyDuringYourTurn);
         }
+        return Some((TriggerMode::Phase, def));
+    }
+
+    // CR 513.1a: the pre-errata "at end of turn" trigger condition means "at
+    // the beginning of the end step"; "at the end of your turn" (Fruitcake
+    // Elemental) is the same moment restricted to its controller's turn.
+    if let Ok(("", constraint)) = alt((
+        value(None, tag::<_, _, OracleError<'_>>("at end of turn")),
+        preceded(
+            tag("at the end of "),
+            alt((
+                value(
+                    Some(TriggerConstraint::OnlyDuringYourTurn),
+                    tag("your turn"),
+                ),
+                value(None, tag("each turn")),
+                value(None, tag("the turn")),
+            )),
+        ),
+    ))
+    .parse(lower)
+    {
+        let mut def = make_base();
+        def.mode = TriggerMode::Phase;
+        def.phase = Some(Phase::End);
+        def.constraint = constraint;
         return Some((TriggerMode::Phase, def));
     }
 
@@ -30048,14 +30282,6 @@ fn parse_venture_into_dungeon_trigger(lower: &str) -> Option<&str> {
         .parse(after_prefix)
         .ok()?;
     Some(after_venture)
-}
-
-fn parse_monarch_turn_began_condition(lower: &str) -> Option<&str> {
-    let (after_condition, _) =
-        tag::<_, _, OracleError<'_>>("if you were the monarch as the turn began,")
-            .parse(lower)
-            .ok()?;
-    Some(after_condition)
 }
 
 /// CR 700.13: "Whenever [subject] commits a crime" — scoped crime trigger parser.

@@ -1008,6 +1008,10 @@ pub(crate) fn pregame_in_progress(state: &GameState) -> bool {
 
 /// All players have kept. Start the game properly.
 fn finish_mulligans(state: &mut GameState, events: &mut Vec<GameEvent>) -> WaitingFor {
+    // CR 103.5 + CR 500.1: the opening hands are now kept, so turn 1's
+    // turn-start snapshot is re-latched with them (the one taken at game setup
+    // predates the draw).
+    super::turns::latch_turn_start_snapshot(state);
     queue_begin_game_abilities(state);
     state.resolving_begin_game_abilities = true;
     resume_begin_game_abilities(state, events)

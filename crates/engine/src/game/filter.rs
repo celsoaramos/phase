@@ -385,6 +385,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
@@ -400,6 +401,7 @@ fn filter_prop_uses_object_population(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -1066,6 +1068,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::InAnyZone { .. }
         | FilterProp::WasDealtDamageThisTurn
         | FilterProp::DealtDamageThisTurn { .. }
@@ -1073,6 +1076,7 @@ fn filter_prop_characteristic_reads_at(
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::HasSingleTarget
         | FilterProp::Modal
@@ -1329,6 +1333,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
         | FilterProp::PowerExceedsBase
@@ -1344,6 +1349,7 @@ fn entered_object_perturbs_filter_prop(
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -3421,6 +3427,7 @@ fn filter_prop_contains_input(
             | FilterProp::Suspected
             | FilterProp::Prepared
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::Goaded
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
@@ -3437,6 +3444,7 @@ fn filter_prop_contains_input(
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -3679,6 +3687,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::CountersOnObjects { filter, .. }
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::BattlefieldEntriesThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
@@ -3825,9 +3834,11 @@ fn quantity_ref_contains_input(
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -3855,6 +3866,7 @@ fn quantity_ref_contains_input(
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -4223,6 +4235,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -4244,6 +4257,7 @@ fn declared_group_controller(prop: &mut FilterProp) -> Option<&mut ControllerRef
         | FilterProp::ZoneChangedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -4827,6 +4841,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::ToughnessGTPower
         | FilterProp::PowerEqualsToughness
@@ -4847,6 +4862,7 @@ fn absent_search_property_truth(prop: &FilterProp) -> Option<bool> {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -7609,6 +7625,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::NotSupertype { .. }
         | FilterProp::Suspected
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         | FilterProp::Goaded
         | FilterProp::Prepared
         | FilterProp::ToughnessGTPower
@@ -7629,6 +7646,7 @@ fn record_property_threshold_reads_candidate(prop: &FilterProp) -> bool {
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         | FilterProp::CountersPutOnThisTurn { .. }
         | FilterProp::FaceDown
@@ -10948,6 +10966,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::NotSupertype { .. }
             | FilterProp::Suspected
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::Goaded
             | FilterProp::Prepared
             | FilterProp::InTrackedSet { .. }
@@ -10966,6 +10985,7 @@ pub(super) fn filter_reads_pt(filter: &TargetFilter) -> bool {
             | FilterProp::AttackedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown
@@ -11545,6 +11565,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::Suspected
         | FilterProp::Prepared
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: a spell on the stack carries no goad designation. Fail closed.
         | FilterProp::Goaded
         // CR 700.9: Modified requires on-battlefield attachments/counters,
@@ -11567,6 +11588,7 @@ fn spell_record_matches_property(record: &SpellCastRecord, prop: &FilterProp) ->
         | FilterProp::AttackedThisTurn { .. }
         | FilterProp::BlockedThisTurn
         | FilterProp::FoughtThisTurn
+        | FilterProp::TurnedFaceUpThisTurn
         | FilterProp::AttackedOrBlockedThisTurn
         // CR 122.6: A spell on the stack hasn't received counters as a
         // permanent — fail closed against the spell-cast snapshot.
@@ -13834,6 +13856,10 @@ fn matches_filter_prop(
         FilterProp::Prepared => obj.prepared.is_some(),
         // CR 702.112b: Match permanents with the renowned designation.
         FilterProp::Renowned => obj.is_renowned,
+        // CR 701.54a + CR 701.54b: the permanent is its controller's Ring-bearer.
+        FilterProp::IsRingBearer => {
+            crate::game::effects::ring::ring_bearer_for(state, obj.controller) == Some(obj.id)
+        }
         // CR 701.15b/c: a creature is goaded iff at least one player has goaded it.
         FilterProp::Goaded => !combat::goading_players_for_creature(state, obj.id).is_empty(),
         // CR 700.9: A permanent is modified if it has one or more counters on
@@ -14037,6 +14063,8 @@ fn matches_filter_prop(
         FilterProp::FoughtThisTurn => state
             .creatures_fought_this_turn
             .contains(&ObjectIncarnationRef::from_object(obj)),
+        // CR 708.8 + CR 400.7: turned face up during this turn, as this object.
+        FilterProp::TurnedFaceUpThisTurn => obj.turned_face_up_turn == Some(state.turn_number),
         // CR 508.1a + CR 509.1a: Creature attacked or blocked this turn.
         FilterProp::AttackedOrBlockedThisTurn => {
             state.creatures_attacked_this_turn.contains(&object_id)
@@ -14367,6 +14395,14 @@ fn zone_change_record_matches_property(
         // CR 303.4: Requires live target context; zone-change snapshots cannot
         // prove attachment legality against a referenced target.
         FilterProp::CanEnchant { .. } => false,
+        // CR 903.3: the commander designation is an attribute of the card, not
+        // a characteristic of the object, and the card keeps it across zones;
+        // the record's card answers it even after it left the battlefield
+        // ("the sacrificed permanent was a commander" — Tevesh Szat).
+        FilterProp::IsCommander => state
+            .objects
+            .get(&record.object_id)
+            .is_some_and(|card| card.is_commander),
         FilterProp::CouldBeTargetedByTriggeringSpell => false,
         // CR 205.4a: Supertype membership as of the zone change.
         FilterProp::HasSupertype { value } => record.supertypes.contains(value),
@@ -14823,6 +14859,9 @@ fn zone_change_record_matches_property(
             .trigger_source_context()
             .map(|context| context.identity.reference)
             .is_some_and(|candidate| state.creatures_fought_this_turn.contains(&candidate)),
+        // CR 708.8 + CR 608.2h: a zone-change record keeps no face-up history, so
+        // it fails closed rather than guess.
+        FilterProp::TurnedFaceUpThisTurn => false,
         // CR 508.1a + CR 509.1a + CR 608.2h: disjunction of the two ledgers above.
         FilterProp::AttackedOrBlockedThisTurn => {
             state
@@ -14946,6 +14985,7 @@ fn zone_change_record_matches_property(
         // ZoneChangeRecord first.
         | FilterProp::PrepareSpell
         | FilterProp::Renowned
+        | FilterProp::IsRingBearer
         // CR 701.15b/c: goad is not snapshotted onto the zone-change record
         // (unlike Suspected's `record.is_suspected`). Fail closed.
         | FilterProp::Goaded
@@ -14982,13 +15022,8 @@ fn zone_change_record_matches_property(
         // CR 113.1 + CR 113.3: Zone-change records do not snapshot all
         // ability lists, so "no abilities" cannot be proven here.
         | FilterProp::HasNoAbilities
-        // CR 903.3d + CR 903.3: Commander designation is preserved across zones,
-        // but zone-change records do not carry it. Fail closed — zone-change
-        // triggers that need to filter by commander status will require record
-        // plumbing (no current consumer).
-        | FilterProp::IsCommander
-        // CR 205.3m: the zone-change record path carries no commander identity;
-        // fail closed, as `IsCommander` does.
+        // CR 205.3m: the zone-change record carries no commander creature
+        // types; fail closed.
         | FilterProp::SharesCreatureTypeWithCommander
         // CR 607 (by analogy): the controller's per-player anchor label is a
         // live-game read; a zone-change snapshot does not carry it. Fail closed.
@@ -16606,6 +16641,7 @@ mod tests {
                         value: missing.clone(),
                     },
                 ])),
+                window: TurnWindow::ThisTurn,
             }),
             comparator: Comparator::EQ,
             value: Box::new(missing),
@@ -16774,6 +16810,7 @@ mod tests {
                             value: inner,
                         },
                     ])),
+                    window: TurnWindow::ThisTurn,
                 }),
                 comparator: Comparator::GE,
                 value: Box::new(fixed.clone()),
@@ -31796,6 +31833,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::Suspected
             | FilterProp::Prepared
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::Goaded
             | FilterProp::ToughnessGTPower
             | FilterProp::PowerEqualsToughness
@@ -31817,6 +31855,7 @@ mod characteristic_read_classification_tests {
             | FilterProp::ZoneChangedThisTurn { .. }
             | FilterProp::BlockedThisTurn
             | FilterProp::FoughtThisTurn
+            | FilterProp::TurnedFaceUpThisTurn
             | FilterProp::AttackedOrBlockedThisTurn
             | FilterProp::CountersPutOnThisTurn { .. }
             | FilterProp::FaceDown

@@ -31,6 +31,7 @@ pub fn resolve(
 
     let mut restored_any = false;
     let mut turned_ids = Vec::new();
+    let turn_number = state.turn_number;
     for id in object_ids {
         // CR 116.2b + CR 708.7: a `CantBeTurnedFaceUp` static (Karlov Watchdog)
         // also prohibits a resolving turn-up of a matched permanent, not just
@@ -41,6 +42,8 @@ pub fn resolve(
         if let Some(obj) = state.objects.get_mut(&id) {
             if obj.face_down {
                 obj.face_down = false;
+                // CR 708.8: remembered for "that was turned face up this turn".
+                obj.turned_face_up_turn = Some(turn_number);
                 if let Some(back) = obj.back_face.take() {
                     apply_back_face_to_object(obj, back);
                 }
@@ -58,6 +61,21 @@ pub fn resolve(
     }
 
     if !turned_ids.is_empty() {
+        // CR 708.7 + CR 708.8: the resolving ability's controller turned these
+        // face up. Only permanents count as "turned a permanent face up".
+        let turned_permanent = turned_ids.iter().any(|id| {
+            state
+                .objects
+                .get(id)
+                .is_some_and(|obj| obj.zone == crate::types::zones::Zone::Battlefield)
+        });
+        if turned_permanent {
+            super::record_player_action_this_turn(
+                state,
+                ability.controller,
+                crate::types::events::PlayerActionKind::TurnFaceUp,
+            );
+        }
         super::record_revealed_result(state, turned_ids);
     }
 

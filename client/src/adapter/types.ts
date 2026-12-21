@@ -4140,7 +4140,8 @@ export type PlayerActionKind =
   | "Investigate"
   | "Draw"
   | "Forage"
-  | "FaceDilemma";
+  | "FaceDilemma"
+  | "TurnFaceUp";
 
 /** CR 602.2 + CR 605.1a + CR 606.1: which kind of activated ability was activated. */
 export type ActivatedAbilityKind = "Normal" | "Loyalty" | "Mana";
@@ -5312,7 +5313,8 @@ export type NextSpellModifier =
   | { type: "CantBeCountered" }
   | { type: "HasKeyword"; keyword: Keyword }
   | { type: "CastAsThoughFlash" }
-  | { type: "WithoutPayingManaCost" };
+  | { type: "WithoutPayingManaCost" }
+  | { type: "EntersWithCounter"; counter_type: CounterType };
 
 /** CR 601.2f: a one-shot modifier applied to a player's next qualifying spell.
  *  Mirrors `engine::types::game_state::PendingNextSpellModifier`. */

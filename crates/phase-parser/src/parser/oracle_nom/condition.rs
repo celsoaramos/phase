@@ -31,16 +31,16 @@ use crate::parser::oracle_target::{
 };
 use crate::parser::oracle_util::parse_subtype;
 use crate::types::ability::AttackRelationReading;
-use crate::types::ability::TurnWindow;
 use crate::types::ability::{
-    is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentReferent,
+    is_any_target_filter, AbilityCondition, AggregateFunction, AttachmentKind, AttachmentReferent,
     AttackedYouScope, CardTypeSetSource, CastManaObjectScope, CastManaSpentMetric,
     CommanderOwnership, Comparator, ControllerRef, CountScope, CyclingHistoryWindow, DamageChannel,
     DamageGroupKey, DamageKindFilter, FilterProp, NumberQuality, ObjectProperty, ObjectScope,
     Parity, PlayerFilter, PlayerRelation, PlayerScope, PropertyAggregate, PtStat, PtValueScope,
-    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, StaticCondition, TargetFilter,
-    TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
+    QuantityExpr, QuantityRef, SharedQuality, SharedQualityRelation, SourceExclusion,
+    StaticCondition, TargetFilter, TrackedAnaphorSource, TypeFilter, TypedFilter, ZoneRef,
 };
+use crate::types::ability::{TurnStartValue, TurnWindow};
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
 use crate::types::event_kinds::PlayerActionKind;
@@ -760,6 +760,8 @@ fn parse_event_history_conditions(input: &str) -> OracleResult<'_, StaticConditi
         // damage-history arms require a damage predicate), so the placement is
         // order-independent.
         parse_source_attacked_this_turn,
+        // CR 702.82b: "<self> devoured a <quality>" (Hellkite Hatchling).
+        parse_source_devoured,
         parse_source_didnt_this_turn,
         parse_was_cast_condition,
         parse_entered_this_turn,
@@ -2389,6 +2391,33 @@ pub(crate) fn parse_attached_subject_is_filter(input: &str) -> OracleResult<'_, 
     parse_attached_predicate_filter(rest, &subject)
 }
 
+/// CR 303.4 + CR 301.5: "another Aura/Equipment is attached to enchanted
+/// creature" (Face of Divinity) — the attached subject that ALSO carries an
+/// attachment of that kind other than the ability's source. Merges into the
+/// attached-subject filter as `HasAttachment { exclude_source: Exclude }`, so
+/// the source attachment never satisfies its own "another".
+pub(crate) fn parse_attached_subject_has_other_attachment_filter(
+    input: &str,
+) -> OracleResult<'_, TargetFilter> {
+    let (rest, kind) = delimited(
+        tag("another "),
+        alt((
+            value(AttachmentKind::Aura, tag("aura")),
+            value(AttachmentKind::Equipment, tag("equipment")),
+        )),
+        tag(" is attached to "),
+    )
+    .parse(input)?;
+    let (rest, subject) = parse_attached_condition_subject_core(rest)?;
+    let mut filter = attached_subject_typed_filter(&subject);
+    filter.properties.push(FilterProp::HasAttachment {
+        kind,
+        controller: None,
+        exclude_source: SourceExclusion::Exclude,
+    });
+    Ok((rest, TargetFilter::Typed(filter)))
+}
+
 fn merge_attached_predicate_filter(
     subject: &AttachedConditionSubject,
     predicate: TargetFilter,
@@ -2499,7 +2528,27 @@ fn parse_attached_predicate_filter<'a>(
     }
 
     let (rest, first) = parse_attached_predicate_single(input, subject)?;
+    // CR 110.5: a tapped/untapped status conjoined to the characteristic
+    // ("enchanted creature is white and untapped" — Nature's Chosen) narrows
+    // the same attached object, so it joins the one merged filter.
+    let (rest, statuses) = many0(preceded(tag(" and "), parse_tap_status_prop)).parse(rest)?;
+    let first = match first {
+        TargetFilter::Typed(mut typed) if !statuses.is_empty() => {
+            typed.properties.extend(statuses);
+            TargetFilter::Typed(typed)
+        }
+        first => first,
+    };
     Ok((rest, first))
+}
+
+/// CR 110.5: the tapped/untapped status of a permanent as a filter property.
+fn parse_tap_status_prop(input: &str) -> OracleResult<'_, FilterProp> {
+    alt((
+        value(FilterProp::Untapped, tag("untapped")),
+        value(FilterProp::Tapped, tag("tapped")),
+    ))
+    .parse(input)
 }
 
 fn attached_filter_condition(filter: TargetFilter) -> StaticCondition {
@@ -2718,6 +2767,31 @@ fn parse_attached_object_is_filter_condition(input: &str) -> OracleResult<'_, St
         condition
     };
     Ok((rest, condition))
+}
+
+/// CR 303.4e + CR 611.3a: "you control enchanted creature" / "another player
+/// controls enchanted creature" — the CONTROLLER of the attached object, which
+/// CR 303.4e separates from the Aura's own controller. Lowers to the attached
+/// subject's filter scoped to that controller inside `IsPresent`, so the gate
+/// reads the same from a static hosted on the Aura itself ("this Aura has
+/// umbra armor") and from one hosted on the enchanted creature ("it gets
+/// +2/+2"). "Another player" reads as `Opponent`, the parser-wide convention
+/// for that controller phrase.
+fn parse_controls_attached_object_condition(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, controller) = alt((
+        value(ControllerRef::You, tag("you control ")),
+        value(
+            ControllerRef::Opponent,
+            alt((
+                tag("another player controls "),
+                tag("an opponent controls "),
+            )),
+        ),
+    ))
+    .parse(input)?;
+    let (rest, subject) = parse_attached_condition_subject_core(rest)?;
+    let filter = attached_subject_typed_filter(&subject).controller(controller);
+    Ok((rest, attached_filter_condition(TargetFilter::Typed(filter))))
 }
 
 /// CR 201.5 + CR 611.3a: explicit self-subject vocabulary shared by
@@ -4613,7 +4687,15 @@ fn parse_you_control_superlative_object_condition(
     input: &str,
 ) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = tag("you control ").parse(input)?;
-    let (rest, _) = alt((value((), tag("the ")), parse_article)).parse(rest)?;
+    // CR 109.2 + CR 109.4: "you control a/the <noun> with the greatest …" asks
+    // for at least one controlled candidate; "you control each <noun> with the
+    // greatest …" (Might Makes Right) asks that every candidate be yours.
+    let (rest, quantifier) = alt((
+        value(ControlledSuperlativeQuantifier::Each, tag("each ")),
+        value(ControlledSuperlativeQuantifier::Some, tag("the ")),
+        value(ControlledSuperlativeQuantifier::Some, parse_article),
+    ))
+    .parse(rest)?;
     let (rest, candidate_text) = terminated(
         verify(take_until(" with the "), |candidate: &&str| {
             !candidate.is_empty()
@@ -4677,16 +4759,40 @@ fn parse_you_control_superlative_object_condition(
     .parse(rest)?;
     let (rest, _) = opt(tag(".")).parse(rest)?;
 
-    let controlled_filter = add_filter_property(
-        inject_controller_you(object_filter),
+    let candidate_filter = add_filter_property(
+        object_filter,
         superlative_property_filter_prop(aggregate, property, population_filter),
     );
-    Ok((
-        rest,
-        StaticCondition::IsPresent {
+    let controlled_filter = inject_controller_you(candidate_filter.clone());
+    let condition = match quantifier {
+        ControlledSuperlativeQuantifier::Some => StaticCondition::IsPresent {
             filter: Some(controlled_filter),
         },
-    ))
+        // CR 109.4: every candidate is controlled by you exactly when the
+        // candidates you control are all of the candidates.
+        ControlledSuperlativeQuantifier::Each => StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: controlled_filter,
+                },
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Ref {
+                qty: QuantityRef::ObjectCount {
+                    filter: candidate_filter,
+                },
+            },
+        },
+    };
+    Ok((rest, condition))
+}
+
+/// CR 109.4: how many of a superlative's candidates a "you control …" gate
+/// requires — at least one ("a"/"the") or all of them ("each").
+#[derive(Clone, Copy)]
+enum ControlledSuperlativeQuantifier {
+    Some,
+    Each,
 }
 
 /// Build the `StaticCondition::QuantityComparison` for a superlative-comparison
@@ -6042,6 +6148,8 @@ pub(crate) fn parse_control_conditions(input: &str) -> OracleResult<'_, StaticCo
         // colors among your permanents. Before `parse_you_control_a`, which
         // would otherwise read "a permanent" and leave the color clause behind.
         parse_you_control_permanent_of_each_color,
+        // CR 303.4e: "you control / another player controls enchanted creature".
+        parse_controls_attached_object_condition,
         // "you control a/an/another [type]" → IsPresent with filter
         parse_you_control_a,
         // CR 508.1: "a[n] [filter] creature is attacking[ you]" → IsPresent(filter + Attacking).
@@ -6198,6 +6306,22 @@ pub(crate) fn parse_otherwise_branch_connector(input: &str) -> OracleResult<'_, 
             tag("if not, "),
             tag("if no player does, "),
             tag("if no one does, "),
+            // CR 608.2c: "If it doesn't, …" after an instruction gated on that
+            // object ("draw a card if it has seven or more phyresis counters on
+            // it. If it doesn't, scry 1.") is the elliptical negation of that
+            // gate — the same else branch as "Otherwise".
+            recognize((
+                tag("if "),
+                alt((
+                    tag("it"),
+                    tag("that creature"),
+                    tag("that card"),
+                    tag("that permanent"),
+                )),
+                tag(" "),
+                parse_doesnt,
+                tag(", "),
+            )),
         )),
     )
     .parse(input)
@@ -9924,6 +10048,11 @@ fn parse_player_action_past_tense(input: &str) -> OracleResult<'_, PlayerActionK
         ),
         // "Faced a dilemma" — chose one or more modes for a spell or ability.
         value(PlayerActionKind::FaceDilemma, tag("faced a dilemma")),
+        // CR 116.2b + CR 708.8: "turned a permanent face up" (Oblivious Bookworm).
+        value(
+            PlayerActionKind::TurnFaceUp,
+            tag("turned a permanent face up"),
+        ),
     ))
     .parse(input)
 }
@@ -11369,7 +11498,15 @@ pub(crate) fn parse_spell_history_filter(type_text: &str) -> Option<TargetFilter
     if leftover.trim().is_empty() && filter != TargetFilter::Any {
         return Some(filter);
     }
-    if let Ok((rest, (first, _, second))) = (parse_color, tag(" or "), parse_color).parse(type_text)
+    // CR 105.2: an object can be more than one color, so "a blue and/or black
+    // spell" is one that is blue, black, or both — the same either-color union
+    // as "a blue or black spell".
+    if let Ok((rest, (first, _, second))) = (
+        parse_color,
+        alt((tag(" and/or "), tag(" or "))),
+        parse_color,
+    )
+        .parse(type_text)
     {
         if rest.trim().is_empty() {
             return Some(TargetFilter::Or {
@@ -11782,6 +11919,30 @@ fn parse_no_card_played_from_zone_this_turn(input: &str) -> OracleResult<'_, Sta
 /// Affirmative twin of [`parse_source_didnt_this_turn`] (turn-scoped history
 /// ledger, hence the event-history group). Turn-scoped only; "this combat" is
 /// intentionally not accepted (no combat-scoped tracking).
+/// CR 702.82b: "<self> devoured a <quality>" — the source sacrificed at least
+/// one such permanent to its devour ability as it entered ("has flying and
+/// trample if it devoured a creature", Hellkite Hatchling). "It devoured" names
+/// only the devouring permanent, so a bare "it" is the source. Reads the
+/// source's devour records, which last while it stays on the battlefield.
+fn parse_source_devoured(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, _) = alt((parse_explicit_self_source_subject, tag("it "))).parse(input)?;
+    let (rest, filter) = preceded(
+        (tag("devoured "), alt((tag("an "), tag("a ")))),
+        parse_type_phrase_nonempty,
+    )
+    .parse(rest)?;
+    Ok((
+        rest,
+        StaticCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::Devoured { filter },
+            },
+            comparator: Comparator::GE,
+            rhs: QuantityExpr::Fixed { value: 1 },
+        },
+    ))
+}
+
 fn parse_source_attacked_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, _) = parse_explicit_self_source_subject(input)?;
     let (rest, filter) = terminated(
@@ -11922,6 +12083,40 @@ fn parse_you_had_starting_deck_count(input: &str) -> OracleResult<'_, StaticCond
     ))
 }
 
+/// CR 500.1 + CR 402.1: "you had no cards in hand at the beginning of this
+/// turn" / "you had a card in hand" (Mindstorm Crown) — a comparison against
+/// the hand size latched as the turn began (`TurnStartValue::HandSize`). The
+/// past tense names that moment; the trailing "at the beginning of this turn"
+/// is optional because the card's follow-up sentence ("If you had a card in
+/// hand, …") elides it. The caller strips the "you had " auxiliary.
+fn parse_you_had_hand_at_turn_start(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, (comparator, n)) = alt((
+        value((Comparator::EQ, 0), tag("no cards")),
+        value(
+            (Comparator::GE, 1),
+            alt((tag("a card"), tag("one or more cards"))),
+        ),
+        terminated(
+            parse_number.map(|n| (Comparator::GE, n)),
+            tag(" or more cards"),
+        ),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag(" in hand").parse(rest)?;
+    let (rest, _) = opt(tag(" at the beginning of this turn")).parse(rest)?;
+    Ok((
+        rest,
+        make_quantity_comparison(
+            QuantityRef::TurnStartSnapshot {
+                player: PlayerScope::Controller,
+                value: TurnStartValue::HandSize,
+            },
+            comparator,
+            n,
+        ),
+    ))
+}
+
 /// Parse "[N or more / a / an] [type] entered the battlefield under your control this turn".
 ///
 /// Unifies the count variant ("two or more creatures entered...") and the singular
@@ -11939,15 +12134,31 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
         if let Ok((rest, condition)) = parse_you_had_starting_deck_count(rest) {
             return Ok((rest, condition));
         }
+        if let Ok((rest, condition)) = parse_you_had_hand_at_turn_start(rest) {
+            return Ok((rest, condition));
+        }
         // "you had N or more [type] enter ..." (counted threshold, GE) — the
         // "you had" auxiliary reads the present-tense "enter" surface. Falls
         // back to the singular "you had a/an/another [type] enter ..." form.
-        if let Ok(result) =
-            parse_or_more_entered_count(rest, had_enter_suffix, PlayerScope::Controller)
-        {
-            return Ok(result);
+        // CR 500.1: "... last turn" (Ephara, God of the Polis) reads the entry
+        // journal latched when the previous turn ended.
+        let had_enter_last_suffix = "enter the battlefield under your control last turn";
+        for (suffix, window) in [
+            (had_enter_suffix, TurnWindow::ThisTurn),
+            (had_enter_last_suffix, TurnWindow::LastTurn),
+        ] {
+            if let Ok(result) =
+                parse_or_more_entered_count(rest, suffix, PlayerScope::Controller, window)
+            {
+                return Ok(result);
+            }
+            if let Ok(result) =
+                parse_entered_this_turn_subject(rest, suffix, 1, PlayerScope::Controller, window)
+            {
+                return Ok(result);
+            }
         }
-        return parse_entered_this_turn_subject(rest, had_enter_suffix, 1, PlayerScope::Controller);
+        return Err(oracle_err(input));
     }
 
     // CR 603.4 + CR 608.2h: the same "had … enter" surface for the event's
@@ -11970,14 +12181,18 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
                     QuantityRef::BattlefieldEntriesThisTurn {
                         player: PlayerScope::ScopedPlayer,
                         filter,
+                        window: TurnWindow::ThisTurn,
                     },
                     2,
                 ),
             ));
         }
-        if let Ok(result) =
-            parse_or_more_entered_count(rest, their_enter_suffix, PlayerScope::ScopedPlayer)
-        {
+        if let Ok(result) = parse_or_more_entered_count(
+            rest,
+            their_enter_suffix,
+            PlayerScope::ScopedPlayer,
+            TurnWindow::ThisTurn,
+        ) {
             return Ok(result);
         }
         return parse_entered_this_turn_subject(
@@ -11985,6 +12200,7 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
             their_enter_suffix,
             1,
             PlayerScope::ScopedPlayer,
+            TurnWindow::ThisTurn,
         );
     }
 
@@ -12024,20 +12240,60 @@ fn parse_entered_this_turn(input: &str) -> OracleResult<'_, StaticCondition> {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter,
+                    window: TurnWindow::ThisTurn,
                 },
                 1,
             ),
         ));
     }
 
-    // Branch 1: "N or more [type] entered..."
-    if let Ok(result) = parse_or_more_entered_count(input, entered_suffix, PlayerScope::Controller)
+    // CR 708.2 + CR 403.3: "a permanent entered the battlefield face down under
+    // your control this turn" (Oblivious Bookworm) — the same entry tally,
+    // restricted to entries whose recorded face state is face down.
+    let face_down_suffix = "entered the battlefield face down under your control this turn";
+    if let Ok((rest, (type_text, _))) = (
+        take_until::<_, _, OracleError<'_>>(face_down_suffix),
+        tag(face_down_suffix),
+    )
+        .parse(input)
     {
+        let type_text = type_text.trim();
+        if let Ok((type_text, _)) = parse_article(type_text) {
+            let (filter, remainder) = parse_type_phrase_folding(type_text.trim());
+            if remainder.trim().is_empty() {
+                return Ok((
+                    rest,
+                    make_quantity_ge(
+                        QuantityRef::BattlefieldEntriesThisTurn {
+                            player: PlayerScope::Controller,
+                            filter: add_filter_property(filter, FilterProp::FaceDown),
+                            window: TurnWindow::ThisTurn,
+                        },
+                        1,
+                    ),
+                ));
+            }
+        }
+    }
+
+    // Branch 1: "N or more [type] entered..."
+    if let Ok(result) = parse_or_more_entered_count(
+        input,
+        entered_suffix,
+        PlayerScope::Controller,
+        TurnWindow::ThisTurn,
+    ) {
         return Ok(result);
     }
 
     // Branch 2: "a/an/another [type] entered..."
-    parse_entered_this_turn_subject(input, entered_suffix, 1, PlayerScope::Controller)
+    parse_entered_this_turn_subject(
+        input,
+        entered_suffix,
+        1,
+        PlayerScope::Controller,
+        TurnWindow::ThisTurn,
+    )
 }
 
 /// CR 403.3 + CR 608.2h + CR 608.2i: Parse "N or more [type] <suffix>" into a GE
@@ -12062,6 +12318,7 @@ fn parse_or_more_entered_count<'a>(
     input: &'a str,
     suffix: &'static str,
     player: PlayerScope,
+    window: TurnWindow,
 ) -> OracleResult<'a, StaticCondition> {
     let (after_n, n) = parse_number(input)?;
     let (type_and_rest, _) = tag("or more ").parse(after_n.trim_start())?;
@@ -12071,7 +12328,11 @@ fn parse_or_more_entered_count<'a>(
     Ok((
         rest,
         make_quantity_ge(
-            QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window,
+            },
             n,
         ),
     ))
@@ -12082,6 +12343,7 @@ fn parse_entered_this_turn_subject<'a>(
     suffix: &'static str,
     count: u32,
     player: PlayerScope,
+    window: TurnWindow,
 ) -> OracleResult<'a, StaticCondition> {
     let (rest, type_text) = take_until(suffix).parse(input)?;
     let (rest, _) = tag(suffix).parse(rest)?;
@@ -12100,7 +12362,11 @@ fn parse_entered_this_turn_subject<'a>(
             // filter carries no controller of its own — mirroring
             // parse_or_more_entered_count, the count-shape sibling, which likewise
             // omits inject_controller_you.
-            QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window,
+            },
             count,
         ),
     ))
@@ -12137,10 +12403,12 @@ fn parse_opponent_had_entered_this_turn(input: &str) -> OracleResult<'_, StaticC
     let player = PlayerScope::Opponent {
         aggregate: AggregateFunction::Max,
     };
-    if let Ok(result) = parse_or_more_entered_count(rest, suffix, player.clone()) {
+    if let Ok(result) =
+        parse_or_more_entered_count(rest, suffix, player.clone(), TurnWindow::ThisTurn)
+    {
         return Ok(result);
     }
-    parse_entered_this_turn_subject(rest, suffix, 1, player)
+    parse_entered_this_turn_subject(rest, suffix, 1, player, TurnWindow::ThisTurn)
 }
 
 /// CR 102.2 + CR 102.3 + CR 603.4 + CR 608.2h + CR 608.2i: "[a | an | another | N
@@ -12172,10 +12440,14 @@ fn parse_entered_this_turn_under_opponent_control(
         "entered the battlefield under an opponent's control this turn",
         "entered the battlefield under an opponent\u{2019}s control this turn",
     ] {
-        if let Ok(result) = parse_or_more_entered_count(input, suffix, player.clone()) {
+        if let Ok(result) =
+            parse_or_more_entered_count(input, suffix, player.clone(), TurnWindow::ThisTurn)
+        {
             return Ok(result);
         }
-        if let Ok(result) = parse_entered_this_turn_subject(input, suffix, 1, player.clone()) {
+        if let Ok(result) =
+            parse_entered_this_turn_subject(input, suffix, 1, player.clone(), TurnWindow::ThisTurn)
+        {
             return Ok(result);
         }
     }
@@ -12908,18 +13180,29 @@ fn parse_scoped_player_controls_lead(input: &str) -> OracleResult<'_, StaticCond
 /// creatures than you, ...") compare the active player's battlefield to the
 /// source controller's. `ControllerRef::ScopedPlayer` binds to the event player
 /// at both detection and resolution (`resolve_quantity_for_trigger_check`).
+/// CR 115.1 + CR 109.4: the targeted subjects ("If target opponent controls more
+/// lands than you", Tithe) read the player chosen as the ability's target; the
+/// `TargetOpponent` / `TargetPlayer` controller surfaces that target slot.
 fn parse_that_player_controls_more_comparison(input: &str) -> OracleResult<'_, StaticCondition> {
-    let (rest, _) = (
-        controller_phrase_among(&[ControllerPhrase::THAT_PLAYER_CONTROLS]),
-        tag(" more "),
-    )
-        .parse(input)?;
+    let (rest, controller) = alt((
+        value(
+            ControllerRef::ScopedPlayer,
+            controller_phrase_among(&[ControllerPhrase::THAT_PLAYER_CONTROLS]),
+        ),
+        value(
+            ControllerRef::TargetOpponent,
+            tag("target opponent controls"),
+        ),
+        value(ControllerRef::TargetPlayer, tag("target player controls")),
+    ))
+    .parse(input)?;
+    let (rest, _) = tag(" more ").parse(rest)?;
     let (rest, type_text) = take_until::<_, _, OracleError<'_>>(" than you").parse(rest)?;
     let (rest, _) = tag(" than you").parse(rest)?;
 
     let (filter, _) = parse_type_phrase_folding(type_text.trim());
     let scoped_filter = match filter {
-        TargetFilter::Typed(tf) => TargetFilter::Typed(tf.controller(ControllerRef::ScopedPlayer)),
+        TargetFilter::Typed(tf) => TargetFilter::Typed(tf.controller(controller)),
         other => other,
     };
     let you_filter = match parse_type_phrase_folding(type_text.trim()) {
@@ -20624,6 +20907,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20665,6 +20949,7 @@ mod tests {
                                         aggregate: AggregateFunction::Max,
                                     },
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20675,6 +20960,44 @@ mod tests {
             }
             other => {
                 panic!("expected opponent-scoped BattlefieldEntriesThisTurn GE 1, got {other:?}")
+            }
+        }
+    }
+
+    #[test]
+    fn test_you_had_creature_enter_last_turn_reads_last_turn_ledger() {
+        // CR 500.1: "last turn" selects the journal latched at the previous
+        // turn boundary; "this turn" keeps the live one.
+        for (text, expected) in [
+            (
+                "you had another creature enter the battlefield under your control last turn",
+                TurnWindow::LastTurn,
+            ),
+            (
+                "you had another creature enter the battlefield under your control this turn",
+                TurnWindow::ThisTurn,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "");
+            match c {
+                StaticCondition::QuantityComparison {
+                    lhs:
+                        QuantityExpr::Ref {
+                            qty:
+                                QuantityRef::BattlefieldEntriesThisTurn {
+                                    player: PlayerScope::Controller,
+                                    filter: TargetFilter::Typed(filter),
+                                    window,
+                                },
+                        },
+                    comparator: Comparator::GE,
+                    rhs: QuantityExpr::Fixed { value: 1 },
+                } => {
+                    assert_eq!(window, expected, "{text}");
+                    assert!(filter.type_filters.contains(&TypeFilter::Creature));
+                }
+                other => panic!("expected BattlefieldEntriesThisTurn GE 1, got {other:?}"),
             }
         }
     }
@@ -20724,6 +21047,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -20760,6 +21084,7 @@ mod tests {
                             QuantityRef::BattlefieldEntriesThisTurn {
                                 player: PlayerScope::Controller,
                                 filter: TargetFilter::Typed(filter),
+                                window: TurnWindow::ThisTurn,
                             },
                     },
                 comparator: Comparator::GE,
@@ -21831,6 +22156,92 @@ mod tests {
         let tf = typed_presence(&c);
         assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
         assert_has_color(tf, ManaColor::Red);
+    }
+
+    /// CR 303.4 + CR 301.5: "another Aura/Equipment is attached to <attached
+    /// subject>" merges a source-excluding attachment prop into the subject.
+    #[test]
+    fn another_attachment_on_the_attached_subject_excludes_the_source() {
+        for (text, kind, subject_prop) in [
+            (
+                "another aura is attached to enchanted creature",
+                AttachmentKind::Aura,
+                FilterProp::EnchantedBy,
+            ),
+            (
+                "another equipment is attached to equipped creature",
+                AttachmentKind::Equipment,
+                FilterProp::EquippedBy,
+            ),
+        ] {
+            let (rest, filter) = parse_attached_subject_has_other_attachment_filter(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let TargetFilter::Typed(tf) = filter else {
+                panic!("typed filter for {text}");
+            };
+            assert_eq!(tf.type_filters, vec![TypeFilter::Creature]);
+            assert_eq!(
+                tf.properties,
+                vec![
+                    subject_prop,
+                    FilterProp::HasAttachment {
+                        kind,
+                        controller: None,
+                        exclude_source: SourceExclusion::Exclude,
+                    },
+                ],
+                "{text}"
+            );
+        }
+        assert!(parse_attached_subject_has_other_attachment_filter(
+            "an aura is attached to enchanted creature"
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn attached_object_characteristic_and_tap_status_merge_into_one_filter() {
+        let (rest, c) = parse_inner_condition("enchanted creature is white and untapped").unwrap();
+        assert_eq!(rest, "");
+        let tf = typed_presence(&c);
+        assert_attached_typed(tf, FilterProp::EnchantedBy, TypeFilter::Creature);
+        assert_has_color(tf, ManaColor::White);
+        assert!(tf.properties.contains(&FilterProp::Untapped));
+
+        let (rest, c) = parse_inner_condition("equipped creature is red and tapped").unwrap();
+        assert_eq!(rest, "");
+        let tf = typed_presence(&c);
+        assert!(tf.properties.contains(&FilterProp::Tapped));
+    }
+
+    #[test]
+    fn controller_of_the_attached_object_scopes_the_attached_filter() {
+        for (text, controller, prop, ty) in [
+            (
+                "you control enchanted creature",
+                ControllerRef::You,
+                FilterProp::EnchantedBy,
+                TypeFilter::Creature,
+            ),
+            (
+                "another player controls enchanted creature",
+                ControllerRef::Opponent,
+                FilterProp::EnchantedBy,
+                TypeFilter::Creature,
+            ),
+            (
+                "an opponent controls equipped creature",
+                ControllerRef::Opponent,
+                FilterProp::EquippedBy,
+                TypeFilter::Creature,
+            ),
+        ] {
+            let (rest, c) = parse_inner_condition(text).unwrap();
+            assert_eq!(rest, "", "{text}");
+            let tf = typed_presence(&c);
+            assert_attached_typed(tf, prop, ty);
+            assert_eq!(tf.controller, Some(controller), "{text}");
+        }
     }
 
     #[test]
@@ -24661,6 +25072,19 @@ mod tests {
         }
     }
 
+    /// CR 105.2: "and/or" between two colors reads the same either-color union
+    /// as "or".
+    #[test]
+    fn color_and_or_color_spell_history_is_the_either_color_union() {
+        let (rest, and_or) =
+            parse_inner_condition("an opponent cast a blue and/or black spell this turn").unwrap();
+        assert_eq!(rest, "");
+        let (_, or) =
+            parse_inner_condition("an opponent cast a blue or black spell this turn").unwrap();
+        assert_eq!(and_or, or);
+        assert!(parse_spell_history_filter("blue and/or frob spell").is_none());
+    }
+
     #[test]
     fn opponent_cast_spell_with_mana_value_this_turn_counts_opponents() {
         let (rest, c) = parse_inner_condition(
@@ -24852,6 +25276,35 @@ mod tests {
     /// self-subject in the shared vocabulary. `rest == ""` proves the arm is
     /// placement-independent — no earlier arm in `parse_inner_condition` claims
     /// a prefix of the phrase.
+    /// CR 702.82b: "<self> devoured a <quality>" is a record count of at least
+    /// one, for every self subject and for the bare "it" (only the devourer
+    /// can have devoured).
+    #[test]
+    fn source_devoured_a_quality_counts_the_devour_records() {
+        for phrase in [
+            "~ devoured a creature",
+            "this creature devoured a creature",
+            "it devoured a creature",
+        ] {
+            let (rest, c) = parse_inner_condition(phrase)
+                .unwrap_or_else(|e| panic!("{phrase:?} must parse: {e:?}"));
+            assert_eq!(rest, "", "{phrase:?}");
+            assert!(
+                matches!(
+                    &c,
+                    StaticCondition::QuantityComparison {
+                        lhs: QuantityExpr::Ref {
+                            qty: QuantityRef::Devoured { .. }
+                        },
+                        comparator: Comparator::GE,
+                        rhs: QuantityExpr::Fixed { value: 1 },
+                    }
+                ),
+                "{phrase:?} -> {c:?}"
+            );
+        }
+    }
+
     #[test]
     fn source_attacked_this_turn_matches_source_with_history_filter() {
         let expected = StaticCondition::SourceMatchesFilter {
@@ -29731,6 +30184,42 @@ mod tests {
         )));
     }
 
+    /// CR 109.4: "you control each <noun> with the greatest <property>" holds
+    /// when the controlled candidates are all of the candidates (Might Makes
+    /// Right), unlike the "a"/"the" form that needs only one of them.
+    #[test]
+    fn parse_inner_condition_you_control_each_superlative_compares_counts() {
+        let (rest, condition) = parse_inner_condition(
+            "you control each creature on the battlefield with the greatest power, gain control",
+        )
+        .unwrap();
+        assert_eq!(rest, ", gain control");
+        let StaticCondition::QuantityComparison {
+            lhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(controlled),
+                        },
+                },
+            comparator: Comparator::EQ,
+            rhs:
+                QuantityExpr::Ref {
+                    qty:
+                        QuantityRef::ObjectCount {
+                            filter: TargetFilter::Typed(candidates),
+                        },
+                },
+        } = condition
+        else {
+            panic!("expected controlled-vs-all candidate counts, got {condition:?}");
+        };
+        assert_eq!(controlled.controller, Some(ControllerRef::You));
+        assert!(candidates.controller.is_none());
+        assert_eq!(controlled.properties, candidates.properties);
+        assert_eq!(candidates.type_filters, vec![TypeFilter::Creature]);
+    }
+
     /// CR 109.2: an explicit battlefield candidate remains a permanent, and
     /// forbidden-noun scanning must not treat a subtype such as Spellshaper as
     /// the standalone word "spell".
@@ -30994,6 +31483,7 @@ mod tests {
                 qty: QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: TargetFilter::Typed(TypedFilter::land()),
+                    window: TurnWindow::ThisTurn,
                 },
             },
             comparator: Comparator::GE,
@@ -31367,18 +31857,6 @@ mod intervening_if_state_condition_tests {
             parse_inner_condition("this creature is enchanted by exactly two auras"),
             Ok(("", StaticCondition::QuantityComparison { .. }))
         ));
-    }
-
-    /// Sandstalker Moloch ("a blue and/or black spell") is deliberately not parsed
-    /// here: its resolution is not yet correct (the shared dig path, ticket 359),
-    /// so the gate stays unparsed and the trigger fails closed rather than
-    /// resolving wrongly.
-    #[test]
-    fn unclaimed_history_gates_stay_unparsed() {
-        assert!(
-            parse_inner_condition("an opponent cast a blue and/or black spell this turn")
-                .map_or(true, |(rest, _)| !rest.is_empty())
-        );
     }
 
     /// Fork (MagicFinder): Sarevok, Deathbringer's "no permanents left the

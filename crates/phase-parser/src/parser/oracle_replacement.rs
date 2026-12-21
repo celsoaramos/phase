@@ -11491,14 +11491,12 @@ fn parse_oneshot_target_source_prevent_with_subject(
         // through `parse_target`: a `parse_target` call, whose context carries
         // no object antecedent, resolves the
         // demonstrative via `resolve_pronoun_target`'s default branch to
-        // `ParentTarget`, which would drop the CR 609.7b recheck leaf and
-        // break the exact-shape contract of
-        // `is_oneshot_target_source_prevent_shape` (`And{[ParentTargetSlot{0},
-        // Typed(creature)]}`). Theoretical gap (noted): "that creature" with a
-        // QUALIFIER ("that creature spell", "that creature you control") is
-        // not in the current corpus; if it ever appears, this branch must
-        // extend to parse the qualified noun phrase and the shape predicate
-        // must be revisited accordingly.
+        // `ParentTarget`, which would drop the CR 609.7b recheck leaf of the
+        // `And{[ParentTargetSlot{0}, Typed(creature)]}` source filter.
+        // Theoretical gap (noted): "that creature" with a QUALIFIER ("that
+        // creature spell", "that creature you control") is not in the current
+        // corpus; if it ever appears, this branch must extend to parse the
+        // qualified noun phrase.
         preceded(
             map_opt(
                 cond(!ctx.in_trigger, parse_oneshot_source_anaphor),
@@ -11576,7 +11574,7 @@ fn parse_oneshot_target_source_prevent_with_subject(
     // CR 615.8: "the next time a specific source would deal damage" prevents that source's next damage instance only.
     Some((
         Effect::PreventDamage {
-            amount: PreventionAmount::All,
+            amount: PreventionAmount::NextInstance,
             amount_dynamic: None,
             // CR 115.10a + CR 120.1: the recipient phrase ("to one or more players") is a SCOPE, not a target — the only declared target is the source (hosted by damage_source_filter's And, CR 115.1).
             target,
@@ -41134,7 +41132,8 @@ mod snapshot_tests {
                 prevention_duration,
                 ..
             } => {
-                assert_eq!(amount, PreventionAmount::All);
+                // CR 615.8: the shield answers the next instance, then is consumed.
+                assert_eq!(amount, PreventionAmount::NextInstance);
                 assert_eq!(target, TargetFilter::Any);
                 assert_eq!(scope, crate::types::ability::PreventionScope::AllDamage);
                 assert_eq!(

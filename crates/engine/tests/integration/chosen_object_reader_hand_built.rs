@@ -69,6 +69,7 @@ fn remember_card_step() -> AbilityDefinition {
                 id: TrackedSetId(0),
             },
             retention: engine::types::ability::RememberRetention::Replace,
+            remembered_as: engine::types::ability::RememberedAs::Chosen,
         },
     )
 }

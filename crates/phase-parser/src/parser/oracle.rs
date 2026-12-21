@@ -31,7 +31,9 @@ use crate::types::ability_visit::{
 };
 use crate::types::card::DraftEffect;
 use crate::types::card_type::CoreType;
-use crate::types::format::{DeckCopyLimit, DeckSizeOverride, PregameColorChoice};
+use crate::types::format::{
+    ColorIdentityExemption, DeckCopyLimit, DeckSizeOverride, PregameColorChoice,
+};
 use crate::types::keywords::{EscapeCost, FlashbackCost, Keyword, KeywordKind};
 use crate::types::mana::{ManaColor, ManaCost, ManaCostShard, ManaSpellGrant};
 use crate::types::phase::Phase;
@@ -94,8 +96,8 @@ use super::oracle_effect::{
 };
 use super::oracle_ir::ast::parsed_clause;
 use super::oracle_ir::context::{
-    ChainPriorPublishers, ParseContext, PrintedActivationBody, ResolvedChainRoot,
-    SpellAnaphorBinding,
+    ChainPriorPublishers, DeclaredSlotRegistry, ParseContext, PrintedActivationBody,
+    ResolvedChainRoot, SpellAnaphorBinding,
 };
 use super::oracle_ir::diagnostic::ClauseGapKind;
 use super::oracle_ir::diagnostic::OracleDiagnostic;
@@ -623,6 +625,99 @@ pub fn compute_no_maximum_deck_size_from_text(
     None
 }
 
+/// CR 205.2a + CR 205.4a: "any basic land cards" — land cards with the basic supertype.
+fn basic_land_cards() -> TargetFilter {
+    TargetFilter::Typed(TypedFilter {
+        type_filters: vec![TypeFilter::Land],
+        controller: None,
+        properties: vec![FilterProp::HasSupertype {
+            value: crate::types::card_type::Supertype::Basic,
+        }],
+    })
+}
+
+/// CR 903.4 + CR 903.5c: Parse a Rulebreaker color-identity exemption sentence into the
+/// cards it exempts. Two printed shapes, both behind an optional ability-word label
+/// (CR 207.2c, stripped by [`strip_deck_construction_label`]):
+///
+/// - "a deck with this commander can have <cards> of any color identity[ and any basic land
+///   cards]" (Seluma, Light of Aysen; Valko Indorian; The Everforger; Maular, the Next
+///   Evolution; The Unluckiest Planeswalker). `<cards>` is an ordinary type phrase, read by the
+///   shared type-phrase reader, which folds "artifact creature and Equipment cards" into the
+///   union it names.
+/// - "a deck with this commander can have any land cards" (Grizzlegom, Hurloon Hero).
+///
+/// The "if <this> is your commander, you may include … regardless of color identity" shape and
+/// the companion form name the exemption differently and are not read here.
+fn parse_color_identity_exemption(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (input, _) = strip_deck_construction_label(input)?;
+    let (input, _) = tag("a deck with this commander can have ").parse(input)?;
+    let (input, cards) = alt((
+        value(
+            TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Land],
+                controller: None,
+                properties: Vec::new(),
+            }),
+            tag("any land cards"),
+        ),
+        parse_exempt_cards_of_any_color_identity,
+    ))
+    .parse(input)?;
+    let (input, _) = opt(tag(".")).parse(input)?;
+    Ok((input, cards))
+}
+
+/// "<cards> of any color identity[ and any basic land cards]" — the type phrase before the
+/// color-identity rider must be read whole and name something; an unread phrase declines.
+fn parse_exempt_cards_of_any_color_identity(input: &str) -> OracleResult<'_, TargetFilter> {
+    let (rest, phrase) = take_until(" of any color identity").parse(input)?;
+    let (cards, unread) = super::oracle_target::parse_type_phrase_folding(phrase);
+    let names_nothing =
+        matches!(&cards, TargetFilter::Typed(typed) if *typed == TypedFilter::default());
+    if names_nothing || !unread.trim().is_empty() {
+        return Err(nom::Err::Error(OracleError::new(
+            input,
+            nom::error::ErrorKind::Verify,
+        )));
+    }
+    let (rest, _) = tag(" of any color identity").parse(rest)?;
+    let (rest, basics) = opt(tag(" and any basic land cards")).parse(rest)?;
+    let cards = match basics {
+        Some(_) => TargetFilter::Or {
+            filters: vec![cards, basic_land_cards()],
+        },
+        None => cards,
+    };
+    Ok((rest, cards))
+}
+
+/// CR 903.4 + CR 903.5c: Recognize a Rulebreaker color-identity exemption sentence so the line
+/// is consumed as [`ColorIdentityExemption`] metadata (see
+/// `compute_color_identity_exemption_from_text`, read by deck validation) instead of falling
+/// through to an unimplemented gap.
+pub fn is_deck_construction_color_identity_sentence(line: &str) -> bool {
+    let lower = line.trim().to_ascii_lowercase();
+    let recognized = all_consuming(parse_color_identity_exemption)
+        .parse(lower.as_str())
+        .is_ok();
+    recognized
+}
+
+/// CR 903.4 + CR 903.5c: Extract a commander's color-identity exemption from its full Oracle
+/// text, scanning each printed line with reminder text stripped. The first match wins.
+pub fn compute_color_identity_exemption_from_text(text: &str) -> Option<ColorIdentityExemption> {
+    text.lines().find_map(|line| {
+        let stripped = strip_reminder_text(line);
+        let lower = stripped.trim().to_ascii_lowercase();
+        let exemption = all_consuming(parse_color_identity_exemption)
+            .parse(lower.as_str())
+            .ok()
+            .map(|(_, cards)| ColorIdentityExemption { cards });
+        exemption
+    })
+}
+
 /// CR 903.4b + CR 607.2p: Parse a commander's pre-game color choice paragraph into its choice.
 ///
 /// Both sentences are required: the choice and the characteristic-defining ability printed
@@ -879,6 +974,20 @@ fn try_parse_opening_hand_reveal_delayed_trigger(
                     phase: Phase::Upkeep,
                 },
                 tag("at the beginning of the first upkeep, "),
+            ),
+            // CR 505.1 + CR 505.1a: "your first main phase of the game" is the
+            // controller's first precombat main phase. The delayed trigger is
+            // created before the first turn (CR 603.7a), so the controller's
+            // next precombat main phase is their first one (Chancellor of the
+            // Tangle).
+            value(
+                DelayedTriggerCondition::AtNextPhaseForPlayer {
+                    phase: Phase::PreCombatMain,
+                    player: PlayerId(0),
+                    gate: crate::types::ability::TurnGate::None,
+                    binding: crate::types::ability::DelayedTriggerPlayerBinding::Controller,
+                },
+                tag("at the beginning of your first main phase of the game, "),
             ),
         ))
         .parse(input)?;
@@ -2742,6 +2851,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ControlledByEachPlayer { filter, .. }
         | QuantityRef::DistinctCounterKindsAmong { filter }
         | QuantityRef::EnteredThisTurn { filter }
+        | QuantityRef::Devoured { filter }
         | QuantityRef::SacrificedThisTurn { filter, .. }
         | QuantityRef::ZoneChangeCountThisTurn { filter, .. }
         | QuantityRef::ZoneChangeAggregateThisTurn { filter, .. }
@@ -2819,9 +2929,11 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::ObjectNameWordCount { .. }
         | QuantityRef::NameStickerLetterCount { .. }
         | QuantityRef::ObjectTypelineComponentCount { .. }
+        | QuantityRef::KeywordMagnitude { .. }
         | QuantityRef::ManaSymbolsInManaCost { .. }
         | QuantityRef::SelfManaValue
         | QuantityRef::TimesMutated
+        | QuantityRef::CrewHistoryCount { .. }
         | QuantityRef::TargetZoneCardCount { .. }
         | QuantityRef::Devotion { .. }
         | QuantityRef::CardsExiledBySource { .. }
@@ -2848,6 +2960,7 @@ fn quantity_ref_uses_filter_prop(qty: &QuantityRef, pred: &impl Fn(&FilterProp) 
         | QuantityRef::LifeGainedThisTurn { .. }
         | QuantityRef::CardsDrawnThisTurn { .. }
         | QuantityRef::CardsDrawnLastTurn { .. }
+        | QuantityRef::TurnStartSnapshot { .. }
         | QuantityRef::OpponentSpellsCastSinceLastTurn { .. }
         | QuantityRef::LandsPlayedThisTurn { .. }
         | QuantityRef::TurnsTaken
@@ -5020,6 +5133,7 @@ fn is_spell_resolution_instruction_line(
     if is_commander_permission_sentence(line)
         || is_deck_construction_copy_limit_sentence(line)
         || is_deck_construction_size_sentence(line, card_name)
+        || is_deck_construction_color_identity_sentence(line)
         || is_draft_matters_sentence(line)
         || is_loyalty
     {
@@ -5685,6 +5799,7 @@ pub(crate) fn lower_oracle_ir(ir: &mut OracleDocIr) -> ParsedAbilities {
                                 id: crate::types::identifiers::TrackedSetId(0),
                             },
                             retention: crate::types::ability::RememberRetention::Replace,
+                            remembered_as: crate::types::ability::RememberedAs::Chosen,
                         },
                     )),
                 };
@@ -7173,6 +7288,18 @@ impl<'a> DocEmitter<'a> {
     fn last_ability_definition(&self) -> Option<AbilityDefinition> {
         self.last_ability_node().and_then(lower_spell_node)
     }
+    /// CR 601.2c + CR 608.2c: the declared slots of the spell instructions
+    /// emitted so far, which the cast pipeline places above the next spell
+    /// line's chain.
+    fn prior_spell_slot_seed(&self) -> DeclaredSlotRegistry {
+        let spells: Vec<AbilityDefinition> = self
+            .builder
+            .spell_nodes_in_source_order()
+            .filter_map(lower_spell_node)
+            .filter(|def| def.kind == AbilityKind::Spell)
+            .collect();
+        crate::parser::oracle_effect::lowered_spell_declared_slot_registry(&spells)
+    }
     fn last_trigger(&self) -> Option<&TriggerDefinition> {
         self.last_trigger.as_ref()
     }
@@ -7519,9 +7646,10 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
             ..
         } => true,
         Effect::PreventDamage {
-            damage_source_filter: Some(filter),
+            amount: crate::types::ability::PreventionAmount::NextInstance,
+            damage_source_filter: Some(_),
             ..
-        } => crate::types::ability::is_oneshot_target_source_prevent_shape(filter),
+        } => true,
         _ => false,
     }
 }
@@ -7530,10 +7658,17 @@ fn oneshot_damage_replacement_requires_direct_spell_route(effect: &Effect) -> bo
 /// resolved-root proof `root` ([`ResolvedChainRoot`]). The proof is cleared
 /// afterwards even when the parse never reached a chain body, because the
 /// pipeline reuses `ctx` for later lines.
-fn parse_spell_line_ir(text: &str, ctx: &mut ParseContext, root: ResolvedChainRoot) -> AbilityIr {
+fn parse_spell_line_ir(
+    text: &str,
+    ctx: &mut ParseContext,
+    root: ResolvedChainRoot,
+    slot_seed: DeclaredSlotRegistry,
+) -> AbilityIr {
     ctx.resolved_chain_root = root;
+    ctx.spell_line_slot_seed = Some(slot_seed);
     let ir = parse_ability_ir_with_context(text, AbilityKind::Spell, ctx);
     ctx.resolved_chain_root = ResolvedChainRoot::Unproven;
+    ctx.spell_line_slot_seed = None;
     ir
 }
 
@@ -8505,6 +8640,7 @@ fn parse_normalized_oracle_ir(
 
         if is_deck_construction_copy_limit_sentence(&line)
             || is_deck_construction_size_sentence(&line, card_name)
+            || is_deck_construction_color_identity_sentence(&line)
         {
             i += 1;
             continue;
@@ -9939,7 +10075,12 @@ fn parse_normalized_oracle_ir(
                 ),
                 None => (line.as_str(), None),
             };
-            let mut ir = parse_spell_line_ir(body, &mut ctx, card_spell_root);
+            let mut ir = parse_spell_line_ir(
+                body,
+                &mut ctx,
+                card_spell_root,
+                emitter.prior_spell_slot_seed(),
+            );
             if let Some(condition) = word_condition {
                 ir.root_transforms
                     .push(AbilityRootTransform::PrependCondition(condition));
@@ -10603,7 +10744,12 @@ fn parse_normalized_oracle_ir(
                     modal: None,
                 }
             } else {
-                parse_spell_line_ir(parse_line, &mut ctx, card_spell_root)
+                parse_spell_line_ir(
+                    parse_line,
+                    &mut ctx,
+                    card_spell_root,
+                    emitter.prior_spell_slot_seed(),
+                )
             };
 
             // CR 614.15 + CR 608.2c: a PARTIAL cross-line self-replacement of
@@ -10954,7 +11100,12 @@ fn parse_normalized_oracle_ir(
             // The one site in the family whose shell stays `default()`: it stamps
             // no root field at all, not even `description`, so the conversion is
             // the bare entry-point swap with nothing to carry.
-            let ir = parse_spell_line_ir(&effect_text, &mut ctx, card_spell_root);
+            let ir = parse_spell_line_ir(
+                &effect_text,
+                &mut ctx,
+                card_spell_root,
+                emitter.prior_spell_slot_seed(),
+            );
             // Whether to emit *at all* is control flow, not a property of the
             // definition, so the guard stays here rather than becoming a shell
             // field. `has_unimplemented` reads a lowered root, and an
@@ -13069,13 +13220,14 @@ fn demote_unreached_granter_references(parsed: &mut ParsedAbilities) {
     demote_granter_references(parsed, granter_reference_unreached);
 }
 
-/// CR 702.122c + CR 400.7: a quantity over a crew-history filter ("for each
-/// creature that crewed it this turn", Luxurious Locomotive) must include
+/// CR 702.122c + CR 400.7: a quantity over a crew-history filter must include
 /// crewers that have since left the battlefield, but every filter-bearing
 /// `QuantityRef` evaluates live membership, and a departed crewer is a new
-/// object that matches no ledger record. No quantity reads the crew ledger's
-/// cardinality, so every definition holding such a quantity lowers to the
-/// unsupported residual rather than undercounting.
+/// object that matches no ledger record. The bare relation ("for each creature
+/// that crewed it this turn", Luxurious Locomotive) reads the ledger itself
+/// (`QuantityRef::CrewHistoryCount`, which carries no filter and so is never
+/// caught here); every definition still holding a filtered population lowers to
+/// the unsupported residual rather than undercounting.
 ///
 /// Reached on the serialized tree so every nesting position (effect counts,
 /// conditions, sub-abilities, granted statics) is covered by one walk; each
@@ -18004,5 +18156,75 @@ fn restore_named_self(cost: &mut AbilityCost, flat_name: &str, card_name: &str) 
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod color_identity_exemption_tests {
+    use super::*;
+
+    fn exemption(text: &str) -> Option<TargetFilter> {
+        compute_color_identity_exemption_from_text(text).map(|exemption| exemption.cards)
+    }
+
+    fn subtype(name: &str) -> TargetFilter {
+        TargetFilter::Typed(TypedFilter {
+            type_filters: vec![TypeFilter::Subtype(name.to_string())],
+            controller: None,
+            properties: Vec::new(),
+        })
+    }
+
+    /// CR 903.4 + CR 903.5c: the labelled sentence names the subtype and the basic lands.
+    #[test]
+    fn rulebreaker_subtype_and_basic_lands() {
+        assert_eq!(
+            exemption(
+                "Rulebreaker — A deck with this commander can have Angel cards of any color \
+                 identity and any basic land cards.\nFlying"
+            ),
+            Some(TargetFilter::Or {
+                filters: vec![subtype("Angel"), basic_land_cards()],
+            })
+        );
+    }
+
+    /// "any land cards" names every land card, basic or not.
+    #[test]
+    fn rulebreaker_any_land_cards() {
+        assert_eq!(
+            exemption("Rulebreaker — A deck with this commander can have any land cards."),
+            Some(TargetFilter::Typed(TypedFilter {
+                type_filters: vec![TypeFilter::Land],
+                controller: None,
+                properties: Vec::new(),
+            }))
+        );
+    }
+
+    /// The exemption is recognized as a deck-construction line, so it is no ability.
+    #[test]
+    fn rulebreaker_sentence_is_deck_construction() {
+        assert!(is_deck_construction_color_identity_sentence(
+            "Rulebreaker — A deck with this commander can have Phyrexian cards of any color \
+             identity and any basic land cards."
+        ));
+    }
+
+    /// An unread type phrase and other deck sentences decline.
+    #[test]
+    fn other_deck_sentences_are_not_exemptions() {
+        assert_eq!(
+            exemption("Rulebreaker — A deck with this commander has no maximum deck size."),
+            None
+        );
+        assert_eq!(
+            exemption(
+                "Rulebreaker — A deck with Alesha as commander can have trans characters of any \
+                 color identity and any basic land cards."
+            ),
+            None
+        );
+        assert_eq!(exemption("Flying"), None);
     }
 }

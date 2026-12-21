@@ -838,17 +838,43 @@ fn parse_kicker_condition_mana_cost(cost_text: &str) -> Option<ManaCost> {
         .map(|(_, cost)| cost)
 }
 
-fn strip_alternative_mana_cost_conditional<'a>(text: &'a str, lower: &str) -> Option<&'a str> {
-    // CR 118.9 + CR 608.2c: "If the {COST} cost was paid, [body]" — alternative
-    // cost rider on spells like Baleful Mastery.
-    let ((), after_prefix) =
-        nom_on_lower(text, lower, |input| value((), tag("if the ")).parse(input))?;
-    let (after_cost, _) = nom_primitives::parse_mana_cost(after_prefix).ok()?;
+/// CR 118.9 + CR 608.2c: "If the {COST} cost was paid, [body]" — the
+/// alternative-cost rider of the Mastery cycle (Baleful Mastery). The negated
+/// form names the same cost by its anaphor — "If that cost wasn't paid, you
+/// draw X cards." (Ingenious Mastery) — and gates the body on the spell having
+/// been cast for its ordinary mana cost. Returns the payment polarity the body
+/// is gated on and the body.
+fn strip_alternative_mana_cost_conditional<'a>(
+    text: &'a str,
+    lower: &str,
+) -> Option<(bool, &'a str)> {
+    let ((), after_prefix) = nom_on_lower(text, lower, |input| value((), tag("if ")).parse(input))?;
+    let after_prefix_lower = after_prefix.to_lowercase();
+    let after_cost = if let Some(((), rest)) =
+        nom_on_lower(after_prefix, &after_prefix_lower, |input| {
+            value((), tag("that cost")).parse(input)
+        }) {
+        rest
+    } else {
+        let ((), after_the) = nom_on_lower(after_prefix, &after_prefix_lower, |input| {
+            value((), tag("the ")).parse(input)
+        })?;
+        let (after_cost, _) = nom_primitives::parse_mana_cost(after_the).ok()?;
+        let after_cost_lower = after_cost.to_lowercase();
+        let ((), rest) = nom_on_lower(after_cost, &after_cost_lower, |input| {
+            value((), tag(" cost")).parse(input)
+        })?;
+        rest
+    };
     let after_cost_lower = after_cost.to_lowercase();
     nom_on_lower(after_cost, &after_cost_lower, |input| {
-        value((), tag(" cost was paid, ")).parse(input)
+        alt((
+            value(true, tag(" was paid, ")),
+            value(false, tag(" wasn't paid, ")),
+            value(false, tag(" was not paid, ")),
+        ))
+        .parse(input)
     })
-    .map(|((), rest)| rest)
 }
 
 /// CR 205.3m: The PREDICATE form "the revealed card is the chosen type" — the
@@ -1069,7 +1095,17 @@ pub(super) fn strip_additional_cost_conditional(text: &str) -> (Option<AbilityCo
         .parse(input)
     }) {
         Some(rest.to_string())
-    } else if let Some(rest) = strip_alternative_mana_cost_conditional(text, &lower) {
+    } else if let Some((paid, rest)) = strip_alternative_mana_cost_conditional(text, &lower) {
+        if !paid {
+            // CR 118.9: "If that cost wasn't paid" — the spell was cast for its
+            // ordinary mana cost, not the alternative one.
+            return (
+                Some(AbilityCondition::Not {
+                    condition: Box::new(AbilityCondition::AlternativeManaCostPaid),
+                }),
+                rest.to_string(),
+            );
+        }
         alternative_mana_cost_conditional = true;
         Some(rest.to_string())
     } else if tag::<_, _, OracleError<'_>>("if ")
@@ -3263,6 +3299,9 @@ pub(super) fn strip_coin_flip_conditional(text: &str) -> (Option<AbilityConditio
 /// CR 608.2c + CR 701.17a: Strip "if [N] cards that share a [quality] were
 /// milled this way," ahead of a "repeat this process" directive →
 /// `QuantityCheck` over `ObjectCountBySharedQuality { LastZoneChanged, Max }`.
+/// The same gate reads the cards the process just moved by their anaphor —
+/// "if two or more of those cards have the same name, repeat this process"
+/// (Scalpelexis, CR 201.2: cards with the same English name).
 pub(super) fn strip_milled_shared_quality_conditional(
     text: &str,
 ) -> (Option<AbilityCondition>, String) {
@@ -3271,18 +3310,11 @@ pub(super) fn strip_milled_shared_quality_conditional(
     let lower = text.to_lowercase();
     match nom_on_lower(text, &lower, |i| {
         let (i, _) = tag::<_, _, OracleError<'_>>("if ").parse(i)?;
-        let (i, n) = alt((
-            value(2i32, tag("two")),
-            map(nom_primitives::parse_number, |n| n as i32),
+        let (i, (n, nonland, quality)) = alt((
+            parse_milled_shared_quality_head,
+            parse_those_cards_same_quality_head,
         ))
         .parse(i)?;
-        // "Two nonland cards that share a color" (Sphinx's
-        // Tutelage) narrows the milled population before grouping; the bare
-        // form (Grindstone) counts every milled card.
-        let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
-        let (i, _) = tag(" cards that share a ").parse(i)?;
-        let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
-        let (i, _) = tag(" were milled this way").parse(i)?;
         let (i, _) = opt(alt((tag(","), tag(", ")))).parse(i)?;
         Ok((i, (n, nonland, quality)))
     }) {
@@ -3315,6 +3347,29 @@ pub(super) fn strip_milled_shared_quality_conditional(
         }
         None => (None, text.to_string()),
     }
+}
+
+/// "[N] [nonland] cards that share a [quality] were milled this way"
+/// (Grindstone; Sphinx's Tutelage narrows to nonland cards).
+fn parse_milled_shared_quality_head(i: &str) -> OracleResult<'_, (i32, bool, SharedQuality)> {
+    let (i, n) = alt((
+        value(2i32, tag("two")),
+        map(nom_primitives::parse_number, |n| n as i32),
+    ))
+    .parse(i)?;
+    let (i, nonland) = map(opt(tag(" nonland")), |m| m.is_some()).parse(i)?;
+    let (i, _) = tag(" cards that share a ").parse(i)?;
+    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    let (i, _) = tag(" were milled this way").parse(i)?;
+    Ok((i, (n, nonland, quality)))
+}
+
+/// "[N] or more of those cards have the same [quality]" (Scalpelexis).
+fn parse_those_cards_same_quality_head(i: &str) -> OracleResult<'_, (i32, bool, SharedQuality)> {
+    let (i, n) = map(nom_primitives::parse_number, |n| n as i32).parse(i)?;
+    let (i, _) = tag(" or more of those cards have the same ").parse(i)?;
+    let (i, quality) = crate::parser::oracle_target::parse_shared_quality(i)?;
+    Ok((i, (n, false, quality)))
 }
 
 pub(super) fn strip_card_type_conditional(text: &str) -> (Option<AbilityCondition>, String) {
@@ -4716,11 +4771,15 @@ enum ItsReferent {
 /// parsed without its condition on a throwaway context; a multi-target or non-object
 /// instruction is not enough evidence to bind the anaphor to the first target slot.
 fn bind_possessive_it(ctx: &ParseContext, gated_instruction: &str) -> ItsReferent {
-    let has_single_object_target =
-        effect_target_filter(gated_instruction, ctx).is_some_and(|filter| {
-            !filter.is_context_ref() && super::lower::target_filter_is_single_object_target(&filter)
-        });
-    if has_single_object_target {
+    let gated_target = effect_target_filter(gated_instruction, ctx);
+    let has_single_object_target = gated_target.as_ref().is_some_and(|filter| {
+        !filter.is_context_ref() && super::lower::target_filter_is_single_object_target(filter)
+    });
+    // CR 608.2c: an instruction acting on "that creature" (the parent's
+    // declared target, Welcome to the Fold's madness branch) makes "its" that
+    // same target, not a clause-local cost object.
+    let names_parent_target = matches!(gated_target, Some(TargetFilter::ParentTarget));
+    if has_single_object_target || names_parent_target {
         ItsReferent::Target
     } else {
         match ctx.subject {
@@ -5508,22 +5567,7 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
                 .filter(|&(_, _, _, consumed)| consumed == keyword_str.len())
                 .map(
                     |(comparator, count, counter_type, _)| AbilityCondition::ConditionInstead {
-                        inner: Box::new(AbilityCondition::TargetMatchesFilter {
-                            filter: TargetFilter::Typed(TypedFilter {
-                                properties: vec![FilterProp::Counters {
-                                    counters: counter_type.map_or(
-                                        crate::types::counter::CounterMatch::Any,
-                                        crate::types::counter::CounterMatch::OfType,
-                                    ),
-                                    comparator,
-                                    count: QuantityExpr::Fixed { value: count },
-                                }],
-                                ..Default::default()
-                            }),
-                            use_lki: false,
-                            subject_slot: None,
-                            subject: ObjectScope::Target,
-                        }),
+                        inner: Box::new(target_counter_gate(comparator, count, counter_type)),
                     },
                 )
         } else {
@@ -5591,6 +5635,52 @@ pub(super) fn strip_target_keyword_instead(text: &str) -> KeywordConditionStrip 
         condition: Box::new(condition),
         body: body.to_string(),
     }
+}
+
+/// CR 122.1 + CR 608.2c: a counter threshold on the anaphoric object ("that
+/// creature has a +1/+1 counter on it"), read live as the instruction resolves.
+/// The `Target` subject is the gated node's first object target, else the
+/// triggering source — the creature a "Whenever a creature … deals combat
+/// damage" trigger names (Marcus, Mutant Mayor).
+fn target_counter_gate(
+    comparator: Comparator,
+    count: i32,
+    counter_type: Option<CounterType>,
+) -> AbilityCondition {
+    AbilityCondition::TargetMatchesFilter {
+        filter: TargetFilter::Typed(TypedFilter {
+            properties: vec![FilterProp::Counters {
+                counters: counter_type.map_or(
+                    crate::types::counter::CounterMatch::Any,
+                    crate::types::counter::CounterMatch::OfType,
+                ),
+                comparator,
+                count: QuantityExpr::Fixed { value: count },
+            }],
+            ..Default::default()
+        }),
+        use_lki: false,
+        subject_slot: None,
+        subject: ObjectScope::Target,
+    }
+}
+
+/// CR 122.1 + CR 608.2c: "that creature has a +1/+1 counter on it" as a
+/// trailing gate ("draw a card if that creature has a +1/+1 counter on it") —
+/// the whole text must be the subject plus a counter threshold.
+fn parse_that_object_counter_condition_text(text: &str) -> Option<AbilityCondition> {
+    let lower = text.to_lowercase();
+    let (rest, _) = (
+        alt((
+            tag::<_, _, OracleError<'_>>("that creature"),
+            tag("that permanent"),
+        )),
+        tag(" has "),
+    )
+        .parse(lower.as_str())
+        .ok()?;
+    let (comparator, count, counter_type, consumed) = parse_counter_threshold(rest)?;
+    (consumed == rest.len()).then(|| target_counter_gate(comparator, count, counter_type))
 }
 
 fn parse_counter_threshold(text: &str) -> Option<(Comparator, i32, Option<CounterType>, usize)> {
@@ -6864,6 +6954,18 @@ pub(super) fn strip_routed_suffix_conditional(
     // form builds, so the "Otherwise" sentence attaches as its else branch.
     if ctx.in_trigger {
         if let Some(cond) = parse_trailing_pronoun_has_keyword_condition(condition_text) {
+            return (general(cond), text[..if_pos].trim().to_string());
+        }
+    }
+    // CR 122.1 + CR 608.2c: the counter sibling of the keyword arm above — a
+    // trailing "if that creature has a +1/+1 counter on it" (Marcus, Mutant
+    // Mayor: "draw a card if that creature has a +1/+1 counter on it. If it
+    // doesn't, put a +1/+1 counter on it.") is a resolution-time gate on the
+    // trigger's creature, so the following "If it doesn't" sentence attaches as
+    // its else branch. "that creature has " is non-rehomeable, so this runs
+    // before the rehomeable bail.
+    if ctx.in_trigger {
+        if let Some(cond) = parse_that_object_counter_condition_text(condition_text) {
             return (general(cond), text[..if_pos].trim().to_string());
         }
     }
@@ -8808,21 +8910,23 @@ fn build_instead_def(
     {
         super::rewrite_cost_paid_object_quantities_in_definition(&mut result);
     }
-    // CR 702.35a + CR 608.2c: the madness override is only owned in its plain
-    // form ("instead create X of those tokens and you gain X life"). With its
-    // own guard (Welcome to the Fold: the root's "if its toughness is 2 or less"
-    // would still gate the madness branch) or a divided amount (Avacyn's
-    // Judgment: the targets are announced for the base split, not for X) the
-    // branch would run wrong, so the clause stays an honest gap.
-    if matches!(
-        &condition_inner_variant(&result),
-        Some(CastVariantPaid::Madness | CastVariantPaid::Freerunning)
-    ) && (result.distribute.is_some()
-        || result
-            .sub_ability
-            .as_ref()
-            .is_some_and(|sub| sub.condition.is_some()))
-    {
+    // CR 702.35a + CR 608.2c: a madness override with its own guard (Welcome
+    // to the Fold: "instead gain control of that creature if its toughness is
+    // X or less") lowers to a `NoOp` selector over the guarded body, and the
+    // swap clears the root's base guard, so only the body's own guard gates the
+    // madness branch. A divided amount (Avacyn's Judgment: the targets are
+    // announced for the base split, not for X) would run wrong, so that clause
+    // stays an honest gap; a guarded freerunning override is not owned either.
+    let guarded = result
+        .sub_ability
+        .as_ref()
+        .is_some_and(|sub| sub.condition.is_some());
+    let unowned = match condition_inner_variant(&result) {
+        Some(CastVariantPaid::Madness) => result.distribute.is_some(),
+        Some(CastVariantPaid::Freerunning) => result.distribute.is_some() || guarded,
+        _ => false,
+    };
+    if unowned {
         return InsteadLowering::ConditionUnlowerable;
     }
     InsteadLowering::Branch(Box::new(result))
@@ -12436,16 +12540,21 @@ fn parse_supertype_property_predicate(input: &str) -> Option<FilterProp> {
         .then_some(FilterProp::HasSupertype { value: supertype })
 }
 
-/// CR 701.60b: Parse a status-property predicate as a `FilterProp`. Currently
-/// covers "suspected" (Agency Coroner: "the sacrificed creature was
-/// suspected"). Sits beside [`parse_color_property_predicate`] on the same
+/// CR 701.60b + CR 903.3: Parse a status-property predicate as a `FilterProp`.
+/// Currently covers "suspected" (Agency Coroner: "the sacrificed creature was
+/// suspected") and "a commander" (Tevesh Szat, Doom of Fools). Sits beside [`parse_color_property_predicate`] on the same
 /// orthogonal `FilterProp` axis; add further status words here as they appear.
 fn parse_status_property_predicate(input: &str) -> Option<FilterProp> {
     let trimmed = input.trim().trim_end_matches('.').trim();
-    let (rest, prop) = value(
-        FilterProp::Suspected,
-        tag::<_, _, OracleError<'_>>("suspected"),
-    )
+    let (rest, prop) = alt((
+        value(
+            FilterProp::Suspected,
+            tag::<_, _, OracleError<'_>>("suspected"),
+        ),
+        // CR 903.3: "the sacrificed permanent was a commander" (Tevesh Szat,
+        // Doom of Fools) — the commander designation belongs to the card.
+        value(FilterProp::IsCommander, tag("a commander")),
+    ))
     .parse(trimmed)
     .ok()?;
     rest.trim().is_empty().then_some(prop)
@@ -12847,6 +12956,14 @@ fn parse_objects_share_quality_reference<'a>(
     ctx: &ParseContext,
 ) -> Option<(TargetFilter, &'a str)> {
     if let Some((filter, rest)) = crate::parser::oracle_target::parse_event_context_ref(text) {
+        // CR 603.2 + CR 608.2c: an event-context anaphor ("that permanent")
+        // names the object of the event an ability triggered on. Outside a
+        // trigger body there is no such event (Guard Dogs' activated "if it
+        // shares a color with that permanent" names its own chosen permanent),
+        // so the reference is not this one and the condition stays unparsed.
+        if !ctx.in_trigger && filter == TargetFilter::TriggeringSource {
+            return None;
+        }
         return Some((filter, rest));
     }
     let lower = text.to_lowercase();
@@ -13878,6 +13995,26 @@ mod tests {
         );
     }
 
+    /// CR 903.3: "the sacrificed permanent was a commander" tests the commander
+    /// designation of the paid object; a longer word is not a prefix match.
+    #[test]
+    fn cost_paid_commander_predicate_reads_the_commander_designation() {
+        let Some(AbilityCondition::CostPaidObjectMatchesFilter {
+            filter: TargetFilter::Typed(filter),
+        }) = parse_cost_paid_object_matches_filter_condition(
+            "the sacrificed permanent was a commander",
+        )
+        else {
+            panic!("expected a commander predicate");
+        };
+        assert!(filter.type_filters.contains(&TypeFilter::Permanent));
+        assert_eq!(filter.properties, vec![FilterProp::IsCommander]);
+        assert!(parse_cost_paid_object_matches_filter_condition(
+            "the sacrificed permanent was a commanders"
+        )
+        .is_none());
+    }
+
     /// SHAPE (CR 702.41a): an unmodeled Affinity qualifier declines here instead of
     /// becoming a subtype. No printed card uses Affinity in a zone-change object
     /// predicate: Miles "Tails" Prower checks flying on the entering Vehicle, and
@@ -14535,6 +14672,35 @@ mod tests {
             TargetFilter::Typed(TypedFilter { type_filters, .. })
                 if type_filters.contains(&TypeFilter::Non(Box::new(TypeFilter::Land)))
         ));
+    }
+
+    /// CR 201.2 + CR 608.2c: Scalpelexis — "two or more of those cards have the
+    /// same name" reads the cards the process just exiled, grouped by name.
+    #[test]
+    fn strip_shared_quality_conditional_reads_those_cards_same_name() {
+        let (cond, rest) = strip_milled_shared_quality_conditional(
+            "If two or more of those cards have the same name, repeat this process",
+        );
+        assert_eq!(rest, "repeat this process");
+        assert_eq!(
+            cond,
+            Some(AbilityCondition::QuantityCheck {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::ObjectCountBySharedQuality {
+                        filter: TargetFilter::LastZoneChanged,
+                        quality: SharedQuality::Name,
+                        aggregate: crate::types::ability::AggregateFunction::Max,
+                    },
+                },
+                comparator: Comparator::GE,
+                rhs: QuantityExpr::Fixed { value: 2 },
+            })
+        );
+        // A bare count with no "or more … the same" tail is not this gate.
+        let (none, _) = strip_milled_shared_quality_conditional(
+            "if two of those cards are lands, repeat this process",
+        );
+        assert_eq!(none, None);
     }
 
     /// CR 400.7 + CR 608.2c: S07 Batch 1 — the leading-"if" active-voice
@@ -17527,7 +17693,12 @@ mod tests {
     #[test]
     fn objects_share_quality_condition_parses_amareth_pattern() {
         let input = "it shares a card type with that permanent";
-        let condition = try_nom_condition_as_ability_condition(input, &mut ParseContext::default());
+        // Amareth's line is a trigger body: "that permanent" names the event object.
+        let mut trigger_ctx = ParseContext {
+            in_trigger: true,
+            ..ParseContext::default()
+        };
+        let condition = try_nom_condition_as_ability_condition(input, &mut trigger_ctx);
         assert_eq!(
             condition,
             Some(AbilityCondition::ObjectsShareQuality {
@@ -17535,6 +17706,27 @@ mod tests {
                 reference: TargetFilter::TriggeringSource,
                 quality: crate::types::ability::SharedQuality::CardType,
             })
+        );
+    }
+
+    /// CR 603.2 + CR 608.2c: outside a trigger body "that permanent" names no
+    /// triggering event, so the event-context reading is declined (Guard Dogs'
+    /// activated ability names its own chosen permanent).
+    #[test]
+    fn objects_share_quality_event_reference_needs_a_trigger_body() {
+        let condition = try_nom_condition_as_ability_condition(
+            "it shares a color with that permanent",
+            &mut ParseContext::default(),
+        );
+        assert!(
+            !matches!(
+                condition,
+                Some(AbilityCondition::ObjectsShareQuality {
+                    reference: TargetFilter::TriggeringSource,
+                    ..
+                })
+            ),
+            "{condition:?}"
         );
     }
 

@@ -935,8 +935,20 @@ fn trigger_loses_the_game_unrecognised_actor_fails_closed() {
         Some(TargetFilter::SourceChosenPlayer)
     );
 
-    for line in [
+    // CR 102.1 + CR 104.3: "another player" is every player but you.
+    let another = parse_trigger_line(
         "Whenever another player loses the game, you gain 5 life.",
+        "SomeCard",
+    );
+    assert_eq!(another.mode, TriggerMode::LosesGame);
+    assert_eq!(
+        another.valid_target,
+        Some(TargetFilter::Not {
+            filter: Box::new(TargetFilter::Controller),
+        })
+    );
+
+    for line in [
         "When the chosen player lose the game, you win the game.",
         "When the chosen opponent loses the game, you win the game.",
     ] {

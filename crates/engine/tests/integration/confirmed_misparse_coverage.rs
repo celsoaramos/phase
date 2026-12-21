@@ -313,10 +313,7 @@ fn compare_population(raw: &Map<String, Value>, populations: &[(&ConfirmedMispar
 /// it needs no committed row. The remaining claimed card, Novice Knight, stays
 /// supported and gap-free.
 /// Sarevok, Deathbringer (a typeless permanent leaving is not counted) keeps its
-/// committed row; its gate stays unparsed (`unclaimed_history_gates_stay_unparsed`),
-/// so its trigger fails closed. Sandstalker Moloch (shared dig path, ticket 359)
-/// keeps its existing unparsed-condition gap with no row: its gate stays unparsed,
-/// so its trigger fails closed too.
+/// committed row.
 #[test]
 fn intervening_if_unclaimed_cards_stay_unsupported_and_claimed_cards_stay_supported() {
     let committed = ConfirmedMisparses::committed();

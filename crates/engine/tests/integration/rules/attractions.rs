@@ -55,6 +55,7 @@ fn test_attraction_face(name: &str, oracle: &str, lights: Vec<u8>) -> CardFace {
         deck_copy_limit: None,
         deck_size_override: None,
         pregame_color_choice: None,
+        color_identity_exemption: None,
         parse_warnings: vec![],
         metadata: Default::default(),
         rarities: Default::default(),

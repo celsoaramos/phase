@@ -3029,6 +3029,16 @@ fn draw_step_teams_is_empty(teams: &[Vec<PlayerId>]) -> bool {
     teams.is_empty()
 }
 
+/// Serde skip predicate for the boxed `pending_untap_declines` carry.
+fn untap_declines_is_empty(ids: &[ObjectId]) -> bool {
+    ids.is_empty()
+}
+
+/// Serde skip predicate for the boxed `battlefield_entries_last_turn` ledger.
+fn boxed_entry_ledger_is_empty(ledger: &im::Vector<BattlefieldEntryRecord>) -> bool {
+    ledger.is_empty()
+}
+
 impl GameState {
     /// CR 608.2c + CR 603.6a: which instruction recorded the ledger row at `ledger_index`: the
     /// number of instruction boundaries at or below it. Rows with the same value were recorded
@@ -35689,6 +35699,12 @@ declare_game_state! {
     /// CR 403.3: Battlefield entry snapshots this turn, enabling data-driven ETB queries.
     #[serde(default, skip_serializing_if = "im::Vector::is_empty")]
     pub battlefield_entries_this_turn: im::Vector<BattlefieldEntryRecord>,
+    /// CR 403.3 + CR 500.1: the previous turn's battlefield entry snapshots, latched
+    /// at the turn boundary for "entered ... last turn" queries.
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`).
+    #[serde(default, skip_serializing_if = "boxed_entry_ledger_is_empty")]
+    pub battlefield_entries_last_turn: Box<im::Vector<BattlefieldEntryRecord>>,
     /// CR 120.1: Damage records this turn for "was dealt damage by" condition queries.
     /// Backed by `im::Vector` so `GameState::clone()` structurally shares the
     /// `DamageRecord` snapshots (each holds a `String` + several `Vec`s) instead
@@ -36655,8 +36671,10 @@ declare_game_state! {
     /// preceding `UntapChoice` optional-decline prompt) are stashed here so the
     /// subset resolution can fold the unchosen complement in alongside them when
     /// it executes the untap. Cleared as soon as the subset prompt resolves.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pending_untap_declines: Vec<ObjectId>,
+    /// Boxed to keep `GameState`'s inline size under its stack budget
+    /// (`game_state_size.rs`): it is filled only during one untap step's prompts.
+    #[serde(default, skip_serializing_if = "untap_declines_is_empty")]
+    pub pending_untap_declines: Box<Vec<ObjectId>>,
 
     /// Transient: set by stack.rs before resolving a triggered ability, cleared after.
     /// Used by event-context TargetFilter variants to resolve trigger event data.
@@ -46968,6 +46986,7 @@ impl GameState {
             instruction_boundary_marks: Vec::new(),
             batched_zone_change_trigger_fired: im::HashSet::new(),
             battlefield_entries_this_turn: im::Vector::new(),
+            battlefield_entries_last_turn: Box::default(),
             damage_dealt_this_turn: im::Vector::new(),
             creatures_exploited_this_turn: im::Vector::new(),
             assassin_or_commander_dealt_combat_damage_this_turn: HashSet::new(),
@@ -47084,7 +47103,7 @@ impl GameState {
             step_entry_resume: None,
             pending_team_draw_step: Vec::new(),
             pending_draw_step_teams: Box::default(),
-            pending_untap_declines: Vec::new(),
+            pending_untap_declines: Box::default(),
             current_trigger_event: None,
             announced_source_x: None,
             turn_up_paid_cost_source: None,
@@ -50135,6 +50154,11 @@ impl GameState {
                     | ChosenAttribute::Direction(_)
                     | ChosenAttribute::CopiableSnapshot(_)
                     | ChosenAttribute::NotedManaSpent(_) => {}
+                    // CR 400.7: a devour record pins the devoured permanent's
+                    // departing incarnation, ranked with the other pins.
+                    ChosenAttribute::Devoured(record) => {
+                        record_incarnations(record, f, &mut |_, _| {});
+                    }
                 }
             }
         }
@@ -51287,6 +51311,7 @@ impl GameState {
             cards_discarded_this_turn_by_player: _,
             players_who_sacrificed_artifact_this_turn: _,
             battlefield_entries_this_turn: _,
+            battlefield_entries_last_turn: _,
             creatures_exploited_this_turn: _,
             assassin_or_commander_dealt_combat_damage_this_turn: _,
             creature_types_dealt_combat_damage_this_turn: _,
@@ -52615,6 +52640,8 @@ pub(crate) fn object_content_eq(x: &GameObject, y: &GameObject) -> bool {
         && x.zone == y.zone
         && x.tapped == y.tapped
         && x.face_down == y.face_down
+        // CR 708.8: "turned face up this turn" reads this, so it is position state.
+        && x.turned_face_up_turn == y.turned_face_up_turn
         && x.flipped == y.flipped
         && x.transformed == y.transformed
         // CR 712.8a: MDFC back-face toggle — oscillates without changing zone or
@@ -52972,6 +52999,7 @@ fn _gamestate_partition_is_total(s: &GameState) {
         instruction_boundary_marks: _,
         batched_zone_change_trigger_fired: _,
         battlefield_entries_this_turn: _,
+        battlefield_entries_last_turn: _,
         damage_dealt_this_turn: _,
         creatures_exploited_this_turn: _,
         assassin_or_commander_dealt_combat_damage_this_turn: _,
@@ -53725,6 +53753,7 @@ impl PartialEq for GameState {
             && self.instruction_boundary_marks == other.instruction_boundary_marks
             && self.batched_zone_change_trigger_fired == other.batched_zone_change_trigger_fired
             && self.battlefield_entries_this_turn == other.battlefield_entries_this_turn
+            && self.battlefield_entries_last_turn == other.battlefield_entries_last_turn
             && self.damage_dealt_this_turn == other.damage_dealt_this_turn
             && self.creatures_exploited_this_turn == other.creatures_exploited_this_turn
             && self.assassin_or_commander_dealt_combat_damage_this_turn

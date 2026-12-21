@@ -115,6 +115,13 @@ pub enum ChosenAttribute {
     /// [`LEGACY_INCARNATION`], a value no real incarnation can equal, so a
     /// legacy record matches nothing (fail-closed).
     Card(ObjectIncarnationRef),
+    /// CR 702.82b + CR 400.7: one permanent this object devoured — sacrificed
+    /// as a result of its devour ability as it entered the battlefield —
+    /// recorded as the sacrifice-time snapshot, so "<quality> it devoured"
+    /// (`QuantityRef::Devoured`) reads what the permanent was, a token
+    /// included. Written by `RememberCard { remembered_as: Devoured }` after
+    /// the devour sacrifice; cleared with the other records on a zone change.
+    Devoured(Box<crate::types::game_state::ZoneChangeRecord>),
     /// CR 608.2d + CR 122.1: The counter kind chosen from a `ChoiceType::CounterKind`
     /// option list (The Caves of Androzani "choose a counter on it"). Read by
     /// `Effect::PutChosenCounter` ("put an additional counter of that kind on
@@ -175,7 +182,8 @@ impl ChosenAttribute {
             | Self::Counter(_)
             | Self::Direction(_)
             | Self::CopiableSnapshot(_)
-            | Self::NotedManaSpent(_) => None,
+            | Self::NotedManaSpent(_)
+            | Self::Devoured(_) => None,
         }
     }
 
@@ -227,8 +235,9 @@ impl ChosenAttribute {
             // from a tracked set, not via `from_choice`). `choice_type()` has no
             // callers for this variant; the empty `Labeled` template mirrors the
             // `Keyword`/`TributeOutcome` placeholder idiom rather than inventing a
-            // spurious object-choice category.
-            Self::Card(_) => ChoiceType::Labeled {
+            // spurious object-choice category. `Devoured` is engine-set the same
+            // way (by the devour replacement, CR 702.82a).
+            Self::Card(_) | Self::Devoured(_) => ChoiceType::Labeled {
                 options: Vec::new(),
             },
             // CR 608.2d + CR 122.1: A category template — the concrete counter-kind

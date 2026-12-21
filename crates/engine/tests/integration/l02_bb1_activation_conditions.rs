@@ -14,6 +14,7 @@
 use engine::game::restrictions::{check_activation_restrictions, record_battlefield_entry};
 use engine::game::scenario::{GameScenario, P0, P1};
 use engine::parser::parse_oracle_text;
+use engine::types::ability::TurnWindow;
 use engine::types::ability::{
     AbilityCondition, AbilityDefinition, ActivationRestriction, AggregateFunction,
     CardTypeSetSource, Comparator, ControllerRef, CountScope, DamageChannel, DamageKindFilter,
@@ -401,6 +402,7 @@ fn s4_masters_parse_entered_this_turn_no_another() {
                         QuantityRef::BattlefieldEntriesThisTurn {
                             player: PlayerScope::Controller,
                             filter,
+                            window: TurnWindow::ThisTurn,
                         },
                 },
             comparator: Comparator::GE,
@@ -980,6 +982,7 @@ fn bbfu1_gargoyle_flock_parse_count_form_migrated_to_ledger() {
                 QuantityRef::BattlefieldEntriesThisTurn {
                     player: PlayerScope::Controller,
                     filter: TargetFilter::Typed(tf),
+                    window: TurnWindow::ThisTurn,
                 },
         } => {
             // Controller scope moved off the filter onto PlayerScope::Controller,

@@ -3959,25 +3959,35 @@ fn do_eliminate(
     // CR 725.4: If the monarch leaves the game, the active player becomes the monarch.
     // If the active player is also leaving, the next living player in turn order gets it.
     if state.monarch == Some(player) {
-        let any_alive = state
-            .players
-            .iter()
-            .any(|p| !p.is_eliminated && p.id != player);
-
-        if !any_alive {
-            state.monarch = None;
+        // CR 725.4 + CR 101.2: the active player becomes the monarch unless they
+        // can't; only when the active player is leaving too does the title pass
+        // to the next player in turn order who can become the monarch. With no
+        // such player the game continues with no monarch.
+        let can_become = |state: &GameState, candidate: PlayerId| {
+            !super::static_abilities::player_has_cant_become_monarch(state, candidate)
+        };
+        let active = state.active_player;
+        let active_stays = active != player && players::is_alive(state, active);
+        let successor = if active_stays {
+            can_become(state, active).then_some(active)
         } else {
-            // Prefer active player; fall back to next living in turn order.
-            let new_monarch =
-                if players::is_alive(state, state.active_player) && state.active_player != player {
-                    state.active_player
-                } else {
-                    players::next_player_in_turn_order(state, player)
-                };
+            let mut candidate = player;
+            (0..state.players.len()).find_map(|_| {
+                candidate = players::next_player_in_turn_order(state, candidate);
+                (candidate != player
+                    && players::is_alive(state, candidate)
+                    && can_become(state, candidate))
+                .then_some(candidate)
+            })
+        };
+
+        if let Some(new_monarch) = successor {
             state.monarch = Some(new_monarch);
             events.push(GameEvent::MonarchChanged {
                 player_id: new_monarch,
             });
+        } else {
+            state.monarch = None;
         }
         // CR 611.3a + CR 725.4 + CR 725.5: succession (or vacancy, when nobody
         // is left) can flip live monarch-reading statics — escalate iff any

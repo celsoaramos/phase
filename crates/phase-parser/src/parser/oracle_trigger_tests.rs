@@ -10,6 +10,7 @@ use crate::parser::oracle_ir::effect_chain::PlayerScopeRewrite;
 use crate::parser::test_support::assert_no_unimplemented;
 use crate::types::ability::filter_contains_filter_prop;
 use crate::types::ability::AttackRelationReading;
+use crate::types::ability::TurnWindow;
 use crate::types::ability::{
     AbilityCondition, AbilityCost, AbilityDefinition, AbilityKind, AbilityTag,
     ActivationRestriction, AggregateFunction, AttackSubject, BounceSelection, CardSelectionMode,
@@ -503,6 +504,7 @@ fn land_entered_this_turn() -> TriggerCondition {
             qty: QuantityRef::BattlefieldEntriesThisTurn {
                 player: PlayerScope::Controller,
                 filter: TargetFilter::Typed(TypedFilter::land()),
+                window: TurnWindow::ThisTurn,
             },
         },
         comparator: Comparator::GE,
@@ -9707,21 +9709,25 @@ fn trigger_opponent_becomes_the_monarch() {
     );
 }
 
+/// CR 725.1 + CR 500.1 + CR 603.4: "if you were the monarch as the turn
+/// began" hoists to the turn-start designation latch, and the body parses.
 #[test]
-fn trigger_monarch_turn_began_condition_stays_unimplemented() {
+fn trigger_monarch_turn_began_condition_reads_the_turn_start_latch() {
     let def = parse_trigger_line(
             "Whenever an opponent becomes the monarch, if you were the monarch as the turn began, that player loses 2 life and you gain 2 life.",
             "Knights of the Black Rose",
         );
     assert_eq!(def.mode, TriggerMode::BecomeMonarch);
+    assert_eq!(
+        def.condition,
+        Some(TriggerCondition::WasMonarchAtTurnStart {
+            player: PlayerScope::Controller
+        })
+    );
     let execute = def.execute.expect("trigger should keep an explicit body");
     assert!(
-        matches!(
-            execute.effect.as_ref(),
-            Effect::Unimplemented { name, .. }
-                if name == "Unsupported monarch turn-began condition"
-        ),
-        "unsupported monarch turn-began guard must not parse as unconditional, got {:?}",
+        !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+        "the body must parse once the guard is hoisted, got {:?}",
         execute.effect
     );
 }
@@ -52986,4 +52992,198 @@ fn damage_received_grouping_follows_the_event_subject() {
     );
     assert_eq!(source_led.mode, TriggerMode::DamageDone);
     assert_eq!(source_led.damage_received_grouping, PerEvent);
+}
+
+/// CR 603.10a + CR 613.4b: a dying object's power compared against its own base
+/// power reads both characteristics from the dying event object.
+#[test]
+fn dying_object_power_against_its_base_power_compares_event_source_quantities() {
+    for (text, expected) in [
+        ("different from", Comparator::NE),
+        ("greater than", Comparator::GT),
+    ] {
+        let trigger = parse_trigger_line(
+            &format!(
+                "Whenever a Zombie you control dies, if its power was {text} its base power, draw a card."
+            ),
+            "Jason Bright, Glowing Prophet",
+        );
+        assert_eq!(
+            trigger.condition,
+            Some(TriggerCondition::QuantityComparison {
+                lhs: QuantityExpr::Ref {
+                    qty: QuantityRef::Power {
+                        scope: ObjectScope::EventSource,
+                        target_slot: crate::types::ability::PowerTargetSlot::Derived,
+                    },
+                },
+                comparator: expected,
+                rhs: QuantityExpr::Ref {
+                    qty: QuantityRef::BasePower {
+                        scope: ObjectScope::EventSource,
+                    },
+                },
+            }),
+            "{text}"
+        );
+    }
+}
+
+/// CR 122.1 + CR 603.10a: "with one or more counters on it" on a dies
+/// subject is a per-object threshold — the trigger is not batched, and the
+/// body's "that many" reads the dying object's counters.
+#[test]
+fn dying_subject_counter_threshold_is_per_object_and_names_that_many() {
+    let trigger = parse_trigger_line(
+        "Whenever a creature you control with one or more counters on it dies, exile that many cards from the top of your library.",
+        "Shadow Urchin",
+    );
+    assert_eq!(trigger.mode, TriggerMode::ChangesZone);
+    assert!(!trigger.batched, "one dying creature, one trigger");
+    let Some(TargetFilter::Typed(subject)) = trigger.valid_card.as_ref() else {
+        panic!("typed subject");
+    };
+    assert!(subject.properties.contains(&FilterProp::Counters {
+        counters: crate::types::counter::CounterMatch::Any,
+        comparator: Comparator::GE,
+        count: QuantityExpr::Fixed { value: 1 },
+    }));
+    let execute = trigger.execute.as_deref().expect("body");
+    let Effect::ExileTop { count, .. } = execute.effect.as_ref() else {
+        panic!("exile top: {:?}", execute.effect);
+    };
+    assert_eq!(
+        count,
+        &QuantityExpr::Ref {
+            qty: QuantityRef::CountersOn {
+                scope: ObjectScope::EventSource,
+                counter_type: None,
+            },
+        }
+    );
+}
+
+/// CR 513.1a: the pre-errata "at end of turn" family is the beginning of the
+/// end step; "your turn" restricts it to the controller's turn.
+#[test]
+fn end_of_turn_trigger_wording_is_the_end_step() {
+    for (text, constraint) in [
+        (
+            "At the end of your turn, you lose 1 life.",
+            Some(TriggerConstraint::OnlyDuringYourTurn),
+        ),
+        ("At end of turn, you lose 1 life.", None),
+    ] {
+        let trigger = parse_trigger_line(text, "Foo");
+        assert_eq!(trigger.mode, TriggerMode::Phase, "{text}");
+        assert_eq!(trigger.phase, Some(Phase::End), "{text}");
+        assert_eq!(trigger.constraint, constraint, "{text}");
+    }
+}
+
+/// CR 702.122c + CR 603.4: "if it was crewed by exactly two creatures" hoists to
+/// an intervening-if over the crew event's crewer count, and the granted
+/// trigger stays the body.
+#[test]
+fn crewed_by_exactly_n_creatures_hoists_to_event_amount_check() {
+    let face = parse_oracle_text(
+        "Whenever this Vehicle becomes crewed for the first time each turn, if it was crewed by exactly two creatures, it gains \"Whenever this creature deals combat damage to a player, draw two cards\" until end of turn.",
+        "Mighty Servant of Leuk-o",
+        &[],
+        &["Artifact".to_string()],
+        &["Vehicle".to_string()],
+    );
+    let [trigger] = face.triggers.as_slice() else {
+        panic!("expected one trigger, got {:?}", face.triggers);
+    };
+    assert_eq!(trigger.mode, TriggerMode::BecomesCrewed);
+    assert_eq!(
+        trigger.condition,
+        Some(TriggerCondition::QuantityComparison {
+            lhs: QuantityExpr::Ref {
+                qty: QuantityRef::EventContextAmount,
+            },
+            comparator: Comparator::EQ,
+            rhs: QuantityExpr::Fixed { value: 2 },
+        })
+    );
+    let body = trigger.execute.as_ref().expect("grant body");
+    assert!(
+        !matches!(*body.effect, Effect::Unimplemented { .. }),
+        "the grant must parse: {body:?}"
+    );
+}
+
+/// CR 603.10a + CR 704.5n: an "equipped/enchanted creature dies" trigger whose
+/// body never reads the attachment relation (Hateful Eidolon, Stone Haven
+/// Outfitter) is parsed through; one whose body reads the live relation to the
+/// departed creature (Rhuk, Hexgold Nabber) stays an honest gap.
+#[test]
+fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
+    for line in [
+        "Whenever an enchanted creature dies, draw a card for each Aura you controlled that was attached to it.",
+        "Whenever an equipped creature you control dies, draw a card.",
+    ] {
+        let def = parse_trigger_line(line, "Test Card");
+        assert_eq!(def.mode, TriggerMode::ChangesZone, "{line}");
+        let execute = def.execute.as_deref().expect("execute");
+        assert!(
+            !matches!(execute.effect.as_ref(), Effect::Unimplemented { .. }),
+            "{line}: {:?}",
+            execute.effect
+        );
+    }
+    let rhuk = parse_trigger_line(
+        "Whenever an equipped creature you control other than Rhuk dies, you may attach all Equipment attached to that creature to Rhuk.",
+        "Rhuk, Hexgold Nabber",
+    );
+    assert!(matches!(
+        rhuk.execute.as_deref().map(|e| e.effect.as_ref()),
+        Some(Effect::Unimplemented { name, .. }) if name == "departure_attachment_relation"
+    ));
+}
+
+/// Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 205.2a: in a batched
+/// card-move trigger with no earlier set publisher, "card type among those
+/// cards" counts the triggering batch (Polluted Cistern). An earlier token
+/// creation stays a barrier (Amzu, Swarm's Hunger keeps its gap), and the same
+/// surface outside a trigger has no batch to read.
+#[test]
+fn batched_card_move_trigger_binds_those_cards_to_its_batch() {
+    let cistern = parse_trigger_line(
+        "Whenever one or more cards are put into your graveyard from your library, each opponent loses 1 life for each card type among those cards.",
+        "Polluted Cistern",
+    );
+    assert_eq!(cistern.mode, TriggerMode::ChangesZoneAll);
+    let execute = cistern.execute.as_deref().expect("execute");
+    assert_eq!(
+        *execute.effect,
+        Effect::LoseLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::DistinctCardTypes {
+                    source: CardTypeSetSource::TrackedSet {
+                        set: crate::types::ability::TrackedAnaphorSource::TriggeringBatch,
+                        caused_by: None,
+                        filter: None,
+                    },
+                },
+            },
+            target: None,
+        }
+    );
+
+    let amzu = parse_trigger_line(
+        "Whenever one or more cards leave your graveyard, you may create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards.",
+        "Amzu, Swarm's Hunger",
+    );
+    assert!(has_unimplemented(amzu.execute.as_deref().expect("execute")));
+
+    let spell = parse_oracle_text(
+        "Target opponent loses 1 life for each card type among those cards.",
+        "Test Card",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(spell.abilities.iter().any(has_unimplemented));
 }

@@ -1454,12 +1454,11 @@ fn damage_amount_reads_event_context(effect: &Effect) -> bool {
     reads
 }
 
-/// CR 615.5 + CR 609.7a + CR 609.7b: true when the chain's most recent
-/// `PreventDamage` is the one-shot TARGET-SOURCE shape — a
-/// `damage_source_filter` matching the shared
-/// `crate::types::ability::is_oneshot_target_source_prevent_shape` predicate
-/// (the single authority, also consumed by the resolver discriminator in
-/// `prevent_damage::resolve`). The bare "prevented this way" rider folds into
+/// CR 615.5 + CR 615.8 + CR 609.7a: true when the chain's most recent
+/// `PreventDamage` is the one-shot TARGET-SOURCE shield — a source-scoped
+/// prevention carrying `PreventionAmount::NextInstance` (the single
+/// authority, also read by the resolver in `prevent_damage::resolve`).
+/// The bare "prevented this way" rider folds into
 /// the shield only for this root; other prevention roots (Reverse Damage's
 /// `ChosenDamageSource`, Comeuppance's color-axis source filter, ...) keep
 /// their bare rider as an independent `SequentialSibling`.
@@ -1470,11 +1469,10 @@ fn is_oneshot_target_source_prevent_chain(defs: &[AbilityDefinition]) -> bool {
             matches!(
                 &*d.effect,
                 Effect::PreventDamage {
-                    damage_source_filter: Some(source_filter),
+                    amount: crate::types::ability::PreventionAmount::NextInstance,
+                    damage_source_filter: Some(_),
                     ..
-                } if crate::types::ability::is_oneshot_target_source_prevent_shape(
-                    source_filter
-                )
+                }
             )
         })
 }
@@ -6002,6 +6000,10 @@ pub(crate) fn assemble_effect_chain_with_provenance(
     // Temporal Pilgrim -12 follow-up), so no object target is announced.
     refuse_unsupported_target_opponent_choice(&mut result);
 
+    // CR 115.1 + CR 601.2c: a player target named only by a later clause's
+    // condition (Tithe) is announced as the spell is cast.
+    declare_condition_named_player_target(&mut result);
+
     bind_zone_choice_to_announced_targets(&mut result);
     bind_revealed_library_rest(&mut result, RevealedPile::None);
 
@@ -6126,6 +6128,97 @@ fn bind_arrival_controller_guards(def: &mut AbilityDefinition, has_producer: boo
         }
         bind_arrival_controller_guards(sub, forwards);
     }
+}
+
+/// CR 115.1 + CR 601.2c: "If target opponent controls more lands than you, you
+/// may search …" (Tithe) — the word "target" in a clause's condition declares a
+/// target like any other, chosen as the spell is cast (CR 601.2c), even though
+/// the gated instruction acts on no player. The condition reads the first
+/// declared player target of the resolving chain (`ControllerRef::TargetOpponent`
+/// / `TargetPlayer`), so when no instruction of the chain declares one, the
+/// first conditional node that names it is preceded by a `TargetOnly` slot for
+/// that player. The slot is unconditional: the target is chosen whether or not
+/// the condition later holds.
+fn declare_condition_named_player_target(root: &mut AbilityDefinition) {
+    fn declares_player_slot(filter: &TargetFilter) -> bool {
+        match filter {
+            TargetFilter::Player => true,
+            TargetFilter::Typed(tf) => {
+                tf.type_filters.is_empty()
+                    && tf.properties.is_empty()
+                    && tf.controller == Some(ControllerRef::Opponent)
+            }
+            _ => false,
+        }
+    }
+    fn expr_named_player(expr: &QuantityExpr) -> Option<TargetFilter> {
+        let QuantityExpr::Ref {
+            qty:
+                QuantityRef::ObjectCount {
+                    filter: TargetFilter::Typed(tf),
+                },
+        } = expr
+        else {
+            return None;
+        };
+        match tf.controller {
+            Some(ControllerRef::TargetOpponent) => Some(TargetFilter::Typed(
+                TypedFilter::default().controller(ControllerRef::Opponent),
+            )),
+            Some(ControllerRef::TargetPlayer) => Some(TargetFilter::Player),
+            _ => None,
+        }
+    }
+    fn condition_named_player(condition: Option<&AbilityCondition>) -> Option<TargetFilter> {
+        match condition? {
+            AbilityCondition::QuantityCheck { lhs, rhs, .. } => {
+                expr_named_player(lhs).or_else(|| expr_named_player(rhs))
+            }
+            _ => None,
+        }
+    }
+    let mut node: &AbilityDefinition = root;
+    let mut depth = 0usize;
+    let mut found = None;
+    loop {
+        if node
+            .effect
+            .target_filter()
+            .is_some_and(declares_player_slot)
+        {
+            return;
+        }
+        if found.is_none() {
+            if let Some(target) = condition_named_player(node.condition.as_ref()) {
+                found = Some((depth, target));
+            }
+        }
+        match node.sub_ability.as_deref() {
+            Some(next) => {
+                node = next;
+                depth += 1;
+            }
+            None => break,
+        }
+    }
+    let Some((depth, target)) = found else {
+        return;
+    };
+    let mut slot: &mut AbilityDefinition = root;
+    for _ in 0..depth {
+        let Some(next) = slot.sub_ability.as_deref_mut() else {
+            return;
+        };
+        slot = next;
+    }
+    let kind = slot.kind;
+    let mut gated = std::mem::replace(
+        slot,
+        AbilityDefinition::new(kind, Effect::TargetOnly { target }),
+    );
+    // The ability's printed text stays on the node that now heads the chain.
+    slot.description = gated.description.take();
+    slot.sub_ability = Some(Box::new(gated));
 }
 
 fn refuse_unsupported_target_opponent_choice(def: &mut AbilityDefinition) {

@@ -98,6 +98,10 @@ pub enum PlayerActionKind {
     /// action per mode-choice announcement, not per mode. CR 700.2a, CR 700.2b,
     /// and CR 700.2e govern who chooses the modes.
     FaceDilemma,
+    /// CR 116.2b + CR 702.37e + CR 708.8: A player turned a face-down permanent
+    /// face up — by the special action or by a resolving effect ("you turned a
+    /// permanent face up this turn", Oblivious Bookworm).
+    TurnFaceUp,
 }
 
 /// CR 701.30d: Result of a clash — whether the controller won, lost, or tied.

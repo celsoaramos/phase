@@ -614,6 +614,7 @@
     "pendingHasKeyword": "Nächster Zauber hat {{keyword}}",
     "pendingFlash": "Nächster Zauber kann gewirkt werden, als hätte er Blitz",
     "pendingFree": "Nächster Zauber, ohne seine Manakosten zu bezahlen",
+    "pendingEntersWithCounter": "Nächster Zauber kommt mit einer zusätzlichen {{counter}}-Marke ins Spiel",
     "pendingCheaper": "Nächster Zauber kostet {{amount}} weniger",
     "companion": "Gefährte",
     "unboundedTooltip": "Unbegrenzt: {{resource}} (∞)",

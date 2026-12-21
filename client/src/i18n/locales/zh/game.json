@@ -284,6 +284,7 @@
     "pendingCheaper": "下一个咒语减少{{amount}}来施放",
     "pendingFlash": "下一个咒语可以像具有闪现一样来施放",
     "pendingFree": "下一个咒语无需支付其法术力费用",
+    "pendingEntersWithCounter": "下一个咒语进场时额外带有一个{{counter}}指示物",
     "pendingHasKeyword": "下一个咒语具有{{keyword}}",
     "pendingSpell": "下一个咒语",
     "poisonAriaLabel_one": "{{count}}个中毒指示物",

@@ -2,6 +2,7 @@
 //! do MagicFinder, 10/12/2026). Texto impresso conferido no card-data do motor.
 
 use super::test_helpers::parse;
+use crate::types::ability::TurnWindow;
 use crate::types::ability::{DoubleTarget, Effect, ManaProduction, TargetFilter};
 
 /// CR 106.1 + CR 109.1: Meteor Crater — "Choose a color of a permanent you
@@ -744,7 +745,12 @@ fn gyome_counts_nontoken_creatures_that_entered() {
         panic!("expected Food tokens, got {:?}", execute.effect);
     };
     let QuantityExpr::Ref {
-        qty: QuantityRef::BattlefieldEntriesThisTurn { player, filter },
+        qty:
+            QuantityRef::BattlefieldEntriesThisTurn {
+                player,
+                filter,
+                window: TurnWindow::ThisTurn,
+            },
     } = count
     else {
         panic!("expected the entry tally, got {count:?}");

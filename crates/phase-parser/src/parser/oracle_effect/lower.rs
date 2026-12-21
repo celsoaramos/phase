@@ -2650,6 +2650,7 @@ fn quantity_ref_reads_other_revealed_card(qty: &QuantityRef) -> bool {
             letters: _,
         }
         | QuantityRef::ObjectTypelineComponentCount { scope }
+        | QuantityRef::KeywordMagnitude { scope, .. }
         | QuantityRef::CountersOn { scope, .. }
         | QuantityRef::ManaSymbolsInManaCost { scope, .. } => scope,
         _ => return false,
@@ -2769,6 +2770,7 @@ pub(super) fn append_remember_card_to_standalone_exiled_choice(def: &mut Ability
                 id: crate::types::identifiers::TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
     )));
 }
@@ -2800,6 +2802,7 @@ pub(super) fn ensure_remember_card_after_object_choice(def: &mut AbilityDefiniti
                 id: crate::types::identifiers::TrackedSetId(0),
             },
             retention: crate::types::ability::RememberRetention::Replace,
+            remembered_as: crate::types::ability::RememberedAs::Chosen,
         },
     );
     remember.sub_ability = Some(old_sub);
@@ -16075,6 +16078,28 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
             ),
         })
         .and_then(|referent| referent.provisional_pt_scope(where_x));
+    // CR 608.2c + CR 105.1: "<population> get +X/+X …, where X is the number of
+    // colors among those creatures" (General Tazri) — the demonstrative names
+    // the mass pump's own population, which the context-free where-X grammar
+    // cannot see. Bind it here; the generic arm below then finds no X left.
+    if let Effect::PumpAll {
+        target,
+        power,
+        toughness,
+        ..
+    } = effect
+    {
+        if let Some(qty) = where_x
+            .expression
+            .and_then(|expression| restated_population_where_x(expression, target))
+        {
+            for slot in [power, toughness] {
+                if matches!(slot, PtValue::Variable(alias) if alias.eq_ignore_ascii_case("X")) {
+                    *slot = PtValue::Quantity(QuantityExpr::Ref { qty: qty.clone() });
+                }
+            }
+        }
+    }
     // CR 107.3c: set when the clause DEFINES X but the definition is not
     // representable. Recorded here and converted to a gap node after the match
     // (the arms hold a mutable borrow of `effect`'s fields).
@@ -16419,6 +16444,7 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
                     amount,
                     crate::types::ability::PreventionAmount::All
                         | crate::types::ability::PreventionAmount::AllBut(_)
+                        | crate::types::ability::PreventionAmount::NextInstance
                 ) {
                     match where_x.resolve_quantity(expr) {
                         Some(quantity) => *amount_dynamic = Some(quantity),
@@ -16540,6 +16566,20 @@ pub(super) fn apply_where_x_effect_expression(effect: &mut Effect, where_x: Wher
     if let Some(expression) = unbound_where_x {
         *effect = Effect::unimplemented("where_x_binding", format!("where X is {expression}"));
     }
+}
+
+/// CR 608.2c: a where-X expression that restates `target`'s population as
+/// "those <type>" / "them", read over that same population.
+fn restated_population_where_x(expression: &str, target: &TargetFilter) -> Option<QuantityRef> {
+    let TargetFilter::Typed(typed) = target else {
+        return None;
+    };
+    let lower = expression.to_lowercase();
+    typed.type_filters.iter().find_map(|population| {
+        let (rest, qty) =
+            nom_quantity::parse_restated_population_colors_ref(&lower, population, target).ok()?;
+        matches!(rest.trim(), "" | ".").then_some(qty)
+    })
 }
 
 /// CR 107.3i + CR 608.2g: does this where-X expression legitimately bind X to the

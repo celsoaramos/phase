@@ -840,6 +840,7 @@ impl EventObjectSnapshot {
             | FilterProp::Transformed
             | FilterProp::Suspected
             | FilterProp::Renowned
+            | FilterProp::IsRingBearer
             | FilterProp::IsSaddled => Supported,
 
             // ---- embedded characteristics ----
@@ -901,6 +902,7 @@ impl EventObjectSnapshot {
             // CR 701.14a: the fight ledger is keyed by the subject's own
             // incarnation, which the snapshot carries (look-back arm in filter.rs).
             FilterProp::FoughtThisTurn => Supported,
+            FilterProp::TurnedFaceUpThisTurn => Supported,
 
             // ---- embedded per-turn history ----
             FilterProp::WasDealtDamageThisTurn

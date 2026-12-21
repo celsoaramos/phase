@@ -13,7 +13,7 @@ use super::oracle_nom::primitives as nom_primitives;
 use super::oracle_target::parse_type_phrase_folding;
 use crate::types::ability::{
     Comparator, FilterProp, ParsedCondition, PlayerScope, QuantityExpr, QuantityRef,
-    StaticCondition, TargetFilter, TypedFilter,
+    StaticCondition, TargetFilter, TypeFilter, TypedFilter,
 };
 use crate::types::card_type::CoreType;
 use crate::types::counter::CounterMatch;
@@ -305,6 +305,17 @@ fn static_condition_to_restriction_condition(
         // Source zone/state leaves with an exact restriction evaluator.
         StaticCondition::SourceMatchesFilter { filter } if filter == TargetFilter::suspended_card(None) => {
             Some(ParsedCondition::SourceMatchesFilter { filter })
+        }
+        // CR 602.1b + CR 702.122a: "Activate only if this permanent is a creature"
+        // (Flywheel Racer, a Vehicle) reads the source's current card types, so a
+        // crewed Vehicle qualifies.
+        StaticCondition::SourceMatchesFilter {
+            filter: TargetFilter::Typed(ref typed),
+        } if typed.type_filters == [TypeFilter::Creature]
+            && typed.controller.is_none()
+            && typed.properties.is_empty() =>
+        {
+            Some(ParsedCondition::SourceIsCreature)
         }
         StaticCondition::SourceInZone { zone } => Some(ParsedCondition::SourceInZone { zone }),
         StaticCondition::SourceIsAttacking => Some(ParsedCondition::SourceIsAttacking),
@@ -903,6 +914,20 @@ mod tests {
     use crate::types::counter::CounterType;
     use crate::types::event_kinds::PlayerActionKind;
 
+    /// CR 602.1b: "this permanent is a creature" gates on the source's current
+    /// card types; a qualified source filter is not this leaf.
+    #[test]
+    fn source_is_a_creature_restriction_converts_to_the_creature_leaf() {
+        assert_eq!(
+            shared("this permanent is a creature"),
+            ParsedCondition::SourceIsCreature
+        );
+        assert_ne!(
+            parse_restriction_condition("this permanent is a white creature"),
+            Some(ParsedCondition::SourceIsCreature)
+        );
+    }
+
     /// Helper: assert the phrase reaches the SHARED grammar and converts.
     fn shared(text: &str) -> ParsedCondition {
         match parse_shared_restriction_condition(&text.to_lowercase()) {
@@ -1155,9 +1180,9 @@ mod tests {
     /// `Unsupported` — and `parse_restriction_condition` must return `None` rather than
     /// let the restriction-only grammar produce a weaker reading of the same words.
     ///
-    /// "~ is a creature" is the witness: the shared grammar reads it as the
+    /// "~ is an artifact" is the witness: the shared grammar reads it as the
     /// filter-carrying `SourceMatchesFilter`; restriction lowering admits only the
-    /// suspended-card filter from that family.
+    /// suspended-card filter and the bare creature filter from that family.
     ///
     /// Fail-on-revert: routing `Unsupported` back into `parse_restriction_only_condition`
     /// makes this `Some(..)` again.
@@ -1174,23 +1199,23 @@ mod tests {
                 .1
         }
 
-        // "~ is a creature" is read by the shared grammar as the filter-carrying
-        // SourceMatchesFilter outside the suspended-card restriction grammar.
-        let creature = shared_static("~ is a creature");
+        // "~ is an artifact" is read by the shared grammar as the filter-carrying
+        // SourceMatchesFilter outside the restriction grammar's exact leaves.
+        let artifact = shared_static("~ is an artifact");
         assert!(matches!(
-            creature,
+            artifact,
             StaticCondition::SourceMatchesFilter { .. }
         ));
         assert_eq!(
-            static_condition_to_restriction_condition(creature),
+            static_condition_to_restriction_condition(artifact),
             None,
             "a filter-carrying source predicate has no exact restriction representation"
         );
         assert!(matches!(
-            parse_shared_restriction_condition("~ is a creature"),
+            parse_shared_restriction_condition("~ is an artifact"),
             SharedRestrictionParse::Unsupported
         ));
-        assert_eq!(parse_restriction_condition("~ is a creature"), None);
+        assert_eq!(parse_restriction_condition("~ is an artifact"), None);
     }
 
     /// CR 903.3 / CR 903.3d: both commander-control phrasings now convert to the
