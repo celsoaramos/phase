@@ -14516,3 +14516,98 @@ fn candlekeep_inspiration_counts_owned_instants_and_sorceries_in_exile_and_grave
 fn candlekeep_inspiration_ignores_creature_cards_and_foreign_exile() {
     assert_eq!(candlekeep_inspiration(1, 0), (1, 1));
 }
+
+// ---------------------------------------------------------------------------
+// Happily Ever After
+// ---------------------------------------------------------------------------
+
+const HAPPILY_EVER_AFTER: &str = "When this enchantment enters, each player gains 5 life and draws a card.\nAt the beginning of your upkeep, if there are five colors among permanents you control, there are six or more card types among permanents you control and/or cards in your graveyard, and your life total is greater than or equal to your starting life total, you win the game.";
+
+/// Passa prioridade (e responde o que for pedido) até a manutenção do
+/// jogador `upkeep_of` esvaziar a pilha, ou até o jogo acabar.
+fn pass_until_upkeep_settles(runner: &mut GameRunner, upkeep_of: PlayerId) {
+    let mut reached = false;
+    for _ in 0..200 {
+        let st = runner.state();
+        if matches!(st.waiting_for, WaitingFor::GameOver { .. }) {
+            return;
+        }
+        let in_upkeep = st.phase == Phase::Upkeep && st.active_player == upkeep_of;
+        reached |= in_upkeep;
+        if reached && !in_upkeep {
+            return;
+        }
+        match st.waiting_for.clone() {
+            WaitingFor::Priority { .. } if in_upkeep && st.stack.is_empty() => return,
+            WaitingFor::Priority { .. } => {
+                runner.act(GameAction::PassPriority).expect("passa");
+            }
+            WaitingFor::DeclareAttackers { .. } => {
+                runner.declare_attackers(&[]).expect("sem atacantes");
+            }
+            _ => {
+                let pick = engine::ai_support::legal_actions(runner.state())
+                    .into_iter()
+                    .next()
+                    .expect("há uma ação legal");
+                runner.act(pick).expect("responde");
+            }
+        }
+    }
+    panic!("a manutenção de {upkeep_of:?} não chegou");
+}
+
+/// P0 controla Happily Ever After (branco) e criaturas azul, preta, vermelha
+/// e verde (uma delas artefato) e uma Floresta; no cemitério há uma
+/// instantânea e, se `with_sorcery`, um feitiço. Vai até a manutenção de P0 e
+/// devolve o vencedor, se houver.
+fn happily_ever_after(with_sorcery: bool) -> Option<PlayerId> {
+    use engine::types::mana::ManaColor;
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::End);
+    s.with_library_top(P0, &["A1", "A2", "A3"]);
+    s.with_library_top(P1, &["B1", "B2", "B3"]);
+    s.add_enchantment_from_oracle(P0, "Happily Ever After", HAPPILY_EVER_AFTER)
+        .with_color(vec![ManaColor::White]);
+    for (i, color) in [
+        ManaColor::Blue,
+        ManaColor::Black,
+        ManaColor::Red,
+        ManaColor::Green,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut body = s.add_creature(P0, &format!("Criatura {i}"), 1, 1);
+        body.with_color(vec![color]);
+        if i == 0 {
+            body.as_artifact_creature();
+        }
+    }
+    s.add_basic_land(P0, ManaColor::Green);
+    s.add_spell_to_graveyard(P0, "Instantânea", true);
+    if with_sorcery {
+        s.add_spell_to_graveyard(P0, "Feitiço", false);
+    }
+    let mut runner = s.build();
+    pass_until_upkeep_settles(&mut runner, P1);
+    pass_until_upkeep_settles(&mut runner, P0);
+    match runner.state().waiting_for {
+        WaitingFor::GameOver { winner } => winner,
+        _ => None,
+    }
+}
+
+/// CR 104.2b + CR 608.2c: cinco cores, seis tipos de card (encantamento,
+/// criatura, artefato e terreno no campo; instantânea e feitiço no cemitério)
+/// e vida igual à inicial — P0 vence na própria manutenção.
+#[test]
+fn happily_ever_after_wins_when_all_three_conditions_hold() {
+    assert_eq!(happily_ever_after(true), Some(P0));
+}
+
+/// Controle: sem o feitiço são só cinco tipos de card — ninguém vence.
+#[test]
+fn happily_ever_after_needs_six_card_types() {
+    assert_eq!(happily_ever_after(false), None);
+}

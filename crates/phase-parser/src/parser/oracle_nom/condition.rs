@@ -308,6 +308,32 @@ pub(crate) fn parse_named_game_cycling_condition(input: &str) -> OracleResult<'_
 /// connector sits INSIDE a leaf. Requiring both sides to parse as complete
 /// conditions is what makes the decomposition safe.
 fn parse_condition_connective(input: &str) -> OracleResult<'_, StaticCondition> {
+    alt((
+        parse_condition_serial_list,
+        parse_condition_binary_connective,
+    ))
+    .parse(input)
+}
+
+/// Fork (MagicFinder) — CR 608.2c: a serial list of three or more conditions,
+/// "A, B, and C" / "A, B, or C" (Happily Ever After: "if there are five colors
+/// among permanents you control, there are six or more card types among …,
+/// and your life total is greater than or equal to your starting life total").
+/// Every member must parse as a complete condition, so a comma inside a leaf
+/// can never be mistaken for a list separator.
+fn parse_condition_serial_list(input: &str) -> OracleResult<'_, StaticCondition> {
+    let (rest, first) = parse_single_inner_condition(input)?;
+    let (rest, middle) = many1(preceded(tag(", "), parse_single_inner_condition)).parse(rest)?;
+    let (rest, connective) = preceded(tag(","), parse_condition_connector).parse(rest)?;
+    let (rest, last) = parse_single_inner_condition(rest)?;
+    let mut conditions = Vec::with_capacity(middle.len() + 2);
+    conditions.push(first);
+    conditions.extend(middle);
+    conditions.push(last);
+    Ok((rest, connective.build(conditions)))
+}
+
+fn parse_condition_binary_connective(input: &str) -> OracleResult<'_, StaticCondition> {
     let (rest, lhs) = parse_single_inner_condition(input)?;
     let (rest, connective) = parse_condition_connector(rest)?;
     let (rest, _) = opt(alt((tag("only if "), tag("if ")))).parse(rest)?;
@@ -31934,4 +31960,27 @@ fn unrestricted_cycling_guard_requires_a_complete_current_turn_minimum() {
     ] {
         assert!(parse_inner_condition(guard).is_err(), "{guard}");
     }
+}
+
+/// Fork (MagicFinder) — CR 608.2c: a serial "A, B, and C" list of complete
+/// conditions joins every member (Happily Ever After); the two-member "A and
+/// B" form keeps its binary shape.
+#[cfg(test)]
+#[test]
+fn serial_condition_list_joins_every_member() {
+    let (rest, condition) = parse_inner_condition(
+        "there are five colors among permanents you control, there are six or more card types among permanents you control and/or cards in your graveyard, and your life total is greater than or equal to your starting life total",
+    )
+    .expect("serial list parses");
+    assert_eq!(rest, "");
+    let StaticCondition::And { conditions } = condition else {
+        panic!("expected a conjunction, got {condition:?}");
+    };
+    assert_eq!(conditions.len(), 3);
+
+    // A population that does not end at the list comma still refuses.
+    assert!(parse_inner_condition(
+        "there are five colors among permanents you control plus one, and you have 20 life"
+    )
+    .map_or(true, |(rest, _)| !rest.is_empty()));
 }
