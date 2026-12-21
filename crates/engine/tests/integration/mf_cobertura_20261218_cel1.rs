@@ -15076,3 +15076,73 @@ fn yes_man_cannot_be_activated_on_an_opponents_turn() {
         })
         .is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Summon: Kujata — capítulo III: descarta, compra duas e, se descartou, causa
+// dano igual ao valor de mana da carta descartada a cada oponente.
+// ---------------------------------------------------------------------------
+
+const SUMMON_KUJATA: &str = "(As this Saga enters and after your draw step, add a lore counter. Sacrifice after III.)\nI — Lightning — This creature deals 3 damage to each of up to two target creatures.\nII — Ice — Up to three target creatures can't block this turn.\nIII — Fire — Discard a card, then draw two cards. When you discard a card this way, this creature deals damage equal to that card's mana value to each opponent.\nTrample, haste";
+
+/// Coloca a saga com dois marcadores de saber, leva P0 da manutenção à fase
+/// principal (o capítulo III dispara) e descarta `discard_ogre` → o Ogro de
+/// valor de mana 4, senão a carta comprada na etapa de compra (valor 0).
+/// Devolve (vida de P1, tamanho da mão de P0, Ogro no cemitério).
+fn summon_kujata(discard_ogre: bool) -> (i32, usize, bool) {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let saga = s
+        .add_creature(P0, "Summon: Kujata", 7, 5)
+        .as_enchantment()
+        .with_subtypes(vec!["Saga", "Ox"])
+        .from_oracle_text_with_keywords(&["Trample", "Haste"], SUMMON_KUJATA)
+        .id();
+    let ogre = s
+        .add_creature_to_hand(P0, "Ogro", 4, 4)
+        .with_mana_cost(ManaCost::Cost {
+            shards: vec![],
+            generic: 4,
+        })
+        .id();
+    for i in 0..4 {
+        s.add_card_to_library_top(P0, &format!("Fundo P0 {i}"));
+    }
+    let mut runner = s.build();
+    {
+        let state = runner.state_mut();
+        state
+            .objects
+            .get_mut(&saga)
+            .unwrap()
+            .counters
+            .insert(engine::types::counter::CounterType::Lore, 2);
+        state.turn_number = 2;
+        state.active_player = P0;
+        state.phase = Phase::Upkeep;
+        state.priority_player = P0;
+        state.waiting_for = WaitingFor::Priority { player: P0 };
+    }
+    runner.advance_to_phase_collecting_events(Phase::PreCombatMain);
+    let drawn = *runner.state().players[0]
+        .hand
+        .iter()
+        .find(|&&id| id != ogre)
+        .expect("a carta da etapa de compra");
+    drive_preferring(&mut runner, if discard_ogre { ogre } else { drawn });
+    let in_graveyard = runner.state().players[0].graveyard.contains(&ogre);
+    (life(&runner, P1), hand_size(&runner, P0), in_graveyard)
+}
+
+/// CR 608.2c + CR 603.12: a compra entre o descarte e o "this way" não apaga o
+/// descarte; o Ogro (valor de mana 4) causa 4 de dano a P1.
+#[test]
+fn summon_kujata_chapter_three_deals_the_discarded_cards_mana_value() {
+    assert_eq!(summon_kujata(true), (16, 3, true));
+}
+
+/// Controle: descartar uma carta de valor de mana 0 não causa dano, e o Ogro
+/// fica na mão.
+#[test]
+fn summon_kujata_discarding_a_zero_mana_value_card_deals_no_damage() {
+    assert_eq!(summon_kujata(false), (20, 3, false));
+}

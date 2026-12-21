@@ -1241,9 +1241,12 @@ fn reflexive_with_an_object_the_stack_cannot_carry_fails_closed() {
 // ---------------------------------------------------------------------------
 
 /// CR 608.2c: the gate reads the zone change the instruction just before it
-/// published. A different instruction in between ("then draw", "then seek"),
-/// a cost-shaped discard under a sacrifice, or a delayed sacrifice leaves the
-/// gate reading the wrong cards, so the reflexive is not claimed.
+/// published. A different instruction in between ("then seek"), a cost-shaped
+/// discard under a sacrifice, or a delayed sacrifice leaves the gate reading
+/// the wrong cards, so the reflexive is not claimed. A draw in between keeps
+/// the earlier instruction's record (Summon: Kujata is claimed), so the
+/// discard-then-draw spells below now stop one step later: their reflexive
+/// chooses its own target while it reads "that card", which is not carried.
 #[test]
 fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
     for (name, text) in [
@@ -1255,15 +1258,11 @@ fn reflexive_whose_event_is_not_the_preceding_instruction_fails_closed() {
             "Flamethrower Sonata",
             "Discard a card, then draw a card. When you discard an instant or sorcery card this way, Flamethrower Sonata deals damage equal to that card's mana value to target creature or planeswalker you don't control.",
         ),
-        (
-            "Summon: Kujata",
-            "Discard a card, then draw two cards. When you discard a card this way, this creature deals damage equal to that card's mana value to each opponent.",
-        ),
     ] {
         let def = spell_ability(text, name);
         assert_eq!(
             unimplemented_name(&def).as_deref(),
-            Some("zone_change_reflexive_event_source"),
+            Some("zone_change_reflexive_unbound_referent"),
             "{name}: {def:?}"
         );
     }
