@@ -4829,12 +4829,13 @@ mod tests {
             parse_granted_keyword_fragment("vanishing 3"),
             Some(Keyword::Vanishing(3))
         );
-        // CR 702.63b: a single-word bare keyword has no space, so the normalizer's
-        // `split_once_on(text, " ")` fails and the line is not recognized here
-        // (bare vanishing reaches the engine via the MTGJSON colon-form path, not
-        // this Oracle-grant normalizer). This is unchanged pre-existing behavior;
-        // the fix must not start spuriously accepting the space-less form.
-        assert_eq!(parse_granted_keyword_fragment("vanishing"), None);
+        // CR 702.63b: "Vanishing" without a number is its own keyword form (the
+        // two upkeep/sacrifice abilities, no enters-with-counters), so the bare
+        // word reads as `Vanishing(0)` rather than being refused.
+        assert_eq!(
+            parse_granted_keyword_fragment("vanishing"),
+            Some(Keyword::Vanishing(0))
+        );
         // Fading shares the normalizer with no dedicated arm — proves the class.
         assert_eq!(
             parse_granted_keyword_fragment("fading 2 if it's an artifact"),
