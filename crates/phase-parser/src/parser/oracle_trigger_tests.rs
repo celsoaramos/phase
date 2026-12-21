@@ -53003,3 +53003,48 @@ fn departure_attachment_trigger_gates_only_bodies_reading_the_live_relation() {
         Some(Effect::Unimplemented { name, .. }) if name == "departure_attachment_relation"
     ));
 }
+
+/// Fork (MagicFinder) — CR 603.2c + CR 608.2c + CR 205.2a: in a batched
+/// card-move trigger with no earlier set publisher, "card type among those
+/// cards" counts the triggering batch (Polluted Cistern). An earlier token
+/// creation stays a barrier (Amzu, Swarm's Hunger keeps its gap), and the same
+/// surface outside a trigger has no batch to read.
+#[test]
+fn batched_card_move_trigger_binds_those_cards_to_its_batch() {
+    let cistern = parse_trigger_line(
+        "Whenever one or more cards are put into your graveyard from your library, each opponent loses 1 life for each card type among those cards.",
+        "Polluted Cistern",
+    );
+    assert_eq!(cistern.mode, TriggerMode::ChangesZoneAll);
+    let execute = cistern.execute.as_deref().expect("execute");
+    assert_eq!(
+        *execute.effect,
+        Effect::LoseLife {
+            amount: QuantityExpr::Ref {
+                qty: QuantityRef::DistinctCardTypes {
+                    source: CardTypeSetSource::TrackedSet {
+                        set: crate::types::ability::TrackedAnaphorSource::TriggeringBatch,
+                        caused_by: None,
+                        filter: None,
+                    },
+                },
+            },
+            target: None,
+        }
+    );
+
+    let amzu = parse_trigger_line(
+        "Whenever one or more cards leave your graveyard, you may create a 1/1 black and green Insect creature token, then put a number of +1/+1 counters on it equal to the greatest mana value among those cards.",
+        "Amzu, Swarm's Hunger",
+    );
+    assert!(has_unimplemented(amzu.execute.as_deref().expect("execute")));
+
+    let spell = parse_oracle_text(
+        "Target opponent loses 1 life for each card type among those cards.",
+        "Test Card",
+        &[],
+        &["Sorcery".to_string()],
+        &[],
+    );
+    assert!(spell.abilities.iter().any(has_unimplemented));
+}

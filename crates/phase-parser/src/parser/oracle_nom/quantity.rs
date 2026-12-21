@@ -2726,8 +2726,6 @@ pub(crate) fn parse_contextual_bare_card_aggregate_ref(
     input: &str,
     binding: crate::parser::oracle_ir::context::BareCardAggregateBinding,
 ) -> OracleResult<'_, QuantityRef> {
-    let (rest, (function, property)) = parse_object_property_aggregate_head(input)?;
-    let (rest, _) = parse_bare_card_set_anaphor(rest)?;
     // CR 608.2c + CR 115.1: a target-set binding emits the new population
     // axis — the ability's chosen targets — never a chain-set TrackedSet.
     let source = match binding {
@@ -2740,13 +2738,39 @@ pub(crate) fn parse_contextual_bare_card_aggregate_ref(
             CardTypeSetSource::TargetedObjects { slot: None }
         }
     };
-    Ok((
-        rest,
-        QuantityRef::PropertyAggregate(
-            PropertyAggregate::new(function, property, source)
-                .expect("tracked and targeted populations support every aggregate property"),
+    let aggregate_source = source.clone();
+    alt((
+        // CR 208.1 + CR 202.3: "the greatest <property> among those cards" /
+        // "the total <property> of those cards".
+        map(
+            terminated(
+                parse_object_property_aggregate_head,
+                parse_bare_card_set_anaphor,
+            ),
+            move |(function, property)| {
+                QuantityRef::PropertyAggregate(
+                    PropertyAggregate::new(function, property, aggregate_source.clone()).expect(
+                        "tracked and targeted populations support every aggregate property",
+                    ),
+                )
+            },
+        ),
+        // Fork (MagicFinder) — CR 205.2a + CR 608.2c: "card type[s] among those
+        // cards" counts the distinct card types over the same bound set
+        // (Polluted Cistern: "for each card type among those cards").
+        map(
+            (
+                tag("card type"),
+                opt(tag("s")),
+                tag(" among "),
+                parse_bare_card_set_anaphor,
+            ),
+            move |_| QuantityRef::DistinctCardTypes {
+                source: source.clone(),
+            },
         ),
     ))
+    .parse(input)
 }
 
 /// CR 208.1 + CR 202.3: Parse object-property aggregate quantities such as

@@ -14392,3 +14392,75 @@ fn gyome_counts_only_nontoken_creatures_that_entered() {
 fn gyome_makes_no_food_for_tokens_alone() {
     assert_eq!(gyome_master_chef(0, 2), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Polluted Cistern (porta da Sala Polluted Cistern // Dim Oubliette)
+// ---------------------------------------------------------------------------
+
+const POLLUTED_CISTERN: &str = "Whenever one or more cards are put into your graveyard from your library, each opponent loses 1 life for each card type among those cards.";
+
+/// P0 controla a porta Polluted Cistern; o topo do grimório de P0 recebe as
+/// cartas descritas por `milled` (de cima para baixo: 'c' criatura, 'l'
+/// terreno, 's' feitiço) e P0 conjura "Mill N cards." com N = cartas. Devolve
+/// a vida de P1 depois de tudo resolver.
+fn polluted_cistern_opponent_life(milled: &str) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    s.add_enchantment_from_oracle(P0, "Polluted Cistern", POLLUTED_CISTERN);
+    // Fundo do grimório: cartas que não serão moídas.
+    for i in 0..3 {
+        s.add_land_to_library_top(P0, &format!("Fundo {i}"));
+    }
+    // `add_*_to_library_top` empilha: insere do fundo para o topo.
+    for (i, kind) in milled.chars().rev().enumerate() {
+        match kind {
+            'c' => {
+                s.add_creature_to_library_top(P0, &format!("Criatura {i}"), 2, 2);
+            }
+            'l' => {
+                s.add_land_to_library_top(P0, &format!("Terreno {i}"));
+            }
+            's' => {
+                s.add_spell_to_library_top(P0, &format!("Feitiço {i}"), false);
+            }
+            other => panic!("tipo desconhecido {other}"),
+        }
+    }
+    let mill = s
+        .add_spell_to_hand(P0, "Moagem", false)
+        .with_mana_cost(free())
+        .from_oracle_text(&format!("Mill {} cards.", milled.len()))
+        .id();
+    let mut runner = s.build();
+    assert!(try_cast(&mut runner, mill), "conjura a moagem");
+    resolve_stack(&mut runner);
+    let milled_in_graveyard = runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == P0)
+        .map(|p| p.graveyard.len())
+        .unwrap();
+    // As N cartas moídas + o próprio feitiço de moagem.
+    assert_eq!(milled_in_graveyard, milled.len() + 1, "N cartas moídas");
+    runner
+        .state()
+        .players
+        .iter()
+        .find(|p| p.id == P1)
+        .unwrap()
+        .life
+}
+
+/// CR 205.2a + CR 603.2c + CR 608.2c: uma criatura, um terreno e um feitiço
+/// moídos juntos são três tipos de carta — o oponente perde 3.
+#[test]
+fn polluted_cistern_drains_one_per_card_type_among_milled_cards() {
+    assert_eq!(polluted_cistern_opponent_life("cls"), 17);
+}
+
+/// Controle: três terrenos moídos são um só tipo de carta — perde 1.
+#[test]
+fn polluted_cistern_counts_a_repeated_card_type_once() {
+    assert_eq!(polluted_cistern_opponent_life("lll"), 19);
+}

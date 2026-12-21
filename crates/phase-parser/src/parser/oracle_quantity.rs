@@ -4086,6 +4086,17 @@ pub(crate) fn parse_for_each_clause_with_context(
     {
         return Some(qty);
     }
+    // Fork (MagicFinder) — CR 608.2c + CR 205.2a: "for each card type among
+    // those cards" reads the bare card set this chunk's context proved (a
+    // chain-published mill/discard set, or a batched card-move trigger's
+    // batch). Without a proven binding the surface stays unparsed.
+    if let Some(binding) = ctx.bare_card_aggregate_source {
+        if let Ok(("", qty)) =
+            nom_quantity::parse_contextual_bare_card_aggregate_ref(clause, binding)
+        {
+            return Some(qty);
+        }
+    }
     let mut qty = parse_for_each_clause_with_they_controller(
         clause,
         PlayerAntecedents::for_each_iteration(ctx),

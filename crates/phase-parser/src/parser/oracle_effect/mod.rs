@@ -62504,8 +62504,11 @@ fn parse_effect_chain_ir_body(
                 Some(BareCardAggregateBinding::AbilityTargets)
             }
             Some(BareCardAggregatePublisher::EventFallbackBarrier)
-            | Some(BareCardAggregatePublisher::TerminalUnsupported)
-            | None => None,
+            | Some(BareCardAggregatePublisher::TerminalUnsupported) => None,
+            // Fork (MagicFinder) — CR 603.2c + CR 608.2c: with no earlier
+            // publisher in the chain, a batched card-move trigger's "those
+            // cards" names its triggering batch.
+            None => ctx.trigger_batch_card_aggregate,
         };
         // CR 608.2c + CR 400.7: mirrors `nearest_bare_card_publisher` above —
         // the nearest already-parsed Dig split, feeding
@@ -62907,6 +62910,7 @@ fn parse_effect_chain_ir_body(
             // handoff so delayed source-zone gates use their scoped bridge.
             trigger_condition_scope: ctx.trigger_condition_scope,
             bare_card_aggregate_source,
+            trigger_batch_card_aggregate: ctx.trigger_batch_card_aggregate,
             nearest_dig_rest_zone,
             // CR 608.2c + CR 122.1: a bare counter anaphor in this chunk's body
             // ("remove those counters") names the counter kind its own condition

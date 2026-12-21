@@ -25,9 +25,9 @@ use super::oracle_effect::{
 };
 use super::oracle_ir::ast::{parsed_clause, ParsedEffectClause};
 use super::oracle_ir::context::{
-    ConditionObjectAntecedent, DeclaredSlotRegistry, DemonstrativeObjectPin, ObjectPronounRole,
-    ParseContext, RelativeOpponent, ResolvedChainRoot, TriggerConditionObjects,
-    TriggerConditionScope, TriggerZoneChangeProvenance,
+    BareCardAggregateBinding, ConditionObjectAntecedent, DeclaredSlotRegistry,
+    DemonstrativeObjectPin, ObjectPronounRole, ParseContext, RelativeOpponent, ResolvedChainRoot,
+    TriggerConditionObjects, TriggerConditionScope, TriggerZoneChangeProvenance,
 };
 use super::oracle_ir::doc::PrintedTriggerIndex;
 use super::oracle_ir::effect_chain::{
@@ -2605,6 +2605,14 @@ pub(crate) fn parse_trigger_line_with_index_ir(
             &if_condition,
         ),
         in_trigger: true,
+        // Fork (MagicFinder) — CR 603.2c + CR 608.2c: a batched card-move
+        // trigger ("whenever one or more cards …") publishes its batch as the
+        // referent of a later bare "those cards" in its body.
+        trigger_batch_card_aggregate: (partial_def.batched
+            && condition == TriggerMode::ChangesZoneAll)
+            .then_some(BareCardAggregateBinding::ChainSet(
+                crate::types::ability::TrackedAnaphorSource::TriggeringBatch,
+            )),
         // CR 603.10a + CR 608.2h: retain the phrase proof used by existing
         // body readers. Bare return comparands require agreement across all
         // limbs of the parsed head.

@@ -765,6 +765,14 @@ pub struct ParseContext {
     /// under-expresses the referent axis): a chain-set cause or the ability's
     /// own targets (CR 608.2c + CR 115.1).
     pub bare_card_aggregate_source: Option<BareCardAggregateBinding>,
+    /// Fork (MagicFinder) — CR 603.2c + CR 608.2c: the trigger-level fallback
+    /// for `bare_card_aggregate_source`. Set only for the body of a BATCHED
+    /// card-move trigger ("whenever one or more cards are put into your
+    /// graveyard from your library, … among those cards"), where "those cards"
+    /// names the triggering batch. A chunk uses it only when no earlier clause
+    /// of its chain publishes a bare-card set or a barrier (see
+    /// `BareCardAggregatePublisher`); copied field-by-field to every chunk.
+    pub trigger_batch_card_aggregate: Option<BareCardAggregateBinding>,
     /// CR 608.2c: the type of the chain-published chosen set that a
     /// demonstrative population ("the total power of those creatures") in this
     /// body restates. Set only by a pass that has proven the antecedent — the
