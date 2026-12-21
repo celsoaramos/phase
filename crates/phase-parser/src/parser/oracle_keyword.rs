@@ -7428,6 +7428,8 @@ mod tests {
             ])),
             Keyword::CumulativeUpkeep(AbilityCost::Mana { cost: mc("{1}") }),
             Keyword::Escalate(AbilityCost::Mana { cost: mc("{1}{R}") }),
+            Keyword::Recover(AbilityCost::Mana { cost: mc("{2}{B}") }),
+            Keyword::Unearth(AbilityCost::Mana { cost: mc("{2}{R}") }),
         ]
     }
 
