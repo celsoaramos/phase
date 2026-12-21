@@ -109442,11 +109442,12 @@ mod controller_anaphor_antecedent_writer_tests {
         );
     }
 
-    /// V2's object-pronoun sibling: the composite branch parses under an
-    /// antecedent-only context, so "it" in the amount has no subject to
-    /// resolve through and the amount stays an honest strict failure.
+    /// V2's object-pronoun sibling: "the number of Goblins it devoured" names
+    /// no controller, so the composite's pronoun has nothing to bind; the
+    /// amount reads the devouring creature's own devour record (CR 702.82b)
+    /// instead of staying unparsed.
     #[test]
-    fn damage_amount_object_pronoun_composite_stays_unimplemented() {
+    fn damage_amount_object_pronoun_composite_reads_the_devour_record() {
         let parsed = parse_named_face(
             "Flying\nDevour 1 (As this creature enters, you may sacrifice any number of creatures. It enters with that many +1/+1 counters on it.)\nWhen this creature enters, it deals damage to any target equal to twice the number of Goblins it devoured.",
             "Voracious Dragon",
@@ -109456,8 +109457,16 @@ mod controller_anaphor_antecedent_writer_tests {
         assert!(
             serialized_effects(&json, "Unimplemented")
                 .iter()
-                .any(|effect| effect["name"] == "unparsed_quantity"),
-            "the devoured-Goblins amount stays unparsed: {json}"
+                .all(|effect| effect["name"] != "unparsed_quantity"),
+            "the devoured-Goblins amount parses: {json}"
+        );
+        let amount = damage_amount(&parsed, "DealDamage");
+        assert_eq!(amount["type"], "Multiply", "{amount}");
+        assert_eq!(amount["factor"], 2, "{amount}");
+        assert_eq!(amount["inner"]["qty"]["type"], "Devoured", "{amount}");
+        assert_eq!(
+            amount["inner"]["qty"]["filter"]["type_filters"][0]["Subtype"], "Goblin",
+            "{amount}"
         );
     }
 
