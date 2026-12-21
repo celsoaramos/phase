@@ -920,34 +920,21 @@ fn meandered_towershell_refused_operand_demotes_its_grant() {
     );
 }
 
-/// CR 201.5a: a granted body whose refused name does not name the host (Necromancy's
-/// "enchant creature put onto the battlefield with Necromancy") is demoted. A SELF-grant
-/// ("Iron Fist gains \"…Iron Fist…\"") names the host and is not.
+/// CR 201.5a: Necromancy's ETB makes the card ITSELF an Aura with "enchant creature put
+/// onto the battlefield with Necromancy." The quoted name is the object that becomes the
+/// Aura, so it reads as "this enchantment": the masker refuses nothing and the line no
+/// longer demotes to a granter residual.
 #[test]
-fn self_grant_refused_name_demotes_its_grant() {
-    let (oracle, name, types, residual) = (
-        NECROMANCY,
-        "Necromancy",
-        "Enchantment",
-        "When ~ enters, if it's on the battlefield, it becomes an Aura with \"enchant \
-             creature put onto the battlefield with ~.\" Put target creature card from a graveyard \
-             onto the battlefield under your control and attach ~ to it. When ~ leaves the \
-             battlefield, that creature's controller sacrifices it.",
+fn necromancy_self_enchant_restriction_names_the_card_itself() {
+    let name = "Necromancy";
+    assert!(
+        normalize_card_name_refs_reporting(NECROMANCY, name)
+            .1
+            .is_empty(),
+        "the quoted name is the card itself, so no line is refused"
     );
-    {
-        assert!(
-            !normalize_card_name_refs_reporting(oracle, name)
-                .1
-                .is_empty(),
-            "reach-guard: {name}"
-        );
-        let parsed = parse_oracle_text(oracle, name, &[], &[types.to_string()], &[]);
-        assert_eq!(
-            granter_residuals(&parsed),
-            vec![residual],
-            "{name}: {parsed:#?}"
-        );
-    }
+    let parsed = parse_oracle_text(NECROMANCY, name, &[], &["Enchantment".to_string()], &[]);
+    assert!(granter_residuals(&parsed).is_empty(), "{parsed:#?}");
 }
 
 /// CR 201.5a: a card granting the quoted ability to ITSELF names the host wherever its name
