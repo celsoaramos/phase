@@ -12957,3 +12957,68 @@ fn chancellor_of_the_tangle_revealed_adds_green_in_first_main_phase() {
 fn chancellor_of_the_tangle_kept_hidden_adds_nothing() {
     assert_eq!(chancellor_of_the_tangle(false), 0);
 }
+
+// ---------------------------------------------------------------------------
+// Repeated Reverberation — "When you next cast an instant spell, cast a
+// sorcery spell, or activate a loyalty ability this turn, copy that spell or
+// ability twice. You may choose new targets for the copies."
+// ---------------------------------------------------------------------------
+
+const REPEATED_REVERBERATION: &str = "When you next cast an instant spell, cast a sorcery spell, or activate a loyalty ability this turn, copy that spell or ability twice. You may choose new targets for the copies.";
+
+/// P0 conjura (ou não) a Repeated Reverberation e depois uma instantânea de
+/// 1 de dano em P1. Devolve a vida de P1 com a pilha vazia.
+fn repeated_reverberation(first: bool) -> i32 {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    let reverb = s
+        .add_spell_to_hand_from_oracle(P0, "Repeated Reverberation", true, REPEATED_REVERBERATION)
+        .with_mana_cost(free())
+        .id();
+    let shock = s
+        .add_spell_to_hand_from_oracle(
+            P0,
+            "Faísca",
+            true,
+            "Faísca deals 1 damage to target player.",
+        )
+        .with_mana_cost(free())
+        .id();
+    let mut runner = s.build();
+    if first {
+        assert!(try_cast(&mut runner, reverb), "conjura a Reverberation");
+        resolve_stack(&mut runner);
+    }
+    assert!(try_cast(&mut runner, shock), "conjura a Faísca");
+    for _ in 0..60 {
+        let st = runner.state();
+        if st.stack.is_empty() && matches!(st.waiting_for, WaitingFor::Priority { .. }) {
+            break;
+        }
+        let action = match &st.waiting_for {
+            WaitingFor::TargetSelection { .. } => GameAction::ChooseTarget {
+                target: Some(engine::types::ability::TargetRef::Player(P1)),
+            },
+            WaitingFor::Priority { .. } => GameAction::PassPriority,
+            _ => engine::ai_support::legal_actions(st)
+                .into_iter()
+                .next()
+                .expect("ação"),
+        };
+        runner.act(action).expect("ação aceita");
+    }
+    life(&runner, P1)
+}
+
+/// CR 603.7 + CR 707.10: a próxima instantânea é copiada duas vezes — três
+/// pontos de dano em P1.
+#[test]
+fn repeated_reverberation_copies_the_next_instant_twice() {
+    assert_eq!(repeated_reverberation(true), 17);
+}
+
+/// Controle: sem a Reverberation, só o dano da instantânea original.
+#[test]
+fn repeated_reverberation_control_single_instant() {
+    assert_eq!(repeated_reverberation(false), 19);
+}
