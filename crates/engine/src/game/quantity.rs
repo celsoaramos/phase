@@ -9371,6 +9371,20 @@ fn battlefield_departure_counter_context(
     }
 }
 
+/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
+pub(crate) fn turn_start_value(
+    player: &crate::types::player::Player,
+    value: crate::types::ability::TurnStartValue,
+) -> i32 {
+    use crate::types::ability::TurnStartValue;
+    let record = player.turn_start;
+    match value {
+        TurnStartValue::LifeTotal => record.life,
+        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
+        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
+    }
+}
+
 /// CR 603.2c + CR 608.2c: The `EventContextAmount` ("that many" / "that much")
 /// cascade — the single authority for which amount it names, or `None` when no
 /// tier determined one. `resolve_ref` reads `None` as 0; callers that must tell an
@@ -9403,20 +9417,6 @@ fn battlefield_departure_counter_context(
 ///      continuation fallbacks (e.g. "discard up to N, then draw that
 ///      many"; "dealt excess damage this way, add that much {R}").
 ///   6. `None` — undetermined.
-/// CR 500.1 + CR 502.3: one value of a player's turn-start snapshot.
-pub(crate) fn turn_start_value(
-    player: &crate::types::player::Player,
-    value: crate::types::ability::TurnStartValue,
-) -> i32 {
-    use crate::types::ability::TurnStartValue;
-    let record = player.turn_start;
-    match value {
-        TurnStartValue::LifeTotal => record.life,
-        TurnStartValue::HandSize => u32_to_i32_saturating(record.hand_size),
-        TurnStartValue::UntappedLands => u32_to_i32_saturating(record.untapped_lands),
-    }
-}
-
 fn event_context_amount(
     state: &GameState,
     ctx: &QuantityContext,

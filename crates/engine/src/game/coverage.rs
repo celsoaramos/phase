@@ -1964,7 +1964,7 @@ fn fmt_quantity_ref(qty: &QuantityRef) -> String {
             ObjectScope::SpecificObject { .. } => "bound object's colors".into(),
         },
         QuantityRef::KeywordMagnitude { keyword, scope } => {
-            format!("total {keyword:?} value of {scope:?}").into()
+            format!("total {keyword:?} value of {scope:?}")
         }
         QuantityRef::ObjectTypelineComponentCount { scope } => match scope {
             ObjectScope::Source | ObjectScope::Anaphoric | ObjectScope::Demonstrative => {

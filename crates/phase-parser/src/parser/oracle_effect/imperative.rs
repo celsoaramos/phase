@@ -11617,14 +11617,7 @@ fn parse_prevent_source_scope(text: &str, lower: &str) -> Option<TargetFilter> {
     // target creatures" — Serene Sunset, Soul Parry) announces several sources,
     // and this shield captures exactly one slot, so only the uncounted phrase
     // ("… damage target creature would deal") is this form.
-    if head
-        .to_lowercase()
-        .trim_end()
-        .strip_suffix("damage")
-        .is_none()
-    {
-        return None;
-    }
+    head.to_lowercase().trim_end().strip_suffix("damage")?;
     let (source_filter, rem) = parse_target(source_descriptor);
     // The candidate must consume the entire source descriptor and resolve to a
     // choosable spell on the stack — otherwise this is not the source-scoped
