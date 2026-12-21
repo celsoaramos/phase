@@ -242,3 +242,84 @@ fn starving_revenant_short_library_counts_the_card_actually_kept() {
     assert_eq!(drawn, vec!["A".to_string()]);
     assert_eq!(life, 17);
 }
+
+// ---------------------------------------------------------------------------
+// Chandra, Bold Pyromancer
+// ---------------------------------------------------------------------------
+
+const CHANDRA_BOLD_PYROMANCER: &str = "+1: Add {R}{R}. Chandra deals 2 damage to target player.\n\u{2212}3: Chandra deals 3 damage to target creature or planeswalker.\n\u{2212}7: Chandra deals 10 damage to target player and each creature and planeswalker they control.";
+
+/// P0 activates the −7 targeting `victim`. Each player controls a 4/4 and a
+/// planeswalker with 12 loyalty. Returns (life of P0, life of P1, P0's 4/4 on
+/// the battlefield, P1's 4/4 on the battlefield, P0's walker loyalty, P1's
+/// walker loyalty).
+fn chandra_ultimate(victim: PlayerId) -> (i32, i32, bool, bool, Option<u32>, Option<u32>) {
+    let mut scenario = GameScenario::new();
+    scenario.at_phase(Phase::PreCombatMain);
+    let chandra = scenario
+        .add_planeswalker_from_oracle(
+            P0,
+            "Chandra, Bold Pyromancer",
+            "Chandra",
+            8,
+            CHANDRA_BOLD_PYROMANCER,
+        )
+        .id();
+    let mine = scenario.add_creature(P0, "Mine", 4, 4).id();
+    let theirs = scenario.add_creature(P1, "Theirs", 4, 4).id();
+    let my_walker = scenario
+        .add_planeswalker_from_oracle(P0, "My Walker", "Test", 12, "+1: You gain 1 life.")
+        .id();
+    let their_walker = scenario
+        .add_planeswalker_from_oracle(P1, "Their Walker", "Test", 12, "+1: You gain 1 life.")
+        .id();
+    let mut runner = scenario.build();
+    let ultimate = runner.state().objects[&chandra]
+        .abilities
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| matches!(a.kind, engine::types::ability::AbilityKind::Activated))
+        .map(|(i, _)| i)
+        .nth(2)
+        .expect("Chandra has three loyalty abilities");
+    runner
+        .activate(chandra, ultimate)
+        .target_player(victim)
+        .resolve();
+    drive(&mut runner, &|_| true);
+    let state = runner.state();
+    (
+        state.players[0].life,
+        state.players[1].life,
+        state.battlefield.contains(&mine),
+        state.battlefield.contains(&theirs),
+        state.objects.get(&my_walker).and_then(|o| o.loyalty),
+        state.objects.get(&their_walker).and_then(|o| o.loyalty),
+    )
+}
+
+/// CR 120.3: 10 damage to the targeted opponent, and to each creature and
+/// planeswalker that player controls; nothing of the controller's is hit.
+#[test]
+fn chandra_bold_pyromancer_ultimate_hits_the_player_and_their_permanents() {
+    let (my_life, their_life, mine, theirs, my_walker, their_walker) = chandra_ultimate(P1);
+    assert_eq!(their_life, 10);
+    assert_eq!(my_life, 20);
+    assert!(!theirs, "their 4/4 takes 10 damage and dies");
+    assert!(mine, "Chandra's controller's creature is spared");
+    assert_eq!(their_walker, Some(2), "12 loyalty minus 10 damage");
+    assert_eq!(my_walker, Some(12));
+}
+
+/// Control: aimed at its own controller, the population follows the target —
+/// the controller's permanents are hit and the opponent's are spared.
+#[test]
+fn chandra_bold_pyromancer_ultimate_population_follows_the_target() {
+    let (my_life, their_life, mine, theirs, my_walker, their_walker) = chandra_ultimate(P0);
+    assert_eq!(my_life, 10);
+    assert_eq!(their_life, 20);
+    assert!(!mine);
+    assert!(theirs);
+    assert_eq!(my_walker, Some(2));
+    assert_eq!(their_walker, Some(12));
+}

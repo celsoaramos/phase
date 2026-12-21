@@ -8101,19 +8101,11 @@ fn unit_represents_both_damage_audiences(parsed: &ParsedAbilities) -> bool {
         // the Damned) cannot ride a `player_filter`; the object audience is
         // represented by a `DamageAll` whose population is bound to that
         // declared player, the same IR the separately-amounted chain form
-        // (Radiating Lightning) produces.
-        if let Effect::DamageAll {
-            target: TargetFilter::Typed(typed),
-            ..
-        } = effect
-        {
-            if matches!(
-                typed.controller,
-                Some(
-                    crate::types::ability::ControllerRef::DeclaredPlayer { .. }
-                        | crate::types::ability::ControllerRef::ParentTargetController
-                )
-            ) {
+        // (Radiating Lightning) produces. A multi-type population ("each
+        // creature and planeswalker they control" — Chandra, Bold Pyromancer)
+        // is an `Or` whose every leaf carries that binding.
+        if let Effect::DamageAll { target, .. } = effect {
+            if population_bound_to_announced_player(target) {
                 found = true;
             }
         }
@@ -8132,6 +8124,28 @@ fn unit_represents_both_damage_audiences(parsed: &ParsedAbilities) -> bool {
         let _ = visit_replacement(replacement, &mut check);
     }
     found
+}
+
+/// CR 115.1 + CR 608.2c: is this `DamageAll` population bound to an ANNOUNCED
+/// player — the declared target player, or the controller of the parent
+/// target — in every leaf? A single typed population carries the binding
+/// itself; a multi-type one ("each creature and planeswalker they control")
+/// is an `Or` whose every leaf does. An unbound leaf names permanents of any
+/// controller, so it does not represent the player's own audience.
+fn population_bound_to_announced_player(filter: &TargetFilter) -> bool {
+    match filter {
+        TargetFilter::Typed(typed) => matches!(
+            typed.controller,
+            Some(
+                crate::types::ability::ControllerRef::DeclaredPlayer { .. }
+                    | crate::types::ability::ControllerRef::ParentTargetController
+            )
+        ),
+        TargetFilter::Or { filters } => {
+            !filters.is_empty() && filters.iter().all(population_bound_to_announced_player)
+        }
+        _ => false,
+    }
 }
 
 /// CR 608.2f: "Some spells and abilities include actions taken on multiple
@@ -18820,6 +18834,33 @@ this spell's mana cost.\nDestroy target attacking creature without flying.",
             &["Sorcery"],
             "the announced-target family is represented and must stay silent",
         );
+        // A multi-type population bound to the same declared player.
+        assert_silent_with_anchor_present(
+            "This spell deals 10 damage to target player and each creature and planeswalker they control.",
+            &["Sorcery"],
+            "a creature-or-planeswalker population bound to the announced player is represented",
+        );
+    }
+
+    /// Control for the `Or` acceptance: a multi-type population that is NOT
+    /// bound to the announced player does not represent its audience.
+    #[test]
+    fn announced_player_population_requires_every_leaf_bound() {
+        use crate::types::ability::{ControllerRef, TypedFilter};
+        let bound = TargetFilter::Typed(
+            TypedFilter::creature().controller(ControllerRef::ParentTargetController),
+        );
+        let unbound = TargetFilter::Typed(TypedFilter::creature());
+        assert!(super::population_bound_to_announced_player(
+            &TargetFilter::Or {
+                filters: vec![bound.clone(), bound.clone()],
+            }
+        ));
+        assert!(!super::population_bound_to_announced_player(
+            &TargetFilter::Or {
+                filters: vec![bound, unbound],
+            }
+        ));
     }
 
     /// Conjunct classification is the detector's whole grammar; pin it directly
