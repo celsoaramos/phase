@@ -2951,10 +2951,10 @@
   },
   {
    "carta": "Quakebringer",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 418,
-   "motivo": "o trecho \"This ability triggers only if ~ is on the battlefield or if ~ is in your graveyard and…\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "a frase final \"This ability triggers only if Quakebringer is on the battlefield or if Quakebringer is in your graveyard and you control a Giant\" vira condição do gatilho checada no evento, e a parte \"in your graveyard\" faz o gatilho funcionar do cemitério (CR 113.6b + CR 603.4) (teste: no cemitério com um Gigante em campo, a manutenção causa 2 de dano ao oponente; no campo dispara sem Gigante; o Gigante sair com o gatilho na pilha não impede o dano; no cemitério sem Gigante não dispara).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Cultural Exchange",
@@ -3061,10 +3061,10 @@
   },
   {
    "carta": "Yes Man, Personal Securitron",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 434,
-   "motivo": "o trecho \"When they do, you draw two cards and put a quest counter on ~\" não é reconhecido pelo parser (fica sem efeito).",
-   "branch": "card/mf-cobertura-20261219-cel7"
+   "motivo": "\"When they do, you draw two cards and put a quest counter on Yes Man\" é lido como gatilho reflexivo da troca de controle, igual a \"When you do\" (CR 603.12) (teste: ativando no próprio turno, o oponente passa a controlar o Yes Man, quem ativou compra duas cartas e ele ganha um marcador de missão; no turno do oponente a habilidade não pode ser ativada).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Gimli, Mournful Avenger",
@@ -5431,9 +5431,10 @@
   },
   {
    "carta": "Summon: Kujata",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 308,
-   "motivo": "capítulo III: \"Discard a card, then draw two cards. When you discard a card this way …\" — a compra fica entre o descarte e o reflexo, e o parser recusa de propósito o reflexo depois de uma compra"
+   "motivo": "no capítulo III, \"Discard a card, then draw two cards. When you discard a card this way, ...\" lê o descarte apesar da compra no meio (CR 608.2c + CR 603.12) (teste: descartando uma carta de valor de mana 4, o oponente leva 4 de dano; descartando uma de valor 0, não há dano).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Hans Eriksson",
@@ -5467,9 +5468,10 @@
   },
   {
    "carta": "Out of Time",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 338,
-   "motivo": "a linha \"Vanishing\" só é lida quando a lista de palavras-chave da carta traz Vanishing, e a do Out of Time vem vazia nos dados"
+   "motivo": "a palavra-chave \"Vanishing\" sem número passa a ser lida, com as duas habilidades de manutenção e sem pôr marcadores ao entrar (CR 702.63b) (teste: com três criaturas, entram três marcadores de tempo e a manutenção tira um; com um marcador, a manutenção tira o último e o encantamento é sacrificado; sem criaturas não entra marcador nenhum e o encantamento continua em campo).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Rowan Kenrith",
@@ -5545,9 +5547,10 @@
   },
   {
    "carta": "Azula, Ruthless Firebender",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 517,
-   "motivo": "\"for each player who discarded a card this turn\" precisa de um filtro de jogador por descarte no turno, que o motor não tem"
+   "motivo": "\"you get an experience counter for each player who discarded a card this turn\" conta todos os jogadores que descartaram no turno, não só oponentes (CR 701.9a + CR 102.1) (teste: Azula ataca, o controlador descarta e o oponente já tinha descartado, dois marcadores de experiência; só o controlador descarta, um; ninguém descartou, nenhum).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Daredevil Dragster",
@@ -7032,10 +7035,10 @@
   },
   {
    "carta": "Barrowgoyf",
-   "estado": "bloqueada",
+   "estado": "corrigida",
    "grupo": 5,
-   "motivo": "o \"If you do\" depois de \"you may mill\" se perde quando a instrução seguinte é \"you may put … from among them\" (montagem do parser)",
-   "branch": "card/mf-cobertura-20261215-04"
+   "motivo": "\"you may mill that many cards. If you do, you may put a creature card from among them into your hand\" mantém o \"if you do\" na escolha entre as cartas moídas (CR 608.2c) (teste: o dano de combate mói as cartas e a criatura moída vai para a mão, o terreno fica no cemitério; recusando moer, nada sai do grimório e nada vai para a mão).",
+   "branch": "card/mf-cobertura-20261221-cel19"
   },
   {
    "carta": "Cursed Scroll",
