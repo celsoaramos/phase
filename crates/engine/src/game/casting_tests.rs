@@ -31003,14 +31003,16 @@ fn add_cant_cast_from_hand_only_permanent(
         Zone::Battlefield,
     );
     state.objects.get_mut(&id).unwrap().static_definitions.push(
-        StaticDefinition::new(StaticMode::CantCastFrom { who }).affected(TargetFilter::Typed(
-            crate::types::ability::TypedFilter {
-                properties: vec![FilterProp::InAnyZone {
-                    zones: vec![Zone::Graveyard, Zone::Library, Zone::Exile, Zone::Command],
-                }],
-                ..crate::types::ability::TypedFilter::default()
-            },
-        )),
+        StaticDefinition::new(StaticMode::CantCastFrom {
+            who,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
+        })
+        .affected(TargetFilter::Typed(crate::types::ability::TypedFilter {
+            properties: vec![FilterProp::InAnyZone {
+                zones: vec![Zone::Graveyard, Zone::Library, Zone::Exile, Zone::Command],
+            }],
+            ..crate::types::ability::TypedFilter::default()
+        })),
     );
     id
 }
@@ -31092,6 +31094,7 @@ fn grafdiggers_cage_blocks_all_players_from_graveyard_not_command() {
         .push(
             StaticDefinition::new(StaticMode::CantCastFrom {
                 who: ProhibitionScope::AllPlayers,
+                play_mode: crate::types::ability::CardPlayMode::Cast,
             })
             .affected(TargetFilter::Typed(crate::types::ability::TypedFilter {
                 properties: vec![FilterProp::InAnyZone {

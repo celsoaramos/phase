@@ -15143,7 +15143,10 @@ fn audit_card_lines(oracle_text: &str, face: &CardFace) -> Vec<SemanticFinding> 
             StaticMode::CantBeCast { .. } => {
                 effective_lower.contains("can't cast") && !effective_lower.contains("during")
             }
-            StaticMode::CantCastFrom { .. } => effective_lower.contains("can't cast"),
+            StaticMode::CantCastFrom { play_mode, .. } => {
+                effective_lower.contains("can't cast")
+                    || (play_mode.is_play() && effective_lower.contains("can't play"))
+            }
             StaticMode::RevealTopOfLibrary { .. } => {
                 effective_lower.contains("play with the top card")
                     || effective_lower.contains("play with the top")

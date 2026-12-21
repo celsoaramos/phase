@@ -24003,6 +24003,7 @@ fn static_cant_cast_from_still_works() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::AllPlayers,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
     // The prohibited zones ride the affected filter via InAnyZone.
@@ -24327,6 +24328,7 @@ fn per_turn_cast_limit_does_not_affect_cant_cast_from() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::AllPlayers,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
 }
@@ -24344,6 +24346,7 @@ fn static_cant_cast_from_anywhere_other_than_hand_drannith_magistrate() {
         def.mode,
         StaticMode::CantCastFrom {
             who: ProhibitionScope::Opponents,
+            play_mode: crate::types::ability::CardPlayMode::Cast,
         }
     );
     let Some(TargetFilter::Typed(ref tf)) = def.affected else {

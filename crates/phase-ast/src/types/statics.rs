@@ -2142,8 +2142,15 @@ pub enum StaticMode {
     /// `who` rides the player axis (CR 109.5); the prohibited zones ride the
     /// `affected` filter. Enforcement is in
     /// `casting.rs::is_blocked_from_casting_from_zone`.
+    ///
+    /// `play_mode` is the action axis: `Cast` (the default) denies casting only;
+    /// `Play` (CR 305.1 + CR 116.2a) also denies playing a land from those zones
+    /// (Tomik, Distinguished Advokist: "Your opponents can't play land cards from
+    /// graveyards"), enforced at the play-land gate as well.
     CantCastFrom {
         who: ProhibitionScope,
+        #[serde(default, skip_serializing_if = "CardPlayMode::is_cast")]
+        play_mode: CardPlayMode,
     },
     /// CR 101.2: Continuous casting prohibition — prevents players from casting
     /// spells under specified conditions (turn/phase-scoped).
@@ -3994,7 +4001,14 @@ impl fmt::Display for StaticMode {
             StaticMode::CantBeCopied => write!(f, "CantBeCopied"),
             StaticMode::DamageCantBePrevented => write!(f, "DamageCantBePrevented"),
             StaticMode::CantEnterBattlefieldFrom => write!(f, "CantEnterBattlefieldFrom"),
-            StaticMode::CantCastFrom { who } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Cast,
+            } => write!(f, "CantCastFrom({who})"),
+            StaticMode::CantCastFrom {
+                who,
+                play_mode: CardPlayMode::Play,
+            } => write!(f, "CantPlayFrom({who})"),
             StaticMode::CantCastDuring { who, when } => {
                 write!(f, "CantCastDuring({who},{when})")
             }
@@ -4790,7 +4804,22 @@ impl FromStr for StaticMode {
                     // CR 601.3 + CR 109.5: Round-trip of the scope identifier;
                     // the prohibited-zone list is data-carrying (`affected`).
                     if let Ok(who) = ProhibitionScope::from_str(inner) {
-                        return Ok(StaticMode::CantCastFrom { who });
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Cast,
+                        });
+                    }
+                    return Ok(StaticMode::Other(other.to_string()));
+                } else if let Some(inner) = other
+                    .strip_prefix("CantPlayFrom(")
+                    .and_then(|s| s.strip_suffix(')'))
+                {
+                    // CR 305.1 + CR 109.5: the play-mode form of the same prohibition.
+                    if let Ok(who) = ProhibitionScope::from_str(inner) {
+                        return Ok(StaticMode::CantCastFrom {
+                            who,
+                            play_mode: CardPlayMode::Play,
+                        });
                     }
                     return Ok(StaticMode::Other(other.to_string()));
                 } else if let Some(inner) = other

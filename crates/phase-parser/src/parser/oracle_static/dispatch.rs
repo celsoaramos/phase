@@ -9,7 +9,7 @@ use super::{
     mana_transform::*, restriction::*, same_is_true::*, type_change::*,
 };
 use crate::parser::oracle_nom::target::{controller_phrase_among, ControllerPhrase};
-use crate::types::ability::Designation;
+use crate::types::ability::{CardPlayMode, Designation};
 use crate::types::statics::ProhibitionScope;
 use nom::combinator::peek;
 
@@ -109,15 +109,28 @@ fn parse_self_keyword_as_long_as(input: &str) -> OracleResult<'_, (&str, &str)> 
 /// <zones>" — the typed sibling of the Grafdigger's Cage prohibition. The type
 /// phrase must be fully consumed and name a real type; the zone list comes from
 /// the shared zone-name reader.
+///
+/// CR 305.1 + CR 116.2a: "[subject] can't play <type> cards from <zones>"
+/// (Tomik, Distinguished Advokist: "Your opponents can't play land cards from
+/// graveyards") is the same prohibition on the `Play` action axis, which also
+/// covers playing a land.
 fn parse_cant_cast_typed_spells_from(tp: &TextPair<'_>, text: &str) -> Option<StaticDefinition> {
     let (who, predicate) = strip_casting_prohibition_subject(tp.lower)?;
-    let (_, (_, type_text, _)) = (
-        tag::<_, _, OracleError<'_>>("can't cast "),
-        take_until(" spells from "),
-        tag(" spells from "),
-    )
-        .parse(predicate)
-        .ok()?;
+    let (_, (play_mode, type_text)) = alt((
+        (
+            value(
+                CardPlayMode::Cast,
+                tag::<_, _, OracleError<'_>>("can't cast "),
+            ),
+            terminated(take_until(" spells from "), tag(" spells from ")),
+        ),
+        (
+            value(CardPlayMode::Play, tag("can't play ")),
+            terminated(take_until(" cards from "), tag(" cards from ")),
+        ),
+    ))
+    .parse(predicate)
+    .ok()?;
     let (filter, remainder) = parse_type_phrase_folding(type_text);
     let TargetFilter::Typed(mut typed) = filter else {
         return None;
@@ -131,7 +144,7 @@ fn parse_cant_cast_typed_spells_from(tp: &TextPair<'_>, text: &str) -> Option<St
     }
     typed.properties.push(FilterProp::InAnyZone { zones });
     Some(
-        StaticDefinition::new(StaticMode::CantCastFrom { who })
+        StaticDefinition::new(StaticMode::CantCastFrom { who, play_mode })
             .affected(TargetFilter::Typed(typed))
             .description(text.to_string()),
     )
@@ -3603,9 +3616,12 @@ pub(crate) fn parse_static_line_inner(
                 ..TypedFilter::default()
             });
             return Some(
-                StaticDefinition::new(StaticMode::CantCastFrom { who })
-                    .affected(affected)
-                    .description(text.to_string()),
+                StaticDefinition::new(StaticMode::CantCastFrom {
+                    who,
+                    play_mode: CardPlayMode::Cast,
+                })
+                .affected(affected)
+                .description(text.to_string()),
             );
         }
     }

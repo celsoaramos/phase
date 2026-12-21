@@ -1618,6 +1618,7 @@ pub(crate) fn land_play_is_permitted_by_restrictions(
 ) -> bool {
     !is_blocked_by_cant_play_lands(state, player, land_obj)
         && !is_blocked_by_prohibit_play_from_zone(state, land_obj, player)
+        && !is_blocked_from_playing_land_from_zone(state, land_obj, player)
 }
 
 /// CR 602.5 + CR 605.1a: Temporary game restrictions can prohibit activating
@@ -42273,7 +42274,32 @@ fn is_blocked_from_casting_from_zone(
     if obj.zone == Zone::Hand {
         return false;
     }
+    cant_cast_from_static_blocks(state, obj, caster, CardPlayMode::Cast)
+}
 
+/// CR 305.1 + CR 116.2a + CR 101.2: Check if a `CantCastFrom` static on the
+/// `Play` axis prevents `player` from playing the land `obj` out of its current
+/// zone (Tomik, Distinguished Advokist: "Your opponents can't play land cards
+/// from graveyards"). Cast-only statics (Grafdigger's Cage) don't reach land
+/// plays — playing a land is a special action, not a cast.
+fn is_blocked_from_playing_land_from_zone(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    player: PlayerId,
+) -> bool {
+    cant_cast_from_static_blocks(state, obj, player, CardPlayMode::Play)
+}
+
+/// CR 601.3 + CR 305.1 + CR 109.5: does any functioning `CantCastFrom` static
+/// deny `player` the `gate` action on `obj`? The cast gate (`Cast`) honours every
+/// such static, since "play" covers casting; the land gate (`Play`) honours only
+/// statics on the `Play` axis.
+fn cant_cast_from_static_blocks(
+    state: &GameState,
+    obj: &crate::game::game_object::GameObject,
+    caster: PlayerId,
+    gate: CardPlayMode,
+) -> bool {
     let object_id = obj.id;
     // CR 604.1: O(1) presence gate — no CantCastFrom static means no restriction.
     if !static_kind_present(state, StaticModeKind::CantCastFrom) {
@@ -42282,9 +42308,12 @@ fn is_blocked_from_casting_from_zone(
     crate::game::perf_counters::record_static_full_scan();
     // CR 702.26b + CR 604.1: Functioning gate owned by `battlefield_active_statics`.
     for (bf_obj, def) in super::functioning_abilities::battlefield_active_statics(state) {
-        let StaticMode::CantCastFrom { ref who } = def.mode else {
+        let StaticMode::CantCastFrom { ref who, play_mode } = def.mode else {
             continue;
         };
+        if gate.is_play() && play_mode.is_cast() {
+            continue;
+        }
         // CR 109.5: The player axis — is the caster within the static's scope?
         if !casting_prohibition_scope_matches(who, caster, bf_obj, state) {
             continue;

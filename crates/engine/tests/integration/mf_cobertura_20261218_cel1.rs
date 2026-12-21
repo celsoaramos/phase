@@ -13808,3 +13808,44 @@ fn ephara_draws_at_the_upkeep_after_a_creature_entered() {
 fn ephara_without_an_entering_creature_draws_nothing() {
     assert_eq!(ephara_god_of_the_polis(false), (0, 0));
 }
+
+// ---------------------------------------------------------------------------
+// Tomik, Distinguished Advokist
+// ---------------------------------------------------------------------------
+
+const TOMIK_DISTINGUISHED_ADVOKIST: &str = "Flying\nLands on the battlefield and land cards in graveyards can't be the targets of spells or abilities your opponents control.\nYour opponents can't play land cards from graveyards.";
+const CRUCIBLE_OF_WORLDS: &str = "You may play lands from your graveyard.";
+
+/// P0 tem Crucible of Worlds e uma Floresta no cemitério, no turno dele; P1
+/// tem Tomik se `with_tomik`. Devolve se P0 conseguiu jogar a Floresta.
+fn tomik_distinguished_advokist(with_tomik: bool) -> bool {
+    let mut s = GameScenario::new();
+    s.at_phase(Phase::PreCombatMain);
+    if with_tomik {
+        s.add_creature_from_oracle(P1, "Tomik", 2, 3, TOMIK_DISTINGUISHED_ADVOKIST);
+    }
+    s.add_artifact_from_oracle(P0, "Crucible of Worlds", CRUCIBLE_OF_WORLDS);
+    let forest = s.add_land_to_graveyard(P0, "Forest").id();
+    let mut runner = s.build();
+    let card_id = runner.state().objects[&forest].card_id;
+    let played = runner
+        .act(GameAction::PlayLand {
+            object_id: forest,
+            card_id,
+        })
+        .is_ok();
+    played && runner.state().objects[&forest].zone == Zone::Battlefield
+}
+
+/// CR 305.1 + CR 101.2: com Tomik, o oponente não joga terreno do cemitério
+/// mesmo com permissão.
+#[test]
+fn tomik_stops_opponents_playing_lands_from_graveyards() {
+    assert!(!tomik_distinguished_advokist(true));
+}
+
+/// Controle: sem Tomik, o Crucible deixa P0 jogar a Floresta do cemitério.
+#[test]
+fn tomik_absent_lets_crucible_play_a_graveyard_land() {
+    assert!(tomik_distinguished_advokist(false));
+}
