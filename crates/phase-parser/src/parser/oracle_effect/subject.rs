@@ -6218,6 +6218,13 @@ fn subject_filter_application(filter: TargetFilter, targeted: bool) -> Option<Su
 /// tapped object. Mirrors `build_pump_effect`, which honors `inherits_parent`
 /// the same way for the Pump family.
 pub(super) fn static_affected_for_application(application: &SubjectApplication) -> TargetFilter {
+    // CR 608.2b + CR 608.2c: an anaphor naming a DECLARED slot ("the creature
+    // you control" after two typed targets — Outmuscle, Blizzard Brawl) binds
+    // that slot itself. `ParentTarget` would read the immediately preceding
+    // node's targets, which is the other declared object.
+    if let Some(slot @ TargetFilter::ParentTargetSlot { .. }) = &application.target {
+        return slot.clone();
+    }
     if application.target.is_some() || application.inherits_parent {
         TargetFilter::ParentTarget
     } else {
